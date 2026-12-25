@@ -1,13 +1,14 @@
-import type {
-  CouncilLens,
-  CritiqueVerdict,
-  MessageRecord,
-  ProviderHealth,
-  ProviderId,
-  RunMode,
-  RunRecord,
-  RunRoundRecord,
-  SynthesisVerdict,
+import {
+  PROVIDER_IDS,
+  type CouncilLens,
+  type CritiqueVerdict,
+  type MessageRecord,
+  type ProviderHealth,
+  type ProviderId,
+  type RunMode,
+  type RunRecord,
+  type RunRoundRecord,
+  type SynthesisVerdict,
 } from '../../shared/types.js';
 
 export interface AgentMeta {
@@ -302,5 +303,30 @@ export function groupThreadTurns(
 }
 
 export function isRunActive(status: RunRecord['status'] | null | undefined): boolean {
-  return status === 'queued' || status === 'running' || status === 'waiting_steer';
+  return (
+    status === 'queued' ||
+    status === 'running' ||
+    status === 'waiting_steer' ||
+    status === 'paused_on_error'
+  );
+}
+
+export function isMessageFinalized(status: MessageRecord['status'] | null | undefined): boolean {
+  return status === 'completed' || status === 'error' || status === 'aborted' || status === 'interrupted';
+}
+
+/**
+ * Day-1 default agent chips: prefer providers that report ready.
+ * Mock mode and "none ready" keep all three so demos and empty health still work.
+ */
+export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): ProviderId[] {
+  const mockMode = providers.some((p) => p.transport === 'mock');
+  if (mockMode || providers.length === 0) {
+    return [...PROVIDER_IDS];
+  }
+  const ready = PROVIDER_IDS.filter((id) => {
+    const health = providers.find((p) => p.provider === id);
+    return Boolean(health?.enabled && health.ready);
+  });
+  return ready.length > 0 ? ready : [...PROVIDER_IDS];
 }

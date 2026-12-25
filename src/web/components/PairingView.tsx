@@ -5,13 +5,17 @@ import { ERROR_CODES } from '../../shared/errors.js';
 interface PairingViewProps {
   pairingInProgress: boolean;
   initialError: string | null;
+  accessDeniedMessage?: string | null;
   onPaired: () => void;
+  onRetryAccess?: () => void;
 }
 
 export function PairingView({
   pairingInProgress,
   initialError,
+  accessDeniedMessage = null,
   onPaired,
+  onRetryAccess,
 }: PairingViewProps) {
   const [pin, setPin] = useState('');
   const [deviceLabel, setDeviceLabel] = useState(() => {
@@ -25,6 +29,7 @@ export function PairingView({
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
+  const accessDenied = Boolean(accessDeniedMessage);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,23 +73,38 @@ export function PairingView({
             height={64}
           />
           <h1 id="pairing-title" className="sheet-title">
-            Pair this Device
+            {accessDenied ? 'Open Tailscale HTTPS' : 'Pair this Device'}
           </h1>
           <p className="option-card-desc">
-            {pairingInProgress
-              ? 'Verifying your one-time QR pairing token…'
-              : 'Scan the QR code from your Mac or enter the 6-digit pairing PIN.'}
+            {accessDenied
+              ? 'This origin cannot complete Tailscale identity checks, so pairing is unavailable here.'
+              : pairingInProgress
+                ? 'Verifying your one-time QR pairing token…'
+                : 'Scan the QR code from your Mac or enter the 6-digit pairing PIN.'}
           </p>
         </div>
 
-        {(error || initialError) && (
+        {accessDenied && (
+          <div className="error-box" role="alert">
+            <span className="error-box-title">Tailscale HTTPS required</span>
+            <span>{accessDeniedMessage}</span>
+          </div>
+        )}
+
+        {!accessDenied && (error || initialError) && (
           <div className="error-box" role="alert">
             <span className="error-box-title">Pairing Error</span>
             <span>{error || initialError}</span>
           </div>
         )}
 
-        {!pairingInProgress && (
+        {accessDenied && onRetryAccess && (
+          <button type="button" className="btn-primary" onClick={onRetryAccess}>
+            Retry connection
+          </button>
+        )}
+
+        {!accessDenied && !pairingInProgress && (
           <form onSubmit={handleSubmit} className="field-group">
             <label htmlFor="pairing-pin" className="field-label">
               6-Digit Pairing PIN
@@ -124,8 +144,19 @@ export function PairingView({
         )}
 
         <p className="option-card-desc">
-          On your Mac, run <code>npm run auth:pair</code> or open Settings → Devices &amp; Pairing
-          to generate a QR code or PIN.
+          {accessDenied ? (
+            <>
+              On your phone or Mac, open{' '}
+              <code>https://&lt;your-mac&gt;.&lt;your-tailnet&gt;.ts.net</code> after running{' '}
+              <code>tailscale serve --bg http://127.0.0.1:8787</code>. Do not use{' '}
+              <code>http://127.0.0.1:8787</code> for remote or Tailscale-authenticated access.
+            </>
+          ) : (
+            <>
+              On your Mac, run <code>npm run auth:pair</code> or open Settings → Devices &amp; Pairing
+              to generate a QR code or PIN.
+            </>
+          )}
         </p>
       </section>
     </main>

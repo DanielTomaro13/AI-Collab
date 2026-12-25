@@ -61,6 +61,7 @@ export function Composer({
   const [submittingSteer, setSubmittingSteer] = useState(false);
 
   const running = isRunActive(activeRun?.status);
+  const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
 
   // Auto-grow textarea cleanly without inline style attrs in JSX
@@ -108,6 +109,7 @@ export function Composer({
 
   const handleSubmit = async () => {
     if (running) {
+      if (pausedOnError) return;
       const cleaned = steerText.trim();
       if (!cleaned || submittingSteer) return;
       setSubmittingSteer(true);
@@ -207,12 +209,15 @@ export function Composer({
             aria-label={running ? 'Steer active run' : 'Message prompt'}
             placeholder={
               running
-                ? activeRun?.mode === 'council'
-                  ? 'Steer Round 2 (optional)...'
-                  : 'Queue steer note...'
+                ? pausedOnError
+                  ? 'Run paused — Retry, Skip, or Stop'
+                  : activeRun?.mode === 'council'
+                    ? 'Steer Round 2 (optional)...'
+                    : 'Queue steer note...'
                 : `Ask ${selectedAgents.length > 0 ? selectedAgents.map((id) => AGENT_META[id].shortName).join(', ') : 'agents'}…`
             }
             value={currentValue}
+            disabled={pausedOnError}
             onChange={(e) =>
               running ? setSteerText(e.target.value) : onDraftChange(e.target.value)
             }
@@ -235,7 +240,7 @@ export function Composer({
             <button
               type="button"
               className="composer-send-btn"
-              disabled={!steerText.trim() || submittingSteer}
+              disabled={pausedOnError || !steerText.trim() || submittingSteer}
               onClick={() => void handleSubmit()}
             >
               Queue Steer
