@@ -25,7 +25,12 @@ import {
   type AuthStatusResponse,
   type ConnectionState,
 } from './lib/api.js';
-import { isRunActive, parseSynthesisVerdict } from './lib/format.js';
+import {
+  isMessageFinalized,
+  isRunActive,
+  parseSynthesisVerdict,
+  selectDefaultAgentsFromHealth,
+} from './lib/format.js';
 import {
   clearOfflineCache,
   consumePendingThreadId,
@@ -96,12 +101,76 @@ function writeDraft(threadId: string | null, value: string): void {
   }
 }
 
+function clearAllDrafts(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(DRAFT_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isMessageRecord(value: unknown): value is MessageRecord {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Partial<MessageRecord>;
+  return typeof rec.id === 'string' && typeof rec.content === 'string';
+}
+
+function readRunPromptMessage(payload: Record<string, unknown>): MessageRecord | undefined {
+  const candidate = payload.userMessage ?? payload.promptMessage;
+  return isMessageRecord(candidate) ? candidate : undefined;
+}
+
+function buildQueuedSteerMessage(
+  ev: ThreadSSEEvent,
+  messageId: string,
+  content: string
+): MessageRecord {
+  return {
+    id: messageId,
+    threadId: ev.threadId,
+    runId: ev.runId ?? (typeof ev.payload.runId === 'string' ? ev.payload.runId : null),
+    roundId: typeof ev.payload.roundId === 'string' ? ev.payload.roundId : null,
+    role: 'user',
+    kind: 'interjection',
+    agentId: null,
+    transportMode: null,
+    modelId: null,
+    stepRoleLabel: null,
+    content,
+    thinking: '',
+    parsedVerdictJson: null,
+    status: 'completed',
+    errorCode: null,
+    errorDetail: null,
+    starred: false,
+    inputTokens: null,
+    outputTokens: null,
+    cachedTokens: null,
+    ttftMs: null,
+    latencyMs: null,
+    estimatedCostUsd: null,
+    createdAt: ev.createdAt,
+    updatedAt: ev.createdAt,
+  };
+}
+
+const TAILSCALE_HTTPS_ACCESS_HINT =
+  'Open the Tailscale HTTPS URL for this Mac (https://<your-mac>.<your-tailnet>.ts.net) instead of http://127.0.0.1:8787. This origin is missing Tailscale-User-Login, so pairing cannot succeed here.';
+
 export function App() {
   // Auth state
   const [authLoading, setAuthLoading] = useState(true);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [pairingInProgress, setPairingInProgress] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
+  const [authAccessError, setAuthAccessError] = useState<string | null>(null);
 
   // Navigation & Theme
   const [activeThreadId, setActiveThreadId] = useState<string | null>(() =>
@@ -157,6 +226,10 @@ export function App() {
 
   const streamRef = useRef<ThreadEventStream | null>(null);
   const pendingDeleteTimers = useRef<Map<string, number>>(new Map());
+  const activeThreadIdRef = useRef(activeThreadId);
+  const agentSelectionLockedRef = useRef(false);
+  const healthDefaultsAppliedRef = useRef(false);
+  activeThreadIdRef.current = activeThreadId;
 
   const pushToast = useCallback(
     (message: string, opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }) => {
@@ -202,7 +275,9 @@ export function App() {
     const updateViewportHeight = () => {
       const vv = window.visualViewport;
       const height = vv ? vv.height : window.innerHeight;
+      const offsetTop = vv ? vv.offsetTop : 0;
       document.documentElement.style.setProperty('--app-height', `${Math.round(height)}px`);
+      document.documentElement.style.setProperty('--app-offset-top', `${Math.round(offsetTop)}px`);
     };
 
     updateViewportHeight();
@@ -279,9 +354,11 @@ export function App() {
     if (preset === 'council') {
       setMode('council');
       setSelectedAgents(['antigravity', 'claude', 'grok']);
+      agentSelectionLockedRef.current = true;
     } else if (preset === 'all3') {
       setMode('parallel');
       setSelectedAgents(['antigravity', 'claude', 'grok']);
+      agentSelectionLockedRef.current = true;
     }
 
     // Check iOS cold-start IndexedDB pendingThreadId
@@ -314,6 +391,7 @@ export function App() {
   // Initial Auth + QR Fragment Exchange
   const checkAuthAndBootstrap = useCallback(async () => {
     setAuthLoading(true);
+    setAuthAccessError(null);
     try {
       // Check #token=... QR pairing fragment and strip immediately from URL/history
       const hash = window.location.hash;
@@ -338,17 +416,27 @@ export function App() {
       }
 
       const status = await api.getAuthStatus();
-      setAuthStatus(status);
-    } catch {
+      setAuthStatus({ ...status, offlineCache: false });
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 403) {
+        setAuthStatus({ authenticated: false, offlineCache: false });
+        setAuthAccessError(
+          err.actionHint
+            ? `${TAILSCALE_HTTPS_ACCESS_HINT} ${err.message} — ${err.actionHint}`
+            : `${TAILSCALE_HTTPS_ACCESS_HINT} ${err.message}`
+        );
+        return;
+      }
+
       // If offline, allow cached read-only view if cached threads exist
       const cached = await loadCachedThreadsList();
       if (cached && cached.length > 0) {
         setThreads(cached);
         setServingOfflineCache(true);
-        setAuthStatus({ authenticated: true });
+        setAuthStatus({ authenticated: false, offlineCache: true });
         setConnectionState(navigator.onLine ? 'unreachable' : 'offline');
       } else {
-        setAuthStatus({ authenticated: false });
+        setAuthStatus({ authenticated: false, offlineCache: false });
       }
     } finally {
       setAuthLoading(false);
@@ -393,6 +481,14 @@ export function App() {
     try {
       const list = await api.getProvidersHealth();
       setProviders(list);
+      if (
+        !healthDefaultsAppliedRef.current &&
+        !agentSelectionLockedRef.current &&
+        !activeThreadIdRef.current
+      ) {
+        healthDefaultsAppliedRef.current = true;
+        setSelectedAgents(selectDefaultAgentsFromHealth(list));
+      }
     } catch {
       // Keep last known health
     }
@@ -407,16 +503,19 @@ export function App() {
     }
   }, []);
 
+  const canUseLiveSession = Boolean(authStatus?.authenticated);
+  const canViewApp = Boolean(authStatus?.authenticated || authStatus?.offlineCache);
+
   useEffect(() => {
-    if (!authStatus?.authenticated) return;
+    if (!canUseLiveSession) return;
     void refreshThreads();
     void refreshHealth();
     void refreshProfiles();
-  }, [authStatus?.authenticated, refreshThreads, refreshHealth, refreshProfiles]);
+  }, [canUseLiveSession, refreshThreads, refreshHealth, refreshProfiles]);
 
   // Load active thread snapshot
   const loadThreadSnapshot = useCallback(
-    async (threadId: string) => {
+    async (threadId: string): Promise<number> => {
       try {
         const data = await api.getThread(threadId);
         setActiveThread(data.thread);
@@ -424,6 +523,7 @@ export function App() {
         setRounds(data.rounds);
         setMessages(data.messages);
         setLatestSeq(data.latestSeq);
+        agentSelectionLockedRef.current = true;
         setSelectedAgents(
           data.thread.defaultAgents.length > 0
             ? data.thread.defaultAgents
@@ -454,10 +554,11 @@ export function App() {
             )
           );
         }
+        return data.latestSeq;
       } catch (err) {
         if (err instanceof ApiClientError && err.status === 404) {
           navigateToThread(null, true);
-          return;
+          return 0;
         }
         const cached = await loadCachedThreadSnapshot(threadId);
         if (cached) {
@@ -467,7 +568,9 @@ export function App() {
           setMessages(cached.messages);
           setLatestSeq(cached.latestSeq);
           setServingOfflineCache(true);
+          return cached.latestSeq;
         }
+        return 0;
       }
     },
     [navigateToThread]
@@ -482,7 +585,7 @@ export function App() {
       switch (ev.type) {
         case 'run.started': {
           const run = p.run as RunRecord | undefined;
-          const promptMessage = p.promptMessage as MessageRecord | undefined;
+          const promptMessage = readRunPromptMessage(p);
           if (run) {
             setRuns((prev) =>
               prev.some((r) => r.id === run.id)
@@ -569,7 +672,10 @@ export function App() {
           const text = typeof p.text === 'string' ? p.text : typeof p.delta === 'string' ? p.delta : '';
           if (messageId && text) {
             setMessages((prev) =>
-              prev.map((m) => (m.id === messageId ? { ...m, content: m.content + text } : m))
+              prev.map((m) => {
+                if (m.id !== messageId || isMessageFinalized(m.status)) return m;
+                return { ...m, content: m.content + text };
+              })
             );
           }
           break;
@@ -580,7 +686,10 @@ export function App() {
           const text = typeof p.text === 'string' ? p.text : typeof p.delta === 'string' ? p.delta : '';
           if (messageId && text) {
             setMessages((prev) =>
-              prev.map((m) => (m.id === messageId ? { ...m, thinking: m.thinking + text } : m))
+              prev.map((m) => {
+                if (m.id !== messageId || isMessageFinalized(m.status)) return m;
+                return { ...m, thinking: m.thinking + text };
+              })
             );
           }
           break;
@@ -617,10 +726,17 @@ export function App() {
 
         case 'steer.queued':
         case 'steer.applied': {
-          const msg = p.message as MessageRecord | undefined;
-          if (msg) {
+          const msg = isMessageRecord(p.message) ? p.message : undefined;
+          const queuedId = typeof p.messageId === 'string' ? p.messageId : undefined;
+          const queuedContent = typeof p.content === 'string' ? p.content : undefined;
+          const steerMessage =
+            msg ??
+            (ev.type === 'steer.queued' && queuedId && queuedContent
+              ? buildQueuedSteerMessage(ev, queuedId, queuedContent)
+              : undefined);
+          if (steerMessage) {
             setMessages((prev) =>
-              prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
+              prev.some((m) => m.id === steerMessage.id) ? prev : [...prev, steerMessage]
             );
           }
           if (ev.type === 'steer.applied' && typeof p.appliedTo === 'string') {
@@ -708,7 +824,7 @@ export function App() {
       streamRef.current = null;
     }
 
-    if (!authStatus?.authenticated || !activeThreadId) {
+    if (!canViewApp || !activeThreadId) {
       setActiveThread(null);
       setRuns([]);
       setRounds([]);
@@ -719,14 +835,17 @@ export function App() {
 
     let cancelled = false;
 
-    void loadThreadSnapshot(activeThreadId).then(() => {
+    void loadThreadSnapshot(activeThreadId).then((snapshotSeq) => {
       if (cancelled) return;
+      if (!canUseLiveSession) return;
       streamRef.current = new ThreadEventStream({
         threadId: activeThreadId,
-        initialSeq: 0,
+        initialSeq: snapshotSeq,
         onEvent: applySseEvent,
         onSyncRequired: () => {
-          void loadThreadSnapshot(activeThreadId);
+          void loadThreadSnapshot(activeThreadId).then((seq) => {
+            streamRef.current?.updateSeq(seq);
+          });
         },
         onStateChange: setConnectionState,
       });
@@ -737,7 +856,7 @@ export function App() {
       streamRef.current?.close();
       streamRef.current = null;
     };
-  }, [authStatus?.authenticated, activeThreadId, loadThreadSnapshot, applySseEvent]);
+  }, [canViewApp, canUseLiveSession, activeThreadId, loadThreadSnapshot, applySseEvent]);
 
   // Keep ThreadEventStream sequence synced with snapshot latestSeq
   useEffect(() => {
@@ -781,6 +900,7 @@ export function App() {
   );
 
   const handleToggleAgent = (id: ProviderId) => {
+    agentSelectionLockedRef.current = true;
     setSelectedAgents((prev) => {
       const exists = prev.includes(id);
       if (exists && prev.length === 1) {
@@ -811,6 +931,10 @@ export function App() {
   };
 
   const handleSend = async (prompt: string, attachments: AttachmentInput[]) => {
+    if (authStatus?.offlineCache && !authStatus.authenticated) {
+      pushToast('Read-only offline cache — reconnect to send a prompt');
+      return;
+    }
     setSending(true);
     try {
       let targetThreadId = activeThreadId;
@@ -965,8 +1089,11 @@ export function App() {
       // Proceed to wipe local cache even if offline
     }
     await clearOfflineCache();
+    clearAllDrafts();
+    setDraft('');
     setSettingsOpen(false);
-    setAuthStatus({ authenticated: false });
+    setAuthStatus({ authenticated: false, offlineCache: false });
+    setServingOfflineCache(false);
     setThreads([]);
     setActiveThread(null);
     setRuns([]);
@@ -992,13 +1119,18 @@ export function App() {
     );
   }
 
-  if (!authStatus?.authenticated) {
+  if (!canViewApp) {
     return (
       <PairingView
         pairingInProgress={pairingInProgress}
         initialError={pairingError}
+        accessDeniedMessage={authAccessError}
+        onRetryAccess={() => {
+          void checkAuthAndBootstrap();
+        }}
         onPaired={() => {
           setPairingError(null);
+          setAuthAccessError(null);
           void checkAuthAndBootstrap();
         }}
       />
@@ -1072,12 +1204,16 @@ export function App() {
           <div className="status-banner warning" role="status">
             <span>
               Mac unreachable (sleeping or Tailscale off)
-              {servingOfflineCache ? ' — read-only offline cache' : ''}.
+              {servingOfflineCache || authStatus?.offlineCache ? ' — read-only offline cache' : ''}.
             </span>
             <button
               type="button"
               className="pill-btn"
               onClick={() => {
+                if (authStatus?.offlineCache && !authStatus.authenticated) {
+                  void checkAuthAndBootstrap();
+                  return;
+                }
                 if (activeThreadId) void loadThreadSnapshot(activeThreadId);
                 void refreshThreads();
               }}
@@ -1093,6 +1229,7 @@ export function App() {
           messages={messages}
           providers={providers}
           onApplyPreset={(nextMode, nextAgents) => {
+            agentSelectionLockedRef.current = true;
             setMode(nextMode);
             setSelectedAgents(nextAgents);
             void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: nextAgents });
@@ -1205,7 +1342,7 @@ export function App() {
               selectedAgents={mentionOverride ?? selectedAgents}
               providers={providers}
               activeRun={activeRun}
-              sending={sending}
+              sending={sending || Boolean(authStatus?.offlineCache && !authStatus.authenticated)}
               onDraftChange={handleDraftChange}
               onOpenModeSheet={() => setModeSheetOpen(true)}
               onSend={handleSend}

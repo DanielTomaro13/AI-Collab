@@ -115,6 +115,8 @@ async function apiFetch<T>(
 
 export interface AuthStatusResponse {
   authenticated: boolean;
+  /** True when the UI is serving IndexedDB snapshots because the live API is unreachable. */
+  offlineCache?: boolean;
   devNoAuth?: boolean;
   tailscaleUser?: string | null;
   sessionId?: string | null;
@@ -521,6 +523,7 @@ export type ConnectionState = 'connected' | 'reconnecting' | 'offline' | 'unreac
 
 export interface ThreadEventStreamOptions {
   threadId: string;
+  /** Last seq already applied from the thread snapshot. Never start a post-snapshot stream at 0. */
   initialSeq: number;
   onEvent: (event: ThreadSSEEvent) => void;
   onSyncRequired: () => void;
