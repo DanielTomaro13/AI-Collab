@@ -54,21 +54,38 @@ npm run doctor
 
 ## 3. Expose Privately via Tailscale Serve (and Verify Funnel Is OFF)
 
-Run **Tailscale Serve** in the background so Tailscale terminates automatic Let's Encrypt TLS on port `443` and proxies exclusively over loopback to `127.0.0.1:8787`:
+Run **Tailscale Serve** in the background so Tailscale terminates automatic Let's Encrypt TLS and proxies exclusively over loopback to `127.0.0.1:8787`.
+
+If port **443** is free:
 
 ```bash
 tailscale serve --bg http://127.0.0.1:8787
 ```
 
-Verify Serve is active and **Funnel is disabled**:
+If Tailscale Funnel or another Serve app already owns **443**, do **not** clobber that listener. Publish AI-Collab on **8443** instead:
+
+```bash
+tailscale serve --bg --https=8443 http://127.0.0.1:8787
+```
+
+Then update `.env`:
+
+```dotenv
+ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net:8443
+AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net:8443
+```
+
+Verify Serve is active and **Funnel is not enabled on AI-Collab's port**:
 
 ```bash
 tailscale serve status
 tailscale funnel status
 ```
 
+An unrelated Funnel on a different port can stay in place; AI-Collab itself must remain Serve-only.
+
 > [!CAUTION]
-> **Never run `tailscale funnel` for AI-Collab.** Funnel exposes a service to the public internet. AI-Collab enforces a built-in fail-safe that rejects any request containing `Tailscale-Funnel-Request` with HTTP `403`, but Funnel should always remain completely off.
+> **Never run `tailscale funnel` for AI-Collab.** Funnel exposes a service to the public internet. AI-Collab enforces a built-in fail-safe that rejects any request containing `Tailscale-Funnel-Request` with HTTP `403`, but Funnel must never be enabled on AI-Collab's Serve port.
 
 ---
 
@@ -84,22 +101,30 @@ This prints:
 - A terminal **QR code** whose URL carries a 256-bit one-time token in the URL fragment (`https://<your-mac>.<your-tailnet>.ts.net/#token=...`), which the PWA immediately exchanges for a `__Host-ai_collab_session` cookie and strips via `history.replaceState`.
 - A fallback **manual PIN** (hard-invalidated after 5 failed attempts).
 
-Make sure Tailscale is connected on your phone, scan the QR code (or visit `https://<your-mac>.<your-tailnet>.ts.net` and enter the PIN), and give your device a label (e.g., `iPhone`).
+Make sure Tailscale is connected on your phone, scan the QR code (or visit `AI_COLLAB_PUBLIC_URL` — `https://<your-mac>.<your-tailnet>.ts.net` or the `:8443` URL — and enter the PIN), and give your device a label (e.g., `iPhone`).
 
 ---
 
-## 5. Install to Home Screen (Standalone PWA)
+## 5. Install as a Standalone App (iPhone, Android, Mac)
+
+Always open the **Tailscale HTTPS URL** from `AI_COLLAB_PUBLIC_URL`. Do **not** install or pin `http://127.0.0.1:8787` on a phone or as a Mac Dock app — that loopback URL is only reachable on the Mac itself and cannot carry Tailscale identity or a Secure cookie from another device.
 
 ### iOS (Safari — Required for Standalone Mode & Push)
-1. Open `https://<your-mac>.<your-tailnet>.ts.net` in **Safari** (not Chrome/Firefox on iOS).
+1. Open `https://<your-mac>.<your-tailnet>.ts.net` (or the `:8443` URL) in **Safari** (not Chrome/Firefox on iOS).
 2. Complete pairing so the session cookie is stored.
 3. Tap the **Share** button (`□↑`) → **Add to Home Screen** → **Add**.
 4. Launch **AI-Collab** from your Home Screen icon. It opens in full-screen standalone mode (`display: standalone`) with safe-area insets and `visualViewport` keyboard clearance.
 
 ### Android (Chrome)
-1. Open `https://<your-mac>.<your-tailnet>.ts.net` in **Chrome**.
+1. Open the Tailscale HTTPS URL in **Chrome**.
 2. Pair your device.
 3. Tap the **⋮ menu** → **Install app** (or **Add to Home screen**) → **Install**.
+
+### Mac (Safari — Add to Dock)
+1. On the Mac, open the same Tailscale HTTPS URL in **Safari** (for example `https://<your-mac>.<your-tailnet>.ts.net` or the `:8443` URL).
+2. Complete pairing if prompted.
+3. Choose **File → Add to Dock**.
+4. Launch AI-Collab from the Dock icon. Never use `http://127.0.0.1:8787` for the installed Mac app.
 
 ---
 
@@ -108,8 +133,8 @@ Make sure Tailscale is connected on your phone, scan the QR code (or visit `http
 AI-Collab automatically generates a `0600` VAPID keypair in `data/vapid.json` on first boot (override contact metadata via `VAPID_SUBJECT=mailto:owner@example.invalid` in `.env`).
 
 1. Open the installed **Home Screen** AI-Collab PWA (on iOS 16.4+, Web Push works **only** when launched from the Home Screen icon, not inside a Safari tab).
-2. Open **Settings → Notifications** and tap **Enable Push Notifications**, then grant permission.
-3. Tap **Send Test Push** to confirm delivery.
+2. Open **Settings → General → Lock-Screen-Safe Push Alerts** and tap **Enable Push**, then grant permission.
+3. Tap **Send Test Notification** to confirm delivery.
 
 **Lock-Screen Privacy:** Push payloads never include your prompt or AI responses—only short status alerts such as *"Council finished — Consensus reached"*, *"Council split — Decision needed"*, or *"Relay paused — Tap to retry"*. On iOS, tapping a push uses an IndexedDB `pendingThreadId` handoff so cold-booting the PWA still opens `/t/<threadId>` directly.
 
@@ -120,20 +145,27 @@ AI-Collab automatically generates a `0600` VAPID keypair in `data/vapid.json` on
 To keep AI-Collab running automatically in the background across logins and restarts—while preserving access to macOS Keychain OAuth tokens—install the LaunchAgent:
 
 ```bash
+npm run deploy:mac
+# or, after setup:
 ./scripts/install-launchd.sh
 ```
 
 What the installer configures in `~/Library/LaunchAgents/com.ai-collab.server.plist`:
 - **`LimitLoadToSessionType = Aqua`** bootstrapped via `launchctl bootstrap gui/$(id -u)` so `claude`, `agy`, and `grok` can read/refresh OAuth tokens from `login.keychain-db`.
-- **Explicit `PATH`** including `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+- **Stable Node binary** resolved with `realpath`, refusing ephemeral fnm multishell paths that disappear when the installing shell exits.
+- **Explicit `PATH`** including `$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
 - **`Umask = 63` (`0077`)** so runtime files remain owner-only.
 - **Direct `node` execution** (not wrapped in `caffeinate`), while the Node server itself spawns `caffeinate -s -w <process.pid>` (configured via `CAFFEINATE_MODE=ac|always|off`) so graceful `SIGTERM` shutdowns work cleanly and `caffeinate` exits automatically if Node stops.
-- Bounded logs under `data/logs/` (`0700`).
+- Logs under `data/logs/` (`0700`), rotated/truncated when they grow large.
+- Warnings if `.env` is missing `TAILSCALE_ALLOWED_LOGINS`, `ALLOWED_HOSTS`, or `AI_COLLAB_PUBLIC_URL`.
+- If Funnel is already active on port 443, the installer recommends `tailscale serve --bg --https=8443 http://127.0.0.1:8787` instead of clobbering 443.
 
 To remove the LaunchAgent later (preserving `data/` unless `--purge-data` is passed):
 
 ```bash
 ./scripts/uninstall-launchd.sh
+# Optional: turn off only AI-Collab's Serve port (never global `tailscale serve off`)
+./scripts/uninstall-launchd.sh --disable-tailscale
 ```
 
 > [!WARNING]
@@ -146,7 +178,7 @@ To remove the LaunchAgent later (preserving `data/` unless `--purge-data` is pas
 AI-Collab's `POST /api/shortcuts/ask` endpoint returns `{ threadId, runId, url }` in **`<200ms`** so it never hits iOS Shortcuts' ~30-second execution timeout. The Council or Parallel run finishes in the background on your Mac and sends a Web Push notification when ready.
 
 ### Step 1 — Mint a Scoped Automation Token
-1. In the AI-Collab web app, open **Settings → Automation Tokens** (or call `POST /api/tokens`).
+1. In the AI-Collab web app, open **Settings → Shortcuts** (or run `npm run auth:shortcut-token`, or call `POST /api/tokens`).
 2. Create a token labeled e.g. `iPhone Action Button` with scope **`shortcuts:ask`**.
 3. Copy the token immediately (only its SHA-256 hash is stored in SQLite; it can be revoked anytime from Settings).
 
@@ -155,7 +187,7 @@ Open the **Shortcuts** app on your iPhone, tap **`+`**, name it **Ask AI-Collab*
 
 1. **Dictate Text** *(or **Ask for Input** → Text with prompt `"Ask AI-Collab"`)*
 2. **Get Contents of URL**:
-   - **URL:** `https://<your-mac>.<your-tailnet>.ts.net/api/shortcuts/ask`
+   - **URL:** `https://<your-mac>.<your-tailnet>.ts.net/api/shortcuts/ask` (use the `:8443` origin if that is your `AI_COLLAB_PUBLIC_URL`)
    - **Method:** `POST`
    - **Headers:**
      - `Authorization`: `Bearer <YOUR_SCOPED_TOKEN>`

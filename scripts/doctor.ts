@@ -489,7 +489,110 @@ function checkExternalSandboxDir(config: AppConfig): DoctorCheck {
   }
 }
 
-async function checkTailscale(): Promise<DoctorCheck[]> {
+interface ServeStatusJson {
+  Web?: Record<string, unknown>;
+  AllowFunnel?: Record<string, boolean>;
+}
+
+function parsePortFromHostPortKey(key: string): number | null {
+  const trimmed = key.trim();
+  const idx = trimmed.lastIndexOf(':');
+  if (idx === -1) return 443;
+  const port = Number.parseInt(trimmed.slice(idx + 1), 10);
+  return Number.isFinite(port) && port > 0 ? port : null;
+}
+
+function parsePublicUrlPort(publicUrl: string | null): number | null {
+  if (!publicUrl) return null;
+  try {
+    const parsed = new URL(publicUrl);
+    if (parsed.port) {
+      const port = Number.parseInt(parsed.port, 10);
+      return Number.isFinite(port) ? port : null;
+    }
+    return parsed.protocol === 'http:' ? 80 : 443;
+  } catch {
+    return null;
+  }
+}
+
+function tryParseJsonObject(raw: string): ServeStatusJson | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    return JSON.parse(trimmed) as ServeStatusJson;
+  } catch {
+    return null;
+  }
+}
+
+function collectFunnelPortsFromJson(status: ServeStatusJson | null): number[] {
+  if (!status?.AllowFunnel) return [];
+  const ports = new Set<number>();
+  for (const [key, enabled] of Object.entries(status.AllowFunnel)) {
+    if (!enabled) continue;
+    const port = parsePortFromHostPortKey(key);
+    if (port) ports.add(port);
+  }
+  return [...ports].sort((a, b) => a - b);
+}
+
+function collectFunnelPortsFromText(text: string): number[] {
+  const ports = new Set<number>();
+  const funnelOnRe = /https?:\/\/[^\s/]+(?::(\d+))?[^\n]*\(Funnel on\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = funnelOnRe.exec(text)) !== null) {
+    const port = match[1] ? Number.parseInt(match[1], 10) : 443;
+    if (Number.isFinite(port) && port > 0) ports.add(port);
+  }
+  return [...ports].sort((a, b) => a - b);
+}
+
+function detectAiCollabServePort(
+  config: AppConfig,
+  serveText: string,
+  serveJson: ServeStatusJson | null,
+): number {
+  const fromPublicUrl = parsePublicUrlPort(config.publicUrl);
+  if (fromPublicUrl) return fromPublicUrl;
+
+  const proxyNeedle = `127.0.0.1:${config.port}`;
+  if (serveJson?.Web) {
+    for (const [hostPort, webCfg] of Object.entries(serveJson.Web)) {
+      const serialized = JSON.stringify(webCfg);
+      if (serialized.includes(proxyNeedle) || serialized.includes(`localhost:${config.port}`)) {
+        const port = parsePortFromHostPortKey(hostPort);
+        if (port) return port;
+      }
+    }
+  }
+
+  const lines = serveText.split(/\r?\n/);
+  let currentPort: number | null = null;
+  for (const line of lines) {
+    const urlMatch = line.match(/https?:\/\/[^\s/]+(?::(\d+))?/i);
+    if (urlMatch) {
+      currentPort = urlMatch[1] ? Number.parseInt(urlMatch[1], 10) : 443;
+    }
+    if (currentPort && (line.includes(proxyNeedle) || line.includes(`localhost:${config.port}`))) {
+      return currentPort;
+    }
+  }
+
+  return 443;
+}
+
+function funnelLooksActive(serveText: string, funnelText: string, funnelResOk: boolean): boolean {
+  if (/funnel on/i.test(serveText) || /funnel on/i.test(funnelText)) return true;
+  return (
+    funnelResOk &&
+    funnelText.length > 0 &&
+    !/no funnel config|funnel is not|not configured|funnel off/i.test(funnelText) &&
+    /https?:\/\/|--|proxy|funnel on|AllowFunnel/i.test(funnelText)
+  );
+}
+
+async function checkTailscale(config: AppConfig): Promise<DoctorCheck[]> {
   const tsBin = resolveBinaryOnPath('tailscale');
   if (!tsBin) {
     return [
@@ -503,32 +606,53 @@ async function checkTailscale(): Promise<DoctorCheck[]> {
 
   const serveRes = await runCommandSafe(tsBin, ['serve', 'status']);
   const funnelRes = await runCommandSafe(tsBin, ['funnel', 'status']);
+  const serveJsonRes = await runCommandSafe(tsBin, ['serve', 'status', '--json']);
+  const funnelJsonRes = await runCommandSafe(tsBin, ['funnel', 'status', '--json']);
 
   const serveText = `${serveRes.stdout}\n${serveRes.stderr}`.trim();
   const funnelText = `${funnelRes.stdout}\n${funnelRes.stderr}`.trim();
+  const serveJson = tryParseJsonObject(serveJsonRes.stdout);
+  const funnelJson = tryParseJsonObject(funnelJsonRes.stdout) ?? serveJson;
 
-  const funnelActive =
-    /funnel on/i.test(serveText) ||
-    (funnelRes.ok &&
-      funnelText.length > 0 &&
-      !/no funnel config|funnel is not|not configured|funnel off/i.test(funnelText) &&
-      /https?:\/\/|--|proxy|funnel on/i.test(funnelText));
+  const funnelPorts = [
+    ...new Set([
+      ...collectFunnelPortsFromJson(funnelJson),
+      ...collectFunnelPortsFromJson(serveJson),
+      ...collectFunnelPortsFromText(`${serveText}\n${funnelText}`),
+    ]),
+  ].sort((a, b) => a - b);
 
+  const funnelActive = funnelPorts.length > 0 || funnelLooksActive(serveText, funnelText, funnelRes.ok);
+  const aiCollabServePort = detectAiCollabServePort(config, serveText, serveJson);
   const results: DoctorCheck[] = [];
 
-  if (funnelActive) {
-    results.push({
-      name: 'Tailscale Funnel Guard',
-      status: 'fail',
-      summary: 'TAILSCALE FUNNEL DETECTED! Disable immediately with: tailscale funnel off',
-      detail: 'AI-Collab must NEVER be exposed to the public internet via Tailscale Funnel.',
-    });
-  } else {
+  if (!funnelActive) {
     results.push({
       name: 'Tailscale Funnel Guard',
       status: 'pass',
       summary: 'no public Tailscale Funnel detected',
     });
+  } else {
+    const exposingPorts = funnelPorts.length > 0 ? funnelPorts : [443];
+    const exposesAiCollab = exposingPorts.includes(aiCollabServePort);
+    if (exposesAiCollab) {
+      results.push({
+        name: 'Tailscale Funnel Guard',
+        status: 'fail',
+        summary: `TAILSCALE FUNNEL is exposing AI-Collab Serve port ${aiCollabServePort}`,
+        detail:
+          'Disable Funnel on that port only (for example: tailscale funnel --https=' +
+          `${aiCollabServePort} off). Keep AI-Collab on private Tailscale Serve.`,
+      });
+    } else {
+      results.push({
+        name: 'Tailscale Funnel Guard',
+        status: 'warn',
+        summary: `unrelated Funnel detected on port(s) ${exposingPorts.join(', ')}; AI-Collab Serve port ${aiCollabServePort} is not publicly funneled`,
+        detail:
+          'AI-Collab must never be published with Funnel. If port 443 is occupied, serve AI-Collab with: tailscale serve --bg --https=8443 http://127.0.0.1:8787',
+      });
+    }
   }
 
   const tsUnavailable =
@@ -536,6 +660,11 @@ async function checkTailscale(): Promise<DoctorCheck[]> {
     /failed to start|failed to load|failed to connect|not running|stopped|needs login/i.test(
       serveText,
     );
+
+  const serveHint =
+    funnelActive && (funnelPorts.includes(443) || funnelPorts.length === 0)
+      ? 'not configured (port 443 is in use; run: tailscale serve --bg --https=8443 http://127.0.0.1:8787)'
+      : 'not configured (run: tailscale serve --bg http://127.0.0.1:8787)';
 
   if (tsUnavailable) {
     results.push({
@@ -548,7 +677,7 @@ async function checkTailscale(): Promise<DoctorCheck[]> {
     results.push({
       name: 'Tailscale Serve',
       status: 'warn',
-      summary: 'not configured (run: tailscale serve --bg http://127.0.0.1:8787)',
+      summary: serveHint,
     });
   } else {
     const firstLine = serveText.split(/\r?\n/).find((l) => l.trim().length > 0) ?? 'active';
@@ -642,7 +771,7 @@ async function main(): Promise<void> {
   checks.push(await checkPortAvailability(config));
   checks.push(checkSqliteDb(config));
   checks.push(checkExternalSandboxDir(config));
-  checks.push(...(await checkTailscale()));
+  checks.push(...(await checkTailscale(config)));
 
   const launchdCheck = await checkLaunchAgent();
   if (launchdCheck) {

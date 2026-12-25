@@ -3,7 +3,8 @@ set -euo pipefail
 
 # AI-Collab macOS LaunchAgent uninstaller
 # Unloads com.ai-collab.server, removes the LaunchAgent plist, optionally
-# disables Tailscale Serve, and preserves data/ unless --purge-data is passed.
+# disables only AI-Collab's Tailscale Serve port, and preserves data/ unless
+# --purge-data is passed.
 
 LABEL="com.ai-collab.server"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,10 +19,57 @@ usage() {
 Usage: scripts/uninstall-launchd.sh [options]
 
 Options:
-  --disable-tailscale   Also run 'tailscale serve off'
+  --disable-tailscale   Turn off only AI-Collab's Tailscale Serve HTTPS port
+                        (from AI_COLLAB_PUBLIC_URL, default 443). Never runs
+                        global 'tailscale serve off'.
   --purge-data          Delete local data/ directory (SQLite DB, traces, logs, backups)
   -h, --help            Show this help message
 EOF
+}
+
+env_get() {
+  local key="$1"
+  local file="${REPO_DIR}/.env"
+  local raw=""
+  if [ ! -f "${file}" ]; then
+    return 0
+  fi
+  raw="$(grep -E "^${key}=" "${file}" 2>/dev/null | tail -n 1 | cut -d '=' -f 2- || true)"
+  raw="${raw#\"}"
+  raw="${raw%\"}"
+  raw="${raw#\'}"
+  raw="${raw%\'}"
+  printf '%s' "${raw}"
+}
+
+resolve_ai_collab_serve_port() {
+  local url=""
+  local port=""
+  url="$(env_get AI_COLLAB_PUBLIC_URL)"
+  if [ -z "${url}" ]; then
+    printf '443'
+    return 0
+  fi
+  # Extract explicit port from http(s)://host:port or default by scheme.
+  if printf '%s' "${url}" | grep -Eq '^https://[^/]+:[0-9]+'; then
+    port="$(printf '%s' "${url}" | sed -E 's|^https://[^/]+:([0-9]+).*|\1|')"
+  elif printf '%s' "${url}" | grep -Eq '^http://[^/]+:[0-9]+'; then
+    port="$(printf '%s' "${url}" | sed -E 's|^http://[^/]+:([0-9]+).*|\1|')"
+  elif printf '%s' "${url}" | grep -Eq '^https://'; then
+    port="443"
+  elif printf '%s' "${url}" | grep -Eq '^http://'; then
+    port="80"
+  else
+    port="443"
+  fi
+  case "${port}" in
+    '' | *[!0-9]*)
+      printf '443'
+      ;;
+    *)
+      printf '%s' "${port}"
+      ;;
+  esac
 }
 
 for arg in "$@"; do
@@ -63,11 +111,15 @@ fi
 
 if [ "${DISABLE_TAILSCALE}" -eq 1 ]; then
   if command -v tailscale >/dev/null 2>&1; then
-    echo "==> Disabling Tailscale Serve..."
-    tailscale serve off || true
-    echo "[ok] Tailscale Serve disabled"
+    SERVE_PORT="$(resolve_ai_collab_serve_port)"
+    echo "==> Disabling Tailscale Serve on AI-Collab HTTPS port ${SERVE_PORT} only..."
+    if tailscale serve --https="${SERVE_PORT}" off; then
+      echo "[ok] Tailscale Serve disabled on port ${SERVE_PORT}"
+    else
+      echo "[warn] tailscale serve --https=${SERVE_PORT} off failed; other Serve/Funnel ports were left untouched." >&2
+    fi
   else
-    echo "[warn] 'tailscale' CLI not found on PATH; skipping tailscale serve off."
+    echo "[warn] 'tailscale' CLI not found on PATH; skipping Tailscale Serve disable."
   fi
 fi
 

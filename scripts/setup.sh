@@ -92,6 +92,21 @@ mkdir -p "${REPO_DIR}/data/logs" "${REPO_DIR}/data/traces" "${REPO_DIR}/data/bac
 chmod 700 "${REPO_DIR}/data" "${REPO_DIR}/data/logs" "${REPO_DIR}/data/traces" "${REPO_DIR}/data/backups"
 echo "[ok] Data directories ready (mode 0700)"
 
+# 5b. Warn when remote Tailscale access variables are empty
+warn_env_key() {
+  local key="$1"
+  local value=""
+  value="$(grep -E "^${key}=" .env 2>/dev/null | tail -n 1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" || true)"
+  if [ -z "${value}" ]; then
+    echo "[warn] .env ${key} is empty. Set it before exposing AI-Collab over Tailscale HTTPS." >&2
+  else
+    echo "[ok] .env ${key} is set"
+  fi
+}
+warn_env_key TAILSCALE_ALLOWED_LOGINS
+warn_env_key ALLOWED_HOSTS
+warn_env_key AI_COLLAB_PUBLIC_URL
+
 # 6. Run redacted diagnostics
 echo ""
 echo "==> Running npm run doctor -- --redact"
@@ -108,4 +123,8 @@ echo ""
 echo "Setup complete!"
 echo "  Quick mock dev : npm run dev:mock"
 echo "  Live CLI dev   : npm run dev"
+echo "  Mac deploy     : npm run deploy:mac"
 echo "  Pair phone     : npm run auth:pair"
+echo "  Grok login     : npm run grok:login   # isolated GROK_HOME=data/grok-home"
+echo "  If Tailscale Funnel already owns port 443, publish AI-Collab with:"
+echo "    tailscale serve --bg --https=8443 http://127.0.0.1:8787"

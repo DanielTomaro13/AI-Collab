@@ -39,7 +39,7 @@ Run the full local verification suite before opening a pull request:
 | :--- | :--- |
 | `npm run typecheck` | TypeScript compilation checks across both web (`tsconfig.json`) and server (`tsconfig.server.json`) |
 | `npm test` | Vitest suites: unit tests, NDJSON/Seatbelt/process-tree tests, real `node:sqlite` WAL & crash-recovery tests, API/SSE integration tests, and security regression tests |
-| `npm run test:e2e` | Playwright mobile-viewport E2E tests (`iPhone 15` & `Pixel 7`) against mock adapters *(first time: run `npx playwright install --with-deps chromium webkit`)* |
+| `npm run test:e2e` | Playwright mobile-viewport E2E tests (`iPhone 15` & `Pixel 7`) against mock adapters. Run `npm run build` first so `GET /` serves the built PWA. First time: `npx playwright install --with-deps chromium` |
 | `npm run build` | Production TypeScript server build + Seatbelt/migration assets + Vite PWA bundle |
 | `npm run doctor -- --redact` | Redacted environment, CLI, Seatbelt, SQLite, and Tailscale hygiene checks |
 
@@ -83,5 +83,5 @@ Before implementing a new provider adapter, read **[`docs/adapters.md`](docs/ada
 1. Fork the repository and create a focused feature or fix branch from `main`.
 2. Write or update tests covering your changes (mock-adapter tests are mandatory; include security regression tests for any auth, header, sanitization, or subprocess changes).
 3. Update relevant documentation (`README.md`, `docs/*`, `CHANGELOG.md`) when behavior or configuration changes.
-4. Run `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:e2e`.
+4. Run `npm run typecheck`, `npm test`, `npm run build`, and `CI=1 npm run test:e2e`.
 5. Complete every item in the Pull Request template checklist and open your PR against `main`.
