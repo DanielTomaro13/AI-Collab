@@ -24,7 +24,11 @@
     "doctor": "tsx --disable-warning=ExperimentalWarning scripts/doctor.ts",
     "auth:pair": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts pair",
     "auth:revoke": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts revoke-all",
+    "auth:shortcut-token": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts create-shortcut-token",
+    "grok:login": "tsx --disable-warning=ExperimentalWarning scripts/grok-login.ts",
     "db:backup": "tsx --disable-warning=ExperimentalWarning scripts/backup-db.ts",
+    "db:restore": "tsx --disable-warning=ExperimentalWarning scripts/restore-db.ts",
+    "deploy:mac": "bash scripts/deploy-mac.sh",
     "fixtures:record": "tsx --disable-warning=ExperimentalWarning scripts/record-fixture.ts",
     "trace:inspect": "tsx --disable-warning=ExperimentalWarning scripts/inspect-trace.ts inspect",
     "trace:export": "tsx --disable-warning=ExperimentalWarning scripts/inspect-trace.ts export"

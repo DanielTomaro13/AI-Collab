@@ -14,7 +14,7 @@ Below are targeted fixes for the most common issues across iOS PWA caching, Tail
 
 ## 1. iOS PWA Stale Service Worker Cache
 
-**Symptoms:** After rebuilding and restarting AI-Collab (`npm run build`), the installed iPhone Home Screen PWA still shows an older UI version or misses a new feature.
+**Symptoms:** After rebuilding and restarting AI-Collab (`npm run build`), the installed iPhone Home Screen PWA or Mac Dock app still shows an older UI version or misses a new feature. Also confirm you opened the Tailscale HTTPS URL, not `http://127.0.0.1:8787`.
 
 **Why it happens:** AI-Collab's `sw.js` caches only static app-shell assets (never `/api/*` or SSE) and defers activation to a `"New version available"` toast so an in-progress Council stream is never killed mid-flight. On iOS, standalone PWAs can hold onto a waiting Service Worker until the app is closed or reloaded.
 
@@ -32,13 +32,17 @@ Below are targeted fixes for the most common issues across iOS PWA caching, Tail
 ### HTTPS / Certificate Errors on `<your-mac>.<your-tailnet>.ts.net`
 - Confirm **both MagicDNS and HTTPS Certificates** are enabled in the Tailscale Admin Console (`DNS` tab).
 - Confirm Tailscale is connected on **both** your Mac and phone (`tailscale status`).
-- Re-apply Serve cleanly:
+- Re-apply Serve cleanly. Prefer turning off only AI-Collab's port instead of `tailscale serve reset`, which would also drop unrelated Serve/Funnel listeners:
   ```bash
-  tailscale serve reset
+  tailscale serve --https=443 off
   tailscale serve --bg http://127.0.0.1:8787
   tailscale serve status
   ```
-- Verify `.env` has the exact hostname (without `https://`) in `ALLOWED_HOSTS`:
+  If Funnel already owns 443, coexist on 8443:
+  ```bash
+  tailscale serve --bg --https=8443 http://127.0.0.1:8787
+  ```
+- Verify `.env` has the exact hostname (without `https://`) in `ALLOWED_HOSTS`, including `:8443` when using that port:
   ```dotenv
   ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net
   AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net
@@ -50,14 +54,23 @@ Below are targeted fixes for the most common issues across iOS PWA caching, Tail
 - Confirm `ALLOW_NON_LOOPBACK=false` and `HOST=127.0.0.1` (Tailscale identity headers are intentionally ignored when `ALLOW_NON_LOOPBACK=true`).
 
 ### `403 TAILSCALE_FUNNEL_BLOCKED` (Accidental Funnel Recovery)
-If you accidentally enabled Tailscale Funnel, AI-Collab blocks requests with `403` and logs a high-severity warning. Disable Funnel immediately and restore Serve-only mode:
+If Funnel is exposing **AI-Collab's own Serve port**, AI-Collab blocks requests with `403` and logs a high-severity warning. Disable Funnel on that port and restore Serve-only mode. Do not run global `tailscale serve off` if other apps share this Mac:
 
 ```bash
-tailscale funnel off
-tailscale funnel reset
+# Default AI-Collab Serve port
+tailscale funnel --https=443 off
 tailscale serve --bg http://127.0.0.1:8787
-tailscale funnel status   # Must report Funnel is OFF
+tailscale funnel status
 ```
+
+If AI-Collab is published on 8443:
+
+```bash
+tailscale funnel --https=8443 off
+tailscale serve --bg --https=8443 http://127.0.0.1:8787
+```
+
+`npm run doctor` fails only when Funnel is exposing AI-Collab's Serve port. An unrelated Funnel on another port is reported as **WARN**.
 
 ---
 
@@ -80,7 +93,8 @@ tailscale funnel status   # Must report Funnel is OFF
    launchctl print "gui/$(id -u)/com.ai-collab.server" | head -n 40
    ```
 3. Check the LaunchAgent logs in `data/logs/` and verify resolved binary paths with `npm run doctor`.
-4. If a CLI is installed in a custom directory (e.g., `~/.local/bin`), either set an explicit path in `.env` (`CLAUDE_BIN=...`, `ANTIGRAVITY_BIN=...`, `GROK_BIN=...`) or ensure that directory is in `PATH` inside the generated plist.
+4. If a CLI is installed in a custom directory (e.g., `~/.local/bin`), either set an explicit path in `.env` (`CLAUDE_BIN=...`, `ANTIGRAVITY_BIN=...`, `GROK_BIN=...`) or reinstall with `./scripts/install-launchd.sh`, which now includes `$HOME/.local/bin` in the plist `PATH`.
+5. If `launchd` fails after an `fnm` install, re-run `./scripts/install-launchd.sh` from a shell whose `node` is **not** an ephemeral fnm multishell path. The installer resolves a stable Node binary with `realpath` and refuses those temporary paths.
 
 ---
 
@@ -120,9 +134,9 @@ tailscale funnel status   # Must report Funnel is OFF
 - **Grok (Isolated `GROK_HOME` Note!):**
   Because AI-Collab isolates Grok inside `data/grok-home` (keeping `~/.grok` and standalone Grok apps untouched), re-authenticate using the **same isolated `GROK_HOME`**:
   ```bash
-  GROK_HOME="$PWD/data/grok-home" grok login
+  npm run grok:login
   ```
-  *(If you set a custom `AI_COLLAB_DATA_DIR`, pass `GROK_HOME="$AI_COLLAB_DATA_DIR/grok-home"`.)*
+  *(This helper sets isolated `GROK_HOME` to `<AI_COLLAB_DATA_DIR>/grok-home`, default `data/grok-home`.)*
 
 After re-logging in, verify with `npm run doctor` and refresh provider health in the app (or tap **Retry** on the card) to close the `open_auth` circuit breaker.
 
@@ -154,11 +168,11 @@ After re-logging in, verify with `npm run doctor` and refresh provider health in
    ```bash
    npm run auth:pair
    ```
-2. **Revoke a single device** from any authenticated browser under **Settings → Devices & Sessions**, or **revoke ALL devices immediately** from your Mac terminal (this also tears down all active SSE streams right away):
+2. **Revoke a single device** from any authenticated browser under **Settings → Phone & Devices**, or **revoke ALL devices immediately** from your Mac terminal (this also tears down all active SSE streams right away):
    ```bash
    npm run auth:revoke
    ```
-3. **Revoke a compromised iOS Shortcut token:** Open **Settings → Automation Tokens** and click **Revoke** next to the token label.
+3. **Revoke a compromised iOS Shortcut token:** Open **Settings → Shortcuts** and revoke the token, or mint a new one with `npm run auth:shortcut-token`.
 
 ---
 
@@ -167,6 +181,10 @@ After re-logging in, verify with `npm run doctor` and refresh provider health in
 - **Create a WAL-safe online backup** of `data/ai-collab.db`:
   ```bash
   npm run db:backup
+  ```
+- **Restore from a backup** after stopping the server (`./scripts/uninstall-launchd.sh` or Ctrl+C). Restore refuses to run while `/api/health` is up, writes a `pre-restore-*.db` safety copy, and requires `--yes`:
+  ```bash
+  npm run db:restore -- --from data/backups/ai-collab-YYYYMMDD-HHMMSS.db --yes
   ```
 - **Inspect a slow or failed run's span timeline** (TTFT, stalls, rate limits, hooks):
   ```bash

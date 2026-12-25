@@ -15,7 +15,7 @@ Toggle any subset of `1`, `2`, or all `3` models from your phone or Mac to answe
 - **CLI-First, Zero-Surprise-Bill Design:** Reuses your personal local CLIs (`agy`, `claude`, `grok`) by default, supports official API keys as an opt-in fallback (`AUTO_API_FALLBACK=false` by default), and ships a zero-cost deterministic `mock` mode for demos and CI.
 - **Zero Standalone-App Pollution:** All conversation history, Room Briefs, Context Profiles, and traces live strictly in AI-Collab's own `0600` local SQLite database (`data/ai-collab.db`). Opening your standalone Claude, Grok, or Antigravity apps remains untouched.
 - **Built for One-Handed Phone Use:** Standalone installable PWA (`display: standalone`) with `visualViewport` keyboard clearance, thumb-dock agent chips, synthesis-first Council reading cards, tappable Decision Chips, offline read cache, and lock-screen-safe Web Push notifications.
-- **Private HTTPS Anywhere via Tailscale Serve:** Binds strictly to `127.0.0.1:8787` on your Mac and exposes private automatic TLS (`https://<your-mac>.<your-tailnet>.ts.net`) over your tailnet with **zero open ports** and active `Tailscale-Funnel-Request` blocking.
+- **Private HTTPS Anywhere via Tailscale Serve:** Binds strictly to `127.0.0.1:8787` on your Mac and exposes private automatic TLS (`https://<your-mac>.<your-tailnet>.ts.net`, or `:8443` when Funnel already owns 443) over your tailnet with **zero open ports** and active `Tailscale-Funnel-Request` blocking.
 - **Defense-in-Depth Subprocess Isolation:** Chat-only zero-tool CLI invocations, prompts passed over `stdin` (`shell: false`), allowlisted environments, external sandbox `cwd`, macOS Seatbelt (`sandbox-exec`) targeted-deny sandboxing, and built-in outbound secret guarding.
 
 ---
@@ -45,21 +45,30 @@ git clone https://github.com/DanielTomaro13/AI-Collab.git
 cd AI-Collab
 ./scripts/setup.sh
 
-# 2. Verify Node, installed CLIs, macOS Seatbelt, SQLite WAL, and Tailscale
+# 2. Configure .env for private Tailscale HTTPS access
+#    TAILSCALE_ALLOWED_LOGINS=owner@example.invalid
+#    ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net
+#    AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net
+
+# 3. Verify Node, installed CLIs, macOS Seatbelt, SQLite WAL, and Tailscale
 npm run doctor
 
-# 3. Configure .env (at minimum TAILSCALE_ALLOWED_LOGINS and ALLOWED_HOSTS for remote access)
-#    and build + start the production harness server on 127.0.0.1:8787
-npm run build && npm start
+# 4. One-shot Mac deploy (setup + production build + launchd), or build/start manually
+npm run deploy:mac
+# npm run build && npm start
 
-# 4. Expose privately to your tailnet over automatic HTTPS (never enable Funnel)
+# 5. Expose privately to your tailnet over automatic HTTPS (never enable Funnel)
 tailscale serve --bg http://127.0.0.1:8787
+# If Funnel or another Serve app already owns port 443, coexist on 8443 instead:
+# tailscale serve --bg --https=8443 http://127.0.0.1:8787
+# then set AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net:8443
+# and ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net:8443
 
-# 5. Pair your phone via single-use QR code or 6-digit PIN
+# 6. Pair your phone via single-use QR code or 6-digit PIN
 npm run auth:pair
 ```
 
-Scan the QR code from your phone on Tailscale, then **Add to Home Screen** (iOS Safari or Android Chrome). For a complete walkthrough—including macOS `launchd` background hosting and the iPhone Action Button Shortcut—see [`docs/phone-tailscale-setup.md`](docs/phone-tailscale-setup.md).
+Scan the QR code from your phone on Tailscale, then **Add to Home Screen** (iOS Safari or Android Chrome). On a Mac, open the **Tailscale HTTPS URL** in Safari and choose **File → Add to Dock**. Do **not** install the Mac app from `http://127.0.0.1:8787`. For a complete walkthrough—including macOS `launchd` background hosting and the iPhone Action Button Shortcut—see [`docs/phone-tailscale-setup.md`](docs/phone-tailscale-setup.md).
 
 ---
 
@@ -104,7 +113,8 @@ flowchart LR
 | **Work It Out (`council`)** | **R1:** Isolated drafts (hidden from peers, live-streamed to you) with `Proceed with 2` escape hatch. **R2:** Per-reviewer shuffled XML-fenced cross-critique with anti-sycophancy rubric. **Synthesis:** Fresh-context Moderator produces a **Verdict Banner** (`Unanimous` / `Majority` / `Split`), **Decision Chips**, and optional `Apply to Brief` patch. | High-stakes decisions, architecture reviews, red-teaming, or fact-checking. Supports Lens Presets (`Balanced Council`, `Red Team / Skeptic`, `Architect vs Pragmatist`, `Strict Fact-Check`). |
 | **`Work It Out →`** | Promotes an existing Parallel turn's completed answers directly into Council Round 2 Cross-Critique + Synthesis—skipping Round 1! | When parallel answers disagree and you want the models to resolve it without paying for Round 1 twice. |
 | **Relay (`relay`)** | Sequential `1 → 2 → 3` handoff with customizable step roles (e.g., `Draft → Critique → Refine`) and explicit `paused_on_error` Retry/Skip recovery. | Iterative refinement pipelines where each model builds on the prior step. |
-| **Steer Gate** | Queue a mid-run interjection while Round 1 is still streaming without killing in-flight drafts. Late steers automatically promote to `synthesis` or `next_round`. | Adding a forgotten constraint mid-Council without starting over. |
+| **Steer Gate** | Queue a mid-run interjection while Round 1 is still streaming without killing in-flight drafts. The server reports `appliedTo` as `r2`, `synthesis`, `next_round`, or `interrupt`. | Adding a forgotten constraint mid-Council without starting over. |
+| **Image attachments** | Photos/screenshots can be attached in the composer. CLI adapters declare `supportsImages: false` and ignore images; use API or mock transport when a turn must see the image. | Sending a screenshot to a vision-capable API/mock agent. |
 | **Room Brief (`brief_md`)** | A pinned 4-heading Markdown Decision Ledger (`Goal & Constraints`, `Locked Decisions`, `Open Questions`, `Working Plan`) injected read-only ahead of thread history (exempt from rolling-summary drift). | Keeping long multi-turn threads anchored to agreed decisions; update manually or via 1-tap `Apply to Brief`. |
 | **Context Profiles** | Local `user_default` (2k chars) and per-thread `project` briefs (4k chars) stored strictly in `data/ai-collab.db`. | Reusing personal preferences or project context across threads with zero leakage into standalone apps. |
 | **`@mentions`** | Inline `@antigravity`, `@claude`, `@grok`, or `@all` overrides the active agent chips for a single turn (ignored inside code blocks and email addresses). | Quickly directing a single follow-up without toggling chips. |
@@ -119,8 +129,9 @@ flowchart LR
 | **Setup** | Install CLIs & run `claude login` / `agy login` / `grok login`. | Add API key(s) to `.env` and set `AI_COLLAB_DEFAULT_TRANSPORT=api` (or per-provider `*_TRANSPORT=api`). | Zero setup (`npm run dev:mock`). |
 | **Cold-Start Latency** | ~1.5–4s per spawned CLI process (one-shot stateless in v1; <500ms warm ACP pool planned for v2). | Sub-second HTTPS streaming. | Instant deterministic streaming. |
 | **Isolation & Safety** | Chat-only zero-tool flags, `stdin` prompts, external sandbox `cwd`, allowlisted `env`, macOS Seatbelt (`sandbox-exec`). | Direct HTTPS JSON/SSE calls; no child process spawned. | In-process TypeScript generator. |
-| **Auth Expiry & Quotas** | Rolling subscription caps tracked in SQLite (`CLI_SUBSCRIPTION_CAP` countdown badge); periodic CLI OAuth re-login. | API key stays valid until revoked; standard RPM/TPM rate limits. | Never expires. |
-| **Intended Audience / CI** | Personal single-user local Mac hosting. | Multi-user / team deployments, opt-in `Retry via API ($)` fallback, or headless servers. | Local UI dev, public demos, and CI (`npm test`, `npm run test:e2e`). |
+| **Auth Expiry & Quotas** | Rolling subscription caps tracked in SQLite (`CLI_SUBSCRIPTION_CAP` countdown badge); periodic CLI OAuth re-login (`npm run grok:login` uses isolated `GROK_HOME=data/grok-home`). | API key stays valid until revoked; standard RPM/TPM rate limits. | Never expires. |
+| **Image attachments** | CLI adapters declare `supportsImages: false`; attached photos are ignored by CLI turns. | Supported (`supportsImages: true`). | Supported in mock mode. |
+| **Intended Audience / CI** | Personal single-user local Mac hosting. | Multi-user / team deployments, opt-in `Retry via API ($)` fallback, image attachments, or headless servers. | Local UI dev, public demos, and CI (`npm test`, `npm run test:e2e`). |
 
 ---
 
@@ -131,6 +142,8 @@ flowchart LR
 - **Zero-Tool Child Sandboxing:** Child CLIs run with `shell: false`, prompts over `stdin`, scrubbed environments, external `0700` sandbox `cwd`, and macOS Seatbelt targeted-deny SBPL blocking `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `data/ai-collab.db`, `.env`, and sibling provider configs.
 - **Strict Browser Hardening:** Zero-`'unsafe-inline'` CSP, `Referrer-Policy: no-referrer`, DOMPurify HTML sanitization forbidding `img`/`svg`/`iframe` (preventing Markdown tracking-pixel exfiltration), and shell-only Service Worker caching (never caching `/api/*` or SSE).
 - **Outbound Secret Guardrail:** Built-in `before_turn` hook (`SECRET_GUARD_MODE=block|redact|warn|off`) catches accidentally pasted API keys or PEM private keys before they leave your Mac.
+
+In the PWA, open **Settings** and use the **General**, **Phone & Devices**, and **Shortcuts** tabs. Push lives under **General → Lock-Screen-Safe Push Alerts** with the **Enable Push** button.
 
 Read the full threat model and personal-CLI vs. multi-user API ToS boundary in [`SECURITY.md`](SECURITY.md).
 
@@ -143,8 +156,8 @@ Read the full threat model and personal-CLI vs. multi-user API ToS boundary in [
 | **[Architecture Guide](docs/architecture.md)** | Harness layers, Parallel/Council/Relay state machine, partial-failure matrix, XML nonce fencing, 3-tier context budgeting, macOS Seatbelt SBPL, Node `node:sqlite` WAL & `reconcileOnBoot()`, hooks, JSONL traces, and v2 ACP roadmap. |
 | **[API & SSE Reference](docs/api-reference.md)** | Complete REST API endpoints, thread-scoped SSE protocol, `Last-Event-ID` zero-gap replay, `sync_required` floor, heartbeats, `ApiErrorEnvelope`, and full `ERROR_CODES` table. |
 | **[Provider Adapters Guide](docs/adapters.md)** | `ProviderAdapter` contract, subprocess safety invariants, subscription circuit breakers, why Claude uses `stream-json` (not `--bare`), v2 generic ACP Registry support, and a step-by-step guide to adding a 4th provider. |
-| **[Phone & Tailscale Setup](docs/phone-tailscale-setup.md)** | MagicDNS + HTTPS certificates, `tailscale serve`, QR/PIN pairing, iOS Safari & Android Chrome Home Screen install, Web Push, macOS `launchd` (`Aqua`) service, and the 4-step iPhone Action Button Shortcut. |
-| **[Troubleshooting Guide](docs/troubleshooting.md)** | Practical fixes for iOS PWA stale caches, Tailscale HTTPS/Funnel recovery, `launchd` Keychain `Aqua` & `PATH` issues, MacBook sleep/`caffeinate`, CLI OAuth expiry, Seatbelt exit 71, and PIN lockout recovery. |
+| **[Phone & Tailscale Setup](docs/phone-tailscale-setup.md)** | MagicDNS + HTTPS certificates, `tailscale serve` (including `--https=8443` Funnel coexistence), QR/PIN pairing, iOS Safari Home Screen install, Mac Safari **File → Add to Dock**, Web Push, macOS `launchd` (`Aqua`) service, and the 4-step iPhone Action Button Shortcut. |
+| **[Troubleshooting Guide](docs/troubleshooting.md)** | Practical fixes for iOS PWA stale caches, Tailscale HTTPS/Funnel recovery, `launchd` Keychain `Aqua` & `PATH` issues, MacBook sleep/`caffeinate`, CLI OAuth expiry, Seatbelt exit 71, PIN lockout recovery, and `npm run db:backup` / `npm run db:restore`. |
 | **[Security Policy](SECURITY.md)** | Threat model, vulnerability reporting, and personal CLI vs. multi-user API boundaries. |
 | **[Contributing Guide](CONTRIBUTING.md)** | 30-second mock dev workflow, 7-layer test commands, secret hygiene checklist, and PR process. |
 

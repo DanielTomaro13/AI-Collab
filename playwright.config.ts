@@ -26,7 +26,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'npx tsx --disable-warning=ExperimentalWarning src/server/index.ts',
-    url: `${E2E_BASE_URL}/api/health`,
+    url: `${E2E_BASE_URL}/`,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
     env: {

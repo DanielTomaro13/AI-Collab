@@ -43,8 +43,10 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 
 ### 2. Tailscale Serve Only — Never Enable Tailscale Funnel
 - Private remote HTTPS access is designed exclusively for **Tailscale Serve** (`tailscale serve --bg http://127.0.0.1:8787`), which serves `https://<your-mac>.<your-tailnet>.ts.net` **only to devices on your private tailnet**.
-- **`tailscale funnel` must NEVER be enabled for AI-Collab.** Tailscale Funnel exposes a local service to the public internet, bypassing tailnet membership.
+- If Tailscale Funnel or another Serve app already occupies port **443**, publish AI-Collab on **8443** instead of clobbering that listener: `tailscale serve --bg --https=8443 http://127.0.0.1:8787`, then set `AI_COLLAB_PUBLIC_URL` and `ALLOWED_HOSTS` to the `:8443` origin.
+- **`tailscale funnel` must NEVER be enabled for AI-Collab's own Serve port.** Tailscale Funnel exposes a local service to the public internet, bypassing tailnet membership. An unrelated Funnel on a different port is a warning, not permission to Funnel AI-Collab.
 - As an active fail-safe, AI-Collab inspects every incoming request and **immediately rejects any request carrying the `Tailscale-Funnel-Request` header with HTTP `403 Forbidden`** while logging a high-severity warning.
+- `scripts/uninstall-launchd.sh --disable-tailscale` turns off only AI-Collab's Serve HTTPS port (from `AI_COLLAB_PUBLIC_URL`, default 443) and never runs global `tailscale serve off`.
 
 ### 3. Dual-Layer Authentication (AND, Never OR)
 - Remote sessions require **both** layers simultaneously:
@@ -57,7 +59,7 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 ### 4. Chat-Only, Tool-Less Child CLI Defaults
 - In v1, AI-Collab invokes provider CLIs (`claude`, `agy`, `grok`) strictly in **non-interactive, chat-only, tool-less modes**—no shell execution, no file editing, no MCP servers, and no slash commands.
 - All subprocesses are spawned with `shell: false`, detached process groups (`-pgid` reaping), and prompts streamed via **`stdin`** (preventing `--flag` injection, shell metacharacter interpretation, `ARG_MAX` truncation, and prompt leakage in `ps`).
-- Child processes receive a **minimal allowlisted environment** (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR`, plus only that specific adapter's required variables). Server secrets (`SESSION_SECRET`, `VAPID_PRIVATE_KEY`), unrelated cloud credentials (`AWS_*`, `GH_TOKEN`, `SSH_AUTH_SOCK`), and sibling provider API keys are never inherited.
+- Child processes receive a **minimal allowlisted environment** (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR`, plus only that specific adapter's required variables). Unrelated cloud credentials (`AWS_*`, `GH_TOKEN`, `SSH_AUTH_SOCK`) and sibling provider API keys are never inherited. AI-Collab does not use `SESSION_SECRET` or `VAPID_PRIVATE_KEY` environment variables; session cookies are hashed in SQLite, the Mac CLI token lives in `data/cli-token`, and the Web Push VAPID keypair is auto-generated into `data/vapid.json`.
 - Child processes execute inside an empty external sandbox working directory (`~/.local/state/ai-collab/sandbox`, `0700`, non-symlink) placed outside this repository so CLIs walking parent directories cannot discover `.git`, `.env`, `CLAUDE.md`, or `.mcp.json`.
 
 ### 5. macOS Seatbelt Isolation (`sandbox-exec`)
@@ -90,7 +92,7 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 
 Before hosting AI-Collab for daily mobile use:
 1. Run `npm run doctor -- --redact` and confirm zero security warnings.
-2. Confirm `tailscale funnel status` shows Funnel is disabled and only `tailscale serve` is active.
+2. Confirm Funnel is not enabled on AI-Collab's Serve port (`tailscale funnel status`). An unrelated Funnel on another port should stay off AI-Collab; if 443 is occupied, use `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
 3. Confirm `AI_COLLAB_DEV_NO_AUTH=false`, `ALLOW_NON_LOOPBACK=false`, and `SANDBOX_MODE=strict` (under `launchd`).
 4. Confirm `TAILSCALE_ALLOWED_LOGINS` is restricted exclusively to your own Tailscale login.
 5. Periodically audit paired devices and automation tokens via the Settings UI or `npm run auth:revoke`.

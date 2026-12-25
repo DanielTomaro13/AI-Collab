@@ -52,7 +52,7 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
    - Validate model IDs through `SafeModelIdSchema` (`/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/`).
 2. **Minimal Allowlisted `env` (`buildScrubbedEnv()`):**
    - Never spread `process.env`. Only `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` plus explicitly allowlisted provider-only variables (e.g., `AGY_CLI_DISABLE_AUTO_UPDATE=1`, `GROK_HOME`, `GROK_SUBAGENTS=0`) are passed to children.
-   - Server secrets (`VAPID_PRIVATE_KEY`, `SESSION_SECRET`), cloud credentials (`AWS_*`, `GH_TOKEN`, `SSH_AUTH_SOCK`), and sibling provider API keys are never exposed to child CLIs.
+   - Cloud credentials (`AWS_*`, `GH_TOKEN`, `SSH_AUTH_SOCK`) and sibling provider API keys are never exposed to child CLIs. AI-Collab does not define `SESSION_SECRET` or `VAPID_PRIVATE_KEY` env vars; VAPID keys are stored in `data/vapid.json`.
 3. **External Non-Symlink Sandbox `cwd` (`ensureExternalSandboxDir()`):**
    - Runs every CLI inside `~/.local/state/ai-collab/sandbox` (`0700`, verified non-symlink, strictly outside the repository working directory) so coding CLIs walking *up* parent directories never discover `.git`, `.env`, `CLAUDE.md`, or `.mcp.json`.
 4. **Targeted-Deny macOS Seatbelt (`wrapWithSeatbelt()`):**
@@ -71,7 +71,7 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 | Provider | CLI Invocation Strategy | App-Isolation Mechanism | API Fallback |
 | :--- | :--- | :--- | :--- |
 | **Claude** (`src/server/adapters/claude.ts`) | `claude -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence --no-chrome --disable-slash-commands --strict-mcp-config --setting-sources "" --tools "" --system-prompt "<lean>" --effort <low\|high> --fallback-model <id>` | `--no-session-persistence --setting-sources "" --tools ""` writes **zero** files to `~/.claude/projects`. | Anthropic Messages API (`ANTHROPIC_API_KEY`) |
-| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=1 agy -p --output-format stream-json --disable-slash-commands --print-timeout 120` | Headless `agy -p` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. | Gemini API (`GEMINI_API_KEY`) |
+| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=1 agy -p --output-format stream-json --disable-slash-commands --print-timeout 180 --model <fast\|deep>` (`--print-timeout` defaults to **180** seconds from `WALL_TIMEOUT_MS=180000`; `--model` is always passed) | Headless `agy -p` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. CLI mode sets `supportsImages: false`. | Gemini API (`GEMINI_API_KEY`) |
 | **Grok** (`src/server/adapters/grok.ts`) | `GROK_HOME="<data>/grok-home" GROK_SUBAGENTS=0 grok -p --output-format streaming-json --permission-mode dontAsk --no-alt-screen --no-auto-update --cwd "<sandbox>"` | Isolated `0700` `data/grok-home` with auto-generated deny-all `config.toml` (`action = "deny"` for `tool = "*"`); keeps `~/.grok` and Grok apps untouched. | xAI Chat Completions API (`XAI_API_KEY`) |
 
 ### Why Claude Uses `stream-json` and NEVER `--bare` in Subscription Mode
