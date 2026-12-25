@@ -1150,6 +1150,76 @@ describe('Layer 4: API, SSE, Shortcuts & Concurrency Integration', () => {
       );
       expect(postSteerRes.status).toBe(202);
       expect(postSteerRes.body.appliedTo).toBe('next_round');
+
+      const nextRoundRes = await apiJson<{ ok: boolean; run: RunRecord }>(
+        server.baseUrl,
+        `/api/runs/${runId}/round`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      expect(nextRoundRes.status).toBe(202);
+      await server.engine.waitForRun(runId);
+
+      const nextRoundSynth = [...capturedSynthesisPrompts]
+        .reverse()
+        .find((c) => c.runId === runId);
+      expect(nextRoundSynth?.prompt).toContain('Include rollback metrics in the next round.');
+    });
+
+    it('applies a mid-R1 Steer Gate interjection to Round 2 with appliedTo r2', async () => {
+      agyAdapter.setFaultOptions({ delayMs: 25, chunkSize: 20 });
+      claudeAdapter.setFaultOptions({ delayMs: 25, chunkSize: 20 });
+
+      const thread = await createThread({
+        title: 'Mid R1 Steer Gate',
+        defaultMode: 'council',
+        defaultAgents: ['antigravity', 'claude'],
+      });
+      const sse = await openSSE(`${server.baseUrl}/api/threads/${thread.id}/events`);
+
+      const startRes = await apiJson<{ run: RunRecord }>(
+        server.baseUrl,
+        `/api/threads/${thread.id}/runs`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: 'Design a bounded retry budget for mobile uploads.',
+            mode: 'council',
+            selectedAgents: ['antigravity', 'claude'],
+          }),
+        },
+      );
+      expect(startRes.status).toBe(202);
+      const runId = startRes.body.run.id;
+
+      await sse.waitFor(
+        (ev) =>
+          ev.parsed?.type === 'round.started' &&
+          ev.parsed.runId === runId &&
+          (ev.parsed.payload.round as RunRoundRecord | undefined)?.roundKind === 'independent',
+      );
+
+      const steerRes = await apiJson<{ ok: boolean; appliedTo: string }>(
+        server.baseUrl,
+        `/api/runs/${runId}/interject`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: 'Keep the retry budget under 3 attempts.',
+            mode: 'steer',
+          }),
+        },
+      );
+      expect(steerRes.status).toBe(202);
+      expect(steerRes.body.appliedTo).toBe('r2');
+
+      await sse.waitFor((ev) => ev.parsed?.type === 'run.completed' && ev.parsed.runId === runId);
+      sse.close();
+      await sse.done;
+
+      const steerApplied = sse.events.find(
+        (e) => e.parsed?.type === 'steer.applied' && e.parsed.payload.appliedTo === 'r2',
+      );
+      expect(steerApplied).toBeDefined();
     });
 
     it('supports POST /api/runs/:id/proceed ("Proceed with 2") early escape hatch cleanly', async () => {
@@ -1303,7 +1373,12 @@ describe('Layer 4: API, SSE, Shortcuts & Concurrency Integration', () => {
       const promotedRoundKinds = afterPromote.rounds
         .filter((r) => r.runId === promotedRun.id)
         .map((r) => r.roundKind);
-      expect(promotedRoundKinds).toEqual(['critique', 'synthesis']);
+      expect(promotedRoundKinds).toEqual(['independent', 'critique', 'synthesis']);
+
+      const promotedR1 = afterPromote.messages.filter(
+        (m) => m.runId === promotedRun.id && m.kind === 'reply' && m.status === 'completed',
+      );
+      expect(promotedR1.map((m) => m.agentId).sort()).toEqual(['antigravity', 'claude', 'grok']);
 
       const synthMsg = afterPromote.messages.find(
         (m) => m.runId === promotedRun.id && m.kind === 'synthesis' && m.status === 'completed',
@@ -1429,6 +1504,20 @@ describe('Layer 4: API, SSE, Shortcuts & Concurrency Integration', () => {
 
       const pausedSnap = await getThreadSnapshot(thread.id);
       expect(pausedSnap.runs.find((r) => r.id === runId)?.status).toBe('paused_on_error');
+
+      const conflictRes = await apiJson<{ activeRunId?: string }>(
+        server.baseUrl,
+        `/api/threads/${thread.id}/runs`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: 'This prompt must wait until the paused Relay is resolved.',
+            mode: 'parallel',
+          }),
+        },
+      );
+      expect(conflictRes.status).toBe(409);
+      expect(conflictRes.body.activeRunId).toBe(runId);
 
       // Heal Step 2 provider and resume with `retry`
       claudeAdapter.clearFaultOptions();

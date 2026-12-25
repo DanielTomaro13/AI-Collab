@@ -1082,12 +1082,17 @@ export class Repository {
         }
       }
 
-      // 2. Enforce single active run per thread
+      // 2. Enforce single active run per thread (paused Relay still holds the lock)
       const status: RunStatus = input.status ?? 'queued';
-      if (status === 'queued' || status === 'running' || status === 'waiting_steer') {
+      if (
+        status === 'queued' ||
+        status === 'running' ||
+        status === 'waiting_steer' ||
+        status === 'paused_on_error'
+      ) {
         const active = this.db.get<RunRow>(
           `SELECT * FROM runs
-           WHERE thread_id = ? AND status IN ('queued', 'running', 'waiting_steer')
+           WHERE thread_id = ? AND status IN ('queued', 'running', 'waiting_steer', 'paused_on_error')
            LIMIT 1`,
           input.threadId,
         );
@@ -1161,9 +1166,18 @@ export class Repository {
   getActiveRun(threadId: string): RunRecord | undefined {
     const row = this.db.get<RunRow>(
       `SELECT * FROM runs
-       WHERE thread_id = ? AND status IN ('queued', 'running', 'waiting_steer')
+       WHERE thread_id = ? AND status IN ('queued', 'running', 'waiting_steer', 'paused_on_error')
        LIMIT 1`,
       threadId,
+    );
+    return row ? mapRun(row) : undefined;
+  }
+
+  getRunByIdempotencyKey(threadId: string, idempotencyKey: string): RunRecord | undefined {
+    const row = this.db.get<RunRow>(
+      'SELECT * FROM runs WHERE thread_id = ? AND idempotency_key = ?',
+      threadId,
+      idempotencyKey,
     );
     return row ? mapRun(row) : undefined;
   }
@@ -1899,6 +1913,16 @@ export class Repository {
 
       return events;
     });
+  }
+
+  listEventsForRun(runId: string): ThreadSSEEvent[] {
+    const rows = this.db.all<RunEventRow>(
+      `SELECT * FROM run_events
+       WHERE run_id = ?
+       ORDER BY seq ASC`,
+      runId,
+    );
+    return rows.map(mapRunEvent);
   }
 
   getEventsAfter(threadId: string, afterSeq: number, limit = 1000): ThreadSSEEvent[] {

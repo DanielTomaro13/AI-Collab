@@ -24,6 +24,7 @@ import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
 import type { OrchestrationEngine } from '../orchestrator/engine.js';
+import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { validatePushEndpointWithDns, type WebPushService } from '../push/web-push.js';
 import {
   PairingRateLimiter,
@@ -959,10 +960,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/profiles', authed, async (c) => {
     const body = await parseJsonBody(c, CreateProfileSchema);
+    const guarded = applySecretGuardToStoredText(body.contentMd, config.secretGuardMode);
     const profile = repo.createProfile({
       name: body.name,
       kind: body.kind,
-      contentMd: body.contentMd,
+      contentMd: guarded.text,
     });
     return c.json({ profile }, 201);
   });
@@ -991,7 +993,14 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       });
     }
 
-    const profile = repo.updateProfile(id, body);
+    const guardedBody =
+      body.contentMd !== undefined
+        ? {
+            ...body,
+            contentMd: applySecretGuardToStoredText(body.contentMd, config.secretGuardMode).text,
+          }
+        : body;
+    const profile = repo.updateProfile(id, guardedBody);
     return c.json({ profile });
   });
 
@@ -1103,7 +1112,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       });
     }
     const body = await parseJsonBody(c, UpdateBriefSchema);
-    const thread = repo.updateBrief(id, body.briefMd);
+    const guarded = applySecretGuardToStoredText(body.briefMd, config.secretGuardMode);
+    const thread = repo.updateBrief(id, guarded.text);
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,

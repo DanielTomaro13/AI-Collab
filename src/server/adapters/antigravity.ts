@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { ERROR_CODES } from '../../shared/errors.js';
 import {
@@ -13,7 +12,11 @@ import {
 } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
-import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import {
+  ensureExternalSandboxDir,
+  ensureIsolatedProviderDir,
+  wrapWithSeatbelt,
+} from '../sandbox/seatbelt.js';
 import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
 import {
   probeCliBinary,
@@ -449,7 +452,10 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
         repoDir: process.cwd(),
-        providerWriteDir: path.join(os.homedir(), '.antigravity'),
+        providerWriteDir: ensureIsolatedProviderDir(
+          this.config.paths.antigravityHomeDir,
+          'antigravity',
+        ),
       });
     } catch (err) {
       yield {
@@ -478,7 +484,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       runId: req.runId,
       messageId: runtimeOpts?.messageId,
       provider: 'antigravity',
-      cmdBasename: path.basename(resolvedBinary),
+      cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
       extraEnv: {
         AGY_CLI_DISABLE_AUTO_UPDATE: '1',
       },

@@ -25,6 +25,7 @@ export interface WrapWithSeatbeltOptions {
   appDataDir: string;
   repoDir: string;
   providerWriteDir: string;
+  providerAuthDir?: string;
   homeDir?: string;
   tmpDir?: string;
   profilePath?: string;
@@ -43,6 +44,7 @@ export interface SeatbeltParams {
   SANDBOX_DIR: string;
   TMP_DIR: string;
   PROVIDER_WRITE_DIR: string;
+  PROVIDER_AUTH_DIR: string;
   APP_DATA_DIR: string;
   REPO_DIR: string;
   DENY_SIBLING_1: string;
@@ -303,12 +305,11 @@ export async function probeSeatbelt(): Promise<SeatbeltProbeResult> {
 
 function resolveSiblingDenyDirs(
   provider: ProviderId,
-  realHomeDir: string,
   realAppDataDir: string,
 ): [string, string] {
-  const claudeDir = canonicalizePath(path.join(realHomeDir, '.claude'));
+  const claudeDir = canonicalizePath(path.join(realAppDataDir, 'claude-home'));
   const grokDir = canonicalizePath(path.join(realAppDataDir, 'grok-home'));
-  const antigravityDir = canonicalizePath(path.join(realHomeDir, '.antigravity'));
+  const antigravityDir = canonicalizePath(path.join(realAppDataDir, 'antigravity-home'));
 
   switch (provider) {
     case 'claude':
@@ -320,6 +321,62 @@ function resolveSiblingDenyDirs(
   }
 }
 
+function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, realAppDataDir: string): string {
+  switch (provider) {
+    case 'claude':
+      return canonicalizePath(path.join(realHomeDir, '.claude'));
+    case 'antigravity':
+      return canonicalizePath(path.join(realHomeDir, '.antigravity'));
+    case 'grok':
+      return canonicalizePath(path.join(realAppDataDir, 'grok-home'));
+  }
+}
+
+/**
+ * Ensures an isolated provider write directory exists under `data/` with 0700
+ * permissions and is not a symlink. Returns the canonical path.
+ */
+export function ensureIsolatedProviderDir(dirPath: string, provider: ProviderId): string {
+  const absDir = path.resolve(dirPath);
+  try {
+    const stat = fs.lstatSync(absDir);
+    if (stat.isSymbolicLink()) {
+      throw new AppError({
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: `Isolated ${provider} directory must not be a symbolic link.`,
+        provider,
+        status: 500,
+        retryable: false,
+      });
+    }
+    if (!stat.isDirectory()) {
+      throw new AppError({
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: `Isolated ${provider} path exists but is not a directory.`,
+        provider,
+        status: 500,
+        retryable: false,
+      });
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') {
+      throw new AppError({
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: `Failed to inspect isolated ${provider} directory: ${(err as Error).message}`,
+        provider,
+        status: 500,
+        retryable: false,
+      });
+    }
+    fs.mkdirSync(absDir, { recursive: true, mode: 0o700 });
+  }
+
+  fs.chmodSync(absDir, 0o700);
+  return fs.realpathSync(absDir);
+}
+
 /**
  * Builds canonicalized Seatbelt `-D` parameter values for a given provider.
  */
@@ -329,6 +386,7 @@ export function buildSeatbeltParams(opts: {
   appDataDir: string;
   repoDir: string;
   providerWriteDir: string;
+  providerAuthDir?: string;
   homeDir?: string;
   tmpDir?: string;
 }): SeatbeltParams {
@@ -359,13 +417,21 @@ export function buildSeatbeltParams(opts: {
     });
   }
 
-  const [sibling1, sibling2] = resolveSiblingDenyDirs(opts.provider, realHomeDir, realAppDataDir);
+  const realProviderAuthDir = assertSafeParamValue(
+    'PROVIDER_AUTH_DIR',
+    canonicalizePath(
+      opts.providerAuthDir ?? defaultProviderAuthDir(opts.provider, realHomeDir, realAppDataDir),
+    ),
+  );
+
+  const [sibling1, sibling2] = resolveSiblingDenyDirs(opts.provider, realAppDataDir);
 
   return {
     HOME_DIR: realHomeDir,
     SANDBOX_DIR: realSandboxDir,
     TMP_DIR: realTmpDir,
     PROVIDER_WRITE_DIR: realProviderWriteDir,
+    PROVIDER_AUTH_DIR: realProviderAuthDir,
     APP_DATA_DIR: realAppDataDir,
     REPO_DIR: realRepoDir,
     DENY_SIBLING_1: assertSafeParamValue('DENY_SIBLING_1', sibling1),
@@ -441,6 +507,7 @@ export async function wrapWithSeatbelt(
     appDataDir: opts.appDataDir,
     repoDir: opts.repoDir,
     providerWriteDir: opts.providerWriteDir,
+    providerAuthDir: opts.providerAuthDir,
     homeDir: opts.homeDir,
     tmpDir: opts.tmpDir,
   });
@@ -456,6 +523,8 @@ export async function wrapWithSeatbelt(
     `TMP_DIR=${params.TMP_DIR}`,
     '-D',
     `PROVIDER_WRITE_DIR=${params.PROVIDER_WRITE_DIR}`,
+    '-D',
+    `PROVIDER_AUTH_DIR=${params.PROVIDER_AUTH_DIR}`,
     '-D',
     `APP_DATA_DIR=${params.APP_DATA_DIR}`,
     '-D',

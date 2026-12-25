@@ -30,6 +30,8 @@ export interface AppPaths {
   logsDir: string;
   attachmentsDir: string;
   grokHomeDir: string;
+  claudeHomeDir: string;
+  antigravityHomeDir: string;
   vapidPath: string;
   cliTokenPath: string;
   pidLockPath: string;
@@ -360,6 +362,8 @@ export function loadConfig(
     logsDir: path.join(dataDir, 'logs'),
     attachmentsDir: path.join(dataDir, 'attachments'),
     grokHomeDir: path.join(dataDir, 'grok-home'),
+    claudeHomeDir: path.join(dataDir, 'claude-home'),
+    antigravityHomeDir: path.join(dataDir, 'antigravity-home'),
     vapidPath: path.join(dataDir, 'vapid.json'),
     cliTokenPath: path.join(dataDir, 'cli-token'),
     pidLockPath: path.join(dataDir, 'server.pid'),

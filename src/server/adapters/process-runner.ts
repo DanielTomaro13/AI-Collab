@@ -542,6 +542,22 @@ function isPidAlive(pid: number): boolean {
  * never throw synchronously or get misclassified as `'not_found'`.
  */
 export async function inspectPidCommand(pid: number): Promise<InspectPidCommandResult> {
+  // Prefer /proc on Linux so long sandbox-exec command lines are never truncated.
+  const procCmdline = `/proc/${pid}/cmdline`;
+  try {
+    if (fs.existsSync(procCmdline)) {
+      const raw = fs.readFileSync(procCmdline);
+      if (raw.length > 0) {
+        const command = raw.toString('utf8').replace(/\0/g, ' ').trim();
+        if (command.length > 0) {
+          return { status: 'ok', command };
+        }
+      }
+    }
+  } catch {
+    // Fall through to `ps` (macOS has no /proc).
+  }
+
   const psBin = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
   return new Promise<InspectPidCommandResult>((resolve) => {
     let settled = false;
@@ -561,7 +577,8 @@ export async function inspectPidCommand(pid: number): Promise<InspectPidCommandR
 
     let child: ChildProcess;
     try {
-      child = spawn(psBin, ['-o', 'command=', '-p', String(pid)], {
+      // `-ww` disables `ps` column truncation so wrapped sandbox-exec argv stays intact.
+      child = spawn(psBin, ['-ww', '-o', 'command=', '-p', String(pid)], {
         shell: false,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: { PATH: '/bin:/usr/bin' },
@@ -586,7 +603,7 @@ export async function inspectPidCommand(pid: number): Promise<InspectPidCommandR
 
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
-      if (out.length < 4096) {
+      if (out.length < 65_536) {
         out += chunk;
       }
     });
@@ -639,6 +656,22 @@ function commandMatchesExpectedBasename(observedCommand: string, expectedBasenam
   for (const token of tokens) {
     const base = path.basename(token).toLowerCase();
     if (base === cleanExpected) {
+      return true;
+    }
+  }
+
+  // Seatbelt wraps the real CLI as `/usr/bin/sandbox-exec -f ... -- <cli> ...`.
+  // Older `ps` implementations truncate long command lines before the inner binary,
+  // so a registered CLI basename must still match a live sandbox-exec wrapper.
+  const executable = tokens[0] ? path.basename(tokens[0]).toLowerCase() : '';
+  if (executable === 'sandbox-exec' || observedCommand.toLowerCase().includes('sandbox-exec')) {
+    if (cleanExpected === 'sandbox-exec') {
+      return true;
+    }
+    const looksTruncated =
+      observedCommand.length >= 4096 ||
+      (!observedCommand.includes(' -- ') && !observedCommand.includes(`/${cleanExpected}`));
+    if (looksTruncated) {
       return true;
     }
   }

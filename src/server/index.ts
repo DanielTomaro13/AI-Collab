@@ -31,6 +31,8 @@ import { createApp, type CreateAppResult } from './routes/app.js';
 import { createPairingOffer, ensureCliToken, resolvePublicBaseUrl } from './security/auth.js';
 
 const WAL_CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const RUN_EVENT_PRUNE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const RUN_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export interface StartServerOptions {
   /** Pre-built config (takes precedence over `envOverrides`). */
@@ -120,6 +122,13 @@ async function printInitialPairingBanner(
       '',
     ].join('\n');
 
+    if (!process.stderr.isTTY) {
+      logger.info('startup_pairing_required', {
+        hint: 'Pairing PIN/QR suppressed because stderr is not a TTY. Run `npm run auth:pair` to pair a device.',
+      });
+      return;
+    }
+
     process.stderr.write(banner);
   } catch (err) {
     logger.warn('startup_pairing_qr_failed', {
@@ -141,6 +150,8 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   ensurePrivateDir(config.paths.logsDir);
   ensurePrivateDir(config.paths.attachmentsDir);
   ensurePrivateDir(config.paths.grokHomeDir);
+  ensurePrivateDir(config.paths.claudeHomeDir);
+  ensurePrivateDir(config.paths.antigravityHomeDir);
   ensurePrivateDir(config.paths.sandboxDir);
 
   // 2. Single-instance PID lock
@@ -154,6 +165,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   let adapters: AdapterRegistry | null = null;
   let caffeinate: CaffeinateHandle | null = null;
   let walCheckpointTimer: ReturnType<typeof setInterval> | null = null;
+  let runEventPruneTimer: ReturnType<typeof setInterval> | null = null;
 
   try {
     const logger = createLogger(config.logLevel, path.join(config.paths.logsDir, 'server.log'));
@@ -326,6 +338,29 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       walCheckpointTimer.unref();
     }
 
+    // 15b. Periodic run_events pruning so streaming deltas cannot grow unbounded.
+    // pruneOldEvents() updates thread_event_floor.min_retained_seq before deleting.
+    const pruneRepo = repo;
+    runEventPruneTimer = setInterval(() => {
+      if (activeDb.isClosed) return;
+      try {
+        const result = pruneRepo.pruneOldEvents(Date.now() - RUN_EVENT_RETENTION_MS);
+        if (result.deletedCount > 0) {
+          logger.info('run_events_pruned', {
+            deletedCount: result.deletedCount,
+            updatedThreads: result.updatedThreads,
+          });
+        }
+      } catch (err) {
+        logger.warn('periodic_run_event_prune_failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }, RUN_EVENT_PRUNE_INTERVAL_MS);
+    if (typeof runEventPruneTimer.unref === 'function') {
+      runEventPruneTimer.unref();
+    }
+
     // 16. First-boot pairing QR + PIN when auth is enabled and zero active sessions exist
     if (!config.devNoAuth && !overrides.skipStartupQr) {
       const activeSessions = repo.listActiveSessions();
@@ -355,6 +390,11 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         if (walCheckpointTimer) {
           clearInterval(walCheckpointTimer);
           walCheckpointTimer = null;
+        }
+
+        if (runEventPruneTimer) {
+          clearInterval(runEventPruneTimer);
+          runEventPruneTimer = null;
         }
 
         // Stop accepting new HTTP connections while draining active runs
@@ -472,6 +512,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   } catch (err) {
     if (walCheckpointTimer) {
       clearInterval(walCheckpointTimer);
+    }
+    if (runEventPruneTimer) {
+      clearInterval(runEventPruneTimer);
     }
     if (caffeinate) {
       caffeinate.stop();

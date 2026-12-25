@@ -18,6 +18,7 @@
   (subpath (param "SANDBOX_DIR"))
   (subpath (param "TMP_DIR"))
   (subpath (param "PROVIDER_WRITE_DIR"))
+  (subpath (param "PROVIDER_AUTH_DIR"))
   (literal "/dev/null")
   (literal "/dev/tty"))
 
@@ -30,23 +31,30 @@
   (subpath (string-append (param "HOME_DIR") "/.kube"))
   (subpath (string-append (param "HOME_DIR") "/.netrc"))
   (subpath (string-append (param "HOME_DIR") "/.npmrc"))
-  (subpath (string-append (param "HOME_DIR") "/.config/gh"))
+  (subpath (string-append (param "HOME_DIR") "/.git-credentials"))
+  (subpath (string-append (param "HOME_DIR") "/.config"))
   (subpath (string-append (param "HOME_DIR") "/.grok"))
   (subpath (string-append (param "HOME_DIR") "/.gemini"))
+  (subpath (string-append (param "HOME_DIR") "/.claude"))
+  (subpath (string-append (param "HOME_DIR") "/.antigravity"))
   (subpath (string-append (param "HOME_DIR") "/Documents"))
   (subpath (string-append (param "HOME_DIR") "/Desktop"))
+  (subpath (string-append (param "HOME_DIR") "/Downloads"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Messages"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Mail"))
   (subpath (param "APP_DATA_DIR"))
   (subpath (param "REPO_DIR")))
 
 ;; 3. Allow stat() on the literal APP_DATA_DIR container (not its contents)
-;;    and re-allow reads of the child's own SANDBOX_DIR and PROVIDER_WRITE_DIR
-;;    (e.g., when PROVIDER_WRITE_DIR is an isolated subdir like grok-home).
+;;    and re-allow reads of the child's own SANDBOX_DIR, PROVIDER_WRITE_DIR,
+;;    and PROVIDER_AUTH_DIR (CLI login state such as ~/.claude).
 (allow file-read-metadata
   (literal (param "APP_DATA_DIR")))
 
 (allow file-read*
   (subpath (param "SANDBOX_DIR"))
-  (subpath (param "PROVIDER_WRITE_DIR")))
+  (subpath (param "PROVIDER_WRITE_DIR"))
+  (subpath (param "PROVIDER_AUTH_DIR")))
 
 ;; 4. Strictly deny reads and writes of sibling provider config directories
 ;;    (last-match-wins so sibling isolation cannot be overridden).

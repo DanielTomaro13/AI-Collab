@@ -582,7 +582,7 @@ export class GrokCliAdapter implements ProviderAdapter {
       runId: req.runId,
       messageId: runtimeOpts?.messageId,
       provider: 'grok',
-      cmdBasename: path.basename(resolvedBinary),
+      cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
       extraEnv: {
         GROK_HOME: grokHomeDir,
         GROK_SUBAGENTS: '0',

@@ -389,6 +389,7 @@ export class OrchestrationEngine {
   private readonly serverBootId: string;
 
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
+  private readonly pendingNextRoundSteersByRun = new Map<string, PendingSteer[]>();
   private readonly pausedRelays = new Map<string, RelayPausedState>();
   private readonly backgroundControllers = new Set<AbortController>();
   private readonly backgroundTasks = new Set<Promise<void>>();
@@ -470,8 +471,7 @@ export class OrchestrationEngine {
 
     // 1. Check Idempotency-Key deduplication early so 5G double-taps return the exact original run
     if (opts.idempotencyKey) {
-      const existingRuns = this.repo.listRuns(opts.threadId, 100);
-      const deduped = existingRuns.find((r) => r.idempotencyKey === opts.idempotencyKey);
+      const deduped = this.repo.getRunByIdempotencyKey(opts.threadId, opts.idempotencyKey);
       if (deduped) {
         const userMessage = deduped.triggerMsgId
           ? (this.repo.getMessage(deduped.triggerMsgId) ?? null)
@@ -607,8 +607,7 @@ export class OrchestrationEngine {
     const txResult = this.repo.db.transaction(() => {
       // Check idempotency key again inside BEGIN IMMEDIATE
       if (opts.idempotencyKey) {
-        const existingRuns = this.repo.listRuns(opts.threadId, 100);
-        const deduped = existingRuns.find((r) => r.idempotencyKey === opts.idempotencyKey);
+        const deduped = this.repo.getRunByIdempotencyKey(opts.threadId, opts.idempotencyKey);
         if (deduped) {
           const existingMsg = deduped.triggerMsgId
             ? (this.repo.getMessage(deduped.triggerMsgId) ?? null)
@@ -675,6 +674,7 @@ export class OrchestrationEngine {
       payload: {
         run: txResult.run,
         userMessage: txResult.userMessage,
+        promptMessage: txResult.userMessage,
       },
     });
 
@@ -935,9 +935,7 @@ export class OrchestrationEngine {
       handle.pendingSynthesisSteers.push({ messageId: message.id, content: cleanContent });
     } else {
       appliedTo = 'next_round';
-      if (handle) {
-        handle.pendingNextRoundSteers.push({ messageId: message.id, content: cleanContent });
-      }
+      this.persistNextRoundSteer(runId, { messageId: message.id, content: cleanContent }, handle);
     }
 
     this.eventBus.publish({
@@ -977,76 +975,104 @@ export class OrchestrationEngine {
       });
     }
 
-    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
-    const triggerPrompt = triggerMsg?.content ?? '';
-    const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+    const active = this.repo.getActiveRun(run.threadId);
+    if (active) {
+      throw new RunConflictError(active.id);
+    }
 
-    const systemPrompt = buildDirectSystemPrompt({
-      agentId: existing.agentId,
-      quality: run.quality,
-    });
+    const releaseLock = this.holdBackgroundTurnLock(run);
+    let scheduled = false;
 
-    const newMsg = this.repo.createMessage({
-      threadId: thread.id,
-      runId: run.id,
-      roundId: existing.roundId,
-      role: 'assistant',
-      kind: existing.kind,
-      agentId: existing.agentId,
-      transportMode: opts?.forceApiFallback
-        ? 'api'
-        : this.adapters.getConfiguredTransport(existing.agentId),
-      modelId: this.adapters.getCapabilities(existing.agentId).models[run.quality],
-      stepRoleLabel: opts?.forceApiFallback ? 'API fallback' : existing.stepRoleLabel,
-      status: 'streaming',
-    });
-
-    const controller = new AbortController();
-    this.backgroundControllers.add(controller);
-
-    const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
-    const task = (async () => {
-      try {
-        const outcome = await this.streamMessageWithAdapter({
-          runId: run.id,
-          threadId: thread.id,
-          roundId: existing.roundId,
-          message: newMsg,
-          agentId: existing.agentId!,
-          quality: run.quality,
-          systemPrompt,
-          prompt: assembled.prompt,
-          signal: controller.signal,
-          tracer,
-          forceApiFallback: opts?.forceApiFallback,
-          retriedFromMessageId: existing.id,
+    try {
+      const rebuilt = this.buildRetryTurn(existing, run, thread);
+      const hookResult = await this.hooks.runBeforeTurn({
+        threadId: thread.id,
+        runId: run.id,
+        prompt: rebuilt.prompt,
+        mode: run.mode,
+        quality: run.quality,
+        selectedAgents: run.selectedAgents,
+        metadata: { retryOfMessageId: existing.id },
+      });
+      if (hookResult.action === 'veto') {
+        throw new AppError({
+          code: (hookResult.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
+          message: hookResult.message,
+          status: hookResult.status ?? 422,
+          retryable: hookResult.retryable ?? false,
+          actionHint: hookResult.actionHint,
         });
+      }
 
-        if (outcome.ok && (run.status === 'completed_degraded' || run.status === 'failed')) {
-          // Check if all selected agents in this parallel run now have a completed reply
-          if (run.mode === 'parallel') {
-            const msgs = this.repo.listMessagesByRun(run.id);
-            const completedAgents = new Set(
-              msgs
-                .filter((m) => m.role === 'assistant' && m.status === 'completed' && m.agentId)
-                .map((m) => m.agentId!),
-            );
-            const allDone = run.selectedAgents.every((a) => completedAgents.has(a));
-            if (allDone) {
-              this.repo.updateRunStatus(run.id, 'completed', {
-                errorCode: null,
-                errorMessage: null,
-              });
+      const systemPrompt = rebuilt.systemPrompt;
+      const retryPrompt = hookResult.context.prompt;
+
+      const newMsg = this.repo.createMessage({
+        threadId: thread.id,
+        runId: run.id,
+        roundId: existing.roundId,
+        role: 'assistant',
+        kind: existing.kind,
+        agentId: existing.agentId,
+        transportMode: opts?.forceApiFallback
+          ? 'api'
+          : this.adapters.getConfiguredTransport(existing.agentId),
+        modelId: this.adapters.getCapabilities(existing.agentId).models[run.quality],
+        stepRoleLabel: opts?.forceApiFallback ? 'API fallback' : existing.stepRoleLabel,
+        status: 'streaming',
+      });
+
+      const controller = new AbortController();
+      this.backgroundControllers.add(controller);
+
+      const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
+      const task = (async () => {
+        try {
+          const outcome = await this.streamMessageWithAdapter({
+            runId: run.id,
+            threadId: thread.id,
+            roundId: existing.roundId,
+            message: newMsg,
+            agentId: existing.agentId!,
+            quality: run.quality,
+            systemPrompt,
+            prompt: retryPrompt,
+            signal: controller.signal,
+            tracer,
+            forceApiFallback: opts?.forceApiFallback,
+            retriedFromMessageId: existing.id,
+          });
+
+          if (outcome.ok && (run.status === 'completed_degraded' || run.status === 'failed')) {
+            // Check if all selected agents in this parallel run now have a completed reply
+            if (run.mode === 'parallel') {
+              const msgs = this.repo.listMessagesByRun(run.id);
+              const completedAgents = new Set(
+                msgs
+                  .filter((m) => m.role === 'assistant' && m.status === 'completed' && m.agentId)
+                  .map((m) => m.agentId!),
+              );
+              const allDone = run.selectedAgents.every((a) => completedAgents.has(a));
+              if (allDone) {
+                this.repo.updateRunStatus(run.id, 'completed', {
+                  errorCode: null,
+                  errorMessage: null,
+                });
+              }
             }
           }
+        } finally {
+          this.backgroundControllers.delete(controller);
+          releaseLock();
         }
-      } finally {
-        this.backgroundControllers.delete(controller);
-      }
-    })();
+      })();
 
-    this.trackBackgroundTask(task);
-    return newMsg;
+      this.trackBackgroundTask(task);
+      scheduled = true;
+      return newMsg;
+    } finally {
+      if (!scheduled) releaseLock();
+    }
   }
 
   /**
@@ -1072,74 +1098,88 @@ export class OrchestrationEngine {
       });
     }
 
-    const usable = await this.adapters.isUsable(agentId);
-    if (!usable.ok && (!usable.code || UNCONFIGURED_ERROR_CODES.has(usable.code))) {
-      throw new AppError({
-        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: usable.message ?? `Agent "${agentId}" is not configured or unavailable.`,
-        status: 422,
-        provider: agentId,
-        actionHint: getActionHint(usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agentId),
-      });
+    const active = this.repo.getActiveRun(run.threadId);
+    if (active) {
+      throw new RunConflictError(active.id);
     }
 
-    const existingMsgs = this.repo.listMessagesByRun(runId);
-    const alreadyCompleted = existingMsgs.some(
-      (m) => m.role === 'assistant' && m.agentId === agentId && m.status === 'completed',
-    );
-    if (alreadyCompleted) {
-      throw new AppError({
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: `Agent "${agentId}" has already answered in this run.`,
-        status: 409,
-      });
-    }
+    const releaseLock = this.holdBackgroundTurnLock(run);
+    let scheduled = false;
 
-    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
-    const triggerPrompt = triggerMsg?.content ?? '';
-    const rounds = this.repo.listRounds(runId);
-    const firstRoundId = rounds[0]?.id ?? null;
-
-    const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
-    const systemPrompt = buildDirectSystemPrompt({ agentId, quality: run.quality });
-
-    const newMsg = this.repo.createMessage({
-      threadId: thread.id,
-      runId: run.id,
-      roundId: firstRoundId,
-      role: 'assistant',
-      kind: 'reply',
-      agentId,
-      transportMode: this.adapters.getConfiguredTransport(agentId),
-      modelId: this.adapters.getCapabilities(agentId).models[run.quality],
-      status: 'streaming',
-    });
-
-    const controller = new AbortController();
-    this.backgroundControllers.add(controller);
-
-    const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
-    const task = (async () => {
-      try {
-        await this.streamMessageWithAdapter({
-          runId: run.id,
-          threadId: thread.id,
-          roundId: firstRoundId,
-          message: newMsg,
-          agentId,
-          quality: run.quality,
-          systemPrompt,
-          prompt: assembled.prompt,
-          signal: controller.signal,
-          tracer,
+    try {
+      const usable = await this.adapters.isUsable(agentId);
+      if (!usable.ok && (!usable.code || UNCONFIGURED_ERROR_CODES.has(usable.code))) {
+        throw new AppError({
+          code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+          message: usable.message ?? `Agent "${agentId}" is not configured or unavailable.`,
+          status: 422,
+          provider: agentId,
+          actionHint: getActionHint(usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agentId),
         });
-      } finally {
-        this.backgroundControllers.delete(controller);
       }
-    })();
 
-    this.trackBackgroundTask(task);
-    return newMsg;
+      const existingMsgs = this.repo.listMessagesByRun(runId);
+      const alreadyCompleted = existingMsgs.some(
+        (m) => m.role === 'assistant' && m.agentId === agentId && m.status === 'completed',
+      );
+      if (alreadyCompleted) {
+        throw new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: `Agent "${agentId}" has already answered in this run.`,
+          status: 409,
+        });
+      }
+
+      const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+      const triggerPrompt = triggerMsg?.content ?? '';
+      const rounds = this.repo.listRounds(runId);
+      const firstRoundId = rounds[0]?.id ?? null;
+
+      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+      const systemPrompt = buildDirectSystemPrompt({ agentId, quality: run.quality });
+
+      const newMsg = this.repo.createMessage({
+        threadId: thread.id,
+        runId: run.id,
+        roundId: firstRoundId,
+        role: 'assistant',
+        kind: 'reply',
+        agentId,
+        transportMode: this.adapters.getConfiguredTransport(agentId),
+        modelId: this.adapters.getCapabilities(agentId).models[run.quality],
+        status: 'streaming',
+      });
+
+      const controller = new AbortController();
+      this.backgroundControllers.add(controller);
+
+      const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
+      const task = (async () => {
+        try {
+          await this.streamMessageWithAdapter({
+            runId: run.id,
+            threadId: thread.id,
+            roundId: firstRoundId,
+            message: newMsg,
+            agentId,
+            quality: run.quality,
+            systemPrompt,
+            prompt: assembled.prompt,
+            signal: controller.signal,
+            tracer,
+          });
+        } finally {
+          this.backgroundControllers.delete(controller);
+          releaseLock();
+        }
+      })();
+
+      this.trackBackgroundTask(task);
+      scheduled = true;
+      return newMsg;
+    } finally {
+      if (!scheduled) releaseLock();
+    }
   }
 
   /**
@@ -1212,6 +1252,11 @@ export class OrchestrationEngine {
     const selectedAgents = r1Drafts.map((d) => d.agentId);
     const moderatorAgent = this.resolveInitialModerator(councilConfig, selectedAgents);
 
+    const active = this.repo.getActiveRun(sourceRun.threadId);
+    if (active) {
+      throw new RunConflictError(active.id);
+    }
+
     const triggerMsg = sourceRun.triggerMsgId ? this.repo.getMessage(sourceRun.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
 
@@ -1240,8 +1285,12 @@ export class OrchestrationEngine {
       payload: {
         run,
         promotedFromRunId: sourceRun.id,
+        userMessage: triggerMsg ?? null,
+        promptMessage: triggerMsg ?? null,
       },
     });
+
+    this.copyParallelRepliesAsRound1(run, r1Drafts, latestReplyByAgent);
 
     const handle = this.createRunHandle({
       run,
@@ -1367,6 +1416,10 @@ export class OrchestrationEngine {
     });
     if (extraSteer) {
       handle.pendingR2Steers.push(extraSteer);
+    }
+    for (const steer of this.takePersistedNextRoundSteers(run.id, handle)) {
+      handle.pendingR2Steers.push(steer);
+      handle.pendingSynthesisSteers.push(steer);
     }
 
     const rounds = this.repo.listRounds(run.id);
@@ -1495,7 +1548,7 @@ export class OrchestrationEngine {
     }
 
     const active = this.repo.getActiveRun(run.threadId);
-    if (active) {
+    if (active && active.id !== run.id) {
       throw new RunConflictError(active.id);
     }
 
@@ -1800,6 +1853,7 @@ export class OrchestrationEngine {
         timestamp: Date.now(),
       });
     } finally {
+      this.persistHandleNextRoundSteers(handle);
       handle.phase = 'done';
       this.activeRuns.delete(handle.runId);
       this.eventBus.flush();
@@ -2384,11 +2438,13 @@ export class OrchestrationEngine {
     const thread = this.repo.getThread(handle.threadId);
     if (!thread) return;
 
-    // Consume any late steers promoted to synthesis (plus any remaining R2 steers)
+    // Consume any late steers promoted to synthesis (plus any remaining R2 steers).
+    // Next-round steers stay persisted for +1 Round and are not applied here.
     const steers = [
       ...handle.pendingR2Steers.splice(0, handle.pendingR2Steers.length),
       ...handle.pendingSynthesisSteers.splice(0, handle.pendingSynthesisSteers.length),
     ];
+    this.persistHandleNextRoundSteers(handle);
     if (steers.length > 0) {
       this.eventBus.publish({
         threadId: handle.threadId,
@@ -3341,6 +3397,275 @@ export class OrchestrationEngine {
   // ===========================================================================
   // Helpers: Context Assembly, Finalization, Auto-Title, Rolling Compaction
   // ===========================================================================
+
+  private holdBackgroundTurnLock(run: RunRecord): () => void {
+    const previousStatus = run.status;
+    const previousFinishedAt = run.finishedAt;
+    const previousErrorCode = run.errorCode;
+    const previousErrorMessage = run.errorMessage;
+    const alreadyActive =
+      previousStatus === 'queued' ||
+      previousStatus === 'running' ||
+      previousStatus === 'waiting_steer' ||
+      previousStatus === 'paused_on_error';
+
+    if (!alreadyActive) {
+      this.repo.updateRunStatus(run.id, 'running', {
+        finishedAt: null,
+        errorCode: null,
+        errorMessage: null,
+      });
+    }
+
+    return () => {
+      if (alreadyActive) return;
+      if (this.activeRuns.has(run.id)) return;
+      const current = this.repo.getRun(run.id);
+      if (!current || current.status !== 'running') return;
+      this.repo.updateRunStatus(run.id, previousStatus, {
+        finishedAt: previousFinishedAt,
+        errorCode: previousErrorCode,
+        errorMessage: previousErrorMessage,
+      });
+    };
+  }
+
+  private persistNextRoundSteer(
+    runId: string,
+    steer: PendingSteer,
+    handle?: ActiveRunHandle,
+  ): void {
+    if (handle && !handle.pendingNextRoundSteers.some((s) => s.messageId === steer.messageId)) {
+      handle.pendingNextRoundSteers.push(steer);
+    }
+    const existing = this.pendingNextRoundSteersByRun.get(runId) ?? [];
+    if (!existing.some((s) => s.messageId === steer.messageId)) {
+      existing.push(steer);
+      this.pendingNextRoundSteersByRun.set(runId, existing);
+    }
+  }
+
+  private persistHandleNextRoundSteers(handle: ActiveRunHandle): void {
+    for (const steer of handle.pendingNextRoundSteers) {
+      this.persistNextRoundSteer(handle.runId, steer);
+    }
+  }
+
+  private takePersistedNextRoundSteers(runId: string, handle: ActiveRunHandle): PendingSteer[] {
+    const merged: PendingSteer[] = [];
+    const seen = new Set<string>();
+    const push = (steer: PendingSteer) => {
+      if (seen.has(steer.messageId)) return;
+      seen.add(steer.messageId);
+      merged.push(steer);
+    };
+
+    for (const steer of handle.pendingNextRoundSteers.splice(0, handle.pendingNextRoundSteers.length)) {
+      push(steer);
+    }
+    for (const steer of this.pendingNextRoundSteersByRun.get(runId) ?? []) {
+      push(steer);
+    }
+    this.pendingNextRoundSteersByRun.delete(runId);
+
+    const events = this.repo.listEventsForRun(runId);
+    const appliedIds = new Set<string>();
+    for (const ev of events) {
+      if (ev.type !== 'steer.applied') continue;
+      const ids = ev.payload.messageIds;
+      if (Array.isArray(ids)) {
+        for (const id of ids) {
+          if (typeof id === 'string') appliedIds.add(id);
+        }
+      }
+      if (typeof ev.payload.messageId === 'string') {
+        appliedIds.add(ev.payload.messageId);
+      }
+    }
+    for (const ev of events) {
+      if (ev.type !== 'steer.queued') continue;
+      if (ev.payload.appliedTo !== 'next_round') continue;
+      const messageId = typeof ev.payload.messageId === 'string' ? ev.payload.messageId : null;
+      if (!messageId || appliedIds.has(messageId) || seen.has(messageId)) continue;
+      const msg = this.repo.getMessage(messageId);
+      if (!msg) continue;
+      push({ messageId, content: msg.content });
+    }
+
+    return merged;
+  }
+
+  private copyParallelRepliesAsRound1(
+    run: RunRecord,
+    r1Drafts: readonly PeerDraftInput[],
+    latestReplyByAgent: Map<ProviderId, MessageRecord>,
+  ): void {
+    const round = this.repo.createRound({
+      runId: run.id,
+      roundIndex: 1,
+      roundKind: 'independent',
+      status: 'completed',
+    });
+    this.repo.updateRoundStatus(round.id, 'completed');
+    this.repo.updateRunStatus(run.id, 'running', { currentRound: 1 });
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.id,
+      type: 'round.started',
+      payload: { round: { ...round, status: 'completed' } },
+    });
+
+    for (const draft of r1Drafts) {
+      const source = latestReplyByAgent.get(draft.agentId);
+      const copied = this.repo.createMessage({
+        threadId: run.threadId,
+        runId: run.id,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'reply',
+        agentId: draft.agentId,
+        transportMode: source?.transportMode ?? null,
+        modelId: source?.modelId ?? null,
+        content: draft.content,
+        thinking: source?.thinking ?? '',
+        status: 'completed',
+      });
+      this.eventBus.publish({
+        threadId: run.threadId,
+        runId: run.id,
+        type: 'message.done',
+        payload: { message: copied },
+      });
+    }
+
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.id,
+      type: 'round.completed',
+      payload: {
+        roundId: round.id,
+        roundIndex: 1,
+        roundKind: 'independent',
+        status: 'completed',
+        succeededAgents: r1Drafts.map((d) => d.agentId),
+        failedAgents: [],
+      },
+    });
+  }
+
+  private buildRetryTurn(
+    existing: MessageRecord,
+    run: RunRecord,
+    thread: ThreadRecord,
+  ): { systemPrompt: string; prompt: string } {
+    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+    const triggerPrompt = triggerMsg?.content ?? '';
+    const runMessages = this.repo.listMessagesByRun(run.id);
+    const councilConfig = CouncilConfigSchema.parse(
+      (run.configSnapshot.councilConfig as Partial<CouncilConfig> | undefined) ?? thread.councilConfig,
+    );
+
+    if (existing.kind === 'critique' && existing.agentId) {
+      const drafts: PeerDraftInput[] = [];
+      const latest = new Map<ProviderId, string>();
+      for (const m of runMessages) {
+        if (m.role === 'assistant' && m.kind === 'reply' && m.status === 'completed' && m.agentId) {
+          latest.set(m.agentId, m.content);
+        }
+      }
+      for (const [agentId, content] of latest.entries()) {
+        drafts.push({ agentId, content });
+      }
+      const selfDraft = drafts.find((d) => d.agentId === existing.agentId) ?? {
+        agentId: existing.agentId,
+        content: '',
+      };
+      const shuffled = shufflePeersForReviewer(existing.agentId, drafts.length > 0 ? drafts : [selfDraft]);
+      const critiqueNonce = generateNonce();
+      const volatileBlocks: string[] = [
+        fenceTaggedBlock('your_round1_draft', selfDraft.content, { nonce: critiqueNonce }, { sanitizeUntrusted: true }),
+      ];
+      for (const peer of shuffled.peers) {
+        const peerLabel = councilConfig.anonymizePeers ? peer.label : peer.agentId;
+        volatileBlocks.push(fencePeerOutput(peerLabel, critiqueNonce, peer.content));
+      }
+      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id, volatileBlocks);
+      return {
+        systemPrompt: buildCouncilRound2SystemPrompt({
+          lens: councilConfig.lens,
+          nonce: critiqueNonce,
+          anonymizePeers: councilConfig.anonymizePeers,
+          agentId: existing.agentId,
+        }),
+        prompt: assembled.prompt,
+      };
+    }
+
+    if (existing.kind === 'synthesis') {
+      const r1Drafts: PeerDraftInput[] = [];
+      const r2Critiques: CritiqueResultEntry[] = [];
+      for (const m of runMessages) {
+        if (m.role !== 'assistant' || m.status !== 'completed' || !m.agentId) continue;
+        if (m.kind === 'reply') r1Drafts.push({ agentId: m.agentId, content: m.content });
+        if (m.kind === 'critique') r2Critiques.push({ agentId: m.agentId, content: m.content, verdict: null });
+      }
+      const participants = dedupeProviders([
+        ...r1Drafts.map((d) => d.agentId),
+        ...r2Critiques.map((c) => c.agentId),
+      ]);
+      const synthesisNonce = generateNonce();
+      const volatileBlocks: string[] = [];
+      for (const draft of r1Drafts) {
+        volatileBlocks.push(fencePeerOutput(`${draft.agentId}_round1`, synthesisNonce, draft.content));
+      }
+      for (const critique of r2Critiques) {
+        volatileBlocks.push(fencePeerOutput(`${critique.agentId}_round2`, synthesisNonce, critique.content));
+      }
+      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id, volatileBlocks);
+      return {
+        systemPrompt: buildCouncilSynthesisSystemPrompt({
+          lens: councilConfig.lens,
+          nonce: synthesisNonce,
+          participants,
+        }),
+        prompt: assembled.prompt,
+      };
+    }
+
+    if (existing.kind === 'relay_step' && existing.agentId) {
+      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+      return {
+        systemPrompt: buildRelaySystemPrompt({
+          role: existing.stepRoleLabel ?? 'Relay',
+          stepIndex: 1,
+          totalSteps: Math.max(1, run.selectedAgents.length),
+          nonce: generateNonce(),
+        }),
+        prompt: assembled.prompt,
+      };
+    }
+
+    if (run.mode === 'council' && existing.kind === 'reply' && existing.agentId) {
+      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+      return {
+        systemPrompt: buildCouncilRound1SystemPrompt({
+          lens: councilConfig.lens,
+          agentId: existing.agentId,
+          quality: run.quality,
+        }),
+        prompt: assembled.prompt,
+      };
+    }
+
+    const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+    return {
+      systemPrompt: buildDirectSystemPrompt({
+        agentId: existing.agentId!,
+        quality: run.quality,
+      }),
+      prompt: assembled.prompt,
+    };
+  }
 
   private buildContextForThread(
     thread: ThreadRecord,

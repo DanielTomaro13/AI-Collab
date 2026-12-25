@@ -1,10 +1,11 @@
+import dns from 'node:dns';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error -- @types/jsdom is not installed; jsdom is used directly in Node tests
 import { JSDOM } from 'jsdom';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import { SafeModelIdSchema } from '../src/shared/types.js';
 import { ClaudeCliAdapter } from '../src/server/adapters/claude.js';
@@ -700,6 +701,10 @@ describe('Layer 5: Security Regression Suite', () => {
       'https://169.254.169.254/latest/meta-data/',
       'https://[::1]/push',
       'https://[::ffff:127.0.0.1]/push',
+      'https://[::ffff:0:127.0.0.1]/push',
+      'https://[2002:7f00:1::]/push',
+      'https://[2002:a9fe:a9fe::]/latest/meta-data/',
+      'https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/push',
     ];
 
     for (const url of blockedUrls) {
@@ -710,6 +715,10 @@ describe('Layer 5: Security Regression Suite', () => {
     const validUrl = 'https://fcm.googleapis.com/fcm/send/abc';
     const validCheck = validatePushEndpoint(validUrl);
     expect(validCheck.ok).toBe(true);
+
+    const lookupSpy = vi.spyOn(dns.promises, 'lookup').mockImplementation((async () => [
+      { address: '8.8.8.8', family: 4 },
+    ]) as unknown as typeof dns.promises.lookup);
 
     // Also verify live HTTP POST /api/push/subscribe enforces SSRF rejection & allows valid FCM
     const badSub = await rawHttpRequest({
@@ -735,6 +744,8 @@ describe('Layer 5: Security Regression Suite', () => {
       }),
     });
     expect(goodSub.status).toBe(201);
+    expect(lookupSpy).toHaveBeenCalled();
+    lookupSpy.mockRestore();
   });
 
   // ---------------------------------------------------------------------------

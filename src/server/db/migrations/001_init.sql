@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS runs (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_run_per_thread
   ON runs(thread_id)
-  WHERE status IN ('queued', 'running', 'waiting_steer');
+  WHERE status IN ('queued', 'running', 'waiting_steer', 'paused_on_error');
 
 CREATE INDEX IF NOT EXISTS idx_runs_thread_started ON runs(thread_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);

@@ -600,7 +600,8 @@ describe('seatbelt helpers', () => {
       providerWriteDir: path.join(homeDir, '.claude'),
     });
     expect(claudeParams.DENY_SIBLING_1).toBe(path.join(realData, 'grok-home'));
-    expect(claudeParams.DENY_SIBLING_2).toBe(path.join(realHome, '.antigravity'));
+    expect(claudeParams.DENY_SIBLING_2).toBe(path.join(realData, 'antigravity-home'));
+    expect(claudeParams.PROVIDER_AUTH_DIR).toBe(path.join(realHome, '.claude'));
 
     const grokParams = buildSeatbeltParams({
       provider: 'grok',
@@ -611,8 +612,9 @@ describe('seatbelt helpers', () => {
       tmpDir,
       providerWriteDir: path.join(appDataDir, 'grok-home'),
     });
-    expect(grokParams.DENY_SIBLING_1).toBe(path.join(realHome, '.claude'));
-    expect(grokParams.DENY_SIBLING_2).toBe(path.join(realHome, '.antigravity'));
+    expect(grokParams.DENY_SIBLING_1).toBe(path.join(realData, 'claude-home'));
+    expect(grokParams.DENY_SIBLING_2).toBe(path.join(realData, 'antigravity-home'));
+    expect(grokParams.PROVIDER_AUTH_DIR).toBe(path.join(realData, 'grok-home'));
 
     // Reject PROVIDER_WRITE_DIR === APP_DATA_DIR
     expect(() =>

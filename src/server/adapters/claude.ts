@@ -1,5 +1,5 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { ERROR_CODES } from '../../shared/errors.js';
 import {
@@ -13,7 +13,11 @@ import {
 } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
-import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import {
+  ensureExternalSandboxDir,
+  ensureIsolatedProviderDir,
+  wrapWithSeatbelt,
+} from '../sandbox/seatbelt.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -411,6 +415,28 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       return;
     }
 
+    let claudeHomeDir: string;
+    try {
+      claudeHomeDir = ensureIsolatedProviderDir(this.config.paths.claudeHomeDir, 'claude');
+    } catch (err) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: err instanceof Error ? err.message : 'Failed to prepare isolated Claude write directory.',
+        retryable: false,
+      };
+      return;
+    }
+
+    // Keep the system prompt out of argv/`ps` by writing a 0600 file in the sandbox cwd.
+    const systemPromptPath = path.join(sandboxDir, `claude-system-prompt-${crypto.randomUUID()}.txt`);
+    fs.writeFileSync(systemPromptPath, req.systemPrompt ?? '', { encoding: 'utf8', mode: 0o600 });
+    try {
+      fs.chmodSync(systemPromptPath, 0o600);
+    } catch {
+      // Best-effort on restricted filesystems
+    }
+
     // Exact verified flags — NEVER passes `--bare` in subscription mode!
     const cliArgs: string[] = [
       '-p',
@@ -426,8 +452,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       '',
       '--tools',
       '',
-      '--system-prompt',
-      req.systemPrompt,
+      '--system-prompt-file',
+      systemPromptPath,
       '--model',
       model,
       '--effort',
@@ -450,9 +476,14 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
         repoDir: process.cwd(),
-        providerWriteDir: path.join(os.homedir(), '.claude'),
+        providerWriteDir: claudeHomeDir,
       });
     } catch (err) {
+      try {
+        fs.unlinkSync(systemPromptPath);
+      } catch {
+        // Best-effort cleanup
+      }
       yield {
         type: 'error',
         code: ERROR_CODES.SANDBOX_ERROR,
@@ -474,6 +505,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
     const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
 
+    try {
     for await (const ev of runNdjsonProcess({
       command: wrapped.command,
       args: wrapped.args,
@@ -482,7 +514,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       runId: req.runId,
       messageId: runtimeOpts?.messageId,
       provider: 'claude',
-      cmdBasename: path.basename(resolvedBinary),
+      cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,
@@ -644,6 +676,13 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         ...(ttftMs !== undefined ? { ttftMs } : {}),
         ...(Object.keys(usage).length > 0 ? { usage } : {}),
       };
+    }
+    } finally {
+      try {
+        fs.unlinkSync(systemPromptPath);
+      } catch {
+        // Best-effort cleanup of the 0600 system-prompt file
+      }
     }
   }
 }

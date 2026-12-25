@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
+import { AppError, ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import type {
   BeforeTurnContext,
   BeforeTurnMutation,
@@ -266,5 +266,38 @@ export function createSecretGuardHook(mode: SecretGuardMode): SecretGuardHookFn 
       action: 'allow',
       notice: `Warning: detected ${count} potential ${plural} (${typeList}) in outbound prompt.`,
     };
+  };
+}
+
+/**
+ * Applies the outbound secret guardrail to stored user text (Room Briefs, profiles, retries).
+ * Throws `AppError(SECRET_DETECTED)` in `block` mode; redacts in `redact` mode.
+ */
+export function applySecretGuardToStoredText(
+  text: string,
+  mode: SecretGuardMode,
+): { text: string; notice?: string } {
+  const hook = createSecretGuardHook(mode);
+  const result = hook({
+    threadId: 'stored-text',
+    prompt: text,
+    mode: 'parallel',
+    quality: 'fast',
+    selectedAgents: [],
+  });
+
+  if (result.action === 'veto') {
+    throw new AppError({
+      code: (result.code as typeof ERROR_CODES.SECRET_DETECTED) ?? ERROR_CODES.SECRET_DETECTED,
+      message: result.message,
+      status: result.status ?? 422,
+      retryable: result.retryable ?? false,
+      actionHint: result.actionHint,
+    });
+  }
+
+  return {
+    text: result.prompt ?? text,
+    ...(result.notice ? { notice: result.notice } : {}),
   };
 }
