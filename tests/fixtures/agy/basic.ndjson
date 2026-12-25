@@ -1,0 +1,8 @@
+{"type":"init","session_id":"00000000-0000-4000-8000-000000000000","model":"gemini-2.5-pro"}
+{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"requests_per_minute","status":"allowed","resetsAt":1770000100}}
+{"type":"step_update","step":{"kind":"reasoning","text":"Checking WAL journal isolation guarantees..."}}
+{"type":"step_update","step":{"kind":"text","text":"In WAL mode, readers see a consistent snapshot "}}
+{"type":"step_update","step":{"kind":"text","text":"while writers append to the write-ahead log."}}
+{"type":"usage","usage":{"promptTokenCount":96,"candidatesTokenCount":31,"cachedContentTokenCount":16},"cost_usd":0.0012}
+{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"daily_quota","status":"limited","resetsAt":1770007200,"message":"RESOURCE_EXHAUSTED: daily quota reached"}}
+{"type":"result","status":"ok","result":"In WAL mode, readers see a consistent snapshot while writers append to the write-ahead log.","usage":{"input_tokens":96,"output_tokens":31,"cached_tokens":16},"total_cost_usd":0.0012}

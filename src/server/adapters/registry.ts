@@ -1,0 +1,471 @@
+import { ERROR_CODES } from '../../shared/errors.js';
+import {
+  PROVIDER_IDS,
+  type AdapterEvent,
+  type AdapterTurnRequest,
+  type ProviderAdapter,
+  type ProviderCapabilities,
+  type ProviderHealth,
+  type ProviderId,
+  type TransportMode,
+} from '../../shared/types.js';
+import type { AppConfig } from '../config.js';
+import type { Logger } from '../logger.js';
+import { AntigravityApiAdapter, AntigravityCliAdapter, parseAgyNdjsonLine } from './antigravity.js';
+import {
+  ProviderCircuitBreaker,
+  type CircuitBreakerOptions,
+  type CircuitStateStore,
+} from './circuit-breaker.js';
+import {
+  ClaudeApiAdapter,
+  ClaudeCliAdapter,
+  parseClaudeNdjsonLine,
+  type StreamTurnRuntimeOptions,
+} from './claude.js';
+import { GrokApiAdapter, GrokCliAdapter, parseGrokNdjsonLine } from './grok.js';
+import { MockProviderAdapter, type MockFaultOptions } from './mock.js';
+import { ProviderSemaphore, type SemaphoreStats } from './semaphore.js';
+import type {
+  AdapterRegistryLike,
+  ProcessLifecycleCallbacks,
+  StreamWithControlOptions,
+} from './types.js';
+
+export { parseClaudeNdjsonLine, parseAgyNdjsonLine, parseGrokNdjsonLine };
+
+export const DEFAULT_HEALTH_CACHE_TTL_MS = 45_000;
+
+export interface AdapterRegistryOptions {
+  config: AppConfig;
+  /** SQLite-backed store (`Repository`) for circuit-breaker state persistence. */
+  circuitStore: CircuitStateStore;
+  logger?: Logger;
+  lifecycle?: ProcessLifecycleCallbacks;
+  semaphore?: ProviderSemaphore;
+  circuitBreaker?: ProviderCircuitBreaker;
+  circuitBreakerOptions?: CircuitBreakerOptions;
+  healthCacheTtlMs?: number;
+  /** Optional custom primary adapters (useful for unit/integration tests). */
+  primaryOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
+  /** Optional custom API fallback adapters. */
+  apiFallbackOverrides?: Partial<Record<ProviderId, ProviderAdapter | null>>;
+  /** Optional default fault options applied when constructing MockProviderAdapters. */
+  mockOptions?: Partial<Record<ProviderId, MockFaultOptions>>;
+}
+
+interface HealthCacheEntry {
+  base: ProviderHealth;
+  fetchedAt: number;
+}
+
+type RuntimeAwareAdapter = ProviderAdapter & {
+  streamTurn(
+    req: AdapterTurnRequest,
+    runtimeOpts?: StreamTurnRuntimeOptions,
+  ): AsyncGenerator<AdapterEvent, void, void>;
+};
+
+export class AdapterRegistry implements AdapterRegistryLike {
+  private readonly config: AppConfig;
+  private readonly logger?: Logger;
+  private readonly lifecycle?: ProcessLifecycleCallbacks;
+  private readonly semaphore: ProviderSemaphore;
+  private readonly circuitBreaker: ProviderCircuitBreaker;
+  private readonly healthCacheTtlMs: number;
+
+  private readonly primaryAdapters: Record<ProviderId, ProviderAdapter>;
+  private readonly apiFallbackAdapters: Record<ProviderId, ProviderAdapter | null>;
+  private readonly healthCache = new Map<ProviderId, HealthCacheEntry>();
+
+  constructor(opts: AdapterRegistryOptions) {
+    this.config = opts.config;
+    this.logger = opts.logger;
+    this.lifecycle = opts.lifecycle;
+    this.healthCacheTtlMs = opts.healthCacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS;
+
+    this.semaphore =
+      opts.semaphore ??
+      new ProviderSemaphore({
+        maxGlobal: opts.config.maxConcurrentChildren,
+        maxPerProvider: opts.config.maxConcurrentPerProvider,
+      });
+
+    this.circuitBreaker =
+      opts.circuitBreaker ??
+      new ProviderCircuitBreaker(opts.circuitStore, opts.circuitBreakerOptions);
+
+    this.primaryAdapters = {
+      antigravity:
+        opts.primaryOverrides?.antigravity ??
+        this.buildPrimaryAdapter('antigravity', opts.mockOptions?.antigravity),
+      claude:
+        opts.primaryOverrides?.claude ??
+        this.buildPrimaryAdapter('claude', opts.mockOptions?.claude),
+      grok:
+        opts.primaryOverrides?.grok ??
+        this.buildPrimaryAdapter('grok', opts.mockOptions?.grok),
+    };
+
+    this.apiFallbackAdapters = {
+      antigravity:
+        opts.apiFallbackOverrides?.antigravity !== undefined
+          ? opts.apiFallbackOverrides.antigravity
+          : this.buildApiFallbackAdapter('antigravity'),
+      claude:
+        opts.apiFallbackOverrides?.claude !== undefined
+          ? opts.apiFallbackOverrides.claude
+          : this.buildApiFallbackAdapter('claude'),
+      grok:
+        opts.apiFallbackOverrides?.grok !== undefined
+          ? opts.apiFallbackOverrides.grok
+          : this.buildApiFallbackAdapter('grok'),
+    };
+  }
+
+  private buildPrimaryAdapter(
+    provider: ProviderId,
+    mockOpts?: MockFaultOptions,
+  ): ProviderAdapter {
+    const providerCfg = this.config.providers[provider];
+    if (providerCfg.transport === 'mock') {
+      return new MockProviderAdapter({
+        id: provider,
+        models: {
+          fast: providerCfg.models.fast,
+          deep: providerCfg.models.deep,
+        },
+        ...mockOpts,
+      });
+    }
+
+    if (providerCfg.transport === 'api') {
+      switch (provider) {
+        case 'claude':
+          return new ClaudeApiAdapter(this.config, this.logger);
+        case 'antigravity':
+          return new AntigravityApiAdapter(this.config, this.logger);
+        case 'grok':
+          return new GrokApiAdapter(this.config, this.logger);
+      }
+    }
+
+    switch (provider) {
+      case 'claude':
+        return new ClaudeCliAdapter(this.config, this.logger);
+      case 'antigravity':
+        return new AntigravityCliAdapter(this.config, this.logger);
+      case 'grok':
+        return new GrokCliAdapter(this.config, this.logger);
+    }
+  }
+
+  private buildApiFallbackAdapter(provider: ProviderId): ProviderAdapter | null {
+    const providerCfg = this.config.providers[provider];
+    if (!providerCfg.apiKey) return null;
+
+    switch (provider) {
+      case 'claude':
+        return new ClaudeApiAdapter(this.config, this.logger);
+      case 'antigravity':
+        return new AntigravityApiAdapter(this.config, this.logger);
+      case 'grok':
+        return new GrokApiAdapter(this.config, this.logger);
+    }
+  }
+
+  getAdapter(provider: ProviderId): ProviderAdapter {
+    return this.primaryAdapters[provider];
+  }
+
+  getApiFallbackAdapter(provider: ProviderId): ProviderAdapter | null {
+    const primary = this.primaryAdapters[provider];
+    if (primary.transport === 'api') {
+      return this.config.providers[provider].apiKey ? primary : null;
+    }
+    return this.apiFallbackAdapters[provider];
+  }
+
+  getSemaphoreStats(): SemaphoreStats {
+    return this.semaphore.getStats();
+  }
+
+  getCircuitBreaker(): ProviderCircuitBreaker {
+    return this.circuitBreaker;
+  }
+
+  getCapabilities(provider: ProviderId): ProviderCapabilities {
+    return this.primaryAdapters[provider].capabilities;
+  }
+
+  getConfiguredTransport(provider: ProviderId): TransportMode {
+    return this.primaryAdapters[provider].transport;
+  }
+
+  hasApiFallback(provider: ProviderId): boolean {
+    return this.getApiFallbackAdapter(provider) !== null;
+  }
+
+  async getHealth(provider: ProviderId, forceRefresh = false): Promise<ProviderHealth> {
+    const now = Date.now();
+    const cached = this.healthCache.get(provider);
+
+    let base: ProviderHealth;
+    if (!forceRefresh && cached && now - cached.fetchedAt < this.healthCacheTtlMs) {
+      base = cached.base;
+    } else {
+      base = await this.primaryAdapters[provider].healthCheck();
+      this.healthCache.set(provider, { base, fetchedAt: now });
+    }
+
+    const circuit = this.circuitBreaker.getState(provider);
+    const hasApi = this.hasApiFallback(provider);
+    const circuitAllows = circuit.state === 'closed' || circuit.state === 'half_open';
+    const canAutoFallback =
+      this.config.autoApiFallback && base.transport === 'cli-oneshot' && hasApi;
+
+    return {
+      ...base,
+      hasApiFallback: hasApi,
+      circuitState: circuit.state,
+      resetsAtMs: circuit.resetsAtMs,
+      cooldownUntilMs: circuit.cooldownUntilMs,
+      authStatus: circuit.state === 'open_auth' ? 'expired' : base.authStatus,
+      ready: base.ready && (circuitAllows || canAutoFallback),
+      ...(circuit.lastErrorCode
+        ? { lastErrorCode: circuit.lastErrorCode }
+        : base.lastErrorCode
+          ? { lastErrorCode: base.lastErrorCode }
+          : {}),
+    };
+  }
+
+  async getAllHealth(forceRefresh = false): Promise<ProviderHealth[]> {
+    return Promise.all(PROVIDER_IDS.map((provider) => this.getHealth(provider, forceRefresh)));
+  }
+
+  async isUsable(
+    provider: ProviderId,
+    forceApiFallback = false,
+  ): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }> {
+    if (forceApiFallback) {
+      if (this.hasApiFallback(provider)) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        code: ERROR_CODES.API_KEY_MISSING,
+        message: `API fallback key is not configured for ${provider}.`,
+      };
+    }
+
+    const primary = this.primaryAdapters[provider];
+    if (primary.transport === 'api' && !this.config.providers[provider].apiKey) {
+      return {
+        ok: false,
+        code: ERROR_CODES.API_KEY_MISSING,
+        message: `API key is not configured for ${provider}.`,
+      };
+    }
+
+    const status = this.circuitBreaker.peekStatus(provider);
+    if (!status.allowed) {
+      if (
+        this.config.autoApiFallback &&
+        primary.transport === 'cli-oneshot' &&
+        this.hasApiFallback(provider)
+      ) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        code: status.code ?? ERROR_CODES.CIRCUIT_OPEN,
+        message: status.message ?? `Provider ${provider} is temporarily unavailable.`,
+        ...(status.resetsAtMs !== null ? { resetsAtMs: status.resetsAtMs } : {}),
+      };
+    }
+
+    return { ok: true };
+  }
+
+  async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
+    const { request, messageId, forceApiFallback } = opts;
+    const provider = request.provider;
+    const primary = this.primaryAdapters[provider];
+    const apiFallback = this.getApiFallbackAdapter(provider);
+
+    const explicitApi = Boolean(forceApiFallback || request.transportOverride === 'api');
+    let activeAdapter: ProviderAdapter = primary;
+    let usingApiFallback = false;
+
+    if (explicitApi) {
+      if (!apiFallback) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.API_KEY_MISSING,
+          message: `API key is not configured for ${provider}.`,
+          retryable: false,
+        };
+        return;
+      }
+      activeAdapter = apiFallback;
+      usingApiFallback = primary.transport !== 'api';
+    } else {
+      const check = this.circuitBreaker.canExecute(provider, primary.transport);
+      if (!check.allowed) {
+        if (
+          this.config.autoApiFallback &&
+          primary.transport === 'cli-oneshot' &&
+          apiFallback !== null
+        ) {
+          this.logger?.info('auto_api_fallback_on_open_circuit', {
+            provider,
+            circuitState: check.state,
+            runId: request.runId,
+          });
+          activeAdapter = apiFallback;
+          usingApiFallback = true;
+        } else {
+          yield {
+            type: 'error',
+            code: check.code ?? ERROR_CODES.CIRCUIT_OPEN,
+            message: check.message ?? `Provider ${provider} circuit is open.`,
+            retryable: false,
+            ...(check.resetsAtMs !== null ? { resetsAtMs: check.resetsAtMs } : {}),
+          };
+          return;
+        }
+      }
+    }
+
+    let release: (() => void) | null = null;
+    try {
+      release = await this.semaphore.acquire(provider, request.signal);
+    } catch (err) {
+      if (!usingApiFallback) {
+        this.circuitBreaker.recordFailure(provider, ERROR_CODES.RUN_ABORTED);
+      }
+      yield {
+        type: 'error',
+        code: ERROR_CODES.RUN_ABORTED,
+        message: err instanceof Error ? err.message : `Aborted while queued for ${provider}.`,
+        retryable: false,
+      };
+      return;
+    }
+
+    let sawTerminal = false;
+    let emittedText = false;
+
+    const runtimeOpts: StreamTurnRuntimeOptions = {
+      ...(this.lifecycle ? { lifecycle: this.lifecycle } : {}),
+      ...(messageId ? { messageId } : {}),
+    };
+
+    try {
+      const stream = (activeAdapter as RuntimeAwareAdapter).streamTurn(request, runtimeOpts);
+      for await (const ev of stream) {
+        if (ev.type === 'text_delta' && ev.text.length > 0) {
+          emittedText = true;
+          yield ev;
+          continue;
+        }
+
+        if (ev.type === 'done') {
+          sawTerminal = true;
+          if (!usingApiFallback) {
+            this.circuitBreaker.recordSuccess(provider, activeAdapter.transport);
+          }
+          yield ev;
+          continue;
+        }
+
+        if (ev.type === 'error') {
+          sawTerminal = true;
+
+          if (ev.code === ERROR_CODES.CLI_SUBSCRIPTION_CAP) {
+            this.circuitBreaker.recordQuotaCap(provider, ev.resetsAtMs, {
+              mode: activeAdapter.transport,
+              errorCode: ev.code,
+            });
+
+            // Auto API fallback ONLY when explicitly opted in (`AUTO_API_FALLBACK=true`),
+            // never surprising users with API charges by default.
+            if (
+              this.config.autoApiFallback &&
+              !usingApiFallback &&
+              !explicitApi &&
+              activeAdapter.transport === 'cli-oneshot' &&
+              !emittedText &&
+              apiFallback !== null
+            ) {
+              this.logger?.info('auto_api_fallback_on_subscription_cap', {
+                provider,
+                runId: request.runId,
+                resetsAtMs: ev.resetsAtMs,
+              });
+              for await (const fallbackEv of apiFallback.streamTurn(request)) {
+                yield fallbackEv;
+              }
+              return;
+            }
+
+            yield ev;
+            return;
+          }
+
+          if (ev.code === ERROR_CODES.RUN_ABORTED) {
+            if (!usingApiFallback) {
+              this.circuitBreaker.recordFailure(provider, ERROR_CODES.RUN_ABORTED);
+            }
+            yield ev;
+            return;
+          }
+
+          if (!usingApiFallback) {
+            this.circuitBreaker.recordFailure(provider, ev.code, {
+              mode: activeAdapter.transport,
+              resetsAtMs: ev.resetsAtMs,
+            });
+          }
+          yield ev;
+          return;
+        }
+
+        yield ev;
+      }
+    } finally {
+      if (!sawTerminal && !usingApiFallback) {
+        // Release any half-open probe lock if the consumer exited early without error/done.
+        this.circuitBreaker.recordFailure(provider, ERROR_CODES.RUN_ABORTED);
+      }
+      release();
+    }
+  }
+
+  resetCircuit(provider: ProviderId): void {
+    this.circuitBreaker.reset(provider, this.primaryAdapters[provider].transport);
+    this.healthCache.delete(provider);
+  }
+
+  async dispose(): Promise<void> {
+    const seen = new Set<ProviderAdapter>();
+    const toDispose: ProviderAdapter[] = [];
+
+    for (const provider of PROVIDER_IDS) {
+      const p = this.primaryAdapters[provider];
+      if (!seen.has(p)) {
+        seen.add(p);
+        toDispose.push(p);
+      }
+      const fb = this.apiFallbackAdapters[provider];
+      if (fb && !seen.has(fb)) {
+        seen.add(fb);
+        toDispose.push(fb);
+      }
+    }
+
+    await Promise.allSettled(toDispose.map((adapter) => adapter.dispose?.() ?? Promise.resolve()));
+    this.healthCache.clear();
+  }
+}

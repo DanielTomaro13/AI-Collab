@@ -1,0 +1,31 @@
+# Secrets & local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+vapid*.json
+
+# Runtime state, SQLite WAL files, traces & logs
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
+# Build & dependencies
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+
+# Local macOS LaunchAgents & OS/IDE noise
+*.plist
+.DS_Store
+.vscode/
+.idea/

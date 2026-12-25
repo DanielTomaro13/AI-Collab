@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#131829"/>
+      <stop offset="100%" stop-color="#0b0d12"/>
+    </linearGradient>
+    <linearGradient id="prism" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="50%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="edge1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="edge2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="edge3" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="264" r="168" fill="#4f46e5" fill-opacity="0.1"/>
+  <polygon points="256,112 128,348 384,348" fill="url(#prism)" fill-opacity="0.14"/>
+  <line x1="256" y1="112" x2="128" y2="348" stroke="url(#edge1)" stroke-width="14" stroke-linecap="round"/>
+  <line x1="256" y1="112" x2="384" y2="348" stroke="url(#edge2)" stroke-width="14" stroke-linecap="round"/>
+  <line x1="128" y1="348" x2="384" y2="348" stroke="url(#edge3)" stroke-width="14" stroke-linecap="round"/>
+  <line x1="256" y1="112" x2="256" y2="268" stroke="#6366f1" stroke-opacity="0.65" stroke-width="8" stroke-linecap="round"/>
+  <line x1="128" y1="348" x2="256" y2="268" stroke="#6366f1" stroke-opacity="0.65" stroke-width="8" stroke-linecap="round"/>
+  <line x1="384" y1="348" x2="256" y2="268" stroke="#6366f1" stroke-opacity="0.65" stroke-width="8" stroke-linecap="round"/>
+  <!-- Antigravity Cyan Node (Top) -->
+  <circle cx="256" cy="112" r="36" fill="#06b6d4"/>
+  <circle cx="256" cy="112" r="16" fill="#ecfeff"/>
+  <!-- Claude Amber Node (Bottom Left) -->
+  <circle cx="128" cy="348" r="36" fill="#f59e0b"/>
+  <circle cx="128" cy="348" r="16" fill="#fffbeb"/>
+  <!-- Grok Violet Node (Bottom Right) -->
+  <circle cx="384" cy="348" r="36" fill="#8b5cf6"/>
+  <circle cx="384" cy="348" r="16" fill="#f5f3ff"/>
+  <!-- Center Synthesis Nexus -->
+  <circle cx="256" cy="268" r="24" fill="#6366f1"/>
+  <circle cx="256" cy="268" r="10" fill="#ffffff"/>
+</svg>

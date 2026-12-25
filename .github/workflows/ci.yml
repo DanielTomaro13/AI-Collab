@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Typecheck, Test, Build & Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit, integration & security tests
+        run: npm test
+
+      - name: Build server & PWA
+        run: npm run build
+
+      - name: Dependency audit (high+)
+        run: npm audit --audit-level=high
+
+  e2e:
+    name: Playwright Mobile E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers (Chromium & WebKit)
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Run Playwright E2E tests
+        run: npm run test:e2e
+
+  security-hygiene:
+    name: Gitleaks & Privacy Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check tracked files for forbidden files, personal paths & real *.ts.net hostnames
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+
+          # 1. Block forbidden tracked filenames
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            base="${file##*/}"
+            case "$base" in
+              .env.example)
+                ;;
+              .env | .env.* | *.pem | *.key | *.plist | *.db | *.db-* | *.db.* | *.sqlite | *.sqlite* | vapid*.json)
+                echo "ERROR: Forbidden sensitive/runtime file tracked in git: $file" >&2
+                failed=1
+                ;;
+            esac
+          done < <(git ls-files)
+
+          # 2. Block personal absolute home paths (/Users/ or /home/) in tracked files
+          if git grep -nE '(/Users/|/home/)' -- . ':!.githooks/pre-commit' ':!.github/workflows/ci.yml'; then
+            echo "ERROR: Personal home directory path (/Users/ or /home/) found in tracked files." >&2
+            failed=1
+          fi
+
+          # 3. Block non-placeholder *.ts.net hostnames in tracked files
+          is_allowed_ts_net() {
+            local host_lower
+            host_lower="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+            case "$host_lower" in
+              "<your-mac>.<your-tailnet>.ts.net" | \
+              "your-mac.your-tailnet.ts.net" | \
+              "<mac>.<tailnet>.ts.net" | \
+              "<mac>.ts.net" | \
+              "mac.tailnet.ts.net" | \
+              "example.ts.net" | \
+              "test.ts.net")
+                return 0
+                ;;
+              *)
+                return 1
+                ;;
+            esac
+          }
+
+          ts_hits="$(git grep -noE '[A-Za-z0-9<>-][A-Za-z0-9_<>.-]*\.ts\.net' -- . ':!.githooks/pre-commit' ':!.github/workflows/ci.yml' || true)"
+          if [ -n "$ts_hits" ]; then
+            while IFS= read -r hit; do
+              [ -z "$hit" ] && continue
+              host="${hit##*:}"
+              if ! is_allowed_ts_net "$host"; then
+                echo "ERROR: Non-placeholder Tailscale hostname found: $hit" >&2
+                failed=1
+              fi
+            done <<< "$ts_hits"
+          fi
+
+          exit "$failed"

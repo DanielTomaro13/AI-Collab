@@ -1,0 +1,965 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ERROR_CODES } from '../../shared/errors.js';
+import {
+  SafeModelIdSchema,
+  type AdapterEvent,
+  type AdapterTurnRequest,
+  type ProviderAdapter,
+  type ProviderCapabilities,
+  type ProviderHealth,
+  type TokenUsage,
+} from '../../shared/types.js';
+import type { AppConfig } from '../config.js';
+import type { Logger } from '../logger.js';
+import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
+import {
+  probeCliBinary,
+  resolveBinaryOnPath,
+  runNdjsonProcess,
+} from './process-runner.js';
+import type { StreamTurnRuntimeOptions } from './claude.js';
+
+const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+const ANTIGRAVITY_API_MODEL_FALLBACKS: Record<string, string> = {
+  'gemini-4-hydrogen-low': 'gemini-2.5-flash',
+  'gemini-4-hydrogen-high': 'gemini-2.5-pro',
+};
+
+export interface AgyParseOptions {
+  hasStreamedText?: boolean;
+  hasStreamedThinking?: boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeResetTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw < 1_000_000_000_000 ? Math.floor(raw * 1000) : Math.floor(raw);
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const num = Number(raw.trim());
+    if (Number.isFinite(num) && num > 0) {
+      return num < 1_000_000_000_000 ? Math.floor(num * 1000) : Math.floor(num);
+    }
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return undefined;
+}
+
+function parseRetryAfterMs(headerVal: string | null): number | undefined {
+  if (!headerVal) return undefined;
+  const trimmed = headerVal.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Date.now() + Math.ceil(seconds * 1000);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs) && dateMs > Date.now()) {
+    return dateMs;
+  }
+  return undefined;
+}
+
+function extractAgyUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
+  const u = asRecord(raw);
+  const inputTokens = u
+    ? asFiniteNumber(u.input_tokens ?? u.inputTokens ?? u.promptTokenCount ?? u.prompt_tokens)
+    : undefined;
+  const outputTokens = u
+    ? asFiniteNumber(
+        u.output_tokens ?? u.outputTokens ?? u.candidatesTokenCount ?? u.completion_tokens,
+      )
+    : undefined;
+  const cachedTokens = u
+    ? asFiniteNumber(
+        u.cached_tokens ?? u.cachedTokens ?? u.cachedContentTokenCount ?? u.cache_read_input_tokens,
+      )
+    : undefined;
+  const cost = asFiniteNumber(costUsd ?? (u ? (u.cost_usd ?? u.costUsd) : undefined));
+
+  if (
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    cachedTokens === undefined &&
+    cost === undefined
+  ) {
+    return null;
+  }
+
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(cost !== undefined ? { costUsd: cost } : {}),
+  };
+}
+
+function classifyAgyCliError(
+  text: string,
+  resetsAtMs?: number,
+): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
+  const clean = text.trim() || 'Antigravity CLI returned an error.';
+  if (
+    /\b(UNAUTHENTICATED|not logged in|agy login|authentication|invalid credentials|oauth|token expired|unauthorized|401|PERMISSION_DENIED)\b/i.test(
+      clean,
+    )
+  ) {
+    return {
+      code: ERROR_CODES.CLI_AUTH_EXPIRED,
+      message: clean,
+      retryable: false,
+    };
+  }
+  if (
+    /\b(RESOURCE_EXHAUSTED|quota|rate[_\s-]?limit|usage limit|limit reached|too many requests|429)\b/i.test(
+      clean,
+    )
+  ) {
+    return {
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
+      message: clean,
+      retryable: false,
+      ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+    };
+  }
+  return {
+    code: ERROR_CODES.CLI_EXIT_NONZERO,
+    message: clean,
+    retryable: true,
+  };
+}
+
+/**
+ * Defensive NDJSON line parser for Antigravity (`agy -p --output-format stream-json`).
+ * Supports `init`, `step_update` (reasoning/text deltas), `result`, `rate_limit`,
+ * and `RESOURCE_EXHAUSTED`/quota/auth error frames.
+ * Exported directly for Layer 2 golden fixture tests.
+ */
+export function parseAgyNdjsonLine(
+  line: string,
+  opts: AgyParseOptions = {},
+): AdapterEvent[] {
+  const trimmed = line.trim();
+  if (!trimmed) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return [];
+  }
+
+  const obj = asRecord(parsed);
+  if (!obj) return [];
+
+  const type = typeof obj.type === 'string' ? obj.type.toLowerCase() : '';
+  const events: AdapterEvent[] = [];
+
+  if (type === 'init' || type === 'session_init' || type === 'system') {
+    const model =
+      (typeof obj.model === 'string' && obj.model) ||
+      (typeof obj.model_id === 'string' && obj.model_id) ||
+      'antigravity';
+    events.push({
+      type: 'init',
+      provider: 'antigravity',
+      transport: 'cli-oneshot',
+      model,
+    });
+    return events;
+  }
+
+  if (type === 'rate_limit' || type === 'rate_limit_event') {
+    const info = asRecord(obj.rate_limit_info) ?? obj;
+    const rawStatus = typeof info.status === 'string' ? info.status.toLowerCase() : 'limited';
+    const status: 'allowed' | 'limited' =
+      rawStatus === 'allowed' || rawStatus === 'ok' ? 'allowed' : 'limited';
+    const resetsAtMs = normalizeResetTimestampMs(
+      info.resetsAt ?? info.resets_at ?? info.retry_after_ms,
+    );
+    const rateLimitType =
+      typeof info.rateLimitType === 'string'
+        ? info.rateLimitType
+        : typeof info.rate_limit_type === 'string'
+          ? info.rate_limit_type
+          : undefined;
+    const message = typeof info.message === 'string' ? info.message : undefined;
+    events.push({
+      type: 'rate_limit',
+      status,
+      ...(rateLimitType ? { rateLimitType } : {}),
+      ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+      ...(message ? { message } : {}),
+    });
+    return events;
+  }
+
+  if (
+    type === 'step_update' ||
+    type === 'delta' ||
+    type === 'chunk' ||
+    type === 'content' ||
+    type === 'message_delta'
+  ) {
+    const step = asRecord(obj.step) ?? asRecord(obj.delta) ?? asRecord(obj.data) ?? obj;
+    const kind =
+      typeof step.kind === 'string'
+        ? step.kind.toLowerCase()
+        : typeof obj.kind === 'string'
+          ? obj.kind.toLowerCase()
+          : '';
+
+    const reasoningText =
+      (typeof step.reasoning === 'string' && step.reasoning) ||
+      (typeof step.thinking === 'string' && step.thinking) ||
+      (typeof step.thought === 'string' && step.thought) ||
+      (typeof obj.reasoning === 'string' && obj.reasoning) ||
+      (typeof obj.thinking === 'string' && obj.thinking) ||
+      (kind === 'reasoning' || kind === 'thinking' || kind === 'thought'
+        ? (typeof step.text === 'string' && step.text) ||
+          (typeof step.content === 'string' && step.content) ||
+          (typeof obj.text === 'string' && obj.text) ||
+          ''
+        : '');
+
+    if (reasoningText.length > 0) {
+      events.push({ type: 'thinking_delta', text: reasoningText });
+    }
+
+    const isReasoningOnly =
+      kind === 'reasoning' || kind === 'thinking' || kind === 'thought';
+    if (!isReasoningOnly) {
+      const textChunk =
+        (typeof step.text === 'string' && step.text) ||
+        (typeof obj.text === 'string' && obj.text) ||
+        (typeof obj.delta === 'string' && obj.delta) ||
+        (typeof step.content === 'string' && step.content) ||
+        (typeof obj.content === 'string' && obj.content) ||
+        '';
+      if (textChunk.length > 0) {
+        events.push({ type: 'text_delta', text: textChunk });
+      }
+    }
+
+    const usage = extractAgyUsage(obj.usage ?? step.usage, obj.cost_usd);
+    if (usage) {
+      events.push({ type: 'usage', usage });
+    }
+    return events;
+  }
+
+  if (type === 'usage') {
+    const usage = extractAgyUsage(obj.usage ?? obj, obj.cost_usd);
+    if (usage) events.push({ type: 'usage', usage });
+    return events;
+  }
+
+  if (type === 'result' || type === 'done' || type === 'final') {
+    const usage = extractAgyUsage(obj.usage ?? obj.usageMetadata, obj.total_cost_usd ?? obj.cost_usd);
+    if (usage) events.push({ type: 'usage', usage });
+
+    const isError =
+      obj.is_error === true ||
+      obj.status === 'error' ||
+      typeof obj.error === 'string' ||
+      asRecord(obj.error) !== null;
+
+    if (isError) {
+      const errObj = asRecord(obj.error);
+      const errText =
+        (errObj && typeof errObj.message === 'string' ? errObj.message : undefined) ??
+        (errObj && typeof errObj.status === 'string' ? errObj.status : undefined) ??
+        (typeof obj.error === 'string' ? obj.error : undefined) ??
+        (typeof obj.message === 'string' ? obj.message : undefined) ??
+        (typeof obj.result === 'string' ? obj.result : undefined) ??
+        'Antigravity CLI execution failed.';
+      const resetsAtMs = normalizeResetTimestampMs(
+        obj.resetsAt ?? obj.resets_at ?? errObj?.resetsAt ?? errObj?.resets_at,
+      );
+      events.push({ type: 'error', ...classifyAgyCliError(errText, resetsAtMs) });
+      return events;
+    }
+
+    if (!opts.hasStreamedText) {
+      const finalText =
+        (typeof obj.result === 'string' && obj.result) ||
+        (typeof obj.text === 'string' && obj.text) ||
+        (typeof obj.output === 'string' && obj.output) ||
+        (obj.structured_output !== undefined && obj.structured_output !== null
+          ? JSON.stringify(obj.structured_output)
+          : '');
+      if (finalText.length > 0) {
+        events.push({ type: 'text_delta', text: finalText });
+      }
+    }
+    return events;
+  }
+
+  if (type === 'error' || asRecord(obj.error) !== null || typeof obj.error === 'string') {
+    const errObj = asRecord(obj.error);
+    const statusCode =
+      (errObj && typeof errObj.status === 'string' ? errObj.status : undefined) ??
+      (typeof obj.code === 'string' ? obj.code : undefined) ??
+      '';
+    const message =
+      (errObj && typeof errObj.message === 'string' ? errObj.message : undefined) ??
+      (typeof obj.message === 'string' ? obj.message : undefined) ??
+      (typeof obj.error === 'string' ? obj.error : undefined) ??
+      'Antigravity CLI error.';
+    const combined = statusCode && !message.includes(statusCode) ? `${statusCode}: ${message}` : message;
+    const resetsAtMs = normalizeResetTimestampMs(
+      obj.resetsAt ?? obj.resets_at ?? errObj?.resetsAt ?? errObj?.resets_at,
+    );
+    events.push({ type: 'error', ...classifyAgyCliError(combined, resetsAtMs) });
+    return events;
+  }
+
+  return events;
+}
+
+function buildAgyStdinPayload(req: AdapterTurnRequest): string {
+  const sys = req.systemPrompt.trim();
+  const safePrompt = escapeXmlDelimiter(req.prompt, 'system_instructions');
+  if (!sys) return safePrompt;
+  const safeSys = escapeXmlDelimiter(sys, 'system_instructions');
+  return `<system_instructions>\n${safeSys}\n</system_instructions>\n\n${safePrompt}`;
+}
+
+export class AntigravityCliAdapter implements ProviderAdapter {
+  readonly id = 'antigravity' as const;
+  readonly transport = 'cli-oneshot' as const;
+  readonly capabilities: ProviderCapabilities;
+
+  private readonly config: AppConfig;
+  private readonly logger?: Logger;
+
+  constructor(config: AppConfig, logger?: Logger) {
+    this.config = config;
+    this.logger = logger;
+    this.capabilities = {
+      supportsImages: false,
+      supportsJsonSchema: true,
+      models: {
+        fast: config.providers.antigravity.models.fast,
+        deep: config.providers.antigravity.models.deep,
+      },
+    };
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const bin = this.config.providers.antigravity.bin;
+    const probe = await probeCliBinary(bin, {
+      extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
+    });
+    return {
+      provider: 'antigravity',
+      enabled: true,
+      transport: 'cli-oneshot',
+      ready: probe.found && !probe.error,
+      cliBinary: probe.resolvedPath ?? bin,
+      ...(probe.version ? { cliVersion: probe.version } : {}),
+      authStatus: probe.found ? 'ok' : 'missing',
+      circuitState: 'closed',
+      resetsAtMs: null,
+      cooldownUntilMs: null,
+      hasApiFallback: Boolean(this.config.providers.antigravity.apiKey),
+      capabilities: this.capabilities,
+      lastCheckedAt: Date.now(),
+      ...(probe.error ? { detail: probe.error } : {}),
+    };
+  }
+
+  async *streamTurn(
+    req: AdapterTurnRequest,
+    runtimeOpts?: StreamTurnRuntimeOptions,
+  ): AsyncGenerator<AdapterEvent, void, void> {
+    const startedAt = Date.now();
+    const providerCfg = this.config.providers.antigravity;
+    const rawModel =
+      req.modelOverride ??
+      (req.quality === 'deep' ? providerCfg.models.deep : providerCfg.models.fast);
+    const model = SafeModelIdSchema.parse(rawModel);
+
+    const resolvedBinary = resolveBinaryOnPath(providerCfg.bin);
+    if (!resolvedBinary) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.CLI_NOT_FOUND,
+        message: `Antigravity CLI binary "${providerCfg.bin}" was not found on PATH.`,
+        retryable: false,
+      };
+      return;
+    }
+
+    let sandboxDir: string;
+    try {
+      sandboxDir = ensureExternalSandboxDir(this.config.paths.sandboxDir);
+    } catch (err) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: err instanceof Error ? err.message : 'Failed to prepare CLI sandbox directory.',
+        retryable: false,
+      };
+      return;
+    }
+
+    const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
+    const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
+    const printTimeoutSec = Math.max(10, Math.ceil(wallTimeoutMs / 1000));
+
+    // Strictly uses `agy -p` one-shot CLI — NEVER calls Antigravity.app ConversationService.
+    const cliArgs: string[] = [
+      '-p',
+      '--output-format',
+      'stream-json',
+      '--disable-slash-commands',
+      '--print-timeout',
+      String(printTimeoutSec),
+      '--model',
+      model,
+    ];
+
+    if (req.jsonSchema) {
+      cliArgs.push('--json-schema', JSON.stringify(req.jsonSchema));
+    }
+
+    let wrapped;
+    try {
+      wrapped = await wrapWithSeatbelt({
+        mode: this.config.sandboxMode,
+        binary: resolvedBinary,
+        argv: cliArgs,
+        provider: 'antigravity',
+        sandboxDir,
+        appDataDir: this.config.paths.dataDir,
+        repoDir: process.cwd(),
+        providerWriteDir: path.join(os.homedir(), '.antigravity'),
+      });
+    } catch (err) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: err instanceof Error ? err.message : 'Failed to configure Seatbelt sandbox.',
+        retryable: false,
+      };
+      return;
+    }
+
+    let emittedInit = false;
+    let fullText = '';
+    let thinking = '';
+    let ttftMs: number | undefined;
+    let usage: TokenUsage = {};
+    let hadError = false;
+    let sawRateLimited = false;
+    let limitedResetsAtMs: number | undefined;
+
+    for await (const ev of runNdjsonProcess({
+      command: wrapped.command,
+      args: wrapped.args,
+      cwd: sandboxDir,
+      prompt: buildAgyStdinPayload(req),
+      runId: req.runId,
+      messageId: runtimeOpts?.messageId,
+      provider: 'antigravity',
+      cmdBasename: path.basename(resolvedBinary),
+      extraEnv: {
+        AGY_CLI_DISABLE_AUTO_UPDATE: '1',
+      },
+      wallTimeoutMs,
+      stallTimeoutMs,
+      signal: req.signal,
+      lifecycle: runtimeOpts?.lifecycle,
+    })) {
+      if (ev.type === 'line') {
+        const parsedEvents = parseAgyNdjsonLine(ev.line, {
+          hasStreamedText: fullText.length > 0,
+          hasStreamedThinking: thinking.length > 0,
+        });
+        for (const pe of parsedEvents) {
+          if (pe.type === 'init') {
+            if (!emittedInit) {
+              emittedInit = true;
+              yield pe;
+            }
+          } else if (pe.type === 'text_delta') {
+            if (!emittedInit) {
+              emittedInit = true;
+              yield { type: 'init', provider: 'antigravity', transport: 'cli-oneshot', model };
+            }
+            if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+            fullText += pe.text;
+            yield pe;
+          } else if (pe.type === 'thinking_delta') {
+            if (!emittedInit) {
+              emittedInit = true;
+              yield { type: 'init', provider: 'antigravity', transport: 'cli-oneshot', model };
+            }
+            thinking += pe.text;
+            yield pe;
+          } else if (pe.type === 'usage') {
+            usage = { ...usage, ...pe.usage };
+            yield pe;
+          } else if (pe.type === 'rate_limit') {
+            if (pe.status === 'limited') {
+              sawRateLimited = true;
+              if (pe.resetsAtMs !== undefined) limitedResetsAtMs = pe.resetsAtMs;
+            }
+            yield pe;
+          } else if (pe.type === 'error') {
+            hadError = true;
+            yield pe;
+          }
+        }
+        continue;
+      }
+
+      if (ev.terminationReason === 'aborted') {
+        if (!hadError) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.RUN_ABORTED,
+            message: 'Antigravity run aborted.',
+            retryable: false,
+          };
+        }
+        return;
+      }
+
+      if (ev.terminationReason === 'wall_timeout') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_WALL,
+          message: `Antigravity CLI exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
+          retryable: true,
+        };
+        return;
+      }
+
+      if (ev.terminationReason === 'stall_timeout') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_STALL,
+          message: `Antigravity CLI stalled without output for ${stallTimeoutMs}ms.`,
+          retryable: true,
+        };
+        return;
+      }
+
+      if (ev.terminationReason === 'stdout_cap') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_PARSE_ERROR,
+          message: 'Antigravity CLI exceeded maximum stdout size cap (2 MB).',
+          retryable: false,
+        };
+        return;
+      }
+
+      if (ev.terminationReason === 'spawn_error') {
+        yield {
+          type: 'error',
+          code:
+            ev.spawnErrorCode === 'ENOENT' ? ERROR_CODES.CLI_NOT_FOUND : ERROR_CODES.CLI_EXIT_NONZERO,
+          message: ev.spawnErrorMessage ?? 'Failed to spawn Antigravity CLI.',
+          retryable: ev.spawnErrorCode !== 'ENOENT',
+        };
+        return;
+      }
+
+      if (hadError) {
+        return;
+      }
+
+      if (ev.code !== 0) {
+        if (sawRateLimited) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
+            message: ev.stderr.trim() || 'Antigravity subscription quota reached.',
+            retryable: false,
+            ...(limitedResetsAtMs !== undefined ? { resetsAtMs: limitedResetsAtMs } : {}),
+          };
+          return;
+        }
+        const classified = classifyAgyCliError(
+          ev.stderr.trim() || `Antigravity CLI exited with code ${ev.code ?? 'null'}.`,
+          limitedResetsAtMs,
+        );
+        this.logger?.warn('antigravity_cli_nonzero_exit', {
+          exitCode: ev.code,
+          errorCode: classified.code,
+          durationMs: ev.durationMs,
+        });
+        yield { type: 'error', ...classified };
+        return;
+      }
+
+      if (sawRateLimited && fullText.length === 0) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
+          message: 'Antigravity subscription quota reached.',
+          retryable: false,
+          ...(limitedResetsAtMs !== undefined ? { resetsAtMs: limitedResetsAtMs } : {}),
+        };
+        return;
+      }
+
+      if (!emittedInit) {
+        yield { type: 'init', provider: 'antigravity', transport: 'cli-oneshot', model };
+      }
+
+      yield {
+        type: 'done',
+        fullText,
+        thinking,
+        durationMs: ev.durationMs,
+        ...(ttftMs !== undefined ? { ttftMs } : {}),
+        ...(Object.keys(usage).length > 0 ? { usage } : {}),
+      };
+    }
+  }
+}
+
+function resolveGeminiApiModel(rawModel: string): string {
+  const validated = SafeModelIdSchema.parse(rawModel);
+  return ANTIGRAVITY_API_MODEL_FALLBACKS[validated.toLowerCase()] ?? validated;
+}
+
+export class AntigravityApiAdapter implements ProviderAdapter {
+  readonly id = 'antigravity' as const;
+  readonly transport = 'api' as const;
+  readonly capabilities: ProviderCapabilities;
+
+  private readonly config: AppConfig;
+  private readonly logger?: Logger;
+
+  constructor(config: AppConfig, logger?: Logger) {
+    this.config = config;
+    this.logger = logger;
+    this.capabilities = {
+      supportsImages: true,
+      supportsJsonSchema: true,
+      models: {
+        fast: resolveGeminiApiModel(config.providers.antigravity.models.fast),
+        deep: resolveGeminiApiModel(config.providers.antigravity.models.deep),
+      },
+    };
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const hasKey = Boolean(this.config.providers.antigravity.apiKey);
+    return {
+      provider: 'antigravity',
+      enabled: true,
+      transport: 'api',
+      ready: hasKey,
+      authStatus: hasKey ? 'ok' : 'missing',
+      circuitState: 'closed',
+      resetsAtMs: null,
+      cooldownUntilMs: null,
+      hasApiFallback: hasKey,
+      capabilities: this.capabilities,
+      lastCheckedAt: Date.now(),
+      ...(hasKey ? {} : { detail: 'GEMINI_API_KEY is not configured.' }),
+    };
+  }
+
+  async *streamTurn(req: AdapterTurnRequest): AsyncGenerator<AdapterEvent, void, void> {
+    const apiKey = this.config.providers.antigravity.apiKey;
+    if (!apiKey) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.API_KEY_MISSING,
+        message: 'GEMINI_API_KEY is not configured.',
+        retryable: false,
+      };
+      return;
+    }
+
+    const startedAt = Date.now();
+    const rawModel =
+      req.modelOverride ??
+      (req.quality === 'deep'
+        ? this.config.providers.antigravity.models.deep
+        : this.config.providers.antigravity.models.fast);
+    const model = resolveGeminiApiModel(rawModel);
+
+    const parts: Array<Record<string, unknown>> = [];
+    if (req.attachments && req.attachments.length > 0) {
+      for (const att of req.attachments) {
+        try {
+          const bytes = fs.readFileSync(att.storagePath);
+          parts.push({
+            inlineData: {
+              mimeType: att.mimeType,
+              data: bytes.toString('base64'),
+            },
+          });
+        } catch (err) {
+          this.logger?.warn('antigravity_api_attachment_read_failed', {
+            attachmentId: att.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+    parts.push({ text: req.prompt });
+
+    const generationConfig: Record<string, unknown> = {
+      maxOutputTokens: req.maxOutputTokens ?? this.config.maxOutputTokens,
+    };
+    if (req.jsonSchema) {
+      generationConfig.responseMimeType = 'application/json';
+      generationConfig.responseSchema = req.jsonSchema;
+    }
+
+    const requestBody: Record<string, unknown> = {
+      contents: [{ role: 'user', parts }],
+      generationConfig,
+    };
+    if (req.systemPrompt.trim().length > 0) {
+      requestBody.systemInstruction = {
+        parts: [{ text: req.systemPrompt }],
+      };
+    }
+
+    const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+
+    const controller = new AbortController();
+    let timeoutReason: 'wall' | 'stall' | null = null;
+    const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
+    const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
+
+    if (req.signal.aborted) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.RUN_ABORTED,
+        message: 'Gemini API request aborted.',
+        retryable: false,
+      };
+      return;
+    }
+    const onParentAbort = (): void => {
+      controller.abort();
+    };
+    req.signal.addEventListener('abort', onParentAbort, { once: true });
+
+    const wallTimer = setTimeout(() => {
+      timeoutReason = 'wall';
+      controller.abort();
+    }, wallTimeoutMs);
+    wallTimer.unref();
+
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetStallTimer = (): void => {
+      if (stallTimer !== null) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        timeoutReason = 'stall';
+        controller.abort();
+      }, stallTimeoutMs);
+      stallTimer.unref();
+    };
+    resetStallTimer();
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const bodyText = await response.text().catch(() => '');
+        const resetsAtMs = parseRetryAfterMs(response.headers.get('retry-after'));
+
+        if (response.status === 401 || response.status === 403) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.API_AUTH_INVALID,
+            message: `Gemini API authentication failed (HTTP ${response.status}).`,
+            retryable: false,
+          };
+          return;
+        }
+
+        if (response.status === 429) {
+          const isQuota = /RESOURCE_EXHAUSTED|quota|billing/i.test(bodyText);
+          yield {
+            type: 'error',
+            code: isQuota ? ERROR_CODES.API_QUOTA_EXCEEDED : ERROR_CODES.API_RATE_LIMITED,
+            message: `Gemini API rate-limited request (HTTP 429).`,
+            retryable: !isQuota,
+            ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+          };
+          return;
+        }
+
+        yield {
+          type: 'error',
+          code: ERROR_CODES.API_UPSTREAM_ERROR,
+          message: `Gemini API error (HTTP ${response.status}).`,
+          retryable: response.status >= 500,
+        };
+        return;
+      }
+
+      if (!response.body) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.API_UPSTREAM_ERROR,
+          message: 'Gemini API returned an empty stream body.',
+          retryable: true,
+        };
+        return;
+      }
+
+      yield { type: 'init', provider: 'antigravity', transport: 'api', model };
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullText = '';
+      let thinking = '';
+      let ttftMs: number | undefined;
+      let usage: TokenUsage = {};
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetStallTimer();
+        buffer += decoder.decode(value, { stream: true });
+
+        let idx = buffer.indexOf('\n');
+        while (idx !== -1) {
+          const rawLine = buffer.slice(0, idx).replace(/\r$/, '');
+          buffer = buffer.slice(idx + 1);
+          idx = buffer.indexOf('\n');
+
+          if (!rawLine.startsWith('data:')) continue;
+          const payload = rawLine.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+
+          const obj = asRecord(parsed);
+          if (!obj) continue;
+
+          if (obj.error) {
+            const errObj = asRecord(obj.error);
+            const msg =
+              (errObj && typeof errObj.message === 'string' ? errObj.message : undefined) ??
+              'Gemini stream error.';
+            const status = errObj && typeof errObj.status === 'string' ? errObj.status : '';
+            const isQuota = status === 'RESOURCE_EXHAUSTED' || /quota|RESOURCE_EXHAUSTED/i.test(msg);
+            yield {
+              type: 'error',
+              code: isQuota ? ERROR_CODES.API_QUOTA_EXCEEDED : ERROR_CODES.API_UPSTREAM_ERROR,
+              message: msg,
+              retryable: !isQuota,
+            };
+            return;
+          }
+
+          const candidates = Array.isArray(obj.candidates) ? obj.candidates : [];
+          for (const cand of candidates) {
+            const c = asRecord(cand);
+            const content = c ? asRecord(c.content) : null;
+            const cParts = content && Array.isArray(content.parts) ? content.parts : [];
+            for (const part of cParts) {
+              const p = asRecord(part);
+              if (!p || typeof p.text !== 'string' || p.text.length === 0) continue;
+              if (p.thought === true) {
+                thinking += p.text;
+                yield { type: 'thinking_delta', text: p.text };
+              } else {
+                if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+                fullText += p.text;
+                yield { type: 'text_delta', text: p.text };
+              }
+            }
+          }
+
+          const parsedUsage = extractAgyUsage(obj.usageMetadata);
+          if (parsedUsage) {
+            usage = { ...usage, ...parsedUsage };
+            yield { type: 'usage', usage: { ...usage } };
+          }
+        }
+      }
+
+      yield {
+        type: 'done',
+        fullText,
+        thinking,
+        durationMs: Date.now() - startedAt,
+        ...(ttftMs !== undefined ? { ttftMs } : {}),
+        ...(Object.keys(usage).length > 0 ? { usage } : {}),
+      };
+    } catch (err) {
+      if (req.signal.aborted) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.RUN_ABORTED,
+          message: 'Gemini API request aborted.',
+          retryable: false,
+        };
+        return;
+      }
+      if (timeoutReason === 'wall') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_WALL,
+          message: `Gemini API exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
+          retryable: true,
+        };
+        return;
+      }
+      if (timeoutReason === 'stall') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_STALL,
+          message: `Gemini API stalled without output for ${stallTimeoutMs}ms.`,
+          retryable: true,
+        };
+        return;
+      }
+      yield {
+        type: 'error',
+        code: ERROR_CODES.API_UPSTREAM_ERROR,
+        message: err instanceof Error ? err.message : 'Gemini API network error.',
+        retryable: true,
+      };
+    } finally {
+      clearTimeout(wallTimer);
+      if (stallTimer !== null) clearTimeout(stallTimer);
+      req.signal.removeEventListener('abort', onParentAbort);
+    }
+  }
+}

@@ -1,0 +1,216 @@
+# AI-Collab API & SSE Reference
+
+AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) stream from `http://127.0.0.1:8787` (or `https://<your-mac>.<your-tailnet>.ts.net` via Tailscale Serve).
+
+---
+
+## 1. Authentication & Request Guards
+
+| Surface | Required Credentials |
+| :--- | :--- |
+| `GET /api/health` | **Unauthenticated** — returns `{ "status": "ok" }` only (zero host/version/provider metadata). |
+| `GET /api/auth/status`, `POST /api/auth/pair` | Layer 1 Tailscale identity (`Tailscale-User-Login` matching `TAILSCALE_ALLOWED_LOGINS`) when accessed via Tailscale Serve, or loopback in local dev. |
+| All other `/api/*` endpoints | **Dual-Layer Auth (AND):** valid `Tailscale-User-Login` (on Tailscale loopback) **AND** `__Host-ai_collab_session` cookie (or loopback `Authorization: Bearer <cli-token>` from `data/cli-token` for `bin/ai-collab`). |
+| `POST /api/shortcuts/ask` | Layer 1 Tailscale identity **AND** `Authorization: Bearer <scoped-automation-token>` with scope `shortcuts:ask`. Scoped tokens **cannot** access any other endpoint (no admin, export, settings, or token management). |
+
+### Universal HTTP Guards
+- **Funnel Fail-Safe:** Any request with `Tailscale-Funnel-Request` is rejected with `403` (`TAILSCALE_FUNNEL_BLOCKED`).
+- **Host / Origin / CSRF Checks:** Validates `Host` against `ALLOWED_HOSTS` (plus `127.0.0.1:<PORT>` / `localhost:<PORT>`) and checks `Origin` / `Sec-Fetch-Site` on mutating requests (`FORBIDDEN_HOST`, `CSRF_REJECTED`).
+- **Body Size Cap:** `256 KB` default limit via Hono `bodyLimit` (larger payloads for resized image attachments are validated explicitly via `AttachmentInputSchema`).
+
+---
+
+## 2. Complete REST Endpoint Reference
+
+### Health & Providers
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Unauthenticated liveness probe. | `200` `{ "status": "ok" }` |
+| `GET` | `/api/providers/health` | Authenticated health, auth status, capabilities, and circuit-breaker state for all providers. | `200` `{ "providers": ProviderHealth[] }` |
+
+### Auth, Pairing & Sessions
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/auth/status` | Returns current authentication state and Tailscale identity info. | `200` `{ authenticated, devNoAuth?, tailscaleUser?, sessionId?, deviceLabel?, tailscaleOrigin? }` |
+| `POST` | `/api/auth/pair/create` | Creates a short-TTL (2–5 min) single-use QR fragment offer + manual PIN. | `200` `{ qrUrl, pin, expiresAt }` |
+| `POST` | `/api/auth/pair` | Exchanges a single-use QR `token` or manual `pin` for a `__Host-ai_collab_session` cookie. Locks after 5 failed PIN attempts (`AUTH_PIN_LOCKED`). | Body: `{ token?, pin?, deviceLabel? }` → `200` `{ ok: true }` + `Set-Cookie` |
+| `GET` | `/api/auth/sessions` | Lists active paired devices/sessions. | `200` `{ "sessions": SessionItem[] }` |
+| `DELETE` | `/api/auth/sessions/:id` | Revokes a single session and immediately tears down its active SSE streams. | `200` `{ ok: true }` |
+| `DELETE` | `/api/auth/sessions` | Revokes **all** sessions and tears down all SSE streams. | `200` `{ ok: true }` |
+| `POST` | `/api/auth/logout` | Logs out the current session and clears the session cookie (PWA also wipes IndexedDB cache). | `200` `{ ok: true }` |
+
+### Scoped Automation Tokens (iOS Shortcuts)
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/tokens` | Lists issued automation tokens (hashes only—raw token is never retrievable after creation). | `200` `{ "tokens": AutomationTokenItem[] }` |
+| `POST` | `/api/tokens` | Issues a new revocable SHA-256-hashed scoped bearer token. | Body: `{ label, scopes: ["shortcuts:ask"] }` → `201` `{ token, record }` |
+| `DELETE` | `/api/tokens/:id` | Permanently revokes an automation token. | `200` `{ ok: true }` |
+
+### Context Profiles
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/profiles` | Lists local `user_default` and `project` profiles stored in `data/ai-collab.db`. | `200` `{ "profiles": ProfileRecord[] }` |
+| `POST` | `/api/profiles` | Creates a profile (`user_default` max 2k chars, `project` max 4k chars). | Body: `{ name, kind, contentMd }` → `201` `{ profile }` |
+| `PATCH` | `/api/profiles/:id` | Updates profile name and/or Markdown content. | Body: `{ name?, contentMd? }` → `200` `{ profile }` |
+| `DELETE` | `/api/profiles/:id` | Deletes a profile (detaches from any threads via `ON DELETE SET NULL`). | `200` `{ ok: true }` |
+
+### Threads, Room Brief & Export
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=all\|active\|unread`. | `200` `{ "threads": ThreadSummary[] }` |
+| `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, profileId?, useUserProfile? }` → `201` `{ thread }` |
+| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `latestSeq`). | `200` `ThreadDetailResponse` |
+| `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }` |
+| `DELETE` | `/api/threads/:id` | Deletes a thread and cascades runs, rounds, messages, attachments, and events. | `200` `{ ok: true }` |
+| `POST` | `/api/threads/:id/read` | Advances `last_read_seq` for cross-device unread count & app badge sync. | Body: `{ lastReadSeq: number }` → `200` `{ ok: true }` |
+| `PUT` | `/api/threads/:id/brief` | Replaces the thread's pinned Room Brief (`brief_md`, max 6,000 chars) and emits `brief.updated`. | Body: `{ briefMd: string }` → `200` `{ thread }` |
+| `GET` | `/api/threads/:id/export` | Exports the thread (brief, turns, critiques, syntheses, decisions) as clean Markdown. | `200` `text/markdown` (or `{ markdown }` if JSON requested) |
+| `GET` | `/api/threads/:id/events` | Thread-scoped SSE stream (see Section 3 below). | `200` `text/event-stream` |
+
+### Runs & Orchestration Controls
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/threads/:id/runs` | Starts a Parallel, Council, or Relay run. Supports `Idempotency-Key` header for safe mobile retries; returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ prompt, selectedAgents?, mode?, quality?, councilConfig?, relayConfig?, attachments? }` → `201` `{ run, promptMessage, deduplicated? }` |
+| `POST` | `/api/runs/:id/stop` | Stops an active run—or cancels a single agent card when `agentId` is specified. | Body: `{ agentId? }` → `200` `{ ok: true }` |
+| `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during Council R1 without killing drafts. Late steers automatically promote to `synthesis` or `next_round`. | Body: `{ content: string }` → `202` `{ ok: true, appliedTo: "round2" \| "synthesis" \| "next_round" \| "queued", message? }` |
+| `POST` | `/api/runs/:id/proceed` | **`Proceed with 2`:** Advances Council R1 to R2 early once `>=2` drafts are complete, aborting stragglers. | `200` `{ ok: true }` |
+| `POST` | `/api/runs/:id/round` | Appends `+1 Round` (additional critique/rebuttal + fresh synthesis) to a completed Council run. | `200` `{ ok: true }` |
+| `POST` | `/api/runs/:id/synthesize` | Triggers or retries Moderator Synthesis on preserved R1+R2 drafts (optional explicit `moderator`). | Body: `{ moderator? }` → `200` `{ ok: true }` |
+| `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `201` `{ run, ok: true }` |
+| `POST` | `/api/runs/:id/add-agent` | **`+ Ask Missing`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true }` |
+| `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `200` `{ ok: true }` |
+| `GET` | `/api/runs/:id/trace` | Returns the metadata-only JSONL trace spans for a run (`data/traces/<runId>.jsonl`). | `200` `{ runId, spans: TraceSpan[] }` |
+
+### Messages & Decision Chips
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/messages/:id/retry` | Retries a failed/aborted agent card; accepts `{ transportOverride: "api" }` for one-tap **`Retry via API ($)`**. | Body: `{ transportOverride? }` → `200` `{ ok: true, message? }` |
+| `POST` | `/api/messages/:id/star` | Stars/unstars a Parallel reply (starred replies are prioritized in Tier 2 context carryover). | Body: `{ starred: boolean }` → `200` `{ ok: true }` |
+| `POST` | `/api/decisions/:messageId/resolve` | Resolves a synthesis `<decision_card>` chip, broadcasts `decision.resolved` over SSE, and triggers its follow-up action (`followup`, `another_round`, or `apply_brief`). | Body: `{ optionId: string }` → `200` `{ ok: true, resolvedOptionId?, run? }` |
+
+### Web Push Notifications
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/push/vapid-key` | Returns the VAPID public key for browser `PushManager.subscribe()`. | `200` `{ publicKey: string \| null, enabled: boolean }` |
+| `POST` | `/api/push/subscribe` | Registers a validated `https://` push subscription (blocks private/loopback/link-local IPs). | Body: `{ subscription: PushSubscriptionJSON }` → `200` `{ ok: true }` |
+| `POST` | `/api/push/unsubscribe` | Removes a push subscription by endpoint URL. | Body: `{ endpoint: string }` → `200` `{ ok: true }` |
+| `POST` | `/api/push/test` | Sends a lock-screen-safe test push notification to the current session's subscription(s). | `200` `{ ok: true }` |
+
+### iOS Shortcuts / Action Button Webhook
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/shortcuts/ask` | Fire-and-forget mobile capture returning in **`<200ms`** (avoids iOS Shortcuts' ~30s timeout) while launching the run asynchronously and sending a Web Push notification on completion. | Auth: Tailscale + `Authorization: Bearer <token>` (`shortcuts:ask`)<br>Body: `{ prompt, mode?: "parallel" \| "council" \| "relay", agents?: ProviderId[], quality?: "fast" \| "deep", threadId? }`<br>`202` `{ threadId, runId, url }` |
+
+---
+
+## 3. Thread-Scoped SSE Protocol
+
+### Endpoint & Cursor Negotiation
+```http
+GET /api/threads/:id/events?afterSeq=<seq>
+Accept: text/event-stream
+Last-Event-ID: <seq>
+```
+
+- Clients may provide their resume cursor via either the standard **`Last-Event-ID`** header or the **`?afterSeq=<n>`** query parameter (the server uses the higher valid integer).
+- **Subscribe-Before-Query (Zero-Gap / Zero-Duplicate):** `ThreadEventBus.subscribe()` registers the live subscriber queue *before* reading missed events from `run_events`, buffers live events arriving during replay, deduplicates by strictly monotonic `seq`, and then drains live events in order.
+- **Retention Floor (`sync_required`):** Each thread tracks `min_retained_seq` in `thread_event_floor`. If a client reconnects with `afterSeq > 0 && afterSeq < min_retained_seq`, the server emits a `sync_required` event instructing the client to re-hydrate via `GET /api/threads/:id`.
+- **Heartbeats:** Every **15 seconds**, the server writes a keepalive comment (`: heartbeat\n\n`) so mobile carrier NATs and Tailscale proxies do not silently drop idle SSE connections.
+- **Disconnect ≠ Cancel:** Closing the browser tab, locking the phone, or dropping 5G unsubscribes the listener via `stream.onAbort()` **without** canceling the running orchestration. Explicit cancellation requires `POST /api/runs/:id/stop`.
+- **Slow-Consumer Protection:** Each subscriber has a bounded in-memory queue (default `500` events). If a stalled mobile socket falls behind, that subscriber is evicted cleanly without blocking the orchestrator or other connected devices; upon reconnect it replays from SQLite.
+
+### Frame Format
+```text
+id: 42
+event: message.delta
+data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","payload":{"messageId":"msg_...","agentId":"claude","delta":"Hello"},"createdAt":1766659200000}
+
+: heartbeat
+
+```
+
+### Event Types (`ThreadSSEEvent['type']`)
+
+| Event Type | Purpose |
+| :--- | :--- |
+| `run.started` | Run persisted and orchestration started. |
+| `run.notice` | Informational banner (e.g., secret-guard warning, fallback notice). |
+| `run.degraded` | Run survived partial agent failure (e.g., Council `3→2` or Moderator fallback). |
+| `round.started` | New round began (`direct`, `independent`, `critique`, `rebuttal`, `synthesis`, `relay_step`). |
+| `round.completed` | Round finished; carries summary counts / verdict tallies. |
+| `message.started` | Agent message card created (`agentId`, `transportMode`, `modelId`, `kind`). |
+| `message.thinking` | Batched (~60ms) reasoning/thinking text delta. |
+| `message.delta` | Batched (~60ms) Markdown response text delta. |
+| `message.done` | Message finalized (`status`, `parsedVerdictJson`, latency, tokens, cost, or error details). |
+| `steer.queued` | User steer accepted during an active round. |
+| `steer.applied` | Queued steer injected into Round 2, Synthesis, or next round. |
+| `decision.resolved` | Synthesis Decision Card option resolved (syncs chips across all devices). |
+| `brief.updated` | Thread Room Brief (`brief_md`) updated. |
+| `thread.updated` | Thread metadata changed (e.g., auto-title generated, pin/archive). |
+| `provider.status` | Provider circuit-breaker state or quota reset timestamp changed. |
+| `run.paused` | Relay run paused at step `k > 1` (`paused_on_error`) awaiting Retry/Skip. |
+| `run.completed` | Run reached terminal state (`completed`, `completed_degraded`, `aborted`, `failed`). |
+| `run.interrupted` | Run was interrupted by a server restart and reconciled on boot. |
+| `sync_required` | Client's `Last-Event-ID` fell behind `min_retained_seq`; client should re-fetch `GET /api/threads/:id`. |
+
+---
+
+## 4. Error Envelope & `ERROR_CODES` Taxonomy
+
+All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
+
+```json
+{
+  "error": {
+    "code": "CLI_SUBSCRIPTION_CAP",
+    "message": "Claude reached its rolling five-hour usage window.",
+    "provider": "claude",
+    "retryable": false,
+    "actionHint": "Claude (claude) reached its rolling subscription window (resets at 4:15:00 PM). Wait for reset or tap \"Retry via API ($)\" if configured.",
+    "resetsAtMs": 1766679300000
+  }
+}
+```
+
+### Complete `ERROR_CODES` Table
+
+| Code | Typical HTTP / Context | Retryable | Meaning & Recommended Action |
+| :--- | :--- | :--- | :--- |
+| `CLI_NOT_FOUND` | Adapter / `503` | No | CLI binary missing on `PATH`. Run `npm run doctor` on the Mac. |
+| `CLI_AUTH_EXPIRED` | Adapter / `401` | No | Local CLI OAuth token expired; opens `open_auth` circuit. Re-login (`claude login` / `agy login` / `grok login`). |
+| `CLI_SUBSCRIPTION_CAP` | Adapter / `429` | No | Rolling subscription quota window hit; opens `open_quota` until `resetsAtMs` with **zero retries**. Wait or tap `Retry via API ($)`. |
+| `CLI_TIMEOUT_WALL` | Adapter / `504` | Yes | Exceeded `WALL_TIMEOUT_MS` (default `180000`). Retry or shorten prompt. |
+| `CLI_TIMEOUT_STALL` | Adapter / `504` | Yes | No stdout output for `STALL_TIMEOUT_MS` (default `60000`). Retry or use `fast` tier. |
+| `CLI_EXIT_NONZERO` | Adapter / `502` | Yes | Child CLI exited with non-zero status outside auth/quota patterns. |
+| `CLI_PARSE_ERROR` | Adapter / `502` | Yes | Unrecoverable malformed NDJSON stream from child CLI. |
+| `SANDBOX_ERROR` | Adapter / `500` | No | Seatbelt `strict` mode failed (`sandbox-exec` unavailable/nested) or invalid sandbox directory. |
+| `API_KEY_MISSING` | Adapter / `400` | No | API transport requested without the corresponding `*_API_KEY` in `.env`. |
+| `API_AUTH_INVALID` | Adapter / `401` | No | Provider rejected API key (`401`/`403`); opens `open_auth` circuit. |
+| `API_RATE_LIMITED` | Adapter / `429` | Yes | Transient API RPM/TPM throttle (`429`/`529`); honors `Retry-After` (max 1 jittered retry). |
+| `API_QUOTA_EXCEEDED` | Adapter / `402`/`429` | No | Upstream API billing/credit quota exhausted; opens `open_quota`. |
+| `API_UPSTREAM_ERROR` | Adapter / `502` | Yes | Upstream `5xx` or network transport error. |
+| `CIRCUIT_OPEN` | Pre-flight / `503` | No | Provider circuit breaker is currently open (`open_quota`, `open_infra`, or `open_auth`). |
+| `BUDGET_EXCEEDED` | Hook / `402` | No | `MAX_RUN_COST_USD`, `MAX_DAILY_COST_USD`, or `MAX_OUTPUT_TOKENS` safety cap exceeded. |
+| `SECRET_DETECTED` | Hook / `400` | No | Built-in `secret-guard` detected an API key or PEM private key in the prompt (`SECRET_GUARD_MODE=block`). |
+| `RUN_ABORTED` | Run / `200` | No | Run or card was stopped by the user (`POST /api/runs/:id/stop`). |
+| `RUN_CONFLICT` | `409` | No | Another run is already active in this thread (response includes `activeRunId`). |
+| `PROVIDER_UNAVAILABLE` | `422` / `503` | No | Requested agent (e.g., via `@mention`) is disabled or unconfigured. |
+| `CONTEXT_BUDGET_EXCEEDED` | `400` | No | Prompt + pinned context exceeded hard ceiling even after compaction/truncation. |
+| `AUTH_UNPAIRED` | `401` | No | Missing, expired, or revoked `__Host-ai_collab_session` cookie (or invalid bearer token). |
+| `AUTH_PIN_LOCKED` | `429` | No | Pairing PIN exceeded 5 failed attempts and was hard-invalidated; generate a fresh code via `npm run auth:pair`. |
+| `TAILSCALE_USER_DENIED` | `403` | No | `Tailscale-User-Login` is missing, multi-valued, or not in `TAILSCALE_ALLOWED_LOGINS`. |
+| `TAILSCALE_FUNNEL_BLOCKED` | `403` | No | Request carried `Tailscale-Funnel-Request`; Funnel is permanently forbidden. |
+| `FORBIDDEN_HOST` | `403` | No | `Host` header not in `ALLOWED_HOSTS` / loopback allowlist. |
+| `CSRF_REJECTED` | `403` | No | Cross-site `Origin` or `Sec-Fetch-Site` rejected on mutating endpoint. |
+| `VALIDATION_ERROR` | `400` / `422` | No | Request body, query parameter, or model ID failed Zod validation. |
+| `NOT_FOUND` | `404` | No | Thread, run, message, profile, session, or token not found. |
+| `INTERNAL_ERROR` | `500` | No | Unexpected server error (sanitized; stack traces are never returned to clients). |

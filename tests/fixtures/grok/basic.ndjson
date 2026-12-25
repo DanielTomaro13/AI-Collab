@@ -1,0 +1,8 @@
+{"type":"init","session_id":"00000000-0000-4000-8000-000000000000","model":"grok-4-fast"}
+{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"window","status":"allowed","resetsAt":1770000200}}
+{"type":"thought","delta":"Comparing rollback journal vs WAL append semantics..."}
+{"type":"text","delta":"WAL decouples readers from writers "}
+{"type":"text","delta":"so read queries proceed concurrently."}
+{"type":"usage","usage":{"prompt_tokens":84,"completion_tokens":28,"prompt_tokens_details":{"cached_tokens":12}},"cost_usd":0.0009}
+{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"window","status":"limited","resetsAt":1770009000,"message":"Subscription rate limit hit"}}
+{"type":"end","text":"WAL decouples readers from writers so read queries proceed concurrently.","usage":{"input_tokens":84,"output_tokens":28,"cached_tokens":12},"cost_usd":0.0009}

@@ -1,0 +1,356 @@
+import { useEffect, useMemo, useState } from 'react';
+import type {
+  MessageRecord,
+  ProviderHealth,
+  ProviderId,
+  RunRecord,
+  RunRoundRecord,
+} from '../../shared/types.js';
+import {
+  AGENT_META,
+  formatDurationMs,
+  isRunActive,
+  parseCritiqueVerdict,
+  parseSynthesisVerdict,
+} from '../lib/format.js';
+import { DecisionCardView } from './DecisionCardView.js';
+import type { FullscreenContent } from './MarkdownView.js';
+import { MessageCard } from './MessageCard.js';
+import { VerdictBanner } from './VerdictBanner.js';
+
+interface CouncilTurnViewProps {
+  run: RunRecord;
+  rounds: RunRoundRecord[];
+  messages: MessageRecord[];
+  providers: ProviderHealth[];
+  onExpand: (item: FullscreenContent) => void;
+  onProceed: (runId: string) => void;
+  onAddRound: (runId: string) => void;
+  onSynthesize: (runId: string) => void;
+  onRetryMessage: (messageId: string, viaApi?: boolean) => void;
+  onCancelAgent: (runId: string, agentId: ProviderId) => void;
+  onToggleStar: (messageId: string, starred: boolean) => void;
+  onResolveDecision: (messageId: string, optionId: string) => Promise<void>;
+  onApplyBrief: (briefPatch: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export function CouncilTurnView({
+  run,
+  rounds,
+  messages,
+  providers,
+  onExpand,
+  onProceed,
+  onAddRound,
+  onSynthesize,
+  onRetryMessage,
+  onCancelAgent,
+  onToggleStar,
+  onResolveDecision,
+  onApplyBrief,
+  onToast,
+}: CouncilTurnViewProps) {
+  const active = isRunActive(run.status);
+  const [debateExpanded, setDebateExpanded] = useState(false);
+  const [selectedAgentTab, setSelectedAgentTab] = useState<'all' | ProviderId>('all');
+  const [elapsedMs, setElapsedMs] = useState(() =>
+    (run.finishedAt ?? Date.now()) - run.startedAt
+  );
+
+  useEffect(() => {
+    if (!active) {
+      setElapsedMs((run.finishedAt ?? Date.now()) - run.startedAt);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - run.startedAt);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [active, run.startedAt, run.finishedAt]);
+
+  const healthMap = useMemo(
+    () => new Map(providers.map((p) => [p.provider, p])),
+    [providers]
+  );
+
+  const { r1Messages, critiqueMessages, synthesisMessage } = useMemo(() => {
+    const r1: MessageRecord[] = [];
+    const critiques: MessageRecord[] = [];
+    let synth: MessageRecord | null = null;
+
+    for (const m of messages) {
+      if (m.kind === 'synthesis') {
+        synth = m;
+      } else if (m.kind === 'critique') {
+        critiques.push(m);
+      } else {
+        r1.push(m);
+      }
+    }
+    return { r1Messages: r1, critiqueMessages: critiques, synthesisMessage: synth };
+  }, [messages]);
+
+  const synthesisVerdict = useMemo(
+    () => parseSynthesisVerdict(synthesisMessage?.parsedVerdictJson),
+    [synthesisMessage?.parsedVerdictJson]
+  );
+
+  const r1CompletedCount = r1Messages.filter((m) => m.status === 'completed').length;
+  const r1StreamingCount = r1Messages.filter((m) => m.status === 'streaming').length;
+  const totalAgents = Math.max(run.selectedAgents.length, r1Messages.length);
+
+  const critiqueRound = rounds.find((r) => r.roundKind === 'critique' || r.roundKind === 'rebuttal');
+  const synthRound = rounds.find((r) => r.roundKind === 'synthesis');
+
+  const canProceedWithSubset =
+    active &&
+    !critiqueRound &&
+    r1CompletedCount >= 2 &&
+    r1StreamingCount >= 1;
+
+  // Build Tier 2 concise debate summary text
+  const debateSummaryText = useMemo(() => {
+    const parts: string[] = [];
+    if (r1Messages.length > 0) parts.push(`${r1Messages.length} Drafts`);
+    if (critiqueMessages.length > 0) parts.push(`${critiqueMessages.length} Critiques`);
+    const revisers = critiqueMessages
+      .filter((m) => {
+        const v = parseCritiqueVerdict(m.parsedVerdictJson);
+        return v && (v.stance === 'revised' || v.stance === 'merged');
+      })
+      .map((m) => (m.agentId ? AGENT_META[m.agentId].shortName : 'Agent'));
+    if (revisers.length > 0) {
+      parts.push(`${revisers.join(', ')} revised in R2`);
+    }
+    return parts.join(' · ') || 'View Debate Rounds';
+  }, [r1Messages, critiqueMessages]);
+
+  const participantAgents = useMemo(() => {
+    const set = new Set<ProviderId>(run.selectedAgents);
+    for (const m of [...r1Messages, ...critiqueMessages]) {
+      if (m.agentId) set.add(m.agentId);
+    }
+    return Array.from(set);
+  }, [run.selectedAgents, r1Messages, critiqueMessages]);
+
+  const filterByTab = (list: MessageRecord[]) =>
+    selectedAgentTab === 'all'
+      ? list
+      : list.filter((m) => m.agentId === selectedAgentTab);
+
+  const moderatorLabel = synthesisMessage?.agentId
+    ? AGENT_META[synthesisMessage.agentId].name
+    : run.moderatorAgent
+      ? AGENT_META[run.moderatorAgent].name
+      : 'Moderator';
+
+  const showTier3 = active || debateExpanded || !synthesisMessage;
+
+  return (
+    <div className="cards-stack">
+      {/* Active Council Sticky Stepper */}
+      {active && (
+        <div className="council-stepper" role="status" aria-live="polite">
+          <div className="council-stepper-top">
+            <div className="stepper-steps">
+              <span
+                className={
+                  critiqueRound
+                    ? 'stepper-step done'
+                    : 'stepper-step active'
+                }
+              >
+                R1 Drafts {r1CompletedCount}/{totalAgents}
+              </span>
+              <span className="stepper-arrow">→</span>
+              <span
+                className={
+                  synthRound
+                    ? 'stepper-step done'
+                    : critiqueRound
+                      ? 'stepper-step active'
+                      : 'stepper-step'
+                }
+              >
+                R2 Critique
+              </span>
+              <span className="stepper-arrow">→</span>
+              <span className={synthRound ? 'stepper-step active' : 'stepper-step'}>
+                Synthesis
+              </span>
+              <span className="option-card-desc">· {formatDurationMs(elapsedMs)}</span>
+            </div>
+
+            {canProceedWithSubset && (
+              <button
+                type="button"
+                className="pill-btn active"
+                onClick={() => onProceed(run.id)}
+              >
+                Proceed with {r1CompletedCount}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Degraded Warning if partial failure */}
+      {run.status === 'completed_degraded' && (
+        <div className="attachment-warning" role="status">
+          Council completed with partial agent availability ({run.errorMessage ?? 'some agents degraded'}).
+        </div>
+      )}
+
+      {/* TIER 1: Synthesis-First Verdict Banner + Decision Card + Synthesis Prose */}
+      {synthesisMessage && (
+        <div className="cards-stack">
+          {synthesisVerdict && (
+            <VerdictBanner
+              verdict={synthesisVerdict}
+              synthesisContent={synthesisMessage.content}
+              moderatorLabel={moderatorLabel}
+              onApplyBrief={onApplyBrief}
+              onToast={onToast}
+            />
+          )}
+
+          {synthesisVerdict?.decision_card && (
+            <DecisionCardView
+              messageId={synthesisMessage.id}
+              card={synthesisVerdict.decision_card}
+              disabled={active}
+              onResolve={onResolveDecision}
+            />
+          )}
+
+          <MessageCard
+            message={synthesisMessage}
+            providerHealth={
+              synthesisMessage.agentId ? healthMap.get(synthesisMessage.agentId) : undefined
+            }
+            isSynthesis
+            onExpand={onExpand}
+            onRetry={onRetryMessage}
+            onToggleStar={onToggleStar}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
+      {/* Manual Synthesis fallback button if council finished/failed without synthesis */}
+      {!active && !synthesisMessage && r1CompletedCount >= 1 && (
+        <div className="turn-followups">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => onSynthesize(run.id)}
+          >
+            Run Synthesis Now
+          </button>
+        </div>
+      )}
+
+      {/* TIER 2: 1-Tap Debate Summary Strip (when Synthesis exists and run finished) */}
+      {!active && synthesisMessage && (r1Messages.length > 0 || critiqueMessages.length > 0) && (
+        <button
+          type="button"
+          className="debate-strip-btn"
+          aria-expanded={debateExpanded}
+          onClick={() => setDebateExpanded((v) => !v)}
+        >
+          <span>{debateSummaryText}</span>
+          <span>{debateExpanded ? '▾ Hide' : '▸ Inspect'}</span>
+        </button>
+      )}
+
+      {/* TIER 3: Segmented Agent Tabs + R1 Drafts & R2 Critiques */}
+      {showTier3 && (r1Messages.length > 0 || critiqueMessages.length > 0) && (
+        <div className={debateExpanded ? 'cards-stack' : 'cards-stack collapsed-tier'}>
+          {participantAgents.length > 1 && (
+            <div className="agent-tabs" role="tablist" aria-label="Filter council agents">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedAgentTab === 'all'}
+                className={selectedAgentTab === 'all' ? 'agent-tab-btn active' : 'agent-tab-btn'}
+                onClick={() => setSelectedAgentTab('all')}
+              >
+                All
+              </button>
+              {participantAgents.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedAgentTab === id}
+                  className={selectedAgentTab === id ? 'agent-tab-btn active' : 'agent-tab-btn'}
+                  onClick={() => setSelectedAgentTab(id)}
+                >
+                  <span className={`agent-dot ${AGENT_META[id].colorClass}`} aria-hidden="true" />
+                  <span>{AGENT_META[id].name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filterByTab(critiqueMessages).length > 0 && (
+            <div className="cards-stack">
+              {filterByTab(critiqueMessages).map((msg) => (
+                <MessageCard
+                  key={msg.id}
+                  message={msg}
+                  roleOverride="R2 Critique"
+                  providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
+                  onExpand={onExpand}
+                  onRetry={onRetryMessage}
+                  onCancelAgent={onCancelAgent}
+                  onToggleStar={onToggleStar}
+                  onToast={onToast}
+                />
+              ))}
+            </div>
+          )}
+
+          {filterByTab(r1Messages).length > 0 && (
+            <div className="cards-stack">
+              {filterByTab(r1Messages).map((msg) => (
+                <MessageCard
+                  key={msg.id}
+                  message={msg}
+                  roleOverride="R1 Draft"
+                  providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
+                  onExpand={onExpand}
+                  onRetry={onRetryMessage}
+                  onCancelAgent={onCancelAgent}
+                  onToggleStar={onToggleStar}
+                  onToast={onToast}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Post-Council Follow-Up Actions */}
+      {!active && synthesisMessage && (
+        <div className="turn-followups">
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={() => onAddRound(run.id)}
+          >
+            +1 Round
+          </button>
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={() => onSynthesize(run.id)}
+          >
+            Re-synthesize
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

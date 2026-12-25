@@ -1,0 +1,137 @@
+import { useMemo, useState } from 'react';
+import {
+  PROVIDER_IDS,
+  type MessageRecord,
+  type ProviderHealth,
+  type ProviderId,
+  type RunRecord,
+} from '../../shared/types.js';
+import { AGENT_META, isRunActive } from '../lib/format.js';
+import type { FullscreenContent } from './MarkdownView.js';
+import { MessageCard } from './MessageCard.js';
+
+interface ParallelTurnViewProps {
+  run: RunRecord;
+  messages: MessageRecord[];
+  providers: ProviderHealth[];
+  onExpand: (item: FullscreenContent) => void;
+  onRetryMessage: (messageId: string, viaApi?: boolean) => void;
+  onCancelAgent: (runId: string, agentId: ProviderId) => void;
+  onToggleStar: (messageId: string, starred: boolean) => void;
+  onAddAgent: (runId: string, agentId: ProviderId) => void;
+  onPromoteToCouncil: (runId: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export function ParallelTurnView({
+  run,
+  messages,
+  providers,
+  onExpand,
+  onRetryMessage,
+  onCancelAgent,
+  onToggleStar,
+  onAddAgent,
+  onPromoteToCouncil,
+  onToast,
+}: ParallelTurnViewProps) {
+  const [selectedTab, setSelectedTab] = useState<'all' | ProviderId>('all');
+  const active = isRunActive(run.status);
+
+  const healthMap = useMemo(
+    () => new Map(providers.map((p) => [p.provider, p])),
+    [providers]
+  );
+
+  const participatingAgents = useMemo(() => {
+    const set = new Set<ProviderId>(run.selectedAgents);
+    for (const m of messages) {
+      if (m.agentId) set.add(m.agentId);
+    }
+    return Array.from(set);
+  }, [run.selectedAgents, messages]);
+
+  const missingAgents = useMemo(
+    () => PROVIDER_IDS.filter((id) => !participatingAgents.includes(id)),
+    [participatingAgents]
+  );
+
+  const completedCount = messages.filter((m) => m.status === 'completed').length;
+  const visibleMessages =
+    selectedTab === 'all'
+      ? messages
+      : messages.filter((m) => m.agentId === selectedTab);
+
+  return (
+    <div className="cards-stack">
+      {participatingAgents.length > 1 && (
+        <div className="agent-tabs" role="tablist" aria-label="Filter parallel responses">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedTab === 'all'}
+            className={selectedTab === 'all' ? 'agent-tab-btn active' : 'agent-tab-btn'}
+            onClick={() => setSelectedTab('all')}
+          >
+            All ({messages.length})
+          </button>
+          {participatingAgents.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={selectedTab === id}
+              className={selectedTab === id ? 'agent-tab-btn active' : 'agent-tab-btn'}
+              onClick={() => setSelectedTab(id)}
+            >
+              <span className={`agent-dot ${AGENT_META[id].colorClass}`} aria-hidden="true" />
+              <span>{AGENT_META[id].name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="cards-stack">
+        {visibleMessages.map((msg) => (
+          <MessageCard
+            key={msg.id}
+            message={msg}
+            providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
+            onExpand={onExpand}
+            onRetry={onRetryMessage}
+            onCancelAgent={onCancelAgent}
+            onToggleStar={onToggleStar}
+            onToast={onToast}
+          />
+        ))}
+      </div>
+
+      {/* Zero-Waste Follow-Up Escalations */}
+      {!active && (
+        <div className="turn-followups">
+          {missingAgents.map((agentId) => (
+            <button
+              key={agentId}
+              type="button"
+              className="pill-btn"
+              onClick={() => onAddAgent(run.id, agentId)}
+            >
+              <span className={`agent-dot ${AGENT_META[agentId].colorClass}`} aria-hidden="true" />
+              + Ask {AGENT_META[agentId].name}
+            </button>
+          ))}
+
+          {completedCount >= 2 && (
+            <button
+              type="button"
+              className="pill-btn active"
+              onClick={() => onPromoteToCouncil(run.id)}
+            >
+              Work It Out →
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

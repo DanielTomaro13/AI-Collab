@@ -1,1 +1,155 @@
 # AI-Collab
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js >= 22.13](https://img.shields.io/badge/node-%3E%3D22.13-339933.svg)](https://nodejs.org/)
+[![CI](https://github.com/DanielTomaro13/AI-Collab/actions/workflows/ci.yml/badge.svg)](https://github.com/DanielTomaro13/AI-Collab/actions/workflows/ci.yml)
+
+**AI-Collab** is a local **multi-agent CLI orchestration harness** with a private, installable mobile PWA for **Antigravity (`agy`)**, **Claude (`claude`)**, and **Grok (`grok`)**.
+
+Toggle any subset of `1`, `2`, or all `3` models from your phone or Mac to answer in parallel, debate and cross-critique in a structured Council, or hand off work in a Relay—while staying **100% isolated** from your standalone Claude, Grok, and Antigravity apps.
+
+---
+
+## Highlights
+
+- **CLI-First, Zero-Surprise-Bill Design:** Reuses your personal local CLIs (`agy`, `claude`, `grok`) by default, supports official API keys as an opt-in fallback (`AUTO_API_FALLBACK=false` by default), and ships a zero-cost deterministic `mock` mode for demos and CI.
+- **Zero Standalone-App Pollution:** All conversation history, Room Briefs, Context Profiles, and traces live strictly in AI-Collab's own `0600` local SQLite database (`data/ai-collab.db`). Opening your standalone Claude, Grok, or Antigravity apps remains untouched.
+- **Built for One-Handed Phone Use:** Standalone installable PWA (`display: standalone`) with `visualViewport` keyboard clearance, thumb-dock agent chips, synthesis-first Council reading cards, tappable Decision Chips, offline read cache, and lock-screen-safe Web Push notifications.
+- **Private HTTPS Anywhere via Tailscale Serve:** Binds strictly to `127.0.0.1:8787` on your Mac and exposes private automatic TLS (`https://<your-mac>.<your-tailnet>.ts.net`) over your tailnet with **zero open ports** and active `Tailscale-Funnel-Request` blocking.
+- **Defense-in-Depth Subprocess Isolation:** Chat-only zero-tool CLI invocations, prompts passed over `stdin` (`shell: false`), allowlisted environments, external sandbox `cwd`, macOS Seatbelt (`sandbox-exec`) targeted-deny sandboxing, and built-in outbound secret guarding.
+
+---
+
+## 30-Second Try-It Quickstart (No API Keys or CLIs Needed)
+
+Try the full mobile & desktop PWA immediately using deterministic mock providers—zero subscriptions, zero API keys, zero network calls:
+
+```bash
+git clone https://github.com/DanielTomaro13/AI-Collab.git
+cd AI-Collab
+npm install
+npm run dev:mock
+```
+
+Open **`http://localhost:5173`** in your browser (or resize to a mobile viewport) to test Parallel chat, Council debates with Verdict Banners & Decision Chips, Relay handoffs, Steer Gate, Room Briefs, and Context Profiles.
+
+---
+
+## Real CLI Quickstart (Mac + Phone over Tailscale HTTPS)
+
+> **Prerequisites:** macOS with Node.js `>=22.13.0` (Node `25.x` recommended; see [`.nvmrc`](.nvmrc)), at least one installed & logged-in CLI (`claude`, `agy`, or `grok`), and [Tailscale](https://tailscale.com/) for private phone access.
+
+```bash
+# 1. Clone and bootstrap hooks, .env, SQLite DB, and mock tests
+git clone https://github.com/DanielTomaro13/AI-Collab.git
+cd AI-Collab
+./scripts/setup.sh
+
+# 2. Verify Node, installed CLIs, macOS Seatbelt, SQLite WAL, and Tailscale
+npm run doctor
+
+# 3. Configure .env (at minimum TAILSCALE_ALLOWED_LOGINS and ALLOWED_HOSTS for remote access)
+#    and build + start the production harness server on 127.0.0.1:8787
+npm run build && npm start
+
+# 4. Expose privately to your tailnet over automatic HTTPS (never enable Funnel)
+tailscale serve --bg http://127.0.0.1:8787
+
+# 5. Pair your phone via single-use QR code or 6-digit PIN
+npm run auth:pair
+```
+
+Scan the QR code from your phone on Tailscale, then **Add to Home Screen** (iOS Safari or Android Chrome). For a complete walkthrough—including macOS `launchd` background hosting and the iPhone Action Button Shortcut—see [`docs/phone-tailscale-setup.md`](docs/phone-tailscale-setup.md).
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    Phone["Phone Home Screen PWA\n(iOS Safari / Android Chrome)"]
+    Shortcuts["iOS Action Button /\nShortcuts Webhook"]
+    MacCLI["Mac Companion CLI\n(bin/ai-collab)"]
+    TS["Tailscale Serve (HTTPS)\nhttps://<your-mac>.<your-tailnet>.ts.net"]
+    Server["AI-Collab Harness Server\n127.0.0.1:8787 (Node + Hono)"]
+    DB["Local SQLite WAL (0600)\ndata/ai-collab.db + traces"]
+    Hooks["Lifecycle Hooks & Guards\n(Secret Guard, Budgets, Tracing)"]
+    Orch["Orchestration Engine\nParallel / Council / Relay"]
+    SB["macOS Seatbelt Wrapper\n(sandbox-exec targeted-deny)"]
+    AGY["Antigravity (agy CLI)"]
+    CL["Claude (claude CLI)"]
+    GRK["Grok (grok CLI)"]
+
+    Phone <-->|"Thread SSE + REST\n(__Host- Session Cookie)"| TS
+    Shortcuts -->|"Scoped Bearer Token"| TS
+    TS <-->|"Loopback + Tailscale-User-Login"| Server
+    MacCLI <-->|"Loopback + 0600 cli-token"| Server
+    Server <--> DB
+    Server <--> Hooks
+    Hooks <--> Orch
+    Orch --> SB
+    SB --> AGY
+    SB --> CL
+    SB --> GRK
+```
+
+---
+
+## Collaboration Modes Cheat Sheet
+
+| Feature / Mode | What It Does | When to Use It |
+| :--- | :--- | :--- |
+| **Ask Selected (`parallel`)** | Streams answers from any toggled subset (`1`, `2`, or `3` agents) simultaneously with per-card Cancel and Retry. | Fast side-by-side answers, brainstorming, or asking a single specialist. |
+| **`+ Ask Missing`** | Runs *only* an unselected agent on an already-completed turn and appends its card without re-running the others. | Zero-waste second opinion after checking one or two models. |
+| **Work It Out (`council`)** | **R1:** Isolated drafts (hidden from peers, live-streamed to you) with `Proceed with 2` escape hatch. **R2:** Per-reviewer shuffled XML-fenced cross-critique with anti-sycophancy rubric. **Synthesis:** Fresh-context Moderator produces a **Verdict Banner** (`Unanimous` / `Majority` / `Split`), **Decision Chips**, and optional `Apply to Brief` patch. | High-stakes decisions, architecture reviews, red-teaming, or fact-checking. Supports Lens Presets (`Balanced Council`, `Red Team / Skeptic`, `Architect vs Pragmatist`, `Strict Fact-Check`). |
+| **`Work It Out →`** | Promotes an existing Parallel turn's completed answers directly into Council Round 2 Cross-Critique + Synthesis—skipping Round 1! | When parallel answers disagree and you want the models to resolve it without paying for Round 1 twice. |
+| **Relay (`relay`)** | Sequential `1 → 2 → 3` handoff with customizable step roles (e.g., `Draft → Critique → Refine`) and explicit `paused_on_error` Retry/Skip recovery. | Iterative refinement pipelines where each model builds on the prior step. |
+| **Steer Gate** | Queue a mid-run interjection while Round 1 is still streaming without killing in-flight drafts. Late steers automatically promote to `synthesis` or `next_round`. | Adding a forgotten constraint mid-Council without starting over. |
+| **Room Brief (`brief_md`)** | A pinned 4-heading Markdown Decision Ledger (`Goal & Constraints`, `Locked Decisions`, `Open Questions`, `Working Plan`) injected read-only ahead of thread history (exempt from rolling-summary drift). | Keeping long multi-turn threads anchored to agreed decisions; update manually or via 1-tap `Apply to Brief`. |
+| **Context Profiles** | Local `user_default` (2k chars) and per-thread `project` briefs (4k chars) stored strictly in `data/ai-collab.db`. | Reusing personal preferences or project context across threads with zero leakage into standalone apps. |
+| **`@mentions`** | Inline `@antigravity`, `@claude`, `@grok`, or `@all` overrides the active agent chips for a single turn (ignored inside code blocks and email addresses). | Quickly directing a single follow-up without toggling chips. |
+
+---
+
+## CLI Mode vs. API Mode vs. Mock Mode
+
+| Dimension | CLI Mode (`cli`) *(Default)* | API Mode (`api`) | Mock Mode (`mock`) |
+| :--- | :--- | :--- | :--- |
+| **Billing** | Reuses your personal local CLI subscriptions (`claude`, `agy`, `grok`). | Pay-per-token via `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY` with `MAX_RUN_COST_USD` & `MAX_DAILY_COST_USD` caps. | Free ($0), 100% offline. |
+| **Setup** | Install CLIs & run `claude login` / `agy login` / `grok login`. | Add API key(s) to `.env` and set `AI_COLLAB_DEFAULT_TRANSPORT=api` (or per-provider `*_TRANSPORT=api`). | Zero setup (`npm run dev:mock`). |
+| **Cold-Start Latency** | ~1.5–4s per spawned CLI process (one-shot stateless in v1; <500ms warm ACP pool planned for v2). | Sub-second HTTPS streaming. | Instant deterministic streaming. |
+| **Isolation & Safety** | Chat-only zero-tool flags, `stdin` prompts, external sandbox `cwd`, allowlisted `env`, macOS Seatbelt (`sandbox-exec`). | Direct HTTPS JSON/SSE calls; no child process spawned. | In-process TypeScript generator. |
+| **Auth Expiry & Quotas** | Rolling subscription caps tracked in SQLite (`CLI_SUBSCRIPTION_CAP` countdown badge); periodic CLI OAuth re-login. | API key stays valid until revoked; standard RPM/TPM rate limits. | Never expires. |
+| **Intended Audience / CI** | Personal single-user local Mac hosting. | Multi-user / team deployments, opt-in `Retry via API ($)` fallback, or headless servers. | Local UI dev, public demos, and CI (`npm test`, `npm run test:e2e`). |
+
+---
+
+## Security & App-Isolation Highlights
+
+- **Dual-Layer Auth (AND, Never OR):** Remote requests require **both** a verified `Tailscale-User-Login` header (trusted only on loopback) **and** a 256-bit `__Host-ai_collab_session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`) paired via single-use QR fragment or 5-attempt-locked PIN.
+- **Funnel Fail-Safe:** Any request carrying `Tailscale-Funnel-Request` is rejected with `403 Forbidden`.
+- **Zero-Tool Child Sandboxing:** Child CLIs run with `shell: false`, prompts over `stdin`, scrubbed environments, external `0700` sandbox `cwd`, and macOS Seatbelt targeted-deny SBPL blocking `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `data/ai-collab.db`, `.env`, and sibling provider configs.
+- **Strict Browser Hardening:** Zero-`'unsafe-inline'` CSP, `Referrer-Policy: no-referrer`, DOMPurify HTML sanitization forbidding `img`/`svg`/`iframe` (preventing Markdown tracking-pixel exfiltration), and shell-only Service Worker caching (never caching `/api/*` or SSE).
+- **Outbound Secret Guardrail:** Built-in `before_turn` hook (`SECRET_GUARD_MODE=block|redact|warn|off`) catches accidentally pasted API keys or PEM private keys before they leave your Mac.
+
+Read the full threat model and personal-CLI vs. multi-user API ToS boundary in [`SECURITY.md`](SECURITY.md).
+
+---
+
+## Documentation
+
+| Guide | What It Covers |
+| :--- | :--- |
+| **[Architecture Guide](docs/architecture.md)** | Harness layers, Parallel/Council/Relay state machine, partial-failure matrix, XML nonce fencing, 3-tier context budgeting, macOS Seatbelt SBPL, Node `node:sqlite` WAL & `reconcileOnBoot()`, hooks, JSONL traces, and v2 ACP roadmap. |
+| **[API & SSE Reference](docs/api-reference.md)** | Complete REST API endpoints, thread-scoped SSE protocol, `Last-Event-ID` zero-gap replay, `sync_required` floor, heartbeats, `ApiErrorEnvelope`, and full `ERROR_CODES` table. |
+| **[Provider Adapters Guide](docs/adapters.md)** | `ProviderAdapter` contract, subprocess safety invariants, subscription circuit breakers, why Claude uses `stream-json` (not `--bare`), v2 generic ACP Registry support, and a step-by-step guide to adding a 4th provider. |
+| **[Phone & Tailscale Setup](docs/phone-tailscale-setup.md)** | MagicDNS + HTTPS certificates, `tailscale serve`, QR/PIN pairing, iOS Safari & Android Chrome Home Screen install, Web Push, macOS `launchd` (`Aqua`) service, and the 4-step iPhone Action Button Shortcut. |
+| **[Troubleshooting Guide](docs/troubleshooting.md)** | Practical fixes for iOS PWA stale caches, Tailscale HTTPS/Funnel recovery, `launchd` Keychain `Aqua` & `PATH` issues, MacBook sleep/`caffeinate`, CLI OAuth expiry, Seatbelt exit 71, and PIN lockout recovery. |
+| **[Security Policy](SECURITY.md)** | Threat model, vulnerability reporting, and personal CLI vs. multi-user API boundaries. |
+| **[Contributing Guide](CONTRIBUTING.md)** | 30-second mock dev workflow, 7-layer test commands, secret hygiene checklist, and PR process. |
+
+---
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

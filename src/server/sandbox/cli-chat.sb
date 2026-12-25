@@ -1,0 +1,64 @@
+;; AI-Collab macOS Seatbelt Profile (Targeted-Deny Model)
+;;
+;; Uses `(allow default)` rather than `(deny default)` so macOS Mach IPC
+;; (securityd, trustd, mDNSResponder, Keychain OAuth token refreshes) stays
+;; functional while globally blocking filesystem writes (except explicit
+;; allowlisted targets) and blocking reads of sensitive host directories,
+;; AI-Collab server state, repository files, and sibling provider configs.
+;;
+;; All parameters MUST be canonicalized via fs.realpathSync() and supplied
+;; via `sandbox-exec -D KEY=VALUE` flags (never interpolated into `-p`).
+
+(version 1)
+(allow default)
+
+;; 1. Block all filesystem writes globally, then allow only narrow targets.
+(deny file-write*)
+(allow file-write*
+  (subpath (param "SANDBOX_DIR"))
+  (subpath (param "TMP_DIR"))
+  (subpath (param "PROVIDER_WRITE_DIR"))
+  (literal "/dev/null")
+  (literal "/dev/tty"))
+
+;; 2. Deny reads of sensitive user directories/files, AI-Collab data dir
+;;    (ai-collab.db, .env, cli-token, vapid.json, traces), and repo dir.
+(deny file-read*
+  (subpath (string-append (param "HOME_DIR") "/.ssh"))
+  (subpath (string-append (param "HOME_DIR") "/.aws"))
+  (subpath (string-append (param "HOME_DIR") "/.gnupg"))
+  (subpath (string-append (param "HOME_DIR") "/.kube"))
+  (subpath (string-append (param "HOME_DIR") "/.netrc"))
+  (subpath (string-append (param "HOME_DIR") "/.npmrc"))
+  (subpath (string-append (param "HOME_DIR") "/.config/gh"))
+  (subpath (string-append (param "HOME_DIR") "/.grok"))
+  (subpath (string-append (param "HOME_DIR") "/.gemini"))
+  (subpath (string-append (param "HOME_DIR") "/Documents"))
+  (subpath (string-append (param "HOME_DIR") "/Desktop"))
+  (subpath (param "APP_DATA_DIR"))
+  (subpath (param "REPO_DIR")))
+
+;; 3. Allow stat() on the literal APP_DATA_DIR container (not its contents)
+;;    and re-allow reads of the child's own SANDBOX_DIR and PROVIDER_WRITE_DIR
+;;    (e.g., when PROVIDER_WRITE_DIR is an isolated subdir like grok-home).
+(allow file-read-metadata
+  (literal (param "APP_DATA_DIR")))
+
+(allow file-read*
+  (subpath (param "SANDBOX_DIR"))
+  (subpath (param "PROVIDER_WRITE_DIR")))
+
+;; 4. Strictly deny reads and writes of sibling provider config directories
+;;    (last-match-wins so sibling isolation cannot be overridden).
+(deny file-read*
+  (subpath (param "DENY_SIBLING_1"))
+  (subpath (param "DENY_SIBLING_2")))
+
+(deny file-write*
+  (subpath (param "DENY_SIBLING_1"))
+  (subpath (param "DENY_SIBLING_2")))
+
+;; 5. Prevent provider CLIs (specifically Grok) from modifying, unlinking, or
+;;    replacing their own deny-all `config.toml` policy (last-match-wins).
+(deny file-write*
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/config.toml")))

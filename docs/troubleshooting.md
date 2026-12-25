@@ -1,0 +1,178 @@
+# Troubleshooting Guide
+
+Start almost any investigation by running the built-in diagnostic tool on your Mac:
+
+```bash
+npm run doctor
+# Or when pasting output into a GitHub issue:
+npm run doctor -- --redact
+```
+
+Below are targeted fixes for the most common issues across iOS PWA caching, Tailscale networking, macOS `launchd` / Keychain OAuth, sleep management, CLI auth expiration, Seatbelt sandboxing, and pairing lockouts.
+
+---
+
+## 1. iOS PWA Stale Service Worker Cache
+
+**Symptoms:** After rebuilding and restarting AI-Collab (`npm run build`), the installed iPhone Home Screen PWA still shows an older UI version or misses a new feature.
+
+**Why it happens:** AI-Collab's `sw.js` caches only static app-shell assets (never `/api/*` or SSE) and defers activation to a `"New version available"` toast so an in-progress Council stream is never killed mid-flight. On iOS, standalone PWAs can hold onto a waiting Service Worker until the app is closed or reloaded.
+
+**Fix:**
+1. Tap **Reload** on the in-app `"New version available"` banner if visible.
+2. If iOS did not trigger a Service Worker update check:
+   - Swipe up to completely force-close the AI-Collab Home Screen app, then reopen it (triggers a fresh `sw.js` check).
+   - If still stale, open **Safari → Settings → Apps → Safari → Advanced → Website Data**, search for your `<your-mac>.<your-tailnet>.ts.net` domain, delete its site data, and re-pair (`npm run auth:pair`).
+3. Verify the server is serving fresh built assets by running `npm run build` before restarting `launchd` or `npm start`.
+
+---
+
+## 2. Tailscale MagicDNS, HTTPS Certificates & Accidental Funnel Recovery
+
+### HTTPS / Certificate Errors on `<your-mac>.<your-tailnet>.ts.net`
+- Confirm **both MagicDNS and HTTPS Certificates** are enabled in the Tailscale Admin Console (`DNS` tab).
+- Confirm Tailscale is connected on **both** your Mac and phone (`tailscale status`).
+- Re-apply Serve cleanly:
+  ```bash
+  tailscale serve reset
+  tailscale serve --bg http://127.0.0.1:8787
+  tailscale serve status
+  ```
+- Verify `.env` has the exact hostname (without `https://`) in `ALLOWED_HOSTS`:
+  ```dotenv
+  ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net
+  AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net
+  ```
+  A mismatch returns `403 FORBIDDEN_HOST`.
+
+### `403 TAILSCALE_USER_DENIED`
+- Confirm `TAILSCALE_ALLOWED_LOGINS` in `.env` matches the exact login email Tailscale passes in `Tailscale-User-Login` (check `tailscale status --self`).
+- Confirm `ALLOW_NON_LOOPBACK=false` and `HOST=127.0.0.1` (Tailscale identity headers are intentionally ignored when `ALLOW_NON_LOOPBACK=true`).
+
+### `403 TAILSCALE_FUNNEL_BLOCKED` (Accidental Funnel Recovery)
+If you accidentally enabled Tailscale Funnel, AI-Collab blocks requests with `403` and logs a high-severity warning. Disable Funnel immediately and restore Serve-only mode:
+
+```bash
+tailscale funnel off
+tailscale funnel reset
+tailscale serve --bg http://127.0.0.1:8787
+tailscale funnel status   # Must report Funnel is OFF
+```
+
+---
+
+## 3. macOS `launchd` `Aqua` Keychain OAuth Failures & Minimal `PATH`
+
+**Symptoms:** `claude`, `agy`, or `grok` work in your interactive terminal, but fail under `launchd` with `CLI_NOT_FOUND` or `CLI_AUTH_EXPIRED` / Keychain access errors.
+
+**Root causes:**
+1. **`launchd` runs with a minimal `PATH` (`/usr/bin:/bin`)** that excludes Homebrew (`/opt/homebrew/bin`) and `/usr/local/bin`.
+2. **Wrong session type (e.g., `Background` or system `LaunchDaemon`)** cannot access `login.keychain-db`, breaking macOS Keychain OAuth token reads/refreshes.
+
+**Fix:**
+1. Reinstall the LaunchAgent using the official script (which sets `LimitLoadToSessionType=Aqua`, `Umask=63`, and explicit `PATH`):
+   ```bash
+   ./scripts/uninstall-launchd.sh
+   ./scripts/install-launchd.sh
+   ```
+2. Verify the plist is loaded in your GUI `Aqua` domain (`gui/$(id -u)`):
+   ```bash
+   launchctl print "gui/$(id -u)/com.ai-collab.server" | head -n 40
+   ```
+3. Check the LaunchAgent logs in `data/logs/` and verify resolved binary paths with `npm run doctor`.
+4. If a CLI is installed in a custom directory (e.g., `~/.local/bin`), either set an explicit path in `.env` (`CLAUDE_BIN=...`, `ANTIGRAVITY_BIN=...`, `GROK_BIN=...`) or ensure that directory is in `PATH` inside the generated plist.
+
+---
+
+## 4. MacBook Sleep & `caffeinate` Assertions
+
+**Symptoms:** Phone shows `"Mac unreachable (sleeping / Tailscale off)"` after a few minutes idle.
+
+**Checks & Fixes:**
+1. Check `CAFFEINATE_MODE` in `.env`:
+   - `ac` *(default)* — spawns `caffeinate -s -w <node_pid>` (prevents system sleep while on AC power).
+   - `always` — spawns `caffeinate -i -w <node_pid>` (prevents idle sleep even on battery).
+   - `off` — disables `caffeinate`.
+2. Inspect active macOS power assertions:
+   ```bash
+   pmset -g assertions | grep -i caffeinate
+   ```
+3. **MacBook Lid-Closed Limitation:** Closing a MacBook lid without an external display + power adapter still sleeps macOS even with `caffeinate`. Keep the lid open on power, dock in clamshell mode with an external monitor, or host on an always-on desktop Mac / Mac mini.
+4. Ensure `node` is launched directly by `launchd` (never wrap `node` inside `caffeinate` in the plist, which can swallow `SIGTERM` on shutdown). `scripts/install-launchd.sh` configures this automatically.
+
+---
+
+## 5. CLI OAuth Token Expiration (`claude`, `agy`, `grok` + Isolated `GROK_HOME`)
+
+**Symptoms:** A provider chip shows an auth error badge (`CLI_AUTH_EXPIRED`) and its circuit breaker is in `open_auth`.
+
+**Fix per provider (run on your Mac):**
+
+- **Claude:**
+  ```bash
+  claude login
+  ```
+  Verify headless mode still works: `claude -p --output-format stream-json --verbose --no-session-persistence --tools "" <<< "ping"` (never use `--bare` with OAuth!).
+- **Antigravity:**
+  ```bash
+  agy login
+  ```
+- **Grok (Isolated `GROK_HOME` Note!):**
+  Because AI-Collab isolates Grok inside `data/grok-home` (keeping `~/.grok` and standalone Grok apps untouched), re-authenticate using the **same isolated `GROK_HOME`**:
+  ```bash
+  GROK_HOME="$PWD/data/grok-home" grok login
+  ```
+  *(If you set a custom `AI_COLLAB_DATA_DIR`, pass `GROK_HOME="$AI_COLLAB_DATA_DIR/grok-home"`.)*
+
+After re-logging in, verify with `npm run doctor` and refresh provider health in the app (or tap **Retry** on the card) to close the `open_auth` circuit breaker.
+
+---
+
+## 6. Seatbelt Nested Sandbox Exit `71` (`SANDBOX_MODE=auto`)
+
+**Symptoms:** Spawning a CLI fails with `SANDBOX_ERROR`, `sandbox-exec: sandbox_apply: Operation not permitted`, or exit code **`71`**.
+
+**Why it happens:** macOS Seatbelt (`/usr/bin/sandbox-exec`) **cannot nest**. If you run AI-Collab inside an already-sandboxed IDE terminal, CI runner, or container, calling `sandbox-exec` inside it exits `71`.
+
+**Fix:**
+- **In development / nested IDE shells:** Set `SANDBOX_MODE=auto` in `.env`. `probeSeatbelt()` detects exit `71` and gracefully falls back to unsandboxed execution while logging a notice.
+- **In production (`launchd` on your Mac):** Keep `SANDBOX_MODE=strict` (LaunchAgents run outside IDE sandboxes, so Seatbelt works normally and enforces full isolation).
+- **Check Seatbelt directly:**
+  ```bash
+  npm run doctor
+  ```
+  Look at the Seatbelt probe line—if it fails outside an IDE, confirm `~/.local/state/ai-collab/sandbox` exists as a real `0700` directory (not a symlink) located outside the repository directory.
+
+---
+
+## 7. Pairing PIN Lockout & Session Recovery
+
+**Symptoms:** Phone receives `429 AUTH_PIN_LOCKED` after entering a wrong pairing PIN 5 times, or you lost a paired device and need to invalidate its session immediately.
+
+**Fix:**
+1. **Generate a fresh pairing QR / PIN** (the locked PIN is permanently invalidated and cannot be reused):
+   ```bash
+   npm run auth:pair
+   ```
+2. **Revoke a single device** from any authenticated browser under **Settings → Devices & Sessions**, or **revoke ALL devices immediately** from your Mac terminal (this also tears down all active SSE streams right away):
+   ```bash
+   npm run auth:revoke
+   ```
+3. **Revoke a compromised iOS Shortcut token:** Open **Settings → Automation Tokens** and click **Revoke** next to the token label.
+
+---
+
+## 8. Database Backups & Run Trace Inspection
+
+- **Create a WAL-safe online backup** of `data/ai-collab.db`:
+  ```bash
+  npm run db:backup
+  ```
+- **Inspect a slow or failed run's span timeline** (TTFT, stalls, rate limits, hooks):
+  ```bash
+  npm run trace:inspect <runId>
+  ```
+- **Export a redacted trace** safe to attach to a public GitHub issue:
+  ```bash
+  npm run trace:export <runId> -- --redact
+  ```

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# AI-Collab pre-commit secret & privacy guardrail
+# Activate with: git config core.hooksPath .githooks
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+failed=0
+
+is_allowed_ts_net() {
+  local host_lower
+  host_lower="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$host_lower" in
+    "<your-mac>.<your-tailnet>.ts.net" | \
+    "your-mac.your-tailnet.ts.net" | \
+    "<mac>.<tailnet>.ts.net" | \
+    "<mac>.ts.net" | \
+    "mac.tailnet.ts.net" | \
+    "example.ts.net" | \
+    "test.ts.net")
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# 1. Block forbidden secret, key, database, and LaunchAgent filenames
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+  base="${file##*/}"
+
+  case "$base" in
+    .env.example)
+      ;;
+    .env | .env.*)
+      echo "ERROR [pre-commit]: Refusing to stage secret env file: $file" >&2
+      failed=1
+      ;;
+    *.pem | *.key | *.plist | *.db | *.db-* | *.db.* | *.sqlite | *.sqlite* | vapid*.json)
+      echo "ERROR [pre-commit]: Refusing to stage forbidden sensitive/runtime file: $file" >&2
+      failed=1
+      ;;
+  esac
+done <<< "$staged_files"
+
+# 2. Scan staged added lines for secrets, personal paths, and real *.ts.net hostnames
+secret_regex='(sk-ant-[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,}|-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----)'
+path_regex='(/Users/|/home/)'
+ts_net_regex='[A-Za-z0-9<>-][A-Za-z0-9_<>.-]*\.ts\.net'
+
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+
+  # Skip guardrail definition files from self-matching their own regex literals
+  case "$file" in
+    .githooks/pre-commit | .github/workflows/ci.yml)
+      continue
+      ;;
+  esac
+
+  # Skip binary files
+  numstat="$(git diff --cached --numstat -- "$file" || true)"
+  case "$numstat" in
+    "-"*)
+      continue
+      ;;
+  esac
+
+  added_lines="$(git diff --cached --unified=0 -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)"
+  [ -z "$added_lines" ] && continue
+
+  if printf '%s\n' "$added_lines" | grep -Eq "$secret_regex"; then
+    echo "ERROR [pre-commit]: Potential secret or private key detected in staged diff: $file" >&2
+    printf '%s\n' "$added_lines" | grep -En "$secret_regex" | head -n 5 >&2 || true
+    failed=1
+  fi
+
+  if printf '%s\n' "$added_lines" | grep -Eq "$path_regex"; then
+    echo "ERROR [pre-commit]: Personal absolute home path (/Users/ or /home/) detected in staged diff: $file" >&2
+    printf '%s\n' "$added_lines" | grep -En "$path_regex" | head -n 5 >&2 || true
+    failed=1
+  fi
+
+  ts_matches="$(printf '%s\n' "$added_lines" | grep -Eo "$ts_net_regex" | sort -u || true)"
+  if [ -n "$ts_matches" ]; then
+    while IFS= read -r host; do
+      [ -z "$host" ] && continue
+      if ! is_allowed_ts_net "$host"; then
+        echo "ERROR [pre-commit]: Non-placeholder Tailscale hostname ($host) detected in staged diff: $file" >&2
+        echo "  Use a placeholder like <your-mac>.<your-tailnet>.ts.net or example.ts.net instead." >&2
+        failed=1
+      fi
+    done <<< "$ts_matches"
+  fi
+done <<< "$staged_files"
+
+# 3. Run gitleaks on staged changes if available locally
+if command -v gitleaks >/dev/null 2>&1; then
+  if ! gitleaks protect --staged --no-banner; then
+    echo "ERROR [pre-commit]: gitleaks detected potential secrets in staged changes." >&2
+    failed=1
+  fi
+else
+  echo "TIP [pre-commit]: 'gitleaks' is not installed locally. Install with 'brew install gitleaks' for full local secret scanning (CI always runs gitleaks)." >&2
+fi
+
+if [ "$failed" -ne 0 ]; then
+  echo "Commit aborted by .githooks/pre-commit. Fix the issues above and re-stage." >&2
+  exit 1
+fi
+
+exit 0

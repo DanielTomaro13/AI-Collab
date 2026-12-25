@@ -1,0 +1,10 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000000","model":"claude-sonnet-4-5","cwd":"<HOME>/.local/state/ai-collab/sandbox"}
+{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","status":"allowed","resetsAt":1770000000}}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_01","model":"claude-sonnet-4-5","usage":{"input_tokens":128,"cache_read_input_tokens":64}}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Evaluating SQLite WAL concurrency semantics..."}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"SQLite WAL mode allows concurrent readers "}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"alongside a single writer without blocking."}}}
+{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":42}}}
+{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","status":"limited","resetsAt":1770003600,"message":"Rolling 5-hour subscription window reached"}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Evaluating SQLite WAL concurrency semantics..."},{"type":"text","text":"SQLite WAL mode allows concurrent readers alongside a single writer without blocking."}],"usage":{"input_tokens":128,"output_tokens":42,"cache_read_input_tokens":64}}}
+{"type":"result","subtype":"success","is_error":false,"result":"SQLite WAL mode allows concurrent readers alongside a single writer without blocking.","total_cost_usd":0.0021,"usage":{"input_tokens":128,"output_tokens":42,"cache_read_input_tokens":64}}

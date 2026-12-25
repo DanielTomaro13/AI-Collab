@@ -1,0 +1,975 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ERROR_CODES } from '../../shared/errors.js';
+import {
+  SafeModelIdSchema,
+  type AdapterEvent,
+  type AdapterTurnRequest,
+  type ProviderAdapter,
+  type ProviderCapabilities,
+  type ProviderHealth,
+  type TokenUsage,
+} from '../../shared/types.js';
+import type { AppConfig } from '../config.js';
+import type { Logger } from '../logger.js';
+import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import {
+  probeCliBinary,
+  resolveBinaryOnPath,
+  runNdjsonProcess,
+} from './process-runner.js';
+import type { ProcessLifecycleCallbacks } from './types.js';
+
+const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
+const ANTHROPIC_VERSION = '2023-06-01';
+
+const CLAUDE_API_MODEL_ALIASES: Record<string, string> = {
+  sonnet: 'claude-sonnet-4-5',
+  opus: 'claude-opus-4-1',
+  haiku: 'claude-haiku-4-5',
+};
+
+export interface ClaudeParseOptions {
+  hasStreamedText?: boolean;
+  hasStreamedThinking?: boolean;
+}
+
+export interface StreamTurnRuntimeOptions {
+  lifecycle?: ProcessLifecycleCallbacks;
+  messageId?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeResetTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    // Unix seconds vs milliseconds
+    return raw < 1_000_000_000_000 ? Math.floor(raw * 1000) : Math.floor(raw);
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const num = Number(raw.trim());
+    if (Number.isFinite(num) && num > 0) {
+      return num < 1_000_000_000_000 ? Math.floor(num * 1000) : Math.floor(num);
+    }
+    const parsedDate = Date.parse(raw);
+    if (Number.isFinite(parsedDate) && parsedDate > 0) {
+      return parsedDate;
+    }
+  }
+  return undefined;
+}
+
+function parseRetryAfterMs(headerVal: string | null): number | undefined {
+  if (!headerVal) return undefined;
+  const trimmed = headerVal.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Date.now() + Math.ceil(seconds * 1000);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs) && dateMs > Date.now()) {
+    return dateMs;
+  }
+  return undefined;
+}
+
+function extractUsageFromObject(rawUsage: unknown, costUsd?: unknown): TokenUsage | null {
+  const u = asRecord(rawUsage);
+  const inputTokens = u ? asFiniteNumber(u.input_tokens) : undefined;
+  const outputTokens = u ? asFiniteNumber(u.output_tokens) : undefined;
+  const cachedTokens = u
+    ? asFiniteNumber(u.cache_read_input_tokens ?? u.cached_tokens)
+    : undefined;
+  const cost = asFiniteNumber(costUsd);
+
+  if (
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    cachedTokens === undefined &&
+    cost === undefined
+  ) {
+    return null;
+  }
+
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(cost !== undefined ? { costUsd: cost } : {}),
+  };
+}
+
+function classifyClaudeCliError(
+  text: string,
+  resetsAtMs?: number,
+): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
+  const clean = text.trim() || 'Claude CLI returned an error.';
+  if (
+    /\b(not logged in|please log in|claude login|authentication_failed|authentication failed|invalid_api_key|oauth|token expired|unauthorized|401)\b/i.test(
+      clean,
+    )
+  ) {
+    return {
+      code: ERROR_CODES.CLI_AUTH_EXPIRED,
+      message: clean,
+      retryable: false,
+    };
+  }
+  if (
+    /\b(rate[_\s-]?limit|usage limit|five_hour|hit your limit|quota exceeded|limit reached|resets at|overloaded|429)\b/i.test(
+      clean,
+    )
+  ) {
+    return {
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
+      message: clean,
+      retryable: false,
+      ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+    };
+  }
+  return {
+    code: ERROR_CODES.CLI_EXIT_NONZERO,
+    message: clean,
+    retryable: true,
+  };
+}
+
+/**
+ * Pure NDJSON line parser for Claude Code CLI (`--output-format stream-json`).
+ * Exported directly so Layer 2 golden fixture tests can verify line-by-line parsing.
+ */
+export function parseClaudeNdjsonLine(
+  line: string,
+  opts: ClaudeParseOptions = {},
+): AdapterEvent[] {
+  const trimmed = line.trim();
+  if (!trimmed) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return [];
+  }
+
+  const obj = asRecord(parsed);
+  if (!obj || typeof obj.type !== 'string') return [];
+
+  const events: AdapterEvent[] = [];
+
+  switch (obj.type) {
+    case 'system': {
+      if (obj.subtype === 'init' || typeof obj.model === 'string') {
+        events.push({
+          type: 'init',
+          provider: 'claude',
+          transport: 'cli-oneshot',
+          model: typeof obj.model === 'string' && obj.model ? obj.model : 'claude',
+        });
+      }
+      break;
+    }
+
+    case 'rate_limit_event': {
+      const info = asRecord(obj.rate_limit_info) ?? obj;
+      const rawStatus = typeof info.status === 'string' ? info.status.toLowerCase() : 'allowed';
+      const status: 'allowed' | 'limited' =
+        rawStatus === 'allowed' || rawStatus === 'allowed_warning' || rawStatus === 'ok'
+          ? 'allowed'
+          : 'limited';
+      const rateLimitType =
+        typeof info.rateLimitType === 'string'
+          ? info.rateLimitType
+          : typeof info.rate_limit_type === 'string'
+            ? info.rate_limit_type
+            : undefined;
+      const resetsAtMs = normalizeResetTimestampMs(info.resetsAt ?? info.resets_at);
+      const message = typeof info.message === 'string' ? info.message : undefined;
+
+      events.push({
+        type: 'rate_limit',
+        status,
+        ...(rateLimitType ? { rateLimitType } : {}),
+        ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+        ...(message ? { message } : {}),
+      });
+      break;
+    }
+
+    case 'stream_event': {
+      const inner = asRecord(obj.event);
+      if (!inner || typeof inner.type !== 'string') break;
+
+      if (inner.type === 'content_block_delta') {
+        const delta = asRecord(inner.delta);
+        if (!delta) break;
+        if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text.length > 0) {
+          events.push({ type: 'text_delta', text: delta.text });
+        } else if (delta.type === 'thinking_delta') {
+          const thinkingText =
+            typeof delta.thinking === 'string'
+              ? delta.thinking
+              : typeof delta.text === 'string'
+                ? delta.text
+                : '';
+          if (thinkingText.length > 0) {
+            events.push({ type: 'thinking_delta', text: thinkingText });
+          }
+        }
+      } else if (inner.type === 'message_start') {
+        const msg = asRecord(inner.message);
+        if (msg) {
+          const usage = extractUsageFromObject(msg.usage);
+          if (usage) events.push({ type: 'usage', usage });
+        }
+      } else if (inner.type === 'message_delta') {
+        const usage = extractUsageFromObject(inner.usage);
+        if (usage) events.push({ type: 'usage', usage });
+      }
+      break;
+    }
+
+    case 'assistant': {
+      if (typeof obj.error === 'string' && obj.error.length > 0) {
+        const classified = classifyClaudeCliError(obj.error);
+        events.push({ type: 'error', ...classified });
+        break;
+      }
+
+      const msg = asRecord(obj.message);
+      if (msg) {
+        const content = msg.content;
+        if (Array.isArray(content)) {
+          for (const block of content) {
+            const b = asRecord(block);
+            if (!b) continue;
+            if (b.type === 'thinking' && !opts.hasStreamedThinking) {
+              const thinkingText =
+                typeof b.thinking === 'string'
+                  ? b.thinking
+                  : typeof b.text === 'string'
+                    ? b.text
+                    : '';
+              if (thinkingText.length > 0) {
+                events.push({ type: 'thinking_delta', text: thinkingText });
+              }
+            } else if (b.type === 'text' && !opts.hasStreamedText) {
+              if (typeof b.text === 'string' && b.text.length > 0) {
+                events.push({ type: 'text_delta', text: b.text });
+              }
+            }
+          }
+        }
+        const usage = extractUsageFromObject(msg.usage);
+        if (usage) {
+          events.push({ type: 'usage', usage });
+        }
+      }
+      break;
+    }
+
+    case 'result': {
+      const usage = extractUsageFromObject(obj.usage, obj.total_cost_usd ?? obj.cost_usd);
+      if (usage) {
+        events.push({ type: 'usage', usage });
+      }
+
+      const isError =
+        obj.is_error === true ||
+        (typeof obj.subtype === 'string' && obj.subtype.startsWith('error'));
+
+      if (isError) {
+        const errText =
+          typeof obj.result === 'string' && obj.result.trim().length > 0
+            ? obj.result
+            : Array.isArray(obj.errors) && obj.errors.length > 0
+              ? obj.errors.map(String).join('; ')
+              : typeof obj.error === 'string'
+                ? obj.error
+                : 'Claude CLI execution failed.';
+        const classified = classifyClaudeCliError(errText);
+        events.push({ type: 'error', ...classified });
+        break;
+      }
+
+      if (!opts.hasStreamedText) {
+        if (typeof obj.result === 'string' && obj.result.length > 0) {
+          events.push({ type: 'text_delta', text: obj.result });
+        } else if (obj.structured_output !== undefined && obj.structured_output !== null) {
+          events.push({ type: 'text_delta', text: JSON.stringify(obj.structured_output) });
+        }
+      }
+      break;
+    }
+
+    case 'error': {
+      const errObj = asRecord(obj.error);
+      const msg =
+        (errObj && typeof errObj.message === 'string' ? errObj.message : undefined) ??
+        (typeof obj.message === 'string' ? obj.message : undefined) ??
+        (typeof obj.error === 'string' ? obj.error : undefined) ??
+        'Claude CLI error';
+      const classified = classifyClaudeCliError(msg);
+      events.push({ type: 'error', ...classified });
+      break;
+    }
+
+    default:
+      break;
+  }
+
+  return events;
+}
+
+export class ClaudeCliAdapter implements ProviderAdapter {
+  readonly id = 'claude' as const;
+  readonly transport = 'cli-oneshot' as const;
+  readonly capabilities: ProviderCapabilities;
+
+  private readonly config: AppConfig;
+  private readonly logger?: Logger;
+
+  constructor(config: AppConfig, logger?: Logger) {
+    this.config = config;
+    this.logger = logger;
+    this.capabilities = {
+      supportsImages: false,
+      supportsJsonSchema: true,
+      models: {
+        fast: config.providers.claude.models.fast,
+        deep: config.providers.claude.models.deep,
+      },
+    };
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const bin = this.config.providers.claude.bin;
+    const probe = await probeCliBinary(bin);
+    return {
+      provider: 'claude',
+      enabled: true,
+      transport: 'cli-oneshot',
+      ready: probe.found && !probe.error,
+      cliBinary: probe.resolvedPath ?? bin,
+      ...(probe.version ? { cliVersion: probe.version } : {}),
+      authStatus: probe.found ? 'ok' : 'missing',
+      circuitState: 'closed',
+      resetsAtMs: null,
+      cooldownUntilMs: null,
+      hasApiFallback: Boolean(this.config.providers.claude.apiKey),
+      capabilities: this.capabilities,
+      lastCheckedAt: Date.now(),
+      ...(probe.error ? { detail: probe.error } : {}),
+    };
+  }
+
+  async *streamTurn(
+    req: AdapterTurnRequest,
+    runtimeOpts?: StreamTurnRuntimeOptions,
+  ): AsyncGenerator<AdapterEvent, void, void> {
+    const startedAt = Date.now();
+    const providerCfg = this.config.providers.claude;
+    const rawModel =
+      req.modelOverride ??
+      (req.quality === 'deep' ? providerCfg.models.deep : providerCfg.models.fast);
+    const model = SafeModelIdSchema.parse(rawModel);
+    const fallbackModel = SafeModelIdSchema.parse(
+      providerCfg.models.fallback ?? providerCfg.models.fast,
+    );
+    const effort = req.quality === 'deep' ? 'high' : 'low';
+
+    const resolvedBinary = resolveBinaryOnPath(providerCfg.bin);
+    if (!resolvedBinary) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.CLI_NOT_FOUND,
+        message: `Claude CLI binary "${providerCfg.bin}" was not found on PATH.`,
+        retryable: false,
+      };
+      return;
+    }
+
+    let sandboxDir: string;
+    try {
+      sandboxDir = ensureExternalSandboxDir(this.config.paths.sandboxDir);
+    } catch (err) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: err instanceof Error ? err.message : 'Failed to prepare CLI sandbox directory.',
+        retryable: false,
+      };
+      return;
+    }
+
+    // Exact verified flags — NEVER passes `--bare` in subscription mode!
+    const cliArgs: string[] = [
+      '-p',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--include-partial-messages',
+      '--no-session-persistence',
+      '--no-chrome',
+      '--disable-slash-commands',
+      '--strict-mcp-config',
+      '--setting-sources',
+      '',
+      '--tools',
+      '',
+      '--system-prompt',
+      req.systemPrompt,
+      '--model',
+      model,
+      '--effort',
+      effort,
+      '--fallback-model',
+      fallbackModel,
+    ];
+
+    if (req.jsonSchema) {
+      cliArgs.push('--json-schema', JSON.stringify(req.jsonSchema));
+    }
+
+    let wrapped;
+    try {
+      wrapped = await wrapWithSeatbelt({
+        mode: this.config.sandboxMode,
+        binary: resolvedBinary,
+        argv: cliArgs,
+        provider: 'claude',
+        sandboxDir,
+        appDataDir: this.config.paths.dataDir,
+        repoDir: process.cwd(),
+        providerWriteDir: path.join(os.homedir(), '.claude'),
+      });
+    } catch (err) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: err instanceof Error ? err.message : 'Failed to configure Seatbelt sandbox.',
+        retryable: false,
+      };
+      return;
+    }
+
+    let emittedInit = false;
+    let fullText = '';
+    let thinking = '';
+    let ttftMs: number | undefined;
+    let usage: TokenUsage = {};
+    let hadError = false;
+    let limitedResetsAtMs: number | undefined;
+    let sawRateLimited = false;
+
+    const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
+    const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
+
+    for await (const ev of runNdjsonProcess({
+      command: wrapped.command,
+      args: wrapped.args,
+      cwd: sandboxDir,
+      prompt: req.prompt,
+      runId: req.runId,
+      messageId: runtimeOpts?.messageId,
+      provider: 'claude',
+      cmdBasename: path.basename(resolvedBinary),
+      wallTimeoutMs,
+      stallTimeoutMs,
+      signal: req.signal,
+      lifecycle: runtimeOpts?.lifecycle,
+    })) {
+      if (ev.type === 'line') {
+        const parsedEvents = parseClaudeNdjsonLine(ev.line, {
+          hasStreamedText: fullText.length > 0,
+          hasStreamedThinking: thinking.length > 0,
+        });
+        for (const pe of parsedEvents) {
+          if (pe.type === 'init') {
+            if (!emittedInit) {
+              emittedInit = true;
+              yield pe;
+            }
+          } else if (pe.type === 'text_delta') {
+            if (!emittedInit) {
+              emittedInit = true;
+              yield { type: 'init', provider: 'claude', transport: 'cli-oneshot', model };
+            }
+            if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+            fullText += pe.text;
+            yield pe;
+          } else if (pe.type === 'thinking_delta') {
+            if (!emittedInit) {
+              emittedInit = true;
+              yield { type: 'init', provider: 'claude', transport: 'cli-oneshot', model };
+            }
+            thinking += pe.text;
+            yield pe;
+          } else if (pe.type === 'usage') {
+            usage = { ...usage, ...pe.usage };
+            yield pe;
+          } else if (pe.type === 'rate_limit') {
+            if (pe.status === 'limited') {
+              sawRateLimited = true;
+              if (pe.resetsAtMs !== undefined) {
+                limitedResetsAtMs = pe.resetsAtMs;
+              }
+            }
+            yield pe;
+          } else if (pe.type === 'error') {
+            hadError = true;
+            const withReset =
+              pe.code === ERROR_CODES.CLI_SUBSCRIPTION_CAP &&
+              pe.resetsAtMs === undefined &&
+              limitedResetsAtMs !== undefined
+                ? { ...pe, resetsAtMs: limitedResetsAtMs }
+                : pe;
+            yield withReset;
+          }
+        }
+        continue;
+      }
+
+      // Exit event
+      if (ev.terminationReason === 'aborted') {
+        if (!hadError) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.RUN_ABORTED,
+            message: 'Claude run aborted.',
+            retryable: false,
+          };
+        }
+        return;
+      }
+
+      if (ev.terminationReason === 'wall_timeout') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_WALL,
+          message: `Claude CLI exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
+          retryable: true,
+        };
+        return;
+      }
+
+      if (ev.terminationReason === 'stall_timeout') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_STALL,
+          message: `Claude CLI stalled without output for ${stallTimeoutMs}ms.`,
+          retryable: true,
+        };
+        return;
+      }
+
+      if (ev.terminationReason === 'stdout_cap') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_PARSE_ERROR,
+          message: 'Claude CLI exceeded maximum stdout size cap (2 MB).',
+          retryable: false,
+        };
+        return;
+      }
+
+      if (ev.terminationReason === 'spawn_error') {
+        yield {
+          type: 'error',
+          code:
+            ev.spawnErrorCode === 'ENOENT' ? ERROR_CODES.CLI_NOT_FOUND : ERROR_CODES.CLI_EXIT_NONZERO,
+          message: ev.spawnErrorMessage ?? 'Failed to spawn Claude CLI.',
+          retryable: ev.spawnErrorCode !== 'ENOENT',
+        };
+        return;
+      }
+
+      if (hadError) {
+        return;
+      }
+
+      if (ev.code !== 0) {
+        if (sawRateLimited) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
+            message: ev.stderr.trim() || 'Claude subscription rate limit reached.',
+            retryable: false,
+            ...(limitedResetsAtMs !== undefined ? { resetsAtMs: limitedResetsAtMs } : {}),
+          };
+          return;
+        }
+        const classified = classifyClaudeCliError(
+          ev.stderr.trim() || `Claude CLI exited with code ${ev.code ?? 'null'}.`,
+          limitedResetsAtMs,
+        );
+        this.logger?.warn('claude_cli_nonzero_exit', {
+          exitCode: ev.code,
+          errorCode: classified.code,
+          durationMs: ev.durationMs,
+        });
+        yield { type: 'error', ...classified };
+        return;
+      }
+
+      if (sawRateLimited && fullText.length === 0) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
+          message: 'Claude subscription rate limit reached.',
+          retryable: false,
+          ...(limitedResetsAtMs !== undefined ? { resetsAtMs: limitedResetsAtMs } : {}),
+        };
+        return;
+      }
+
+      if (!emittedInit) {
+        yield { type: 'init', provider: 'claude', transport: 'cli-oneshot', model };
+      }
+
+      yield {
+        type: 'done',
+        fullText,
+        thinking,
+        durationMs: ev.durationMs,
+        ...(ttftMs !== undefined ? { ttftMs } : {}),
+        ...(Object.keys(usage).length > 0 ? { usage } : {}),
+      };
+    }
+  }
+}
+
+function resolveClaudeApiModel(rawModel: string): string {
+  const validated = SafeModelIdSchema.parse(rawModel);
+  return CLAUDE_API_MODEL_ALIASES[validated.toLowerCase()] ?? validated;
+}
+
+export class ClaudeApiAdapter implements ProviderAdapter {
+  readonly id = 'claude' as const;
+  readonly transport = 'api' as const;
+  readonly capabilities: ProviderCapabilities;
+
+  private readonly config: AppConfig;
+  private readonly logger?: Logger;
+
+  constructor(config: AppConfig, logger?: Logger) {
+    this.config = config;
+    this.logger = logger;
+    this.capabilities = {
+      supportsImages: true,
+      supportsJsonSchema: true,
+      models: {
+        fast: resolveClaudeApiModel(config.providers.claude.models.fast),
+        deep: resolveClaudeApiModel(config.providers.claude.models.deep),
+      },
+    };
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const hasKey = Boolean(this.config.providers.claude.apiKey);
+    return {
+      provider: 'claude',
+      enabled: true,
+      transport: 'api',
+      ready: hasKey,
+      authStatus: hasKey ? 'ok' : 'missing',
+      circuitState: 'closed',
+      resetsAtMs: null,
+      cooldownUntilMs: null,
+      hasApiFallback: hasKey,
+      capabilities: this.capabilities,
+      lastCheckedAt: Date.now(),
+      ...(hasKey ? {} : { detail: 'ANTHROPIC_API_KEY is not configured.' }),
+    };
+  }
+
+  async *streamTurn(req: AdapterTurnRequest): AsyncGenerator<AdapterEvent, void, void> {
+    const apiKey = this.config.providers.claude.apiKey;
+    if (!apiKey) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.API_KEY_MISSING,
+        message: 'ANTHROPIC_API_KEY is not configured.',
+        retryable: false,
+      };
+      return;
+    }
+
+    const startedAt = Date.now();
+    const rawModel =
+      req.modelOverride ??
+      (req.quality === 'deep'
+        ? this.config.providers.claude.models.deep
+        : this.config.providers.claude.models.fast);
+    const model = resolveClaudeApiModel(rawModel);
+
+    const contentBlocks: Array<Record<string, unknown>> = [];
+    if (req.attachments && req.attachments.length > 0) {
+      for (const att of req.attachments) {
+        try {
+          const bytes = fs.readFileSync(att.storagePath);
+          contentBlocks.push({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: att.mimeType,
+              data: bytes.toString('base64'),
+            },
+          });
+        } catch (err) {
+          this.logger?.warn('claude_api_attachment_read_failed', {
+            attachmentId: att.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+    contentBlocks.push({ type: 'text', text: req.prompt });
+
+    let systemPrompt = req.systemPrompt;
+    if (req.jsonSchema) {
+      systemPrompt = `${systemPrompt}\n\nRespond strictly with valid JSON conforming to this schema:\n${JSON.stringify(req.jsonSchema)}`.trim();
+    }
+
+    const controller = new AbortController();
+    let timeoutReason: 'wall' | 'stall' | null = null;
+    const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
+    const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
+
+    const onParentAbort = (): void => {
+      controller.abort();
+    };
+    if (req.signal.aborted) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.RUN_ABORTED,
+        message: 'Claude API request aborted.',
+        retryable: false,
+      };
+      return;
+    }
+    req.signal.addEventListener('abort', onParentAbort, { once: true });
+
+    const wallTimer = setTimeout(() => {
+      timeoutReason = 'wall';
+      controller.abort();
+    }, wallTimeoutMs);
+    wallTimer.unref();
+
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetStallTimer = (): void => {
+      if (stallTimer !== null) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        timeoutReason = 'stall';
+        controller.abort();
+      }, stallTimeoutMs);
+      stallTimer.unref();
+    };
+    resetStallTimer();
+
+    try {
+      const response = await fetch(ANTHROPIC_MESSAGES_URL, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': ANTHROPIC_VERSION,
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: req.maxOutputTokens ?? this.config.maxOutputTokens,
+          stream: true,
+          ...(systemPrompt ? { system: systemPrompt } : {}),
+          messages: [{ role: 'user', content: contentBlocks }],
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const bodyText = await response.text().catch(() => '');
+        const resetsAtMs = parseRetryAfterMs(response.headers.get('retry-after'));
+
+        if (response.status === 401 || response.status === 403) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.API_AUTH_INVALID,
+            message: `Anthropic API authentication failed (HTTP ${response.status}).`,
+            retryable: false,
+          };
+          return;
+        }
+
+        if (response.status === 429 || response.status === 529) {
+          const isQuota = /credit balance|quota|billing/i.test(bodyText);
+          yield {
+            type: 'error',
+            code: isQuota ? ERROR_CODES.API_QUOTA_EXCEEDED : ERROR_CODES.API_RATE_LIMITED,
+            message: `Anthropic API throttled request (HTTP ${response.status}).`,
+            retryable: !isQuota,
+            ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
+          };
+          return;
+        }
+
+        yield {
+          type: 'error',
+          code: ERROR_CODES.API_UPSTREAM_ERROR,
+          message: `Anthropic API error (HTTP ${response.status}).`,
+          retryable: response.status >= 500,
+        };
+        return;
+      }
+
+      if (!response.body) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.API_UPSTREAM_ERROR,
+          message: 'Anthropic API returned an empty stream body.',
+          retryable: true,
+        };
+        return;
+      }
+
+      yield { type: 'init', provider: 'claude', transport: 'api', model };
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullText = '';
+      let thinking = '';
+      let ttftMs: number | undefined;
+      const usage: TokenUsage = {};
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetStallTimer();
+        buffer += decoder.decode(value, { stream: true });
+
+        let idx = buffer.indexOf('\n');
+        while (idx !== -1) {
+          const rawLine = buffer.slice(0, idx).replace(/\r$/, '');
+          buffer = buffer.slice(idx + 1);
+          idx = buffer.indexOf('\n');
+
+          if (!rawLine.startsWith('data:')) continue;
+          const payload = rawLine.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+          const ev = asRecord(parsed);
+          if (!ev || typeof ev.type !== 'string') continue;
+
+          if (ev.type === 'content_block_delta') {
+            const delta = asRecord(ev.delta);
+            if (!delta) continue;
+            if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text.length > 0) {
+              if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+              fullText += delta.text;
+              yield { type: 'text_delta', text: delta.text };
+            } else if (delta.type === 'thinking_delta') {
+              const t =
+                typeof delta.thinking === 'string'
+                  ? delta.thinking
+                  : typeof delta.text === 'string'
+                    ? delta.text
+                    : '';
+              if (t.length > 0) {
+                thinking += t;
+                yield { type: 'thinking_delta', text: t };
+              }
+            }
+          } else if (ev.type === 'message_start') {
+            const msg = asRecord(ev.message);
+            const u = msg ? extractUsageFromObject(msg.usage) : null;
+            if (u) {
+              Object.assign(usage, u);
+              yield { type: 'usage', usage: { ...usage } };
+            }
+          } else if (ev.type === 'message_delta') {
+            const u = extractUsageFromObject(ev.usage);
+            if (u) {
+              Object.assign(usage, u);
+              yield { type: 'usage', usage: { ...usage } };
+            }
+          } else if (ev.type === 'error') {
+            const errObj = asRecord(ev.error);
+            const errType = errObj && typeof errObj.type === 'string' ? errObj.type : '';
+            const errMsg =
+              (errObj && typeof errObj.message === 'string' ? errObj.message : undefined) ??
+              'Anthropic stream error.';
+            const isOverloaded = errType === 'overloaded_error' || errType === 'rate_limit_error';
+            yield {
+              type: 'error',
+              code: isOverloaded ? ERROR_CODES.API_RATE_LIMITED : ERROR_CODES.API_UPSTREAM_ERROR,
+              message: errMsg,
+              retryable: isOverloaded,
+            };
+            return;
+          }
+        }
+      }
+
+      yield {
+        type: 'done',
+        fullText,
+        thinking,
+        durationMs: Date.now() - startedAt,
+        ...(ttftMs !== undefined ? { ttftMs } : {}),
+        ...(Object.keys(usage).length > 0 ? { usage } : {}),
+      };
+    } catch (err) {
+      if (req.signal.aborted) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.RUN_ABORTED,
+          message: 'Claude API request aborted.',
+          retryable: false,
+        };
+        return;
+      }
+      if (timeoutReason === 'wall') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_WALL,
+          message: `Claude API exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
+          retryable: true,
+        };
+        return;
+      }
+      if (timeoutReason === 'stall') {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.CLI_TIMEOUT_STALL,
+          message: `Claude API stalled without output for ${stallTimeoutMs}ms.`,
+          retryable: true,
+        };
+        return;
+      }
+      yield {
+        type: 'error',
+        code: ERROR_CODES.API_UPSTREAM_ERROR,
+        message: err instanceof Error ? err.message : 'Anthropic API network error.',
+        retryable: true,
+      };
+    } finally {
+      clearTimeout(wallTimer);
+      if (stallTimer !== null) clearTimeout(stallTimer);
+      req.signal.removeEventListener('abort', onParentAbort);
+    }
+  }
+}

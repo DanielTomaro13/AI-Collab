@@ -1,0 +1,70 @@
+name: Feature or Provider Adapter Request
+description: Propose a new feature, orchestration capability, mobile PWA enhancement, or provider adapter
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for AI-Collab or want to propose a new provider adapter (CLI, API, or ACP)? Fill out the details below.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - New Provider Adapter (CLI / API / ACP)
+        - Orchestration Mode / Council / Relay
+        - Mobile PWA / UX / Shortcuts
+        - Security / Sandboxing / Hosting
+        - Developer Experience / CLI / Observability
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement & Use Case
+      description: What workflow or limitation are you trying to solve?
+      placeholder: Describe the problem clearly...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature or adapter working.
+      placeholder: Desired behavior, UX, or API surface...
+    validations:
+      required: true
+
+  - type: textarea
+    id: adapter_details
+    attributes:
+      label: Provider Adapter Details (if requesting a new provider)
+      description: Include transport type (`cli-oneshot`, `acp-stdio`, or `api`), non-interactive streaming flags, zero-tool chat-only flags, and isolation/auth model.
+      placeholder: |
+        - Provider / CLI name:
+        - Transport (CLI / ACP stdio / API):
+        - Non-interactive streaming format (NDJSON / JSON-RPC / SSE):
+        - Zero-tool / chat-only flags & standalone-app isolation:
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered & Security Implications
+      description: Any trade-offs, threat-model considerations, or compatibility notes.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to help implement this (see `CONTRIBUTING.md` and `docs/adapters.md`).
+          required: false

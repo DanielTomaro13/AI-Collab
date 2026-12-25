@@ -1,0 +1,184 @@
+import DOMPurify from 'dompurify';
+import { Marked, Renderer } from 'marked';
+
+const SAFE_URI_RE = /^(?:https?:|mailto:)/i;
+const SAFE_LANG_RE = /^[a-zA-Z0-9_+#.-]{1,32}$/;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isSafeUrl(href: string | null | undefined): href is string {
+  if (!href) return false;
+  const trimmed = href.trim();
+  return SAFE_URI_RE.test(trimmed);
+}
+
+const renderer = new Renderer();
+
+// Convert Markdown images ![alt](href) into plain clickable links — NEVER <img>
+// (defends against Markdown image exfiltration / tracking pixels)
+renderer.image = function ({ href, text }) {
+  const label = (text || '').trim() || 'link';
+  const safeLabel = escapeHtml(label);
+  if (isSafeUrl(href)) {
+    return `<a href="${escapeHtml(href.trim())}" target="_blank" rel="noopener noreferrer nofollow">[Image: ${safeLabel}]</a>`;
+  }
+  return `[Image: ${safeLabel}]`;
+};
+
+renderer.code = function ({ text, lang }) {
+  const cleanLang = (lang || '').trim().split(/\s+/)[0] || '';
+  const langClass = SAFE_LANG_RE.test(cleanLang)
+    ? ` class="language-${escapeHtml(cleanLang.toLowerCase())}"`
+    : '';
+  return `<div class="code-block-wrap"><pre><code${langClass}>${escapeHtml(text)}</code></pre></div>\n`;
+};
+
+renderer.table = function (token) {
+  const headerCells = token.header
+    .map((cell) => `<th>${this.parser.parseInline(cell.tokens)}</th>`)
+    .join('');
+  const bodyRows = token.rows
+    .map((row) => {
+      const cols = row
+        .map((cell) => `<td>${this.parser.parseInline(cell.tokens)}</td>`)
+        .join('');
+      return `<tr>${cols}</tr>`;
+    })
+    .join('');
+  return `<div class="table-scroll-wrap"><table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table></div>\n`;
+};
+
+const markedInstance = new Marked({
+  gfm: true,
+  breaks: true,
+  renderer,
+});
+
+const FORBID_TAGS = [
+  'img',
+  'svg',
+  'math',
+  'iframe',
+  'object',
+  'embed',
+  'style',
+  'form',
+  'input',
+  'textarea',
+  'select',
+  'option',
+  'button',
+  'script',
+  'video',
+  'audio',
+  'source',
+  'picture',
+  'canvas',
+  'link',
+  'meta',
+  'base',
+];
+
+const FORBID_ATTR = [
+  'style',
+  'onerror',
+  'onload',
+  'onclick',
+  'onmouseover',
+  'onfocus',
+  'srcset',
+  'formaction',
+  'xlink:href',
+];
+
+const ALLOWED_ATTR = ['href', 'title', 'target', 'rel', 'class', 'open', 'colspan', 'rowspan'];
+
+let hookRegistered = false;
+
+function ensurePurifyHook(): void {
+  if (hookRegistered || typeof DOMPurify.addHook !== 'function') return;
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A') {
+      const href = node.getAttribute('href');
+      if (!isSafeUrl(href)) {
+        node.removeAttribute('href');
+      } else {
+        node.setAttribute('target', '_blank');
+        node.setAttribute('rel', 'noopener noreferrer nofollow');
+      }
+    }
+  });
+  hookRegistered = true;
+}
+
+/**
+ * Renders untrusted Markdown into strictly sanitized HTML:
+ * - Zero <img>, <svg>, <math>, <iframe>, <object>, <embed>, <style>, <form>, <input>, <script>
+ * - Zero data-* or inline style/event attributes
+ * - Markdown images converted to plain clickable links
+ * - All <a> links restricted to https:/http:/mailto: and forced rel="noopener noreferrer nofollow" target="_blank"
+ */
+export function renderSafeMarkdown(md: string): string {
+  if (!md) return '';
+  ensurePurifyHook();
+
+  const rawHtml = markedInstance.parse(md, { async: false });
+  const htmlStr = typeof rawHtml === 'string' ? rawHtml : '';
+
+  return DOMPurify.sanitize(htmlStr, {
+    FORBID_TAGS,
+    FORBID_ATTR,
+    ALLOWED_ATTR,
+    ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP: SAFE_URI_RE,
+    KEEP_CONTENT: true,
+    RETURN_TRUSTED_TYPE: false,
+  });
+}
+
+const TABLE_ALLOWED_TAGS = [
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'caption',
+  'colgroup',
+  'col',
+  'code',
+  'strong',
+  'em',
+  'br',
+  'a',
+  'span',
+];
+
+const TABLE_ALLOWED_ATTR = ['href', 'target', 'rel', 'colspan', 'rowspan', 'align'];
+
+/**
+ * Strictly sanitizes extracted Markdown table HTML before rendering in FullscreenSheet.
+ */
+export function sanitizeTableHtml(html: string): string {
+  if (!html) return '';
+  ensurePurifyHook();
+
+  return DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: TABLE_ALLOWED_TAGS,
+    ALLOWED_ATTR: TABLE_ALLOWED_ATTR,
+    FORBID_TAGS,
+    FORBID_ATTR,
+    ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP: SAFE_URI_RE,
+    KEEP_CONTENT: true,
+    RETURN_TRUSTED_TYPE: false,
+  });
+}

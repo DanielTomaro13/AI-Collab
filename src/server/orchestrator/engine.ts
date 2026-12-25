@@ -1,0 +1,3640 @@
+import crypto from 'node:crypto';
+import type { z } from 'zod';
+import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
+import { parseMentions } from '../../shared/mentions.js';
+import {
+  CouncilConfigSchema,
+  CritiqueVerdictSchema,
+  SynthesisVerdictSchema,
+  type AdapterTurnRequest,
+  type AttachmentRecord,
+  type CouncilConfig,
+  type CritiqueVerdict,
+  type DecisionCard,
+  type MessageRecord,
+  type ProviderId,
+  type QualityTier,
+  type RelayStepConfig,
+  type RoundKind,
+  type RunMode,
+  type RunRecord,
+  type SynthesisVerdict,
+  type ThreadRecord,
+} from '../../shared/types.js';
+import type { AdapterRegistryLike } from '../adapters/types.js';
+import type { AppConfig } from '../config.js';
+import { RunConflictError, type Repository } from '../db/repo.js';
+import { HookRegistry } from '../hooks/registry.js';
+import { createLogger, type Logger } from '../logger.js';
+import { TraceStore, type RunTracer } from '../observability/trace.js';
+import {
+  ROOM_BRIEF_MAX_CHARS,
+  assembleThreadContext,
+  buildCarryoverTurns,
+  estimateTokens,
+  truncateHeadTail,
+} from './context-budget.js';
+import type { ThreadEventBus } from './event-bus.js';
+import {
+  PROMPT_BUNDLE_HASH,
+  PROMPT_BUNDLE_VERSION,
+  PROVIDER_DISPLAY_NAMES,
+  buildAutoTitleSystemPrompt,
+  buildAutoTitleUserPrompt,
+  buildCouncilRound1SystemPrompt,
+  buildCouncilRound2SystemPrompt,
+  buildCouncilSynthesisSystemPrompt,
+  buildDirectSystemPrompt,
+  buildRelaySystemPrompt,
+  buildSummarySystemPrompt,
+  buildSummaryUserPrompt,
+  deanonymizeCritiqueVerdict,
+  extractVerdictTrailer,
+  fencePeerOutput,
+  fenceTaggedBlock,
+  generateNonce,
+  sanitizeUntrustedModelOutput,
+  shufflePeersForReviewer,
+  type PeerDraftInput,
+  type SkippedRelayStepInfo,
+} from './prompts.js';
+
+const UNCONFIGURED_ERROR_CODES = new Set<string>([
+  ERROR_CODES.CLI_NOT_FOUND,
+  ERROR_CODES.API_KEY_MISSING,
+  ERROR_CODES.PROVIDER_UNAVAILABLE,
+]);
+
+const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
+
+export interface OrchestrationEngineDeps {
+  config: AppConfig;
+  repo: Repository;
+  adapters: AdapterRegistryLike;
+  eventBus: ThreadEventBus;
+  hooks?: HookRegistry;
+  traceStore?: TraceStore;
+  logger?: Logger;
+  serverBootId?: string;
+}
+
+export interface StartRunOptions {
+  threadId: string;
+  content: string;
+  mode?: RunMode;
+  quality?: QualityTier;
+  selectedAgents?: ProviderId[];
+  councilConfig?: Partial<CouncilConfig>;
+  relayConfig?: RelayStepConfig[];
+  idempotencyKey?: string | null;
+  attachments?: AttachmentRecord[];
+  parentTurnId?: string | null;
+  forkedFromRunId?: string | null;
+}
+
+export interface StartRunResult {
+  run: RunRecord;
+  userMessage: MessageRecord | null;
+  deduplicated: boolean;
+  notices: string[];
+}
+
+export type SteerTarget = 'r2' | 'synthesis' | 'next_round' | 'interrupt';
+
+export interface InterjectResult {
+  message: MessageRecord;
+  appliedTo: SteerTarget;
+}
+
+export interface ProceedEarlyResult {
+  ok: true;
+  completedAgents: ProviderId[];
+  skippedAgents: ProviderId[];
+}
+
+export interface ResolveDecisionResult {
+  message: MessageRecord;
+  decisionCard: DecisionCard;
+  action: 'followup' | 'another_round' | 'apply_brief';
+  triggeredRun?: RunRecord;
+  briefMd?: string;
+}
+
+export interface RetryMessageOptions {
+  forceApiFallback?: boolean;
+}
+
+type RunPhase = 'parallel' | 'r1' | 'r2' | 'synthesis' | 'relay' | 'done';
+
+interface PendingSteer {
+  messageId: string;
+  content: string;
+}
+
+interface ActiveRunHandle {
+  readonly runId: string;
+  readonly threadId: string;
+  readonly mode: RunMode;
+  readonly quality: QualityTier;
+  readonly selectedAgents: ProviderId[];
+  readonly councilConfig: CouncilConfig;
+  readonly relayConfig: RelayStepConfig[];
+  readonly triggerPrompt: string;
+  readonly attachments?: AttachmentRecord[];
+  readonly abortController: AbortController;
+  readonly messageAbortControllers: Map<string, AbortController>;
+  readonly r1AgentControllers: Map<ProviderId, AbortController>;
+  readonly r1CompletedAgents: Set<ProviderId>;
+  readonly tracer: RunTracer;
+  readonly startedAt: number;
+  phase: RunPhase;
+  r1ProceededEarly: boolean;
+  stoppedByUser: boolean;
+  stopReason?: string;
+  degraded: boolean;
+  runCostUsd: number;
+  needsCompaction: boolean;
+  pendingR2Steers: PendingSteer[];
+  pendingSynthesisSteers: PendingSteer[];
+  pendingNextRoundSteers: PendingSteer[];
+  completion: Promise<void>;
+}
+
+interface RelayPausedState {
+  runId: string;
+  threadId: string;
+  failedStepIndex: number; // 0-based index into relayConfig
+  relayConfig: RelayStepConfig[];
+  completedSteps: Array<{ stepIndex: number; agentId: ProviderId; role: string; content: string }>;
+  skippedSteps: SkippedRelayStepInfo[];
+  triggerPrompt: string;
+  quality: QualityTier;
+}
+
+interface AgentStreamOutcome<TVerdict = unknown> {
+  ok: boolean;
+  aborted: boolean;
+  retryable: boolean;
+  agentId: ProviderId;
+  message: MessageRecord;
+  rawText: string;
+  cleanText: string;
+  parsedVerdict: TVerdict | null;
+  errorCode?: string;
+  errorMessage?: string;
+  resetsAtMs?: number;
+}
+
+interface CritiqueResultEntry {
+  agentId: ProviderId;
+  content: string;
+  verdict: CritiqueVerdict | null;
+}
+
+interface CritiqueTally {
+  stanceCounts: Record<'kept' | 'revised' | 'merged', number>;
+  revisions: Array<{ agentId: ProviderId; stance: CritiqueVerdict['stance']; refutedBy?: string }>;
+  rankingScores: Array<{ agentId: string; points: number }>;
+  averageConfidence: number | null;
+  topRisks: Array<{ agentId: ProviderId; risk: string }>;
+  missingCritiques: ProviderId[];
+}
+
+function dedupeProviders(list: readonly ProviderId[]): ProviderId[] {
+  const seen = new Set<ProviderId>();
+  const out: ProviderId[] = [];
+  for (const id of list) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+function defaultRelayStepsForAgents(agents: readonly ProviderId[]): RelayStepConfig[] {
+  return agents.map((agentId, idx) => ({
+    agentId,
+    role: DEFAULT_RELAY_ROLES[idx] ?? `Step ${idx + 1}`,
+  }));
+}
+
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function buildFallbackTitle(prompt: string): string {
+  const cleaned = prompt
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'Conversation';
+  const words = cleaned.split(' ').slice(0, 6).join(' ');
+  const trimmed = words.length > 52 ? `${words.slice(0, 49).trimEnd()}...` : words;
+  return trimmed.replace(/[.!?:;,\s]+$/, '') || 'Conversation';
+}
+
+function sanitizeGeneratedTitle(raw: string, fallbackPrompt: string): string {
+  const line = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.length > 0);
+  if (!line) return buildFallbackTitle(fallbackPrompt);
+  const cleaned = line
+    .replace(/^["'`#*\-\s]+/, '')
+    .replace(/["'`.\s!?]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length < 2) return buildFallbackTitle(fallbackPrompt);
+  return cleaned.length > 64 ? cleaned.slice(0, 64).trimEnd() : cleaned;
+}
+
+function buildCritiqueTally(
+  critiques: readonly CritiqueResultEntry[],
+  expectedAgents: readonly ProviderId[],
+): CritiqueTally {
+  const stanceCounts: Record<'kept' | 'revised' | 'merged', number> = {
+    kept: 0,
+    revised: 0,
+    merged: 0,
+  };
+  const revisions: CritiqueTally['revisions'] = [];
+  const scoreMap = new Map<string, number>();
+  const confidences: number[] = [];
+  const topRisks: CritiqueTally['topRisks'] = [];
+
+  const succeededSet = new Set<ProviderId>();
+
+  for (const c of critiques) {
+    succeededSet.add(c.agentId);
+    if (!c.verdict) continue;
+
+    stanceCounts[c.verdict.stance] += 1;
+    revisions.push({
+      agentId: c.agentId,
+      stance: c.verdict.stance,
+      ...(c.verdict.refuted_by ? { refutedBy: c.verdict.refuted_by } : {}),
+    });
+
+    if (typeof c.verdict.confidence === 'number') {
+      confidences.push(c.verdict.confidence);
+    }
+
+    if (c.verdict.top_risk && c.verdict.top_risk.trim().length > 0) {
+      topRisks.push({ agentId: c.agentId, risk: c.verdict.top_risk.trim() });
+    }
+
+    if (c.verdict.ranking && c.verdict.ranking.length > 0) {
+      const n = c.verdict.ranking.length;
+      c.verdict.ranking.forEach((candidate, idx) => {
+        const pts = Math.max(1, n - idx);
+        scoreMap.set(candidate, (scoreMap.get(candidate) ?? 0) + pts);
+      });
+    }
+  }
+
+  const rankingScores = Array.from(scoreMap.entries())
+    .map(([agentId, points]) => ({ agentId, points }))
+    .sort((a, b) => b.points - a.points || a.agentId.localeCompare(b.agentId));
+
+  const averageConfidence =
+    confidences.length > 0
+      ? Number((confidences.reduce((a, b) => a + b, 0) / confidences.length).toFixed(2))
+      : null;
+
+  const missingCritiques = expectedAgents.filter((a) => !succeededSet.has(a));
+
+  return {
+    stanceCounts,
+    revisions,
+    rankingScores,
+    averageConfidence,
+    topRisks,
+    missingCritiques,
+  };
+}
+
+function formatTallyBlock(tally: CritiqueTally): string {
+  const lines: string[] = [
+    `Stances: kept=${tally.stanceCounts.kept}, revised=${tally.stanceCounts.revised}, merged=${tally.stanceCounts.merged}`,
+  ];
+  if (tally.averageConfidence !== null) {
+    lines.push(`Average R2 Confidence: ${tally.averageConfidence}`);
+  }
+  if (tally.rankingScores.length > 0) {
+    lines.push(
+      `Ranking Tally (Borda points): ${tally.rankingScores
+        .map((r) => `${sanitizeUntrustedModelOutput(r.agentId)}=${r.points}`)
+        .join(', ')}`,
+    );
+  }
+  if (tally.revisions.length > 0) {
+    lines.push(
+      `Per-Agent Stances: ${tally.revisions
+        .map(
+          (r) =>
+            `${r.agentId}:${r.stance}${
+              r.refutedBy ? `(refuted_by:${sanitizeUntrustedModelOutput(r.refutedBy)})` : ''
+            }`,
+        )
+        .join(', ')}`,
+    );
+  }
+  if (tally.topRisks.length > 0) {
+    lines.push(
+      `Top Risks:\n${tally.topRisks
+        .map((r) => `- ${r.agentId}: ${sanitizeUntrustedModelOutput(r.risk)}`)
+        .join('\n')}`,
+    );
+  }
+  if (tally.missingCritiques.length > 0) {
+    lines.push(`Missing R2 Critiques (failed/aborted): ${tally.missingCritiques.join(', ')}`);
+  }
+  return fenceTaggedBlock('critique_tally', lines.join('\n'), undefined, {
+    sanitizeUntrusted: true,
+  });
+}
+
+function parseSynthesisVerdictSafe(json: string | null): SynthesisVerdict | null {
+  if (!json) return null;
+  try {
+    const raw: unknown = JSON.parse(json);
+    const res = SynthesisVerdictSchema.safeParse(raw);
+    return res.success ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export class OrchestrationEngine {
+  private readonly config: AppConfig;
+  private readonly repo: Repository;
+  private readonly adapters: AdapterRegistryLike;
+  private readonly eventBus: ThreadEventBus;
+  private readonly hooks: HookRegistry;
+  private readonly traceStore: TraceStore;
+  private readonly logger: Logger;
+  private readonly serverBootId: string;
+
+  private readonly activeRuns = new Map<string, ActiveRunHandle>();
+  private readonly pausedRelays = new Map<string, RelayPausedState>();
+  private readonly backgroundControllers = new Set<AbortController>();
+  private readonly backgroundTasks = new Set<Promise<void>>();
+  private shuttingDown = false;
+
+  constructor(deps: OrchestrationEngineDeps) {
+    this.config = deps.config;
+    this.repo = deps.repo;
+    this.adapters = deps.adapters;
+    this.eventBus = deps.eventBus;
+    this.hooks = deps.hooks ?? new HookRegistry();
+    this.traceStore =
+      deps.traceStore ??
+      new TraceStore({
+        dataDir: deps.config.dataDir,
+        includeContent: deps.config.traceIncludeContent,
+      });
+    this.logger = deps.logger ?? createLogger(deps.config.logLevel);
+    this.serverBootId = deps.serverBootId ?? crypto.randomUUID();
+  }
+
+  /**
+   * Returns active run IDs currently executing in memory.
+   */
+  getActiveRunIds(): string[] {
+    return Array.from(this.activeRuns.keys());
+  }
+
+  /**
+   * Awaits completion of an active run (if still executing). Useful for tests and graceful stops.
+   */
+  async waitForRun(runId: string): Promise<void> {
+    const handle = this.activeRuns.get(runId);
+    if (handle) {
+      await handle.completion;
+    }
+  }
+
+  /**
+   * Awaits all currently running runs and background tasks (auto-title, compaction, retries).
+   */
+  async waitForIdle(): Promise<void> {
+    const active = Array.from(this.activeRuns.values()).map((h) => h.completion);
+    const bg = Array.from(this.backgroundTasks);
+    await Promise.allSettled([...active, ...bg]);
+  }
+
+  // ===========================================================================
+  // Primary Entry Point: startRun
+  // ===========================================================================
+
+  async startRun(opts: StartRunOptions): Promise<StartRunResult> {
+    if (this.shuttingDown) {
+      throw new AppError({
+        code: ERROR_CODES.INTERNAL_ERROR,
+        message: 'Server is shutting down and not accepting new runs.',
+        status: 503,
+        retryable: true,
+      });
+    }
+
+    const thread = this.repo.getThread(opts.threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${opts.threadId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const rawContent = opts.content ?? '';
+    if (rawContent.trim().length === 0 && (!opts.attachments || opts.attachments.length === 0)) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Prompt content cannot be empty.',
+        status: 400,
+      });
+    }
+
+    // 1. Check Idempotency-Key deduplication early so 5G double-taps return the exact original run
+    if (opts.idempotencyKey) {
+      const existingRuns = this.repo.listRuns(opts.threadId, 100);
+      const deduped = existingRuns.find((r) => r.idempotencyKey === opts.idempotencyKey);
+      if (deduped) {
+        const userMessage = deduped.triggerMsgId
+          ? (this.repo.getMessage(deduped.triggerMsgId) ?? null)
+          : null;
+        return { run: deduped, userMessage, deduplicated: true, notices: [] };
+      }
+    }
+
+    // 2. Parse @mentions & resolve target agents
+    const parsedMentions = parseMentions(rawContent);
+    const mode: RunMode = opts.mode ?? thread.defaultMode;
+    const quality: QualityTier = opts.quality ?? thread.defaultQuality;
+    const councilConfig = CouncilConfigSchema.parse({
+      ...thread.councilConfig,
+      ...(opts.councilConfig ?? {}),
+    });
+
+    let selectedAgents: ProviderId[];
+    if (parsedMentions.mentionedAgents && parsedMentions.mentionedAgents.length > 0) {
+      selectedAgents = dedupeProviders(parsedMentions.mentionedAgents);
+    } else if (opts.selectedAgents && opts.selectedAgents.length > 0) {
+      selectedAgents = dedupeProviders(opts.selectedAgents);
+    } else {
+      selectedAgents = dedupeProviders(thread.defaultAgents);
+    }
+
+    let relayConfig: RelayStepConfig[] = [];
+    if (mode === 'relay') {
+      if (opts.relayConfig && opts.relayConfig.length > 0) {
+        relayConfig = [...opts.relayConfig];
+      } else if (thread.relayConfig.length > 0 && !parsedMentions.mentionedAgents) {
+        relayConfig = [...thread.relayConfig];
+      } else {
+        relayConfig = defaultRelayStepsForAgents(selectedAgents);
+      }
+      if (parsedMentions.mentionedAgents && parsedMentions.mentionedAgents.length > 0) {
+        relayConfig = defaultRelayStepsForAgents(selectedAgents);
+      } else {
+        selectedAgents = dedupeProviders(relayConfig.map((s) => s.agentId));
+      }
+    }
+
+    if (selectedAgents.length === 0) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'At least one agent must be selected.',
+        status: 422,
+      });
+    }
+
+    // 3. Fail fast (422) if @mention targets an unconfigured agent, or if zero selected agents are configured
+    const usabilityChecks = await Promise.all(
+      selectedAgents.map(async (agentId) => ({
+        agentId,
+        usable: await this.adapters.isUsable(agentId),
+      })),
+    );
+
+    const isExplicitMention = parsedMentions.mentionedAgents !== null && !parsedMentions.hadAll;
+    const unconfiguredAgents = usabilityChecks.filter(
+      (c) => !c.usable.ok && (!c.usable.code || UNCONFIGURED_ERROR_CODES.has(c.usable.code)),
+    );
+
+    if (isExplicitMention && unconfiguredAgents.length > 0) {
+      const first = unconfiguredAgents[0]!;
+      throw new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message:
+          first.usable.message ??
+          `Mentioned agent "${first.agentId}" is not configured or unavailable.`,
+        status: 422,
+        provider: first.agentId,
+        retryable: false,
+        actionHint: getActionHint(first.usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, first.agentId),
+      });
+    }
+
+    if (unconfiguredAgents.length === selectedAgents.length) {
+      const first = unconfiguredAgents[0]!;
+      throw new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: first.usable.message ?? 'None of the selected agents are configured or available.',
+        status: 422,
+        provider: first.agentId,
+        retryable: false,
+        actionHint: getActionHint(first.usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, first.agentId),
+      });
+    }
+
+    // 4. Daily spend budget check
+    if (this.config.maxDailyCostUsd > 0) {
+      const daily = this.repo.getDailySpend();
+      if (daily.costUsd >= this.config.maxDailyCostUsd) {
+        throw new AppError({
+          code: ERROR_CODES.BUDGET_EXCEEDED,
+          message: `Daily spend limit ($${this.config.maxDailyCostUsd.toFixed(2)}) reached.`,
+          status: 402,
+          retryable: false,
+          actionHint: getActionHint(ERROR_CODES.BUDGET_EXCEEDED),
+        });
+      }
+    }
+
+    // 5. Execute `before_turn` intercept hook chain (includes secret-guard veto/redact!)
+    const hookResult = await this.hooks.runBeforeTurn({
+      threadId: opts.threadId,
+      prompt: rawContent,
+      mode,
+      quality,
+      selectedAgents,
+      attachments: opts.attachments,
+    });
+
+    if (hookResult.action === 'veto') {
+      throw new AppError({
+        code: (hookResult.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
+        message: hookResult.message,
+        status: hookResult.status ?? 422,
+        retryable: hookResult.retryable ?? false,
+        actionHint: hookResult.actionHint,
+      });
+    }
+
+    const sanitizedPrompt = hookResult.context.prompt;
+    const notices = [...hookResult.notices];
+
+    // 6. Atomically create user message + run (enforcing Idempotency-Key & single active run lock)
+    const runId = crypto.randomUUID();
+    const userMsgId = crypto.randomUUID();
+    const moderatorAgent =
+      mode === 'council' ? this.resolveInitialModerator(councilConfig, selectedAgents) : null;
+
+    const txResult = this.repo.db.transaction(() => {
+      // Check idempotency key again inside BEGIN IMMEDIATE
+      if (opts.idempotencyKey) {
+        const existingRuns = this.repo.listRuns(opts.threadId, 100);
+        const deduped = existingRuns.find((r) => r.idempotencyKey === opts.idempotencyKey);
+        if (deduped) {
+          const existingMsg = deduped.triggerMsgId
+            ? (this.repo.getMessage(deduped.triggerMsgId) ?? null)
+            : null;
+          return { run: deduped, userMessage: existingMsg, deduplicated: true };
+        }
+      }
+
+      // Check active run lock before creating user message so 409 leaves zero dangling messages
+      const activeRun = this.repo.getActiveRun(opts.threadId);
+      if (activeRun) {
+        throw new RunConflictError(activeRun.id);
+      }
+
+      const createdRun = this.repo.createRun({
+        id: runId,
+        threadId: opts.threadId,
+        triggerMsgId: userMsgId,
+        idempotencyKey: opts.idempotencyKey ?? null,
+        mode,
+        quality,
+        selectedAgents,
+        moderatorAgent,
+        configSnapshot: {
+          councilConfig,
+          relayConfig,
+          promptBundleHash: PROMPT_BUNDLE_HASH,
+          ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
+        },
+        promptBundleVersion: PROMPT_BUNDLE_VERSION,
+        status: 'running',
+        serverBootId: this.serverBootId,
+        parentTurnId: opts.parentTurnId ?? null,
+        forkedFromRunId: opts.forkedFromRunId ?? null,
+      });
+
+      const userMessage = this.repo.createMessage({
+        id: userMsgId,
+        threadId: opts.threadId,
+        runId: createdRun.run.id,
+        role: 'user',
+        kind: 'prompt',
+        content: sanitizedPrompt,
+        status: 'completed',
+      });
+
+      return { run: createdRun.run, userMessage, deduplicated: false };
+    });
+
+    if (txResult.deduplicated) {
+      return {
+        run: txResult.run,
+        userMessage: txResult.userMessage,
+        deduplicated: true,
+        notices: [],
+      };
+    }
+
+    // 7. Broadcast `run.started` and any hook notices
+    this.eventBus.publish({
+      threadId: opts.threadId,
+      runId: txResult.run.id,
+      type: 'run.started',
+      payload: {
+        run: txResult.run,
+        userMessage: txResult.userMessage,
+      },
+    });
+
+    for (const notice of notices) {
+      this.eventBus.publish({
+        threadId: opts.threadId,
+        runId: txResult.run.id,
+        type: 'run.notice',
+        payload: { message: notice },
+      });
+    }
+
+    // 8. Register active run handle & launch async execution immediately
+    const handle = this.createRunHandle({
+      run: txResult.run,
+      councilConfig,
+      relayConfig,
+      triggerPrompt: sanitizedPrompt,
+      attachments: opts.attachments,
+    });
+
+    handle.completion = this.executeRun(handle);
+
+    return {
+      run: txResult.run,
+      userMessage: txResult.userMessage,
+      deduplicated: false,
+      notices,
+    };
+  }
+
+  // ===========================================================================
+  // Interactive Controls: Stop, Cancel Card, Retry, Ask Missing, Steer, Proceed
+  // ===========================================================================
+
+  /**
+   * Aborts an active run cleanly, preserving partial streamed text as `aborted`
+   * and flushing all buffered events.
+   */
+  async stopRun(runId: string, reason = 'user_stop'): Promise<RunRecord> {
+    const handle = this.activeRuns.get(runId);
+    if (handle) {
+      handle.stoppedByUser = true;
+      handle.stopReason = reason;
+      handle.abortController.abort();
+      this.eventBus.flush();
+
+      // Wait briefly for graceful finalization (bounded so HTTP stop never hangs)
+      await Promise.race([
+        handle.completion,
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+
+      return this.repo.getRun(runId) ?? {
+        id: runId,
+        threadId: handle.threadId,
+        triggerMsgId: null,
+        idempotencyKey: null,
+        mode: handle.mode,
+        quality: handle.quality,
+        selectedAgents: handle.selectedAgents,
+        moderatorAgent: null,
+        configSnapshot: {},
+        promptBundleVersion: PROMPT_BUNDLE_VERSION,
+        status: 'aborted',
+        currentRound: 0,
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: reason,
+        serverBootId: this.serverBootId,
+        parentTurnId: null,
+        forkedFromRunId: null,
+        startedAt: handle.startedAt,
+        finishedAt: Date.now(),
+      };
+    }
+
+    const existing = this.repo.getRun(runId);
+    if (!existing) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+
+    if (existing.status === 'paused_on_error' || existing.status === 'running' || existing.status === 'queued') {
+      this.pausedRelays.delete(runId);
+      const updated = this.repo.updateRunStatus(runId, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: reason,
+      })!;
+      this.eventBus.publish({
+        threadId: existing.threadId,
+        runId,
+        type: 'run.completed',
+        payload: {
+          runId,
+          status: 'aborted',
+          reason,
+        },
+      });
+      return updated;
+    }
+
+    return existing;
+  }
+
+  /**
+   * Cancels a single agent card mid-stream without cancelling sibling agents.
+   */
+  cancelMessage(runId: string, messageId: string): boolean {
+    const handle = this.activeRuns.get(runId);
+    if (!handle) return false;
+    const ctrl = handle.messageAbortControllers.get(messageId);
+    if (!ctrl) return false;
+    ctrl.abort();
+    return true;
+  }
+
+  /**
+   * Council R1 escape hatch ("Proceed with 2"): once at least 2 R1 drafts have completed,
+   * aborts remaining stragglers and immediately advances into Round 2 Cross-Critique.
+   */
+  proceedEarly(runId: string): ProceedEarlyResult {
+    const handle = this.activeRuns.get(runId);
+    if (!handle || handle.mode !== 'council' || handle.phase !== 'r1') {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Proceed-early is only available during an active Council Round 1.',
+        status: 409,
+      });
+    }
+
+    const completedAgents = Array.from(handle.r1CompletedAgents);
+    if (completedAgents.length < 2) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'At least 2 Round 1 drafts must complete before proceeding early.',
+        status: 409,
+      });
+    }
+
+    const skippedAgents: ProviderId[] = [];
+    handle.r1ProceededEarly = true;
+    handle.degraded = true;
+
+    for (const [agentId, ctrl] of handle.r1AgentControllers.entries()) {
+      if (!handle.r1CompletedAgents.has(agentId)) {
+        skippedAgents.push(agentId);
+        ctrl.abort();
+      }
+    }
+
+    if (skippedAgents.length > 0) {
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId,
+        type: 'run.degraded',
+        payload: {
+          reason: 'proceed_early',
+          completedAgents,
+          skippedAgents,
+          message: `Proceeding to Round 2 with ${completedAgents.length} completed drafts.`,
+        },
+      });
+    }
+
+    return { ok: true, completedAgents, skippedAgents };
+  }
+
+  /**
+   * Steer Gate: queues a steer or interrupts an active run.
+   * NEVER silently drops a late steer: if Round 1 already finished, automatically promotes
+   * the steer to `appliedTo: 'synthesis'` (during R2) or `'next_round'` (during Synthesis or post-run).
+   */
+  async interject(
+    runId: string,
+    content: string,
+    mode: 'steer' | 'interrupt',
+  ): Promise<InterjectResult> {
+    const run = this.repo.getRun(runId);
+    if (!run) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const trimmed = content.trim();
+    if (!trimmed) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Interjection content cannot be empty.',
+        status: 400,
+      });
+    }
+
+    // Run `before_turn` hook (secret-guard) on steers as well
+    const hookRes = await this.hooks.runBeforeTurn({
+      threadId: run.threadId,
+      runId,
+      prompt: trimmed,
+      mode: run.mode,
+      quality: run.quality,
+      selectedAgents: run.selectedAgents,
+      metadata: { interjectionMode: mode },
+    });
+
+    if (hookRes.action === 'veto') {
+      throw new AppError({
+        code: (hookRes.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
+        message: hookRes.message,
+        status: hookRes.status ?? 422,
+        retryable: hookRes.retryable ?? false,
+        actionHint: hookRes.actionHint,
+      });
+    }
+
+    const cleanContent = hookRes.context.prompt;
+    const message = this.repo.createMessage({
+      threadId: run.threadId,
+      runId,
+      role: 'user',
+      kind: 'interjection',
+      content: cleanContent,
+      status: 'completed',
+    });
+
+    const handle = this.activeRuns.get(runId);
+
+    if (mode === 'interrupt') {
+      this.eventBus.publish({
+        threadId: run.threadId,
+        runId,
+        type: 'steer.applied',
+        payload: {
+          messageId: message.id,
+          content: cleanContent,
+          appliedTo: 'interrupt',
+        },
+      });
+      if (handle) {
+        handle.stoppedByUser = true;
+        handle.stopReason = 'user_interrupt';
+        handle.abortController.abort();
+      }
+      return { message, appliedTo: 'interrupt' };
+    }
+
+    // Steer mode: determine exact target without ever silently dropping!
+    let appliedTo: SteerTarget;
+    if (handle && handle.phase === 'r1') {
+      appliedTo = 'r2';
+      handle.pendingR2Steers.push({ messageId: message.id, content: cleanContent });
+    } else if (handle && handle.phase === 'r2') {
+      appliedTo = 'synthesis';
+      handle.pendingSynthesisSteers.push({ messageId: message.id, content: cleanContent });
+    } else {
+      appliedTo = 'next_round';
+      if (handle) {
+        handle.pendingNextRoundSteers.push({ messageId: message.id, content: cleanContent });
+      }
+    }
+
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId,
+      type: 'steer.queued',
+      payload: {
+        messageId: message.id,
+        content: cleanContent,
+        appliedTo,
+      },
+    });
+
+    return { message, appliedTo };
+  }
+
+  /**
+   * Retries a single assistant message card (optionally forcing API fallback via `forceApiFallback`).
+   */
+  async retryMessage(messageId: string, opts?: RetryMessageOptions): Promise<MessageRecord> {
+    const existing = this.repo.getMessage(messageId);
+    if (!existing || existing.role !== 'assistant' || !existing.agentId || !existing.runId) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Assistant message "${messageId}" not found or cannot be retried.`,
+        status: 404,
+      });
+    }
+
+    const run = this.repo.getRun(existing.runId);
+    const thread = this.repo.getThread(existing.threadId);
+    if (!run || !thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Associated run or thread not found.',
+        status: 404,
+      });
+    }
+
+    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+    const triggerPrompt = triggerMsg?.content ?? '';
+    const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+
+    const systemPrompt = buildDirectSystemPrompt({
+      agentId: existing.agentId,
+      quality: run.quality,
+    });
+
+    const newMsg = this.repo.createMessage({
+      threadId: thread.id,
+      runId: run.id,
+      roundId: existing.roundId,
+      role: 'assistant',
+      kind: existing.kind,
+      agentId: existing.agentId,
+      transportMode: opts?.forceApiFallback
+        ? 'api'
+        : this.adapters.getConfiguredTransport(existing.agentId),
+      modelId: this.adapters.getCapabilities(existing.agentId).models[run.quality],
+      stepRoleLabel: opts?.forceApiFallback ? 'API fallback' : existing.stepRoleLabel,
+      status: 'streaming',
+    });
+
+    const controller = new AbortController();
+    this.backgroundControllers.add(controller);
+
+    const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
+    const task = (async () => {
+      try {
+        const outcome = await this.streamMessageWithAdapter({
+          runId: run.id,
+          threadId: thread.id,
+          roundId: existing.roundId,
+          message: newMsg,
+          agentId: existing.agentId!,
+          quality: run.quality,
+          systemPrompt,
+          prompt: assembled.prompt,
+          signal: controller.signal,
+          tracer,
+          forceApiFallback: opts?.forceApiFallback,
+          retriedFromMessageId: existing.id,
+        });
+
+        if (outcome.ok && (run.status === 'completed_degraded' || run.status === 'failed')) {
+          // Check if all selected agents in this parallel run now have a completed reply
+          if (run.mode === 'parallel') {
+            const msgs = this.repo.listMessagesByRun(run.id);
+            const completedAgents = new Set(
+              msgs
+                .filter((m) => m.role === 'assistant' && m.status === 'completed' && m.agentId)
+                .map((m) => m.agentId!),
+            );
+            const allDone = run.selectedAgents.every((a) => completedAgents.has(a));
+            if (allDone) {
+              this.repo.updateRunStatus(run.id, 'completed', {
+                errorCode: null,
+                errorMessage: null,
+              });
+            }
+          }
+        }
+      } finally {
+        this.backgroundControllers.delete(controller);
+      }
+    })();
+
+    this.trackBackgroundTask(task);
+    return newMsg;
+  }
+
+  /**
+   * Zero-waste escalation ("+ Ask [Missing Agent]"): runs ONLY the requested agent against
+   * an existing run's prompt and appends its streamed card to the same run.
+   */
+  async addMissingAgent(runId: string, agentId: ProviderId): Promise<MessageRecord> {
+    const run = this.repo.getRun(runId);
+    if (!run) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const thread = this.repo.getThread(run.threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${run.threadId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const usable = await this.adapters.isUsable(agentId);
+    if (!usable.ok && (!usable.code || UNCONFIGURED_ERROR_CODES.has(usable.code))) {
+      throw new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: usable.message ?? `Agent "${agentId}" is not configured or unavailable.`,
+        status: 422,
+        provider: agentId,
+        actionHint: getActionHint(usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agentId),
+      });
+    }
+
+    const existingMsgs = this.repo.listMessagesByRun(runId);
+    const alreadyCompleted = existingMsgs.some(
+      (m) => m.role === 'assistant' && m.agentId === agentId && m.status === 'completed',
+    );
+    if (alreadyCompleted) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: `Agent "${agentId}" has already answered in this run.`,
+        status: 409,
+      });
+    }
+
+    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+    const triggerPrompt = triggerMsg?.content ?? '';
+    const rounds = this.repo.listRounds(runId);
+    const firstRoundId = rounds[0]?.id ?? null;
+
+    const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+    const systemPrompt = buildDirectSystemPrompt({ agentId, quality: run.quality });
+
+    const newMsg = this.repo.createMessage({
+      threadId: thread.id,
+      runId: run.id,
+      roundId: firstRoundId,
+      role: 'assistant',
+      kind: 'reply',
+      agentId,
+      transportMode: this.adapters.getConfiguredTransport(agentId),
+      modelId: this.adapters.getCapabilities(agentId).models[run.quality],
+      status: 'streaming',
+    });
+
+    const controller = new AbortController();
+    this.backgroundControllers.add(controller);
+
+    const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
+    const task = (async () => {
+      try {
+        await this.streamMessageWithAdapter({
+          runId: run.id,
+          threadId: thread.id,
+          roundId: firstRoundId,
+          message: newMsg,
+          agentId,
+          quality: run.quality,
+          systemPrompt,
+          prompt: assembled.prompt,
+          signal: controller.signal,
+          tracer,
+        });
+      } finally {
+        this.backgroundControllers.delete(controller);
+      }
+    })();
+
+    this.trackBackgroundTask(task);
+    return newMsg;
+  }
+
+  /**
+   * Zero-waste escalation ("Work It Out →"): promotes completed replies from a Parallel run
+   * straight into Council Round 2 Cross-Critique + Moderator Synthesis (zero wasted R1 calls!).
+   */
+  async promoteParallelToCouncil(
+    sourceRunId: string,
+    councilConfigOverride?: Partial<CouncilConfig>,
+  ): Promise<RunRecord> {
+    const sourceRun = this.repo.getRun(sourceRunId);
+    if (!sourceRun) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${sourceRunId}" not found.`,
+        status: 404,
+      });
+    }
+
+    if (sourceRun.mode !== 'parallel') {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Only parallel runs can be promoted to Council.',
+        status: 400,
+      });
+    }
+
+    const thread = this.repo.getThread(sourceRun.threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${sourceRun.threadId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const sourceMessages = this.repo.listMessagesByRun(sourceRunId);
+    const latestReplyByAgent = new Map<ProviderId, MessageRecord>();
+    for (const msg of sourceMessages) {
+      if (
+        msg.role === 'assistant' &&
+        msg.kind === 'reply' &&
+        msg.status === 'completed' &&
+        msg.agentId &&
+        msg.content.trim().length > 0
+      ) {
+        latestReplyByAgent.set(msg.agentId, msg);
+      }
+    }
+
+    const r1Drafts: PeerDraftInput[] = Array.from(latestReplyByAgent.entries()).map(
+      ([agentId, msg]) => ({
+        agentId,
+        content: msg.content,
+      }),
+    );
+
+    if (r1Drafts.length < 2) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'At least 2 completed parallel replies are required to promote to Council.',
+        status: 422,
+      });
+    }
+
+    const councilConfig = CouncilConfigSchema.parse({
+      ...thread.councilConfig,
+      ...(councilConfigOverride ?? {}),
+    });
+    const selectedAgents = r1Drafts.map((d) => d.agentId);
+    const moderatorAgent = this.resolveInitialModerator(councilConfig, selectedAgents);
+
+    const triggerMsg = sourceRun.triggerMsgId ? this.repo.getMessage(sourceRun.triggerMsgId) : undefined;
+    const triggerPrompt = triggerMsg?.content ?? '';
+
+    const { run } = this.repo.createRun({
+      threadId: thread.id,
+      triggerMsgId: sourceRun.triggerMsgId,
+      mode: 'council',
+      quality: sourceRun.quality,
+      selectedAgents,
+      moderatorAgent,
+      configSnapshot: {
+        councilConfig,
+        promotedFromRunId: sourceRun.id,
+        promptBundleHash: PROMPT_BUNDLE_HASH,
+      },
+      promptBundleVersion: PROMPT_BUNDLE_VERSION,
+      status: 'running',
+      serverBootId: this.serverBootId,
+      forkedFromRunId: sourceRun.id,
+    });
+
+    this.eventBus.publish({
+      threadId: thread.id,
+      runId: run.id,
+      type: 'run.started',
+      payload: {
+        run,
+        promotedFromRunId: sourceRun.id,
+      },
+    });
+
+    const handle = this.createRunHandle({
+      run,
+      councilConfig,
+      relayConfig: [],
+      triggerPrompt,
+    });
+
+    handle.completion = this.executePromotedCouncil(handle, r1Drafts);
+    return run;
+  }
+
+  /**
+   * Launches an additional rebuttal round (+1 Round) + fresh Moderator Synthesis on a Council run.
+   */
+  async runAnotherRound(runId: string, steerPrompt?: string): Promise<RunRecord> {
+    const run = this.repo.getRun(runId);
+    if (!run) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+
+    if (run.mode !== 'council') {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: '+1 Round is only supported for Council runs.',
+        status: 400,
+      });
+    }
+
+    const active = this.repo.getActiveRun(run.threadId);
+    if (active) {
+      throw new RunConflictError(active.id);
+    }
+
+    const thread = this.repo.getThread(run.threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${run.threadId}" not found.`,
+        status: 404,
+      });
+    }
+
+    let extraSteer: PendingSteer | null = null;
+    if (steerPrompt && steerPrompt.trim().length > 0) {
+      const hookRes = await this.hooks.runBeforeTurn({
+        threadId: run.threadId,
+        runId: run.id,
+        prompt: steerPrompt.trim(),
+        mode: run.mode,
+        quality: run.quality,
+        selectedAgents: run.selectedAgents,
+      });
+      if (hookRes.action === 'veto') {
+        throw new AppError({
+          code: (hookRes.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
+          message: hookRes.message,
+          status: hookRes.status ?? 422,
+          retryable: hookRes.retryable ?? false,
+          actionHint: hookRes.actionHint,
+        });
+      }
+      const msg = this.repo.createMessage({
+        threadId: run.threadId,
+        runId: run.id,
+        role: 'user',
+        kind: 'interjection',
+        content: hookRes.context.prompt,
+        status: 'completed',
+      });
+      extraSteer = { messageId: msg.id, content: hookRes.context.prompt };
+    }
+
+    // Reconstruct latest drafts per agent from existing run messages
+    const existingMsgs = this.repo.listMessagesByRun(run.id);
+    const latestByAgent = new Map<ProviderId, string>();
+    for (const m of existingMsgs) {
+      if (
+        m.role === 'assistant' &&
+        (m.kind === 'reply' || m.kind === 'critique') &&
+        m.status === 'completed' &&
+        m.agentId &&
+        m.content.trim().length > 0
+      ) {
+        latestByAgent.set(m.agentId, m.content);
+      }
+    }
+
+    const drafts: PeerDraftInput[] = Array.from(latestByAgent.entries()).map(
+      ([agentId, content]) => ({ agentId, content }),
+    );
+    if (drafts.length < 2) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'At least 2 surviving participant outputs are required for another round.',
+        status: 422,
+      });
+    }
+
+    const councilConfig = CouncilConfigSchema.parse(
+      (run.configSnapshot.councilConfig as Partial<CouncilConfig> | undefined) ??
+        thread.councilConfig,
+    );
+
+    const updated = this.repo.updateRunStatus(run.id, 'running', {
+      finishedAt: null,
+      errorCode: null,
+      errorMessage: null,
+    })!;
+
+    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+    const triggerPrompt = triggerMsg?.content ?? '';
+
+    const handle = this.createRunHandle({
+      run: updated,
+      councilConfig,
+      relayConfig: [],
+      triggerPrompt,
+    });
+    if (extraSteer) {
+      handle.pendingR2Steers.push(extraSteer);
+    }
+
+    const rounds = this.repo.listRounds(run.id);
+    const nextRoundIndex = (rounds[rounds.length - 1]?.roundIndex ?? run.currentRound) + 1;
+
+    handle.completion = this.executeAdditionalCouncilRound(handle, drafts, nextRoundIndex);
+    return updated;
+  }
+
+  /**
+   * Manual Moderator Synthesis recovery (Step 3 fallback): runs synthesis on preserved
+   * R1 + R2 drafts with an optional explicit moderator override.
+   */
+  async synthesize(runId: string, moderator?: ProviderId): Promise<RunRecord> {
+    const run = this.repo.getRun(runId);
+    if (!run) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+
+    if (run.mode !== 'council') {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Manual synthesis is only available for Council runs.',
+        status: 400,
+      });
+    }
+
+    const active = this.repo.getActiveRun(run.threadId);
+    if (active) {
+      throw new RunConflictError(active.id);
+    }
+
+    const thread = this.repo.getThread(run.threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${run.threadId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const msgs = this.repo.listMessagesByRun(run.id);
+    const r1Drafts: PeerDraftInput[] = [];
+    const r2Critiques: CritiqueResultEntry[] = [];
+
+    for (const m of msgs) {
+      if (m.role !== 'assistant' || m.status !== 'completed' || !m.agentId) continue;
+      if (m.kind === 'reply') {
+        r1Drafts.push({ agentId: m.agentId, content: m.content });
+      } else if (m.kind === 'critique') {
+        let verdict: CritiqueVerdict | null = null;
+        if (m.parsedVerdictJson) {
+          try {
+            const parsed = CritiqueVerdictSchema.safeParse(JSON.parse(m.parsedVerdictJson));
+            if (parsed.success) verdict = parsed.data;
+          } catch {
+            // ignore
+          }
+        }
+        r2Critiques.push({ agentId: m.agentId, content: m.content, verdict });
+      }
+    }
+
+    if (r1Drafts.length === 0 && r2Critiques.length === 0) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'No preserved drafts or critiques found to synthesize.',
+        status: 422,
+      });
+    }
+
+    const councilConfig = CouncilConfigSchema.parse({
+      ...((run.configSnapshot.councilConfig as Partial<CouncilConfig> | undefined) ??
+        thread.councilConfig),
+      ...(moderator ? { moderator } : {}),
+    });
+
+    const updated = this.repo.updateRunStatus(run.id, 'running', {
+      finishedAt: null,
+      errorCode: null,
+      errorMessage: null,
+      ...(moderator ? { moderatorAgent: moderator } : {}),
+    })!;
+
+    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+    const triggerPrompt = triggerMsg?.content ?? '';
+
+    const handle = this.createRunHandle({
+      run: updated,
+      councilConfig,
+      relayConfig: [],
+      triggerPrompt,
+    });
+
+    const rounds = this.repo.listRounds(run.id);
+    const nextRoundIndex = (rounds[rounds.length - 1]?.roundIndex ?? run.currentRound) + 1;
+
+    handle.completion = this.executeManualSynthesis(handle, r1Drafts, r2Critiques, nextRoundIndex);
+    return updated;
+  }
+
+  /**
+   * Resumes a Relay run in `paused_on_error` state by either retrying the failed step
+   * or skipping it (noting the skipped step in subsequent handoff prompts).
+   */
+  async resumeRelay(runId: string, action: 'retry' | 'skip'): Promise<RunRecord> {
+    const run = this.repo.getRun(runId);
+    if (!run) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+
+    if (run.mode !== 'relay' || run.status !== 'paused_on_error') {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: `Run "${runId}" is not a paused relay run.`,
+        status: 409,
+      });
+    }
+
+    const active = this.repo.getActiveRun(run.threadId);
+    if (active) {
+      throw new RunConflictError(active.id);
+    }
+
+    const thread = this.repo.getThread(run.threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${run.threadId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const pausedState = this.reconstructPausedRelayState(run);
+    this.pausedRelays.delete(runId);
+
+    const updated = this.repo.updateRunStatus(run.id, 'running', {
+      finishedAt: null,
+      errorCode: null,
+      errorMessage: null,
+    })!;
+
+    const handle = this.createRunHandle({
+      run: updated,
+      councilConfig: thread.councilConfig,
+      relayConfig: pausedState.relayConfig,
+      triggerPrompt: pausedState.triggerPrompt,
+    });
+
+    const startIndex =
+      action === 'skip' ? pausedState.failedStepIndex + 1 : pausedState.failedStepIndex;
+    const skippedSteps = [...pausedState.skippedSteps];
+
+    if (action === 'skip') {
+      const skippedStep = pausedState.relayConfig[pausedState.failedStepIndex];
+      if (skippedStep) {
+        skippedSteps.push({
+          stepIndex: pausedState.failedStepIndex + 1,
+          role: skippedStep.role,
+          agentId: skippedStep.agentId,
+        });
+        handle.degraded = true;
+        this.eventBus.publish({
+          threadId: run.threadId,
+          runId: run.id,
+          type: 'run.degraded',
+          payload: {
+            reason: 'relay_step_skipped',
+            skippedStepIndex: pausedState.failedStepIndex + 1,
+            skippedAgentId: skippedStep.agentId,
+            skippedRole: skippedStep.role,
+          },
+        });
+      }
+    }
+
+    handle.completion = this.runWithLifecycle(handle, async () => {
+      await this.executeRelaySteps(handle, startIndex, [...pausedState.completedSteps], skippedSteps);
+    });
+
+    return updated;
+  }
+
+  /**
+   * Resolves a Decision Card option in SQLite, broadcasts `decision.resolved` over SSE,
+   * and executes the option's configured action (`followup`, `another_round`, or `apply_brief`).
+   */
+  async resolveDecision(
+    threadId: string,
+    messageId: string,
+    optionId: string,
+  ): Promise<ResolveDecisionResult> {
+    const thread = this.repo.getThread(threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${threadId}" not found.`,
+        status: 404,
+      });
+    }
+
+    const msg = this.repo.getMessage(messageId);
+    if (!msg || msg.threadId !== threadId) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Message "${messageId}" not found in thread "${threadId}".`,
+        status: 404,
+      });
+    }
+
+    const existingVerdict = parseSynthesisVerdictSafe(msg.parsedVerdictJson);
+    const existingOption = existingVerdict?.decision_card?.options.find((o) => o.id === optionId);
+    if (!existingOption) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: `Unknown decision option "${optionId}".`,
+        status: 400,
+      });
+    }
+
+    // If action will trigger a new run, enforce active-run lock before mutating state
+    if (existingOption.action === 'followup' || existingOption.action === 'another_round') {
+      const active = this.repo.getActiveRun(threadId);
+      if (active) {
+        throw new RunConflictError(active.id);
+      }
+    }
+
+    const resolved = this.repo.resolveDecisionCard(messageId, optionId);
+    if (!resolved) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Message "${messageId}" not found.`,
+        status: 404,
+      });
+    }
+
+    this.eventBus.publish({
+      threadId,
+      runId: msg.runId,
+      type: 'decision.resolved',
+      payload: {
+        messageId,
+        optionId,
+        label: existingOption.label,
+        action: existingOption.action,
+        decisionCard: resolved.decisionCard,
+      },
+    });
+
+    if (existingOption.action === 'apply_brief') {
+      const patchText =
+        (existingVerdict?.brief_patch && existingVerdict.brief_patch.trim().length > 0
+          ? existingVerdict.brief_patch.trim()
+          : existingOption.promptText?.trim()) || `- Decision: ${existingOption.label}`;
+
+      const nextBrief = truncateHeadTail(
+        thread.briefMd.trim().length > 0 ? `${thread.briefMd.trim()}\n\n${patchText}` : patchText,
+        ROOM_BRIEF_MAX_CHARS,
+      );
+      this.repo.updateBrief(threadId, nextBrief);
+
+      this.eventBus.publish({
+        threadId,
+        runId: msg.runId,
+        type: 'brief.updated',
+        payload: {
+          threadId,
+          briefMd: nextBrief,
+          sourceMessageId: messageId,
+        },
+      });
+
+      return {
+        message: resolved.message,
+        decisionCard: resolved.decisionCard,
+        action: 'apply_brief',
+        briefMd: nextBrief,
+      };
+    }
+
+    if (existingOption.action === 'another_round' && msg.runId) {
+      const triggeredRun = await this.runAnotherRound(
+        msg.runId,
+        existingOption.promptText ?? existingOption.label,
+      );
+      return {
+        message: resolved.message,
+        decisionCard: resolved.decisionCard,
+        action: 'another_round',
+        triggeredRun,
+      };
+    }
+
+    // Default / `followup` action
+    const followupPrompt =
+      existingOption.promptText?.trim() || `Proceed with decision: ${existingOption.label}`;
+    const started = await this.startRun({
+      threadId,
+      content: followupPrompt,
+    });
+
+    return {
+      message: resolved.message,
+      decisionCard: resolved.decisionCard,
+      action: 'followup',
+      triggeredRun: started.run,
+    };
+  }
+
+  /**
+   * Graceful shutdown: aborts all active runs and background tasks, waits briefly for
+   * clean teardown, and flushes/disposes the event bus.
+   */
+  async shutdownAll(): Promise<void> {
+    this.shuttingDown = true;
+
+    for (const handle of this.activeRuns.values()) {
+      handle.stoppedByUser = true;
+      handle.stopReason = 'server_shutdown';
+      handle.abortController.abort();
+    }
+
+    for (const ctrl of this.backgroundControllers) {
+      ctrl.abort();
+    }
+
+    const pending = [
+      ...Array.from(this.activeRuns.values()).map((h) => h.completion),
+      ...Array.from(this.backgroundTasks),
+    ];
+
+    if (pending.length > 0) {
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    }
+
+    this.eventBus.flush();
+    this.eventBus.dispose();
+  }
+
+  // ===========================================================================
+  // Internal Execution Flows
+  // ===========================================================================
+
+  private createRunHandle(opts: {
+    run: RunRecord;
+    councilConfig: CouncilConfig;
+    relayConfig: RelayStepConfig[];
+    triggerPrompt: string;
+    attachments?: AttachmentRecord[];
+  }): ActiveRunHandle {
+    const tracer = this.traceStore.createRunTracer(opts.run.id, {
+      threadId: opts.run.threadId,
+    });
+    const handle: ActiveRunHandle = {
+      runId: opts.run.id,
+      threadId: opts.run.threadId,
+      mode: opts.run.mode,
+      quality: opts.run.quality,
+      selectedAgents: [...opts.run.selectedAgents],
+      councilConfig: opts.councilConfig,
+      relayConfig: [...opts.relayConfig],
+      triggerPrompt: opts.triggerPrompt,
+      attachments: opts.attachments,
+      abortController: new AbortController(),
+      messageAbortControllers: new Map(),
+      r1AgentControllers: new Map(),
+      r1CompletedAgents: new Set(),
+      tracer,
+      startedAt: opts.run.startedAt,
+      phase: opts.run.mode === 'council' ? 'r1' : opts.run.mode,
+      r1ProceededEarly: false,
+      stoppedByUser: false,
+      degraded: false,
+      runCostUsd: 0,
+      needsCompaction: false,
+      pendingR2Steers: [],
+      pendingSynthesisSteers: [],
+      pendingNextRoundSteers: [],
+      completion: Promise.resolve(),
+    };
+
+    this.activeRuns.set(opts.run.id, handle);
+    return handle;
+  }
+
+  private async runWithLifecycle(
+    handle: ActiveRunHandle,
+    body: () => Promise<void>,
+  ): Promise<void> {
+    handle.tracer.emit('run.start', {
+      attributes: {
+        mode: handle.mode,
+        quality: handle.quality,
+        agents: handle.selectedAgents.join(','),
+        promptBundleVersion: PROMPT_BUNDLE_VERSION,
+      },
+    });
+
+    try {
+      await body();
+    } catch (err) {
+      const errorCode = err instanceof AppError ? err.code : ERROR_CODES.INTERNAL_ERROR;
+      const errorMessage = err instanceof Error ? err.message : String(err);
+
+      this.logger.error('Unhandled error in orchestration run', {
+        runId: handle.runId,
+        threadId: handle.threadId,
+        errorCode,
+        errorMessage,
+      });
+
+      this.finalizeRun(handle, 'failed', { errorCode, errorMessage });
+      await this.hooks.emitOnError({
+        runId: handle.runId,
+        threadId: handle.threadId,
+        code: errorCode,
+        message: errorMessage,
+        cause: err,
+        timestamp: Date.now(),
+      });
+    } finally {
+      handle.phase = 'done';
+      this.activeRuns.delete(handle.runId);
+      this.eventBus.flush();
+    }
+  }
+
+  private async executeRun(handle: ActiveRunHandle): Promise<void> {
+    await this.runWithLifecycle(handle, async () => {
+      if (handle.mode === 'parallel') {
+        await this.executeParallel(handle);
+      } else if (handle.mode === 'council') {
+        await this.executeCouncil(handle);
+      } else {
+        await this.executeRelaySteps(handle, 0, [], []);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mode 1: Parallel
+  // ---------------------------------------------------------------------------
+
+  private async executeParallel(handle: ActiveRunHandle): Promise<void> {
+    handle.phase = 'parallel';
+    const thread = this.repo.getThread(handle.threadId);
+    if (!thread) return;
+
+    const round = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex: 1,
+      roundKind: 'direct',
+      status: 'running',
+    });
+    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 1 });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round },
+    });
+
+    const roundSpan = handle.tracer.startSpan('round.start', {
+      attributes: { roundIndex: 1, roundKind: 'direct' },
+    });
+
+    const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
+    handle.needsCompaction = assembled.needsCompaction;
+
+    const outcomes = await Promise.all(
+      handle.selectedAgents.map(async (agentId) => {
+        const msg = this.repo.createMessage({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          roundId: round.id,
+          role: 'assistant',
+          kind: 'reply',
+          agentId,
+          transportMode: this.adapters.getConfiguredTransport(agentId),
+          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+          status: 'streaming',
+        });
+
+        return this.streamMessageWithAdapter({
+          handle,
+          runId: handle.runId,
+          threadId: handle.threadId,
+          roundId: round.id,
+          roundIndex: 1,
+          roundKind: 'direct',
+          message: msg,
+          agentId,
+          quality: handle.quality,
+          systemPrompt: buildDirectSystemPrompt({ agentId, quality: handle.quality }),
+          prompt: assembled.prompt,
+          attachments: handle.attachments,
+          signal: handle.abortController.signal,
+          tracer: handle.tracer,
+        });
+      }),
+    );
+
+    const succeeded = outcomes.filter((o) => o.ok);
+    const failed = outcomes.filter((o) => !o.ok);
+
+    await this.runAfterRoundHook(handle, 1, 'direct', outcomes);
+
+    const roundStatus = handle.abortController.signal.aborted
+      ? 'aborted'
+      : succeeded.length > 0
+        ? 'completed'
+        : 'failed';
+    this.repo.updateRoundStatus(round.id, roundStatus);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: {
+        roundId: round.id,
+        roundIndex: 1,
+        roundKind: 'direct',
+        status: roundStatus,
+        succeededAgents: succeeded.map((o) => o.agentId),
+        failedAgents: failed.map((o) => o.agentId),
+      },
+    });
+    roundSpan.end({ status: roundStatus === 'failed' ? 'error' : 'ok' });
+
+    if (handle.abortController.signal.aborted) {
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
+    if (succeeded.length === 0) {
+      const firstErr = failed[0];
+      await this.finalizeRunAndPostProcess(handle, 'failed', {
+        errorCode: firstErr?.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
+        errorMessage: firstErr?.errorMessage ?? 'All selected agents failed.',
+      });
+      return;
+    }
+
+    const finalStatus = failed.length > 0 ? 'completed_degraded' : 'completed';
+    await this.finalizeRunAndPostProcess(handle, finalStatus, {
+      assistantSample: succeeded[0]?.cleanText,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mode 2: Council
+  // ---------------------------------------------------------------------------
+
+  private async executeCouncil(handle: ActiveRunHandle): Promise<void> {
+    // Smart 1-agent downgrade to direct reply
+    if (handle.selectedAgents.length === 1) {
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'run.notice',
+        payload: {
+          kind: 'single_agent_downgrade',
+          message: 'Council requires at least 2 agents — answering directly instead.',
+        },
+      });
+      await this.executeParallel(handle);
+      return;
+    }
+
+    const thread = this.repo.getThread(handle.threadId);
+    if (!thread) return;
+
+    // --- Round 1: Isolated Independent Drafts ---
+    handle.phase = 'r1';
+    const r1Round = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex: 1,
+      roundKind: 'independent',
+      status: 'running',
+    });
+    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 1 });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round: r1Round },
+    });
+
+    const r1Span = handle.tracer.startSpan('round.start', {
+      attributes: { roundIndex: 1, roundKind: 'independent' },
+    });
+
+    const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
+    handle.needsCompaction = assembled.needsCompaction;
+
+    const r1Outcomes = await Promise.all(
+      handle.selectedAgents.map(async (agentId) => {
+        const msg = this.repo.createMessage({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          roundId: r1Round.id,
+          role: 'assistant',
+          kind: 'reply',
+          agentId,
+          transportMode: this.adapters.getConfiguredTransport(agentId),
+          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+          status: 'streaming',
+        });
+
+        // Dedicated R1 agent controller so `proceedEarly` can abort stragglers cleanly
+        const r1AgentCtrl = new AbortController();
+        handle.r1AgentControllers.set(agentId, r1AgentCtrl);
+        const onRunAbort = () => r1AgentCtrl.abort();
+        handle.abortController.signal.addEventListener('abort', onRunAbort, { once: true });
+
+        try {
+          const outcome = await this.streamMessageWithAdapter({
+            handle,
+            runId: handle.runId,
+            threadId: handle.threadId,
+            roundId: r1Round.id,
+            roundIndex: 1,
+            roundKind: 'independent',
+            message: msg,
+            agentId,
+            quality: handle.quality,
+            systemPrompt: buildCouncilRound1SystemPrompt({
+              lens: handle.councilConfig.lens,
+              agentId,
+              quality: handle.quality,
+            }),
+            prompt: assembled.prompt,
+            attachments: handle.attachments,
+            signal: r1AgentCtrl.signal,
+            tracer: handle.tracer,
+          });
+
+          if (outcome.ok && outcome.cleanText.trim().length > 0) {
+            handle.r1CompletedAgents.add(agentId);
+          }
+          return outcome;
+        } finally {
+          handle.abortController.signal.removeEventListener('abort', onRunAbort);
+          handle.r1AgentControllers.delete(agentId);
+        }
+      }),
+    );
+
+    const succeededR1 = r1Outcomes.filter((o) => o.ok && o.cleanText.trim().length > 0);
+    const failedR1 = r1Outcomes.filter((o) => !o.ok || o.cleanText.trim().length === 0);
+
+    await this.runAfterRoundHook(handle, 1, 'independent', r1Outcomes);
+
+    const r1Status = handle.abortController.signal.aborted
+      ? 'aborted'
+      : succeededR1.length > 0
+        ? 'completed'
+        : 'failed';
+    this.repo.updateRoundStatus(r1Round.id, r1Status);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: {
+        roundId: r1Round.id,
+        roundIndex: 1,
+        roundKind: 'independent',
+        status: r1Status,
+        succeededAgents: succeededR1.map((o) => o.agentId),
+        failedAgents: failedR1.map((o) => o.agentId),
+      },
+    });
+    r1Span.end({ status: r1Status === 'failed' ? 'error' : 'ok' });
+
+    // Root run aborted -> stop immediately
+    if (handle.abortController.signal.aborted) {
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
+    // Explicit R1 partial failure matrix:
+    // - All fail -> `failed`
+    if (succeededR1.length === 0) {
+      const firstErr = failedR1[0];
+      await this.finalizeRunAndPostProcess(handle, 'failed', {
+        errorCode: firstErr?.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
+        errorMessage: firstErr?.errorMessage ?? 'All agents failed in Round 1.',
+      });
+      return;
+    }
+
+    // - 2->1 (or 3->1) -> auto-downgrade to `completed_degraded`
+    if (succeededR1.length === 1) {
+      handle.degraded = true;
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'run.degraded',
+        payload: {
+          reason: 'insufficient_peers_for_council',
+          succeededAgents: succeededR1.map((o) => o.agentId),
+          failedAgents: failedR1.map((o) => o.agentId),
+          message: 'Only 1 agent completed Round 1; downgrading to single-agent answer.',
+        },
+      });
+      await this.finalizeRunAndPostProcess(handle, 'completed_degraded', {
+        assistantSample: succeededR1[0]?.cleanText,
+      });
+      return;
+    }
+
+    // - 3->2 -> emit `run.degraded` (unless already emitted by proceedEarly) and continue to R2
+    if (failedR1.length > 0 && !handle.r1ProceededEarly) {
+      handle.degraded = true;
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'run.degraded',
+        payload: {
+          reason: 'agent_degraded',
+          succeededAgents: succeededR1.map((o) => o.agentId),
+          failedAgents: failedR1.map((o) => o.agentId),
+          message: `Continuing Council with ${succeededR1.length} surviving agents.`,
+        },
+      });
+    }
+
+    const r1Drafts: PeerDraftInput[] = succeededR1.map((o) => ({
+      agentId: o.agentId,
+      content: o.cleanText,
+    }));
+
+    // --- Round 2: Cross-Critique ---
+    const critiques = await this.executeCouncilCritiqueRound(handle, r1Drafts, 2, 'critique');
+    if (handle.abortController.signal.aborted) {
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
+    // --- Round 3: Fresh-Context Moderator Synthesis ---
+    await this.executeCouncilSynthesisRound(handle, r1Drafts, critiques, 3);
+  }
+
+  private async executePromotedCouncil(
+    handle: ActiveRunHandle,
+    r1Drafts: PeerDraftInput[],
+  ): Promise<void> {
+    await this.runWithLifecycle(handle, async () => {
+      const critiques = await this.executeCouncilCritiqueRound(handle, r1Drafts, 2, 'critique');
+      if (handle.abortController.signal.aborted) {
+        await this.finalizeRunAndPostProcess(handle, 'aborted', {
+          errorCode: ERROR_CODES.RUN_ABORTED,
+          errorMessage: handle.stopReason ?? 'Run aborted by user',
+        });
+        return;
+      }
+      await this.executeCouncilSynthesisRound(handle, r1Drafts, critiques, 3);
+    });
+  }
+
+  private async executeAdditionalCouncilRound(
+    handle: ActiveRunHandle,
+    priorDrafts: PeerDraftInput[],
+    rebuttalRoundIndex: number,
+  ): Promise<void> {
+    await this.runWithLifecycle(handle, async () => {
+      const critiques = await this.executeCouncilCritiqueRound(
+        handle,
+        priorDrafts,
+        rebuttalRoundIndex,
+        'rebuttal',
+      );
+      if (handle.abortController.signal.aborted) {
+        await this.finalizeRunAndPostProcess(handle, 'aborted', {
+          errorCode: ERROR_CODES.RUN_ABORTED,
+          errorMessage: handle.stopReason ?? 'Run aborted by user',
+        });
+        return;
+      }
+      await this.executeCouncilSynthesisRound(
+        handle,
+        priorDrafts,
+        critiques,
+        rebuttalRoundIndex + 1,
+      );
+    });
+  }
+
+  private async executeManualSynthesis(
+    handle: ActiveRunHandle,
+    r1Drafts: PeerDraftInput[],
+    r2Critiques: CritiqueResultEntry[],
+    synthesisRoundIndex: number,
+  ): Promise<void> {
+    await this.runWithLifecycle(handle, async () => {
+      await this.executeCouncilSynthesisRound(handle, r1Drafts, r2Critiques, synthesisRoundIndex);
+    });
+  }
+
+  private async executeCouncilCritiqueRound(
+    handle: ActiveRunHandle,
+    drafts: readonly PeerDraftInput[],
+    roundIndex: number,
+    roundKind: 'critique' | 'rebuttal',
+  ): Promise<CritiqueResultEntry[]> {
+    handle.phase = 'r2';
+    const thread = this.repo.getThread(handle.threadId);
+    if (!thread) return [];
+
+    // Consume any queued R2 steers and broadcast `steer.applied`
+    const steers = handle.pendingR2Steers.splice(0, handle.pendingR2Steers.length);
+    if (steers.length > 0) {
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'steer.applied',
+        payload: {
+          appliedTo: 'r2',
+          roundIndex,
+          messageIds: steers.map((s) => s.messageId),
+        },
+      });
+    }
+
+    // 75/25 head-tail cap for verbose R1 drafts before injecting into R2
+    const perDraftMaxChars = Math.max(
+      1200,
+      Math.min(6000, Math.floor((this.config.contextBudgetTokens * 4) / (drafts.length + 2))),
+    );
+    const cappedDrafts: PeerDraftInput[] = drafts.map((d) => ({
+      agentId: d.agentId,
+      content: truncateHeadTail(d.content, perDraftMaxChars),
+    }));
+
+    // Per-reviewer independent shuffling of peer proposals
+    const reviewerShuffles = new Map<ProviderId, ReturnType<typeof shufflePeersForReviewer>>();
+    const roundLabelMap: Record<string, Record<string, ProviderId>> = {};
+
+    for (const draft of cappedDrafts) {
+      const shuffled = shufflePeersForReviewer(draft.agentId, cappedDrafts);
+      reviewerShuffles.set(draft.agentId, shuffled);
+      // Store canonical proposal_A -> agentId map in round metadata
+      const compactMap: Record<string, ProviderId> = {};
+      for (const p of shuffled.peers) {
+        compactMap[p.label] = p.agentId;
+      }
+      roundLabelMap[draft.agentId] = compactMap;
+    }
+
+    const round = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex,
+      roundKind,
+      labelMapJson: JSON.stringify(roundLabelMap),
+      status: 'running',
+    });
+    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: roundIndex });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round },
+    });
+
+    const roundSpan = handle.tracer.startSpan('round.start', {
+      attributes: { roundIndex, roundKind },
+    });
+
+    const r2Outcomes = await Promise.all(
+      cappedDrafts.map(async (selfDraft) => {
+        const reviewerId = selfDraft.agentId;
+        const shuffled = reviewerShuffles.get(reviewerId)!;
+        // Fresh 128-bit nonce per round & reviewer (never disclosed to earlier rounds)
+        const critiqueNonce = generateNonce();
+
+        const volatileBlocks: string[] = [
+          fenceTaggedBlock(
+            'your_round1_draft',
+            selfDraft.content,
+            { nonce: critiqueNonce },
+            { sanitizeUntrusted: true },
+          ),
+        ];
+
+        for (const peer of shuffled.peers) {
+          const peerLabel = handle.councilConfig.anonymizePeers ? peer.label : peer.agentId;
+          volatileBlocks.push(fencePeerOutput(peerLabel, critiqueNonce, peer.content));
+        }
+
+        if (steers.length > 0) {
+          const steerCombined = steers.map((s) => s.content).join('\n\n');
+          volatileBlocks.push(fenceTaggedBlock('user_steer', steerCombined));
+        }
+
+        const assembled = this.buildContextForThread(
+          thread,
+          handle.triggerPrompt,
+          handle.runId,
+          volatileBlocks,
+        );
+
+        const msg = this.repo.createMessage({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          roundId: round.id,
+          role: 'assistant',
+          kind: 'critique',
+          agentId: reviewerId,
+          transportMode: this.adapters.getConfiguredTransport(reviewerId),
+          modelId: this.adapters.getCapabilities(reviewerId).models[handle.quality],
+          status: 'streaming',
+        });
+
+        return this.streamMessageWithAdapter<CritiqueVerdict>({
+          handle,
+          runId: handle.runId,
+          threadId: handle.threadId,
+          roundId: round.id,
+          roundIndex,
+          roundKind,
+          message: msg,
+          agentId: reviewerId,
+          quality: handle.quality,
+          systemPrompt: buildCouncilRound2SystemPrompt({
+            lens: handle.councilConfig.lens,
+            nonce: critiqueNonce,
+            anonymizePeers: handle.councilConfig.anonymizePeers,
+            agentId: reviewerId,
+          }),
+          prompt: assembled.prompt,
+          signal: handle.abortController.signal,
+          tracer: handle.tracer,
+          verdictSchema: CritiqueVerdictSchema,
+          transformVerdict: (verdict) =>
+            deanonymizeCritiqueVerdict(verdict, shuffled.labelToAgent, reviewerId),
+        });
+      }),
+    );
+
+    const succeeded = r2Outcomes.filter((o) => o.ok && o.cleanText.trim().length > 0);
+    const failed = r2Outcomes.filter((o) => !o.ok || o.cleanText.trim().length === 0);
+
+    await this.runAfterRoundHook(handle, roundIndex, roundKind, r2Outcomes);
+
+    const roundStatus = handle.abortController.signal.aborted
+      ? 'aborted'
+      : succeeded.length > 0
+        ? 'completed'
+        : 'failed';
+    this.repo.updateRoundStatus(round.id, roundStatus);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: {
+        roundId: round.id,
+        roundIndex,
+        roundKind,
+        status: roundStatus,
+        succeededAgents: succeeded.map((o) => o.agentId),
+        failedAgents: failed.map((o) => o.agentId),
+      },
+    });
+    roundSpan.end({ status: roundStatus === 'failed' ? 'error' : 'ok' });
+
+    if (!handle.abortController.signal.aborted && failed.length > 0) {
+      handle.degraded = true;
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'run.degraded',
+        payload: {
+          reason: 'r2_partial_failure',
+          succeededAgents: succeeded.map((o) => o.agentId),
+          failedAgents: failed.map((o) => o.agentId),
+          message: `Proceeding to Synthesis with ${succeeded.length}/${cappedDrafts.length} critiques.`,
+        },
+      });
+    }
+
+    return succeeded.map((o) => ({
+      agentId: o.agentId,
+      content: o.cleanText,
+      verdict: o.parsedVerdict,
+    }));
+  }
+
+  private async executeCouncilSynthesisRound(
+    handle: ActiveRunHandle,
+    r1Drafts: readonly PeerDraftInput[],
+    r2Critiques: readonly CritiqueResultEntry[],
+    roundIndex: number,
+  ): Promise<void> {
+    handle.phase = 'synthesis';
+    const thread = this.repo.getThread(handle.threadId);
+    if (!thread) return;
+
+    // Consume any late steers promoted to synthesis (plus any remaining R2 steers)
+    const steers = [
+      ...handle.pendingR2Steers.splice(0, handle.pendingR2Steers.length),
+      ...handle.pendingSynthesisSteers.splice(0, handle.pendingSynthesisSteers.length),
+    ];
+    if (steers.length > 0) {
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'steer.applied',
+        payload: {
+          appliedTo: 'synthesis',
+          roundIndex,
+          messageIds: steers.map((s) => s.messageId),
+        },
+      });
+    }
+
+    const participants = dedupeProviders([
+      ...r1Drafts.map((d) => d.agentId),
+      ...r2Critiques.map((c) => c.agentId),
+    ]);
+
+    const tally = buildCritiqueTally(r2Critiques, participants);
+    const maxItemChars = Math.max(
+      1000,
+      Math.min(4500, Math.floor((this.config.contextBudgetTokens * 4) / (participants.length * 2 + 2))),
+    );
+
+    // Fresh 128-bit nonce specifically for Moderator Synthesis (never disclosed to R1/R2 agents)
+    const synthesisNonce = generateNonce();
+    const volatileBlocks: string[] = [];
+    for (const draft of r1Drafts) {
+      volatileBlocks.push(
+        fencePeerOutput(`${draft.agentId}_round1`, synthesisNonce, truncateHeadTail(draft.content, maxItemChars)),
+      );
+    }
+    for (const critique of r2Critiques) {
+      volatileBlocks.push(
+        fencePeerOutput(`${critique.agentId}_round2`, synthesisNonce, truncateHeadTail(critique.content, maxItemChars)),
+      );
+    }
+    volatileBlocks.push(formatTallyBlock(tally));
+
+    if (steers.length > 0) {
+      const steerCombined = steers.map((s) => s.content).join('\n\n');
+      volatileBlocks.push(fenceTaggedBlock('user_steer', steerCombined));
+    }
+
+    const assembled = this.buildContextForThread(
+      thread,
+      handle.triggerPrompt,
+      handle.runId,
+      volatileBlocks,
+    );
+
+    const initialModerator = this.resolveInitialModerator(handle.councilConfig, participants);
+    const defaultSysPrompt = buildCouncilSynthesisSystemPrompt({
+      lens: handle.councilConfig.lens,
+      nonce: synthesisNonce,
+      participants,
+    });
+
+    // Run `before_synthesis` intercept hook
+    const synthHook = await this.hooks.runBeforeSynthesis({
+      runId: handle.runId,
+      threadId: handle.threadId,
+      moderator: initialModerator,
+      participatingAgents: participants,
+      systemPrompt: defaultSysPrompt,
+      prompt: assembled.prompt,
+    });
+
+    if (synthHook.action === 'veto') {
+      await this.finalizeRunAndPostProcess(handle, 'completed_degraded', {
+        errorCode: synthHook.code,
+        errorMessage: synthHook.message,
+      });
+      return;
+    }
+
+    const primaryModerator = synthHook.context.moderator;
+    const finalSystemPrompt = synthHook.context.systemPrompt ?? defaultSysPrompt;
+    const finalPrompt = synthHook.context.prompt ?? assembled.prompt;
+
+    const round = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex,
+      roundKind: 'synthesis',
+      status: 'running',
+    });
+    this.repo.updateRunStatus(handle.runId, 'running', {
+      currentRound: roundIndex,
+      moderatorAgent: primaryModerator,
+    });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round, moderator: primaryModerator },
+    });
+
+    const roundSpan = handle.tracer.startSpan('round.start', {
+      attributes: { roundIndex, roundKind: 'synthesis', moderator: primaryModerator },
+    });
+
+    const attemptSynthesis = async (
+      modAgent: ProviderId,
+      stepRoleLabel?: string,
+    ): Promise<AgentStreamOutcome<SynthesisVerdict>> => {
+      const msg = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'synthesis',
+        agentId: modAgent,
+        transportMode: this.adapters.getConfiguredTransport(modAgent),
+        modelId: this.adapters.getCapabilities(modAgent).models[handle.quality],
+        stepRoleLabel: stepRoleLabel ?? null,
+        status: 'streaming',
+      });
+
+      return this.streamMessageWithAdapter<SynthesisVerdict>({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId: round.id,
+        roundIndex,
+        roundKind: 'synthesis',
+        message: msg,
+        agentId: modAgent,
+        quality: handle.quality,
+        systemPrompt: finalSystemPrompt,
+        prompt: finalPrompt,
+        signal: handle.abortController.signal,
+        tracer: handle.tracer,
+        verdictSchema: SynthesisVerdictSchema,
+        transformVerdict: (verdict) => {
+          if (verdict.decision_card && !verdict.decision_card.id) {
+            return {
+              ...verdict,
+              decision_card: {
+                ...verdict.decision_card,
+                id: crypto.randomUUID(),
+              },
+            };
+          }
+          return verdict;
+        },
+      });
+    };
+
+    // --- 3-Step Moderator Recovery ---
+    // Step 1: Primary moderator (+ 1 transient retry if retryable)
+    let outcome = await attemptSynthesis(primaryModerator);
+
+    if (!outcome.ok && !handle.abortController.signal.aborted && outcome.retryable) {
+      handle.tracer.emit('adapter.retry', {
+        attributes: {
+          provider: primaryModerator,
+          reason: outcome.errorCode ?? 'transient_error',
+          attempt: 2,
+        },
+      });
+      await abortableDelay(250, handle.abortController.signal);
+      if (!handle.abortController.signal.aborted) {
+        outcome = await attemptSynthesis(primaryModerator);
+      }
+    }
+
+    // Step 2: Automatic fallback to next healthy surviving participant badged `(fallback)`
+    if (!outcome.ok && !handle.abortController.signal.aborted) {
+      const fallbackCandidates = participants.filter((p) => p !== primaryModerator);
+      for (const fallbackMod of fallbackCandidates) {
+        if (handle.abortController.signal.aborted) break;
+        handle.degraded = true;
+        const badge = `Synthesized by ${PROVIDER_DISPLAY_NAMES[fallbackMod]} (fallback)`;
+
+        this.repo.updateRunStatus(handle.runId, 'running', {
+          moderatorAgent: fallbackMod,
+        });
+        this.eventBus.publish({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          type: 'run.degraded',
+          payload: {
+            reason: 'moderator_fallback',
+            failedModerator: primaryModerator,
+            fallbackModerator: fallbackMod,
+            badge,
+            errorCode: outcome.errorCode,
+          },
+        });
+
+        outcome = await attemptSynthesis(fallbackMod, badge);
+        if (outcome.ok) break;
+      }
+    }
+
+    if (handle.abortController.signal.aborted) {
+      this.repo.updateRoundStatus(round.id, 'aborted');
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.completed',
+        payload: { roundId: round.id, roundIndex, roundKind: 'synthesis', status: 'aborted' },
+      });
+      roundSpan.end({ status: 'error', errorCode: ERROR_CODES.RUN_ABORTED });
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
+    // Step 3: All synthesis attempts failed -> preserve R1+R2 for manual `synthesize(runId, moderator?)`
+    if (!outcome.ok) {
+      this.repo.updateRoundStatus(round.id, 'failed');
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.completed',
+        payload: {
+          roundId: round.id,
+          roundIndex,
+          roundKind: 'synthesis',
+          status: 'failed',
+          errorCode: outcome.errorCode,
+        },
+      });
+      roundSpan.end({ status: 'error', errorCode: outcome.errorCode });
+
+      await this.finalizeRunAndPostProcess(handle, 'completed_degraded', {
+        errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
+        errorMessage:
+          'Moderator synthesis failed; Round 1 and Round 2 outputs are preserved. Tap Synthesize to retry.',
+        assistantSample: r1Drafts[0]?.content,
+      });
+      return;
+    }
+
+    this.repo.updateRoundStatus(round.id, 'completed');
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: {
+        roundId: round.id,
+        roundIndex,
+        roundKind: 'synthesis',
+        status: 'completed',
+        moderator: outcome.agentId,
+      },
+    });
+    roundSpan.end({ status: 'ok' });
+
+    const finalStatus = handle.degraded ? 'completed_degraded' : 'completed';
+    const verdict = outcome.parsedVerdict;
+
+    await this.finalizeRunAndPostProcess(handle, finalStatus, {
+      assistantSample: outcome.cleanText,
+      consensus: verdict?.consensus,
+      hasPendingDecision: Boolean(verdict?.decision_card && !verdict.decision_card.resolvedOptionId),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mode 3: Relay
+  // ---------------------------------------------------------------------------
+
+  private async executeRelaySteps(
+    handle: ActiveRunHandle,
+    startIndex: number,
+    completedSteps: Array<{ stepIndex: number; agentId: ProviderId; role: string; content: string }>,
+    skippedSteps: SkippedRelayStepInfo[],
+  ): Promise<void> {
+    handle.phase = 'relay';
+    const thread = this.repo.getThread(handle.threadId);
+    if (!thread) return;
+
+    const steps = handle.relayConfig;
+    if (steps.length === 0) {
+      await this.finalizeRunAndPostProcess(handle, 'failed', {
+        errorCode: ERROR_CODES.VALIDATION_ERROR,
+        errorMessage: 'Relay configuration has no steps.',
+      });
+      return;
+    }
+
+    for (let i = startIndex; i < steps.length; i++) {
+      if (handle.abortController.signal.aborted) {
+        await this.finalizeRunAndPostProcess(handle, 'aborted', {
+          errorCode: ERROR_CODES.RUN_ABORTED,
+          errorMessage: handle.stopReason ?? 'Run aborted by user',
+        });
+        return;
+      }
+
+      const step = steps[i]!;
+      const stepNumber = i + 1;
+
+      // Determine unique monotonic round index (in case of retries after paused_on_error)
+      const existingRounds = this.repo.listRounds(handle.runId);
+      const roundIndex = Math.max(stepNumber, (existingRounds[existingRounds.length - 1]?.roundIndex ?? 0) + 1);
+
+      const round = this.repo.createRound({
+        runId: handle.runId,
+        roundIndex,
+        roundKind: 'relay_step',
+        status: 'running',
+      });
+      this.repo.updateRunStatus(handle.runId, 'running', { currentRound: stepNumber });
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.started',
+        payload: {
+          round,
+          stepIndex: stepNumber,
+          totalSteps: steps.length,
+          agentId: step.agentId,
+          role: step.role,
+        },
+      });
+
+      const roundSpan = handle.tracer.startSpan('round.start', {
+        attributes: { roundIndex, roundKind: 'relay_step', stepIndex: stepNumber, role: step.role },
+      });
+
+      // Fresh 128-bit nonce per Relay step (never reused from earlier steps)
+      const stepNonce = generateNonce();
+      const volatileBlocks: string[] = completedSteps.map((prev) =>
+        fenceTaggedBlock(
+          'prior_step',
+          truncateHeadTail(prev.content, 5000),
+          {
+            index: String(prev.stepIndex),
+            role: prev.role,
+            agent: prev.agentId,
+            nonce: stepNonce,
+          },
+          { sanitizeUntrusted: true },
+        ),
+      );
+
+      const assembled = this.buildContextForThread(
+        thread,
+        handle.triggerPrompt,
+        handle.runId,
+        volatileBlocks,
+      );
+      if (i === 0) {
+        handle.needsCompaction = assembled.needsCompaction;
+      }
+
+      const msg = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'relay_step',
+        agentId: step.agentId,
+        transportMode: this.adapters.getConfiguredTransport(step.agentId),
+        modelId: this.adapters.getCapabilities(step.agentId).models[handle.quality],
+        stepRoleLabel: step.role,
+        status: 'streaming',
+      });
+
+      const outcome = await this.streamMessageWithAdapter({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId: round.id,
+        roundIndex,
+        roundKind: 'relay_step',
+        message: msg,
+        agentId: step.agentId,
+        quality: handle.quality,
+        systemPrompt: buildRelaySystemPrompt({
+          role: step.role,
+          stepIndex: stepNumber,
+          totalSteps: steps.length,
+          nonce: stepNonce,
+          skippedPriorSteps: skippedSteps,
+        }),
+        prompt: assembled.prompt,
+        attachments: i === 0 ? handle.attachments : undefined,
+        signal: handle.abortController.signal,
+        tracer: handle.tracer,
+      });
+
+      await this.runAfterRoundHook(handle, roundIndex, 'relay_step', [outcome]);
+
+      if (handle.abortController.signal.aborted) {
+        this.repo.updateRoundStatus(round.id, 'aborted');
+        this.eventBus.publish({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          type: 'round.completed',
+          payload: { roundId: round.id, roundIndex, roundKind: 'relay_step', status: 'aborted' },
+        });
+        roundSpan.end({ status: 'error', errorCode: ERROR_CODES.RUN_ABORTED });
+        await this.finalizeRunAndPostProcess(handle, 'aborted', {
+          errorCode: ERROR_CODES.RUN_ABORTED,
+          errorMessage: handle.stopReason ?? 'Run aborted by user',
+        });
+        return;
+      }
+
+      if (!outcome.ok) {
+        this.repo.updateRoundStatus(round.id, 'failed');
+        this.eventBus.publish({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          type: 'round.completed',
+          payload: {
+            roundId: round.id,
+            roundIndex,
+            roundKind: 'relay_step',
+            status: 'failed',
+            stepIndex: stepNumber,
+            agentId: step.agentId,
+            errorCode: outcome.errorCode,
+          },
+        });
+        roundSpan.end({ status: 'error', errorCode: outcome.errorCode });
+
+        // Step 1 failure -> run fails directly (nothing to hand off)
+        if (i === 0 && completedSteps.length === 0) {
+          await this.finalizeRunAndPostProcess(handle, 'failed', {
+            errorCode: outcome.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
+            errorMessage: outcome.errorMessage ?? `Relay Step 1 (${step.agentId}) failed.`,
+          });
+          return;
+        }
+
+        // Step k (k > 1) failure -> transition to `paused_on_error` for explicit Retry or Skip!
+        this.pausedRelays.set(handle.runId, {
+          runId: handle.runId,
+          threadId: handle.threadId,
+          failedStepIndex: i,
+          relayConfig: [...steps],
+          completedSteps: [...completedSteps],
+          skippedSteps: [...skippedSteps],
+          triggerPrompt: handle.triggerPrompt,
+          quality: handle.quality,
+        });
+
+        this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
+          currentRound: stepNumber,
+          errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
+          errorMessage:
+            outcome.errorMessage ?? `Relay paused at Step ${stepNumber} (${step.role}).`,
+        });
+
+        this.eventBus.publish({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          type: 'run.paused',
+          payload: {
+            runId: handle.runId,
+            status: 'paused_on_error',
+            failedStepIndex: stepNumber,
+            failedAgentId: step.agentId,
+            failedRole: step.role,
+            errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
+            errorMessage: outcome.errorMessage ?? 'Relay step failed.',
+            actions: ['retry', 'skip'],
+          },
+        });
+
+        await this.hooks.emitOnRunComplete({
+          runId: handle.runId,
+          threadId: handle.threadId,
+          mode: handle.mode,
+          status: 'paused_on_error',
+          selectedAgents: handle.selectedAgents,
+          durationMs: Date.now() - handle.startedAt,
+          errorCode: outcome.errorCode ?? null,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
+      // Step succeeded
+      this.repo.updateRoundStatus(round.id, 'completed');
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.completed',
+        payload: {
+          roundId: round.id,
+          roundIndex,
+          roundKind: 'relay_step',
+          status: 'completed',
+          stepIndex: stepNumber,
+          agentId: step.agentId,
+          role: step.role,
+        },
+      });
+      roundSpan.end({ status: 'ok' });
+
+      completedSteps.push({
+        stepIndex: stepNumber,
+        agentId: step.agentId,
+        role: step.role,
+        content: outcome.cleanText,
+      });
+    }
+
+    const finalStatus =
+      handle.degraded || skippedSteps.length > 0 ? 'completed_degraded' : 'completed';
+    const lastStep = completedSteps[completedSteps.length - 1];
+    await this.finalizeRunAndPostProcess(handle, finalStatus, {
+      assistantSample: lastStep?.content,
+    });
+  }
+
+  private reconstructPausedRelayState(run: RunRecord): RelayPausedState {
+    const cached = this.pausedRelays.get(run.id);
+    if (cached) return cached;
+
+    const snapRelay = Array.isArray(run.configSnapshot.relayConfig)
+      ? (run.configSnapshot.relayConfig as RelayStepConfig[])
+      : defaultRelayStepsForAgents(run.selectedAgents);
+    const msgs = this.repo.listMessagesByRun(run.id);
+    const completedSteps: RelayPausedState['completedSteps'] = [];
+
+    for (let idx = 0; idx < snapRelay.length; idx++) {
+      const step = snapRelay[idx]!;
+      const matching = msgs.find(
+        (m) =>
+          m.role === 'assistant' &&
+          m.kind === 'relay_step' &&
+          m.status === 'completed' &&
+          m.agentId === step.agentId &&
+          m.stepRoleLabel === step.role,
+      );
+      if (matching) {
+        completedSteps.push({
+          stepIndex: idx + 1,
+          agentId: step.agentId,
+          role: step.role,
+          content: matching.content,
+        });
+      }
+    }
+
+    const failedStepIndex = Math.max(
+      0,
+      Math.min(snapRelay.length - 1, (run.currentRound || completedSteps.length + 1) - 1),
+    );
+    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+
+    return {
+      runId: run.id,
+      threadId: run.threadId,
+      failedStepIndex,
+      relayConfig: snapRelay,
+      completedSteps,
+      skippedSteps: [],
+      triggerPrompt: triggerMsg?.content ?? '',
+      quality: run.quality,
+    };
+  }
+
+  // ===========================================================================
+  // Core Adapter Streaming Helper
+  // ===========================================================================
+
+  private async streamMessageWithAdapter<TVerdict = unknown>(opts: {
+    handle?: ActiveRunHandle;
+    runId: string;
+    threadId: string;
+    roundId: string | null;
+    roundIndex?: number;
+    roundKind?: RoundKind;
+    message: MessageRecord;
+    agentId: ProviderId;
+    quality: QualityTier;
+    systemPrompt: string;
+    prompt: string;
+    attachments?: AttachmentRecord[];
+    signal: AbortSignal;
+    tracer: RunTracer;
+    forceApiFallback?: boolean;
+    retriedFromMessageId?: string;
+    verdictSchema?: z.ZodType<TVerdict>;
+    transformVerdict?: (verdict: TVerdict) => TVerdict;
+  }): Promise<AgentStreamOutcome<TVerdict>> {
+    const msgController = new AbortController();
+    const onParentAbort = () => msgController.abort();
+    opts.signal.addEventListener('abort', onParentAbort, { once: true });
+    if (opts.signal.aborted) {
+      msgController.abort();
+    }
+
+    opts.handle?.messageAbortControllers.set(opts.message.id, msgController);
+
+    this.eventBus.publish({
+      threadId: opts.threadId,
+      runId: opts.runId,
+      type: 'message.started',
+      payload: {
+        message: opts.message,
+        ...(opts.retriedFromMessageId ? { retriedFromMessageId: opts.retriedFromMessageId } : {}),
+      },
+    });
+
+    const startMs = Date.now();
+    let content = '';
+    let thinking = '';
+    let ttftMs: number | undefined;
+    let firstTokenEmitted = false;
+    let inputTokens: number | undefined;
+    let outputTokens: number | undefined;
+    let cachedTokens: number | undefined;
+    let costUsd: number | undefined;
+    let succeeded = false;
+    let errorCode: string | undefined;
+    let errorMessage: string | undefined;
+    let retryable = false;
+    let resetsAtMs: number | undefined;
+
+    const adapterSpan = opts.tracer.startSpan('adapter.spawn', {
+      kind: 'client',
+      attributes: {
+        provider: opts.agentId,
+        messageId: opts.message.id,
+        quality: opts.quality,
+        forceApiFallback: Boolean(opts.forceApiFallback),
+      },
+    });
+
+    try {
+      // Per-run budget guardrail
+      if (
+        opts.handle &&
+        this.config.maxRunCostUsd > 0 &&
+        opts.handle.runCostUsd >= this.config.maxRunCostUsd
+      ) {
+        errorCode = ERROR_CODES.BUDGET_EXCEEDED;
+        errorMessage = `Run spend cap ($${this.config.maxRunCostUsd.toFixed(2)}) exceeded.`;
+      } else {
+        const baseRequest: AdapterTurnRequest = {
+          runId: opts.runId,
+          threadId: opts.threadId,
+          provider: opts.agentId,
+          systemPrompt: opts.systemPrompt,
+          prompt: opts.prompt,
+          quality: opts.quality,
+          attachments: opts.attachments,
+          maxOutputTokens: this.config.maxOutputTokens,
+          maxBudgetUsd: this.config.maxRunCostUsd,
+          wallTimeoutMs: this.config.wallTimeoutMs,
+          stallTimeoutMs: this.config.stallTimeoutMs,
+          signal: msgController.signal,
+        };
+
+        // Run `before_adapter_call` intercept hook
+        const hookRes = await this.hooks.runBeforeAdapterCall({
+          runId: opts.runId,
+          threadId: opts.threadId,
+          roundIndex: opts.roundIndex,
+          roundKind: opts.roundKind,
+          provider: opts.agentId,
+          request: baseRequest,
+        });
+
+        if (hookRes.action === 'veto') {
+          errorCode = hookRes.code;
+          errorMessage = hookRes.message;
+          retryable = Boolean(hookRes.retryable);
+        } else {
+          const finalRequest = hookRes.context.request;
+
+          for await (const ev of this.adapters.streamTurn({
+            request: finalRequest,
+            messageId: opts.message.id,
+            forceApiFallback: opts.forceApiFallback,
+          })) {
+            if (ev.type === 'thinking_delta') {
+              if (ev.text) {
+                thinking += ev.text;
+                this.eventBus.bufferDelta({
+                  threadId: opts.threadId,
+                  runId: opts.runId,
+                  roundId: opts.roundId,
+                  messageId: opts.message.id,
+                  agentId: opts.agentId,
+                  kind: 'thinking',
+                  text: ev.text,
+                });
+              }
+            } else if (ev.type === 'text_delta') {
+              if (ev.text) {
+                if (!firstTokenEmitted) {
+                  firstTokenEmitted = true;
+                  ttftMs = Date.now() - startMs;
+                  opts.tracer.emit('adapter.first_token', {
+                    parentSpanId: adapterSpan.spanId,
+                    attributes: { provider: opts.agentId, ttftMs },
+                  });
+                }
+                content += ev.text;
+                this.eventBus.bufferDelta({
+                  threadId: opts.threadId,
+                  runId: opts.runId,
+                  roundId: opts.roundId,
+                  messageId: opts.message.id,
+                  agentId: opts.agentId,
+                  kind: 'content',
+                  text: ev.text,
+                });
+              }
+            } else if (ev.type === 'rate_limit') {
+              opts.tracer.emit('adapter.rate_limit', {
+                parentSpanId: adapterSpan.spanId,
+                attributes: {
+                  provider: opts.agentId,
+                  status: ev.status,
+                  rateLimitType: ev.rateLimitType ?? null,
+                  resetsAtMs: ev.resetsAtMs ?? null,
+                },
+              });
+              if (ev.status === 'limited') {
+                this.eventBus.publish({
+                  threadId: opts.threadId,
+                  runId: opts.runId,
+                  type: 'provider.status',
+                  payload: {
+                    provider: opts.agentId,
+                    status: 'limited',
+                    rateLimitType: ev.rateLimitType,
+                    resetsAtMs: ev.resetsAtMs,
+                    message: ev.message,
+                  },
+                });
+              }
+            } else if (ev.type === 'usage') {
+              inputTokens = ev.usage.inputTokens ?? inputTokens;
+              outputTokens = ev.usage.outputTokens ?? outputTokens;
+              cachedTokens = ev.usage.cachedTokens ?? cachedTokens;
+              costUsd = ev.usage.costUsd ?? costUsd;
+            } else if (ev.type === 'done') {
+              if (ev.fullText && ev.fullText.length >= content.length) {
+                content = ev.fullText;
+              }
+              if (ev.thinking && ev.thinking.length >= thinking.length) {
+                thinking = ev.thinking;
+              }
+              if (ev.ttftMs !== undefined) ttftMs = ev.ttftMs;
+              if (ev.usage) {
+                inputTokens = ev.usage.inputTokens ?? inputTokens;
+                outputTokens = ev.usage.outputTokens ?? outputTokens;
+                cachedTokens = ev.usage.cachedTokens ?? cachedTokens;
+                costUsd = ev.usage.costUsd ?? costUsd;
+              }
+              succeeded = true;
+            } else if (ev.type === 'error') {
+              errorCode = ev.code;
+              errorMessage = ev.message;
+              retryable = ev.retryable;
+              resetsAtMs = ev.resetsAtMs;
+            }
+          }
+        }
+      }
+    } catch (err) {
+      if (msgController.signal.aborted) {
+        errorCode = ERROR_CODES.RUN_ABORTED;
+        errorMessage = 'Aborted';
+      } else if (err instanceof AppError) {
+        errorCode = err.code;
+        errorMessage = err.message;
+        retryable = err.retryable;
+        resetsAtMs = err.resetsAtMs;
+      } else {
+        errorCode = ERROR_CODES.INTERNAL_ERROR;
+        errorMessage = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      opts.signal.removeEventListener('abort', onParentAbort);
+      opts.handle?.messageAbortControllers.delete(opts.message.id);
+    }
+
+    const latencyMs = Date.now() - startMs;
+
+    // Flush any buffered streaming deltas before finalizing
+    this.eventBus.flush();
+
+    if (msgController.signal.aborted && !succeeded) {
+      const finalized =
+        this.repo.finalizeMessage(opts.message.id, {
+          status: 'aborted',
+          content,
+          thinking,
+          errorCode: ERROR_CODES.RUN_ABORTED,
+          errorDetail: 'Stopped before completion',
+          ttftMs: ttftMs ?? null,
+          latencyMs,
+        }) ?? opts.message;
+
+      this.eventBus.publish({
+        threadId: opts.threadId,
+        runId: opts.runId,
+        type: 'message.done',
+        payload: {
+          message: finalized,
+        },
+      });
+      adapterSpan.end({ status: 'error', errorCode: ERROR_CODES.RUN_ABORTED });
+
+      return {
+        ok: false,
+        aborted: true,
+        retryable: false,
+        agentId: opts.agentId,
+        message: finalized,
+        rawText: content,
+        cleanText: content,
+        parsedVerdict: null,
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: 'Aborted',
+      };
+    }
+
+    if (succeeded && !errorCode) {
+      let cleanText = content;
+      let parsedVerdict: TVerdict | null = null;
+
+      if (opts.verdictSchema) {
+        const extracted = extractVerdictTrailer(content, opts.verdictSchema);
+        cleanText = extracted.cleanText;
+        parsedVerdict =
+          extracted.verdict && opts.transformVerdict
+            ? opts.transformVerdict(extracted.verdict)
+            : extracted.verdict;
+      }
+
+      if (typeof costUsd === 'number' && costUsd > 0) {
+        this.repo.addSpend(costUsd);
+        if (opts.handle) {
+          opts.handle.runCostUsd += costUsd;
+        }
+      }
+
+      const finalized =
+        this.repo.finalizeMessage(opts.message.id, {
+          status: 'completed',
+          content: cleanText,
+          thinking,
+          parsedVerdictJson: parsedVerdict ? JSON.stringify(parsedVerdict) : null,
+          inputTokens: inputTokens ?? null,
+          outputTokens: outputTokens ?? null,
+          cachedTokens: cachedTokens ?? null,
+          ttftMs: ttftMs ?? null,
+          latencyMs,
+          estimatedCostUsd: costUsd ?? null,
+        }) ?? opts.message;
+
+      this.eventBus.publish({
+        threadId: opts.threadId,
+        runId: opts.runId,
+        type: 'message.done',
+        payload: {
+          message: finalized,
+          ...(parsedVerdict ? { verdict: parsedVerdict } : {}),
+        },
+      });
+
+      adapterSpan.end({
+        status: 'ok',
+        attributes: {
+          latencyMs,
+          ttftMs: ttftMs ?? null,
+          inputTokens: inputTokens ?? null,
+          outputTokens: outputTokens ?? null,
+          costUsd: costUsd ?? null,
+        },
+      });
+
+      return {
+        ok: true,
+        aborted: false,
+        retryable: false,
+        agentId: opts.agentId,
+        message: finalized,
+        rawText: content,
+        cleanText,
+        parsedVerdict,
+      };
+    }
+
+    // Error outcome
+    const finalCode = errorCode ?? ERROR_CODES.INTERNAL_ERROR;
+    const finalDetail = errorMessage ?? 'Provider failed to produce a response.';
+    const actionHint = getActionHint(finalCode, opts.agentId, resetsAtMs);
+
+    const finalized =
+      this.repo.finalizeMessage(opts.message.id, {
+        status: 'error',
+        content,
+        thinking,
+        errorCode: finalCode,
+        errorDetail: finalDetail,
+        ttftMs: ttftMs ?? null,
+        latencyMs,
+      }) ?? opts.message;
+
+    this.eventBus.publish({
+      threadId: opts.threadId,
+      runId: opts.runId,
+      type: 'message.done',
+      payload: {
+        message: finalized,
+        retryable,
+        actionHint,
+        ...(resetsAtMs ? { resetsAtMs } : {}),
+      },
+    });
+
+    adapterSpan.end({
+      status: 'error',
+      errorCode: finalCode,
+      attributes: { latencyMs, retryable },
+    });
+
+    await this.hooks.emitOnError({
+      runId: opts.runId,
+      threadId: opts.threadId,
+      provider: opts.agentId,
+      code: finalCode,
+      message: finalDetail,
+      retryable,
+      timestamp: Date.now(),
+    });
+
+    return {
+      ok: false,
+      aborted: false,
+      retryable,
+      agentId: opts.agentId,
+      message: finalized,
+      rawText: content,
+      cleanText: content,
+      parsedVerdict: null,
+      errorCode: finalCode,
+      errorMessage: finalDetail,
+      resetsAtMs,
+    };
+  }
+
+  // ===========================================================================
+  // Helpers: Context Assembly, Finalization, Auto-Title, Rolling Compaction
+  // ===========================================================================
+
+  private buildContextForThread(
+    thread: ThreadRecord,
+    currentPrompt: string,
+    currentRunId: string,
+    volatileBlocks?: readonly string[],
+  ) {
+    const userProfile = thread.useUserProfile ? this.repo.getUserDefaultProfile() : undefined;
+    const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
+    const latestSummary = this.repo.getLatestThreadSummary(thread.id);
+    const runs = this.repo.listRuns(thread.id, 100);
+    const messages = this.repo.listMessages(thread.id);
+
+    return assembleThreadContext({
+      thread,
+      userProfile: userProfile ?? null,
+      projectProfile: projectProfile ?? null,
+      latestSummary: latestSummary ?? null,
+      runs,
+      messages,
+      currentPrompt,
+      currentRunId,
+      volatileBlocks,
+      budgetTokens: this.config.contextBudgetTokens,
+    });
+  }
+
+  private resolveInitialModerator(
+    councilConfig: CouncilConfig,
+    participants: readonly ProviderId[],
+  ): ProviderId {
+    if (councilConfig.moderator !== 'auto') {
+      return councilConfig.moderator;
+    }
+    if (participants.includes('claude')) {
+      return 'claude';
+    }
+    return participants[0] ?? 'claude';
+  }
+
+  private async runAfterRoundHook(
+    handle: ActiveRunHandle,
+    roundIndex: number,
+    roundKind: RoundKind,
+    outcomes: readonly AgentStreamOutcome<unknown>[],
+  ): Promise<void> {
+    const outputs: Partial<Record<ProviderId, string>> = {};
+    const succeededProviders: ProviderId[] = [];
+    const failedProviders: ProviderId[] = [];
+
+    for (const o of outcomes) {
+      if (o.ok) {
+        succeededProviders.push(o.agentId);
+        outputs[o.agentId] = o.cleanText;
+      } else {
+        failedProviders.push(o.agentId);
+      }
+    }
+
+    await this.hooks.runAfterRound({
+      runId: handle.runId,
+      threadId: handle.threadId,
+      roundIndex,
+      roundKind,
+      succeededProviders,
+      failedProviders,
+      outputs,
+    });
+  }
+
+  private finalizeRun(
+    handle: ActiveRunHandle,
+    status: 'completed' | 'completed_degraded' | 'aborted' | 'failed',
+    extra?: {
+      errorCode?: string | null;
+      errorMessage?: string | null;
+      consensus?: 'unanimous' | 'majority' | 'split';
+      hasPendingDecision?: boolean;
+    },
+  ): void {
+    this.repo.updateRunStatus(handle.runId, status, {
+      ...(extra?.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
+      ...(extra?.errorMessage !== undefined ? { errorMessage: extra.errorMessage } : {}),
+    });
+
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'run.completed',
+      payload: {
+        runId: handle.runId,
+        status,
+        durationMs: Date.now() - handle.startedAt,
+        ...(extra?.consensus ? { consensus: extra.consensus } : {}),
+        ...(extra?.hasPendingDecision !== undefined
+          ? { hasPendingDecision: extra.hasPendingDecision }
+          : {}),
+        ...(extra?.errorCode ? { errorCode: extra.errorCode } : {}),
+        ...(extra?.errorMessage ? { errorMessage: extra.errorMessage } : {}),
+      },
+    });
+
+    handle.tracer.emit('run.complete', {
+      status: status === 'failed' || status === 'aborted' ? 'error' : 'ok',
+      ...(extra?.errorCode ? { errorCode: extra.errorCode } : {}),
+      attributes: {
+        finalStatus: status,
+        durationMs: Date.now() - handle.startedAt,
+        runCostUsd: handle.runCostUsd,
+      },
+    });
+  }
+
+  private async finalizeRunAndPostProcess(
+    handle: ActiveRunHandle,
+    status: 'completed' | 'completed_degraded' | 'aborted' | 'failed',
+    extra?: {
+      errorCode?: string | null;
+      errorMessage?: string | null;
+      assistantSample?: string;
+      consensus?: 'unanimous' | 'majority' | 'split';
+      hasPendingDecision?: boolean;
+    },
+  ): Promise<void> {
+    this.finalizeRun(handle, status, extra);
+
+    await this.hooks.emitOnRunComplete({
+      runId: handle.runId,
+      threadId: handle.threadId,
+      mode: handle.mode,
+      status,
+      selectedAgents: handle.selectedAgents,
+      durationMs: Date.now() - handle.startedAt,
+      ...(extra?.hasPendingDecision !== undefined
+        ? { hasPendingDecision: extra.hasPendingDecision }
+        : {}),
+      ...(extra?.consensus ? { consensus: extra.consensus } : {}),
+      errorCode: extra?.errorCode ?? null,
+      timestamp: Date.now(),
+    });
+
+    if (
+      !this.shuttingDown &&
+      (status === 'completed' || status === 'completed_degraded')
+    ) {
+      this.maybeTriggerAutoTitle(handle, extra?.assistantSample ?? '');
+      if (handle.needsCompaction) {
+        this.maybeTriggerCompaction(handle);
+      }
+    }
+  }
+
+  private maybeTriggerAutoTitle(handle: ActiveRunHandle, assistantSample: string): void {
+    const thread = this.repo.getThread(handle.threadId);
+    if (!thread || thread.title !== 'New Conversation') return;
+
+    const controller = new AbortController();
+    this.backgroundControllers.add(controller);
+
+    const task = (async () => {
+      try {
+        let title = buildFallbackTitle(handle.triggerPrompt);
+        const provider = handle.selectedAgents[0] ?? 'claude';
+        const usable = await this.adapters.isUsable(provider);
+
+        if (usable.ok && !controller.signal.aborted) {
+          let generated = '';
+          try {
+            for await (const ev of this.adapters.streamTurn({
+              request: {
+                runId: handle.runId,
+                threadId: handle.threadId,
+                provider,
+                systemPrompt: buildAutoTitleSystemPrompt(),
+                prompt: buildAutoTitleUserPrompt(handle.triggerPrompt, assistantSample),
+                quality: 'fast',
+                maxOutputTokens: 40,
+                wallTimeoutMs: 10_000,
+                stallTimeoutMs: 8_000,
+                signal: controller.signal,
+              },
+            })) {
+              if (ev.type === 'text_delta') generated += ev.text;
+              if (ev.type === 'done' && ev.fullText) generated = ev.fullText;
+            }
+            if (generated.trim().length > 0) {
+              title = sanitizeGeneratedTitle(generated, handle.triggerPrompt);
+            }
+          } catch {
+            // Fallback title already computed
+          }
+        }
+
+        if (this.shuttingDown || this.repo.db.isClosed) return;
+        const latestThread = this.repo.getThread(handle.threadId);
+        if (!latestThread || latestThread.title !== 'New Conversation') return;
+
+        this.repo.renameThread(handle.threadId, title);
+        this.eventBus.publish({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          type: 'thread.updated',
+          payload: {
+            threadId: handle.threadId,
+            title,
+          },
+        });
+      } catch (err) {
+        this.logger.warn('Auto-title background task failed', {
+          threadId: handle.threadId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        this.backgroundControllers.delete(controller);
+      }
+    })();
+
+    this.trackBackgroundTask(task);
+  }
+
+  private maybeTriggerCompaction(handle: ActiveRunHandle): void {
+    const controller = new AbortController();
+    this.backgroundControllers.add(controller);
+
+    const task = (async () => {
+      try {
+        if (this.shuttingDown || this.repo.db.isClosed) return;
+
+        const latestSummary = this.repo.getLatestThreadSummary(handle.threadId);
+        const runs = this.repo.listRuns(handle.threadId, 200);
+        const messages = this.repo.listMessages(handle.threadId);
+
+        const unsummarizedTurns = buildCarryoverTurns({
+          runs,
+          messages,
+          coversUntilRunId: latestSummary?.coversUntilRunId ?? null,
+        });
+
+        // Keep the 2 most recent turns verbatim; compact everything before them
+        if (unsummarizedTurns.length < 3) return;
+        const toCompact = unsummarizedTurns.slice(0, unsummarizedTurns.length - 2);
+        const lastCompactedRunTurn = [...toCompact].reverse().find((t) => t.runId !== null);
+        if (!lastCompactedRunTurn?.runId) return;
+
+        const transcript = toCompact.map((t) => t.text).join('\n\n---\n\n');
+        const provider = handle.selectedAgents[0] ?? 'claude';
+        const usable = await this.adapters.isUsable(provider);
+        if (!usable.ok || controller.signal.aborted) return;
+
+        let summaryText = '';
+        for await (const ev of this.adapters.streamTurn({
+          request: {
+            runId: handle.runId,
+            threadId: handle.threadId,
+            provider,
+            systemPrompt: buildSummarySystemPrompt(),
+            prompt: buildSummaryUserPrompt(transcript, latestSummary?.summaryText),
+            quality: 'fast',
+            maxOutputTokens: 600,
+            wallTimeoutMs: 30_000,
+            stallTimeoutMs: 15_000,
+            signal: controller.signal,
+          },
+        })) {
+          if (ev.type === 'text_delta') summaryText += ev.text;
+          if (ev.type === 'done' && ev.fullText) summaryText = ev.fullText;
+        }
+
+        const trimmed = summaryText.trim();
+        if (!trimmed || this.shuttingDown || this.repo.db.isClosed) return;
+
+        this.repo.createThreadSummary({
+          threadId: handle.threadId,
+          coversUntilRunId: lastCompactedRunTurn.runId,
+          summaryText: trimmed,
+          tokenEstimate: estimateTokens(trimmed),
+        });
+      } catch (err) {
+        this.logger.warn('Rolling compaction background task failed', {
+          threadId: handle.threadId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        this.backgroundControllers.delete(controller);
+      }
+    })();
+
+    this.trackBackgroundTask(task);
+  }
+
+  private trackBackgroundTask(task: Promise<void>): void {
+    this.backgroundTasks.add(task);
+    void task.finally(() => {
+      this.backgroundTasks.delete(task);
+    });
+  }
+}

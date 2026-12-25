@@ -1,0 +1,441 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+import { SafeModelIdSchema, type ProviderId } from '../shared/types.js';
+
+export type ConfiguredTransport = 'cli' | 'api' | 'mock';
+export type SandboxMode = 'strict' | 'auto' | 'off';
+export type SecretGuardMode = 'block' | 'redact' | 'warn' | 'off';
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+export type CaffeinateMode = 'ac' | 'always' | 'off';
+
+export interface ProviderConfig {
+  id: ProviderId;
+  transport: ConfiguredTransport;
+  bin: string;
+  models: {
+    fast: string;
+    deep: string;
+    fallback?: string;
+  };
+  apiKey: string | null;
+}
+
+export interface AppPaths {
+  dataDir: string;
+  sandboxDir: string;
+  dbPath: string;
+  tracesDir: string;
+  logsDir: string;
+  attachmentsDir: string;
+  grokHomeDir: string;
+  vapidPath: string;
+  cliTokenPath: string;
+  pidLockPath: string;
+}
+
+export interface AppConfig {
+  host: string;
+  port: number;
+  allowNonLoopback: boolean;
+  /** True only when bound to loopback AND ALLOW_NON_LOOPBACK is false. */
+  trustTailscaleHeaders: boolean;
+  dataDir: string;
+  sandboxDir: string;
+  publicUrl: string | null;
+
+  allowedHosts: string[];
+  tailscaleAllowedLogins: string[];
+  devNoAuth: boolean;
+  sandboxMode: SandboxMode;
+  secretGuardMode: SecretGuardMode;
+
+  defaultTransport: ConfiguredTransport;
+  providers: Record<ProviderId, ProviderConfig>;
+
+  autoApiFallback: boolean;
+  maxConcurrentChildren: number;
+  maxConcurrentPerProvider: number;
+  contextBudgetTokens: number;
+  maxRunCostUsd: number;
+  maxDailyCostUsd: number;
+  maxOutputTokens: number;
+  wallTimeoutMs: number;
+  stallTimeoutMs: number;
+
+  vapidSubject: string;
+
+  logLevel: LogLevel;
+  traceIncludeContent: boolean;
+  storePromptSnapshots: boolean;
+  caffeinateMode: CaffeinateMode;
+
+  paths: AppPaths;
+}
+
+export interface LoadConfigOptions {
+  /** Path to `.env` file. Set to `null` to skip reading any `.env` file. */
+  envFilePath?: string | null;
+  /** Base environment to read from (defaults to `process.env`). */
+  baseEnv?: NodeJS.ProcessEnv;
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
+
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
+}
+
+export function expandHomeDir(inputPath: string): string {
+  const trimmed = inputPath.trim();
+  if (trimmed === '~') {
+    return os.homedir();
+  }
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.join(os.homedir(), trimmed.slice(2));
+  }
+  return path.resolve(trimmed);
+}
+
+/**
+ * Simple `.env` parser supporting comments, optional `export ` prefix, and
+ * single/double/unquoted values. Never throws on malformed lines.
+ */
+export function parseEnvFile(content: string): Record<string, string> {
+  const parsed: Record<string, string> = {};
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+
+    const normalized = line.startsWith('export ') ? line.slice(7).trim() : line;
+    const eqIndex = normalized.indexOf('=');
+    if (eqIndex <= 0) continue;
+
+    const key = normalized.slice(0, eqIndex).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+
+    let value = normalized.slice(eqIndex + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      const quote = value[0];
+      value = value.slice(1, -1);
+      if (quote === '"') {
+        value = value
+          .replace(/\\n/g, '\n')
+          .replace(/\\r/g, '\r')
+          .replace(/\\t/g, '\t')
+          .replace(/\\"/g, '"')
+          .replace(/\\\\/g, '\\');
+      }
+    } else {
+      const hashIdx = value.indexOf(' #');
+      if (hashIdx !== -1) {
+        value = value.slice(0, hashIdx).trim();
+      }
+    }
+
+    parsed[key] = value;
+  }
+  return parsed;
+}
+
+function readEnvFileSafe(filePath: string): Record<string, string> {
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return {};
+    const content = fs.readFileSync(filePath, 'utf8');
+    return parseEnvFile(content);
+  } catch {
+    return {};
+  }
+}
+
+const BooleanEnvSchema = z.preprocess((val) => {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === '' || lower === 'false' || lower === '0' || lower === 'no') return false;
+    if (lower === 'true' || lower === '1' || lower === 'yes') return true;
+  }
+  return val;
+}, z.boolean());
+
+const OptionalTransportSchema = z.preprocess((val) => {
+  if (typeof val === 'string' && val.trim() === '') return undefined;
+  return val;
+}, z.enum(['cli', 'api', 'mock']).optional());
+
+const OptionalNonEmptyStringSchema = z.preprocess((val) => {
+  if (typeof val === 'string' && val.trim() === '') return undefined;
+  return typeof val === 'string' ? val.trim() : val;
+}, z.string().min(1).optional());
+
+const SafeBinarySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .refine((v) => !/[\0\r\n;|&$`<>]/.test(v), 'Invalid CLI binary path');
+
+const PublicUrlSchema = z.preprocess(
+  (val) => {
+    if (typeof val !== 'string' || val.trim() === '') return undefined;
+    return val.trim().replace(/\/+$/, '');
+  },
+  z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://') || u.startsWith('http://'), {
+      message: 'AI_COLLAB_PUBLIC_URL must use http:// or https://',
+    })
+    .optional(),
+);
+
+const EnvSchema = z.object({
+  HOST: z.string().trim().min(1).default('127.0.0.1'),
+  PORT: z.coerce.number().int().min(0).max(65535).default(8787),
+  ALLOW_NON_LOOPBACK: BooleanEnvSchema.default(false),
+  AI_COLLAB_DATA_DIR: z.string().trim().min(1).default('./data'),
+  AI_COLLAB_SANDBOX_DIR: z.string().trim().min(1).default('~/.local/state/ai-collab/sandbox'),
+  AI_COLLAB_PUBLIC_URL: PublicUrlSchema,
+
+  ALLOWED_HOSTS: z.string().default(''),
+  TAILSCALE_ALLOWED_LOGINS: z.string().default(''),
+  AI_COLLAB_DEV_NO_AUTH: BooleanEnvSchema.default(false),
+  SANDBOX_MODE: z.enum(['strict', 'auto', 'off']).default('auto'),
+  SECRET_GUARD_MODE: z.enum(['block', 'redact', 'warn', 'off']).default('block'),
+
+  AI_COLLAB_DEFAULT_TRANSPORT: z.enum(['cli', 'api', 'mock']).default('cli'),
+
+  CLAUDE_TRANSPORT: OptionalTransportSchema,
+  CLAUDE_BIN: SafeBinarySchema.default('claude'),
+  CLAUDE_MODEL_FAST: SafeModelIdSchema.default('sonnet'),
+  CLAUDE_MODEL_DEEP: SafeModelIdSchema.default('opus'),
+  CLAUDE_FALLBACK_MODEL: SafeModelIdSchema.default('sonnet'),
+  ANTHROPIC_API_KEY: OptionalNonEmptyStringSchema,
+
+  ANTIGRAVITY_TRANSPORT: OptionalTransportSchema,
+  ANTIGRAVITY_BIN: SafeBinarySchema.default('agy'),
+  ANTIGRAVITY_MODEL_FAST: SafeModelIdSchema.default('gemini-4-hydrogen-low'),
+  ANTIGRAVITY_MODEL_DEEP: SafeModelIdSchema.default('gemini-4-hydrogen-high'),
+  GEMINI_API_KEY: OptionalNonEmptyStringSchema,
+
+  GROK_TRANSPORT: OptionalTransportSchema,
+  GROK_BIN: SafeBinarySchema.default('grok'),
+  GROK_MODEL_FAST: SafeModelIdSchema.default('grok-3-mini'),
+  GROK_MODEL_DEEP: SafeModelIdSchema.default('grok-4'),
+  XAI_API_KEY: OptionalNonEmptyStringSchema,
+
+  AUTO_API_FALLBACK: BooleanEnvSchema.default(false),
+  MAX_CONCURRENT_CHILDREN: z.coerce.number().int().min(1).max(32).default(6),
+  MAX_CONCURRENT_PER_PROVIDER: z.coerce.number().int().min(1).max(16).default(2),
+  CONTEXT_BUDGET_TOKENS: z.coerce.number().int().min(1000).max(500000).default(24000),
+  MAX_RUN_COST_USD: z.coerce.number().min(0).max(1000).default(2.0),
+  MAX_DAILY_COST_USD: z.coerce.number().min(0).max(10000).default(10.0),
+  MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(131072).default(4096),
+  WALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(180000),
+  STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
+
+  VAPID_SUBJECT: z.string().trim().min(1).default('mailto:owner@example.invalid'),
+
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  TRACE_INCLUDE_CONTENT: BooleanEnvSchema.default(false),
+  STORE_PROMPT_SNAPSHOTS: BooleanEnvSchema.default(false),
+  CAFFEINATE_MODE: z.enum(['ac', 'always', 'off']).default('ac'),
+});
+
+function parseCsvList(raw: string, lowercase = false): string[] {
+  return raw
+    .split(',')
+    .map((entry) => (lowercase ? entry.trim().toLowerCase() : entry.trim()))
+    .filter((entry) => entry.length > 0);
+}
+
+export function loadConfig(
+  overrides?: Partial<Record<string, string>>,
+  options?: LoadConfigOptions,
+): AppConfig {
+  const baseEnv = options?.baseEnv ?? process.env;
+  const envFilePath =
+    options?.envFilePath === undefined
+      ? path.resolve(process.cwd(), '.env')
+      : options.envFilePath;
+
+  const fileEnv = envFilePath ? readEnvFileSafe(envFilePath) : {};
+
+  // Precedence: overrides > process.env (already-set) > .env file > Zod defaults
+  const merged: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(fileEnv)) {
+    merged[k] = v;
+  }
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (v !== undefined) {
+      merged[k] = v;
+    }
+  }
+  if (overrides) {
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v !== undefined) {
+        merged[k] = v;
+      }
+    }
+  }
+
+  // Strip empty strings for fields that have Zod defaults so empty env vars use defaults cleanly
+  const defaultableKeys = [
+    'HOST',
+    'PORT',
+    'ALLOW_NON_LOOPBACK',
+    'AI_COLLAB_DATA_DIR',
+    'AI_COLLAB_SANDBOX_DIR',
+    'AI_COLLAB_DEV_NO_AUTH',
+    'SANDBOX_MODE',
+    'SECRET_GUARD_MODE',
+    'AI_COLLAB_DEFAULT_TRANSPORT',
+    'CLAUDE_BIN',
+    'CLAUDE_MODEL_FAST',
+    'CLAUDE_MODEL_DEEP',
+    'CLAUDE_FALLBACK_MODEL',
+    'ANTIGRAVITY_BIN',
+    'ANTIGRAVITY_MODEL_FAST',
+    'ANTIGRAVITY_MODEL_DEEP',
+    'GROK_BIN',
+    'GROK_MODEL_FAST',
+    'GROK_MODEL_DEEP',
+    'AUTO_API_FALLBACK',
+    'MAX_CONCURRENT_CHILDREN',
+    'MAX_CONCURRENT_PER_PROVIDER',
+    'CONTEXT_BUDGET_TOKENS',
+    'MAX_RUN_COST_USD',
+    'MAX_DAILY_COST_USD',
+    'MAX_OUTPUT_TOKENS',
+    'WALL_TIMEOUT_MS',
+    'STALL_TIMEOUT_MS',
+    'VAPID_SUBJECT',
+    'LOG_LEVEL',
+    'TRACE_INCLUDE_CONTENT',
+    'STORE_PROMPT_SNAPSHOTS',
+    'CAFFEINATE_MODE',
+  ];
+  for (const key of defaultableKeys) {
+    if (merged[key] !== undefined && merged[key]?.trim() === '') {
+      delete merged[key];
+    }
+  }
+
+  const parsed = EnvSchema.safeParse(merged);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `${issue.path.join('.') || 'env'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid AI-Collab configuration: ${details}`);
+  }
+
+  const env = parsed.data;
+
+  // Security invariant: never bind non-loopback without explicit opt-in
+  const loopback = isLoopbackHost(env.HOST);
+  if (!loopback && !env.ALLOW_NON_LOOPBACK) {
+    throw new Error(
+      `Refusing to bind AI-Collab to non-loopback HOST="${env.HOST}". ` +
+        `Bind to 127.0.0.1 (recommended with Tailscale Serve) or explicitly set ALLOW_NON_LOOPBACK=true ` +
+        `(which disables Tailscale identity header trust).`,
+    );
+  }
+
+  const trustTailscaleHeaders = loopback && !env.ALLOW_NON_LOOPBACK;
+
+  const dataDir = expandHomeDir(env.AI_COLLAB_DATA_DIR);
+  const sandboxDir = expandHomeDir(env.AI_COLLAB_SANDBOX_DIR);
+
+  const paths: AppPaths = {
+    dataDir,
+    sandboxDir,
+    dbPath: path.join(dataDir, 'ai-collab.db'),
+    tracesDir: path.join(dataDir, 'traces'),
+    logsDir: path.join(dataDir, 'logs'),
+    attachmentsDir: path.join(dataDir, 'attachments'),
+    grokHomeDir: path.join(dataDir, 'grok-home'),
+    vapidPath: path.join(dataDir, 'vapid.json'),
+    cliTokenPath: path.join(dataDir, 'cli-token'),
+    pidLockPath: path.join(dataDir, 'server.pid'),
+  };
+
+  const defaultTransport = env.AI_COLLAB_DEFAULT_TRANSPORT;
+
+  const providers: Record<ProviderId, ProviderConfig> = {
+    claude: {
+      id: 'claude',
+      transport: env.CLAUDE_TRANSPORT ?? defaultTransport,
+      bin: env.CLAUDE_BIN,
+      models: {
+        fast: env.CLAUDE_MODEL_FAST,
+        deep: env.CLAUDE_MODEL_DEEP,
+        fallback: env.CLAUDE_FALLBACK_MODEL,
+      },
+      apiKey: env.ANTHROPIC_API_KEY ?? null,
+    },
+    antigravity: {
+      id: 'antigravity',
+      transport: env.ANTIGRAVITY_TRANSPORT ?? defaultTransport,
+      bin: env.ANTIGRAVITY_BIN,
+      models: {
+        fast: env.ANTIGRAVITY_MODEL_FAST,
+        deep: env.ANTIGRAVITY_MODEL_DEEP,
+      },
+      apiKey: env.GEMINI_API_KEY ?? null,
+    },
+    grok: {
+      id: 'grok',
+      transport: env.GROK_TRANSPORT ?? defaultTransport,
+      bin: env.GROK_BIN,
+      models: {
+        fast: env.GROK_MODEL_FAST,
+        deep: env.GROK_MODEL_DEEP,
+      },
+      apiKey: env.XAI_API_KEY ?? null,
+    },
+  };
+
+  return {
+    host: env.HOST,
+    port: env.PORT,
+    allowNonLoopback: env.ALLOW_NON_LOOPBACK,
+    trustTailscaleHeaders,
+    dataDir,
+    sandboxDir,
+    publicUrl: env.AI_COLLAB_PUBLIC_URL ?? null,
+
+    allowedHosts: parseCsvList(env.ALLOWED_HOSTS, true),
+    tailscaleAllowedLogins: parseCsvList(env.TAILSCALE_ALLOWED_LOGINS, true),
+    devNoAuth: env.AI_COLLAB_DEV_NO_AUTH,
+    sandboxMode: env.SANDBOX_MODE,
+    secretGuardMode: env.SECRET_GUARD_MODE,
+
+    defaultTransport,
+    providers,
+
+    autoApiFallback: env.AUTO_API_FALLBACK,
+    maxConcurrentChildren: env.MAX_CONCURRENT_CHILDREN,
+    maxConcurrentPerProvider: env.MAX_CONCURRENT_PER_PROVIDER,
+    contextBudgetTokens: env.CONTEXT_BUDGET_TOKENS,
+    maxRunCostUsd: env.MAX_RUN_COST_USD,
+    maxDailyCostUsd: env.MAX_DAILY_COST_USD,
+    maxOutputTokens: env.MAX_OUTPUT_TOKENS,
+    wallTimeoutMs: env.WALL_TIMEOUT_MS,
+    stallTimeoutMs: env.STALL_TIMEOUT_MS,
+
+    vapidSubject: env.VAPID_SUBJECT,
+
+    logLevel: env.LOG_LEVEL,
+    traceIncludeContent: env.TRACE_INCLUDE_CONTENT,
+    storePromptSnapshots: env.STORE_PROMPT_SNAPSHOTS,
+    caffeinateMode: env.CAFFEINATE_MODE,
+
+    paths,
+  };
+}

@@ -1,0 +1,99 @@
+name: Bug Report
+description: Report a bug in the AI-Collab server, CLI adapters, orchestrator, or mobile PWA
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        **Privacy & Secret Safety:** Never paste API keys, `.env` contents, personal home-directory paths, or real Tailscale hostnames. Always run `npm run doctor -- --redact` (with `--redact`) before pasting diagnostics.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+      placeholder: Expected vs. actual behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps to reproduce the issue (include whether it reproduces in `npm run dev:mock`).
+      placeholder: |
+        1. Start AI-Collab with `...`
+        2. Select agents `[...]` in mode `[Parallel | Council | Relay]`
+        3. Send prompt `...`
+        4. Observe error `...`
+    validations:
+      required: true
+
+  - type: dropdown
+    id: adapter_mode
+    attributes:
+      label: Adapter Mode
+      description: Which provider transport mode were you using?
+      options:
+        - CLI (subscription)
+        - API
+        - Mock (npm run dev:mock)
+        - Mixed (CLI + API)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: providers
+    attributes:
+      label: Affected Providers / Components
+      options:
+        - label: Antigravity (`agy`)
+        - label: Claude (`claude`)
+        - label: Grok (`grok`)
+        - label: Mock Adapter / Core Harness / PWA
+
+  - type: input
+    id: runtime_env
+    attributes:
+      label: Node.js & OS Version
+      description: Output of `node -v` and your macOS/Linux version.
+      placeholder: "Node v25.x, macOS 15.x"
+    validations:
+      required: true
+
+  - type: input
+    id: client_env
+    attributes:
+      label: Browser / iOS / Android Version
+      description: Include whether you were using the installed standalone Home Screen PWA or a browser tab.
+      placeholder: "iOS 18.x Safari (Standalone PWA) / Android Chrome 13x / Desktop Chrome"
+    validations:
+      required: false
+
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: Redacted Doctor Output (`npm run doctor -- --redact`)
+      description: Run `npm run doctor -- --redact` and paste the redacted output below. Do NOT omit `--redact`.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Additional Redacted Logs or Trace Excerpt
+      description: Optional redacted trace (`npm run trace:export <runId> -- --redact`) or sanitized console errors.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: hygiene_check
+    attributes:
+      label: Secret & Privacy Confirmation
+      options:
+        - label: I have verified that this report contains no API keys, tokens, personal home paths, or real Tailscale hostnames.
+          required: true

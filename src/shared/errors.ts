@@ -1,0 +1,126 @@
+import type { ProviderId } from './types.js';
+
+export const ERROR_CODES = {
+  CLI_NOT_FOUND: 'CLI_NOT_FOUND',
+  CLI_AUTH_EXPIRED: 'CLI_AUTH_EXPIRED',
+  CLI_SUBSCRIPTION_CAP: 'CLI_SUBSCRIPTION_CAP',
+  CLI_TIMEOUT_WALL: 'CLI_TIMEOUT_WALL',
+  CLI_TIMEOUT_STALL: 'CLI_TIMEOUT_STALL',
+  CLI_EXIT_NONZERO: 'CLI_EXIT_NONZERO',
+  CLI_PARSE_ERROR: 'CLI_PARSE_ERROR',
+  SANDBOX_ERROR: 'SANDBOX_ERROR',
+  API_KEY_MISSING: 'API_KEY_MISSING',
+  API_AUTH_INVALID: 'API_AUTH_INVALID',
+  API_RATE_LIMITED: 'API_RATE_LIMITED',
+  API_QUOTA_EXCEEDED: 'API_QUOTA_EXCEEDED',
+  API_UPSTREAM_ERROR: 'API_UPSTREAM_ERROR',
+  CIRCUIT_OPEN: 'CIRCUIT_OPEN',
+  BUDGET_EXCEEDED: 'BUDGET_EXCEEDED',
+  SECRET_DETECTED: 'SECRET_DETECTED',
+  RUN_ABORTED: 'RUN_ABORTED',
+  RUN_CONFLICT: 'RUN_CONFLICT',
+  PROVIDER_UNAVAILABLE: 'PROVIDER_UNAVAILABLE',
+  CONTEXT_BUDGET_EXCEEDED: 'CONTEXT_BUDGET_EXCEEDED',
+  AUTH_UNPAIRED: 'AUTH_UNPAIRED',
+  AUTH_PIN_LOCKED: 'AUTH_PIN_LOCKED',
+  TAILSCALE_USER_DENIED: 'TAILSCALE_USER_DENIED',
+  TAILSCALE_FUNNEL_BLOCKED: 'TAILSCALE_FUNNEL_BLOCKED',
+  FORBIDDEN_HOST: 'FORBIDDEN_HOST',
+  CSRF_REJECTED: 'CSRF_REJECTED',
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
+  NOT_FOUND: 'NOT_FOUND',
+  INTERNAL_ERROR: 'INTERNAL_ERROR',
+} as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+
+export interface ApiErrorEnvelope {
+  error: {
+    code: ErrorCode;
+    message: string;
+    provider?: ProviderId;
+    retryable: boolean;
+    actionHint?: string;
+    resetsAtMs?: number;
+  };
+}
+
+export class AppError extends Error {
+  readonly code: ErrorCode;
+  readonly status: number;
+  readonly provider?: ProviderId;
+  readonly retryable: boolean;
+  readonly actionHint?: string;
+  readonly resetsAtMs?: number;
+
+  constructor(opts: {
+    code: ErrorCode;
+    message: string;
+    status?: number;
+    provider?: ProviderId;
+    retryable?: boolean;
+    actionHint?: string;
+    resetsAtMs?: number;
+  }) {
+    super(opts.message);
+    this.name = 'AppError';
+    this.code = opts.code;
+    this.status = opts.status ?? 500;
+    this.provider = opts.provider;
+    this.retryable = opts.retryable ?? false;
+    this.actionHint = opts.actionHint;
+    this.resetsAtMs = opts.resetsAtMs;
+  }
+
+  toEnvelope(): ApiErrorEnvelope {
+    return {
+      error: {
+        code: this.code,
+        message: this.message,
+        ...(this.provider ? { provider: this.provider } : {}),
+        retryable: this.retryable,
+        ...(this.actionHint ? { actionHint: this.actionHint } : {}),
+        ...(this.resetsAtMs ? { resetsAtMs: this.resetsAtMs } : {}),
+      },
+    };
+  }
+}
+
+export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: number): string {
+  const name =
+    provider === 'antigravity'
+      ? 'Antigravity (agy)'
+      : provider === 'claude'
+        ? 'Claude (claude)'
+        : provider === 'grok'
+          ? 'Grok (grok)'
+          : 'Provider';
+
+  switch (code) {
+    case ERROR_CODES.CLI_NOT_FOUND:
+      return `${name} CLI was not found on PATH. Run \`npm run doctor\` on your Mac to verify installation.`;
+    case ERROR_CODES.CLI_AUTH_EXPIRED: {
+      const loginCmd =
+        provider === 'claude' ? 'claude login' : provider === 'grok' ? 'grok login' : 'agy login';
+      return `${name} login expired. Run \`${loginCmd}\` on your Mac, then tap Retry.`;
+    }
+    case ERROR_CODES.CLI_SUBSCRIPTION_CAP: {
+      const when = resetsAtMs ? ` (resets at ${new Date(resetsAtMs).toLocaleTimeString()})` : '';
+      return `${name} reached its rolling subscription window${when}. Wait for reset or tap "Retry via API ($)" if configured.`;
+    }
+    case ERROR_CODES.API_KEY_MISSING:
+      return `API key not configured in .env for ${name}. Switch to CLI transport or configure the key on your Mac.`;
+    case ERROR_CODES.API_RATE_LIMITED:
+      return `${name} API rate-limited this request. Wait a moment and tap Retry.`;
+    case ERROR_CODES.CLI_TIMEOUT_STALL:
+      return `${name} stopped producing output before finishing. Tap Retry or switch to Fast mode.`;
+    case ERROR_CODES.CLI_TIMEOUT_WALL:
+      return `${name} exceeded the run time limit. Tap Retry or try a shorter prompt.`;
+    case ERROR_CODES.BUDGET_EXCEEDED:
+      return 'Configured spend/token safety cap reached. Adjust MAX_RUN_COST_USD or MAX_DAILY_COST_USD in .env if intended.';
+    case ERROR_CODES.SECRET_DETECTED:
+      return 'Your message looked like it contained an API key or private key and was blocked before leaving your Mac.';
+    default:
+      return 'Check server status with `npm run doctor` or tap Retry.';
+  }
+}

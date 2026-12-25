@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# AI-Collab idempotent local setup script
+# Verifies prerequisites, activates git secret-hygiene hooks, initializes local
+# config & sandbox dirs, runs doctor (--redact), and runs zero-cost mock tests.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_DIR}"
+
+echo "==> AI-Collab Setup"
+
+# 1. Verify Node.js >= 22.13.0
+if ! command -v node >/dev/null 2>&1; then
+  echo "ERROR: Node.js is not installed. Install Node.js >= 22.13.0 (Node 25.x recommended)." >&2
+  exit 1
+fi
+
+NODE_VER_RAW="$(node -v)"
+NODE_VER_CLEAN="${NODE_VER_RAW#v}"
+NODE_MAJOR="${NODE_VER_CLEAN%%.*}"
+NODE_REST="${NODE_VER_CLEAN#*.}"
+NODE_MINOR="${NODE_REST%%.*}"
+
+if [ "${NODE_MAJOR}" -lt 22 ] || { [ "${NODE_MAJOR}" -eq 22 ] && [ "${NODE_MINOR}" -lt 13 ]; }; then
+  echo "ERROR: Node.js ${NODE_VER_RAW} is too old. AI-Collab requires >= v22.13.0." >&2
+  exit 1
+fi
+echo "[ok] Node.js ${NODE_VER_RAW}"
+
+# 2. Install git hooks (.githooks/pre-commit)
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git config core.hooksPath .githooks
+  if [ -f ".githooks/pre-commit" ]; then
+    chmod +x .githooks/pre-commit
+  fi
+  echo "[ok] Activated git hooks (core.hooksPath = .githooks)"
+else
+  echo "[warn] Not inside a git work tree; skipping git hooks configuration."
+fi
+
+# 3. Ensure dependencies are installed
+if [ ! -d "node_modules" ]; then
+  echo "==> Installing npm dependencies..."
+  npm install
+else
+  echo "[ok] node_modules present"
+fi
+
+# 4. Copy .env.example -> .env if missing and enforce 0600 permissions
+if [ ! -f ".env" ]; then
+  if [ ! -f ".env.example" ]; then
+    echo "ERROR: .env.example not found in ${REPO_DIR}" >&2
+    exit 1
+  fi
+  cp .env.example .env
+  chmod 600 .env
+  echo "[ok] Created .env from .env.example (mode 0600)"
+else
+  chmod 600 .env
+  echo "[ok] Existing .env preserved (enforced mode 0600)"
+fi
+
+# 5. Create external sandbox dir (0700) and private local data dirs (0700)
+RAW_SANDBOX_DIR="$(grep -E '^AI_COLLAB_SANDBOX_DIR=' .env 2>/dev/null | tail -n 1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" || true)"
+if [ -z "${RAW_SANDBOX_DIR}" ]; then
+  RAW_SANDBOX_DIR="~/.local/state/ai-collab/sandbox"
+fi
+
+case "${RAW_SANDBOX_DIR}" in
+  "~")
+    SANDBOX_DIR="${HOME}"
+    ;;
+  "~/"*)
+    SANDBOX_DIR="${HOME}/${RAW_SANDBOX_DIR#~/}"
+    ;;
+  *)
+    SANDBOX_DIR="${RAW_SANDBOX_DIR}"
+    ;;
+esac
+
+if [ -L "${SANDBOX_DIR}" ]; then
+  echo "ERROR: Sandbox directory ${SANDBOX_DIR} must not be a symlink." >&2
+  exit 1
+fi
+mkdir -p "${SANDBOX_DIR}"
+chmod 700 "${SANDBOX_DIR}"
+echo "[ok] External sandbox dir ready (mode 0700)"
+
+mkdir -p "${REPO_DIR}/data/logs" "${REPO_DIR}/data/traces" "${REPO_DIR}/data/backups"
+chmod 700 "${REPO_DIR}/data" "${REPO_DIR}/data/logs" "${REPO_DIR}/data/traces" "${REPO_DIR}/data/backups"
+echo "[ok] Data directories ready (mode 0700)"
+
+# 6. Run redacted diagnostics
+echo ""
+echo "==> Running npm run doctor -- --redact"
+if ! npm run doctor -- --redact; then
+  echo "[warn] doctor reported one or more failures above. You can still run mock mode with: npm run dev:mock" >&2
+fi
+
+# 7. Run zero-cost mock test suite
+echo ""
+echo "==> Running mock test suite (npm test — zero API credits used)"
+AI_COLLAB_DEFAULT_TRANSPORT=mock npm test
+
+echo ""
+echo "Setup complete!"
+echo "  Quick mock dev : npm run dev:mock"
+echo "  Live CLI dev   : npm run dev"
+echo "  Pair phone     : npm run auth:pair"
