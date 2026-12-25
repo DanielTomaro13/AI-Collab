@@ -151,12 +151,34 @@ function isPrivateOrDisallowedIpv6(ip: string): boolean {
     return true;
   }
 
+  const embeddedFromHextets = (hi: number, lo: number): string =>
+    `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+
   // IPv4-mapped ::ffff:0:0/96 or IPv4-compatible ::/96 -> validate embedded IPv4
   const isIpv4Mapped =
     h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && (h5 === 0xffff || h5 === 0);
   if (isIpv4Mapped) {
-    const embeddedIpv4 = `${(h6 >> 8) & 0xff}.${h6 & 0xff}.${(h7 >> 8) & 0xff}.${h7 & 0xff}`;
-    return isPrivateOrDisallowedIpv4(embeddedIpv4);
+    return isPrivateOrDisallowedIpv4(embeddedFromHextets(h6, h7));
+  }
+
+  // IPv4-translated ::ffff:0:0:0/96 (RFC 2765 SIIT), e.g. ::ffff:0:127.0.0.1
+  const isIpv4Translated =
+    h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0;
+  if (isIpv4Translated) {
+    return isPrivateOrDisallowedIpv4(embeddedFromHextets(h6, h7));
+  }
+
+  // 6to4 2002::/16 embeds the IPv4 address in bits 16-47
+  if (h0 === 0x2002) {
+    return isPrivateOrDisallowedIpv4(embeddedFromHextets(h1, h2));
+  }
+
+  // Teredo 2001:0000::/32: client IPv4 is the last 32 bits XOR 0xffffffff.
+  // Reject the whole prefix because Teredo can tunnel to the decoded client.
+  if (h0 === 0x2001 && h1 === 0x0000) {
+    const decoded = embeddedFromHextets(h6 ^ 0xffff, h7 ^ 0xffff);
+    isPrivateOrDisallowedIpv4(decoded);
+    return true;
   }
 
   // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052) and local-use 64:ff9b:1::/48 (RFC 8215)
