@@ -105,9 +105,9 @@ stateDiagram-v2
    - Auto or manual team execution: Plan & Decompose (`ai-collab-plan`) → parallel specialist `work_items` → attributed cross-review with `ai-collab-review` patches → optional single revision round → converged deliverable with `SynthesisVerdictSchema`.
    - If the plan says `execution: "solo"` or only one healthy participant remains, the lead answers once and the run finishes without specialist/review rounds.
    - Partial specialist failure reassigns the work item to the lead or fastest surviving agent and finishes `completed_degraded` instead of stalling.
-   - Steer Gate maps `plan → specialists`, `specialists → review`, and `review`/`revision → converge`. Wave 2 will add the full PWA collaborate UX; Wave 1 ships the backend, types, migration, API, and tests.
+   - Steer Gate maps `plan → specialists`, `specialists → review`, and `review`/`revision → converge`. The PWA surfaces this flow as **Collaborate / Work Together**, with **`Escalate to Team →`** (`POST /api/runs/:id/escalate`) after a completed single-model answer and a **Teamwork** drawer for plan / subtask / review / converge progress.
 5. **Auto router (`routing: "auto"`):**
-   - Honors `@mentions`, skips the classifier when only one provider is healthy, uses a <50ms heuristic, and falls back to a Fast-LLM JSON classifier (`ROUTER_TIMEOUT_MS`, default 1800; disable with `ROUTER_LLM_ENABLED=false`). Secret-guard runs **before** any router LLM call. Unhealthy, unauthenticated, quota-capped, or missing-binary providers are never routed.
+   - Default one-box path. Honors `@mentions`, skips the classifier when only one provider is healthy, uses a heuristic, and falls back to a Fast-LLM JSON classifier (`ROUTER_TIMEOUT_MS`, default `1800`, range `200`–`15000`; disable with `ROUTER_LLM_ENABLED=false`). Secret-guard runs **before** any router LLM call. Routable providers come from live `AdapterRegistry.getAllHealth(true)` plus `ProviderCircuitBreaker`; `supportsImages` and `supportsJsonSchema` steer multimodal picks and classifier selection. With two healthy providers, team runs use those two agents only.
 
 ### Partial-Failure Matrix
 

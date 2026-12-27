@@ -67,7 +67,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=active\|unread` and optional `?includeArchived=1`. | `200` `{ "threads": ThreadSummary[] }` |
 | `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId? }` → `201` `{ thread }` |
-| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `latestSeq`). Runs include `planJson` and `artifactMd` when present. | `200` `ThreadDetailResponse` |
+| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `latestSeq`). Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. See Section 2.1. | `200` `ThreadDetailResponse` |
 | `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }` |
 | `DELETE` | `/api/threads/:id` | Deletes a thread and cascades runs, rounds, messages, attachments, and events. | `200` `{ ok: true }` |
 | `POST` | `/api/threads/:id/read` | Advances `last_read_seq` for cross-device unread count & app badge sync. If both fields are omitted, marks through `latestSeq`. | Body: `{ lastReadSeq?: number, seq?: number }` → `200` `{ ok: true, thread }` |
@@ -80,17 +80,108 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/threads/:id/runs` | Starts a Parallel, Council, Relay, or Collaborate run. Omitting `mode` and `selectedAgents` defaults to Auto routing. Supports `Idempotency-Key` header for safe mobile retries; returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Image attachments require API or mock transport (`supportsImages: true`); CLI adapters declare `supportsImages: false`. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content? , prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
+| `POST` | `/api/threads/:id/runs` | Starts an Auto, Parallel, Council, Relay, or Collaborate run. `routing` is `"auto"` \| `"manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. Omitting `routing`, `mode`, and `selectedAgents` defaults to Auto. Supports `Idempotency-Key` header for safe mobile retries; returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Image attachments require API or mock transport (`supportsImages: true`); CLI adapters declare `supportsImages: false`. See Section 2.1. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content?, prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId?, idempotencyKey? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
 | `POST` | `/api/runs/:id/stop` | Stops an active run—or cancels a single agent card when `agentId` is specified. | Body: `{ agentId?, reason? }` → `200` `{ ok: true, run }` or `{ ok: true, cancelled, messageId? }` |
 | `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during Council R1 or Collaborate phases without killing drafts. Late steers automatically promote (`synthesis` / `next_round`, or Collaborate `specialists` / `review` / `converge`). | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt" \| "specialists" \| "review" \| "converge", message }` |
 | `POST` | `/api/runs/:id/proceed` | **`Proceed with 2`:** Advances Council R1 to R2 early once `>=2` drafts are complete, aborting stragglers. | `200` `{ ok: true, completedAgents, skippedAgents }` |
 | `POST` | `/api/runs/:id/round` | Appends `+1 Round` (additional critique/rebuttal + fresh synthesis) to a completed Council run. | Body: `{ steerPrompt? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/synthesize` | Triggers or retries Moderator Synthesis on preserved R1+R2 drafts (optional explicit `moderator`). | Body: `{ moderator? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `202` `{ ok: true, run }` |
-| `POST` | `/api/runs/:id/escalate` | Escalates a completed single-model run into a collaborative team run, carrying the original prompt and existing answer as context. Requires `completed`/`completed_degraded`, exactly one selected agent, no active run on the thread, and at least two healthy providers. | `202` `{ ok: true, run }`; `400` if the source run is not single-model; `409` if unfinished or another run is active; `422` if fewer than two providers are healthy |
+| `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No request body is required (`{}` is accepted). See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/add-agent` | **`+ Ask Missing`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
 | `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `202` `{ ok: true, run }` |
 | `GET` | `/api/runs/:id/trace` | Returns the metadata-only JSONL trace spans for a run (`data/traces/<runId>.jsonl`). | `200` `{ runId, spans: TraceSpan[] }` |
+
+### 2.1 Auto routing, `collaborate`, and thread/run snapshots
+
+`POST /api/threads/:id/runs` routing policy (`resolveRoutingPolicy`):
+
+1. If the body includes `routing: "auto"` or `routing: "manual"`, that value wins.
+2. Else if `mode` is present **or** `selectedAgents` is a non-empty array, the policy is `"manual"`.
+3. Else the policy is `"auto"`.
+
+On the Auto path the engine ignores a client-supplied mode for execution and uses `RouteDecision.resolvedMode`. Manual Collaborate is requested with `{ "routing": "manual", "mode": "collaborate", "selectedAgents": ["claude", "grok", "antigravity"] }` (any healthy subset of 1–3). A single remaining agent always resolves to `mode: "parallel"`.
+
+Successful `202` body:
+
+```json
+{
+  "run": { "id": "run_…", "mode": "collaborate", "selectedAgents": ["claude", "grok"], "planJson": null, "artifactMd": null, "configSnapshot": { "routing": { "policy": "auto", "outcome": "team", "agents": ["claude", "grok"], "resolvedMode": "collaborate", "quality": "fast", "taskClass": "coding", "confidence": 0.84, "source": "heuristic", "reason": "Multi-part architecture task" } } },
+  "promptMessage": { "id": "msg_…", "kind": "prompt" },
+  "userMessage": { "id": "msg_…", "kind": "prompt" },
+  "deduplicated": false,
+  "notices": []
+}
+```
+
+`GET /api/threads/:id` snapshot fields added for Auto / Collaborate:
+
+**`RunRecord` (Collaborate / Auto):**
+- `mode`: `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`
+- `planJson`: `string | null` — serialized `TeamPlan` after the plan phase
+- `artifactMd`: `string | null` — shared Markdown artifact, later replaced by the converged deliverable
+- `configSnapshot.routing`: `RouteDecision`
+- `configSnapshot.escalateFromRunId` / `priorAnswerContext`: present on runs started by escalate
+- `forkedFromRunId`: source run id when escalated
+
+**`RouteDecision` (`configSnapshot.routing`, also on `run.routed`):**
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `policy` | `"auto"` \| `"manual"` | Resolved routing policy. |
+| `outcome` | `"single"` \| `"team"` | One agent vs. two or three. |
+| `provider` | `ProviderId` (optional) | Set when `outcome` is `"single"`. |
+| `agents` | `ProviderId[]` (1–3) | Healthy agents selected for the run. |
+| `resolvedMode` | `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"` | Mode the engine actually runs. Single-agent outcomes always resolve to `"parallel"`. |
+| `quality` | `"fast"` \| `"deep"` | Quality tier copied onto the run unless the client sent `quality`. |
+| `taskClass` | `"coding"` \| `"reasoning"` \| `"research"` \| `"current_events"` \| `"creative"` \| `"multimodal"` \| `"chat"` \| `"other"` | Heuristic / classifier task label. |
+| `confidence` | `number` 0–1 | Router confidence. |
+| `source` | `"mention"` \| `"single_healthy"` \| `"heuristic"` \| `"llm"` \| `"heuristic_fallback"` \| `"manual"` | How the decision was produced. |
+| `reason` | `string` (1–240) | Short human-readable explanation. |
+| `teamPlan` | `{ id, title, owner, role }[]` (optional, max 8) | Optional lightweight team sketch. |
+
+**`WorkItemRecord` (`workItems[]` on the thread snapshot):**
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `id` | `string` | Work-item id. |
+| `runId` | `string` | Owning Collaborate run. |
+| `subtaskId` | `string` | Plan subtask id (`s1`, …). |
+| `title` | `string` | Subtask title. |
+| `owner` | `ProviderId` | Current specialist; updated on reassignment. |
+| `role` | `string` | Specialist role label. |
+| `instructions` | `string` | Subtask instructions. |
+| `status` | `"pending"` \| `"running"` \| `"completed"` \| `"failed"` \| `"reassigned"` \| `"skipped"` | Lifecycle. |
+| `messageId` | `string \| null` | Assistant message streaming this subtask. |
+| `createdAt` / `updatedAt` | `number` | Epoch ms. |
+
+`TeamPlan` stored in `planJson`: `{ goal, execution: "solo" \| "team", soloAgent?, needsRevisionRound, successCriteria[], subtasks[{ id, title, owner, role, instructions, dependsOn[] }], sharedArtifactOutline[] }`.
+
+### 2.2 `POST /api/runs/:id/escalate`
+
+Promotes a finished single-model answer into a **new** Collaborate run on the same thread. The original run is left unchanged. The new run uses `routing: "manual"`, `mode: "collaborate"`, every currently healthy provider as `selectedAgents`, the source run's `quality`, `forkedFromRunId` = source id, and `configSnapshot.escalateFromRunId` plus `priorAnswerContext` carrying the last completed assistant reply.
+
+**Request**
+```http
+POST /api/runs/:id/escalate
+```
+No JSON fields are read. An empty body or `{}` is accepted.
+
+**Success `202`**
+```json
+{ "ok": true, "run": { "id": "run_…", "mode": "collaborate", "status": "running", "forkedFromRunId": "run_source", "selectedAgents": ["antigravity", "claude", "grok"] } }
+```
+
+**Preconditions & status codes**
+
+| HTTP | Code | When |
+| :--- | :--- | :--- |
+| `404` | `NOT_FOUND` | `:id` is not a known run. |
+| `409` | `VALIDATION_ERROR` | Source status is not `completed` or `completed_degraded` (`Only completed runs can be escalated to a collaborative team.`). |
+| `400` | `VALIDATION_ERROR` | **Single-model precondition failed:** `selectedAgents.length !== 1` (`Escalate is available for completed single-model answers.`). |
+| `409` | `RUN_CONFLICT` | The thread already has an active run (`queued`, `running`, `waiting_steer`, or `paused_on_error`). Envelope includes `activeRunId`. |
+| `422` | `PROVIDER_UNAVAILABLE` | Fewer than two providers are currently routable (`Escalating to a collaborative team needs at least two healthy providers.`). |
+| `202` | — | New Collaborate run accepted. |
 
 ### Messages & Decision Chips
 
@@ -116,7 +207,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/shortcuts/ask` | Fire-and-forget mobile capture returning in **`<200ms`** (avoids iOS Shortcuts' ~30s timeout) while launching the run asynchronously and sending a Web Push notification on completion. Always creates a **new** thread. Omitting `mode` and `agents` uses Auto routing. | Auth: Tailscale + `Authorization: Bearer <token>` (`shortcuts:ask`)<br>Body: `{ prompt, mode?: "parallel" \| "council" \| "relay" \| "collaborate", agents?: ProviderId[], quality?: "fast" \| "deep", title? }`<br>`202` `{ threadId, runId, url }` |
+| `POST` | `/api/shortcuts/ask` | Fire-and-forget mobile capture returning in **`<200ms`** (avoids iOS Shortcuts' ~30s timeout) while launching the run asynchronously and sending a Web Push notification on completion. Always creates a **new** thread. This body has **no** `routing` field: omitting both `mode` and `agents` starts `routing: "auto"`; sending either field starts `routing: "manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. | Auth: Tailscale + `Authorization: Bearer <token>` (`shortcuts:ask`)<br>Body: `{ prompt, mode?: "parallel" \| "council" \| "relay" \| "collaborate", agents?: ProviderId[], quality?: "fast" \| "deep", title? }`<br>`202` `{ threadId, runId, url }` |
 
 ---
 
@@ -152,14 +243,14 @@ data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","p
 
 | Event Type | Purpose |
 | :--- | :--- |
-| `run.started` | Run persisted and orchestration started. |
-| `run.routed` | Auto/manual routing decision persisted on the run (`RouteDecision`). |
-| `team.plan` | Collaborate plan and `work_items` persisted. |
-| `team.subtask.started` | A specialist subtask began. |
-| `team.subtask.done` | A specialist subtask finished. |
-| `team.subtask.reassigned` | A failed specialist work item was reassigned to a surviving agent. |
-| `team.review` | Cross-review completed and `artifact_md` assembled. |
-| `team.converged` | Lead produced the unified collaborative deliverable. |
+| `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, and `routeDecision`. |
+| `run.routed` | Emitted **before** `run.started`. Payload: `{ routeDecision: RouteDecision, run }`. |
+| `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer failed to parse and the server substituted `fallbackTeamPlan`. |
+| `team.subtask.started` | A specialist subtask began. Payload: `{ workItemId, subtaskId, owner, revision }` (`revision: true` during the optional revision round). |
+| `team.subtask.done` | A specialist subtask finished. Payload: `{ workItemId, subtaskId, owner, ok, messageId }`. |
+| `team.subtask.reassigned` | A failed specialist work item was reassigned to the lead or the fastest surviving agent. Payload: `{ workItemId, from, to }`. Also emits `run.degraded` with `reason: "specialist_reassigned"`. |
+| `team.review` | Cross-review completed and `artifactMd` assembled. Payload: `{ artifactMd, reviews: TeamReview[] }` where `TeamReview` is `{ criticalGap, gaps[], patchedSections[{ section, patch }], confidence? }`. |
+| `team.converged` | Lead produced the unified collaborative deliverable. Success payload: `{ messageId, artifactMd, verdict }`. If converge fails, payload is `{ artifactMd, degraded: true }` and the run finishes `completed_degraded`. |
 | `run.notice` | Informational banner (e.g., secret-guard warning, fallback notice). |
 | `run.degraded` | Run survived partial agent failure (e.g., Council `3→2` or Moderator fallback). |
 | `round.started` | New round began (`direct`, `independent`, `critique`, `rebuttal`, `synthesis`, `relay_step`, `team_plan`, `subtask`, `team_review`, `team_revision`, `team_converge`). |
@@ -220,7 +311,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `SECRET_DETECTED` | Hook / `422` | No | Built-in `secret-guard` detected an API key or PEM private key in the prompt (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. |
 | `RUN_ABORTED` | Run / `200` | No | Run or card was stopped by the user (`POST /api/runs/:id/stop`). |
 | `RUN_CONFLICT` | `409` | No | Another run is already active in this thread (response includes `activeRunId`). |
-| `PROVIDER_UNAVAILABLE` | `422` / `503` | No | Requested agent (e.g., via `@mention`) is disabled or unconfigured. |
+| `PROVIDER_UNAVAILABLE` | `422` / `503` | No | Requested agent (e.g., via `@mention`) is disabled or unconfigured; Auto found zero healthy providers; mentioned agents are all unhealthy; or escalate found fewer than two healthy providers. |
 | `CONTEXT_BUDGET_EXCEEDED` | `400` | No | Prompt + pinned context exceeded hard ceiling even after compaction/truncation. |
 | `AUTH_UNPAIRED` | `401` | No | Missing, expired, or revoked `__Host-ai_collab_session` cookie (or invalid `X-AI-Collab-CLI-Token`). |
 | `AUTH_PIN_LOCKED` | `429` | No | Pairing PIN exceeded 5 failed attempts and was hard-invalidated; generate a fresh code via `npm run auth:pair`. |
