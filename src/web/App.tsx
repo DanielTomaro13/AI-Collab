@@ -15,6 +15,7 @@ import {
   type ThreadRecord,
   type ThreadSSEEvent,
   type ThreadSummary,
+  type WorkItemRecord,
 } from '../shared/types.js';
 import { parseMentions } from '../shared/mentions.js';
 import {
@@ -26,10 +27,16 @@ import {
   type ConnectionState,
 } from './lib/api.js';
 import {
+  intentToRunMode,
+  isComposerIntent,
   isMessageFinalized,
   isRunActive,
+  listReadyProviders,
+  parseRouteDecision,
   parseSynthesisVerdict,
   selectDefaultAgentsFromHealth,
+  showsAgentPicker,
+  type ComposerIntent,
 } from './lib/format.js';
 import {
   clearOfflineCache,
@@ -54,6 +61,7 @@ import { TopBar } from './components/TopBar.js';
 
 const THEME_STORAGE_KEY = 'ai_collab_theme';
 const DRAFT_PREFIX = 'ai_collab_draft_';
+const INTENT_PREFIX = 'ai_collab_intent_';
 
 const DEFAULT_COUNCIL_CONFIG: CouncilConfig = {
   maxRounds: 2,
@@ -85,6 +93,24 @@ function readDraft(threadId: string | null): string {
     return localStorage.getItem(`${DRAFT_PREFIX}${threadId ?? 'new'}`) ?? '';
   } catch {
     return '';
+  }
+}
+
+function readStoredIntent(threadId: string | null): ComposerIntent {
+  try {
+    const saved = localStorage.getItem(`${INTENT_PREFIX}${threadId ?? 'new'}`);
+    if (isComposerIntent(saved)) return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'auto';
+}
+
+function writeStoredIntent(threadId: string | null, intent: ComposerIntent): void {
+  try {
+    localStorage.setItem(`${INTENT_PREFIX}${threadId ?? 'new'}`, intent);
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -192,7 +218,9 @@ export function App() {
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [rounds, setRounds] = useState<RunRoundRecord[]>([]);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
+  const [workItems, setWorkItems] = useState<WorkItemRecord[]>([]);
   const [latestSeq, setLatestSeq] = useState(0);
+  const [escalatingRunId, setEscalatingRunId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderHealth[]>([]);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [servingOfflineCache, setServingOfflineCache] = useState(false);
@@ -203,7 +231,7 @@ export function App() {
     'claude',
     'grok',
   ]);
-  const [mode, setMode] = useState<RunMode>('parallel');
+  const [intent, setIntent] = useState<ComposerIntent>(() => readStoredIntent(activeThreadId));
   const [quality, setQuality] = useState<QualityTier>('fast');
   const [councilConfig, setCouncilConfig] = useState<CouncilConfig>(DEFAULT_COUNCIL_CONFIG);
   const [relayConfig, setRelayConfig] = useState<RelayStepConfig[]>(DEFAULT_RELAY_CONFIG);
@@ -230,6 +258,7 @@ export function App() {
   const agentSelectionLockedRef = useRef(false);
   const healthDefaultsAppliedRef = useRef(false);
   activeThreadIdRef.current = activeThreadId;
+  const mode = intentToRunMode(intent);
 
   const pushToast = useCallback(
     (message: string, opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }) => {
@@ -352,11 +381,13 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const preset = params.get('preset');
     if (preset === 'council') {
-      setMode('council');
+      setIntent('council');
+      writeStoredIntent(activeThreadId, 'council');
       setSelectedAgents(['antigravity', 'claude', 'grok']);
       agentSelectionLockedRef.current = true;
     } else if (preset === 'all3') {
-      setMode('parallel');
+      setIntent('parallel');
+      writeStoredIntent(activeThreadId, 'parallel');
       setSelectedAgents(['antigravity', 'claude', 'grok']);
       agentSelectionLockedRef.current = true;
     }
@@ -378,6 +409,17 @@ export function App() {
   // Sync draft when switching threads
   useEffect(() => {
     setDraft(readDraft(activeThreadId));
+    const params = new URLSearchParams(window.location.search);
+    const preset = params.get('preset');
+    if (preset === 'council') {
+      setIntent('council');
+      return;
+    }
+    if (preset === 'all3') {
+      setIntent('parallel');
+      return;
+    }
+    setIntent(readStoredIntent(activeThreadId));
   }, [activeThreadId]);
 
   const handleDraftChange = useCallback(
@@ -522,6 +564,7 @@ export function App() {
         setRuns(data.runs);
         setRounds(data.rounds);
         setMessages(data.messages);
+        setWorkItems(data.workItems ?? []);
         setLatestSeq(data.latestSeq);
         agentSelectionLockedRef.current = true;
         setSelectedAgents(
@@ -529,7 +572,6 @@ export function App() {
             ? data.thread.defaultAgents
             : ['antigravity', 'claude', 'grok']
         );
-        setMode(data.thread.defaultMode);
         setQuality(data.thread.defaultQuality);
         setCouncilConfig(data.thread.councilConfig);
         if (data.thread.relayConfig.length > 0) {
@@ -543,6 +585,7 @@ export function App() {
           runs: data.runs,
           rounds: data.rounds,
           messages: data.messages,
+          workItems: data.workItems ?? [],
           latestSeq: data.latestSeq,
         });
 
@@ -566,6 +609,7 @@ export function App() {
           setRuns(cached.runs);
           setRounds(cached.rounds);
           setMessages(cached.messages);
+          setWorkItems(cached.workItems ?? []);
           setLatestSeq(cached.latestSeq);
           setServingOfflineCache(true);
           return cached.latestSeq;
@@ -583,14 +627,44 @@ export function App() {
       const p = ev.payload;
 
       switch (ev.type) {
+        case 'run.routed': {
+          const run = p.run as RunRecord | undefined;
+          const routeDecision = parseRouteDecision(p.routeDecision);
+          if (run) {
+            const nextRun =
+              routeDecision && !parseRouteDecision(run.configSnapshot?.routing)
+                ? { ...run, configSnapshot: { ...run.configSnapshot, routing: routeDecision } }
+                : run;
+            setRuns((prev) =>
+              prev.some((r) => r.id === nextRun.id)
+                ? prev.map((r) => (r.id === nextRun.id ? { ...r, ...nextRun } : r))
+                : [...prev, nextRun]
+            );
+          } else if (ev.runId && routeDecision) {
+            setRuns((prev) =>
+              prev.map((r) =>
+                r.id === ev.runId
+                  ? { ...r, configSnapshot: { ...r.configSnapshot, routing: routeDecision } }
+                  : r
+              )
+            );
+          }
+          break;
+        }
+
         case 'run.started': {
           const run = p.run as RunRecord | undefined;
           const promptMessage = readRunPromptMessage(p);
+          const routeDecision = parseRouteDecision(p.routeDecision);
           if (run) {
+            const nextRun =
+              routeDecision && !parseRouteDecision(run.configSnapshot?.routing)
+                ? { ...run, configSnapshot: { ...run.configSnapshot, routing: routeDecision } }
+                : run;
             setRuns((prev) =>
-              prev.some((r) => r.id === run.id)
-                ? prev.map((r) => (r.id === run.id ? run : r))
-                : [...prev, run]
+              prev.some((r) => r.id === nextRun.id)
+                ? prev.map((r) => (r.id === nextRun.id ? { ...r, ...nextRun } : r))
+                : [...prev, nextRun]
             );
           }
           if (promptMessage) {
@@ -810,6 +884,97 @@ export function App() {
           break;
         }
 
+        case 'team.plan': {
+          const plan = p.plan;
+          const items = Array.isArray(p.workItems) ? (p.workItems as WorkItemRecord[]) : [];
+          const runId = ev.runId ?? (typeof p.runId === 'string' ? p.runId : undefined);
+          if (runId && plan) {
+            setRuns((prev) =>
+              prev.map((r) =>
+                r.id === runId ? { ...r, planJson: JSON.stringify(plan) } : r
+              )
+            );
+          }
+          if (items.length > 0) {
+            setWorkItems((prev) => {
+              const next = prev.filter((item) => !items.some((incoming) => incoming.id === item.id));
+              return [...next, ...items];
+            });
+          }
+          break;
+        }
+
+        case 'team.subtask.started': {
+          const workItemId = typeof p.workItemId === 'string' ? p.workItemId : undefined;
+          const owner = typeof p.owner === 'string' ? (p.owner as WorkItemRecord['owner']) : undefined;
+          if (workItemId) {
+            setWorkItems((prev) =>
+              prev.map((item) =>
+                item.id === workItemId
+                  ? { ...item, status: 'running', owner: owner ?? item.owner, updatedAt: Date.now() }
+                  : item
+              )
+            );
+          }
+          break;
+        }
+
+        case 'team.subtask.done': {
+          const workItemId = typeof p.workItemId === 'string' ? p.workItemId : undefined;
+          const ok = p.ok !== false;
+          const messageId = typeof p.messageId === 'string' ? p.messageId : undefined;
+          if (workItemId) {
+            setWorkItems((prev) =>
+              prev.map((item) =>
+                item.id === workItemId
+                  ? {
+                      ...item,
+                      status: ok ? 'completed' : 'failed',
+                      messageId: messageId ?? item.messageId,
+                      updatedAt: Date.now(),
+                    }
+                  : item
+              )
+            );
+          }
+          break;
+        }
+
+        case 'team.subtask.reassigned': {
+          const workItemId = typeof p.workItemId === 'string' ? p.workItemId : undefined;
+          const to = typeof p.to === 'string' ? (p.to as WorkItemRecord['owner']) : undefined;
+          if (workItemId) {
+            setWorkItems((prev) =>
+              prev.map((item) =>
+                item.id === workItemId
+                  ? { ...item, status: 'reassigned', owner: to ?? item.owner, updatedAt: Date.now() }
+                  : item
+              )
+            );
+          }
+          break;
+        }
+
+        case 'team.review': {
+          const runId = ev.runId ?? (typeof p.runId === 'string' ? p.runId : undefined);
+          if (runId && typeof p.artifactMd === 'string') {
+            setRuns((prev) =>
+              prev.map((r) => (r.id === runId ? { ...r, artifactMd: p.artifactMd as string } : r))
+            );
+          }
+          break;
+        }
+
+        case 'team.converged': {
+          const runId = ev.runId ?? (typeof p.runId === 'string' ? p.runId : undefined);
+          if (runId && typeof p.artifactMd === 'string') {
+            setRuns((prev) =>
+              prev.map((r) => (r.id === runId ? { ...r, artifactMd: p.artifactMd as string } : r))
+            );
+          }
+          break;
+        }
+
         case 'sync_required':
           break;
       }
@@ -829,6 +994,7 @@ export function App() {
       setRuns([]);
       setRounds([]);
       setMessages([]);
+      setWorkItems([]);
       setLatestSeq(0);
       return;
     }
@@ -865,6 +1031,16 @@ export function App() {
     }
   }, [latestSeq]);
 
+  // Keep an open agent inspector in sync with live streamed output
+  useEffect(() => {
+    setFullscreenItem((prev) => {
+      if (!prev || prev.kind !== 'markdown' || !prev.messageId) return prev;
+      const live = messages.find((m) => m.id === prev.messageId);
+      if (!live || live.content === prev.markdown) return prev;
+      return { ...prev, markdown: live.content };
+    });
+  }, [messages]);
+
   // Derived active run
   const activeRun = useMemo(() => {
     for (let i = runs.length - 1; i >= 0; i--) {
@@ -899,8 +1075,39 @@ export function App() {
     [activeThreadId]
   );
 
+  const applyIntent = useCallback(
+    (next: ComposerIntent) => {
+      setIntent(next);
+      writeStoredIntent(activeThreadId, next);
+      const nextMode = intentToRunMode(next);
+      if (next === 'single') {
+        setSelectedAgents((prev) => {
+          const picked = prev[0] ?? listReadyProviders(providers)[0] ?? 'claude';
+          const only = [picked];
+          void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: only });
+          return only;
+        });
+        return;
+      }
+      if (next === 'team') {
+        const ready = listReadyProviders(providers);
+        const agents = ready.length > 0 ? ready : selectedAgents;
+        setSelectedAgents(agents);
+        void persistThreadDefaults({ defaultMode: 'collaborate', defaultAgents: agents });
+        return;
+      }
+      void persistThreadDefaults({ defaultMode: nextMode });
+    },
+    [activeThreadId, persistThreadDefaults, providers, selectedAgents]
+  );
+
   const handleToggleAgent = (id: ProviderId) => {
     agentSelectionLockedRef.current = true;
+    if (intent === 'single') {
+      setSelectedAgents([id]);
+      void persistThreadDefaults({ defaultAgents: [id], defaultMode: 'parallel' });
+      return;
+    }
     setSelectedAgents((prev) => {
       const exists = prev.includes(id);
       if (exists && prev.length === 1) {
@@ -923,6 +1130,7 @@ export function App() {
         relayConfig,
         profileId,
       });
+      writeStoredIntent(thread.id, intent);
       navigateToThread(thread.id);
       await refreshThreads();
     } catch (err) {
@@ -947,24 +1155,50 @@ export function App() {
           relayConfig,
         });
         targetThreadId = created.id;
+        writeStoredIntent(created.id, intent);
         navigateToThread(created.id);
         void refreshThreads();
       }
 
-      const effectiveAgents = mentionOverride ?? selectedAgents;
-      const res = await api.startRun(
-        targetThreadId,
-        {
-          prompt,
-          selectedAgents: effectiveAgents,
-          mode,
-          quality,
-          councilConfig: mode === 'council' ? councilConfig : undefined,
-          relayConfig: mode === 'relay' ? relayConfig : undefined,
-          attachments: attachments.length > 0 ? attachments : undefined,
-        },
-        generateIdempotencyKey()
-      );
+      const readyAgents = listReadyProviders(providers);
+      const startInput =
+        intent === 'auto'
+          ? {
+              prompt,
+              routing: 'auto' as const,
+              quality,
+              attachments: attachments.length > 0 ? attachments : undefined,
+            }
+          : intent === 'team'
+            ? {
+                prompt,
+                routing: 'manual' as const,
+                mode: 'collaborate' as const,
+                selectedAgents: readyAgents.length > 0 ? readyAgents : selectedAgents,
+                quality,
+                attachments: attachments.length > 0 ? attachments : undefined,
+              }
+            : intent === 'single'
+              ? {
+                  prompt,
+                  routing: 'manual' as const,
+                  mode: 'parallel' as const,
+                  selectedAgents: [selectedAgents[0] ?? readyAgents[0] ?? 'claude'],
+                  quality,
+                  attachments: attachments.length > 0 ? attachments : undefined,
+                }
+              : {
+                  prompt,
+                  routing: 'manual' as const,
+                  selectedAgents: mentionOverride ?? selectedAgents,
+                  mode,
+                  quality,
+                  councilConfig: mode === 'council' ? councilConfig : undefined,
+                  relayConfig: mode === 'relay' ? relayConfig : undefined,
+                  attachments: attachments.length > 0 ? attachments : undefined,
+                };
+
+      const res = await api.startRun(targetThreadId, startInput, generateIdempotencyKey());
 
       handleDraftChange('');
 
@@ -1007,6 +1241,25 @@ export function App() {
       pushToast('Stopping active run…');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to stop run');
+    }
+  };
+
+  const handleEscalateToTeam = async (runId: string) => {
+    setEscalatingRunId(runId);
+    try {
+      const res = await api.escalateToTeam(runId);
+      setRuns((prev) => (prev.some((r) => r.id === res.run.id) ? prev : [...prev, res.run]));
+      pushToast('Escalated to the team');
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        pushToast(err.actionHint ? `${err.message} — ${err.actionHint}` : err.message, {
+          durationMs: 6000,
+        });
+      } else {
+        pushToast(err instanceof Error ? err.message : 'Could not escalate to team');
+      }
+    } finally {
+      setEscalatingRunId(null);
     }
   };
 
@@ -1099,6 +1352,7 @@ export function App() {
     setRuns([]);
     setRounds([]);
     setMessages([]);
+    setWorkItems([]);
     pushToast('Signed out and wiped local cache');
   };
 
@@ -1227,12 +1481,17 @@ export function App() {
           runs={runs}
           rounds={rounds}
           messages={messages}
+          workItems={workItems}
           providers={providers}
-          onApplyPreset={(nextMode, nextAgents) => {
+          escalatingRunId={escalatingRunId}
+          onApplyPreset={(nextIntent, nextAgents) => {
             agentSelectionLockedRef.current = true;
-            setMode(nextMode);
+            applyIntent(nextIntent);
             setSelectedAgents(nextAgents);
-            void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: nextAgents });
+            void persistThreadDefaults({
+              defaultMode: intentToRunMode(nextIntent),
+              defaultAgents: nextAgents,
+            });
           }}
           onExpand={setFullscreenItem}
           onProceedRun={(runId) =>
@@ -1275,6 +1534,7 @@ export function App() {
                 pushToast(err instanceof Error ? err.message : 'Could not add agent')
               )
           }
+          onEscalateToTeam={(runId) => void handleEscalateToTeam(runId)}
           onResumeRelay={(runId, action) =>
             void api
               .resumeRelay(runId, action)
@@ -1326,18 +1586,21 @@ export function App() {
         {/* Thumb-Zone Bottom Dock */}
         <section className="bottom-dock" aria-label="Agent controls and composer">
           <div className="dock-inner">
-            <AgentPickerBar
-              selectedAgents={selectedAgents}
-              providers={providers}
-              mentionOverride={mentionOverride}
-              disabled={Boolean(activeRun)}
-              onToggleAgent={handleToggleAgent}
-            />
+            {showsAgentPicker(intent) && (
+              <AgentPickerBar
+                selectedAgents={selectedAgents}
+                providers={providers}
+                mentionOverride={mentionOverride}
+                disabled={Boolean(activeRun)}
+                singleSelect={intent === 'single'}
+                onToggleAgent={handleToggleAgent}
+              />
+            )}
 
             <Composer
               threadId={activeThreadId}
               draft={draft}
-              mode={mode}
+              intent={intent}
               quality={quality}
               selectedAgents={mentionOverride ?? selectedAgents}
               providers={providers}
@@ -1357,15 +1620,17 @@ export function App() {
       {/* Native <dialog> Modals */}
       <ModeSheet
         open={modeSheetOpen}
-        mode={mode}
+        intent={intent}
         quality={quality}
         selectedAgents={selectedAgents}
+        providers={providers}
         councilConfig={councilConfig}
         relayConfig={relayConfig}
         onClose={() => setModeSheetOpen(false)}
-        onChangeMode={(next) => {
-          setMode(next);
-          void persistThreadDefaults({ defaultMode: next });
+        onChangeIntent={applyIntent}
+        onChangeSingleAgent={(agentId) => {
+          setSelectedAgents([agentId]);
+          void persistThreadDefaults({ defaultAgents: [agentId], defaultMode: 'parallel' });
         }}
         onChangeQuality={(next) => {
           setQuality(next);

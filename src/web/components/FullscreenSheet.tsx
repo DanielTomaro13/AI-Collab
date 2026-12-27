@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeTableHtml } from '../lib/markdown.js';
 import { CloseIcon, CopyIcon } from './Icons.js';
-import type { FullscreenContent } from './MarkdownView.js';
+import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
 
 interface FullscreenSheetProps {
   item: FullscreenContent | null;
@@ -84,6 +84,15 @@ export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps
             className="table-scroll-wrap"
             dangerouslySetInnerHTML={{ __html: sanitizedTableHtml }}
           />
+        )}
+        {item?.kind === 'markdown' && (
+          <div className="fullscreen-markdown">
+            {item.markdown?.trim() ? (
+              <MarkdownView content={item.markdown} onToast={onToast} />
+            ) : (
+              <p className="option-card-desc">Waiting for this agent to stream output…</p>
+            )}
+          </div>
         )}
       </div>
     </dialog>

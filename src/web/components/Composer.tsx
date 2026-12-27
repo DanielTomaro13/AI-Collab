@@ -4,12 +4,17 @@ import type {
   ProviderHealth,
   ProviderId,
   QualityTier,
-  RunMode,
   RunRecord,
 } from '../../shared/types.js';
-import { AGENT_META, MODE_LABELS, isRunActive } from '../lib/format.js';
+import {
+  AGENT_META,
+  composerPillLabel,
+  isRunActive,
+  listReadyProviders,
+  type ComposerIntent,
+} from '../lib/format.js';
 import { resizeImageFile } from '../lib/image-resize.js';
-import { CloseIcon, PhotoIcon, SendIcon, SlidersIcon, StopIcon } from './Icons.js';
+import { CloseIcon, PhotoIcon, SendIcon, StopIcon } from './Icons.js';
 
 interface PendingAttachment {
   id: string;
@@ -20,7 +25,7 @@ interface PendingAttachment {
 interface ComposerProps {
   threadId: string | null;
   draft: string;
-  mode: RunMode;
+  intent: ComposerIntent;
   quality: QualityTier;
   selectedAgents: ProviderId[];
   providers: ProviderHealth[];
@@ -39,9 +44,16 @@ function isCoarsePointer(): boolean {
   return window.matchMedia('(pointer: coarse)').matches;
 }
 
+function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string {
+  if (pausedOnError) return 'Run paused — Retry, Skip, or Stop';
+  if (run?.mode === 'collaborate') return 'Steer the team…';
+  if (run?.mode === 'council') return 'Steer Round 2 (optional)...';
+  return 'Queue steer note...';
+}
+
 export function Composer({
   draft,
-  mode,
+  intent,
   quality,
   selectedAgents,
   providers,
@@ -63,8 +75,9 @@ export function Composer({
   const running = isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
+  const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
+  const readyAgents = listReadyProviders(providers);
 
-  // Auto-grow textarea cleanly without inline style attrs in JSX
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -73,14 +86,24 @@ export function Composer({
     el.rows = lineCount;
   }, [currentValue]);
 
+  const imageCheckAgents = useMemo(() => {
+    if (intent === 'auto' || intent === 'team') {
+      return readyAgents.length > 0 ? readyAgents : selectedAgents;
+    }
+    if (intent === 'single') {
+      return selectedAgents.slice(0, 1);
+    }
+    return selectedAgents;
+  }, [intent, readyAgents, selectedAgents]);
+
   const textOnlyAgents = useMemo(() => {
     if (attachments.length === 0) return [];
     const healthMap = new Map(providers.map((p) => [p.provider, p]));
-    return selectedAgents.filter((id) => {
+    return imageCheckAgents.filter((id) => {
       const h = healthMap.get(id);
       return h && !h.capabilities.supportsImages;
     });
-  }, [attachments.length, providers, selectedAgents]);
+  }, [attachments.length, imageCheckAgents, providers]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -107,6 +130,11 @@ export function Composer({
     }
   };
 
+  const canSend =
+    Boolean(draft.trim()) &&
+    !sending &&
+    (intent === 'auto' || intent === 'team' || selectedAgents.length > 0);
+
   const handleSubmit = async () => {
     if (running) {
       if (pausedOnError) return;
@@ -130,14 +158,20 @@ export function Composer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // On touch devices (pointer: coarse), Enter ALWAYS inserts newline so voice dictation never auto-submits
     if (e.key === 'Enter' && !e.shiftKey && !isCoarsePointer()) {
       e.preventDefault();
       void handleSubmit();
     }
   };
 
-  const modeShort = MODE_LABELS[mode].short;
+  const idlePlaceholder =
+    intent === 'auto' || intent === 'team'
+      ? 'Ask anything…'
+      : `Ask ${
+          selectedAgents.length > 0
+            ? selectedAgents.map((id) => AGENT_META[id].shortName).join(', ')
+            : 'agents'
+        }…`;
 
   return (
     <div className="field-group">
@@ -173,10 +207,10 @@ export function Composer({
               type="button"
               className="mode-pill-btn"
               onClick={onOpenModeSheet}
-              aria-label={`Mode: ${MODE_LABELS[mode].label}, Quality: ${quality}`}
+              aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
             >
-              <SlidersIcon size={15} />
-              <span>{modeShort}</span>
+              <span>{pillLabel}</span>
+              <span aria-hidden="true">▾</span>
               {quality === 'deep' && <span className="role-pill">Deep</span>}
             </button>
 
@@ -207,15 +241,7 @@ export function Composer({
             rows={1}
             className="composer-textarea"
             aria-label={running ? 'Steer active run' : 'Message prompt'}
-            placeholder={
-              running
-                ? pausedOnError
-                  ? 'Run paused — Retry, Skip, or Stop'
-                  : activeRun?.mode === 'council'
-                    ? 'Steer Round 2 (optional)...'
-                    : 'Queue steer note...'
-                : `Ask ${selectedAgents.length > 0 ? selectedAgents.map((id) => AGENT_META[id].shortName).join(', ') : 'agents'}…`
-            }
+            placeholder={running ? steerPlaceholder(activeRun, pausedOnError) : idlePlaceholder}
             value={currentValue}
             disabled={pausedOnError}
             onChange={(e) =>
@@ -239,27 +265,29 @@ export function Composer({
           <>
             <button
               type="button"
-              className="composer-send-btn"
+              className="composer-send-btn composer-steer-btn"
               disabled={pausedOnError || !steerText.trim() || submittingSteer}
               onClick={() => void handleSubmit()}
+              aria-label="Queue steer"
             >
-              Queue Steer
+              <SendIcon size={16} />
+              <span className="desktop-only">Queue Steer</span>
             </button>
             <button
               type="button"
               className="composer-stop-btn"
               onClick={onStopRun}
-              aria-label="Stop active run"
+              aria-label="Stop run"
             >
               <StopIcon size={14} />
-              Stop
+              <span className="desktop-only">Stop</span>
             </button>
           </>
         ) : (
           <button
             type="button"
             className="composer-send-btn"
-            disabled={!draft.trim() || sending || selectedAgents.length === 0}
+            disabled={!canSend}
             onClick={() => void handleSubmit()}
             aria-label="Send prompt"
           >

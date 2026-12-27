@@ -1,14 +1,22 @@
 import {
   PROVIDER_IDS,
+  RouteDecisionSchema,
+  TeamPlanSchema,
+  TeamReviewSchema,
   type CouncilLens,
   type CritiqueVerdict,
   type MessageRecord,
   type ProviderHealth,
   type ProviderId,
+  type RouteDecision,
   type RunMode,
   type RunRecord,
   type RunRoundRecord,
   type SynthesisVerdict,
+  type TaskClass,
+  type TeamPlan,
+  type TeamReview,
+  type WorkItemRecord,
 } from '../../shared/types.js';
 
 export interface AgentMeta {
@@ -43,6 +51,16 @@ export const AGENT_META: Record<ProviderId, AgentMeta> = {
   },
 };
 
+export const COMPOSER_INTENTS = [
+  'auto',
+  'team',
+  'single',
+  'parallel',
+  'council',
+  'relay',
+] as const;
+export type ComposerIntent = (typeof COMPOSER_INTENTS)[number];
+
 export const MODE_LABELS: Record<RunMode, { label: string; short: string; desc: string }> = {
   parallel: {
     label: 'Ask Selected',
@@ -64,6 +82,36 @@ export const MODE_LABELS: Record<RunMode, { label: string; short: string; desc: 
     short: 'Team',
     desc: 'Plan, specialist work, cross-review, and a converged answer',
   },
+};
+
+export const TASK_CLASS_LABELS: Record<TaskClass, string> = {
+  coding: 'Coding task',
+  reasoning: 'Reasoning task',
+  research: 'Research task',
+  current_events: 'Current events',
+  creative: 'Creative task',
+  multimodal: 'Image task',
+  chat: 'Quick chat',
+  other: 'General task',
+};
+
+export const COLLABORATE_PHASES = [
+  'plan',
+  'specialists',
+  'review',
+  'revision',
+  'converge',
+  'done',
+] as const;
+export type CollaborateUiPhase = (typeof COLLABORATE_PHASES)[number];
+
+export const COLLABORATE_PHASE_LABELS: Record<CollaborateUiPhase, string> = {
+  plan: 'Planning',
+  specialists: 'Specialists working',
+  review: 'Cross-review & patching',
+  revision: 'Targeted revision',
+  converge: 'Converging final answer',
+  done: 'Team answer ready',
 };
 
 export const LENS_LABELS: Record<CouncilLens, { label: string; desc: string }> = {
@@ -203,6 +251,278 @@ export function parseCritiqueVerdict(json: string | null | undefined): CritiqueV
   } catch {
     return null;
   }
+}
+
+export function parseRouteDecision(value: unknown): RouteDecision | null {
+  const parsed = RouteDecisionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function readRunRouteDecision(run: RunRecord | null | undefined): RouteDecision | null {
+  if (!run) return null;
+  return parseRouteDecision(run.configSnapshot?.routing);
+}
+
+export function parseTeamPlan(json: string | null | undefined): TeamPlan | null {
+  if (!json) return null;
+  try {
+    const parsed = TeamPlanSchema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseTeamReview(json: string | null | undefined): TeamReview | null {
+  if (!json) return null;
+  try {
+    const parsed = TeamReviewSchema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isComposerIntent(value: unknown): value is ComposerIntent {
+  return typeof value === 'string' && (COMPOSER_INTENTS as readonly string[]).includes(value);
+}
+
+export function intentToRunMode(intent: ComposerIntent): RunMode {
+  if (intent === 'team') return 'collaborate';
+  if (intent === 'council' || intent === 'relay' || intent === 'parallel') return intent;
+  return 'parallel';
+}
+
+export function runModeToIntent(mode: RunMode): ComposerIntent {
+  if (mode === 'collaborate') return 'team';
+  if (mode === 'council' || mode === 'relay' || mode === 'parallel') return mode;
+  return 'auto';
+}
+
+export function showsAgentPicker(intent: ComposerIntent): boolean {
+  return intent !== 'auto' && intent !== 'team';
+}
+
+export function listReadyProviders(providers: ProviderHealth[]): ProviderId[] {
+  if (providers.length === 0) return [...PROVIDER_IDS];
+  const mockMode = providers.some((p) => p.transport === 'mock');
+  const ready = PROVIDER_IDS.filter((id) => {
+    const health = providers.find((p) => p.provider === id);
+    if (!health) return mockMode;
+    return Boolean(health.enabled && health.ready);
+  });
+  if (ready.length > 0) return ready;
+  return mockMode ? [...PROVIDER_IDS] : [];
+}
+
+export function composerPillLabel(opts: {
+  intent: ComposerIntent;
+  providers: ProviderHealth[];
+  selectedAgents: ProviderId[];
+}): string {
+  const { intent, providers, selectedAgents } = opts;
+  if (intent === 'auto') {
+    const ready = listReadyProviders(providers);
+    if (ready.length === 1 && ready[0]) {
+      return `Auto (${AGENT_META[ready[0]].name})`;
+    }
+    return 'Auto';
+  }
+  if (intent === 'team') return 'Team';
+  if (intent === 'single') {
+    const picked = selectedAgents[0];
+    return picked ? AGENT_META[picked].name : 'Single';
+  }
+  return MODE_LABELS[intentToRunMode(intent)].short;
+}
+
+export function formatRoutingBadgeLabel(run: RunRecord): string | null {
+  const decision = readRunRouteDecision(run);
+  const singleAgent =
+    run.selectedAgents.length === 1 ? run.selectedAgents[0] : decision?.provider ?? null;
+  if (!singleAgent && decision?.outcome !== 'single') return null;
+  if (run.mode !== 'parallel' && decision?.outcome !== 'single') return null;
+  if (run.selectedAgents.length > 1) return null;
+
+  const agentId = singleAgent ?? run.selectedAgents[0];
+  if (!agentId) return null;
+  const agentName = AGENT_META[agentId].name;
+  const detail = decision?.reason?.trim() || (decision ? TASK_CLASS_LABELS[decision.taskClass] : '');
+  if (decision?.policy === 'auto') {
+    return detail ? `Auto → ${agentName} · ${detail}` : `Auto → ${agentName}`;
+  }
+  return detail ? `${agentName} · ${detail}` : `${agentName} · Single model`;
+}
+
+export function shouldShowRoutingBadge(run: RunRecord): boolean {
+  if (run.mode !== 'parallel') return false;
+  if (run.selectedAgents.length !== 1) return false;
+  const decision = readRunRouteDecision(run);
+  if (decision?.policy === 'auto') return true;
+  return run.selectedAgents.length === 1;
+}
+
+export function countHealthyProviders(providers: ProviderHealth[]): number {
+  return listReadyProviders(providers).length;
+}
+
+export function deriveCollaboratePhase(
+  run: RunRecord,
+  rounds: RunRoundRecord[],
+  messages: MessageRecord[],
+  workItems: WorkItemRecord[] = []
+): CollaborateUiPhase {
+  if (!isRunActive(run.status)) return 'done';
+
+  const streaming = [...messages].reverse().find((m) => m.status === 'streaming');
+  if (streaming?.kind === 'team_converge' || streaming?.kind === 'reply') return 'converge';
+  if (streaming?.kind === 'team_revision') return 'revision';
+  if (streaming?.kind === 'team_review') return 'review';
+  if (streaming?.kind === 'subtask') return 'specialists';
+  if (workItems.some((item) => item.runId === run.id && item.status === 'running')) {
+    return 'specialists';
+  }
+  if (streaming?.kind === 'team_plan') return 'plan';
+
+  const running = [...rounds].reverse().find((r) => r.status === 'running' || r.status === 'pending');
+  const latest = running ?? rounds[rounds.length - 1];
+  const kind = latest?.roundKind;
+  if (kind === 'team_revision') return 'revision';
+  if (kind === 'team_converge') return 'converge';
+  if (kind === 'team_review') return 'review';
+  if (kind === 'subtask') return 'specialists';
+  if (kind === 'team_plan' || kind === 'direct') return kind === 'direct' ? 'converge' : 'plan';
+  if (messages.some((m) => m.kind === 'team_converge')) return 'converge';
+  if (messages.some((m) => m.kind === 'team_review')) return 'review';
+  if (messages.some((m) => m.kind === 'subtask' || m.kind === 'team_revision')) return 'specialists';
+  return 'plan';
+}
+
+export type TeamAgentLiveStatus = 'queued' | 'streaming' | 'done' | 'reassigned' | 'error';
+
+export interface TeamAgentRowModel {
+  agentId: ProviderId;
+  roleLabel: string;
+  title: string;
+  status: TeamAgentLiveStatus;
+  snippet: string;
+  message: MessageRecord | null;
+}
+
+function firstLineSnippet(text: string, max = 88): string {
+  const line = text
+    .split('\n')
+    .map((part) => part.replace(/^#+\s*/, '').trim())
+    .find((part) => part.length > 0);
+  if (!line) return '';
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+function workItemStatusToLive(status: WorkItemRecord['status']): TeamAgentLiveStatus {
+  if (status === 'running') return 'streaming';
+  if (status === 'completed') return 'done';
+  if (status === 'reassigned') return 'reassigned';
+  if (status === 'failed') return 'error';
+  return 'queued';
+}
+
+function messageStatusToLive(status: MessageRecord['status']): TeamAgentLiveStatus {
+  if (status === 'streaming') return 'streaming';
+  if (status === 'completed') return 'done';
+  if (status === 'error' || status === 'aborted' || status === 'interrupted') return 'error';
+  return 'queued';
+}
+
+export function buildTeamAgentRows(opts: {
+  run: RunRecord;
+  messages: MessageRecord[];
+  workItems: WorkItemRecord[];
+  phase: CollaborateUiPhase;
+}): TeamAgentRowModel[] {
+  const { run, messages, workItems, phase } = opts;
+  const plan = parseTeamPlan(run.planJson);
+  const runItems = workItems.filter((item) => item.runId === run.id);
+  const agentIds = new Set<ProviderId>(run.selectedAgents);
+  for (const item of runItems) agentIds.add(item.owner);
+  for (const msg of messages) {
+    if (msg.agentId) agentIds.add(msg.agentId);
+  }
+  if (phase === 'plan' && runItems.length === 0) {
+    const lead = run.moderatorAgent ?? run.selectedAgents[0];
+    if (lead) {
+      agentIds.clear();
+      agentIds.add(lead);
+    }
+  }
+
+  const rows: TeamAgentRowModel[] = [];
+  for (const agentId of PROVIDER_IDS) {
+    if (!agentIds.has(agentId)) continue;
+    const item = [...runItems].reverse().find((w) => w.owner === agentId);
+    const agentMessages = messages.filter((m) => m.agentId === agentId);
+    const latest = agentMessages[agentMessages.length - 1] ?? null;
+    const planSubtask = plan?.subtasks.find((st) => st.owner === agentId);
+
+    let status: TeamAgentLiveStatus = 'queued';
+    if (item) {
+      status = workItemStatusToLive(item.status);
+    } else if (latest) {
+      status = messageStatusToLive(latest.status);
+    } else if (phase === 'plan' && (run.moderatorAgent === agentId || agentId === run.selectedAgents[0])) {
+      status = messages.some((m) => m.kind === 'team_plan' && m.status === 'streaming')
+        ? 'streaming'
+        : 'queued';
+    }
+
+    if (phase === 'review' && latest?.kind === 'team_review') {
+      status = messageStatusToLive(latest.status);
+    }
+    if (phase === 'converge' && latest?.kind === 'team_converge') {
+      status = messageStatusToLive(latest.status);
+    }
+    if (phase === 'revision' && latest?.kind === 'team_revision') {
+      status = messageStatusToLive(latest.status);
+    }
+
+    const roleLabel =
+      item?.role ||
+      planSubtask?.role ||
+      latest?.stepRoleLabel ||
+      (phase === 'plan' && (run.moderatorAgent === agentId || latest?.kind === 'team_plan')
+        ? 'Lead'
+        : phase === 'review'
+          ? 'Reviewer'
+          : phase === 'converge' && latest?.kind === 'team_converge'
+            ? 'Converging'
+            : 'Specialist');
+
+    const title =
+      item?.title ||
+      planSubtask?.title ||
+      (latest?.kind === 'team_plan'
+        ? 'Work plan'
+        : latest?.kind === 'team_review'
+          ? 'Cross-review'
+          : latest?.kind === 'team_converge'
+            ? 'Final answer'
+            : AGENT_META[agentId].name);
+
+    rows.push({
+      agentId,
+      roleLabel,
+      title,
+      status,
+      snippet: latest?.content ? firstLineSnippet(latest.content) : '',
+      message: latest,
+    });
+  }
+  return rows;
+}
+
+export function teamworkStepCount(rounds: RunRoundRecord[], messages: MessageRecord[]): number {
+  if (rounds.length > 0) return rounds.length;
+  const kinds = new Set(messages.map((m) => m.kind));
+  return kinds.size;
 }
 
 export interface TurnGroup {
