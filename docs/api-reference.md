@@ -319,6 +319,6 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `TAILSCALE_FUNNEL_BLOCKED` | `403` | No | Request carried `Tailscale-Funnel-Request`; Funnel is permanently forbidden. |
 | `FORBIDDEN_HOST` | `403` | No | `Host` header not in `ALLOWED_HOSTS` / loopback allowlist. |
 | `CSRF_REJECTED` | `403` | No | Cross-site `Origin` or `Sec-Fetch-Site` rejected on mutating endpoint. |
-| `VALIDATION_ERROR` | `400` / `422` | No | Request body, query parameter, or model ID failed Zod validation. |
+| `VALIDATION_ERROR` | `400` / `409` / `422` | No | Request body, query parameter, or model ID failed Zod validation. Escalate also returns `409` when the source run is not `completed` or `completed_degraded`. |
 | `NOT_FOUND` | `404` | No | Thread, run, message, profile, session, or token not found. |
 | `INTERNAL_ERROR` | `500` | No | Unexpected server error (sanitized; stack traces are never returned to clients). |

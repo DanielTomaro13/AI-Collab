@@ -57,7 +57,7 @@ flowchart TB
 
 ## 2. Orchestration State Machine
 
-Every turn executes as a `run` row (`runs` table) guarded by a partial unique index (`idx_one_active_run_per_thread`) allowing at most one active run (`queued`, `running`, `waiting_steer`) per thread. Attempting to start a concurrent run returns `409 Conflict` with `{ activeRunId }` so a second device cleanly attaches to the live stream.
+Every turn executes as a `run` row (`runs` table) guarded by a partial unique index (`idx_one_active_run_per_thread`) allowing at most one active run (`queued`, `running`, `waiting_steer`, or `paused_on_error`) per thread. Attempting to start a concurrent run returns `409 Conflict` with `{ activeRunId }` so a second device cleanly attaches to the live stream.
 
 ```mermaid
 stateDiagram-v2
@@ -105,7 +105,7 @@ stateDiagram-v2
    - Auto or manual team execution: Plan & Decompose (`ai-collab-plan`) → parallel specialist `work_items` → attributed cross-review with `ai-collab-review` patches → optional single revision round → converged deliverable with `SynthesisVerdictSchema`.
    - If the plan says `execution: "solo"` or only one healthy participant remains, the lead answers once and the run finishes without specialist/review rounds.
    - Partial specialist failure reassigns the work item to the lead or fastest surviving agent and finishes `completed_degraded` instead of stalling.
-   - Steer Gate maps `plan → specialists`, `specialists → review`, and `review`/`revision → converge`. The PWA surfaces this flow as **Collaborate / Work Together**, with **`Escalate to Team →`** (`POST /api/runs/:id/escalate`) after a completed single-model answer and a **Teamwork** drawer for plan / subtask / review / converge progress.
+   - Steer Gate maps `plan → specialists`, `specialists → review`, and `review`/`revision → converge`. The PWA mode sheet labels this path **Work Together (Team)**. While a Collaborate run is live, the feed shows a **Team progress** card; after completion it shows the unified **Team answer** plus a **`Teamwork (N agents · M steps)`** drawer. **`Escalate to Team →`** (`POST /api/runs/:id/escalate`) appears on a completed single-model answer when at least two providers are ready.
 5. **Auto router (`routing: "auto"`):**
    - Default one-box path. Honors `@mentions`, skips the classifier when only one provider is healthy, uses a heuristic, and falls back to a Fast-LLM JSON classifier (`ROUTER_TIMEOUT_MS`, default `1800`, range `200`–`15000`; disable with `ROUTER_LLM_ENABLED=false`). Secret-guard runs **before** any router LLM call. Routable providers come from live `AdapterRegistry.getAllHealth(true)` plus `ProviderCircuitBreaker`; `supportsImages` and `supportsJsonSchema` steer multimodal picks and classifier selection. With two healthy providers, team runs use those two agents only.
 
