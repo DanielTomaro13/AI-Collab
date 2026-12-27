@@ -1693,6 +1693,19 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       return c.body(content);
     }
 
+    // Missing hashed/static files must 404. Falling back to index.html would
+    // return HTTP 200 text/html under a .js/.css URL; iOS PWAs can cache that
+    // response and Safari then refuses to execute it as a module (nosniff).
+    const looksLikeStaticFile =
+      reqPath.startsWith('/assets/') ||
+      reqPath.startsWith('/icons/') ||
+      /\.[a-zA-Z0-9]{1,10}$/.test(reqPath);
+    if (looksLikeStaticFile) {
+      c.header('Cache-Control', 'no-store');
+      applySecurityHeaders(c);
+      return c.text('Not Found', 404);
+    }
+
     // SPA fallback for `/` and `/t/*` (and other client routes without file extensions)
     const indexFile = resolveSafeStaticFile(canonicalPublicDir, '/index.html');
     if (indexFile) {
