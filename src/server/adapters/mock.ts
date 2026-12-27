@@ -229,6 +229,53 @@ function buildRouterJsonResponse(req: AdapterTurnRequest): string {
     return 'this is not json';
   }
 
+  if (/\brouter_fenced_json\b/i.test(userText)) {
+    return [
+      'Here is the classification.',
+      '```json',
+      JSON.stringify({
+        outcome: 'team',
+        agents: ['antigravity', 'claude', 'grok'],
+        resolvedMode: 'collaborate',
+        quality: 'fast',
+        taskClass: 'other',
+        confidence: 0.84,
+        reason: 'Mock fenced team classification',
+      }),
+      '```',
+    ].join('\n');
+  }
+
+  if (/\brouter_multi_fence\b/i.test(userText)) {
+    return [
+      'Example only:',
+      '```json',
+      JSON.stringify({
+        outcome: 'single',
+        provider: 'grok',
+        agents: ['grok'],
+        resolvedMode: 'parallel',
+        quality: 'fast',
+        taskClass: 'chat',
+        confidence: 0.2,
+        reason: 'Decoy fence',
+      }),
+      '```',
+      'Actual decision:',
+      '```json',
+      JSON.stringify({
+        outcome: 'team',
+        agents: ['antigravity', 'claude'],
+        resolvedMode: 'collaborate',
+        quality: 'fast',
+        taskClass: 'other',
+        confidence: 0.88,
+        reason: 'Mock last-fence team classification',
+      }),
+      '```',
+    ].join('\n');
+  }
+
   if (/\brouter_force_team\b/i.test(userText) || /\b(work together|architecture|design and implement)\b/i.test(lower)) {
     return JSON.stringify({
       outcome: 'team',
@@ -270,6 +317,40 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
   const topic = extractTopicSnippet(req.prompt);
   if (/\bcollab_invalid_plan\b/i.test(req.prompt)) {
     return `### Plan\n\nWe will split **${topic}** across the team without a valid trailer.`;
+  }
+
+  if (/\bcollab_json_fence_plan\b/i.test(req.prompt)) {
+    const plan = {
+      goal: `Produce a unified answer for ${topic}.`,
+      execution: 'team',
+      needsRevisionRound: false,
+      successCriteria: ['Cover architecture and review'],
+      subtasks: [
+        {
+          id: 's1',
+          title: 'Architecture',
+          owner: 'claude',
+          role: 'Architect',
+          instructions: 'Design the module boundaries and invariants.',
+          dependsOn: [],
+        },
+        {
+          id: 's2',
+          title: 'Risk review',
+          owner: 'grok',
+          role: 'Critic',
+          instructions: 'Identify failure modes and operational risks.',
+          dependsOn: [],
+        },
+      ],
+      sharedArtifactOutline: ['Architecture', 'Risk review'],
+    };
+    return [
+      'Plan follows.',
+      '```json',
+      JSON.stringify(plan, null, 2),
+      '```',
+    ].join('\n');
   }
 
   if (/\bcollab_solo_plan\b/i.test(req.prompt)) {

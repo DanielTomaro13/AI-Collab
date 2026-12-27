@@ -34,7 +34,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { HookRegistry } from '../hooks/registry.js';
-import { createLogger, type Logger } from '../logger.js';
+import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
   ROOM_BRIEF_MAX_CHARS,
@@ -651,6 +651,26 @@ export class OrchestrationEngine {
     const sanitizedPrompt = hookResult.context.prompt;
     const notices = [...hookResult.notices];
 
+    if (mode === 'collaborate' && selectedAgents.length === 1) {
+      notices.push(
+        `Collaborate needs at least two healthy providers; continuing with a solo plan using ${PROVIDER_DISPLAY_NAMES[selectedAgents[0]!]}.`,
+      );
+    }
+
+    if (opts.attachments && opts.attachments.length > 0) {
+      const apiImageAgents = selectedAgents.filter(
+        (id) =>
+          !this.adapters.getCapabilities(id).supportsImages && this.adapters.hasApiFallback(id),
+      );
+      if (apiImageAgents.length > 0) {
+        notices.push(
+          `Image attachments require a vision-capable transport; sending images via API for ${apiImageAgents
+            .map((id) => PROVIDER_DISPLAY_NAMES[id])
+            .join(', ')}.`,
+        );
+      }
+    }
+
     // 6. Atomically create user message + run (enforcing Idempotency-Key & single active run lock)
     const runId = crypto.randomUUID();
     const userMsgId = crypto.randomUUID();
@@ -796,7 +816,7 @@ export class OrchestrationEngine {
       // Wait briefly for graceful finalization (bounded so HTTP stop never hangs)
       await Promise.race([
         handle.completion,
-        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        new Promise<void>((resolve) => setTimeout(resolve, 4500)),
       ]);
 
       return this.repo.getRun(runId) ?? {
@@ -1774,7 +1794,8 @@ export class OrchestrationEngine {
         thread.briefMd.trim().length > 0 ? `${thread.briefMd.trim()}\n\n${patchText}` : patchText,
         ROOM_BRIEF_MAX_CHARS,
       );
-      this.repo.updateBrief(threadId, nextBrief);
+      const guardedBrief = applySecretGuardToStoredText(nextBrief, this.config.secretGuardMode);
+      this.repo.updateBrief(threadId, guardedBrief.text);
 
       this.eventBus.publish({
         threadId,
@@ -1782,7 +1803,7 @@ export class OrchestrationEngine {
         type: 'brief.updated',
         payload: {
           threadId,
-          briefMd: nextBrief,
+          briefMd: guardedBrief.text,
           sourceMessageId: messageId,
         },
       });
@@ -1791,7 +1812,7 @@ export class OrchestrationEngine {
         message: resolved.message,
         decisionCard: resolved.decisionCard,
         action: 'apply_brief',
-        briefMd: nextBrief,
+        briefMd: guardedBrief.text,
       };
     }
 
@@ -1972,10 +1993,22 @@ export class OrchestrationEngine {
   // Mode 1: Parallel
   // ---------------------------------------------------------------------------
 
+  private async failIfThreadMissing(handle: ActiveRunHandle): Promise<boolean> {
+    if (this.repo.getThread(handle.threadId)) return false;
+    if (this.repo.getRun(handle.runId)) {
+      const aborted = handle.abortController.signal.aborted;
+      await this.finalizeRunAndPostProcess(handle, aborted ? 'aborted' : 'failed', {
+        errorCode: aborted ? ERROR_CODES.RUN_ABORTED : ERROR_CODES.NOT_FOUND,
+        errorMessage: aborted ? (handle.stopReason ?? 'Run aborted by user') : 'Thread not found.',
+      });
+    }
+    return true;
+  }
+
   private async executeParallel(handle: ActiveRunHandle): Promise<void> {
     handle.phase = 'parallel';
-    const thread = this.repo.getThread(handle.threadId);
-    if (!thread) return;
+    if (await this.failIfThreadMissing(handle)) return;
+    const thread = this.repo.getThread(handle.threadId)!;
 
     const round = this.repo.createRound({
       runId: handle.runId,
@@ -2100,8 +2133,8 @@ export class OrchestrationEngine {
       return;
     }
 
-    const thread = this.repo.getThread(handle.threadId);
-    if (!thread) return;
+    if (await this.failIfThreadMissing(handle)) return;
+    const thread = this.repo.getThread(handle.threadId)!;
 
     // --- Round 1: Isolated Independent Drafts ---
     handle.phase = 'r1';
@@ -2343,8 +2376,8 @@ export class OrchestrationEngine {
     roundKind: 'critique' | 'rebuttal',
   ): Promise<CritiqueResultEntry[]> {
     handle.phase = 'r2';
-    const thread = this.repo.getThread(handle.threadId);
-    if (!thread) return [];
+    if (await this.failIfThreadMissing(handle)) return [];
+    const thread = this.repo.getThread(handle.threadId)!;
 
     // Consume any queued R2 steers and broadcast `steer.applied`
     const steers = handle.pendingR2Steers.splice(0, handle.pendingR2Steers.length);
@@ -2531,8 +2564,8 @@ export class OrchestrationEngine {
     roundIndex: number,
   ): Promise<void> {
     handle.phase = 'synthesis';
-    const thread = this.repo.getThread(handle.threadId);
-    if (!thread) return;
+    if (await this.failIfThreadMissing(handle)) return;
+    const thread = this.repo.getThread(handle.threadId)!;
 
     // Consume any late steers promoted to synthesis (plus any remaining R2 steers).
     // Next-round steers stay persisted for +1 Round and are not applied here.
@@ -2671,6 +2704,7 @@ export class OrchestrationEngine {
         quality: handle.quality,
         systemPrompt: finalSystemPrompt,
         prompt: finalPrompt,
+        attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
         verdictSchema: SynthesisVerdictSchema,
@@ -2869,8 +2903,8 @@ export class OrchestrationEngine {
 
   private async executeCollaborate(handle: ActiveRunHandle): Promise<void> {
     handle.phase = 'plan';
-    const thread = this.repo.getThread(handle.threadId);
-    if (!thread) return;
+    if (await this.failIfThreadMissing(handle)) return;
+    const thread = this.repo.getThread(handle.threadId)!;
 
     const healthyNow = (await listRoutableProviders(this.adapters)).map((p) => p.id);
     const participants = handle.selectedAgents.filter((id) => healthyNow.includes(id));
@@ -3057,6 +3091,14 @@ export class OrchestrationEngine {
         signal: handle.abortController.signal,
         tracer: handle.tracer,
       });
+      if (handle.abortController.signal.aborted || soloOutcome.aborted) {
+        this.repo.updateRoundStatus(soloRound.id, 'aborted');
+        await this.finalizeRunAndPostProcess(handle, 'aborted', {
+          errorCode: ERROR_CODES.RUN_ABORTED,
+          errorMessage: handle.stopReason ?? 'Run aborted by user',
+        });
+        return;
+      }
       this.repo.updateRoundStatus(soloRound.id, soloOutcome.ok ? 'completed' : 'failed');
       if (!soloOutcome.ok) {
         await this.finalizeRunAndPostProcess(handle, 'failed', {
@@ -3332,6 +3374,7 @@ export class OrchestrationEngine {
           quality: handle.quality,
           systemPrompt: buildTeamReviewSystemPrompt({ nonce, agentId }),
           prompt: promptParts.join('\n\n'),
+          attachments: handle.attachments,
           signal: handle.abortController.signal,
           tracer: handle.tracer,
           verdictSchema: undefined,
@@ -3340,6 +3383,26 @@ export class OrchestrationEngine {
         return { agentId, ok: outcome.ok, review: extracted.verdict, text: outcome.cleanText };
       }),
     );
+
+    if (handle.abortController.signal.aborted) {
+      this.repo.updateRoundStatus(reviewRound.id, 'aborted');
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.completed',
+        payload: {
+          roundId: reviewRound.id,
+          roundIndex: 3,
+          roundKind: 'team_review',
+          status: 'aborted',
+        },
+      });
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
 
     const parsedReviews = reviewOutcomes
       .map((r) => r.review)
@@ -3493,10 +3556,31 @@ export class OrchestrationEngine {
       quality: handle.quality,
       systemPrompt: buildTeamConvergeSystemPrompt({ nonce: convergeNonce, participants }),
       prompt: convergePrompt,
+      attachments: handle.attachments,
       signal: handle.abortController.signal,
       tracer: handle.tracer,
       verdictSchema: SynthesisVerdictSchema,
     });
+
+    if (handle.abortController.signal.aborted || convergeOutcome.aborted) {
+      this.repo.updateRoundStatus(convergeRound.id, 'aborted');
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.completed',
+        payload: {
+          roundId: convergeRound.id,
+          roundIndex: convergeRoundIndex,
+          roundKind: 'team_converge',
+          status: 'aborted',
+        },
+      });
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
 
     this.repo.updateRoundStatus(convergeRound.id, convergeOutcome.ok ? 'completed' : 'failed');
     this.eventBus.publish({
@@ -3634,8 +3718,8 @@ export class OrchestrationEngine {
     skippedSteps: SkippedRelayStepInfo[],
   ): Promise<void> {
     handle.phase = 'relay';
-    const thread = this.repo.getThread(handle.threadId);
-    if (!thread) return;
+    if (await this.failIfThreadMissing(handle)) return;
+    const thread = this.repo.getThread(handle.threadId)!;
 
     const steps = handle.relayConfig;
     if (steps.length === 0) {
@@ -4001,6 +4085,10 @@ export class OrchestrationEngine {
         errorCode = ERROR_CODES.BUDGET_EXCEEDED;
         errorMessage = `Run spend cap ($${this.config.maxRunCostUsd.toFixed(2)}) exceeded.`;
       } else {
+        const needsImageApiFallback =
+          Boolean(opts.attachments && opts.attachments.length > 0) &&
+          !this.adapters.getCapabilities(opts.agentId).supportsImages &&
+          this.adapters.hasApiFallback(opts.agentId);
         const baseRequest: AdapterTurnRequest = {
           runId: opts.runId,
           threadId: opts.threadId,
@@ -4036,7 +4124,7 @@ export class OrchestrationEngine {
           for await (const ev of this.adapters.streamTurn({
             request: finalRequest,
             messageId: opts.message.id,
-            forceApiFallback: opts.forceApiFallback,
+            forceApiFallback: Boolean(opts.forceApiFallback || needsImageApiFallback),
           })) {
             if (ev.type === 'thinking_delta') {
               if (ev.text) {
@@ -4253,7 +4341,9 @@ export class OrchestrationEngine {
 
     // Error outcome
     const finalCode = errorCode ?? ERROR_CODES.INTERNAL_ERROR;
-    const finalDetail = errorMessage ?? 'Provider failed to produce a response.';
+    const finalDetail = sanitizePublicErrorDetail(
+      errorMessage ?? 'Provider failed to produce a response.',
+    );
     const actionHint = getActionHint(finalCode, opts.agentId, resetsAtMs);
 
     const finalized =
@@ -4666,7 +4756,13 @@ export class OrchestrationEngine {
   ): void {
     this.repo.updateRunStatus(handle.runId, status, {
       ...(extra?.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
-      ...(extra?.errorMessage !== undefined ? { errorMessage: extra.errorMessage } : {}),
+      ...(extra?.errorMessage !== undefined
+        ? {
+            errorMessage: extra.errorMessage
+              ? sanitizePublicErrorDetail(extra.errorMessage)
+              : extra.errorMessage,
+          }
+        : {}),
     });
 
     this.eventBus.publish({

@@ -1046,7 +1046,14 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/threads', authed, async (c) => {
     const body = await parseJsonBody(c, CreateThreadSchema);
-    const thread = repo.createThread(body);
+    const guardedBrief =
+      body.briefMd !== undefined
+        ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
+        : undefined;
+    const thread = repo.createThread({
+      ...body,
+      ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
+    });
     return c.json({ thread }, 201);
   });
 

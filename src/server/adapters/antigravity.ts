@@ -391,6 +391,16 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     req: AdapterTurnRequest,
     runtimeOpts?: StreamTurnRuntimeOptions,
   ): AsyncGenerator<AdapterEvent, void, void> {
+    if (req.attachments && req.attachments.length > 0) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: 'Antigravity CLI chat-only transport cannot receive image attachments.',
+        retryable: false,
+      };
+      return;
+    }
+
     const startedAt = Date.now();
     const providerCfg = this.config.providers.antigravity;
     const rawModel =
@@ -724,6 +734,13 @@ export class AntigravityApiAdapter implements ProviderAdapter {
             attachmentId: att.id,
             error: err instanceof Error ? err.message : String(err),
           });
+          yield {
+            type: 'error',
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: `Failed to read image attachment "${att.filename}".`,
+            retryable: false,
+          };
+          return;
         }
       }
     }

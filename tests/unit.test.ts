@@ -22,6 +22,8 @@ import {
 import {
   deanonymizeCritiqueVerdict,
   escapeXmlDelimiter,
+  extractFencedTrailer,
+  extractJsonObject,
   extractVerdictTrailer,
   fencePeerOutput,
   generateNonce,
@@ -32,6 +34,7 @@ import { parseMentions } from '../src/shared/mentions.js';
 import {
   CritiqueVerdictSchema,
   SynthesisVerdictSchema,
+  TeamPlanSchema,
   type MessageRecord,
   type ProfileRecord,
   type ProviderId,
@@ -698,6 +701,50 @@ describe('extractVerdictTrailer', () => {
     const resMissing = extractVerdictTrailer(plainProse, CritiqueVerdictSchema);
     expect(resMissing.verdict).toBeNull();
     expect(resMissing.cleanText).toBe(plainProse);
+  });
+
+  it('parses router JSON wrapped in markdown fences or surrounding prose', () => {
+    const fenced = [
+      'Sure, here is the route.',
+      '```json',
+      '{"outcome":"team","taskClass":"coding","confidence":0.8,"reason":"Needs a team"}',
+      '```',
+    ].join('\n');
+    expect(extractJsonObject(fenced)).toMatchObject({ outcome: 'team', taskClass: 'coding' });
+
+    const multi = [
+      '```json',
+      '{"outcome":"single","taskClass":"chat","confidence":0.1,"reason":"decoy"}',
+      '```',
+      '```json',
+      '{"outcome":"team","taskClass":"research","confidence":0.9,"reason":"real"}',
+      '```',
+    ].join('\n');
+    expect(extractJsonObject(multi)).toMatchObject({ outcome: 'team', reason: 'real' });
+  });
+
+  it('accepts collaborate plan JSON in a generic json fence', () => {
+    const plan = {
+      goal: 'Ship a bounded plan',
+      execution: 'team',
+      needsRevisionRound: false,
+      successCriteria: ['Cover the request'],
+      subtasks: [
+        {
+          id: 's1',
+          title: 'Architecture',
+          owner: 'claude',
+          role: 'Architect',
+          instructions: 'Design the modules.',
+          dependsOn: [],
+        },
+      ],
+      sharedArtifactOutline: ['Architecture'],
+    };
+    const raw = ['Here is the plan.', '```json', JSON.stringify(plan), '```'].join('\n');
+    const extracted = extractFencedTrailer(raw, 'ai-collab-plan', TeamPlanSchema);
+    expect(extracted.verdict?.goal).toBe('Ship a bounded plan');
+    expect(extracted.cleanText).toBe('Here is the plan.');
   });
 });
 

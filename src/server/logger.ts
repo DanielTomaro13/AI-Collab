@@ -54,6 +54,13 @@ export function redactString(str: string): string {
   return out;
 }
 
+const HOME_DIR_PATH_RE = /\/(?:Users|home)\/[^\s/:\'"]+/g;
+
+/** Sanitize provider/CLI error text before it is persisted or streamed over SSE. */
+export function sanitizePublicErrorDetail(message: string): string {
+  return redactString(message).replace(HOME_DIR_PATH_RE, '<redacted-home>').slice(0, 500);
+}
+
 function redactValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
   if (value === null || value === undefined) return value;
 

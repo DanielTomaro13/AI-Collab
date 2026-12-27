@@ -343,6 +343,25 @@ export class AdapterRegistry implements AdapterRegistryLike {
       }
     }
 
+    if (request.attachments && request.attachments.length > 0 && !activeAdapter.capabilities.supportsImages) {
+      if (apiFallback?.capabilities.supportsImages) {
+        this.logger?.info('api_fallback_for_image_attachments', {
+          provider,
+          runId: request.runId,
+        });
+        activeAdapter = apiFallback;
+        usingApiFallback = primary.transport !== 'api';
+      } else {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+          message: `${provider} cannot receive image attachments on the ${activeAdapter.transport} transport.`,
+          retryable: false,
+        };
+        return;
+      }
+    }
+
     let release: (() => void) | null = null;
     try {
       release = await this.semaphore.acquire(provider, request.signal);

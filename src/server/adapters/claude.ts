@@ -380,6 +380,16 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     req: AdapterTurnRequest,
     runtimeOpts?: StreamTurnRuntimeOptions,
   ): AsyncGenerator<AdapterEvent, void, void> {
+    if (req.attachments && req.attachments.length > 0) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: 'Claude CLI chat-only transport cannot receive image attachments.',
+        retryable: false,
+      };
+      return;
+    }
+
     const startedAt = Date.now();
     const providerCfg = this.config.providers.claude;
     const rawModel =
@@ -769,6 +779,13 @@ export class ClaudeApiAdapter implements ProviderAdapter {
             attachmentId: att.id,
             error: err instanceof Error ? err.message : String(err),
           });
+          yield {
+            type: 'error',
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: `Failed to read image attachment "${att.filename}".`,
+            retryable: false,
+          };
+          return;
         }
       }
     }

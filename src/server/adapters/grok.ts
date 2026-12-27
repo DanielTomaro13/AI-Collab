@@ -493,6 +493,16 @@ export class GrokCliAdapter implements ProviderAdapter {
     req: AdapterTurnRequest,
     runtimeOpts?: StreamTurnRuntimeOptions,
   ): AsyncGenerator<AdapterEvent, void, void> {
+    if (req.attachments && req.attachments.length > 0) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: 'Grok CLI chat-only transport cannot receive image attachments.',
+        retryable: false,
+      };
+      return;
+    }
+
     const startedAt = Date.now();
     const providerCfg = this.config.providers.grok;
     const rawModel =
@@ -823,6 +833,13 @@ export class GrokApiAdapter implements ProviderAdapter {
             attachmentId: att.id,
             error: err instanceof Error ? err.message : String(err),
           });
+          yield {
+            type: 'error',
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: `Failed to read image attachment "${att.filename}".`,
+            retryable: false,
+          };
+          return;
         }
       }
       userParts.push({ type: 'text', text: req.prompt });
