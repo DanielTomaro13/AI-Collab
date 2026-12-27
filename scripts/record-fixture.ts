@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
+import { buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
 import { ensureIsolatedGrokHome } from '../src/server/adapters/grok.js';
 import {
   resolveBinaryOnPath,
@@ -177,6 +178,7 @@ function buildCliInvocation(
   config: AppConfig,
   fp: FixtureProvider,
   sandboxDir: string,
+  prompt: string,
   modelOverride?: string,
 ): {
   binary: string;
@@ -227,16 +229,11 @@ function buildCliInvocation(
   if (fp === 'agy') {
     return {
       binary: resolved,
-      args: [
-        '-p',
-        '--output-format',
-        'stream-json',
-        '--disable-slash-commands',
-        '--print-timeout',
-        '60',
-        '--model',
+      args: buildAgyCliArgs({
         model,
-      ],
+        printTimeoutSec: 60,
+        prompt,
+      }),
       extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
       providerWriteDir: path.join(os.homedir(), '.antigravity'),
     };
@@ -276,7 +273,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const sandboxDir = ensureExternalSandboxDir(config.paths.sandboxDir);
   const internalProvider = toInternalProviderId(args.provider);
-  const invocation = buildCliInvocation(config, args.provider, sandboxDir, args.model);
+  const invocation = buildCliInvocation(config, args.provider, sandboxDir, args.prompt, args.model);
 
   const wrapped = await wrapWithSeatbelt({
     mode: config.sandboxMode,
@@ -302,7 +299,7 @@ async function main(): Promise<void> {
     command: wrapped.command,
     args: wrapped.args,
     cwd: sandboxDir,
-    prompt: args.prompt,
+    prompt: args.provider === 'agy' ? '' : args.prompt,
     runId: `fixture-${crypto.randomUUID()}`,
     provider: internalProvider,
     cmdBasename: path.basename(invocation.binary),

@@ -76,7 +76,7 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 ### 7. Zero Standalone-App Pollution
 - AI-Collab stores all conversation history, briefs, profiles, and metadata exclusively in its own `0600` local SQLite database (`data/ai-collab.db`).
 - **Claude CLI** runs with `--no-session-persistence --setting-sources "" --tools ""`, writing zero files to `~/.claude/projects`.
-- **Antigravity CLI** runs via `agy -p` in headless chat-only mode without touching `Antigravity.app` conversations.
+- **Antigravity CLI** runs via `agy --print=<prompt>` in headless chat-only mode without touching `Antigravity.app` conversations.
 - **Grok CLI** runs with an isolated `GROK_HOME` under `data/grok-home/` and explicit deny rules in its isolated `config.toml`, keeping `~/.grok` and standalone Grok apps untouched.
 
 ### 8. Browser, Data & Push Hygiene

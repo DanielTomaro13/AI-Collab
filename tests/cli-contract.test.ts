@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseAgyNdjsonLine } from '../src/server/adapters/antigravity.js';
+import {
+  buildAgyCliArgs,
+  buildAgyPrintPrompt,
+  parseAgyNdjsonLine,
+} from '../src/server/adapters/antigravity.js';
 import { parseClaudeNdjsonLine } from '../src/server/adapters/claude.js';
 import { parseGrokNdjsonLine } from '../src/server/adapters/grok.js';
 import {
@@ -210,6 +214,152 @@ describe('CLI NDJSON golden fixture parsers', () => {
         retryable: false,
       }),
     ]);
+  });
+
+  it('parses agy 1.6.4 event-keyed init / step_update / result frames without duplicating streamed text', () => {
+    const lines = [
+      JSON.stringify({
+        event: 'init',
+        conversation_id: '00000000-0000-4000-8000-000000000001',
+        init: {
+          model: 'gemini-4-hydrogen-low',
+          cwd: '/tmp/sandbox',
+          tools: [],
+          permission_mode: 'request-review',
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: '00000000-0000-4000-8000-000000000001',
+          step_index: 0,
+          state: 'DONE',
+          step_type: 'user_input',
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: '00000000-0000-4000-8000-000000000001',
+          step_index: 1,
+          state: 'ACTIVE',
+          step_type: 'agent_response',
+          text_delta: 'OK',
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: '00000000-0000-4000-8000-000000000001',
+          step_index: 1,
+          state: 'DONE',
+          step_type: 'agent_response',
+          text_delta: '\n',
+          duration_seconds: 2.55,
+          usage: {
+            input_tokens: 12935,
+            output_tokens: 24,
+            thinking_tokens: 22,
+            cache_read_tokens: 0,
+            total_tokens: 12959,
+          },
+        },
+      }),
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: '00000000-0000-4000-8000-000000000001',
+          status: 'SUCCESS',
+          response: 'OK\n',
+          duration_seconds: 2.59,
+          num_turns: 1,
+          usage: {
+            input_tokens: 12935,
+            output_tokens: 24,
+            thinking_tokens: 22,
+            cache_read_tokens: 0,
+            total_tokens: 12959,
+          },
+        },
+      }),
+    ];
+
+    const allEvents: AdapterEvent[] = [];
+    let streamedText = '';
+    for (const line of lines) {
+      const parsed = parseAgyNdjsonLine(line, {
+        hasStreamedText: streamedText.length > 0,
+      });
+      for (const ev of parsed) {
+        allEvents.push(ev);
+        if (ev.type === 'text_delta') streamedText += ev.text;
+      }
+    }
+
+    expect(allEvents.find((e) => e.type === 'init')).toEqual({
+      type: 'init',
+      provider: 'antigravity',
+      transport: 'cli-oneshot',
+      model: 'gemini-4-hydrogen-low',
+    });
+    expect(streamedText).toBe('OK\n');
+    expect(allEvents.filter((e) => e.type === 'text_delta')).toEqual([
+      { type: 'text_delta', text: 'OK' },
+      { type: 'text_delta', text: '\n' },
+    ]);
+
+    const usageEvents = allEvents.filter(
+      (e): e is Extract<AdapterEvent, { type: 'usage' }> => e.type === 'usage',
+    );
+    expect(usageEvents.length).toBeGreaterThanOrEqual(1);
+    expect(usageEvents[0]).toMatchObject({
+      type: 'usage',
+      usage: { inputTokens: 12935, outputTokens: 24, cachedTokens: 0 },
+    });
+
+    // Result-only streams still surface `response` when no text_delta arrived.
+    const resultOnly = parseAgyNdjsonLine(lines[4]!, { hasStreamedText: false });
+    expect(resultOnly).toEqual([
+      {
+        type: 'usage',
+        usage: { inputTokens: 12935, outputTokens: 24, cachedTokens: 0 },
+      },
+      { type: 'text_delta', text: 'OK\n' },
+    ]);
+  });
+
+  it('builds agy 1.6.4 argv with --print-timeout <N>s and --print=<prompt>', () => {
+    const args = buildAgyCliArgs({
+      model: 'gemini-4-hydrogen-low',
+      printTimeoutSec: 180,
+      prompt: 'Reply with OK',
+    });
+    expect(args).toEqual([
+      '--output-format',
+      'stream-json',
+      '--disable-slash-commands',
+      '--print-timeout',
+      '180s',
+      '--model',
+      'gemini-4-hydrogen-low',
+      '--print=Reply with OK',
+    ]);
+    expect(args).not.toContain('-p');
+    expect(args[args.indexOf('--print-timeout') + 1]).toBe('180s');
+    expect(args[args.indexOf('--print-timeout') + 1]).not.toBe('180');
+  });
+
+  it('keeps a leading-dash prompt as a single --print= argument', () => {
+    const prompt = buildAgyPrintPrompt({ prompt: '--help', systemPrompt: '' });
+    const args = buildAgyCliArgs({
+      model: 'gemini-4-hydrogen-low',
+      printTimeoutSec: 180,
+      prompt,
+    });
+    expect(prompt).toBe('--help');
+    expect(args.at(-1)).toBe('--print=--help');
+    expect(args).not.toContain('--help');
+    expect(args).not.toContain('-p');
   });
 
   it('parses tests/fixtures/grok/basic.ndjson across init, thought, text, rate_limit, usage, and end', () => {
