@@ -43,6 +43,9 @@ export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps
         e.preventDefault();
         onClose();
       }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose();
+      }}
     >
       <div className="sheet-header">
         <h2 className="sheet-title">{item?.title ?? 'Expanded View'}</h2>

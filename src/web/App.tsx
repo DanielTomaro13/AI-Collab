@@ -36,10 +36,12 @@ import {
   normalizeRunRecord,
   parseRouteDecision,
   parseSynthesisVerdict,
+  runModeToIntent,
   selectDefaultAgentsFromHealth,
   showsAgentPicker,
   type ComposerIntent,
 } from './lib/format.js';
+import { deployedShellIsNewer } from './lib/pwa-update.js';
 import {
   clearOfflineCache,
   consumePendingThreadId,
@@ -98,9 +100,21 @@ function readDraft(threadId: string | null): string {
   }
 }
 
+function storedIntentKey(threadId: string | null): string {
+  return `${INTENT_PREFIX}${threadId ?? 'new'}`;
+}
+
+function hasStoredIntent(threadId: string | null): boolean {
+  try {
+    return localStorage.getItem(storedIntentKey(threadId)) != null;
+  } catch {
+    return false;
+  }
+}
+
 function readStoredIntent(threadId: string | null): ComposerIntent {
   try {
-    const saved = localStorage.getItem(`${INTENT_PREFIX}${threadId ?? 'new'}`);
+    const saved = localStorage.getItem(storedIntentKey(threadId));
     if (isComposerIntent(saved)) return saved;
   } catch {
     // Ignore storage errors
@@ -253,6 +267,7 @@ export function App() {
   const [fullscreenItem, setFullscreenItem] = useState<FullscreenContent | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
+  const [shellUpdateAvailable, setShellUpdateAvailable] = useState(false);
 
   const streamRef = useRef<ThreadEventStream | null>(null);
   const pendingDeleteTimers = useRef<Map<string, number>>(new Map());
@@ -260,6 +275,9 @@ export function App() {
   const agentSelectionLockedRef = useRef(false);
   const healthDefaultsAppliedRef = useRef(false);
   const escalateLockRef = useRef(false);
+  const activeRunRef = useRef<RunRecord | null>(null);
+  const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
+  const shellReloadLockRef = useRef(false);
   activeThreadIdRef.current = activeThreadId;
   const mode = intentToRunMode(intent);
 
@@ -351,10 +369,48 @@ export function App() {
     };
     navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
+    const applyIdleUpdate = (waiting: ServiceWorker | null, shellNewer: boolean) => {
+      if (activeRunRef.current) {
+        if (waiting) setWaitingSw(waiting);
+        if (shellNewer) setShellUpdateAvailable(true);
+        return;
+      }
+      if (waiting) {
+        waiting.postMessage({ type: 'SKIP_WAITING' });
+        return;
+      }
+      if (shellNewer && !shellReloadLockRef.current) {
+        shellReloadLockRef.current = true;
+        window.location.reload();
+      }
+    };
+
+    const checkForAppUpdate = async () => {
+      const reg = swRegistrationRef.current;
+      if (reg) {
+        try {
+          await reg.update();
+        } catch {
+          // Ignore update check failures while offline
+        }
+        if (reg.waiting) setWaitingSw(reg.waiting);
+      }
+      const shellNewer = import.meta.env.PROD ? await deployedShellIsNewer() : false;
+      if (shellNewer) setShellUpdateAvailable(true);
+      applyIdleUpdate(reg?.waiting ?? null, shellNewer);
+    };
+
+    const onForeground = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForAppUpdate();
+      }
+    };
+
     if (import.meta.env.PROD) {
       void navigator.serviceWorker
-        .register('/sw.js', { scope: '/' })
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
         .then((reg) => {
+          swRegistrationRef.current = reg;
           if (reg.waiting) {
             setWaitingSw(reg.waiting);
           }
@@ -364,18 +420,25 @@ export function App() {
             installing.addEventListener('statechange', () => {
               if (installing.state === 'installed' && navigator.serviceWorker.controller) {
                 setWaitingSw(installing);
+                applyIdleUpdate(installing, false);
               }
             });
           });
+          void checkForAppUpdate();
         })
         .catch(() => {
           // Ignore SW registration failure on non-HTTPS dev origins
         });
     }
 
+    document.addEventListener('visibilitychange', onForeground);
+    window.addEventListener('pageshow', onForeground);
+
     return () => {
       navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+      document.removeEventListener('visibilitychange', onForeground);
+      window.removeEventListener('pageshow', onForeground);
     };
   }, [navigateToThread]);
 
@@ -576,6 +639,13 @@ export function App() {
             : ['antigravity', 'claude', 'grok']
         );
         setQuality(data.thread.defaultQuality);
+        if (!hasStoredIntent(threadId)) {
+          const hydrated = runModeToIntent(data.thread.defaultMode);
+          if (hydrated === 'team' || hydrated === 'council' || hydrated === 'relay') {
+            setIntent(hydrated);
+            writeStoredIntent(threadId, hydrated);
+          }
+        }
         setCouncilConfig(data.thread.councilConfig);
         if (data.thread.relayConfig.length > 0) {
           setRelayConfig(data.thread.relayConfig);
@@ -859,7 +929,11 @@ export function App() {
               prev.some((m) => m.id === steerMessage.id) ? prev : [...prev, steerMessage]
             );
           }
-          if (ev.type === 'steer.applied' && typeof p.appliedTo === 'string') {
+          if (
+            ev.type === 'steer.applied' &&
+            typeof p.appliedTo === 'string' &&
+            p.appliedTo !== 'queued'
+          ) {
             pushToast(`Steer applied to ${p.appliedTo}`);
           }
           break;
@@ -1093,6 +1167,23 @@ export function App() {
     }
     return current;
   }, [runs]);
+  activeRunRef.current = activeRun;
+
+  useEffect(() => {
+    setFullscreenItem(null);
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    if (activeRun) return;
+    if (waitingSw) {
+      waitingSw.postMessage({ type: 'SKIP_WAITING' });
+      return;
+    }
+    if (shellUpdateAvailable && !shellReloadLockRef.current) {
+      shellReloadLockRef.current = true;
+      window.location.reload();
+    }
+  }, [activeRun, waitingSw, shellUpdateAvailable]);
 
   const mentionOverride = useMemo(() => {
     const parsed = parseMentions(draft);
@@ -1140,6 +1231,14 @@ export function App() {
         void persistThreadDefaults({ defaultMode: 'collaborate', defaultAgents: agents });
         return;
       }
+      if (selectedAgents.length < 2) {
+        const ready = listReadyProviders(providers);
+        if (ready.length > 1) {
+          setSelectedAgents(ready);
+          void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: ready });
+          return;
+        }
+      }
       void persistThreadDefaults({ defaultMode: nextMode });
     },
     [activeThreadId, persistThreadDefaults, providers, selectedAgents]
@@ -1182,10 +1281,10 @@ export function App() {
     }
   };
 
-  const handleSend = async (prompt: string, attachments: AttachmentInput[]) => {
+  const handleSend = async (prompt: string, attachments: AttachmentInput[]): Promise<boolean> => {
     if (authStatus?.offlineCache && !authStatus.authenticated) {
       pushToast('Read-only offline cache — reconnect to send a prompt');
-      return;
+      return false;
     }
     setSending(true);
     try {
@@ -1252,6 +1351,7 @@ export function App() {
       setMessages((prev) =>
         prev.some((m) => m.id === res.promptMessage.id) ? prev : [...prev, res.promptMessage]
       );
+      return true;
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 409 && activeThreadId) {
         pushToast('Another run is already active — attaching to live stream');
@@ -1263,6 +1363,7 @@ export function App() {
       } else {
         pushToast('Failed to send prompt');
       }
+      return false;
     } finally {
       setSending(false);
     }
@@ -1271,8 +1372,8 @@ export function App() {
   const handleSteer = async (text: string) => {
     if (!activeRun) return;
     try {
-      const res = await api.interjectRun(activeRun.id, text);
-      pushToast(`Steer queued for ${res.appliedTo}`);
+      await api.interjectRun(activeRun.id, text);
+      pushToast('Steer queued');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not queue steer');
     }
@@ -1440,7 +1541,7 @@ export function App() {
     );
   }
 
-  const showSwUpdateToast = Boolean(waitingSw && !activeRun);
+  const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !activeRun);
 
   return (
     <div className="app-shell">
@@ -1756,7 +1857,11 @@ export function App() {
               type="button"
               className="toast-action-btn"
               onClick={() => {
-                waitingSw?.postMessage({ type: 'SKIP_WAITING' });
+                if (waitingSw) {
+                  waitingSw.postMessage({ type: 'SKIP_WAITING' });
+                  return;
+                }
+                window.location.reload();
               }}
             >
               Reload
