@@ -46,9 +46,10 @@ Every `streamTurn(req)` async generator yields normalized events:
 
 All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must** uphold these six invariants:
 
-1. **No Shell & Prompt Over `stdin`:**
-   - Always `spawn(resolvedBinary, argv, { shell: false, detached: true })` and stream prompts over `child.stdin.end(prompt)`.
-   - Never pass user prompts or system prompts as shell-interpolated arguments—this eliminates `--flag` injection, shell metacharacter execution (`$(...)`), `ARG_MAX` limits, and prompt leakage in `ps aux`.
+1. **No Shell; Prompt Delivery Matches Each CLI:**
+   - Always `spawn(resolvedBinary, argv, { shell: false, detached: true })`.
+   - Claude and Grok stream prompts over `child.stdin.end(prompt)`. Never pass those prompts as shell-interpolated arguments—this eliminates `--flag` injection, shell metacharacter execution (`$(...)`), `ARG_MAX` limits, and prompt leakage in `ps aux`.
+   - **Antigravity (`agy` 1.6.4)** requires `--print=<prompt>` because `-p` / `--print` takes a string argument (bare `-p` would consume the next flag as the prompt). Spawn still uses `shell: false`, and `--print=` keeps a leading `-` from being parsed as a flag. Stdin is closed immediately with no payload.
    - Validate model IDs through `SafeModelIdSchema` (`/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/`).
 2. **Minimal Allowlisted `env` (`buildScrubbedEnv()`):**
    - Never spread `process.env`. Only `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` plus explicitly allowlisted provider-only variables (e.g., `AGY_CLI_DISABLE_AUTO_UPDATE=1`, `GROK_HOME`, `GROK_SUBAGENTS=0`) are passed to children.
@@ -71,7 +72,7 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 | Provider | CLI Invocation Strategy | App-Isolation Mechanism | API Fallback |
 | :--- | :--- | :--- | :--- |
 | **Claude** (`src/server/adapters/claude.ts`) | `claude -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence --no-chrome --disable-slash-commands --strict-mcp-config --setting-sources "" --tools "" --system-prompt "<lean>" --effort <low\|high> --fallback-model <id>` | `--no-session-persistence --setting-sources "" --tools ""` writes **zero** files to `~/.claude/projects`. | Anthropic Messages API (`ANTHROPIC_API_KEY`) |
-| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=1 agy -p --output-format stream-json --disable-slash-commands --print-timeout 180 --model <fast\|deep>` (`--print-timeout` defaults to **180** seconds from `WALL_TIMEOUT_MS=180000`; `--model` is always passed) | Headless `agy -p` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. CLI mode sets `supportsImages: false`. | Gemini API (`GEMINI_API_KEY`) |
+| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=1 agy --output-format stream-json --disable-slash-commands --print-timeout 180s --model <fast\|deep> --print=<prompt>` (`--print-timeout` is a Go duration with an `s` suffix and defaults to **180s** from `WALL_TIMEOUT_MS=180000`; `--model` is always passed; `--print=<prompt>` is last so a leading `-` is safe) | Headless `agy --print=<prompt>` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. CLI mode sets `supportsImages: false`. | Gemini API (`GEMINI_API_KEY`) |
 | **Grok** (`src/server/adapters/grok.ts`) | `GROK_HOME="<data>/grok-home" GROK_SUBAGENTS=0 grok -p --output-format streaming-json --permission-mode dontAsk --no-alt-screen --no-auto-update --cwd "<sandbox>"` | Isolated `0700` `data/grok-home` with auto-generated deny-all `config.toml` (`action = "deny"` for `tool = "*"`); keeps `~/.grok` and Grok apps untouched. | xAI Chat Completions API (`XAI_API_KEY`) |
 
 ### Why Claude Uses `stream-json` and NEVER `--bare` in Subscription Mode
@@ -157,7 +158,7 @@ Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
 - For CLI transports:
   - Resolve the binary with `resolveBinaryOnPath()` and verify chat-only, zero-tool flags.
   - Canonicalize paths and wrap with `wrapWithSeatbelt()` (add any provider-specific read/write isolation directory to `resolveSiblingDenyDirs()` in `src/server/sandbox/seatbelt.ts`).
-  - Pass prompts strictly via `runNdjsonProcess({ prompt, ... })` (`stdin`, `shell: false`, scrubbed `env`).
+  - Pass prompts via `runNdjsonProcess({ prompt, ... })` (`stdin`, `shell: false`, scrubbed `env`) unless the CLI requires an argv form such as Antigravity `--print=<prompt>`.
 - For local/cloud HTTP APIs (e.g., Ollama on `http://127.0.0.1:11434` or OpenRouter):
   - Stream via Node `fetch()` honoring `req.signal` (`AbortSignal`), `wallTimeoutMs`, and `stallTimeoutMs`.
   - Map HTTP `401`/`403` → `API_AUTH_INVALID`, `429` → `API_RATE_LIMITED` (with `Retry-After`), `402`/quota → `API_QUOTA_EXCEEDED`, `5xx` → `API_UPSTREAM_ERROR`.

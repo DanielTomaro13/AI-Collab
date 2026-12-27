@@ -90,7 +90,11 @@ function extractAgyUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
     : undefined;
   const cachedTokens = u
     ? asFiniteNumber(
-        u.cached_tokens ?? u.cachedTokens ?? u.cachedContentTokenCount ?? u.cache_read_input_tokens,
+        u.cached_tokens ??
+          u.cachedTokens ??
+          u.cachedContentTokenCount ??
+          u.cache_read_input_tokens ??
+          u.cache_read_tokens,
       )
     : undefined;
   const cost = asFiniteNumber(costUsd ?? (u ? (u.cost_usd ?? u.costUsd) : undefined));
@@ -147,10 +151,77 @@ function classifyAgyCliError(
   };
 }
 
+function agyFrameKind(obj: Record<string, unknown>): string {
+  if (typeof obj.event === 'string' && obj.event.trim().length > 0) {
+    return obj.event.trim().toLowerCase();
+  }
+  if (typeof obj.type === 'string' && obj.type.trim().length > 0) {
+    return obj.type.trim().toLowerCase();
+  }
+  return '';
+}
+
+function isAgySuccessStatus(status: string): boolean {
+  return status === 'success' || status === 'ok' || status === 'completed';
+}
+
+function isAgyErrorStatus(status: string): boolean {
+  return (
+    status === 'error' ||
+    status === 'failed' ||
+    status === 'failure' ||
+    status === 'cancelled' ||
+    status === 'canceled' ||
+    status === 'timeout'
+  );
+}
+
 /**
- * Defensive NDJSON line parser for Antigravity (`agy -p --output-format stream-json`).
- * Supports `init`, `step_update` (reasoning/text deltas), `result`, `rate_limit`,
- * and `RESOURCE_EXHAUSTED`/quota/auth error frames.
+ * Builds `agy` 1.6.4 argv for a one-shot stream-json turn.
+ * `--print-timeout` must be a Go duration (`180s`); the prompt is passed as
+ * `--print=<prompt>` so a leading `-` is never consumed as a flag. Bare `-p`
+ * plus stdin fails on 1.6.4 because `-p`/`--print` takes a string argument.
+ */
+export function buildAgyCliArgs(opts: {
+  model: string;
+  printTimeoutSec: number;
+  prompt: string;
+  jsonSchema?: unknown;
+}): string[] {
+  const timeoutSec = Math.max(10, Math.ceil(opts.printTimeoutSec));
+  const cliArgs: string[] = [
+    '--output-format',
+    'stream-json',
+    '--disable-slash-commands',
+    '--print-timeout',
+    `${timeoutSec}s`,
+    '--model',
+    opts.model,
+  ];
+  if (opts.jsonSchema !== undefined) {
+    cliArgs.push('--json-schema', JSON.stringify(opts.jsonSchema));
+  }
+  cliArgs.push(`--print=${opts.prompt}`);
+  return cliArgs;
+}
+
+/**
+ * Builds the `--print=` payload, wrapping an optional system prompt the same
+ * way the previous stdin transport did.
+ */
+export function buildAgyPrintPrompt(req: Pick<AdapterTurnRequest, 'prompt' | 'systemPrompt'>): string {
+  const sys = req.systemPrompt.trim();
+  const safePrompt = escapeXmlDelimiter(req.prompt, 'system_instructions');
+  if (!sys) return safePrompt;
+  const safeSys = escapeXmlDelimiter(sys, 'system_instructions');
+  return `<system_instructions>\n${safeSys}\n</system_instructions>\n\n${safePrompt}`;
+}
+
+/**
+ * Defensive NDJSON line parser for Antigravity (`agy --output-format stream-json --print=<prompt>`).
+ * Supports both legacy `type`-keyed frames and `agy` 1.6.4 `event`-keyed frames:
+ * `init`, `step_update` (`text_delta` / reasoning), `result` (`status` / `response` / `usage`),
+ * `rate_limit`, and `RESOURCE_EXHAUSTED`/quota/auth error frames.
  * Exported directly for Layer 2 golden fixture tests.
  */
 export function parseAgyNdjsonLine(
@@ -170,13 +241,16 @@ export function parseAgyNdjsonLine(
   const obj = asRecord(parsed);
   if (!obj) return [];
 
-  const type = typeof obj.type === 'string' ? obj.type.toLowerCase() : '';
+  const type = agyFrameKind(obj);
   const events: AdapterEvent[] = [];
 
   if (type === 'init' || type === 'session_init' || type === 'system') {
+    const initObj = asRecord(obj.init);
     const model =
       (typeof obj.model === 'string' && obj.model) ||
       (typeof obj.model_id === 'string' && obj.model_id) ||
+      (initObj && typeof initObj.model === 'string' && initObj.model) ||
+      (initObj && typeof initObj.model_id === 'string' && initObj.model_id) ||
       'antigravity';
     events.push({
       type: 'init',
@@ -219,13 +293,36 @@ export function parseAgyNdjsonLine(
     type === 'content' ||
     type === 'message_delta'
   ) {
-    const step = asRecord(obj.step) ?? asRecord(obj.delta) ?? asRecord(obj.data) ?? obj;
+    const step =
+      asRecord(obj.step_update) ??
+      asRecord(obj.step) ??
+      asRecord(obj.delta) ??
+      asRecord(obj.data) ??
+      obj;
     const kind =
       typeof step.kind === 'string'
         ? step.kind.toLowerCase()
         : typeof obj.kind === 'string'
           ? obj.kind.toLowerCase()
           : '';
+    const stepType = typeof step.step_type === 'string' ? step.step_type.toLowerCase() : '';
+
+    if (stepType === 'user_input') {
+      const usage = extractAgyUsage(obj.usage ?? step.usage, obj.cost_usd);
+      if (usage) {
+        events.push({ type: 'usage', usage });
+      }
+      return events;
+    }
+
+    const isReasoningStep =
+      kind === 'reasoning' ||
+      kind === 'thinking' ||
+      kind === 'thought' ||
+      stepType === 'reasoning' ||
+      stepType === 'thinking' ||
+      stepType === 'thought' ||
+      stepType === 'agent_thought';
 
     const reasoningText =
       (typeof step.reasoning === 'string' && step.reasoning) ||
@@ -233,8 +330,9 @@ export function parseAgyNdjsonLine(
       (typeof step.thought === 'string' && step.thought) ||
       (typeof obj.reasoning === 'string' && obj.reasoning) ||
       (typeof obj.thinking === 'string' && obj.thinking) ||
-      (kind === 'reasoning' || kind === 'thinking' || kind === 'thought'
-        ? (typeof step.text === 'string' && step.text) ||
+      (isReasoningStep
+        ? (typeof step.text_delta === 'string' && step.text_delta) ||
+          (typeof step.text === 'string' && step.text) ||
           (typeof step.content === 'string' && step.content) ||
           (typeof obj.text === 'string' && obj.text) ||
           ''
@@ -244,10 +342,10 @@ export function parseAgyNdjsonLine(
       events.push({ type: 'thinking_delta', text: reasoningText });
     }
 
-    const isReasoningOnly =
-      kind === 'reasoning' || kind === 'thinking' || kind === 'thought';
-    if (!isReasoningOnly) {
+    if (!isReasoningStep) {
       const textChunk =
+        (typeof step.text_delta === 'string' && step.text_delta) ||
+        (typeof obj.text_delta === 'string' && obj.text_delta) ||
         (typeof step.text === 'string' && step.text) ||
         (typeof obj.text === 'string' && obj.text) ||
         (typeof obj.delta === 'string' && obj.delta) ||
@@ -273,26 +371,49 @@ export function parseAgyNdjsonLine(
   }
 
   if (type === 'result' || type === 'done' || type === 'final') {
-    const usage = extractAgyUsage(obj.usage ?? obj.usageMetadata, obj.total_cost_usd ?? obj.cost_usd);
+    const resultObj = asRecord(obj.result);
+    const payload = resultObj ?? obj;
+    const usage = extractAgyUsage(
+      payload.usage ?? obj.usage ?? obj.usageMetadata,
+      payload.total_cost_usd ?? payload.cost_usd ?? obj.total_cost_usd ?? obj.cost_usd,
+    );
     if (usage) events.push({ type: 'usage', usage });
 
+    const statusRaw =
+      (typeof payload.status === 'string' && payload.status) ||
+      (typeof obj.status === 'string' && obj.status) ||
+      '';
+    const status = statusRaw.toLowerCase();
     const isError =
+      payload.is_error === true ||
       obj.is_error === true ||
-      obj.status === 'error' ||
+      isAgyErrorStatus(status) ||
+      (status.length > 0 && !isAgySuccessStatus(status)) ||
+      typeof payload.error === 'string' ||
       typeof obj.error === 'string' ||
+      asRecord(payload.error) !== null ||
       asRecord(obj.error) !== null;
 
     if (isError) {
-      const errObj = asRecord(obj.error);
+      const errObj = asRecord(payload.error) ?? asRecord(obj.error);
       const errText =
         (errObj && typeof errObj.message === 'string' ? errObj.message : undefined) ??
         (errObj && typeof errObj.status === 'string' ? errObj.status : undefined) ??
+        (typeof payload.error === 'string' ? payload.error : undefined) ??
         (typeof obj.error === 'string' ? obj.error : undefined) ??
+        (typeof payload.message === 'string' ? payload.message : undefined) ??
         (typeof obj.message === 'string' ? obj.message : undefined) ??
+        (typeof payload.response === 'string' ? payload.response : undefined) ??
         (typeof obj.result === 'string' ? obj.result : undefined) ??
+        (statusRaw ? `Antigravity CLI execution failed (${statusRaw}).` : undefined) ??
         'Antigravity CLI execution failed.';
       const resetsAtMs = normalizeResetTimestampMs(
-        obj.resetsAt ?? obj.resets_at ?? errObj?.resetsAt ?? errObj?.resets_at,
+        payload.resetsAt ??
+          payload.resets_at ??
+          obj.resetsAt ??
+          obj.resets_at ??
+          errObj?.resetsAt ??
+          errObj?.resets_at,
       );
       events.push({ type: 'error', ...classifyAgyCliError(errText, resetsAtMs) });
       return events;
@@ -300,12 +421,18 @@ export function parseAgyNdjsonLine(
 
     if (!opts.hasStreamedText) {
       const finalText =
+        (typeof payload.response === 'string' && payload.response) ||
+        (typeof payload.result === 'string' && payload.result) ||
         (typeof obj.result === 'string' && obj.result) ||
+        (typeof payload.text === 'string' && payload.text) ||
         (typeof obj.text === 'string' && obj.text) ||
+        (typeof payload.output === 'string' && payload.output) ||
         (typeof obj.output === 'string' && obj.output) ||
-        (obj.structured_output !== undefined && obj.structured_output !== null
-          ? JSON.stringify(obj.structured_output)
-          : '');
+        (payload.structured_output !== undefined && payload.structured_output !== null
+          ? JSON.stringify(payload.structured_output)
+          : obj.structured_output !== undefined && obj.structured_output !== null
+            ? JSON.stringify(obj.structured_output)
+            : '');
       if (finalText.length > 0) {
         events.push({ type: 'text_delta', text: finalText });
       }
@@ -333,14 +460,6 @@ export function parseAgyNdjsonLine(
   }
 
   return events;
-}
-
-function buildAgyStdinPayload(req: AdapterTurnRequest): string {
-  const sys = req.systemPrompt.trim();
-  const safePrompt = escapeXmlDelimiter(req.prompt, 'system_instructions');
-  if (!sys) return safePrompt;
-  const safeSys = escapeXmlDelimiter(sys, 'system_instructions');
-  return `<system_instructions>\n${safeSys}\n</system_instructions>\n\n${safePrompt}`;
 }
 
 export class AntigravityCliAdapter implements ProviderAdapter {
@@ -436,21 +555,13 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
     const printTimeoutSec = Math.max(10, Math.ceil(wallTimeoutMs / 1000));
 
-    // Strictly uses `agy -p` one-shot CLI — NEVER calls Antigravity.app ConversationService.
-    const cliArgs: string[] = [
-      '-p',
-      '--output-format',
-      'stream-json',
-      '--disable-slash-commands',
-      '--print-timeout',
-      String(printTimeoutSec),
-      '--model',
+    // Strictly uses `agy --print=<prompt>` one-shot CLI — NEVER calls Antigravity.app ConversationService.
+    const cliArgs = buildAgyCliArgs({
       model,
-    ];
-
-    if (req.jsonSchema) {
-      cliArgs.push('--json-schema', JSON.stringify(req.jsonSchema));
-    }
+      printTimeoutSec,
+      prompt: buildAgyPrintPrompt(req),
+      ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
+    });
 
     let wrapped;
     try {
@@ -490,7 +601,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       command: wrapped.command,
       args: wrapped.args,
       cwd: sandboxDir,
-      prompt: buildAgyStdinPayload(req),
+      prompt: '',
       runId: req.runId,
       messageId: runtimeOpts?.messageId,
       provider: 'antigravity',
