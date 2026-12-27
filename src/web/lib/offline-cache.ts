@@ -146,7 +146,15 @@ export async function loadCachedThreadSnapshot(
       req.onerror = () => reject(req.error);
     });
     db.close();
-    return result ?? null;
+    if (!result) return null;
+    return {
+      ...result,
+      runs: Array.isArray(result.runs) ? result.runs : [],
+      rounds: Array.isArray(result.rounds) ? result.rounds : [],
+      messages: Array.isArray(result.messages) ? result.messages : [],
+      workItems: Array.isArray(result.workItems) ? result.workItems : [],
+      latestSeq: typeof result.latestSeq === 'number' ? result.latestSeq : 0,
+    };
   } catch {
     return null;
   }

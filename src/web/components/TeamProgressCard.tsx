@@ -65,6 +65,7 @@ export function TeamProgressCard({
       <div className="team-agent-rows">
         {rows.map((row) => {
           const meta = AGENT_META[row.agentId];
+          if (!meta) return null;
           return (
             <button
               key={row.agentId}

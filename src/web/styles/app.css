@@ -1871,6 +1871,7 @@ button:disabled {
   justify-content: center;
   gap: 5px;
   min-height: 44px;
+  max-width: min(52vw, 176px);
   padding: 0 11px;
   border-radius: var(--radius-md);
   background: var(--bg-surface-2);
@@ -1880,6 +1881,16 @@ button:disabled {
   font-weight: 650;
   white-space: nowrap;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.mode-pill-btn span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-provider-warning {
+  margin-bottom: 2px;
 }
 
 .mode-pill-btn:hover {
@@ -1987,10 +1998,12 @@ button:disabled {
 /* Auto routing badge + escalate */
 .routing-badge {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
   padding: 6px 8px 6px 10px;
   border-radius: var(--radius-md);
   background: var(--accent-soft);
@@ -2167,8 +2180,14 @@ button:disabled {
 
 .teamwork-plan-list li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+}
+
+.teamwork-plan-list li span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .fullscreen-markdown {

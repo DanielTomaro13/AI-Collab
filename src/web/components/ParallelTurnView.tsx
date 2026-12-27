@@ -16,6 +16,7 @@ interface ParallelTurnViewProps {
   messages: MessageRecord[];
   providers: ProviderHealth[];
   escalating?: boolean;
+  escalateAvailable?: boolean;
   onExpand: (item: FullscreenContent) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
@@ -31,6 +32,7 @@ export function ParallelTurnView({
   messages,
   providers,
   escalating,
+  escalateAvailable,
   onExpand,
   onRetryMessage,
   onCancelAgent,
@@ -73,6 +75,7 @@ export function ParallelTurnView({
         run={run}
         providers={providers}
         escalating={escalating}
+        escalateAvailable={escalateAvailable}
         onEscalate={onEscalateToTeam}
       />
 

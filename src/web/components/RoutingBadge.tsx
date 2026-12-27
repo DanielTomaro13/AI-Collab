@@ -9,16 +9,27 @@ interface RoutingBadgeProps {
   run: RunRecord;
   providers: ProviderHealth[];
   escalating?: boolean;
+  escalateAvailable?: boolean;
   onEscalate?: (runId: string) => void;
 }
 
-export function RoutingBadge({ run, providers, escalating, onEscalate }: RoutingBadgeProps) {
+export function RoutingBadge({
+  run,
+  providers,
+  escalating,
+  escalateAvailable = true,
+  onEscalate,
+}: RoutingBadgeProps) {
   if (!shouldShowRoutingBadge(run)) return null;
   const label = formatRoutingBadgeLabel(run);
   if (!label) return null;
 
   const completed = run.status === 'completed' || run.status === 'completed_degraded';
-  const canEscalate = completed && countHealthyProviders(providers) >= 2 && Boolean(onEscalate);
+  const canEscalate =
+    completed &&
+    escalateAvailable &&
+    countHealthyProviders(providers) >= 2 &&
+    Boolean(onEscalate);
 
   return (
     <div className="routing-badge" role="status">

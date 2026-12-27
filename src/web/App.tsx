@@ -32,6 +32,8 @@ import {
   isMessageFinalized,
   isRunActive,
   listReadyProviders,
+  mergeWorkItems,
+  normalizeRunRecord,
   parseRouteDecision,
   parseSynthesisVerdict,
   selectDefaultAgentsFromHealth,
@@ -257,6 +259,7 @@ export function App() {
   const activeThreadIdRef = useRef(activeThreadId);
   const agentSelectionLockedRef = useRef(false);
   const healthDefaultsAppliedRef = useRef(false);
+  const escalateLockRef = useRef(false);
   activeThreadIdRef.current = activeThreadId;
   const mode = intentToRunMode(intent);
 
@@ -561,10 +564,10 @@ export function App() {
       try {
         const data = await api.getThread(threadId);
         setActiveThread(data.thread);
-        setRuns(data.runs);
-        setRounds(data.rounds);
-        setMessages(data.messages);
-        setWorkItems(data.workItems ?? []);
+        setRuns((data.runs ?? []).map(normalizeRunRecord));
+        setRounds(data.rounds ?? []);
+        setMessages(data.messages ?? []);
+        setWorkItems(Array.isArray(data.workItems) ? data.workItems : []);
         setLatestSeq(data.latestSeq);
         agentSelectionLockedRef.current = true;
         setSelectedAgents(
@@ -582,10 +585,10 @@ export function App() {
         void saveCachedThreadSnapshot({
           threadId,
           thread: data.thread,
-          runs: data.runs,
-          rounds: data.rounds,
-          messages: data.messages,
-          workItems: data.workItems ?? [],
+          runs: (data.runs ?? []).map(normalizeRunRecord),
+          rounds: data.rounds ?? [],
+          messages: data.messages ?? [],
+          workItems: Array.isArray(data.workItems) ? data.workItems : [],
           latestSeq: data.latestSeq,
         });
 
@@ -606,11 +609,11 @@ export function App() {
         const cached = await loadCachedThreadSnapshot(threadId);
         if (cached) {
           setActiveThread(cached.thread);
-          setRuns(cached.runs);
-          setRounds(cached.rounds);
-          setMessages(cached.messages);
-          setWorkItems(cached.workItems ?? []);
-          setLatestSeq(cached.latestSeq);
+          setRuns((cached.runs ?? []).map(normalizeRunRecord));
+          setRounds(cached.rounds ?? []);
+          setMessages(cached.messages ?? []);
+          setWorkItems(Array.isArray(cached.workItems) ? cached.workItems : []);
+          setLatestSeq(cached.latestSeq ?? 0);
           setServingOfflineCache(true);
           return cached.latestSeq;
         }
@@ -631,10 +634,14 @@ export function App() {
           const run = p.run as RunRecord | undefined;
           const routeDecision = parseRouteDecision(p.routeDecision);
           if (run) {
+            const normalized = normalizeRunRecord(run);
             const nextRun =
-              routeDecision && !parseRouteDecision(run.configSnapshot?.routing)
-                ? { ...run, configSnapshot: { ...run.configSnapshot, routing: routeDecision } }
-                : run;
+              routeDecision && !parseRouteDecision(normalized.configSnapshot?.routing)
+                ? {
+                    ...normalized,
+                    configSnapshot: { ...normalized.configSnapshot, routing: routeDecision },
+                  }
+                : normalized;
             setRuns((prev) =>
               prev.some((r) => r.id === nextRun.id)
                 ? prev.map((r) => (r.id === nextRun.id ? { ...r, ...nextRun } : r))
@@ -644,7 +651,10 @@ export function App() {
             setRuns((prev) =>
               prev.map((r) =>
                 r.id === ev.runId
-                  ? { ...r, configSnapshot: { ...r.configSnapshot, routing: routeDecision } }
+                  ? {
+                      ...r,
+                      configSnapshot: { ...(r.configSnapshot ?? {}), routing: routeDecision },
+                    }
                   : r
               )
             );
@@ -657,10 +667,14 @@ export function App() {
           const promptMessage = readRunPromptMessage(p);
           const routeDecision = parseRouteDecision(p.routeDecision);
           if (run) {
+            const normalized = normalizeRunRecord(run);
             const nextRun =
-              routeDecision && !parseRouteDecision(run.configSnapshot?.routing)
-                ? { ...run, configSnapshot: { ...run.configSnapshot, routing: routeDecision } }
-                : run;
+              routeDecision && !parseRouteDecision(normalized.configSnapshot?.routing)
+                ? {
+                    ...normalized,
+                    configSnapshot: { ...normalized.configSnapshot, routing: routeDecision },
+                  }
+                : normalized;
             setRuns((prev) =>
               prev.some((r) => r.id === nextRun.id)
                 ? prev.map((r) => (r.id === nextRun.id ? { ...r, ...nextRun } : r))
@@ -684,10 +698,25 @@ export function App() {
           const status = (p.status as RunRecord['status'] | undefined) ?? run?.status;
           const runId = (p.runId as string | undefined) ?? ev.runId ?? run?.id;
           if (run) {
+            const normalized = normalizeRunRecord(run);
             setRuns((prev) =>
-              prev.some((r) => r.id === run.id)
-                ? prev.map((r) => (r.id === run.id ? run : r))
-                : [...prev, run]
+              prev.some((r) => r.id === normalized.id)
+                ? prev.map((r) =>
+                    r.id === normalized.id
+                      ? {
+                          ...r,
+                          ...normalized,
+                          configSnapshot: {
+                            ...r.configSnapshot,
+                            ...normalized.configSnapshot,
+                            routing:
+                              parseRouteDecision(normalized.configSnapshot?.routing) ??
+                              r.configSnapshot?.routing,
+                          },
+                        }
+                      : r
+                  )
+                : [...prev, normalized]
             );
           } else if (runId && status) {
             setRuns((prev) =>
@@ -722,8 +751,25 @@ export function App() {
           if (round) {
             setRounds((prev) =>
               prev.some((r) => r.id === round.id)
-                ? prev.map((r) => (r.id === round.id ? round : r))
+                ? prev.map((r) => (r.id === round.id ? { ...r, ...round } : r))
                 : [...prev, round]
+            );
+          } else if (typeof p.roundId === 'string') {
+            const roundId = p.roundId;
+            const status =
+              (p.status as RunRoundRecord['status'] | undefined) ??
+              (ev.type === 'round.completed' ? 'completed' : 'running');
+            setRounds((prev) =>
+              prev.map((r) =>
+                r.id === roundId
+                  ? {
+                      ...r,
+                      status,
+                      finishedAt:
+                        ev.type === 'round.completed' ? (r.finishedAt ?? Date.now()) : r.finishedAt,
+                    }
+                  : r
+              )
             );
           }
           break;
@@ -896,10 +942,7 @@ export function App() {
             );
           }
           if (items.length > 0) {
-            setWorkItems((prev) => {
-              const next = prev.filter((item) => !items.some((incoming) => incoming.id === item.id));
-              return [...next, ...items];
-            });
+            setWorkItems((prev) => mergeWorkItems(prev, items));
           }
           break;
         }
@@ -1043,11 +1086,12 @@ export function App() {
 
   // Derived active run
   const activeRun = useMemo(() => {
-    for (let i = runs.length - 1; i >= 0; i--) {
-      const r = runs[i];
-      if (r && isRunActive(r.status)) return r;
+    let current: RunRecord | null = null;
+    for (const run of runs) {
+      if (!isRunActive(run.status)) continue;
+      if (!current || run.startedAt >= current.startedAt) current = run;
     }
-    return null;
+    return current;
   }, [runs]);
 
   const mentionOverride = useMemo(() => {
@@ -1203,7 +1247,7 @@ export function App() {
       handleDraftChange('');
 
       setRuns((prev) =>
-        prev.some((r) => r.id === res.run.id) ? prev : [...prev, res.run]
+        prev.some((r) => r.id === res.run.id) ? prev : [...prev, normalizeRunRecord(res.run)]
       );
       setMessages((prev) =>
         prev.some((m) => m.id === res.promptMessage.id) ? prev : [...prev, res.promptMessage]
@@ -1245,10 +1289,14 @@ export function App() {
   };
 
   const handleEscalateToTeam = async (runId: string) => {
+    if (escalateLockRef.current) return;
+    escalateLockRef.current = true;
     setEscalatingRunId(runId);
     try {
       const res = await api.escalateToTeam(runId);
-      setRuns((prev) => (prev.some((r) => r.id === res.run.id) ? prev : [...prev, res.run]));
+      setRuns((prev) =>
+        prev.some((r) => r.id === res.run.id) ? prev : [...prev, normalizeRunRecord(res.run)]
+      );
       pushToast('Escalated to the team');
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -1259,6 +1307,7 @@ export function App() {
         pushToast(err instanceof Error ? err.message : 'Could not escalate to team');
       }
     } finally {
+      escalateLockRef.current = false;
       setEscalatingRunId(null);
     }
   };

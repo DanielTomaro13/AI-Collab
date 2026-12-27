@@ -81,13 +81,13 @@ export function CollaborateTurnView({
   const planMessages = messages.filter((m) => m.kind === 'team_plan');
   const subtaskMessages = messages.filter((m) => m.kind === 'subtask' || m.kind === 'team_revision');
   const reviewMessages = messages.filter((m) => m.kind === 'team_review');
-  const agentCount = Math.max(run.selectedAgents.length, runWorkItems.length, 1);
+  const agentCount = Math.max(run.selectedAgents?.length ?? 0, runWorkItems.length, 1);
   const stepCount = teamworkStepCount(rounds, messages);
 
   const moderatorLabel = convergeMessage?.agentId
-    ? AGENT_META[convergeMessage.agentId].name
+    ? AGENT_META[convergeMessage.agentId]?.name ?? 'Lead'
     : run.moderatorAgent
-      ? AGENT_META[run.moderatorAgent].name
+      ? AGENT_META[run.moderatorAgent]?.name ?? 'Lead'
       : 'Lead';
 
   if (active) {
@@ -179,9 +179,12 @@ export function CollaborateTurnView({
               <ul className="teamwork-plan-list">
                 {plan.subtasks.map((st) => (
                   <li key={st.id}>
-                    <span className={`agent-dot ${AGENT_META[st.owner].colorClass}`} aria-hidden="true" />
+                    <span
+                      className={`agent-dot ${AGENT_META[st.owner]?.colorClass ?? ''}`}
+                      aria-hidden="true"
+                    />
                     <span>
-                      {AGENT_META[st.owner].name} · {st.role} — {st.title}
+                      {AGENT_META[st.owner]?.name ?? st.owner} · {st.role} — {st.title}
                     </span>
                   </li>
                 ))}

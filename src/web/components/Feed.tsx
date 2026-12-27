@@ -13,6 +13,7 @@ import {
   MODE_LABELS,
   getProviderChipBadge,
   groupThreadTurns,
+  isRunActive,
   readRunRouteDecision,
   type ComposerIntent,
 } from '../lib/format.js';
@@ -83,6 +84,13 @@ export function Feed({
     () => new Map(providers.map((p) => [p.provider, p])),
     [providers]
   );
+
+  const latestRunId =
+    runs.reduce<(typeof runs)[number] | null>(
+      (latest, run) => (!latest || run.startedAt >= latest.startedAt ? run : latest),
+      null
+    )?.id ?? null;
+  const hasActiveRun = runs.some((run) => isRunActive(run.status));
 
   const contentSignature = useMemo(() => {
     let totalLen = 0;
@@ -203,7 +211,9 @@ export function Feed({
                         <span>{turn.run.quality === 'deep' ? 'Deep' : 'Fast'}</span>
                         <span>·</span>
                         <span>
-                          {turn.run.selectedAgents.map((a) => AGENT_META[a].shortName).join(', ')}
+                          {(turn.run.selectedAgents ?? [])
+                            .map((a) => AGENT_META[a]?.shortName ?? a)
+                            .join(', ')}
                         </span>
                       </div>
                     )}
@@ -268,6 +278,7 @@ export function Feed({
                   messages={turn.messages}
                   providers={providers}
                   escalating={escalatingRunId === turn.run.id}
+                  escalateAvailable={!hasActiveRun && turn.run.id === latestRunId}
                   onExpand={onExpand}
                   onRetryMessage={onRetryMessage}
                   onCancelAgent={onCancelAgent}

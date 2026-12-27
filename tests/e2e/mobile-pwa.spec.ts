@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { ProviderHealth, ProviderId } from '../../src/shared/types.js';
 
 async function openModeSheet(page: Page) {
   await page.locator('button.mode-pill-btn').click();
@@ -12,6 +13,48 @@ async function chooseComposerIntent(page: Page, name: RegExp | string) {
   await sheet.getByRole('button', { name }).click();
   await sheet.getByRole('button', { name: 'Done' }).click();
   await expect(sheet).toBeHidden();
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+}
+
+function healthSnapshot(readyIds: ProviderId[]): { providers: ProviderHealth[] } {
+  const all: ProviderId[] = ['antigravity', 'claude', 'grok'];
+  return {
+    providers: all.map((provider) => ({
+      provider,
+      enabled: true,
+      transport: 'mock',
+      ready: readyIds.includes(provider),
+      authStatus: 'ok',
+      circuitState: 'closed',
+      resetsAtMs: null,
+      cooldownUntilMs: null,
+      hasApiFallback: false,
+      capabilities: {
+        supportsImages: provider === 'antigravity',
+        supportsJsonSchema: provider !== 'grok',
+        models: { fast: 'mock-fast', deep: 'mock-deep' },
+      },
+      lastCheckedAt: Date.now(),
+      detail: readyIds.includes(provider) ? 'ready' : 'Not ready',
+    })),
+  };
+}
+
+async function stubProviderHealth(page: Page, readyIds: ProviderId[]) {
+  await page.route('**/api/providers/health**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(healthSnapshot(readyIds)),
+    });
+  });
 }
 
 test.describe('Layer 6: Mobile PWA End-to-End', () => {
@@ -261,5 +304,210 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expect(teamwork).toHaveAttribute('aria-expanded', 'true');
     await expect(feed.getByRole('heading', { name: 'Work plan' })).toBeVisible();
     await expect(feed.getByText(/Claude · Architect/i)).toBeVisible();
+  });
+
+  test('Auto pill stays usable for 1/2/3 ready providers and explains when none are ready', async ({
+    page,
+  }) => {
+    await stubProviderHealth(page, ['claude']);
+    await page.goto('/');
+    const pill = page.locator('button.mode-pill-btn');
+    await expect(pill).toContainText('Auto (Claude)');
+    await expect(pill).toBeEnabled();
+    await expectNoHorizontalOverflow(page);
+
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
+    await expect(page.getByRole('button', { name: 'Send prompt' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(/\/t\/.+/);
+    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+
+    await page.unroute('**/api/providers/health**');
+    await stubProviderHealth(page, ['claude', 'grok']);
+    await page.goto('/');
+    await expect(page.locator('button.mode-pill-btn')).toHaveText(/Auto/);
+    await expect(page.locator('button.mode-pill-btn')).not.toContainText('Auto (');
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(/\/t\/.+/);
+
+    await page.unroute('**/api/providers/health**');
+    await stubProviderHealth(page, ['antigravity', 'claude', 'grok']);
+    await page.goto('/');
+    await expect(page.locator('button.mode-pill-btn')).toContainText('Auto');
+    await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
+
+    await page.unroute('**/api/providers/health**');
+    await stubProviderHealth(page, []);
+    await page.goto('/');
+    await expect(page.locator('button.mode-pill-btn')).toBeEnabled();
+    await expect(page.getByRole('status').filter({ hasText: /No providers are ready/i })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
+    await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test('Escalate to Team ignores double-tap and opens live TeamProgressCard without leftover CTA', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(/\/t\/.+/);
+
+    const feed = page.getByRole('main', { name: 'Conversation feed' });
+    await expect(feed.locator('.routing-badge')).toBeVisible();
+    await expect(feed.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+
+    let escalatePosts = 0;
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().includes('/escalate')) escalatePosts += 1;
+    });
+
+    const escalateBtn = feed.getByRole('button', { name: /Escalate to Team/i });
+    await expect(escalateBtn).toBeVisible();
+    await escalateBtn.evaluate((button) => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    await expect(feed.locator('section[aria-label="Team progress"]')).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    expect(escalatePosts).toBe(1);
+
+    await expect(feed.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(feed.getByRole('button', { name: /Escalate to Team/i })).toHaveCount(0);
+
+    const teamwork = feed.getByRole('button', { name: /Teamwork \(\d+ agents · \d+ steps\)/i });
+    await teamwork.click();
+    await expect(feed.getByRole('heading', { name: 'Work plan' })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test('reloads mid and after a collaborate run without stuck streaming badges', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await chooseComposerIntent(page, /Work Together \(Team\)/i);
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill(
+      'Design and implement a bounded collaborative workflow.',
+    );
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(/\/t\/.+/);
+
+    const feed = page.getByRole('main', { name: 'Conversation feed' });
+    const progress = feed.locator('section[aria-label="Team progress"]');
+    await expect(progress).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+
+    await page.reload();
+    await expect
+      .poll(async () => {
+        const live = await feed.locator('section[aria-label="Team progress"]').count();
+        const done = await feed.getByRole('heading', { name: /Converged Deliverable/i }).count();
+        return live + done;
+      })
+      .toBeGreaterThan(0);
+
+    await expect(feed.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(feed.locator('.team-status-pill.streaming')).toHaveCount(0);
+
+    await page.reload();
+    await expect(feed.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible();
+    await expect(feed.locator('.team-status-pill.streaming')).toHaveCount(0);
+    const teamwork = feed.getByRole('button', { name: /Teamwork \(\d+ agents · \d+ steps\)/i });
+    await teamwork.click();
+    await expect(feed.locator('.teamwork-drawer')).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test('hydrates older IndexedDB snapshots that omit workItems and routing', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(/\/t\/.+/);
+    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+
+    const threadId = page.url().split('/t/')[1];
+    if (!threadId) throw new Error('missing thread id');
+
+    await expect
+      .poll(async () =>
+        page.evaluate(async (id) => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = indexedDB.open('ai-collab-cache', 1);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          const snap = await new Promise<Record<string, unknown> | undefined>((resolve, reject) => {
+            const tx = db.transaction('snapshots', 'readonly');
+            const req = tx.objectStore('snapshots').get(id);
+            req.onsuccess = () => resolve(req.result as Record<string, unknown> | undefined);
+            req.onerror = () => reject(req.error);
+          });
+          db.close();
+          return Boolean(snap);
+        }, threadId),
+      )
+      .toBe(true);
+
+    await page.evaluate(async (id) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open('ai-collab-cache', 1);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const snap = await new Promise<Record<string, unknown> | undefined>((resolve, reject) => {
+        const tx = db.transaction('snapshots', 'readonly');
+        const req = tx.objectStore('snapshots').get(id);
+        req.onsuccess = () => resolve(req.result as Record<string, unknown> | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (!snap) throw new Error('missing cached snapshot');
+      delete snap.workItems;
+      const runs = Array.isArray(snap.runs) ? (snap.runs as Array<Record<string, unknown>>) : [];
+      snap.runs = runs.map((run) => {
+        const next = { ...run };
+        const cfg =
+          next.configSnapshot && typeof next.configSnapshot === 'object'
+            ? { ...(next.configSnapshot as Record<string, unknown>) }
+            : {};
+        delete cfg.routing;
+        next.configSnapshot = cfg;
+        delete next.planJson;
+        delete next.artifactMd;
+        return next;
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('snapshots', 'readwrite');
+        tx.objectStore('snapshots').put(snap);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }, threadId);
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+
+    await page.route('**/api/threads/**', async (route) => {
+      const url = route.request().url();
+      if (route.request().method() === 'GET' && !url.includes('/events')) {
+        await route.abort('failed');
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+    await expect(page.locator('.routing-badge-label')).toContainText(/Claude/i);
+    expect(pageErrors).toEqual([]);
+    await expectNoHorizontalOverflow(page);
   });
 });
