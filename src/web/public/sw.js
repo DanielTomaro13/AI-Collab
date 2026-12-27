@@ -1,5 +1,5 @@
 /* AI-Collab Service Worker — Static Shell Only (NEVER caches /api/* or SSE) */
-const SHELL_CACHE = 'ai-collab-shell-v2';
+const SHELL_CACHE = 'ai-collab-shell-v3';
 const NAV_DB_NAME = 'ai-collab-nav';
 const NAV_STORE = 'nav';
 
@@ -148,18 +148,25 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.match(req).then((cached) => {
+      const cachedType = cached ? (cached.headers.get('content-type') || '').toLowerCase() : '';
+      // A previous SPA fallback could cache index.html under a hashed .js URL.
+      // Never reuse that HTML as a script/style/asset response.
+      const usableCached = cached && !cachedType.startsWith('text/html') ? cached : undefined;
+
       const networkFetch = fetch(req)
         .then((res) => {
-          if (res.ok && res.type === 'basic') {
+          const contentType = (res.headers.get('content-type') || '').toLowerCase();
+          const isHtml = contentType.startsWith('text/html');
+          if (res.ok && res.type === 'basic' && !isHtml) {
             const copy = res.clone();
             caches.open(SHELL_CACHE).then((c) => c.put(req, copy)).catch(() => {});
           }
           return res;
         })
-        .catch(() => cached || new Response('', { status: 504 }));
+        .catch(() => usableCached || new Response('', { status: 504 }));
 
       // Hashed Vite assets are immutable; cache-first is safe when index.html is fresh.
-      return cached || networkFetch;
+      return usableCached || networkFetch;
     })
   );
 });
