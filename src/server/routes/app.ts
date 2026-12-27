@@ -213,6 +213,13 @@ const PromoteRunSchema = z
   })
   .optional();
 
+const EscalateRunSchema = z
+  .object({
+    routing: RoutingPolicySchema.optional(),
+    mode: RunModeSchema.optional(),
+  })
+  .optional();
+
 const AddAgentSchema = z.object({
   agentId: ProviderIdSchema,
 });
@@ -1436,6 +1443,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/runs/:id/escalate', authed, async (c) => {
     const runId = c.req.param('id');
+    // Escalate always starts a manual collaborate run. Optional routing/mode fields
+    // are validated when present and then ignored so a client cannot override the
+    // escalate contract.
+    await parseJsonBody(c, EscalateRunSchema);
     const run = await engine.escalateRunToCollaborate(runId);
     return c.json({ ok: true, run }, 202);
   });

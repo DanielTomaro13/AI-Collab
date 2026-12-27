@@ -5,7 +5,7 @@ import type {
   ThreadRecord,
 } from '../../shared/types.js';
 import type { ThreadSummaryRecord } from '../db/repo.js';
-import { fenceTaggedBlock } from './prompts.js';
+import { fenceTaggedBlock, fenceWithNonce } from './prompts.js';
 
 export const USER_PROFILE_MAX_CHARS = 2000;
 export const PROJECT_BRIEF_MAX_CHARS = 4000;
@@ -261,6 +261,8 @@ export interface AssembleThreadContextOptions {
   /** Additional volatile blocks appended after the current prompt (e.g., `<peer_output>`). */
   volatileBlocks?: readonly string[];
   budgetTokens: number;
+  /** When set, fence the current user prompt with this per-run nonce. */
+  nonce?: string;
 }
 
 export interface AssembledContext {
@@ -322,7 +324,11 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
   // 6. Volatile section (Current Prompt + optional peer/relay/steer blocks)
   const volatileSections: string[] = [];
   if (opts.currentPrompt.trim().length > 0) {
-    volatileSections.push(fenceTaggedBlock('current_prompt', opts.currentPrompt.trim()));
+    volatileSections.push(
+      opts.nonce
+        ? fenceWithNonce('current_prompt', opts.nonce, opts.currentPrompt.trim())
+        : fenceTaggedBlock('current_prompt', opts.currentPrompt.trim()),
+    );
   }
   if (opts.volatileBlocks && opts.volatileBlocks.length > 0) {
     for (const block of opts.volatileBlocks) {

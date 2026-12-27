@@ -369,9 +369,9 @@ async function collectAdapterText(
   },
 ): Promise<string> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), req.timeoutMs);
-  let text = '';
-  try {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const collect = (async () => {
+    let text = '';
     for await (const ev of adapters.streamTurn({
       request: {
         runId: req.runId,
@@ -387,16 +387,32 @@ async function collectAdapterText(
         ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
       },
     })) {
+      if (controller.signal.aborted) {
+        throw new Error('Router classifier timed out.');
+      }
       if (ev.type === 'text_delta') text += ev.text;
       if (ev.type === 'done' && ev.fullText) text = ev.fullText;
       if (ev.type === 'error') {
         throw new Error(ev.message);
       }
     }
+    return text;
+  })();
+
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('Router classifier timed out.'));
+    }, req.timeoutMs);
+  });
+
+  try {
+    return await Promise.race([collect, timeout]);
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
+    if (!controller.signal.aborted) controller.abort();
+    void collect.catch(() => {});
   }
-  return text;
 }
 
 function extractJsonObject(raw: string): unknown {
