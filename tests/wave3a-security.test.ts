@@ -332,8 +332,11 @@ describe('Wave 3A routing, auth, and collaborate bounds', () => {
       });
       expect(one.status).toBe(202);
       expect(one.body.run.selectedAgents).toEqual(['claude']);
-      expect(one.body.run.mode).toBe('parallel');
+      expect(one.body.run.mode).toBe('collaborate');
       await server.engine.waitForRun(one.body.run.id);
+      expect(server.repo.listRounds(one.body.run.id).some((round) => round.roundKind === 'team_plan')).toBe(
+        true,
+      );
 
       adapters.claude.setFaultOptions({ ready: false, authStatus: 'missing' });
       const zeroThread = await createThread(server);

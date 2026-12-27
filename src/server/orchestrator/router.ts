@@ -17,7 +17,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
-import { PROVIDER_DISPLAY_NAMES, fenceTaggedBlock, generateNonce } from './prompts.js';
+import { PROVIDER_DISPLAY_NAMES, extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 
 const UNROUTABLE_CIRCUITS = new Set(['open_auth', 'open_quota', 'open_infra']);
 
@@ -156,11 +156,7 @@ function pickSpecialistForPrompt(
   if (CRITIQUE_RE.test(prompt) || CURRENT_EVENTS_RE.test(prompt) || taskClass === 'reasoning') {
     if (healthy.includes('grok')) return 'grok';
   }
-  if (
-    RESEARCH_RE.test(prompt) ||
-    taskClass === 'research' ||
-    (taskClass === 'multimodal' && healthById.get('antigravity')?.capabilities.supportsImages)
-  ) {
+  if (RESEARCH_RE.test(prompt) || taskClass === 'research' || taskClass === 'multimodal') {
     if (healthy.includes('antigravity')) return 'antigravity';
   }
   return pickSpecialist(taskClass, healthy, healthById);
@@ -339,14 +335,25 @@ function decisionFromAgents(opts: {
 }): RouteDecision {
   const unique = [...new Set(opts.agents)];
   const outcome = unique.length <= 1 ? 'single' : 'team';
-  const resolvedMode: RunMode =
-    outcome === 'single' ? 'parallel' : opts.mode === 'parallel' && opts.source === 'manual' ? 'parallel' : opts.mode;
+  const keepCollaborateSolo = outcome === 'single' && opts.mode === 'collaborate';
+  const resolvedMode: RunMode = keepCollaborateSolo
+    ? 'collaborate'
+    : outcome === 'single'
+      ? 'parallel'
+      : opts.mode === 'parallel' && opts.source === 'manual'
+        ? 'parallel'
+        : opts.mode;
   const parsed = RouteDecisionSchema.parse({
     policy: opts.policy,
     outcome,
     ...(outcome === 'single' ? { provider: unique[0] } : {}),
     agents: unique,
-    resolvedMode: outcome === 'single' ? 'parallel' : resolvedMode === 'parallel' && opts.policy === 'auto' ? 'collaborate' : resolvedMode,
+    resolvedMode:
+      outcome === 'single'
+        ? resolvedMode
+        : resolvedMode === 'parallel' && opts.policy === 'auto'
+          ? 'collaborate'
+          : resolvedMode,
     quality: opts.quality,
     taskClass: opts.taskClass,
     confidence: opts.confidence,
@@ -415,16 +422,19 @@ async function collectAdapterText(
   }
 }
 
-function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = (fenced?.[1] ?? trimmed).trim();
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('Router LLM did not return JSON.');
-  }
-  return JSON.parse(candidate.slice(start, end + 1));
+export function providerCanReceiveImages(
+  health: ProviderHealth,
+  adapters: AdapterRegistryLike,
+): boolean {
+  if (health.capabilities.supportsImages) return true;
+  return adapters.hasApiFallback(health.provider);
+}
+
+function filterImageCapable(
+  providers: readonly RoutableProvider[],
+  adapters: AdapterRegistryLike,
+): RoutableProvider[] {
+  return providers.filter((provider) => providerCanReceiveImages(provider.health, adapters));
 }
 
 const ROUTER_JSON_SCHEMA: Record<string, unknown> = {
@@ -569,9 +579,7 @@ async function classifyWithLlm(opts: {
 export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Promise<RouteDecision> {
   const policy = resolveRoutingPolicy(input);
   const quality = input.quality;
-  const healthy = await listRoutableProviders(deps.adapters);
-  const healthyIds = healthy.map((h) => h.id);
-  const healthById = new Map(healthy.map((h) => [h.id, h.health]));
+  let healthy = await listRoutableProviders(deps.adapters);
   const taskClass = classifyTaskClass(input.prompt, input.hasAttachments);
 
   if (healthy.length === 0) {
@@ -585,13 +593,33 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     });
   }
 
+  if (input.hasAttachments) {
+    healthy = filterImageCapable(healthy, deps.adapters);
+    if (healthy.length === 0) {
+      throw new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message:
+          'Image attachments need a vision-capable provider. CLI chat-only transports cannot receive image bytes.',
+        status: 422,
+        retryable: false,
+        actionHint:
+          'Configure an API key for at least one provider, or switch that provider to API transport, then retry with the image.',
+      });
+    }
+  }
+
+  const healthyIds = healthy.map((h) => h.id);
+  const healthById = new Map(healthy.map((h) => [h.id, h.health]));
+
   const mentions = parseMentions(input.prompt);
   if (mentions.mentionedAgents && mentions.mentionedAgents.length > 0) {
     const mentioned = mentions.hadAll ? healthyIds : filterHealthy(mentions.mentionedAgents, healthyIds);
     if (mentioned.length === 0) {
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'None of the mentioned agents are healthy enough to route.',
+        message: input.hasAttachments
+          ? 'None of the mentioned agents can receive image attachments on their current transport.'
+          : 'None of the mentioned agents are healthy enough to route.',
         status: 422,
         retryable: false,
         actionHint: getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),
@@ -623,7 +651,9 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     if (filtered.length === 0) {
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'None of the selected agents are healthy enough to route.',
+        message: input.hasAttachments
+          ? 'None of the selected agents can receive image attachments on their current transport.'
+          : 'None of the selected agents are healthy enough to route.',
         status: 422,
         retryable: false,
         actionHint: getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),
@@ -633,8 +663,8 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     const mode = input.mode ?? 'parallel';
     return decisionFromAgents({
       policy: 'manual',
-      agents: mode === 'parallel' && agents.length === 1 ? agents : agents,
-      mode: agents.length === 1 ? 'parallel' : mode,
+      agents,
+      mode: agents.length === 1 && mode !== 'collaborate' ? 'parallel' : mode,
       quality,
       source: 'manual',
       reason:

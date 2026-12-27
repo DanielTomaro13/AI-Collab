@@ -586,7 +586,96 @@ export interface ExtractedVerdict<T> {
   rawJson: string | null;
 }
 
-const VERDICT_FENCE_REGEX = /```ai-collab-verdict[ \t]*\r?\n([\s\S]*?)```[ \t]*(?:\r?\n)?/gi;
+function tryParseSchemaJson<T>(rawJson: string, schema: z.ZodType<T>): T | null {
+  try {
+    const parsedJson: unknown = JSON.parse(rawJson);
+    const validated = schema.safeParse(parsedJson);
+    return validated.success ? validated.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function stripMatchedSpan(rawText: string, index: number, length: number): string {
+  const before = rawText.slice(0, index);
+  const after = rawText.slice(index + length);
+  return `${before.trimEnd()}${after.trim().length > 0 ? `\n\n${after.trimStart()}` : ''}`.trim();
+}
+
+function extractLastFence(
+  rawText: string,
+  languagePattern: string,
+): { rawJson: string; index: number; length: number } | null {
+  const regex = new RegExp(
+    '```' + languagePattern + '[ \\t]*\\r?\\n?([\\s\\S]*?)```[ \\t]*(?:\\r?\\n)?',
+    'gi',
+  );
+  let lastMatch: RegExpExecArray | null = null;
+  let current: RegExpExecArray | null;
+  while ((current = regex.exec(rawText)) !== null) {
+    lastMatch = current;
+  }
+  if (!lastMatch) return null;
+  const rawJson = (lastMatch[1] ?? '').trim();
+  if (!rawJson) return null;
+  return { rawJson, index: lastMatch.index, length: lastMatch[0].length };
+}
+
+function findLastValidJsonObject<T>(
+  rawText: string,
+  schema: z.ZodType<T>,
+): { value: T; start: number; end: number; rawJson: string } | null {
+  for (let end = rawText.length - 1; end >= 0; end -= 1) {
+    if (rawText[end] !== '}') continue;
+    let depth = 0;
+    for (let i = end; i >= 0; i -= 1) {
+      const ch = rawText[i];
+      if (ch === '}') depth += 1;
+      else if (ch === '{') {
+        depth -= 1;
+        if (depth === 0) {
+          const rawJson = rawText.slice(i, end + 1);
+          const value = tryParseSchemaJson(rawJson, schema);
+          if (value) return { value, start: i, end: end + 1, rawJson };
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function extractLooseStructuredJson<T>(rawText: string, schema: z.ZodType<T>): ExtractedVerdict<T> {
+  const jsonFence = extractLastFence(rawText, '(?:json)?');
+  if (jsonFence) {
+    const validated = tryParseSchemaJson(jsonFence.rawJson, schema);
+    if (validated) {
+      return {
+        cleanText: stripMatchedSpan(rawText, jsonFence.index, jsonFence.length),
+        verdict: validated,
+        rawJson: jsonFence.rawJson,
+      };
+    }
+  }
+
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    const validated = tryParseSchemaJson(trimmed, schema);
+    if (validated) {
+      return { cleanText: '', verdict: validated, rawJson: trimmed };
+    }
+  }
+
+  const found = findLastValidJsonObject(rawText, schema);
+  if (!found) {
+    return { cleanText: rawText, verdict: null, rawJson: null };
+  }
+  return {
+    cleanText: stripMatchedSpan(rawText, found.start, found.end - found.start),
+    verdict: found.value,
+    rawJson: found.rawJson,
+  };
+}
 
 export function extractFencedTrailer<T>(
   rawText: string,
@@ -599,31 +688,18 @@ export function extractFencedTrailer<T>(
 
   try {
     const safeTag = languageTag.replace(/[^A-Za-z0-9_-]/g, '');
-    const regex = new RegExp(
-      '```' + safeTag + '[ \\t]*\\r?\\n([\\s\\S]*?)```[ \\t]*(?:\\r?\\n)?',
-      'gi',
-    );
-    let lastMatch: RegExpExecArray | null = null;
-    let current: RegExpExecArray | null;
-    while ((current = regex.exec(rawText)) !== null) {
-      lastMatch = current;
+    const tagged = extractLastFence(rawText, safeTag);
+    if (tagged) {
+      const validated = tryParseSchemaJson(tagged.rawJson, schema);
+      if (validated) {
+        return {
+          cleanText: stripMatchedSpan(rawText, tagged.index, tagged.length),
+          verdict: validated,
+          rawJson: tagged.rawJson,
+        };
+      }
     }
-    if (!lastMatch) {
-      return { cleanText: rawText, verdict: null, rawJson: null };
-    }
-    const rawJson = (lastMatch[1] ?? '').trim();
-    if (!rawJson) {
-      return { cleanText: rawText, verdict: null, rawJson: null };
-    }
-    const parsedJson: unknown = JSON.parse(rawJson);
-    const validated = schema.safeParse(parsedJson);
-    if (!validated.success) {
-      return { cleanText: rawText, verdict: null, rawJson: null };
-    }
-    const before = rawText.slice(0, lastMatch.index);
-    const after = rawText.slice(lastMatch.index + lastMatch[0].length);
-    const cleanText = `${before.trimEnd()}${after.trim().length > 0 ? `\n\n${after.trimStart()}` : ''}`.trim();
-    return { cleanText, verdict: validated.data, rawJson };
+    return extractLooseStructuredJson(rawText, schema);
   } catch {
     return { cleanText: rawText, verdict: null, rawJson: null };
   }
@@ -639,44 +715,29 @@ export function extractVerdictTrailer<T>(
   rawText: string,
   schema: z.ZodType<T>,
 ): ExtractedVerdict<T> {
-  if (!rawText) {
-    return { cleanText: rawText, verdict: null, rawJson: null };
+  return extractFencedTrailer(rawText, 'ai-collab-verdict', schema);
+}
+
+/** Parse a JSON object from model output that may include prose or markdown fences. */
+export function extractJsonObject(raw: string): unknown {
+  const trimmed = raw.trim();
+  const fences = [...trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
+  const candidates: string[] = [];
+  for (let i = fences.length - 1; i >= 0; i -= 1) {
+    const inner = fences[i]?.[1]?.trim();
+    if (inner) candidates.push(inner);
   }
+  candidates.push(trimmed);
 
-  try {
-    const regex = new RegExp(VERDICT_FENCE_REGEX.source, VERDICT_FENCE_REGEX.flags);
-    let lastMatch: RegExpExecArray | null = null;
-    let current: RegExpExecArray | null;
-
-    while ((current = regex.exec(rawText)) !== null) {
-      lastMatch = current;
+  for (const candidate of candidates) {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start === -1 || end === -1 || end <= start) continue;
+    try {
+      return JSON.parse(candidate.slice(start, end + 1));
+    } catch {
+      // Try the next candidate (earlier fence or unfenced body).
     }
-
-    if (!lastMatch) {
-      return { cleanText: rawText, verdict: null, rawJson: null };
-    }
-
-    const rawJson = (lastMatch[1] ?? '').trim();
-    if (!rawJson) {
-      return { cleanText: rawText, verdict: null, rawJson: null };
-    }
-
-    const parsedJson: unknown = JSON.parse(rawJson);
-    const validated = schema.safeParse(parsedJson);
-    if (!validated.success) {
-      return { cleanText: rawText, verdict: null, rawJson: null };
-    }
-
-    const before = rawText.slice(0, lastMatch.index);
-    const after = rawText.slice(lastMatch.index + lastMatch[0].length);
-    const cleanText = `${before.trimEnd()}${after.trim().length > 0 ? `\n\n${after.trimStart()}` : ''}`.trim();
-
-    return {
-      cleanText,
-      verdict: validated.data,
-      rawJson,
-    };
-  } catch {
-    return { cleanText: rawText, verdict: null, rawJson: null };
   }
+  throw new Error('Model did not return JSON.');
 }
