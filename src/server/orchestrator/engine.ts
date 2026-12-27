@@ -66,6 +66,7 @@ import {
   extractVerdictTrailer,
   fencePeerOutput,
   fenceTaggedBlock,
+  fenceWithNonce,
   generateNonce,
   sanitizeUntrustedModelOutput,
   shufflePeersForReviewer,
@@ -82,6 +83,7 @@ const UNCONFIGURED_ERROR_CODES = new Set<string>([
 ]);
 
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
+const MAX_COLLAB_WORK_ITEMS = 3;
 
 export interface OrchestrationEngineDeps {
   config: AppConfig;
@@ -502,6 +504,13 @@ export class OrchestrationEngine {
           : null;
         return { run: deduped, userMessage, deduplicated: true, notices: [] };
       }
+    }
+
+    // Reject a busy thread before any Fast-LLM router call so a 409 cannot leak prompt text
+    // or spend classifier tokens while another run already holds the lock.
+    const activeBeforeRoute = this.repo.getActiveRun(opts.threadId);
+    if (activeBeforeRoute) {
+      throw new RunConflictError(activeBeforeRoute.id);
     }
 
     // 2. Secret-guard BEFORE any router LLM call, then resolve routing.
@@ -2889,16 +2898,19 @@ export class OrchestrationEngine {
       payload: { round: planRound },
     });
 
-    const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
+    const planNonce = generateNonce();
+    const assembled = this.buildContextForThread(
+      thread,
+      handle.triggerPrompt,
+      handle.runId,
+      undefined,
+      planNonce,
+    );
     handle.needsCompaction = assembled.needsCompaction;
     const guardedPrior = handle.priorAnswerContext
       ? applySecretGuardToStoredText(handle.priorAnswerContext, this.config.secretGuardMode).text
       : '';
-    const priorBlock = guardedPrior
-      ? fenceTaggedBlock('shared_artifact', guardedPrior, undefined, {
-          sanitizeUntrusted: true,
-        })
-      : '';
+    const priorBlock = guardedPrior ? fenceWithNonce('shared_artifact', planNonce, guardedPrior) : '';
 
     const planMsg = this.repo.createMessage({
       threadId: handle.threadId,
@@ -2922,7 +2934,7 @@ export class OrchestrationEngine {
       message: planMsg,
       agentId: lead,
       quality: handle.quality,
-      systemPrompt: buildTeamPlanSystemPrompt({ lead, participants }),
+      systemPrompt: buildTeamPlanSystemPrompt({ lead, participants, nonce: planNonce }),
       prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
       attachments: handle.attachments,
       signal: handle.abortController.signal,
@@ -2953,6 +2965,10 @@ export class OrchestrationEngine {
         owner: allowed.has(st.owner) ? st.owner : lead,
       })),
     };
+    if (plan.subtasks.length > MAX_COLLAB_WORK_ITEMS) {
+      plan = { ...plan, subtasks: plan.subtasks.slice(0, MAX_COLLAB_WORK_ITEMS) };
+      handle.degraded = true;
+    }
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
     const planRoundStatus = planOutcome.ok ? 'completed' : 'failed';
@@ -2969,8 +2985,11 @@ export class OrchestrationEngine {
       plan.execution === 'solo' || participants.length <= 1
         ? []
         : plan.subtasks.length > 0
-          ? plan.subtasks
-          : this.fallbackTeamPlan(participants, handle.triggerPrompt).subtasks;
+          ? plan.subtasks.slice(0, MAX_COLLAB_WORK_ITEMS)
+          : this.fallbackTeamPlan(participants, handle.triggerPrompt).subtasks.slice(
+              0,
+              MAX_COLLAB_WORK_ITEMS,
+            );
 
     for (const st of subtasks) {
       workItems.push(
@@ -3015,6 +3034,13 @@ export class OrchestrationEngine {
         modelId: this.adapters.getCapabilities(soloAgent).models[handle.quality],
         status: 'streaming',
       });
+      const soloAssembled = this.buildContextForThread(
+        thread,
+        handle.triggerPrompt,
+        handle.runId,
+        undefined,
+        planNonce,
+      );
       const soloOutcome = await this.streamMessageWithAdapter({
         handle,
         runId: handle.runId,
@@ -3026,7 +3052,7 @@ export class OrchestrationEngine {
         agentId: soloAgent,
         quality: handle.quality,
         systemPrompt: buildDirectSystemPrompt({ agentId: soloAgent, quality: handle.quality }),
-        prompt: assembled.prompt,
+        prompt: soloAssembled.prompt,
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
@@ -3066,9 +3092,15 @@ export class OrchestrationEngine {
     const roleList = workItems
       .map((w) => `- ${w.owner}: ${w.role} (${w.title})`)
       .join('\n');
-    const planFence = fenceTaggedBlock('work_plan', JSON.stringify(plan, null, 2), undefined, {
-      sanitizeUntrusted: true,
-    });
+    const specialistNonce = generateNonce();
+    const specialistAssembled = this.buildContextForThread(
+      thread,
+      handle.triggerPrompt,
+      handle.runId,
+      undefined,
+      specialistNonce,
+    );
+    const planFence = fenceWithNonce('work_plan', specialistNonce, JSON.stringify(plan, null, 2));
 
     const runWorkItem = async (
       item: WorkItemRecord,
@@ -3076,6 +3108,7 @@ export class OrchestrationEngine {
       revision: boolean,
       roundId: string = specRound.id,
       roundIndex: number = 2,
+      nonce: string = specialistNonce,
     ): Promise<{ item: WorkItemRecord; ok: boolean; text: string; latencyMs: number }> => {
       this.repo.updateWorkItem(item.id, { status: 'running', owner });
       this.eventBus.publish({
@@ -3100,18 +3133,20 @@ export class OrchestrationEngine {
       this.repo.updateWorkItem(item.id, { messageId: msg.id });
 
       const promptParts = [
-        assembled.prompt,
-        planFence,
-        fenceTaggedBlock(
+        revision
+          ? this.buildContextForThread(thread, handle.triggerPrompt, handle.runId, undefined, nonce)
+              .prompt
+          : specialistAssembled.prompt,
+        revision ? fenceWithNonce('work_plan', nonce, JSON.stringify(plan, null, 2)) : planFence,
+        fenceWithNonce(
           'your_subtask',
+          nonce,
           `${item.title}\nRole: ${item.role}\n\n${item.instructions}${revision ? '\n\nRevision round: address the critical gap identified in review.' : ''}`,
-          undefined,
-          { sanitizeUntrusted: true },
         ),
-        fenceTaggedBlock('teammate_roles', roleList),
+        fenceWithNonce('teammate_roles', nonce, roleList),
       ];
       if (specialistSteers) {
-        promptParts.push(fenceTaggedBlock('user_steer', specialistSteers));
+        promptParts.push(fenceWithNonce('user_steer', nonce, specialistSteers));
       }
 
       const started = Date.now();
@@ -3125,7 +3160,7 @@ export class OrchestrationEngine {
         message: msg,
         agentId: owner,
         quality: handle.quality,
-        systemPrompt: buildTeamSubtaskSystemPrompt({ agentId: owner, role: item.role }),
+        systemPrompt: buildTeamSubtaskSystemPrompt({ agentId: owner, role: item.role, nonce }),
         prompt: promptParts.join('\n\n'),
         attachments: handle.attachments,
         signal: handle.abortController.signal,
@@ -3198,6 +3233,15 @@ export class OrchestrationEngine {
       specialistResults = [...survivors, ...reassigned];
     }
 
+    if (handle.abortController.signal.aborted) {
+      this.repo.updateRoundStatus(specRound.id, 'aborted');
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
     const completedSpecialists = specialistResults.filter((r) => r.ok);
     this.repo.updateRoundStatus(specRound.id, completedSpecialists.length > 0 ? 'completed' : 'failed');
     this.eventBus.publish({
@@ -3263,15 +3307,19 @@ export class OrchestrationEngine {
           modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
           status: 'streaming',
         });
+        const reviewAssembled = this.buildContextForThread(
+          thread,
+          handle.triggerPrompt,
+          handle.runId,
+          undefined,
+          nonce,
+        );
         const promptParts = [
-          assembled.prompt,
-          fenceTaggedBlock('shared_artifact', artifact, undefined, { sanitizeUntrusted: true }),
+          reviewAssembled.prompt,
+          fenceWithNonce('shared_artifact', nonce, artifact),
           ...peerBlocks,
         ];
-        if (reviewSteers) promptParts.push(fenceTaggedBlock('user_steer', reviewSteers));
-        if (/\bcollab_critical_gap\b/i.test(handle.triggerPrompt)) {
-          promptParts.push('COLLAB_CRITICAL_GAP');
-        }
+        if (reviewSteers) promptParts.push(fenceWithNonce('user_steer', nonce, reviewSteers));
         const outcome = await this.streamMessageWithAdapter<TeamReview>({
           handle,
           runId: handle.runId,
@@ -3347,8 +3395,11 @@ export class OrchestrationEngine {
         type: 'round.started',
         payload: { round: revisionRound },
       });
+      const revisionNonce = generateNonce();
       const revised = await Promise.all(
-        revisionTargets.map((r) => runWorkItem(r.item, r.item.owner, true, revisionRound.id, 4)),
+        revisionTargets.map((r) =>
+          runWorkItem(r.item, r.item.owner, true, revisionRound.id, 4, revisionNonce),
+        ),
       );
       for (const rev of revised) {
         if (!rev.ok) continue;
@@ -3414,13 +3465,20 @@ export class OrchestrationEngine {
       status: 'streaming',
     });
 
+    const convergeAssembled = this.buildContextForThread(
+      thread,
+      handle.triggerPrompt,
+      handle.runId,
+      undefined,
+      convergeNonce,
+    );
     const convergePrompt = [
-      assembled.prompt,
-      fenceTaggedBlock('shared_artifact', artifact, undefined, { sanitizeUntrusted: true }),
+      convergeAssembled.prompt,
+      fenceWithNonce('shared_artifact', convergeNonce, artifact),
       ...completedSpecialists.map((r) =>
         fencePeerOutput(`${r.item.owner}_${r.item.subtaskId}`, convergeNonce, r.text),
       ),
-      ...(convergeSteers ? [fenceTaggedBlock('user_steer', convergeSteers)] : []),
+      ...(convergeSteers ? [fenceWithNonce('user_steer', convergeNonce, convergeSteers)] : []),
     ].join('\n\n');
 
     const convergeOutcome = await this.streamMessageWithAdapter<SynthesisVerdict>({
@@ -3516,6 +3574,15 @@ export class OrchestrationEngine {
         code: ERROR_CODES.VALIDATION_ERROR,
         message: 'Escalate is available for completed single-model answers.',
         status: 400,
+      });
+    }
+
+    const thread = this.repo.getThread(source.threadId);
+    if (!thread) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Thread "${source.threadId}" not found.`,
+        status: 404,
       });
     }
 
@@ -4521,6 +4588,7 @@ export class OrchestrationEngine {
     currentPrompt: string,
     currentRunId: string,
     volatileBlocks?: readonly string[],
+    nonce?: string,
   ) {
     const userProfile = thread.useUserProfile ? this.repo.getUserDefaultProfile() : undefined;
     const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
@@ -4539,6 +4607,7 @@ export class OrchestrationEngine {
       currentRunId,
       volatileBlocks,
       budgetTokens: this.config.contextBudgetTokens,
+      ...(nonce ? { nonce } : {}),
     });
   }
 
