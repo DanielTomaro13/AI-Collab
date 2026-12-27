@@ -67,7 +67,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=active\|unread` and optional `?includeArchived=1`. | `200` `{ "threads": ThreadSummary[] }` |
 | `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId? }` → `201` `{ thread }` |
-| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `latestSeq`). | `200` `ThreadDetailResponse` |
+| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `latestSeq`). Runs include `planJson` and `artifactMd` when present. | `200` `ThreadDetailResponse` |
 | `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }` |
 | `DELETE` | `/api/threads/:id` | Deletes a thread and cascades runs, rounds, messages, attachments, and events. | `200` `{ ok: true }` |
 | `POST` | `/api/threads/:id/read` | Advances `last_read_seq` for cross-device unread count & app badge sync. If both fields are omitted, marks through `latestSeq`. | Body: `{ lastReadSeq?: number, seq?: number }` → `200` `{ ok: true, thread }` |
@@ -80,13 +80,14 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/threads/:id/runs` | Starts a Parallel, Council, or Relay run. Supports `Idempotency-Key` header for safe mobile retries; returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Image attachments require API or mock transport (`supportsImages: true`); CLI adapters declare `supportsImages: false`. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content? , prompt?, selectedAgents?, mode?, quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
+| `POST` | `/api/threads/:id/runs` | Starts a Parallel, Council, Relay, or Collaborate run. Omitting `mode` and `selectedAgents` defaults to Auto routing. Supports `Idempotency-Key` header for safe mobile retries; returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Image attachments require API or mock transport (`supportsImages: true`); CLI adapters declare `supportsImages: false`. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content? , prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
 | `POST` | `/api/runs/:id/stop` | Stops an active run—or cancels a single agent card when `agentId` is specified. | Body: `{ agentId?, reason? }` → `200` `{ ok: true, run }` or `{ ok: true, cancelled, messageId? }` |
-| `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during Council R1 without killing drafts. Late steers automatically promote to `synthesis` or `next_round`. | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt", message }` |
+| `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during Council R1 or Collaborate phases without killing drafts. Late steers automatically promote (`synthesis` / `next_round`, or Collaborate `specialists` / `review` / `converge`). | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt" \| "specialists" \| "review" \| "converge", message }` |
 | `POST` | `/api/runs/:id/proceed` | **`Proceed with 2`:** Advances Council R1 to R2 early once `>=2` drafts are complete, aborting stragglers. | `200` `{ ok: true, completedAgents, skippedAgents }` |
 | `POST` | `/api/runs/:id/round` | Appends `+1 Round` (additional critique/rebuttal + fresh synthesis) to a completed Council run. | Body: `{ steerPrompt? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/synthesize` | Triggers or retries Moderator Synthesis on preserved R1+R2 drafts (optional explicit `moderator`). | Body: `{ moderator? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `202` `{ ok: true, run }` |
+| `POST` | `/api/runs/:id/escalate` | Escalates a completed single-model run into a collaborative team run, carrying the original prompt and existing answer as context. Requires `completed`/`completed_degraded`, exactly one selected agent, no active run on the thread, and at least two healthy providers. | `202` `{ ok: true, run }`; `400` if the source run is not single-model; `409` if unfinished or another run is active; `422` if fewer than two providers are healthy |
 | `POST` | `/api/runs/:id/add-agent` | **`+ Ask Missing`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
 | `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `202` `{ ok: true, run }` |
 | `GET` | `/api/runs/:id/trace` | Returns the metadata-only JSONL trace spans for a run (`data/traces/<runId>.jsonl`). | `200` `{ runId, spans: TraceSpan[] }` |
@@ -115,7 +116,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/shortcuts/ask` | Fire-and-forget mobile capture returning in **`<200ms`** (avoids iOS Shortcuts' ~30s timeout) while launching the run asynchronously and sending a Web Push notification on completion. Always creates a **new** thread. | Auth: Tailscale + `Authorization: Bearer <token>` (`shortcuts:ask`)<br>Body: `{ prompt, mode?: "parallel" \| "council" \| "relay", agents?: ProviderId[], quality?: "fast" \| "deep", title? }`<br>`202` `{ threadId, runId, url }` |
+| `POST` | `/api/shortcuts/ask` | Fire-and-forget mobile capture returning in **`<200ms`** (avoids iOS Shortcuts' ~30s timeout) while launching the run asynchronously and sending a Web Push notification on completion. Always creates a **new** thread. Omitting `mode` and `agents` uses Auto routing. | Auth: Tailscale + `Authorization: Bearer <token>` (`shortcuts:ask`)<br>Body: `{ prompt, mode?: "parallel" \| "council" \| "relay" \| "collaborate", agents?: ProviderId[], quality?: "fast" \| "deep", title? }`<br>`202` `{ threadId, runId, url }` |
 
 ---
 
@@ -152,16 +153,23 @@ data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","p
 | Event Type | Purpose |
 | :--- | :--- |
 | `run.started` | Run persisted and orchestration started. |
+| `run.routed` | Auto/manual routing decision persisted on the run (`RouteDecision`). |
+| `team.plan` | Collaborate plan and `work_items` persisted. |
+| `team.subtask.started` | A specialist subtask began. |
+| `team.subtask.done` | A specialist subtask finished. |
+| `team.subtask.reassigned` | A failed specialist work item was reassigned to a surviving agent. |
+| `team.review` | Cross-review completed and `artifact_md` assembled. |
+| `team.converged` | Lead produced the unified collaborative deliverable. |
 | `run.notice` | Informational banner (e.g., secret-guard warning, fallback notice). |
 | `run.degraded` | Run survived partial agent failure (e.g., Council `3→2` or Moderator fallback). |
-| `round.started` | New round began (`direct`, `independent`, `critique`, `rebuttal`, `synthesis`, `relay_step`). |
+| `round.started` | New round began (`direct`, `independent`, `critique`, `rebuttal`, `synthesis`, `relay_step`, `team_plan`, `subtask`, `team_review`, `team_revision`, `team_converge`). |
 | `round.completed` | Round finished; carries summary counts / verdict tallies. |
 | `message.started` | Agent message card created (`agentId`, `transportMode`, `modelId`, `kind`). |
 | `message.thinking` | Batched (~60ms) reasoning/thinking text delta. |
 | `message.delta` | Batched (~60ms) Markdown response text delta. |
 | `message.done` | Message finalized (`status`, `parsedVerdictJson`, latency, tokens, cost, or error details). |
 | `steer.queued` | User steer accepted during an active round. |
-| `steer.applied` | Queued steer injected into Round 2, Synthesis, next round, or applied as an interrupt. |
+| `steer.applied` | Queued steer injected into Round 2, Synthesis, Collaborate `specialists` / `review` / `converge`, next round, or applied as an interrupt. |
 | `decision.resolved` | Synthesis Decision Card option resolved (syncs chips across all devices). |
 | `brief.updated` | Thread Room Brief (`brief_md`) updated. |
 | `thread.updated` | Thread metadata changed (e.g., auto-title generated, pin/archive). |
@@ -209,7 +217,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `API_UPSTREAM_ERROR` | Adapter / `502` | Yes | Upstream `5xx` or network transport error. |
 | `CIRCUIT_OPEN` | Pre-flight / `503` | No | Provider circuit breaker is currently open (`open_quota`, `open_infra`, or `open_auth`). |
 | `BUDGET_EXCEEDED` | Hook / `402` | No | `MAX_RUN_COST_USD`, `MAX_DAILY_COST_USD`, or `MAX_OUTPUT_TOKENS` safety cap exceeded. |
-| `SECRET_DETECTED` | Hook / `400` | No | Built-in `secret-guard` detected an API key or PEM private key in the prompt (`SECRET_GUARD_MODE=block`). |
+| `SECRET_DETECTED` | Hook / `422` | No | Built-in `secret-guard` detected an API key or PEM private key in the prompt (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. |
 | `RUN_ABORTED` | Run / `200` | No | Run or card was stopped by the user (`POST /api/runs/:id/stop`). |
 | `RUN_CONFLICT` | `409` | No | Another run is already active in this thread (response includes `activeRunId`). |
 | `PROVIDER_UNAVAILABLE` | `422` / `503` | No | Requested agent (e.g., via `@mention`) is disabled or unconfigured. |

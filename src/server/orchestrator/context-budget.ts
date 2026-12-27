@@ -81,6 +81,7 @@ export interface CarryoverTurn {
  *   If synthesis is absent (e.g., degraded 2->1 downgrade), falls back to concise completed replies.
  * - `parallel`: user prompt + starred replies (if any), else concise replies (+ interjections).
  * - `relay`: user prompt + final completed relay step (+ interjections).
+ * - `collaborate`: ONLY user prompt + converged final answer (+ interjections).
  */
 export function formatRunForCarryover(
   run: RunRecord,
@@ -115,6 +116,23 @@ export function formatRunForCarryover(
       // Degraded council without synthesis: include concise completed replies
       const fallbackReplies = completedAssistant.filter((m) => m.kind === 'reply');
       for (const reply of fallbackReplies) {
+        const who = reply.agentId ?? 'assistant';
+        lines.push(`${who}: ${truncateHeadTail(reply.content.trim(), DEFAULT_PARALLEL_REPLY_MAX_CHARS)}`);
+      }
+    }
+  } else if (run.mode === 'collaborate') {
+    const converged = completedAssistant.filter((m) => m.kind === 'team_converge' || m.kind === 'synthesis');
+    const latest = converged[converged.length - 1];
+    if (latest) {
+      const who = latest.agentId ?? 'assistant';
+      lines.push(
+        `Collaborate Final (${who}): ${truncateHeadTail(latest.content.trim(), DEFAULT_TURN_ITEM_MAX_CHARS)}`,
+      );
+    } else if (run.artifactMd && run.artifactMd.trim().length > 0) {
+      lines.push(`Collaborate Artifact: ${truncateHeadTail(run.artifactMd.trim(), DEFAULT_TURN_ITEM_MAX_CHARS)}`);
+    } else {
+      const fallback = completedAssistant.filter((m) => m.kind === 'reply' || m.kind === 'subtask');
+      for (const reply of fallback) {
         const who = reply.agentId ?? 'assistant';
         lines.push(`${who}: ${truncateHeadTail(reply.content.trim(), DEFAULT_PARALLEL_REPLY_MAX_CHARS)}`);
       }

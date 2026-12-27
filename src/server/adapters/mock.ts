@@ -93,7 +93,20 @@ function extractPeerIds(prompt: string): string[] {
 
 function detectPromptKind(
   req: AdapterTurnRequest,
-): 'json_title' | 'json_summary' | 'json_generic' | 'synthesis' | 'critique' | 'relay' | 'direct' {
+):
+  | 'json_title'
+  | 'json_summary'
+  | 'json_route'
+  | 'json_generic'
+  | 'team_plan'
+  | 'team_subtask'
+  | 'team_review'
+  | 'team_revision'
+  | 'team_converge'
+  | 'synthesis'
+  | 'critique'
+  | 'relay'
+  | 'direct' {
   const combined = `${req.systemPrompt}\n${req.prompt}`.toLowerCase();
 
   if (req.jsonSchema) {
@@ -105,7 +118,24 @@ function detectPromptKind(
     if ('summary' in props || 'facts' in props || 'decisions' in props || 'open_loops' in props) {
       return 'json_summary';
     }
+    if ('outcome' in props && 'taskClass' in props) return 'json_route';
     return 'json_generic';
+  }
+
+  if (/\brouting classifier\b/i.test(combined) || /<router_prompt\b/i.test(req.prompt)) {
+    return 'json_route';
+  }
+  if (/\blead coordinator of a collaborative\b/i.test(combined) || /```ai-collab-plan\b/i.test(combined)) {
+    return 'team_plan';
+  }
+  if (/<your_subtask\b/i.test(req.prompt) || /\bspecialist on a collaborative team\b/i.test(combined)) {
+    return req.prompt.toLowerCase().includes('revision round') ? 'team_revision' : 'team_subtask';
+  }
+  if (/\bcross-reviewing attributed teammate\b/i.test(combined) || /```ai-collab-review\b/i.test(combined)) {
+    return 'team_review';
+  }
+  if (/\blead synthesizing a collaborative team run\b/i.test(combined)) {
+    return 'team_converge';
   }
 
   if (
@@ -184,6 +214,201 @@ function buildJsonSchemaResponse(
     else result[key] = `mock_${key}`;
   }
   return JSON.stringify(result);
+}
+
+function extractRouterUserText(prompt: string): string {
+  const fenced = prompt.match(/<router_prompt\b[^>]*>([\s\S]*?)<\/router_prompt>/i);
+  return (fenced?.[1] ?? prompt).trim();
+}
+
+function buildRouterJsonResponse(req: AdapterTurnRequest): string {
+  const userText = extractRouterUserText(req.prompt);
+  const lower = userText.toLowerCase();
+
+  if (/\brouter_invalid_json\b/i.test(userText)) {
+    return 'this is not json';
+  }
+
+  if (/\brouter_force_team\b/i.test(userText) || /\b(work together|architecture|design and implement)\b/i.test(lower)) {
+    return JSON.stringify({
+      outcome: 'team',
+      agents: ['antigravity', 'claude', 'grok'],
+      resolvedMode: /\b(debate|council)\b/i.test(lower) ? 'council' : 'collaborate',
+      quality: 'fast',
+      taskClass: 'coding',
+      confidence: 0.81,
+      reason: 'Mock team classification',
+    });
+  }
+
+  if (/\brouter_force_single\b/i.test(userText) || /\b(quick answer|hello|what is)\b/i.test(lower)) {
+    return JSON.stringify({
+      outcome: 'single',
+      provider: 'claude',
+      agents: ['claude'],
+      resolvedMode: 'parallel',
+      quality: 'fast',
+      taskClass: 'chat',
+      confidence: 0.9,
+      reason: 'Mock single classification',
+    });
+  }
+
+  return JSON.stringify({
+    outcome: 'single',
+    provider: req.provider === 'grok' ? 'claude' : req.provider,
+    agents: [req.provider === 'grok' ? 'claude' : req.provider],
+    resolvedMode: 'parallel',
+    quality: 'fast',
+    taskClass: 'other',
+    confidence: 0.7,
+    reason: 'Mock default classification',
+  });
+}
+
+function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): string {
+  const topic = extractTopicSnippet(req.prompt);
+  if (/\bcollab_invalid_plan\b/i.test(req.prompt)) {
+    return `### Plan\n\nWe will split **${topic}** across the team without a valid trailer.`;
+  }
+
+  if (/\bcollab_solo_plan\b/i.test(req.prompt)) {
+    const plan = {
+      goal: `Answer ${topic} with a single specialist.`,
+      execution: 'solo',
+      soloAgent: 'claude',
+      needsRevisionRound: false,
+      successCriteria: ['Deliver one coherent answer'],
+      subtasks: [],
+      sharedArtifactOutline: ['Final answer'],
+    };
+    return [`### Collaborative Plan`, ``, `This request can be handled by one specialist.`, ``, '```ai-collab-plan', JSON.stringify(plan, null, 2), '```'].join('\n');
+  }
+
+  const plan = {
+    goal: `Produce a unified answer for ${topic}.`,
+    execution: 'team',
+    needsRevisionRound: /\bcollab_critical_gap\b/i.test(req.prompt),
+    successCriteria: ['Cover architecture, implementation, and review'],
+    subtasks: [
+      {
+        id: 's1',
+        title: 'Architecture',
+        owner: 'claude',
+        role: 'Architect',
+        instructions: 'Design the module boundaries and invariants.',
+        dependsOn: [],
+      },
+      {
+        id: 's2',
+        title: 'Implementation sketch',
+        owner: 'antigravity',
+        role: 'Implementer',
+        instructions: 'Sketch the implementation sequence and data contracts.',
+        dependsOn: [],
+      },
+      {
+        id: 's3',
+        title: 'Risk review',
+        owner: 'grok',
+        role: 'Critic',
+        instructions: 'Identify failure modes and operational risks.',
+        dependsOn: [],
+      },
+    ],
+    sharedArtifactOutline: ['Architecture', 'Implementation sketch', 'Risk review'],
+  };
+
+  return [
+    `### Collaborative Plan (${PROVIDER_DISPLAY_NAMES[provider]})`,
+    ``,
+    `Split **${topic}** into architecture, implementation, and risk review.`,
+    ``,
+    '```ai-collab-plan',
+    JSON.stringify(plan, null, 2),
+    '```',
+  ].join('\n');
+}
+
+function buildTeamSubtaskResponse(provider: ProviderId, req: AdapterTurnRequest): string {
+  const topic = extractTopicSnippet(req.prompt);
+  return [
+    `### ${PROVIDER_DISPLAY_NAMES[provider]} subtask`,
+    ``,
+    `Completed the assigned specialist slice for **${topic}**.`,
+    `- Scope stayed inside \`<your_subtask>\`.`,
+    `- Left teammate-owned sections untouched.`,
+  ].join('\n');
+}
+
+function buildTeamReviewResponse(provider: ProviderId, req: AdapterTurnRequest): string {
+  const critical = /\bcollab_critical_gap\b/i.test(req.prompt);
+  const review = {
+    criticalGap: critical,
+    gaps: critical ? ['Missing rollback path in the implementation sketch.'] : [],
+    patchedSections: [
+      {
+        section: 'Risk review',
+        patch: `${PROVIDER_DISPLAY_NAMES[provider]}: add an explicit rollback checkpoint before rollout.`,
+      },
+    ],
+    confidence: 0.84,
+  };
+  return [
+    `### Cross-review (${PROVIDER_DISPLAY_NAMES[provider]})`,
+    ``,
+    critical
+      ? 'Found a critical gap: rollback behavior is unspecified.'
+      : 'No critical gaps; proposed a small rollback clarification.',
+    ``,
+    '```ai-collab-review',
+    JSON.stringify(review, null, 2),
+    '```',
+  ].join('\n');
+}
+
+function buildTeamConvergeResponse(provider: ProviderId, req: AdapterTurnRequest): string {
+  const topic = extractTopicSnippet(req.prompt);
+  const verdict = {
+    consensus: 'majority',
+    confidence: 0.86,
+    dissent_by: [] as ProviderId[],
+    recommended_action: 'Ship the modular slice with the rollback checkpoint.',
+    needs_another_round: false,
+    decision_card: {
+      id: `dc-${req.runId.slice(0, 8)}`,
+      prompt: 'Adopt the converged collaborative plan?',
+      options: [
+        {
+          id: 'adopt',
+          label: 'Adopt converged plan',
+          recommended: true,
+          action: 'followup',
+          promptText: 'Adopt the converged collaborative plan.',
+        },
+        {
+          id: 'revise',
+          label: 'Ask for a tighter revision',
+          action: 'followup',
+          promptText: 'Tighten the converged plan around remaining risks.',
+        },
+      ],
+    },
+  };
+  return [
+    `### Converged Deliverable (${PROVIDER_DISPLAY_NAMES[provider]})`,
+    ``,
+    `Unified answer for **${topic}** using the shared artifact and review patches.`,
+    ``,
+    `## What each agent contributed`,
+    `- **Claude:** architecture and invariants`,
+    `- **Antigravity:** implementation sketch`,
+    `- **Grok:** risk review`,
+    ``,
+    '```ai-collab-verdict',
+    JSON.stringify(verdict, null, 2),
+    '```',
+  ].join('\n');
 }
 
 function buildDirectResponse(provider: ProviderId, req: AdapterTurnRequest): string {
@@ -487,6 +712,19 @@ export class MockProviderAdapter implements ProviderAdapter {
       model,
     };
 
+    if (/\brouter_timeout\b/i.test(req.prompt)) {
+      const ok = await sleepAbortable(Math.max(delayMs, 2500), req.signal);
+      if (!ok) {
+        yield {
+          type: 'error',
+          code: ERROR_CODES.RUN_ABORTED,
+          message: `Mock ${this.id} router classification aborted.`,
+          retryable: false,
+        };
+        return;
+      }
+    }
+
     const failCode = this.faultOpts.failWithCode;
     const failAfterChars = this.faultOpts.failAfterChars;
 
@@ -549,8 +787,18 @@ export class MockProviderAdapter implements ProviderAdapter {
       responseText = this.faultOpts.customResponse;
     } else {
       const kind = detectPromptKind(req);
-      if (kind === 'json_title' || kind === 'json_summary' || kind === 'json_generic') {
+      if (kind === 'json_route') {
+        responseText = buildRouterJsonResponse(req);
+      } else if (kind === 'json_title' || kind === 'json_summary' || kind === 'json_generic') {
         responseText = buildJsonSchemaResponse(kind, req);
+      } else if (kind === 'team_plan') {
+        responseText = buildTeamPlanResponse(this.id, req);
+      } else if (kind === 'team_subtask' || kind === 'team_revision') {
+        responseText = buildTeamSubtaskResponse(this.id, req);
+      } else if (kind === 'team_review') {
+        responseText = buildTeamReviewResponse(this.id, req);
+      } else if (kind === 'team_converge') {
+        responseText = buildTeamConvergeResponse(this.id, req);
       } else if (kind === 'synthesis') {
         responseText = buildSynthesisResponse(this.id, req);
       } else if (kind === 'critique') {

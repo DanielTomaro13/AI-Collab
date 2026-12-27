@@ -65,6 +65,8 @@ export interface AppConfig {
   maxOutputTokens: number;
   wallTimeoutMs: number;
   stallTimeoutMs: number;
+  routerTimeoutMs: number;
+  routerLlmEnabled: boolean;
 
   vapidSubject: string;
 
@@ -241,6 +243,8 @@ const EnvSchema = z.object({
   MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(131072).default(4096),
   WALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(180000),
   STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
+  ROUTER_TIMEOUT_MS: z.coerce.number().int().min(200).max(15000).default(1800),
+  ROUTER_LLM_ENABLED: BooleanEnvSchema.default(true),
 
   VAPID_SUBJECT: z.string().trim().min(1).default('mailto:owner@example.invalid'),
 
@@ -317,6 +321,8 @@ export function loadConfig(
     'MAX_OUTPUT_TOKENS',
     'WALL_TIMEOUT_MS',
     'STALL_TIMEOUT_MS',
+    'ROUTER_TIMEOUT_MS',
+    'ROUTER_LLM_ENABLED',
     'VAPID_SUBJECT',
     'LOG_LEVEL',
     'TRACE_INCLUDE_CONTENT',
@@ -432,6 +438,8 @@ export function loadConfig(
     maxOutputTokens: env.MAX_OUTPUT_TOKENS,
     wallTimeoutMs: env.WALL_TIMEOUT_MS,
     stallTimeoutMs: env.STALL_TIMEOUT_MS,
+    routerTimeoutMs: env.ROUTER_TIMEOUT_MS,
+    routerLlmEnabled: env.ROUTER_LLM_ENABLED,
 
     vapidSubject: env.VAPID_SUBJECT,
 

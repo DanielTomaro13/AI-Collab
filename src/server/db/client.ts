@@ -156,11 +156,32 @@ export function runMigrations(
 
     const fullPath = path.join(migrationsDir, filename);
     const sql = fs.readFileSync(fullPath, 'utf8');
+    const noTransaction = /^\s*--\s*migrate:no-transaction\b/m.test(sql);
 
-    withImmediateTransaction(db, () => {
-      db.exec(sql);
-      insertMigration.run(filename, Date.now());
-    });
+    if (noTransaction) {
+      // PRAGMA foreign_keys cannot change inside a transaction, but the rebuild itself can.
+      db.exec('PRAGMA foreign_keys = OFF');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(sql);
+        insertMigration.run(filename, Date.now());
+        db.exec('COMMIT');
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // Preserve original error
+        }
+        throw err;
+      } finally {
+        db.exec('PRAGMA foreign_keys = ON');
+      }
+    } else {
+      withImmediateTransaction(db, () => {
+        db.exec(sql);
+        insertMigration.run(filename, Date.now());
+      });
+    }
 
     newlyApplied.push(filename);
   }

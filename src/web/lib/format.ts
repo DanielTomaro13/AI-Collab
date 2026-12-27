@@ -59,6 +59,11 @@ export const MODE_LABELS: Record<RunMode, { label: string; short: string; desc: 
     short: 'Relay',
     desc: 'Sequential 1 → 2 → 3 handoff with custom roles',
   },
+  collaborate: {
+    label: 'Collaborate',
+    short: 'Team',
+    desc: 'Plan, specialist work, cross-review, and a converged answer',
+  },
 };
 
 export const LENS_LABELS: Record<CouncilLens, { label: string; desc: string }> = {
