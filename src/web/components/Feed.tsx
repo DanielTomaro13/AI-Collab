@@ -4,16 +4,19 @@ import {
   type MessageRecord,
   type ProviderHealth,
   type ProviderId,
-  type RunMode,
   type RunRecord,
   type RunRoundRecord,
+  type WorkItemRecord,
 } from '../../shared/types.js';
 import {
   AGENT_META,
   MODE_LABELS,
   getProviderChipBadge,
   groupThreadTurns,
+  readRunRouteDecision,
+  type ComposerIntent,
 } from '../lib/format.js';
+import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
@@ -24,8 +27,10 @@ interface FeedProps {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  workItems: WorkItemRecord[];
   providers: ProviderHealth[];
-  onApplyPreset: (mode: RunMode, agents: ProviderId[], samplePrompt?: string) => void;
+  escalatingRunId?: string | null;
+  onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
   onExpand: (item: FullscreenContent) => void;
   onProceedRun: (runId: string) => void;
   onAddCouncilRound: (runId: string) => void;
@@ -33,6 +38,7 @@ interface FeedProps {
   onPromoteToCouncil: (runId: string) => void;
   onAddAgentToRun: (runId: string, agentId: ProviderId) => void;
   onResumeRelay: (runId: string, action: 'retry' | 'skip') => void;
+  onEscalateToTeam: (runId: string) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
@@ -45,7 +51,9 @@ export function Feed({
   runs,
   rounds,
   messages,
+  workItems,
   providers,
+  escalatingRunId,
   onApplyPreset,
   onExpand,
   onProceedRun,
@@ -54,6 +62,7 @@ export function Feed({
   onPromoteToCouncil,
   onAddAgentToRun,
   onResumeRelay,
+  onEscalateToTeam,
   onRetryMessage,
   onCancelAgent,
   onToggleStar,
@@ -132,11 +141,8 @@ export function Feed({
               width={64}
               height={64}
             />
-            <h2>Collaborate across all 3 AIs</h2>
-            <p>
-              Toggle Antigravity, Claude, and Grok below to ask in parallel, run a 3-round
-              anti-sycophancy Council debate, or hand off in a Relay.
-            </p>
+            <h2>Just ask</h2>
+            <p>Just ask — Auto picks the best model or coordinates the team.</p>
 
             <div className="readiness-strip" aria-label="Agent readiness">
               {PROVIDER_IDS.map((id) => {
@@ -188,7 +194,11 @@ export function Feed({
                     <div>{turn.promptMessage.content}</div>
                     {turn.run && (
                       <div className="user-bubble-meta">
-                        <span>{MODE_LABELS[turn.run.mode].label}</span>
+                        <span>
+                          {readRunRouteDecision(turn.run)?.policy === 'auto'
+                            ? 'Auto'
+                            : MODE_LABELS[turn.run.mode].label}
+                        </span>
                         <span>·</span>
                         <span>{turn.run.quality === 'deep' ? 'Deep' : 'Fast'}</span>
                         <span>·</span>
@@ -208,7 +218,22 @@ export function Feed({
                 </div>
               ))}
 
-              {turn.run?.mode === 'council' ? (
+              {turn.run?.mode === 'collaborate' ? (
+                <CollaborateTurnView
+                  run={turn.run}
+                  rounds={turn.rounds}
+                  messages={turn.messages}
+                  workItems={workItems}
+                  providers={providers}
+                  onExpand={onExpand}
+                  onRetryMessage={onRetryMessage}
+                  onCancelAgent={onCancelAgent}
+                  onToggleStar={onToggleStar}
+                  onResolveDecision={onResolveDecision}
+                  onApplyBrief={onApplyBrief}
+                  onToast={onToast}
+                />
+              ) : turn.run?.mode === 'council' ? (
                 <CouncilTurnView
                   run={turn.run}
                   rounds={turn.rounds}
@@ -242,12 +267,14 @@ export function Feed({
                   run={turn.run}
                   messages={turn.messages}
                   providers={providers}
+                  escalating={escalatingRunId === turn.run.id}
                   onExpand={onExpand}
                   onRetryMessage={onRetryMessage}
                   onCancelAgent={onCancelAgent}
                   onToggleStar={onToggleStar}
                   onAddAgent={onAddAgentToRun}
                   onPromoteToCouncil={onPromoteToCouncil}
+                  onEscalateToTeam={onEscalateToTeam}
                   onToast={onToast}
                 />
               ) : (

@@ -1,0 +1,38 @@
+import type { ProviderHealth, RunRecord } from '../../shared/types.js';
+import {
+  countHealthyProviders,
+  formatRoutingBadgeLabel,
+  shouldShowRoutingBadge,
+} from '../lib/format.js';
+
+interface RoutingBadgeProps {
+  run: RunRecord;
+  providers: ProviderHealth[];
+  escalating?: boolean;
+  onEscalate?: (runId: string) => void;
+}
+
+export function RoutingBadge({ run, providers, escalating, onEscalate }: RoutingBadgeProps) {
+  if (!shouldShowRoutingBadge(run)) return null;
+  const label = formatRoutingBadgeLabel(run);
+  if (!label) return null;
+
+  const completed = run.status === 'completed' || run.status === 'completed_degraded';
+  const canEscalate = completed && countHealthyProviders(providers) >= 2 && Boolean(onEscalate);
+
+  return (
+    <div className="routing-badge" role="status">
+      <span className="routing-badge-label">{label}</span>
+      {canEscalate && (
+        <button
+          type="button"
+          className="pill-btn routing-escalate-btn"
+          disabled={escalating}
+          onClick={() => onEscalate?.(run.id)}
+        >
+          {escalating ? 'Escalating…' : 'Escalate to Team →'}
+        </button>
+      )}
+    </div>
+  );
+}

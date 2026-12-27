@@ -7,6 +7,7 @@ import type {
   ProviderId,
   QualityTier,
   RelayStepConfig,
+  RoutingPolicy,
   RunMode,
   RunRecord,
   RunRoundRecord,
@@ -14,6 +15,7 @@ import type {
   ThreadSSEEvent,
   ThreadSummary,
   TransportMode,
+  WorkItemRecord,
 } from '../../shared/types.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
 
@@ -154,6 +156,7 @@ export interface ThreadDetailResponse {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  workItems?: WorkItemRecord[];
   latestSeq: number;
 }
 
@@ -162,6 +165,7 @@ export interface StartRunInput {
   selectedAgents?: ProviderId[];
   mode?: RunMode;
   quality?: QualityTier;
+  routing?: RoutingPolicy;
   councilConfig?: Partial<CouncilConfig>;
   relayConfig?: RelayStepConfig[];
   attachments?: AttachmentInput[];
@@ -398,6 +402,13 @@ export const api = {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/relay-resume`, {
       method: 'POST',
       body: JSON.stringify({ action }),
+    });
+  },
+
+  escalateToTeam(runId: string): Promise<{ ok: boolean; run: RunRecord }> {
+    return apiFetch(`/api/runs/${encodeURIComponent(runId)}/escalate`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   },
 
@@ -638,6 +649,7 @@ export class ThreadEventStream {
     // Also listen for named SSE event types emitted by server
     const namedTypes: ThreadSSEEvent['type'][] = [
       'run.started',
+      'run.routed',
       'run.notice',
       'run.degraded',
       'round.started',
@@ -655,6 +667,12 @@ export class ThreadEventStream {
       'run.paused',
       'run.completed',
       'run.interrupted',
+      'team.plan',
+      'team.subtask.started',
+      'team.subtask.done',
+      'team.subtask.reassigned',
+      'team.review',
+      'team.converged',
       'sync_required',
     ];
     for (const typeName of namedTypes) {

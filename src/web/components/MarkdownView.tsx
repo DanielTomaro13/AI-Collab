@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef } from 'react';
 import { renderSafeMarkdown } from '../lib/markdown.js';
 
 export interface FullscreenContent {
-  kind: 'code' | 'table';
+  kind: 'code' | 'table' | 'markdown';
   title: string;
   codeText?: string;
   tableHtml?: string;
+  markdown?: string;
+  messageId?: string;
 }
 
 interface MarkdownViewProps {

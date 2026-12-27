@@ -1975,6 +1975,206 @@ button:disabled {
   pointer-events: none;
 }
 
+@media (max-width: 899px) {
+  .composer-steer-btn,
+  .composer-stop-btn {
+    min-width: 44px;
+    width: 44px;
+    padding: 0;
+  }
+}
+
+/* Auto routing badge + escalate */
+.routing-badge {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.routing-badge-label {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routing-escalate-btn {
+  min-height: 44px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+/* Collaborate live progress */
+.team-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.team-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.team-progress-phase {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.team-progress-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-progress-step {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+  color: var(--text-muted);
+}
+
+.team-progress-step.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.team-progress-step.done {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.team-agent-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.team-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+  text-align: left;
+}
+
+.team-agent-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.team-agent-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-agent-row-snippet {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-status-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: lowercase;
+  padding: 3px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-3);
+  color: var(--text-secondary);
+}
+
+.team-status-pill.streaming {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.team-status-pill.done {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.team-status-pill.reassigned {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.team-status-pill.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.teamwork-drawer-btn {
+  margin-top: 2px;
+}
+
+.teamwork-section-title {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+}
+
+.teamwork-plan,
+.teamwork-artifact {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.teamwork-plan-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.teamwork-plan-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fullscreen-markdown {
+  min-width: 0;
+}
+
 /* ==========================================================================
    Native <dialog> Sheets & Modals
    ========================================================================== */

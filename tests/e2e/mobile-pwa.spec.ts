@@ -1,10 +1,27 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function openModeSheet(page: Page) {
+  await page.locator('button.mode-pill-btn').click();
+  const sheet = page.locator('dialog[aria-labelledby="mode-sheet-title"]');
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+async function chooseComposerIntent(page: Page, name: RegExp | string) {
+  const sheet = await openModeSheet(page);
+  await sheet.getByRole('button', { name }).click();
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await expect(sheet).toBeHidden();
+}
 
 test.describe('Layer 6: Mobile PWA End-to-End', () => {
   test('agent chip toggles, Parallel streaming, segmented tabs, + Ask Missing, Work It Out -> Council Verdict, Decision Card, and Room Brief sheet', async ({
     page,
   }) => {
     await page.goto('/');
+
+    await expect(page.locator('button.mode-pill-btn')).toContainText('Auto');
+    await chooseComposerIntent(page, /Ask Selected/i);
 
     // 1. Agent chip toggles (`aria-pressed`)
     const picker = page.getByRole('group', { name: 'Select AI agents' });
@@ -139,8 +156,8 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
 
     // 3. Key touch tap targets >= 44px height
     const tapTargets = [
-      page.locator('button.agent-chip').first(),
       page.locator('button.mode-pill-btn'),
+      page.getByRole('button', { name: 'Attach photo or screenshot' }),
       page.getByRole('button', { name: 'Send prompt' }),
       page.getByRole('button', { name: 'Open Room Brief' }),
       page.getByRole('button', { name: 'Open Settings' }),
@@ -183,5 +200,66 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     // Light and dark themes must produce distinct canvas and text colors
     expect(darkColors.bg).not.toBe(lightColors.bg);
     expect(darkColors.fg).not.toBe(lightColors.fg);
+  });
+
+  test('default Auto composer sends without agent chips and shows RoutingBadge plus Escalate to Team', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'Just ask' })).toBeVisible();
+    await expect(page.getByText('Just ask — Auto picks the best model or coordinates the team.')).toBeVisible();
+    await expect(page.locator('button.mode-pill-btn')).toContainText('Auto');
+    await expect(page.getByRole('group', { name: 'Select AI agents' })).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveAttribute(
+      'placeholder',
+      'Ask anything…',
+    );
+
+    const composer = page.getByRole('textbox', { name: 'Message prompt' });
+    await composer.fill('What is SQLite WAL?');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(/\/t\/.+/);
+
+    const feed = page.getByRole('main', { name: 'Conversation feed' });
+    await expect(feed.locator('.routing-badge')).toBeVisible();
+    await expect(feed.locator('.routing-badge-label')).toContainText(/Auto → Claude/i);
+    await expect(feed.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+
+    const escalateBtn = feed.getByRole('button', { name: /Escalate to Team/i });
+    await expect(escalateBtn).toBeVisible();
+    await expect(escalateBtn).toBeEnabled();
+  });
+
+  test('Team collaborate shows live TeamProgressCard then a unified answer and Teamwork drawer', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await chooseComposerIntent(page, /Work Together \(Team\)/i);
+    await expect(page.locator('button.mode-pill-btn')).toContainText('Team');
+    await expect(page.getByRole('group', { name: 'Select AI agents' })).toHaveCount(0);
+
+    const composer = page.getByRole('textbox', { name: 'Message prompt' });
+    await composer.fill('Design and implement a bounded collaborative workflow.');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(/\/t\/.+/);
+
+    const feed = page.getByRole('main', { name: 'Conversation feed' });
+    const progress = feed.locator('section[aria-label="Team progress"]');
+    await expect(progress).toBeVisible();
+    await expect(progress.locator('.team-progress-phase')).toBeVisible();
+
+    await expect(feed.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(feed.locator('section[aria-label="Council Verdict"]')).toBeVisible();
+
+    const teamwork = feed.getByRole('button', { name: /Teamwork \(\d+ agents · \d+ steps\)/i });
+    await expect(teamwork).toBeVisible();
+    await expect(teamwork).toHaveAttribute('aria-expanded', 'false');
+    await teamwork.click();
+    await expect(teamwork).toHaveAttribute('aria-expanded', 'true');
+    await expect(feed.getByRole('heading', { name: 'Work plan' })).toBeVisible();
+    await expect(feed.getByText(/Claude · Architect/i)).toBeVisible();
   });
 });

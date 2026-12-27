@@ -6,6 +6,7 @@ interface AgentPickerBarProps {
   providers: ProviderHealth[];
   mentionOverride: ProviderId[] | null;
   disabled?: boolean;
+  singleSelect?: boolean;
   onToggleAgent: (id: ProviderId) => void;
 }
 
@@ -14,13 +15,18 @@ export function AgentPickerBar({
   providers,
   mentionOverride,
   disabled,
+  singleSelect,
   onToggleAgent,
 }: AgentPickerBarProps) {
   const healthMap = new Map(providers.map((p) => [p.provider, p]));
 
   return (
     <div>
-      <div className="agent-picker-row" role="group" aria-label="Select AI agents">
+      <div
+        className="agent-picker-row"
+        role="group"
+        aria-label={singleSelect ? 'Select one AI agent' : 'Select AI agents'}
+      >
         {PROVIDER_IDS.map((id) => {
           const meta = AGENT_META[id];
           const health = healthMap.get(id);

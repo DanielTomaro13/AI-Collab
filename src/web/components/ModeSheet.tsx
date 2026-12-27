@@ -2,40 +2,48 @@ import { useEffect, useRef } from 'react';
 import {
   COUNCIL_LENSES,
   PROVIDER_IDS,
-  RUN_MODES,
   type CouncilConfig,
+  type ProviderHealth,
   type ProviderId,
   type QualityTier,
   type RelayStepConfig,
-  type RunMode,
 } from '../../shared/types.js';
-import { AGENT_META, LENS_LABELS, MODE_LABELS } from '../lib/format.js';
+import {
+  AGENT_META,
+  LENS_LABELS,
+  MODE_LABELS,
+  type ComposerIntent,
+} from '../lib/format.js';
 import { CloseIcon } from './Icons.js';
 
 interface ModeSheetProps {
   open: boolean;
-  mode: RunMode;
+  intent: ComposerIntent;
   quality: QualityTier;
   selectedAgents: ProviderId[];
+  providers: ProviderHealth[];
   councilConfig: CouncilConfig;
   relayConfig: RelayStepConfig[];
   onClose: () => void;
-  onChangeMode: (mode: RunMode) => void;
+  onChangeIntent: (intent: ComposerIntent) => void;
   onChangeQuality: (quality: QualityTier) => void;
+  onChangeSingleAgent: (agentId: ProviderId) => void;
   onChangeCouncilConfig: (config: CouncilConfig) => void;
   onChangeRelayConfig: (steps: RelayStepConfig[]) => void;
 }
 
 export function ModeSheet({
   open,
-  mode,
+  intent,
   quality,
   selectedAgents,
+  providers,
   councilConfig,
   relayConfig,
   onClose,
-  onChangeMode,
+  onChangeIntent,
   onChangeQuality,
+  onChangeSingleAgent,
   onChangeCouncilConfig,
   onChangeRelayConfig,
 }: ModeSheetProps) {
@@ -77,6 +85,9 @@ export function ModeSheet({
     onChangeRelayConfig(copy);
   };
 
+  const healthMap = new Map(providers.map((p) => [p.provider, p]));
+  const singleAgent = selectedAgents[0] ?? 'claude';
+
   return (
     <dialog
       ref={dialogRef}
@@ -92,7 +103,7 @@ export function ModeSheet({
     >
       <div className="sheet-header">
         <h2 id="mode-sheet-title" className="sheet-title">
-          Collaboration Mode
+          How should this run?
         </h2>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close mode sheet">
           <CloseIcon />
@@ -100,16 +111,74 @@ export function ModeSheet({
       </div>
 
       <div className="sheet-body">
-        {/* Mode Picker */}
         <div className="field-group">
-          <span className="field-label">Mode</span>
+          <span className="field-label">Ask mode</span>
           <div className="option-grid">
-            {RUN_MODES.map((m) => (
+            <button
+              type="button"
+              className={intent === 'auto' ? 'option-card active' : 'option-card'}
+              onClick={() => onChangeIntent('auto')}
+            >
+              <span className="option-card-title">Auto</span>
+              <span className="option-card-desc">
+                Recommended — routes to the best model or the full team
+              </span>
+            </button>
+            <button
+              type="button"
+              className={intent === 'team' ? 'option-card active' : 'option-card'}
+              onClick={() => onChangeIntent('team')}
+            >
+              <span className="option-card-title">Work Together (Team)</span>
+              <span className="option-card-desc">
+                Forces a collaborate run across ready providers
+              </span>
+            </button>
+            <button
+              type="button"
+              className={intent === 'single' ? 'option-card active' : 'option-card'}
+              onClick={() => onChangeIntent('single')}
+            >
+              <span className="option-card-title">Single Model</span>
+              <span className="option-card-desc">Pick Claude, Grok, or Antigravity</span>
+            </button>
+          </div>
+        </div>
+
+        {intent === 'single' && (
+          <div className="field-group">
+            <span className="field-label">Model</span>
+            <div className="option-grid">
+              {PROVIDER_IDS.map((id) => {
+                const health = healthMap.get(id);
+                const ready = Boolean(health?.enabled && health.ready) || providers.length === 0;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={singleAgent === id ? 'option-card active' : 'option-card'}
+                    onClick={() => onChangeSingleAgent(id)}
+                  >
+                    <span className="option-card-title">{AGENT_META[id].name}</span>
+                    <span className="option-card-desc">
+                      {ready ? 'Ready' : health?.detail ?? 'Not ready'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="field-group">
+          <span className="field-label">Manual modes</span>
+          <div className="option-grid">
+            {(['parallel', 'council', 'relay'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
-                className={mode === m ? 'option-card active' : 'option-card'}
-                onClick={() => onChangeMode(m)}
+                className={intent === m ? 'option-card active' : 'option-card'}
+                onClick={() => onChangeIntent(m)}
               >
                 <span className="option-card-title">{MODE_LABELS[m].label}</span>
                 <span className="option-card-desc">{MODE_LABELS[m].desc}</span>
@@ -118,9 +187,8 @@ export function ModeSheet({
           </div>
         </div>
 
-        {/* Fast | Deep Quality Toggle */}
         <div className="field-group">
-          <span className="field-label">Effort &amp; Speed</span>
+          <span className="field-label">Quality</span>
           <div className="segmented-control" role="radiogroup" aria-label="Quality tier">
             <button
               type="button"
@@ -141,7 +209,7 @@ export function ModeSheet({
               Deep
             </button>
           </div>
-          {quality === 'deep' && mode === 'council' && selectedAgents.length >= 3 && (
+          {quality === 'deep' && intent === 'council' && selectedAgents.length >= 3 && (
             <div className="attachment-warning">
               Deep 3-agent Council runs 7 model calls (3 drafts + 3 critiques + 1 synthesis) and uses
               more quota/time.
@@ -149,8 +217,7 @@ export function ModeSheet({
           )}
         </div>
 
-        {/* Council Options */}
-        {mode === 'council' && (
+        {intent === 'council' && (
           <>
             <div className="field-group">
               <span className="field-label">Council Lens Preset</span>
@@ -197,8 +264,7 @@ export function ModeSheet({
           </>
         )}
 
-        {/* Relay Handoff Order */}
-        {mode === 'relay' && (
+        {intent === 'relay' && (
           <div className="field-group">
             <span className="field-label">Relay Handoff Order (1 → 2 → 3)</span>
             <div className="option-grid">

@@ -4,6 +4,7 @@ import type {
   RunRoundRecord,
   ThreadRecord,
   ThreadSummary,
+  WorkItemRecord,
 } from '../../shared/types.js';
 
 const CACHE_DB_NAME = 'ai-collab-cache';
@@ -22,6 +23,7 @@ export interface CachedThreadSnapshot {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  workItems?: WorkItemRecord[];
   latestSeq: number;
   cachedAt: number;
 }

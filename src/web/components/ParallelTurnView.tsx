@@ -9,17 +9,20 @@ import {
 import { AGENT_META, isRunActive } from '../lib/format.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
+import { RoutingBadge } from './RoutingBadge.js';
 
 interface ParallelTurnViewProps {
   run: RunRecord;
   messages: MessageRecord[];
   providers: ProviderHealth[];
+  escalating?: boolean;
   onExpand: (item: FullscreenContent) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
   onAddAgent: (runId: string, agentId: ProviderId) => void;
   onPromoteToCouncil: (runId: string) => void;
+  onEscalateToTeam?: (runId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -27,12 +30,14 @@ export function ParallelTurnView({
   run,
   messages,
   providers,
+  escalating,
   onExpand,
   onRetryMessage,
   onCancelAgent,
   onToggleStar,
   onAddAgent,
   onPromoteToCouncil,
+  onEscalateToTeam,
   onToast,
 }: ParallelTurnViewProps) {
   const [selectedTab, setSelectedTab] = useState<'all' | ProviderId>('all');
@@ -64,6 +69,13 @@ export function ParallelTurnView({
 
   return (
     <div className="cards-stack">
+      <RoutingBadge
+        run={run}
+        providers={providers}
+        escalating={escalating}
+        onEscalate={onEscalateToTeam}
+      />
+
       {participatingAgents.length > 1 && (
         <div className="agent-tabs" role="tablist" aria-label="Filter parallel responses">
           <button
