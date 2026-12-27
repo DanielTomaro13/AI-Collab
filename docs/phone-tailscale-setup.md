@@ -114,17 +114,26 @@ Always open the **Tailscale HTTPS URL** from `AI_COLLAB_PUBLIC_URL`. Do **not** 
 2. Complete pairing so the session cookie is stored.
 3. Tap the **Share** button (`□↑`) → **Add to Home Screen** → **Add**.
 4. Launch **AI-Collab** from your Home Screen icon. It opens in full-screen standalone mode (`display: standalone`) with safe-area insets and `visualViewport` keyboard clearance.
+5. The composer defaults to **`Auto ▾`**. Type a prompt and send — you do not need to toggle Claude, Grok, or Antigravity first. Auto routes a focused question to the best healthy model, or starts a 4-phase **Collaborate / Work Together** team when the task is multi-part. Tap **`Auto ▾`** to open the mode sheet and switch to the manual **Parallel**, **Council**, or **Relay** power modes.
+
+### After a single-model Auto answer
+When Auto (or a manual single-agent Parallel turn) finishes with one reply, tap **`Escalate to Team →`**. That calls `POST /api/runs/:id/escalate`, keeps the original prompt and answer as context, and starts Collaborate across every currently healthy provider. Escalate needs a completed single-model run and at least two healthy providers.
+
+### iPhone Teamwork drawer
+During a Collaborate run, open the **Teamwork** drawer to follow the live plan, specialist subtasks, reassignment if a provider drops, cross-review, and the converged deliverable. Locking the phone does not cancel the run; reopen the Home Screen app to resume the SSE stream.
 
 ### Android (Chrome)
 1. Open the Tailscale HTTPS URL in **Chrome**.
 2. Pair your device.
 3. Tap the **⋮ menu** → **Install app** (or **Add to Home screen**) → **Install**.
+4. Launch AI-Collab and use the default **`Auto ▾`** composer, **`Escalate to Team →`**, and **Teamwork** drawer the same way as on iPhone.
 
 ### Mac (Safari — Add to Dock)
 1. On the Mac, open the same Tailscale HTTPS URL in **Safari** (for example `https://<your-mac>.<your-tailnet>.ts.net` or the `:8443` URL).
 2. Complete pairing if prompted.
 3. Choose **File → Add to Dock**.
 4. Launch AI-Collab from the Dock icon. Never use `http://127.0.0.1:8787` for the installed Mac app.
+5. The Mac window uses the same default **`Auto ▾`** one-box composer, **`Escalate to Team →`**, and Collaborate / Work Together flow as the phone PWA.
 
 ---
 
@@ -175,7 +184,7 @@ To remove the LaunchAgent later (preserving `data/` unless `--purge-data` is pas
 
 ## 8. "Ask While Walking" — 4-Step iPhone Action Button / Siri Shortcut
 
-AI-Collab's `POST /api/shortcuts/ask` endpoint returns `{ threadId, runId, url }` in **`<200ms`** so it never hits iOS Shortcuts' ~30-second execution timeout. The Council or Parallel run finishes in the background on your Mac and sends a Web Push notification when ready.
+AI-Collab's `POST /api/shortcuts/ask` endpoint returns `{ threadId, runId, url }` in **`<200ms`** so it never hits iOS Shortcuts' ~30-second execution timeout. Omit `mode` and `agents` to use Auto routing (the same one-box policy as the PWA). The run finishes in the background on your Mac and sends a Web Push notification when ready.
 
 ### Step 1 — Mint a Scoped Automation Token
 1. In the AI-Collab web app, open **Settings → Shortcuts** (or run `npm run auth:shortcut-token`, or call `POST /api/tokens`).
@@ -194,9 +203,8 @@ Open the **Shortcuts** app on your iPhone, tap **`+`**, name it **Ask AI-Collab*
      - `Content-Type`: `application/json`
    - **Request Body:** `JSON`
      - `prompt` *(Text)* → `Dictated Text`
-     - `mode` *(Text)* → `council` *(or `parallel`)*
-     - `quality` *(Text)* → `fast` *(or `deep`)*
-     - `agents` *(Array — optional)* → `["antigravity", "claude", "grok"]`
+     - `quality` *(Text — optional)* → `fast` *(or `deep`)*
+     - Leave `mode` and `agents` unset for **Auto**. To force a manual power mode, add `mode` *(Text)* → `collaborate` *(or `parallel` / `council` / `relay`)* and optional `agents` *(Array)* → `["antigravity", "claude", "grok"]`.
 3. **Get Dictionary Value**: Get `url` from `Contents of URL`.
 4. **Show Notification** *(or **Open URLs**)*:
    - Title: `AI-Collab started`

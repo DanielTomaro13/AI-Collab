@@ -100,7 +100,38 @@ Every provider's health state is persisted in SQLite (`provider_circuit_state`),
 
 ---
 
-## 5. How v2 Generic ACP Unlocks the ACP Registry
+## 5. How Auto Routing Uses Live Health, Circuit Breakers & Capabilities
+
+The Auto prompt router (`src/server/orchestrator/router.ts`) never guesses from static config alone. Before every `routing: "auto"` decision it calls **`AdapterRegistry.getAllHealth(true)`** (force refresh) and then `listRoutableProviders()`.
+
+A provider is routable only when all of the following are true:
+
+1. `ProviderHealth.enabled` and `ProviderHealth.ready` are true. `getHealth()` folds `ProviderCircuitBreaker` into `ready`.
+2. `authStatus` is `ok` or `unknown` (`expired` / `missing` are skipped). An `open_auth` circuit also rewrites `authStatus` to `expired`.
+3. `circuitState` is `closed` or `half_open`. States `open_auth`, `open_quota`, and `open_infra` are skipped even when `AUTO_API_FALLBACK=true`.
+4. `peekCircuit(provider)` reports `allowed: true` and a non-open state.
+5. `isUsable(provider)` returns `{ ok: true }` (API key present when transport is `api`, and the circuit currently allows execution).
+
+`GET /api/providers/health` is the same health surface the PWA uses for chips and countdown badges. Auto re-reads it on every turn so a provider that just hit `CLI_SUBSCRIPTION_CAP` or `CLI_AUTH_EXPIRED` is skipped without a client retry.
+
+### Capability flags the router actually reads
+
+`ProviderHealth.capabilities` comes from the active `ProviderAdapter`:
+
+| Flag | CLI (`cli-oneshot`) | API | Mock | Auto use |
+| :--- | :--- | :--- | :--- | :--- |
+| `supportsImages` | `false` for Claude, Antigravity, and Grok | `true` | `true` by default | Multimodal / attachment prompts prefer a healthy provider with `supportsImages: true`. Antigravity remains eligible when no image-capable peer exists. CLI turns still ignore image bytes. |
+| `supportsJsonSchema` | Claude `true`, Antigravity `true`, **Grok `false`** | `true` for all three | `true` by default | The Fast-LLM classifier is the first healthy provider whose `supportsJsonSchema` is true (`PROVIDER_IDS` order: Antigravity, Claude, Grok). If none qualify, or `ROUTER_LLM_ENABLED=false`, Auto stays on heuristics. |
+
+The classifier call uses `quality: "fast"`, `maxOutputTokens: 200`, `wallTimeoutMs` / `stallTimeoutMs` = `ROUTER_TIMEOUT_MS` (default `1800`), and the router JSON schema. Timeouts and parse failures become `source: "heuristic_fallback"`.
+
+When only one provider is routable, Auto skips the classifier and returns `source: "single_healthy"`. When two are routable, team outcomes use those two ids only. When zero are routable, `routePrompt` throws `PROVIDER_UNAVAILABLE` (`422`).
+
+Escalate (`POST /api/runs/:id/escalate`) uses the same `listRoutableProviders()` filter and requires at least two healthy providers.
+
+---
+
+## 6. How v2 Generic ACP Unlocks the ACP Registry
 
 Both **`agy acp`** and **`grok agent stdio`** already speak **ACP (Agent Client Protocol — JSON-RPC 2.0 over stdio)**. In **v2**, implementing a single ~200-LOC `AcpProviderAdapter` (`transport: 'acp-stdio'`) using `@agentclientprotocol/sdk` gives AI-Collab:
 
@@ -110,7 +141,7 @@ Both **`agy acp`** and **`grok agent stdio`** already speak **ACP (Agent Client 
 
 ---
 
-## 6. Contributor Guide: Adding a 4th Provider
+## 7. Contributor Guide: Adding a 4th Provider
 
 Want to add **Codex CLI**, **Ollama**, **OpenRouter**, or another local/cloud model? Follow these 7 steps:
 
@@ -121,7 +152,7 @@ Want to add **Codex CLI**, **Ollama**, **OpenRouter**, or another local/cloud mo
 
 ### Step 2 — Implement `ProviderAdapter`
 Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
-- Declare accurate `capabilities` (`supportsImages`, `supportsJsonSchema`, `models: { fast, deep }`).
+- Declare accurate `capabilities` (`supportsImages`, `supportsJsonSchema`, `models: { fast, deep }`). Auto routing reads both flags from live `ProviderHealth` (see Section 5).
 - Export a pure NDJSON/SSE line parser (e.g., `parse<Provider>NdjsonLine(line, opts)`) so golden fixture tests can exercise it without spawning external binaries.
 - For CLI transports:
   - Resolve the binary with `resolveBinaryOnPath()` and verify chat-only, zero-tool flags.
