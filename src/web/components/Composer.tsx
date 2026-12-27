@@ -11,6 +11,7 @@ import {
   composerPillLabel,
   isRunActive,
   listReadyProviders,
+  noReadyProviders,
   type ComposerIntent,
 } from '../lib/format.js';
 import { resizeImageFile } from '../lib/image-resize.js';
@@ -77,6 +78,7 @@ export function Composer({
   const currentValue = running ? steerText : draft;
   const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
   const readyAgents = listReadyProviders(providers);
+  const noneReady = noReadyProviders(providers);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -133,6 +135,7 @@ export function Composer({
   const canSend =
     Boolean(draft.trim()) &&
     !sending &&
+    !noneReady &&
     (intent === 'auto' || intent === 'team' || selectedAgents.length > 0);
 
   const handleSubmit = async () => {
@@ -152,6 +155,10 @@ export function Composer({
 
     const cleaned = draft.trim();
     if (!cleaned || sending) return;
+    if (noneReady) {
+      onToast('No providers are ready. Reconnect Claude, Grok, or Antigravity, then try again.');
+      return;
+    }
     const attPayload = attachments.map((a) => a.attachment);
     await onSend(cleaned, attPayload);
     setAttachments([]);
@@ -197,6 +204,12 @@ export function Composer({
               and will ignore images.
             </div>
           )}
+        </div>
+      )}
+
+      {!running && noneReady && (
+        <div className="attachment-warning composer-provider-warning" role="status">
+          No providers are ready. Reconnect Claude, Grok, or Antigravity, then try again.
         </div>
       )}
 

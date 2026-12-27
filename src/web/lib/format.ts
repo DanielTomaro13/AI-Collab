@@ -306,13 +306,60 @@ export function showsAgentPicker(intent: ComposerIntent): boolean {
 export function listReadyProviders(providers: ProviderHealth[]): ProviderId[] {
   if (providers.length === 0) return [...PROVIDER_IDS];
   const mockMode = providers.some((p) => p.transport === 'mock');
-  const ready = PROVIDER_IDS.filter((id) => {
+  return PROVIDER_IDS.filter((id) => {
     const health = providers.find((p) => p.provider === id);
     if (!health) return mockMode;
     return Boolean(health.enabled && health.ready);
   });
-  if (ready.length > 0) return ready;
-  return mockMode ? [...PROVIDER_IDS] : [];
+}
+
+export function noReadyProviders(providers: ProviderHealth[]): boolean {
+  return providers.length > 0 && listReadyProviders(providers).length === 0;
+}
+
+export function normalizeRunRecord(run: RunRecord): RunRecord {
+  return {
+    ...run,
+    selectedAgents: Array.isArray(run.selectedAgents) ? run.selectedAgents : [],
+    moderatorAgent: run.moderatorAgent ?? null,
+    configSnapshot:
+      run.configSnapshot && typeof run.configSnapshot === 'object' ? run.configSnapshot : {},
+    planJson: run.planJson ?? null,
+    artifactMd: run.artifactMd ?? null,
+  };
+}
+
+const WORK_ITEM_STATUS_RANK: Record<WorkItemRecord['status'], number> = {
+  pending: 0,
+  reassigned: 1,
+  running: 2,
+  completed: 3,
+  failed: 3,
+  skipped: 3,
+};
+
+export function mergeWorkItems(
+  existing: WorkItemRecord[],
+  incoming: WorkItemRecord[]
+): WorkItemRecord[] {
+  if (incoming.length === 0) return existing;
+  const byId = new Map(existing.map((item) => [item.id, item]));
+  for (const item of incoming) {
+    const prev = byId.get(item.id);
+    if (!prev) {
+      byId.set(item.id, item);
+      continue;
+    }
+    const prevRank = WORK_ITEM_STATUS_RANK[prev.status] ?? 0;
+    const nextRank = WORK_ITEM_STATUS_RANK[item.status] ?? 0;
+    byId.set(
+      item.id,
+      nextRank >= prevRank
+        ? { ...prev, ...item }
+        : { ...item, ...prev, title: item.title || prev.title, role: item.role || prev.role }
+    );
+  }
+  return Array.from(byId.values());
 }
 
 export function composerPillLabel(opts: {
@@ -346,7 +393,7 @@ export function formatRoutingBadgeLabel(run: RunRecord): string | null {
 
   const agentId = singleAgent ?? run.selectedAgents[0];
   if (!agentId) return null;
-  const agentName = AGENT_META[agentId].name;
+  const agentName = AGENT_META[agentId]?.name ?? agentId;
   const detail = decision?.reason?.trim() || (decision ? TASK_CLASS_LABELS[decision.taskClass] : '');
   if (decision?.policy === 'auto') {
     return detail ? `Auto → ${agentName} · ${detail}` : `Auto → ${agentName}`;
