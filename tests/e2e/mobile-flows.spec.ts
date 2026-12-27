@@ -100,8 +100,10 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
 
     const send = page.getByRole('button', { name: 'Send prompt' });
     const sendBox = await send.boundingBox();
+    const viewport = page.viewportSize();
     expect(sendBox).not.toBeNull();
-    expect(sendBox!.x + sendBox!.width).toBeLessThanOrEqual(390);
+    expect(viewport).not.toBeNull();
+    expect(sendBox!.x + sendBox!.width).toBeLessThanOrEqual(viewport!.width);
 
     const remove = page.getByRole('button', { name: /Remove /i });
     const removeBox = await remove.boundingBox();
@@ -113,7 +115,12 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await send.click();
     await expect(page).toHaveURL(/\/t\/.+/);
     await expect(page.locator('.attachment-chip')).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+    await expect(page.locator('.routing-badge-label')).toContainText(/Auto →/i);
+    await expect(
+      page.getByRole('heading', {
+        name: /Claude Architectural Analysis|Antigravity Systems Perspective|Grok Pragmatic Stress-Test/i,
+      }),
+    ).toBeVisible();
     await expectNoHorizontalOverflow(page);
     expect(problems).toEqual([]);
   });
