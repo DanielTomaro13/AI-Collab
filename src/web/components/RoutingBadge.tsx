@@ -25,11 +25,14 @@ export function RoutingBadge({
   if (!label) return null;
 
   const completed = run.status === 'completed' || run.status === 'completed_degraded';
+  const healthyCount = countHealthyProviders(providers);
   const canEscalate =
     completed &&
     escalateAvailable &&
-    countHealthyProviders(providers) >= 2 &&
+    healthyCount >= 2 &&
     Boolean(onEscalate);
+  const showEscalateHint =
+    completed && escalateAvailable && healthyCount < 2 && Boolean(onEscalate);
 
   return (
     <div className="routing-badge" role="status">
@@ -43,6 +46,9 @@ export function RoutingBadge({
         >
           {escalating ? 'Escalating…' : 'Escalate to Team →'}
         </button>
+      )}
+      {showEscalateHint && (
+        <span className="routing-escalate-hint">Team needs 2+ ready providers</span>
       )}
     </div>
   );

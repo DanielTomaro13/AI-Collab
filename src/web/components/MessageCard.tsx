@@ -95,6 +95,27 @@ export function MessageCard({
               Stop
             </button>
           )}
+          {message.content && onExpand && (
+            <button
+              type="button"
+              className="card-action-btn"
+              onClick={() =>
+                onExpand({
+                  kind: 'markdown',
+                  title: `${agentMeta?.name ?? 'Assistant'}${
+                    roleOverride || message.stepRoleLabel
+                      ? ` · ${roleOverride || message.stepRoleLabel}`
+                      : ''
+                  }`,
+                  markdown: message.content,
+                  messageId: message.id,
+                })
+              }
+              aria-label={`Inspect ${agentMeta?.name ?? 'response'}`}
+            >
+              Inspect
+            </button>
+          )}
           {message.content && (
             <button
               type="button"

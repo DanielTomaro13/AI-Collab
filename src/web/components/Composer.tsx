@@ -34,7 +34,7 @@ interface ComposerProps {
   sending: boolean;
   onDraftChange: (value: string) => void;
   onOpenModeSheet: () => void;
-  onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<void>;
+  onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<boolean>;
   onSteer: (text: string) => Promise<void>;
   onStopRun: () => void;
   onToast: (msg: string) => void;
@@ -160,8 +160,8 @@ export function Composer({
       return;
     }
     const attPayload = attachments.map((a) => a.attachment);
-    await onSend(cleaned, attPayload);
-    setAttachments([]);
+    const sent = await onSend(cleaned, attPayload);
+    if (sent) setAttachments([]);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -190,7 +190,7 @@ export function Composer({
               <span>{att.attachment.filename.slice(0, 18)}</span>
               <button
                 type="button"
-                className="icon-btn icon-btn-sm"
+                className="icon-btn attachment-remove-btn"
                 aria-label={`Remove ${att.attachment.filename}`}
                 onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
               >

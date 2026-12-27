@@ -275,6 +275,13 @@ button:disabled {
   padding: 0 6px;
 }
 
+@media (max-width: 899px) {
+  .icon-btn-sm {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .top-bar-title-wrap {
   flex: 1 1 auto;
   min-width: 0;
@@ -541,7 +548,7 @@ button:disabled {
 
 .segmented-btn {
   flex: 1 1 0;
-  min-height: 38px;
+  min-height: 44px;
   padding: 4px 8px;
   border-radius: 9px;
   font-size: 13px;
@@ -1349,8 +1356,8 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 36px;
-  min-width: 36px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0 9px;
   border-radius: var(--radius-sm);
   font-size: 12.5px;
@@ -1933,7 +1940,7 @@ button:disabled {
 }
 
 .composer-clear-btn {
-  min-width: 36px;
+  min-width: 44px;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
@@ -2025,6 +2032,15 @@ button:disabled {
   flex-shrink: 0;
   padding: 0 10px;
   font-size: 12.5px;
+}
+
+.routing-escalate-hint {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
 }
 
 /* Collaborate live progress */
@@ -2522,7 +2538,8 @@ dialog.sheet-dialog.fullscreen-dialog {
 }
 
 .toast-action-btn {
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0 10px;
   border-radius: 8px;
   background: var(--accent);

@@ -1,5 +1,5 @@
 /* AI-Collab Service Worker — Static Shell Only (NEVER caches /api/* or SSE) */
-const SHELL_CACHE = 'ai-collab-shell-v1';
+const SHELL_CACHE = 'ai-collab-shell-v2';
 const NAV_DB_NAME = 'ai-collab-nav';
 const NAV_STORE = 'nav';
 
@@ -62,7 +62,11 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k)))
+        Promise.all(
+          keys
+            .filter((k) => k !== SHELL_CACHE)
+            .map((k) => caches.delete(k))
+        )
       )
       .then(() => self.clients.claim())
   );
@@ -96,10 +100,29 @@ self.addEventListener('fetch', (event) => {
   const accept = req.headers.get('accept') || '';
   if (accept.includes('text/event-stream')) return;
 
-  // SPA navigation requests: network-first, fallback to cached shell
+  // SPA navigation requests: network-first with HTTP cache bypass, fallback to cached shell
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
+        .then((res) => {
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((c) => c.put('/index.html', copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(async () => {
+          const cached = (await caches.match('/index.html')) || (await caches.match('/'));
+          return cached || new Response('Offline', { status: 503, statusText: 'Offline' });
+        })
+    );
+    return;
+  }
+
+  // Fresh HTML fetches used by the in-app update checker
+  if (url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
           if (res.ok && res.type === 'basic') {
             const copy = res.clone();
@@ -135,6 +158,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => cached || new Response('', { status: 504 }));
 
+      // Hashed Vite assets are immutable; cache-first is safe when index.html is fresh.
       return cached || networkFetch;
     })
   );

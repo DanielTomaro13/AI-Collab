@@ -12,6 +12,7 @@ import {
   AGENT_META,
   LENS_LABELS,
   MODE_LABELS,
+  listReadyProviders,
   type ComposerIntent,
 } from '../lib/format.js';
 import { CloseIcon } from './Icons.js';
@@ -87,6 +88,8 @@ export function ModeSheet({
 
   const healthMap = new Map(providers.map((p) => [p.provider, p]));
   const singleAgent = selectedAgents[0] ?? 'claude';
+  const readyCount = listReadyProviders(providers).length;
+  const teamNeedsMoreProviders = providers.length > 0 && readyCount < 2;
 
   return (
     <dialog
@@ -131,7 +134,9 @@ export function ModeSheet({
             >
               <span className="option-card-title">Work Together (Team)</span>
               <span className="option-card-desc">
-                Forces a collaborate run across ready providers
+                {teamNeedsMoreProviders
+                  ? 'Needs 2+ ready providers — with one, this answers directly'
+                  : 'Forces a collaborate run across ready providers'}
               </span>
             </button>
             <button
@@ -144,6 +149,13 @@ export function ModeSheet({
             </button>
           </div>
         </div>
+
+        {intent === 'team' && teamNeedsMoreProviders && (
+          <div className="attachment-warning" role="status">
+            Work Together needs 2+ ready providers. With one connected model, the run answers
+            directly instead of starting a multi-agent team.
+          </div>
+        )}
 
         {intent === 'single' && (
           <div className="field-group">

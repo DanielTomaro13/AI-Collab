@@ -330,11 +330,18 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(page).toHaveURL(/\/t\/.+/);
+    await expect(
+      page.getByRole('heading', {
+        name: /Claude Architectural Analysis|Grok Pragmatic Stress-Test/i,
+      }),
+    ).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveValue('');
 
     await page.unroute('**/api/providers/health**');
     await stubProviderHealth(page, ['antigravity', 'claude', 'grok']);
     await page.goto('/');
     await expect(page.locator('button.mode-pill-btn')).toContainText('Auto');
+    await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveValue('');
     await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
 
     await page.unroute('**/api/providers/health**');
