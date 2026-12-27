@@ -6,7 +6,7 @@
 
 **AI-Collab** is a local **multi-agent CLI orchestration harness** with a private, installable mobile PWA for **Antigravity (`agy`)**, **Claude (`claude`)**, and **Grok (`grok`)**.
 
-Toggle any subset of `1`, `2`, or all `3` models from your phone or Mac to answer in parallel, debate and cross-critique in a structured Council, or hand off work in a Relay—while staying **100% isolated** from your standalone Claude, Grok, and Antigravity apps.
+Toggle any subset of `1`, `2`, or all `3` models from your phone or Mac to answer in parallel, debate and cross-critique in a structured Council, hand off work in a Relay, or let Auto routing assemble a collaborative team—while staying **100% isolated** from your standalone Claude, Grok, and Antigravity apps.
 
 ---
 
@@ -83,7 +83,7 @@ flowchart LR
     Server["AI-Collab Harness Server\n127.0.0.1:8787 (Node + Hono)"]
     DB["Local SQLite WAL (0600)\ndata/ai-collab.db + traces"]
     Hooks["Lifecycle Hooks & Guards\n(Secret Guard, Budgets, Tracing)"]
-    Orch["Orchestration Engine\nParallel / Council / Relay"]
+    Orch["Orchestration Engine\nParallel / Council / Relay / Collaborate"]
     SB["macOS Seatbelt Wrapper\n(sandbox-exec targeted-deny)"]
     AGY["Antigravity (agy CLI)"]
     CL["Claude (claude CLI)"]
@@ -113,7 +113,8 @@ flowchart LR
 | **Work It Out (`council`)** | **R1:** Isolated drafts (hidden from peers, live-streamed to you) with `Proceed with 2` escape hatch. **R2:** Per-reviewer shuffled XML-fenced cross-critique with anti-sycophancy rubric. **Synthesis:** Fresh-context Moderator produces a **Verdict Banner** (`Unanimous` / `Majority` / `Split`), **Decision Chips**, and optional `Apply to Brief` patch. | High-stakes decisions, architecture reviews, red-teaming, or fact-checking. Supports Lens Presets (`Balanced Council`, `Red Team / Skeptic`, `Architect vs Pragmatist`, `Strict Fact-Check`). |
 | **`Work It Out →`** | Promotes an existing Parallel turn's completed answers directly into Council Round 2 Cross-Critique + Synthesis—skipping Round 1! | When parallel answers disagree and you want the models to resolve it without paying for Round 1 twice. |
 | **Relay (`relay`)** | Sequential `1 → 2 → 3` handoff with customizable step roles (e.g., `Draft → Critique → Refine`) and explicit `paused_on_error` Retry/Skip recovery. | Iterative refinement pipelines where each model builds on the prior step. |
-| **Steer Gate** | Queue a mid-run interjection while Round 1 is still streaming without killing in-flight drafts. The server reports `appliedTo` as `r2`, `synthesis`, `next_round`, or `interrupt`. | Adding a forgotten constraint mid-Council without starting over. |
+| **Collaborate (`collaborate`)** | Wave 1 backend: lead plans specialist subtasks, agents work in parallel, cross-review patches a shared artifact, then the lead converges on one deliverable. Auto routing can choose this mode when `mode` and agents are omitted. Full PWA collaborate UX lands in Wave 2. | Multi-part architecture, implementation, and review tasks. Escalate a finished single-model answer with `POST /api/runs/:id/escalate`. |
+| **Steer Gate** | Queue a mid-run interjection while Round 1 or a Collaborate phase is still streaming without killing in-flight drafts. The server reports `appliedTo` as `r2`, `synthesis`, `specialists`, `review`, `converge`, `next_round`, or `interrupt`. | Adding a forgotten constraint mid-Council or mid-Collaborate without starting over. |
 | **Image attachments** | Photos/screenshots can be attached in the composer. CLI adapters declare `supportsImages: false` and ignore images; use API or mock transport when a turn must see the image. | Sending a screenshot to a vision-capable API/mock agent. |
 | **Room Brief (`brief_md`)** | A pinned 4-heading Markdown Decision Ledger (`Goal & Constraints`, `Locked Decisions`, `Open Questions`, `Working Plan`) injected read-only ahead of thread history (exempt from rolling-summary drift). | Keeping long multi-turn threads anchored to agreed decisions; update manually or via 1-tap `Apply to Brief`. |
 | **Context Profiles** | Local `user_default` (2k chars) and per-thread `project` briefs (4k chars) stored strictly in `data/ai-collab.db`. | Reusing personal preferences or project context across threads with zero leakage into standalone apps. |
@@ -153,7 +154,7 @@ Read the full threat model and personal-CLI vs. multi-user API ToS boundary in [
 
 | Guide | What It Covers |
 | :--- | :--- |
-| **[Architecture Guide](docs/architecture.md)** | Harness layers, Parallel/Council/Relay state machine, partial-failure matrix, XML nonce fencing, 3-tier context budgeting, macOS Seatbelt SBPL, Node `node:sqlite` WAL & `reconcileOnBoot()`, hooks, JSONL traces, and v2 ACP roadmap. |
+| **[Architecture Guide](docs/architecture.md)** | Harness layers, Parallel/Council/Relay/Collaborate state machine, Auto router, partial-failure matrix, XML nonce fencing, 3-tier context budgeting, macOS Seatbelt SBPL, Node `node:sqlite` WAL & `reconcileOnBoot()`, hooks, JSONL traces, and v2 ACP roadmap. |
 | **[API & SSE Reference](docs/api-reference.md)** | Complete REST API endpoints, thread-scoped SSE protocol, `Last-Event-ID` zero-gap replay, `sync_required` floor, heartbeats, `ApiErrorEnvelope`, and full `ERROR_CODES` table. |
 | **[Provider Adapters Guide](docs/adapters.md)** | `ProviderAdapter` contract, subprocess safety invariants, subscription circuit breakers, why Claude uses `stream-json` (not `--bare`), v2 generic ACP Registry support, and a step-by-step guide to adding a 4th provider. |
 | **[Phone & Tailscale Setup](docs/phone-tailscale-setup.md)** | MagicDNS + HTTPS certificates, `tailscale serve` (including `--https=8443` Funnel coexistence), QR/PIN pairing, iOS Safari Home Screen install, Mac Safari **File → Add to Dock**, Web Push, macOS `launchd` (`Aqua`) service, and the 4-step iPhone Action Button Shortcut. |

@@ -8,9 +8,40 @@ export const ProviderIdSchema = z.enum(PROVIDER_IDS);
 export const TRANSPORT_MODES = ['cli-oneshot', 'acp-stdio', 'api', 'mock'] as const;
 export type TransportMode = (typeof TRANSPORT_MODES)[number];
 
-export const RUN_MODES = ['parallel', 'council', 'relay'] as const;
+export const RUN_MODES = ['parallel', 'council', 'relay', 'collaborate'] as const;
 export type RunMode = (typeof RUN_MODES)[number];
 export const RunModeSchema = z.enum(RUN_MODES);
+
+export const ROUTING_POLICIES = ['auto', 'manual'] as const;
+export type RoutingPolicy = (typeof ROUTING_POLICIES)[number];
+export const RoutingPolicySchema = z.enum(ROUTING_POLICIES);
+
+export const TASK_CLASSES = [
+  'coding',
+  'reasoning',
+  'research',
+  'current_events',
+  'creative',
+  'multimodal',
+  'chat',
+  'other',
+] as const;
+export type TaskClass = (typeof TASK_CLASSES)[number];
+export const TaskClassSchema = z.enum(TASK_CLASSES);
+
+export const ROUTE_OUTCOMES = ['single', 'team'] as const;
+export type RouteOutcome = (typeof ROUTE_OUTCOMES)[number];
+
+export const ROUTE_SOURCES = [
+  'mention',
+  'single_healthy',
+  'heuristic',
+  'llm',
+  'heuristic_fallback',
+  'manual',
+] as const;
+export type RouteSource = (typeof ROUTE_SOURCES)[number];
+export const RouteSourceSchema = z.enum(ROUTE_SOURCES);
 
 export const QUALITY_TIERS = ['fast', 'deep'] as const;
 export type QualityTier = (typeof QUALITY_TIERS)[number];
@@ -40,6 +71,11 @@ export const ROUND_KINDS = [
   'rebuttal',
   'synthesis',
   'relay_step',
+  'team_plan',
+  'subtask',
+  'team_review',
+  'team_revision',
+  'team_converge',
 ] as const;
 export type RoundKind = (typeof ROUND_KINDS)[number];
 
@@ -59,8 +95,39 @@ export const MESSAGE_KINDS = [
   'critique',
   'synthesis',
   'relay_step',
+  'subtask',
+  'team_review',
+  'team_revision',
+  'team_converge',
+  'team_plan',
 ] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
+
+export const RUN_PHASES = [
+  'parallel',
+  'r1',
+  'r2',
+  'synthesis',
+  'relay',
+  'plan',
+  'specialists',
+  'review',
+  'revision',
+  'converge',
+  'done',
+] as const;
+export type RunPhase = (typeof RUN_PHASES)[number];
+
+export const STEER_TARGETS = [
+  'r2',
+  'synthesis',
+  'next_round',
+  'interrupt',
+  'specialists',
+  'review',
+  'converge',
+] as const;
+export type SteerTarget = (typeof STEER_TARGETS)[number];
 
 export const CIRCUIT_STATES = [
   'closed',
@@ -168,6 +235,8 @@ export interface RunRecord {
   forkedFromRunId: string | null;
   startedAt: number;
   finishedAt: number | null;
+  planJson: string | null;
+  artifactMd: string | null;
 }
 
 export interface RunRoundRecord {
@@ -209,6 +278,102 @@ export const CritiqueVerdictSchema = z.object({
   top_risk: z.string().max(400).optional(),
 });
 export type CritiqueVerdict = z.infer<typeof CritiqueVerdictSchema>;
+
+export const TeamPlanSubtaskSchema = z.object({
+  id: z.string().min(1).max(64),
+  title: z.string().min(1).max(160),
+  owner: ProviderIdSchema,
+  role: z.string().min(1).max(80),
+  instructions: z.string().min(1).max(4000),
+  dependsOn: z.array(z.string().min(1).max(64)).max(8).default([]),
+});
+export type TeamPlanSubtask = z.infer<typeof TeamPlanSubtaskSchema>;
+
+export const TeamPlanSchema = z.object({
+  goal: z.string().min(1).max(600),
+  execution: z.enum(['solo', 'team']),
+  soloAgent: ProviderIdSchema.optional(),
+  needsRevisionRound: z.boolean().default(false),
+  successCriteria: z.array(z.string().min(1).max(300)).max(8).default([]),
+  subtasks: z.array(TeamPlanSubtaskSchema).max(8).default([]),
+  sharedArtifactOutline: z.array(z.string().min(1).max(200)).max(12).default([]),
+});
+export type TeamPlan = z.infer<typeof TeamPlanSchema>;
+
+export const TeamReviewSchema = z.object({
+  criticalGap: z.boolean(),
+  gaps: z.array(z.string().min(1).max(400)).max(8).default([]),
+  patchedSections: z
+    .array(
+      z.object({
+        section: z.string().min(1).max(160),
+        patch: z.string().min(1).max(4000),
+      }),
+    )
+    .max(8)
+    .default([]),
+  confidence: z.number().min(0).max(1).optional(),
+});
+export type TeamReview = z.infer<typeof TeamReviewSchema>;
+
+export const RouteDecisionTeamPlanItemSchema = z.object({
+  id: z.string().min(1).max(64),
+  title: z.string().min(1).max(160),
+  owner: ProviderIdSchema,
+  role: z.string().min(1).max(80),
+});
+export type RouteDecisionTeamPlanItem = z.infer<typeof RouteDecisionTeamPlanItemSchema>;
+
+export const RouteDecisionSchema = z.object({
+  policy: RoutingPolicySchema,
+  outcome: z.enum(ROUTE_OUTCOMES),
+  provider: ProviderIdSchema.optional(),
+  agents: z.array(ProviderIdSchema).min(1).max(3),
+  resolvedMode: RunModeSchema,
+  quality: QualityTierSchema,
+  taskClass: TaskClassSchema,
+  confidence: z.number().min(0).max(1),
+  source: RouteSourceSchema,
+  reason: z.string().min(1).max(240),
+  teamPlan: z.array(RouteDecisionTeamPlanItemSchema).max(8).optional(),
+});
+export type RouteDecision = z.infer<typeof RouteDecisionSchema>;
+
+export const RouterLlmDecisionSchema = z.object({
+  outcome: z.enum(ROUTE_OUTCOMES),
+  provider: ProviderIdSchema.optional(),
+  agents: z.array(ProviderIdSchema).min(1).max(3).optional(),
+  resolvedMode: RunModeSchema.optional(),
+  quality: QualityTierSchema.optional(),
+  taskClass: TaskClassSchema,
+  confidence: z.number().min(0).max(1),
+  reason: z.string().min(1).max(240),
+});
+export type RouterLlmDecision = z.infer<typeof RouterLlmDecisionSchema>;
+
+export const WORK_ITEM_STATUSES = [
+  'pending',
+  'running',
+  'completed',
+  'failed',
+  'reassigned',
+  'skipped',
+] as const;
+export type WorkItemStatus = (typeof WORK_ITEM_STATUSES)[number];
+
+export interface WorkItemRecord {
+  id: string;
+  runId: string;
+  subtaskId: string;
+  title: string;
+  owner: ProviderId;
+  role: string;
+  instructions: string;
+  status: WorkItemStatus;
+  messageId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export const SynthesisVerdictSchema = z.object({
   consensus: z.enum(['unanimous', 'majority', 'split']),
@@ -327,6 +492,7 @@ export interface ThreadSSEEvent {
   runId?: string;
   type:
     | 'run.started'
+    | 'run.routed'
     | 'run.notice'
     | 'run.degraded'
     | 'round.started'
@@ -344,6 +510,12 @@ export interface ThreadSSEEvent {
     | 'run.paused'
     | 'run.completed'
     | 'run.interrupted'
+    | 'team.plan'
+    | 'team.subtask.started'
+    | 'team.subtask.done'
+    | 'team.subtask.reassigned'
+    | 'team.review'
+    | 'team.converged'
     | 'sync_required';
   payload: Record<string, unknown>;
   createdAt: number;

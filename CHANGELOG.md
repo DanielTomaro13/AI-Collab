@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Ongoing v0.1.0 implementation across Core Harness Server, Parallel/Council/Relay Orchestrator, Mobile-First PWA, macOS `launchd` hosting, and documentation.
+- Wave 1 Auto-Orchestrated Collaborative Multi-Agent backend: health-aware Auto prompt router, `collaborate` mode (plan → specialists → review → optional revision → converge), `POST /api/runs/:id/escalate`, SQLite `work_items` / `plan_json` / `artifact_md`, and mock-adapter coverage. Wave 2 will add the full PWA UX.
 
 ## [0.1.0] - 2026-12-25
 

@@ -94,6 +94,8 @@ function makeRun(overrides: Partial<RunRecord> = {}): RunRecord {
     forkedFromRunId: null,
     startedAt: now,
     finishedAt: now + 5000,
+    planJson: null,
+    artifactMd: null,
     ...overrides,
   };
 }

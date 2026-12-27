@@ -23,6 +23,8 @@ import {
   type ThreadSSEEvent,
   type ThreadSummary,
   type TransportMode,
+  type WorkItemRecord,
+  type WorkItemStatus,
 } from '../../shared/types.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { DbClient } from './client.js';
@@ -364,6 +366,22 @@ interface RunRow {
   forked_from_run_id: string | null;
   started_at: number;
   finished_at: number | null;
+  plan_json: string | null;
+  artifact_md: string | null;
+}
+
+interface WorkItemRow {
+  id: string;
+  run_id: string;
+  subtask_id: string;
+  title: string;
+  owner: ProviderId;
+  role: string;
+  instructions: string;
+  status: WorkItemStatus;
+  message_id: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 interface RunRoundRow {
@@ -582,6 +600,24 @@ function mapRun(row: RunRow): RunRecord {
     forkedFromRunId: row.forked_from_run_id,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
+    planJson: row.plan_json ?? null,
+    artifactMd: row.artifact_md ?? null,
+  };
+}
+
+function mapWorkItem(row: WorkItemRow): WorkItemRecord {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    subtaskId: row.subtask_id,
+    title: row.title,
+    owner: row.owner,
+    role: row.role,
+    instructions: row.instructions,
+    status: row.status,
+    messageId: row.message_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -1152,6 +1188,8 @@ export class Repository {
         forkedFromRunId: input.forkedFromRunId ?? null,
         startedAt: now,
         finishedAt: null,
+        planJson: null,
+        artifactMd: null,
       };
 
       return { run: created, deduplicated: false };
@@ -1189,6 +1227,103 @@ export class Repository {
       limit,
     );
     return rows.map(mapRun);
+  }
+
+  updateRunPlan(runId: string, planJson: string | null): RunRecord | undefined {
+    this.db.run('UPDATE runs SET plan_json = ? WHERE id = ?', planJson, runId);
+    return this.getRun(runId);
+  }
+
+  updateRunArtifact(runId: string, artifactMd: string | null): RunRecord | undefined {
+    this.db.run('UPDATE runs SET artifact_md = ? WHERE id = ?', artifactMd, runId);
+    return this.getRun(runId);
+  }
+
+  createWorkItem(input: {
+    id?: string;
+    runId: string;
+    subtaskId: string;
+    title: string;
+    owner: ProviderId;
+    role: string;
+    instructions: string;
+    status?: WorkItemStatus;
+    messageId?: string | null;
+  }): WorkItemRecord {
+    const id = input.id ?? crypto.randomUUID();
+    const now = Date.now();
+    const status = input.status ?? 'pending';
+    this.db.run(
+      `INSERT INTO work_items (
+         id, run_id, subtask_id, title, owner, role, instructions, status, message_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      input.runId,
+      input.subtaskId,
+      input.title,
+      input.owner,
+      input.role,
+      input.instructions,
+      status,
+      input.messageId ?? null,
+      now,
+      now,
+    );
+    return this.getWorkItem(id)!;
+  }
+
+  getWorkItem(id: string): WorkItemRecord | undefined {
+    const row = this.db.get<WorkItemRow>('SELECT * FROM work_items WHERE id = ?', id);
+    return row ? mapWorkItem(row) : undefined;
+  }
+
+  updateWorkItem(
+    id: string,
+    patch: {
+      owner?: ProviderId;
+      status?: WorkItemStatus;
+      messageId?: string | null;
+      title?: string;
+      role?: string;
+      instructions?: string;
+    },
+  ): WorkItemRecord | undefined {
+    const existing = this.getWorkItem(id);
+    if (!existing) return undefined;
+    const now = Date.now();
+    this.db.run(
+      `UPDATE work_items SET
+         owner = ?, status = ?, message_id = ?, title = ?, role = ?, instructions = ?, updated_at = ?
+       WHERE id = ?`,
+      patch.owner ?? existing.owner,
+      patch.status ?? existing.status,
+      patch.messageId !== undefined ? patch.messageId : existing.messageId,
+      patch.title ?? existing.title,
+      patch.role ?? existing.role,
+      patch.instructions ?? existing.instructions,
+      now,
+      id,
+    );
+    return this.getWorkItem(id);
+  }
+
+  listWorkItemsByRun(runId: string): WorkItemRecord[] {
+    const rows = this.db.all<WorkItemRow>(
+      'SELECT * FROM work_items WHERE run_id = ? ORDER BY created_at ASC, rowid ASC',
+      runId,
+    );
+    return rows.map(mapWorkItem);
+  }
+
+  listWorkItemsByThread(threadId: string): WorkItemRecord[] {
+    const rows = this.db.all<WorkItemRow>(
+      `SELECT work_items.* FROM work_items
+       INNER JOIN runs ON runs.id = work_items.run_id
+       WHERE runs.thread_id = ?
+       ORDER BY work_items.created_at ASC, work_items.rowid ASC`,
+      threadId,
+    );
+    return rows.map(mapWorkItem);
   }
 
   updateRunStatus(

@@ -34,6 +34,7 @@ export interface AdapterRegistryLike {
   getHealth(provider: ProviderId, forceRefresh?: boolean): Promise<ProviderHealth>;
   getAllHealth(forceRefresh?: boolean): Promise<ProviderHealth[]>;
   isUsable(provider: ProviderId, forceApiFallback?: boolean): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }>;
+  peekCircuit?(provider: ProviderId): { allowed: boolean; state: string };
   streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void>;
   resetCircuit(provider: ProviderId): void;
   dispose(): Promise<void>;

@@ -12,6 +12,7 @@ import {
   QualityTierSchema,
   RelayStepConfigSchema,
   RunModeSchema,
+  RoutingPolicySchema,
   type AttachmentRecord,
   type MessageRecord,
   type RunRoundRecord,
@@ -169,6 +170,7 @@ const StartRunSchema = z
     selectedAgents: z.array(ProviderIdSchema).min(1).max(3).optional(),
     councilConfig: CouncilConfigSchema.partial().optional(),
     relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
+    routing: RoutingPolicySchema.optional(),
     idempotencyKey: z.string().trim().min(1).max(128).optional(),
     attachments: z.array(AttachmentInputSchema).max(4).optional(),
     parentTurnId: z.string().min(1).max(128).nullable().optional(),
@@ -782,12 +784,14 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       defaultQuality: body.quality,
     });
 
+    const omitRouting = body.mode === undefined && body.agents === undefined;
     const result = await engine.startRun({
       threadId: thread.id,
       content: body.prompt,
       selectedAgents: body.agents,
       mode: body.mode,
       quality: body.quality,
+      routing: omitRouting ? 'auto' : 'manual',
       idempotencyKey,
     });
 
@@ -1056,6 +1060,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       rounds.push(...repo.listRounds(run.id));
     }
     const messages = repo.listMessages(id);
+    const workItems = repo.listWorkItemsByThread(id);
     const latestSeq = repo.getLatestSeq(id);
 
     return c.json({
@@ -1063,6 +1068,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       runs,
       rounds,
       messages,
+      workItems,
       latestSeq,
     });
   });
@@ -1334,6 +1340,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       selectedAgents: body.selectedAgents,
       councilConfig: body.councilConfig,
       relayConfig: body.relayConfig,
+      routing: body.routing,
       idempotencyKey,
       attachments: attachmentRecordsForAdapter,
       parentTurnId: body.parentTurnId,
@@ -1424,6 +1431,12 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const runId = c.req.param('id');
     const body = await parseJsonBody(c, SynthesizeRunSchema);
     const run = await engine.synthesize(runId, body?.moderator);
+    return c.json({ ok: true, run }, 202);
+  });
+
+  app.post('/api/runs/:id/escalate', authed, async (c) => {
+    const runId = c.req.param('id');
+    const run = await engine.escalateRunToCollaborate(runId);
     return c.json({ ok: true, run }, 202);
   });
 

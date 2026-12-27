@@ -21,7 +21,7 @@ flowchart TB
 
     subgraph Core["Orchestration & Policy Core"]
         Hooks["Lifecycle Hook Registry\n(before_turn, before_adapter_call, after_round,\nbefore_synthesis, on_error, on_run_complete)"]
-        Engine["Orchestration Engine\n(Parallel / Council / Relay + Context Budgeter)"]
+        Engine["Orchestration Engine\n(Parallel / Council / Relay / Collaborate + Auto Router)"]
         Bus["ThreadEventBus\n(60ms Batched SQLite Writes + Zero-Gap SSE Replay)"]
         Trace["Metadata-Only JSONL Tracer\n(data/traces/<runId>.jsonl)"]
     end
@@ -48,10 +48,10 @@ flowchart TB
 ### Layer Responsibilities
 1. **HTTP & Security Edge (`src/server/index.ts`, `src/server/routes/`):** Enforces loopback binding (`127.0.0.1:8787`), rejects `Tailscale-Funnel-Request` (`403`), validates `Host` / `Origin` / `Sec-Fetch-Site`, caps request bodies at `256 KB`, sets strict zero-`'unsafe-inline'` CSP and `Referrer-Policy: no-referrer`, and enforces Dual-Layer Auth.
 2. **Lifecycle Hooks (`src/server/hooks/`):** Typed in-process intercepting and observer hooks for outbound secret guarding (`secret-guard.ts`), budget/circuit-breaker checks, telemetry, and push notifications.
-3. **Orchestration Engine (`src/server/orchestrator/`):** Executes `parallel`, `council`, and `relay` workflows, assembles cache-friendly 3-tier context windows, wraps peer outputs in per-run XML nonces, and parses hybrid Markdown + JSON verdict trailers.
+3. **Orchestration Engine (`src/server/orchestrator/`):** Executes `parallel`, `council`, `relay`, and `collaborate` workflows, optionally auto-routes prompts across healthy providers, assembles cache-friendly 3-tier context windows, wraps peer outputs in per-run XML nonces, and parses hybrid Markdown + JSON verdict trailers.
 4. **ThreadEventBus (`src/server/orchestrator/event-bus.ts`):** Buffers streaming token deltas (`message.delta`, `message.thinking`) into 60ms `BEGIN IMMEDIATE` transactions, flushes synchronously before any structural lifecycle event, and guarantees zero-gap `Last-Event-ID` SSE replay.
 5. **Adapter & Sandbox Layer (`src/server/adapters/`, `src/server/sandbox/`):** Enforces global (`MAX_CONCURRENT_CHILDREN`, default `6`) and per-provider (`MAX_CONCURRENT_PER_PROVIDER`, default `2`) semaphores, consults SQLite-backed circuit breakers, wraps CLIs in macOS Seatbelt, and manages detached `-pgid` process lifecycles.
-6. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs, rounds, messages, attachments, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions.
+6. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Schema upgrades ship as numbered migrations (`001_init.sql`, `002_active_run_paused.sql`, `003_collaborate.sql`).
 
 ---
 
@@ -68,6 +68,7 @@ stateDiagram-v2
         [*] --> Parallel: mode = parallel
         [*] --> Council_R1: mode = council
         [*] --> Relay_Step1: mode = relay
+        [*] --> Collaborate_Plan: mode = collaborate
 
         Council_R1 --> Council_R2: All drafts done\nOR POST /proceed (Proceed with 2)
         Council_R2 --> Synthesis: Critiques complete
@@ -94,12 +95,19 @@ stateDiagram-v2
    - Supports per-card cancellation (`POST /api/runs/:id/stop` with `{ agentId }`), per-card retry (`POST /api/messages/:id/retry`), zero-waste **`+ Ask Missing`** (`POST /api/runs/:id/add-agent`), and **`Work It Out →`** (`POST /api/runs/:id/promote`) which promotes existing completed Parallel answers directly into Council Round 2 Cross-Critique + Synthesis.
 2. **Council (`council`):**
    - **Round 1 (`independent` — Anti-Anchoring):** Each agent drafts independently without seeing peer responses while streaming live to the user. A sticky stepper exposes **`Proceed with 2`** (`POST /api/runs/:id/proceed`) once at least 2 drafts finish.
-   - **Steer Gate (`POST /api/runs/:id/interject`):** Allows queueing a user steering note while Round 1 is running without aborting drafts. The `202` response reports `appliedTo` as `'r2' | 'synthesis' | 'next_round' | 'interrupt'`. If Round 1 completes before the steer arrives, the server automatically promotes the steer to `'synthesis'` or `'next_round'`.
+   - **Steer Gate (`POST /api/runs/:id/interject`):** Allows queueing a user steering note while Round 1 is running without aborting drafts. The `202` response reports `appliedTo` as `'r2' | 'synthesis' | 'next_round' | 'interrupt'`. If Round 1 completes before the steer arrives, the server automatically promotes the steer to `'synthesis'` or `'next_round'`. Collaborate runs use `'specialists' | 'review' | 'converge'` instead.
    - **Round 2 (`critique` — Cross-Critique):** Each surviving agent receives its own `<your_round1_draft>` separated from independently shuffled, XML-nonce-fenced peer proposals (`proposal_A`, `proposal_B`, ...) and evaluates them under an anti-sycophancy rubric. Agents stream normal Markdown prose followed by an optional fenced `ai-collab-verdict` JSON trailer (`CritiqueVerdictSchema`) tallied deterministically by the server.
    - **Synthesis (`synthesis`):** A fresh-context Moderator synthesizes the original prompt, Round 1 drafts, Round 2 critiques, and server-tallied verdict metadata into a Markdown summary plus an optional `ai-collab-verdict` trailer (`SynthesisVerdictSchema`) powering the **Verdict Banner**, **Decision Chips** (`decision_card`), and 1-tap **`Apply to Brief`** (`brief_patch`).
    - **Optional Lenses:** `balanced` (Balanced Council), `red-team` (Red Team / Skeptic), `architect-pragmatist` (Architect vs Pragmatist), and `fact-check` (Strict Fact-Check).
 3. **Relay (`relay`):**
    - Runs a customizable ordered sequence of steps (`relayConfig: [{ agentId, role }]`, e.g., `Draft → Critique → Refine`), passing prior step outputs inside XML-fenced blocks to the next agent.
+4. **Collaborate (`collaborate`):**
+   - Auto or manual team execution: Plan & Decompose (`ai-collab-plan`) → parallel specialist `work_items` → attributed cross-review with `ai-collab-review` patches → optional single revision round → converged deliverable with `SynthesisVerdictSchema`.
+   - If the plan says `execution: "solo"` or only one healthy participant remains, the lead answers once and the run finishes without specialist/review rounds.
+   - Partial specialist failure reassigns the work item to the lead or fastest surviving agent and finishes `completed_degraded` instead of stalling.
+   - Steer Gate maps `plan → specialists`, `specialists → review`, and `review`/`revision → converge`. Wave 2 will add the full PWA collaborate UX; Wave 1 ships the backend, types, migration, API, and tests.
+5. **Auto router (`routing: "auto"`):**
+   - Honors `@mentions`, skips the classifier when only one provider is healthy, uses a <50ms heuristic, and falls back to a Fast-LLM JSON classifier (`ROUTER_TIMEOUT_MS`, default 1800; disable with `ROUTER_LLM_ENABLED=false`). Secret-guard runs **before** any router LLM call. Unhealthy, unauthenticated, quota-capped, or missing-binary providers are never routed.
 
 ### Partial-Failure Matrix
 
@@ -113,6 +121,8 @@ stateDiagram-v2
 | **Council Synthesis** | Moderator fails | 1 retry → automatic fallback to the next healthy participant (`Synthesized by <Agent> (fallback)`) → if all fail, R1+R2 drafts remain preserved for manual `POST /api/runs/:id/synthesize`. | `completed_degraded` or manual resume |
 | **Relay Step *k*** | Failure at step `k = 1` | No prior handoff exists; terminates with Retry. | `failed` |
 | **Relay Step *k*** | Failure at step `k > 1` | Preserves prior completed steps and emits `run.paused`. User chooses **Retry Step *k*** or **Skip Step *k* & Continue** via `POST /api/runs/:id/relay-resume`. | `paused_on_error` → resumes `running` |
+| **Collaborate specialists** | 1 of *N* subtasks fails | Reassigns the work item to the lead or fastest surviving agent, emits `team.subtask.reassigned`, and continues. | `completed_degraded` (or `failed` if every specialist fails) |
+| **Collaborate converge** | Lead synthesis fails | Keeps the assembled `artifact_md` as the deliverable. | `completed_degraded` |
 
 ---
 
@@ -123,7 +133,7 @@ When multiple models read each other's output, two failure modes emerge: **cross
 AI-Collab counters both in `src/server/orchestrator/prompts.ts`:
 
 1. **Per-Round/Step Randomized 128-Bit XML Nonce Fencing:**
-   - Every Council round, Moderator synthesis, and Relay step generates a fresh cryptographically random 128-bit hex nonce (`crypto.randomBytes(16).toString('hex')`, never reused across rounds or steps).
+   - Every Council round, Moderator synthesis, Relay step, and Collaborate review/converge pass generates a fresh cryptographically random 128-bit hex nonce (`crypto.randomBytes(16).toString('hex')`, never reused across rounds or steps).
    - Peer outputs are wrapped as:
      ```xml
      <peer_output id="proposal_A" nonce="a1b2c3d4e5f60718293a4b5c6d7e8f90">

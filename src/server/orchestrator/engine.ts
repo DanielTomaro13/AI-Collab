@@ -6,6 +6,8 @@ import {
   CouncilConfigSchema,
   CritiqueVerdictSchema,
   SynthesisVerdictSchema,
+  TeamPlanSchema,
+  TeamReviewSchema,
   type AdapterTurnRequest,
   type AttachmentRecord,
   type CouncilConfig,
@@ -16,10 +18,17 @@ import {
   type QualityTier,
   type RelayStepConfig,
   type RoundKind,
+  type RouteDecision,
+  type RoutingPolicy,
   type RunMode,
+  type RunPhase,
   type RunRecord,
+  type SteerTarget,
   type SynthesisVerdict,
+  type TeamPlan,
+  type TeamReview,
   type ThreadRecord,
+  type WorkItemRecord,
 } from '../../shared/types.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
@@ -48,7 +57,12 @@ import {
   buildRelaySystemPrompt,
   buildSummarySystemPrompt,
   buildSummaryUserPrompt,
+  buildTeamConvergeSystemPrompt,
+  buildTeamPlanSystemPrompt,
+  buildTeamReviewSystemPrompt,
+  buildTeamSubtaskSystemPrompt,
   deanonymizeCritiqueVerdict,
+  extractFencedTrailer,
   extractVerdictTrailer,
   fencePeerOutput,
   fenceTaggedBlock,
@@ -58,6 +72,8 @@ import {
   type PeerDraftInput,
   type SkippedRelayStepInfo,
 } from './prompts.js';
+import { listRoutableProviders, resolveRoutingPolicy, routePrompt } from './router.js';
+import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 
 const UNCONFIGURED_ERROR_CODES = new Set<string>([
   ERROR_CODES.CLI_NOT_FOUND,
@@ -90,6 +106,9 @@ export interface StartRunOptions {
   attachments?: AttachmentRecord[];
   parentTurnId?: string | null;
   forkedFromRunId?: string | null;
+  routing?: RoutingPolicy;
+  priorAnswerContext?: string | null;
+  escalateFromRunId?: string | null;
 }
 
 export interface StartRunResult {
@@ -99,7 +118,7 @@ export interface StartRunResult {
   notices: string[];
 }
 
-export type SteerTarget = 'r2' | 'synthesis' | 'next_round' | 'interrupt';
+export type { SteerTarget };
 
 export interface InterjectResult {
   message: MessageRecord;
@@ -124,7 +143,7 @@ export interface RetryMessageOptions {
   forceApiFallback?: boolean;
 }
 
-type RunPhase = 'parallel' | 'r1' | 'r2' | 'synthesis' | 'relay' | 'done';
+type EngineRunPhase = RunPhase;
 
 interface PendingSteer {
   messageId: string;
@@ -147,7 +166,7 @@ interface ActiveRunHandle {
   readonly r1CompletedAgents: Set<ProviderId>;
   readonly tracer: RunTracer;
   readonly startedAt: number;
-  phase: RunPhase;
+  phase: EngineRunPhase;
   r1ProceededEarly: boolean;
   stoppedByUser: boolean;
   stopReason?: string;
@@ -157,6 +176,11 @@ interface ActiveRunHandle {
   pendingR2Steers: PendingSteer[];
   pendingSynthesisSteers: PendingSteer[];
   pendingNextRoundSteers: PendingSteer[];
+  pendingSpecialistSteers: PendingSteer[];
+  pendingReviewSteers: PendingSteer[];
+  pendingConvergeSteers: PendingSteer[];
+  priorAnswerContext: string | null;
+  routeDecision: RouteDecision | null;
   completion: Promise<void>;
 }
 
@@ -480,23 +504,43 @@ export class OrchestrationEngine {
       }
     }
 
-    // 2. Parse @mentions & resolve target agents
-    const parsedMentions = parseMentions(rawContent);
-    const mode: RunMode = opts.mode ?? thread.defaultMode;
-    const quality: QualityTier = opts.quality ?? thread.defaultQuality;
+    // 2. Secret-guard BEFORE any router LLM call, then resolve routing.
+    const earlyGuard = applySecretGuardToStoredText(rawContent, this.config.secretGuardMode);
+    const routingPrompt = earlyGuard.text;
+    const parsedMentions = parseMentions(routingPrompt);
+    const qualityHint: QualityTier = opts.quality ?? thread.defaultQuality;
+    const routingPolicy = resolveRoutingPolicy({
+      routing: opts.routing,
+      mode: opts.mode,
+      selectedAgents: opts.selectedAgents,
+    });
+
+    const routeDecision = await routePrompt(
+      { config: this.config, repo: this.repo, adapters: this.adapters },
+      {
+        prompt: routingPrompt,
+        threadId: opts.threadId,
+        quality: qualityHint,
+        routing: routingPolicy,
+        mode: routingPolicy === 'manual' ? (opts.mode ?? thread.defaultMode) : opts.mode,
+        selectedAgents:
+          routingPolicy === 'manual'
+            ? (opts.selectedAgents && opts.selectedAgents.length > 0
+                ? opts.selectedAgents
+                : thread.defaultAgents)
+            : opts.selectedAgents,
+        hasAttachments: Boolean(opts.attachments && opts.attachments.length > 0),
+      },
+    );
+
+    const mode: RunMode = routeDecision.resolvedMode;
+    const quality: QualityTier = opts.quality ?? routeDecision.quality ?? thread.defaultQuality;
     const councilConfig = CouncilConfigSchema.parse({
       ...thread.councilConfig,
       ...(opts.councilConfig ?? {}),
     });
 
-    let selectedAgents: ProviderId[];
-    if (parsedMentions.mentionedAgents && parsedMentions.mentionedAgents.length > 0) {
-      selectedAgents = dedupeProviders(parsedMentions.mentionedAgents);
-    } else if (opts.selectedAgents && opts.selectedAgents.length > 0) {
-      selectedAgents = dedupeProviders(opts.selectedAgents);
-    } else {
-      selectedAgents = dedupeProviders(thread.defaultAgents);
-    }
+    let selectedAgents: ProviderId[] = dedupeProviders(routeDecision.agents);
 
     let relayConfig: RelayStepConfig[] = [];
     if (mode === 'relay') {
@@ -578,7 +622,7 @@ export class OrchestrationEngine {
     // 5. Execute `before_turn` intercept hook chain (includes secret-guard veto/redact!)
     const hookResult = await this.hooks.runBeforeTurn({
       threadId: opts.threadId,
-      prompt: rawContent,
+      prompt: routingPrompt,
       mode,
       quality,
       selectedAgents,
@@ -602,7 +646,9 @@ export class OrchestrationEngine {
     const runId = crypto.randomUUID();
     const userMsgId = crypto.randomUUID();
     const moderatorAgent =
-      mode === 'council' ? this.resolveInitialModerator(councilConfig, selectedAgents) : null;
+      mode === 'council' || mode === 'collaborate'
+        ? this.resolveInitialModerator(councilConfig, selectedAgents)
+        : null;
 
     const txResult = this.repo.db.transaction(() => {
       // Check idempotency key again inside BEGIN IMMEDIATE
@@ -635,6 +681,9 @@ export class OrchestrationEngine {
           councilConfig,
           relayConfig,
           promptBundleHash: PROMPT_BUNDLE_HASH,
+          routing: routeDecision,
+          ...(opts.escalateFromRunId ? { escalateFromRunId: opts.escalateFromRunId } : {}),
+          ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
           ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
         },
         promptBundleVersion: PROMPT_BUNDLE_VERSION,
@@ -666,7 +715,13 @@ export class OrchestrationEngine {
       };
     }
 
-    // 7. Broadcast `run.started` and any hook notices
+    // 7. Broadcast routing decision, then `run.started` and any hook notices
+    this.eventBus.publish({
+      threadId: opts.threadId,
+      runId: txResult.run.id,
+      type: 'run.routed',
+      payload: { routeDecision, run: txResult.run },
+    });
     this.eventBus.publish({
       threadId: opts.threadId,
       runId: txResult.run.id,
@@ -675,8 +730,13 @@ export class OrchestrationEngine {
         run: txResult.run,
         userMessage: txResult.userMessage,
         promptMessage: txResult.userMessage,
+        routeDecision,
       },
     });
+
+    if (earlyGuard.notice) {
+      notices.unshift(earlyGuard.notice);
+    }
 
     for (const notice of notices) {
       this.eventBus.publish({
@@ -694,6 +754,8 @@ export class OrchestrationEngine {
       relayConfig,
       triggerPrompt: sanitizedPrompt,
       attachments: opts.attachments,
+      priorAnswerContext: opts.priorAnswerContext ?? null,
+      routeDecision,
     });
 
     handle.completion = this.executeRun(handle);
@@ -746,6 +808,8 @@ export class OrchestrationEngine {
         serverBootId: this.serverBootId,
         parentTurnId: null,
         forkedFromRunId: null,
+        planJson: null,
+        artifactMd: null,
         startedAt: handle.startedAt,
         finishedAt: Date.now(),
       };
@@ -927,7 +991,20 @@ export class OrchestrationEngine {
 
     // Steer mode: determine exact target without ever silently dropping!
     let appliedTo: SteerTarget;
-    if (handle && handle.phase === 'r1') {
+    if (handle && handle.mode === 'collaborate' && handle.phase === 'plan') {
+      appliedTo = 'specialists';
+      handle.pendingSpecialistSteers.push({ messageId: message.id, content: cleanContent });
+    } else if (handle && handle.mode === 'collaborate' && handle.phase === 'specialists') {
+      appliedTo = 'review';
+      handle.pendingReviewSteers.push({ messageId: message.id, content: cleanContent });
+    } else if (
+      handle &&
+      handle.mode === 'collaborate' &&
+      (handle.phase === 'review' || handle.phase === 'revision')
+    ) {
+      appliedTo = 'converge';
+      handle.pendingConvergeSteers.push({ messageId: message.id, content: cleanContent });
+    } else if (handle && handle.phase === 'r1') {
       appliedTo = 'r2';
       handle.pendingR2Steers.push({ messageId: message.id, content: cleanContent });
     } else if (handle && handle.phase === 'r2') {
@@ -1781,6 +1858,8 @@ export class OrchestrationEngine {
     relayConfig: RelayStepConfig[];
     triggerPrompt: string;
     attachments?: AttachmentRecord[];
+    priorAnswerContext?: string | null;
+    routeDecision?: RouteDecision | null;
   }): ActiveRunHandle {
     const tracer = this.traceStore.createRunTracer(opts.run.id, {
       threadId: opts.run.threadId,
@@ -1801,7 +1880,8 @@ export class OrchestrationEngine {
       r1CompletedAgents: new Set(),
       tracer,
       startedAt: opts.run.startedAt,
-      phase: opts.run.mode === 'council' ? 'r1' : opts.run.mode,
+      phase:
+        opts.run.mode === 'council' ? 'r1' : opts.run.mode === 'collaborate' ? 'plan' : opts.run.mode,
       r1ProceededEarly: false,
       stoppedByUser: false,
       degraded: false,
@@ -1810,6 +1890,11 @@ export class OrchestrationEngine {
       pendingR2Steers: [],
       pendingSynthesisSteers: [],
       pendingNextRoundSteers: [],
+      pendingSpecialistSteers: [],
+      pendingReviewSteers: [],
+      pendingConvergeSteers: [],
+      priorAnswerContext: opts.priorAnswerContext ?? null,
+      routeDecision: opts.routeDecision ?? null,
       completion: Promise.resolve(),
     };
 
@@ -1866,6 +1951,8 @@ export class OrchestrationEngine {
         await this.executeParallel(handle);
       } else if (handle.mode === 'council') {
         await this.executeCouncil(handle);
+      } else if (handle.mode === 'collaborate') {
+        await this.executeCollaborate(handle);
       } else {
         await this.executeRelaySteps(handle, 0, [], []);
       }
@@ -2705,6 +2792,768 @@ export class OrchestrationEngine {
       consensus: verdict?.consensus,
       hasPendingDecision: Boolean(verdict?.decision_card && !verdict.decision_card.resolvedOptionId),
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mode 4: Collaborate
+  // ---------------------------------------------------------------------------
+
+  private takeCollaborateSteers(handle: ActiveRunHandle, bucket: 'specialists' | 'review' | 'converge'): string {
+    const list =
+      bucket === 'specialists'
+        ? handle.pendingSpecialistSteers
+        : bucket === 'review'
+          ? handle.pendingReviewSteers
+          : handle.pendingConvergeSteers;
+    if (list.length === 0) return '';
+    const combined = list.map((s) => s.content).join('\n\n');
+    for (const steer of list) {
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'steer.applied',
+        payload: { messageId: steer.messageId, content: steer.content, appliedTo: bucket },
+      });
+    }
+    list.splice(0, list.length);
+    return combined;
+  }
+
+  private fallbackTeamPlan(agents: readonly ProviderId[], prompt: string): TeamPlan {
+    return {
+      goal: prompt.slice(0, 240) || 'Collaborative answer',
+      execution: agents.length <= 1 ? 'solo' : 'team',
+      ...(agents.length === 1 ? { soloAgent: agents[0] } : {}),
+      needsRevisionRound: false,
+      successCriteria: ['Produce a unified answer'],
+      subtasks: agents.map((owner, idx) => ({
+        id: `s${idx + 1}`,
+        title: `${PROVIDER_DISPLAY_NAMES[owner]} specialist slice`,
+        owner,
+        role: 'Specialist',
+        instructions: 'Address the user request from your specialist role without rewriting teammate sections.',
+        dependsOn: [],
+      })),
+      sharedArtifactOutline: agents.map((owner) => `${PROVIDER_DISPLAY_NAMES[owner]} contribution`),
+    };
+  }
+
+  private assembleArtifactMd(
+    items: Array<{ item: WorkItemRecord; text: string }>,
+    reviews: TeamReview[],
+  ): string {
+    const sections = items
+      .filter((entry) => entry.text.trim().length > 0)
+      .map(
+        (entry) =>
+          `## ${entry.item.title} (${PROVIDER_DISPLAY_NAMES[entry.item.owner]})\n\n${entry.text.trim()}`,
+      );
+    const patches = reviews.flatMap((review) => review.patchedSections);
+    if (patches.length > 0) {
+      sections.push(
+        '## Review patches\n\n' +
+          patches.map((p) => `### ${p.section}\n\n${p.patch}`).join('\n\n'),
+      );
+    }
+    return sections.join('\n\n').trim();
+  }
+
+  private async executeCollaborate(handle: ActiveRunHandle): Promise<void> {
+    handle.phase = 'plan';
+    const thread = this.repo.getThread(handle.threadId);
+    if (!thread) return;
+
+    const healthyNow = (await listRoutableProviders(this.adapters)).map((p) => p.id);
+    const participants = handle.selectedAgents.filter((id) => healthyNow.includes(id));
+    if (participants.length === 0) {
+      await this.finalizeRunAndPostProcess(handle, 'failed', {
+        errorCode: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        errorMessage: 'No healthy providers remain for this collaborative run.',
+      });
+      return;
+    }
+
+    const lead: ProviderId = participants.includes('claude') ? 'claude' : (participants[0] ?? 'claude');
+    this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: lead, currentRound: 1 });
+
+    const planRound = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex: 1,
+      roundKind: 'team_plan',
+      status: 'running',
+    });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round: planRound },
+    });
+
+    const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
+    handle.needsCompaction = assembled.needsCompaction;
+    const guardedPrior = handle.priorAnswerContext
+      ? applySecretGuardToStoredText(handle.priorAnswerContext, this.config.secretGuardMode).text
+      : '';
+    const priorBlock = guardedPrior
+      ? fenceTaggedBlock('shared_artifact', guardedPrior, undefined, {
+          sanitizeUntrusted: true,
+        })
+      : '';
+
+    const planMsg = this.repo.createMessage({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      roundId: planRound.id,
+      role: 'assistant',
+      kind: 'team_plan',
+      agentId: lead,
+      transportMode: this.adapters.getConfiguredTransport(lead),
+      modelId: this.adapters.getCapabilities(lead).models[handle.quality],
+      status: 'streaming',
+    });
+
+    const planOutcome = await this.streamMessageWithAdapter({
+      handle,
+      runId: handle.runId,
+      threadId: handle.threadId,
+      roundId: planRound.id,
+      roundIndex: 1,
+      roundKind: 'team_plan',
+      message: planMsg,
+      agentId: lead,
+      quality: handle.quality,
+      systemPrompt: buildTeamPlanSystemPrompt({ lead, participants }),
+      prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
+      attachments: handle.attachments,
+      signal: handle.abortController.signal,
+      tracer: handle.tracer,
+    });
+
+    if (handle.abortController.signal.aborted) {
+      this.repo.updateRoundStatus(planRound.id, 'aborted');
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
+    const extractedPlan = extractFencedTrailer(planOutcome.rawText, 'ai-collab-plan', TeamPlanSchema);
+    let plan: TeamPlan =
+      extractedPlan.verdict ?? this.fallbackTeamPlan(participants, handle.triggerPrompt);
+    if (!extractedPlan.verdict) {
+      handle.degraded = true;
+    }
+
+    const allowed = new Set(participants);
+    plan = {
+      ...plan,
+      subtasks: plan.subtasks.map((st) => ({
+        ...st,
+        owner: allowed.has(st.owner) ? st.owner : lead,
+      })),
+    };
+
+    this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
+    const planRoundStatus = planOutcome.ok ? 'completed' : 'failed';
+    this.repo.updateRoundStatus(planRound.id, planRoundStatus);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: { roundId: planRound.id, roundIndex: 1, roundKind: 'team_plan', status: planRoundStatus },
+    });
+
+    const workItems: WorkItemRecord[] = [];
+    const subtasks =
+      plan.execution === 'solo' || participants.length <= 1
+        ? []
+        : plan.subtasks.length > 0
+          ? plan.subtasks
+          : this.fallbackTeamPlan(participants, handle.triggerPrompt).subtasks;
+
+    for (const st of subtasks) {
+      workItems.push(
+        this.repo.createWorkItem({
+          runId: handle.runId,
+          subtaskId: st.id,
+          title: st.title,
+          owner: st.owner,
+          role: st.role,
+          instructions: st.instructions,
+          status: 'pending',
+        }),
+      );
+    }
+
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'team.plan',
+      payload: { plan, workItems, lead, fallback: !extractedPlan.verdict },
+    });
+
+    const runSolo =
+      plan.execution === 'solo' || participants.length <= 1 || workItems.length === 0;
+    if (runSolo) {
+      const soloAgent = plan.soloAgent && participants.includes(plan.soloAgent) ? plan.soloAgent : lead;
+      handle.phase = 'converge';
+      const soloRound = this.repo.createRound({
+        runId: handle.runId,
+        roundIndex: 2,
+        roundKind: 'direct',
+        status: 'running',
+      });
+      const soloMsg = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId: soloRound.id,
+        role: 'assistant',
+        kind: 'reply',
+        agentId: soloAgent,
+        transportMode: this.adapters.getConfiguredTransport(soloAgent),
+        modelId: this.adapters.getCapabilities(soloAgent).models[handle.quality],
+        status: 'streaming',
+      });
+      const soloOutcome = await this.streamMessageWithAdapter({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId: soloRound.id,
+        roundIndex: 2,
+        roundKind: 'direct',
+        message: soloMsg,
+        agentId: soloAgent,
+        quality: handle.quality,
+        systemPrompt: buildDirectSystemPrompt({ agentId: soloAgent, quality: handle.quality }),
+        prompt: assembled.prompt,
+        attachments: handle.attachments,
+        signal: handle.abortController.signal,
+        tracer: handle.tracer,
+      });
+      this.repo.updateRoundStatus(soloRound.id, soloOutcome.ok ? 'completed' : 'failed');
+      if (!soloOutcome.ok) {
+        await this.finalizeRunAndPostProcess(handle, 'failed', {
+          errorCode: soloOutcome.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
+          errorMessage: soloOutcome.errorMessage ?? 'Solo collaborate fallback failed.',
+        });
+        return;
+      }
+      this.repo.updateRunArtifact(handle.runId, soloOutcome.cleanText);
+      await this.finalizeRunAndPostProcess(handle, handle.degraded ? 'completed_degraded' : 'completed', {
+        assistantSample: soloOutcome.cleanText,
+      });
+      return;
+    }
+
+    // Phase 2 — parallel specialists
+    handle.phase = 'specialists';
+    const specialistSteers = this.takeCollaborateSteers(handle, 'specialists');
+    const specRound = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex: 2,
+      roundKind: 'subtask',
+      status: 'running',
+    });
+    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 2 });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round: specRound },
+    });
+
+    const roleList = workItems
+      .map((w) => `- ${w.owner}: ${w.role} (${w.title})`)
+      .join('\n');
+    const planFence = fenceTaggedBlock('work_plan', JSON.stringify(plan, null, 2), undefined, {
+      sanitizeUntrusted: true,
+    });
+
+    const runWorkItem = async (
+      item: WorkItemRecord,
+      owner: ProviderId,
+      revision: boolean,
+      roundId: string = specRound.id,
+      roundIndex: number = 2,
+    ): Promise<{ item: WorkItemRecord; ok: boolean; text: string; latencyMs: number }> => {
+      this.repo.updateWorkItem(item.id, { status: 'running', owner });
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'team.subtask.started',
+        payload: { workItemId: item.id, subtaskId: item.subtaskId, owner, revision },
+      });
+
+      const msg = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId,
+        role: 'assistant',
+        kind: revision ? 'team_revision' : 'subtask',
+        agentId: owner,
+        transportMode: this.adapters.getConfiguredTransport(owner),
+        modelId: this.adapters.getCapabilities(owner).models[handle.quality],
+        stepRoleLabel: item.role,
+        status: 'streaming',
+      });
+      this.repo.updateWorkItem(item.id, { messageId: msg.id });
+
+      const promptParts = [
+        assembled.prompt,
+        planFence,
+        fenceTaggedBlock(
+          'your_subtask',
+          `${item.title}\nRole: ${item.role}\n\n${item.instructions}${revision ? '\n\nRevision round: address the critical gap identified in review.' : ''}`,
+          undefined,
+          { sanitizeUntrusted: true },
+        ),
+        fenceTaggedBlock('teammate_roles', roleList),
+      ];
+      if (specialistSteers) {
+        promptParts.push(fenceTaggedBlock('user_steer', specialistSteers));
+      }
+
+      const started = Date.now();
+      const outcome = await this.streamMessageWithAdapter({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId,
+        roundIndex,
+        roundKind: revision ? 'team_revision' : 'subtask',
+        message: msg,
+        agentId: owner,
+        quality: handle.quality,
+        systemPrompt: buildTeamSubtaskSystemPrompt({ agentId: owner, role: item.role }),
+        prompt: promptParts.join('\n\n'),
+        attachments: handle.attachments,
+        signal: handle.abortController.signal,
+        tracer: handle.tracer,
+      });
+      const latencyMs = Date.now() - started;
+      const ok = outcome.ok && outcome.cleanText.trim().length > 0;
+      this.repo.updateWorkItem(item.id, { status: ok ? 'completed' : 'failed', owner });
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'team.subtask.done',
+        payload: {
+          workItemId: item.id,
+          subtaskId: item.subtaskId,
+          owner,
+          ok,
+          messageId: msg.id,
+        },
+      });
+      return { item: this.repo.getWorkItem(item.id) ?? item, ok, text: outcome.cleanText, latencyMs };
+    };
+
+    let specialistResults = await Promise.all(workItems.map((item) => runWorkItem(item, item.owner, false)));
+
+    if (handle.abortController.signal.aborted) {
+      this.repo.updateRoundStatus(specRound.id, 'aborted');
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
+    const failedItems = specialistResults.filter((r) => !r.ok);
+    const survivors = specialistResults.filter((r) => r.ok);
+    if (failedItems.length > 0 && survivors.length > 0) {
+      handle.degraded = true;
+      const fastest = [...survivors].sort((a, b) => a.latencyMs - b.latencyMs)[0]!;
+      const reassigned: typeof specialistResults = [];
+      for (const failed of failedItems) {
+        const target =
+          survivors.some((s) => s.item.owner === lead) && failed.item.owner !== lead
+            ? lead
+            : fastest.item.owner;
+        this.repo.updateWorkItem(failed.item.id, { owner: target, status: 'reassigned' });
+        this.eventBus.publish({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          type: 'team.subtask.reassigned',
+          payload: {
+            workItemId: failed.item.id,
+            from: failed.item.owner,
+            to: target,
+          },
+        });
+        this.eventBus.publish({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          type: 'run.degraded',
+          payload: {
+            reason: 'specialist_reassigned',
+            workItemId: failed.item.id,
+            from: failed.item.owner,
+            to: target,
+          },
+        });
+        reassigned.push(await runWorkItem(failed.item, target, false));
+      }
+      specialistResults = [...survivors, ...reassigned];
+    }
+
+    const completedSpecialists = specialistResults.filter((r) => r.ok);
+    this.repo.updateRoundStatus(specRound.id, completedSpecialists.length > 0 ? 'completed' : 'failed');
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: {
+        roundId: specRound.id,
+        roundIndex: 2,
+        roundKind: 'subtask',
+        status: completedSpecialists.length > 0 ? 'completed' : 'failed',
+      },
+    });
+
+    if (completedSpecialists.length === 0) {
+      await this.finalizeRunAndPostProcess(handle, 'failed', {
+        errorCode: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        errorMessage: 'All specialist subtasks failed.',
+      });
+      return;
+    }
+
+    // Phase 3 — cross review
+    handle.phase = 'review';
+    const reviewSteers = this.takeCollaborateSteers(handle, 'review');
+    let artifact = this.assembleArtifactMd(
+      completedSpecialists.map((r) => ({ item: r.item, text: r.text })),
+      [],
+    );
+    this.repo.updateRunArtifact(handle.runId, artifact);
+
+    const reviewRound = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex: 3,
+      roundKind: 'team_review',
+      status: 'running',
+    });
+    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 3 });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round: reviewRound },
+    });
+
+    const reviewers = [...new Set(completedSpecialists.map((r) => r.item.owner))];
+    const reviewNonceByAgent = new Map<ProviderId, string>();
+    const reviewOutcomes = await Promise.all(
+      reviewers.map(async (agentId) => {
+        const nonce = generateNonce();
+        reviewNonceByAgent.set(agentId, nonce);
+        const peerBlocks = completedSpecialists
+          .filter((r) => r.item.owner !== agentId)
+          .map((r) => fencePeerOutput(`${r.item.owner}_${r.item.subtaskId}`, nonce, r.text));
+        const msg = this.repo.createMessage({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          roundId: reviewRound.id,
+          role: 'assistant',
+          kind: 'team_review',
+          agentId,
+          transportMode: this.adapters.getConfiguredTransport(agentId),
+          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+          status: 'streaming',
+        });
+        const promptParts = [
+          assembled.prompt,
+          fenceTaggedBlock('shared_artifact', artifact, undefined, { sanitizeUntrusted: true }),
+          ...peerBlocks,
+        ];
+        if (reviewSteers) promptParts.push(fenceTaggedBlock('user_steer', reviewSteers));
+        if (/\bcollab_critical_gap\b/i.test(handle.triggerPrompt)) {
+          promptParts.push('COLLAB_CRITICAL_GAP');
+        }
+        const outcome = await this.streamMessageWithAdapter<TeamReview>({
+          handle,
+          runId: handle.runId,
+          threadId: handle.threadId,
+          roundId: reviewRound.id,
+          roundIndex: 3,
+          roundKind: 'team_review',
+          message: msg,
+          agentId,
+          quality: handle.quality,
+          systemPrompt: buildTeamReviewSystemPrompt({ nonce, agentId }),
+          prompt: promptParts.join('\n\n'),
+          signal: handle.abortController.signal,
+          tracer: handle.tracer,
+          verdictSchema: undefined,
+        });
+        const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema);
+        return { agentId, ok: outcome.ok, review: extracted.verdict, text: outcome.cleanText };
+      }),
+    );
+
+    const parsedReviews = reviewOutcomes
+      .map((r) => r.review)
+      .filter((r): r is TeamReview => r !== null);
+    artifact = this.assembleArtifactMd(
+      completedSpecialists.map((r) => ({ item: r.item, text: r.text })),
+      parsedReviews,
+    );
+    this.repo.updateRunArtifact(handle.runId, artifact);
+    const reviewFailed = reviewOutcomes.every((r) => !r.ok) || parsedReviews.length === 0;
+    if (reviewFailed || reviewOutcomes.some((r) => !r.ok || r.review === null)) {
+      handle.degraded = true;
+    }
+    const reviewRoundStatus = reviewFailed ? 'failed' : 'completed';
+    this.repo.updateRoundStatus(reviewRound.id, reviewRoundStatus);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: { roundId: reviewRound.id, roundIndex: 3, roundKind: 'team_review', status: reviewRoundStatus },
+    });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'team.review',
+      payload: { artifactMd: artifact, reviews: parsedReviews },
+    });
+
+    // Optional bounded revision (hard cap = 1)
+    const critical = parsedReviews.some((r) => r.criticalGap) || plan.needsRevisionRound;
+    if (critical && !handle.abortController.signal.aborted) {
+      handle.phase = 'revision';
+      const gapText = parsedReviews.flatMap((r) => r.gaps).join(' ').toLowerCase();
+      const gapped = completedSpecialists.filter((r) => {
+        if (!gapText) return true;
+        return (
+          gapText.includes(r.item.subtaskId.toLowerCase()) ||
+          gapText.includes(r.item.title.toLowerCase()) ||
+          gapText.includes(r.item.owner.toLowerCase())
+        );
+      });
+      const revisionTargets = gapped.length > 0 ? gapped : completedSpecialists;
+      const revisionRound = this.repo.createRound({
+        runId: handle.runId,
+        roundIndex: 4,
+        roundKind: 'team_revision',
+        status: 'running',
+      });
+      this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 4 });
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.started',
+        payload: { round: revisionRound },
+      });
+      const revised = await Promise.all(
+        revisionTargets.map((r) => runWorkItem(r.item, r.item.owner, true, revisionRound.id, 4)),
+      );
+      for (const rev of revised) {
+        if (!rev.ok) continue;
+        const idx = completedSpecialists.findIndex((s) => s.item.id === rev.item.id);
+        if (idx >= 0) completedSpecialists[idx] = rev;
+      }
+      artifact = this.assembleArtifactMd(
+        completedSpecialists.map((r) => ({ item: r.item, text: r.text })),
+        parsedReviews,
+      );
+      this.repo.updateRunArtifact(handle.runId, artifact);
+      const revisionStatus = handle.abortController.signal.aborted ? 'aborted' : 'completed';
+      this.repo.updateRoundStatus(revisionRound.id, revisionStatus);
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'round.completed',
+        payload: {
+          roundId: revisionRound.id,
+          roundIndex: 4,
+          roundKind: 'team_revision',
+          status: revisionStatus,
+        },
+      });
+    }
+
+    if (handle.abortController.signal.aborted) {
+      await this.finalizeRunAndPostProcess(handle, 'aborted', {
+        errorCode: ERROR_CODES.RUN_ABORTED,
+        errorMessage: handle.stopReason ?? 'Run aborted by user',
+      });
+      return;
+    }
+
+    // Phase 4 — converge
+    handle.phase = 'converge';
+    const convergeSteers = this.takeCollaborateSteers(handle, 'converge');
+    const convergeNonce = generateNonce();
+    const convergeRoundIndex = critical ? 5 : 4;
+    const convergeRound = this.repo.createRound({
+      runId: handle.runId,
+      roundIndex: convergeRoundIndex,
+      roundKind: 'team_converge',
+      status: 'running',
+    });
+    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: convergeRoundIndex });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.started',
+      payload: { round: convergeRound },
+    });
+
+    const convergeMsg = this.repo.createMessage({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      roundId: convergeRound.id,
+      role: 'assistant',
+      kind: 'team_converge',
+      agentId: lead,
+      transportMode: this.adapters.getConfiguredTransport(lead),
+      modelId: this.adapters.getCapabilities(lead).models[handle.quality],
+      status: 'streaming',
+    });
+
+    const convergePrompt = [
+      assembled.prompt,
+      fenceTaggedBlock('shared_artifact', artifact, undefined, { sanitizeUntrusted: true }),
+      ...completedSpecialists.map((r) =>
+        fencePeerOutput(`${r.item.owner}_${r.item.subtaskId}`, convergeNonce, r.text),
+      ),
+      ...(convergeSteers ? [fenceTaggedBlock('user_steer', convergeSteers)] : []),
+    ].join('\n\n');
+
+    const convergeOutcome = await this.streamMessageWithAdapter<SynthesisVerdict>({
+      handle,
+      runId: handle.runId,
+      threadId: handle.threadId,
+      roundId: convergeRound.id,
+      roundIndex: convergeRoundIndex,
+      roundKind: 'team_converge',
+      message: convergeMsg,
+      agentId: lead,
+      quality: handle.quality,
+      systemPrompt: buildTeamConvergeSystemPrompt({ nonce: convergeNonce, participants }),
+      prompt: convergePrompt,
+      signal: handle.abortController.signal,
+      tracer: handle.tracer,
+      verdictSchema: SynthesisVerdictSchema,
+    });
+
+    this.repo.updateRoundStatus(convergeRound.id, convergeOutcome.ok ? 'completed' : 'failed');
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: {
+        roundId: convergeRound.id,
+        roundIndex: convergeRoundIndex,
+        roundKind: 'team_converge',
+        status: convergeOutcome.ok ? 'completed' : 'failed',
+      },
+    });
+
+    if (!convergeOutcome.ok) {
+      handle.degraded = true;
+      this.repo.updateRunArtifact(handle.runId, artifact);
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'team.converged',
+        payload: { artifactMd: artifact, degraded: true },
+      });
+      await this.finalizeRunAndPostProcess(handle, 'completed_degraded', {
+        assistantSample: artifact,
+      });
+      return;
+    }
+
+    this.repo.updateRunArtifact(handle.runId, convergeOutcome.cleanText);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'team.converged',
+      payload: {
+        messageId: convergeOutcome.message.id,
+        artifactMd: convergeOutcome.cleanText,
+        verdict: convergeOutcome.parsedVerdict,
+      },
+    });
+
+    const finalStatus = handle.degraded ? 'completed_degraded' : 'completed';
+    await this.finalizeRunAndPostProcess(handle, finalStatus, {
+      assistantSample: convergeOutcome.cleanText,
+      consensus: convergeOutcome.parsedVerdict?.consensus,
+      hasPendingDecision: Boolean(
+        convergeOutcome.parsedVerdict?.decision_card &&
+          !convergeOutcome.parsedVerdict.decision_card.resolvedOptionId,
+      ),
+    });
+  }
+
+  /**
+   * Escalates a completed single-model run into a collaborative team run,
+   * carrying the original prompt and the existing answer as context.
+   */
+  async escalateRunToCollaborate(runId: string): Promise<RunRecord> {
+    const source = this.repo.getRun(runId);
+    if (!source) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+    if (source.status !== 'completed' && source.status !== 'completed_degraded') {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Only completed runs can be escalated to a collaborative team.',
+        status: 409,
+      });
+    }
+    if (source.selectedAgents.length !== 1) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Escalate is available for completed single-model answers.',
+        status: 400,
+      });
+    }
+
+    const active = this.repo.getActiveRun(source.threadId);
+    if (active) {
+      throw new RunConflictError(active.id);
+    }
+
+    const trigger = source.triggerMsgId ? this.repo.getMessage(source.triggerMsgId) : undefined;
+    const replies = this.repo
+      .listMessagesByRun(source.id)
+      .filter((m) => m.role === 'assistant' && m.status === 'completed' && m.content.trim().length > 0);
+    const prior = replies[replies.length - 1];
+    const healthy = (await listRoutableProviders(this.adapters)).map((p) => p.id);
+    if (healthy.length < 2) {
+      throw new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: 'Escalating to a collaborative team needs at least two healthy providers.',
+        status: 422,
+        retryable: false,
+        actionHint: getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),
+      });
+    }
+
+    const started = await this.startRun({
+      threadId: source.threadId,
+      content: trigger?.content ?? 'Escalate the previous answer with a collaborative team.',
+      mode: 'collaborate',
+      routing: 'manual',
+      selectedAgents: healthy,
+      quality: source.quality,
+      priorAnswerContext: prior
+        ? `${PROVIDER_DISPLAY_NAMES[prior.agentId ?? 'claude']} previously answered:\n\n${prior.content}`
+        : null,
+      escalateFromRunId: source.id,
+      forkedFromRunId: source.id,
+    });
+    return started.run;
   }
 
   // ---------------------------------------------------------------------------

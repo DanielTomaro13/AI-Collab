@@ -244,6 +244,11 @@ export class AdapterRegistry implements AdapterRegistryLike {
     return Promise.all(PROVIDER_IDS.map((provider) => this.getHealth(provider, forceRefresh)));
   }
 
+  peekCircuit(provider: ProviderId): { allowed: boolean; state: string } {
+    const status = this.circuitBreaker.peekStatus(provider);
+    return { allowed: status.allowed, state: status.state };
+  }
+
   async isUsable(
     provider: ProviderId,
     forceApiFallback = false,
