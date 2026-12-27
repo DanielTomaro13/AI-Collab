@@ -10,7 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Ongoing v0.1.0 implementation across Core Harness Server, Parallel/Council/Relay Orchestrator, Mobile-First PWA, macOS `launchd` hosting, and documentation.
 - **Wave 1 — Auto Router + Collaborate Engine:** Health-aware Auto prompt router (`routing: "auto" | "manual"`) with heuristic + optional Fast-LLM classifier (`ROUTER_TIMEOUT_MS`, `ROUTER_LLM_ENABLED`); 4-phase `collaborate` mode (plan → specialists → review → optional revision → converge); SQLite migration `003_collaborate.sql` (`work_items`, `runs.plan_json`, `runs.artifact_md`); `POST /api/runs/:id/escalate` for completed single-model answers; SSE events `run.routed`, `team.plan`, `team.subtask.started`, `team.subtask.done`, `team.subtask.reassigned`, `team.review`, and `team.converged`; mock-adapter and router/collaborate test coverage.
-- **Wave 2 — Phone-First Auto UX:** Default **`Auto ▾`** one-box composer that routes focused prompts to the best healthy model or starts Collaborate / Work Together; **`Escalate to Team →`** on single-model answers; iPhone **Teamwork** drawer for live plan and subtask progress; Parallel, Council, and Relay kept as manual power modes. Documentation and onboarding (`README.md`, `docs/api-reference.md`, `docs/adapters.md`, `docs/phone-tailscale-setup.md`) synced to the Wave 1 API and Wave 2 Auto UX.
+- **Wave 2 — Phone-First Auto UX:** Default **`Auto ▾`** one-box composer that routes focused prompts to the best healthy model or starts Collaborate / Work Together; **`Escalate to Team →`** on single-model answers; live **Team progress** during Collaborate; post-run **`Teamwork (N agents · M steps)`** drawer; mode sheet cards **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, and **Relay**.
+
+### Changed
+- Wave 3C documentation audit: aligned `README.md`, `docs/phone-tailscale-setup.md`, `docs/architecture.md`, `docs/api-reference.md`, and `docs/troubleshooting.md` with the merged Wave 2A UI. Live Collaborate progress is the **Team progress** card; the **Teamwork** drawer appears after the run finishes. `.env.example` and `docs/adapters.md` already matched `ROUTER_TIMEOUT_MS` / `ROUTER_LLM_ENABLED` and the Auto health/capability contract.
 
 ## [0.1.0] - 2026-12-25
 

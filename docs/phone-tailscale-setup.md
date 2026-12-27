@@ -114,26 +114,26 @@ Always open the **Tailscale HTTPS URL** from `AI_COLLAB_PUBLIC_URL`. Do **not** 
 2. Complete pairing so the session cookie is stored.
 3. Tap the **Share** button (`□↑`) → **Add to Home Screen** → **Add**.
 4. Launch **AI-Collab** from your Home Screen icon. It opens in full-screen standalone mode (`display: standalone`) with safe-area insets and `visualViewport` keyboard clearance.
-5. The composer defaults to **`Auto ▾`**. Type a prompt and send — you do not need to toggle Claude, Grok, or Antigravity first. Auto routes a focused question to the best healthy model, or starts a 4-phase **Collaborate / Work Together** team when the task is multi-part. Tap **`Auto ▾`** to open the mode sheet and switch to the manual **Parallel**, **Council**, or **Relay** power modes.
+5. The empty thread shows **Just ask**. The composer defaults to **`Auto ▾`** with placeholder **`Ask anything…`**. Agent chips stay hidden. Type a prompt and send — you do not need to toggle Claude, Grok, or Antigravity first. Auto routes a focused question to the best healthy model, or starts a 4-phase Collaborate team when the task is multi-part. Tap **`Auto ▾`** to open **How should this run?** and choose **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, or **Relay**. Choosing **Work Together (Team)** changes the pill to **`Team ▾`**. Choosing **Single Model**, **Ask Selected**, **Work It Out**, or **Relay** shows the agent chips again.
 
 ### After a single-model Auto answer
-When Auto (or a manual single-agent Parallel turn) finishes with one reply, tap **`Escalate to Team →`**. That calls `POST /api/runs/:id/escalate`, keeps the original prompt and answer as context, and starts Collaborate across every currently healthy provider. Escalate needs a completed single-model run and at least two healthy providers.
+When Auto finishes with one reply, the feed shows a routing badge such as **`Auto → Claude · …`** and the **`Escalate to Team →`** button. A completed manual **Single Model** or one-agent **Ask Selected** turn also shows **`Escalate to Team →`**. Escalate calls `POST /api/runs/:id/escalate`, keeps the original prompt and answer as context, and starts Collaborate across every currently healthy provider. Escalate needs a completed single-model run and at least two healthy providers.
 
-### iPhone Teamwork drawer
-During a Collaborate run, open the **Teamwork** drawer to follow the live plan, specialist subtasks, reassignment if a provider drops, cross-review, and the converged deliverable. Locking the phone does not cancel the run; reopen the Home Screen app to resume the SSE stream.
+### Live Team progress and the Teamwork drawer
+During a Collaborate run, the feed shows a live **Team progress** card (`aria-label="Team progress"`) with the current phase: **Planning**, **Specialists working**, **Cross-review & patching**, optional **Targeted revision**, or **Converging final answer**. After the run finishes, the unified **Team answer** appears and the **`Teamwork (N agents · M steps)`** drawer holds the work plan, specialist subtasks, cross-review, and assembled artifact. Locking the phone does not cancel the run; reopen the Home Screen app to resume the SSE stream.
 
 ### Android (Chrome)
 1. Open the Tailscale HTTPS URL in **Chrome**.
 2. Pair your device.
 3. Tap the **⋮ menu** → **Install app** (or **Add to Home screen**) → **Install**.
-4. Launch AI-Collab and use the default **`Auto ▾`** composer, **`Escalate to Team →`**, and **Teamwork** drawer the same way as on iPhone.
+4. Launch AI-Collab and use the default **`Auto ▾`** composer, **`Escalate to Team →`**, live **Team progress**, and the post-run **Teamwork** drawer the same way as on iPhone.
 
 ### Mac (Safari — Add to Dock)
 1. On the Mac, open the same Tailscale HTTPS URL in **Safari** (for example `https://<your-mac>.<your-tailnet>.ts.net` or the `:8443` URL).
 2. Complete pairing if prompted.
 3. Choose **File → Add to Dock**.
 4. Launch AI-Collab from the Dock icon. Never use `http://127.0.0.1:8787` for the installed Mac app.
-5. The Mac window uses the same default **`Auto ▾`** one-box composer, **`Escalate to Team →`**, and Collaborate / Work Together flow as the phone PWA.
+5. The Mac window uses the same default **`Auto ▾`** one-box composer, **How should this run?** mode sheet, **`Escalate to Team →`**, live **Team progress**, and post-run **Teamwork** drawer as the phone PWA.
 
 ---
 
