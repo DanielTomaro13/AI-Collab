@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { TurnAccess } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import {
   SafeModelIdSchema,
@@ -20,6 +21,7 @@ import {
   runNdjsonProcess,
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
+import { grokAccessEnv, grokAccessTools, GrokToolReader } from './grok-access.js';
 import {
   blankApiReply,
   blankCliReply,
@@ -27,6 +29,7 @@ import {
   modelNoAnswer,
   UnreadEventTally,
 } from './reply-checks.js';
+import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
 
 const XAI_CHAT_COMPLETIONS_URL = 'https://api.x.ai/v1/chat/completions';
 
@@ -60,12 +63,6 @@ const UNKNOWN_MODEL_RE = /unknown model id|couldn't set model/i;
 export interface GrokParseOptions {
   hasStreamedText?: boolean;
   hasStreamedThinking?: boolean;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function asFiniteNumber(value: unknown): number | undefined {
@@ -489,7 +486,7 @@ export function parseGrokNdjsonLine(
 function buildGrokStdinPayload(req: AdapterTurnRequest): string {
   const parts: string[] = [];
   const sys = escapeXmlDelimiter(
-    escapeXmlDelimiter(req.systemPrompt.trim(), 'system_instructions'),
+    escapeXmlDelimiter(withFolderNote(req.systemPrompt, req.access).trim(), 'system_instructions'),
     'json_schema_requirement',
   );
   if (sys) {
@@ -513,12 +510,38 @@ function buildGrokStdinPayload(req: AdapterTurnRequest): string {
 }
 
 /**
- * Arguments for one headless chat turn. `--deny '*'` refuses every tool call whatever the
- * config says, and the tool lists leave the model with nothing to call in the first place
+ * Set on every run. Grok would otherwise also load the hooks, MCP servers, rules and skills that
+ * the owner keeps for other assistants, and let the model use tools on xAI's servers.
+ */
+const GROK_CLOSED_ENV: Record<string, string> = {
+  GROK_SUBAGENTS: '0',
+  GROK_MEMORY: '0',
+  GROK_WEB_FETCH: '0',
+  GROK_BACKEND_SEARCH: '0',
+  ...Object.fromEntries(
+    ['CLAUDE', 'CURSOR', 'CODEX'].flatMap((other) =>
+      ['SKILLS', 'RULES', 'AGENTS', 'MCPS', 'HOOKS'].map((part) => [`GROK_${other}_${part}_ENABLED`, '0']),
+    ),
+  ),
+};
+
+/**
+ * Arguments for one headless turn. Without access, `--deny '*'` refuses every tool call whatever
+ * the config says, and the tool lists leave the model with nothing to call in the first place
  * (`--tools` needs at least one real name, which `--disallowed-tools` then removes).
+ * With access, only the granted tools exist, and `ensureGrokAccessHome` limits what they reach.
  * Omitting `model` uses the CLI's own default.
  */
-export function buildGrokCliArgs(opts: { model?: string; sandboxDir: string }): string[] {
+export function buildGrokCliArgs(opts: {
+  model?: string;
+  sandboxDir: string;
+  access?: TurnAccess;
+}): string[] {
+  const granted = opts.access ? grokAccessTools(opts.access) : [];
+  const toolArgs =
+    granted.length > 0
+      ? ['--tools', granted.join(','), '--disallowed-tools', 'todo_write,search_tool,use_tool']
+      : ['--deny', '*', '--tools', 'todo_write', '--disallowed-tools', 'todo_write,search_tool,use_tool'];
   return [
     '-p',
     ...(opts.model !== undefined ? ['--model', opts.model] : []),
@@ -526,13 +549,8 @@ export function buildGrokCliArgs(opts: { model?: string; sandboxDir: string }): 
     'streaming-json',
     '--permission-mode',
     'dontAsk',
-    '--deny',
-    '*',
-    '--tools',
-    'todo_write',
-    '--disallowed-tools',
-    'todo_write,search_tool,use_tool',
-    '--disable-web-search',
+    ...toolArgs,
+    ...(granted.includes('web_search') ? [] : ['--disable-web-search']),
     '--no-alt-screen',
     '--no-auto-update',
     '--cwd',
@@ -556,6 +574,7 @@ export class GrokCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: false,
+      access: { web: true, files: true },
       models: {
         fast: config.providers.grok.models.fast,
         deep: config.providers.grok.models.deep,
@@ -690,10 +709,14 @@ export class GrokCliAdapter implements ProviderAdapter {
   ): AsyncGenerator<AdapterEvent, string | null, void> {
     const { resolvedBinary, sandboxDir, grokHomeDir, startedAt } = spawnOpts;
     const model = spawnOpts.model ?? 'grok';
-    const cliArgs = buildGrokCliArgs({ model: spawnOpts.model, sandboxDir });
+    const cliArgs = buildGrokCliArgs({ model: spawnOpts.model, sandboxDir, access: req.access });
 
     let wrapped;
+    let accessEnv: Record<string, string> = {};
     try {
+      if (req.access && grokAccessTools(req.access).length > 0) {
+        accessEnv = grokAccessEnv(req.access, grokHomeDir);
+      }
       wrapped = await wrapWithSeatbelt({
         mode: this.config.sandboxMode,
         binary: resolvedBinary,
@@ -704,6 +727,7 @@ export class GrokCliAdapter implements ProviderAdapter {
         grokHomeDir: this.config.paths.grokHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: grokHomeDir,
+        projectDir: req.access?.projectDir,
       });
     } catch (err) {
       yield {
@@ -725,6 +749,16 @@ export class GrokCliAdapter implements ProviderAdapter {
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
     let limitedResetsAtMs: number | undefined;
+    const reader = new GrokToolReader();
+    const tools = new ToolLog('Grok', req.access, {
+      structured: Boolean(req.access && req.jsonSchema),
+    });
+    const answer = (text: string): AdapterEvent[] => {
+      if (!text) return [];
+      if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+      fullText += text;
+      return [{ type: 'text_delta', text }];
+    };
 
     // Measured from the start of the turn, so a second attempt does not extend the limit.
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
@@ -741,20 +775,23 @@ export class GrokCliAdapter implements ProviderAdapter {
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
       extraEnv: {
         GROK_HOME: grokHomeDir,
-        GROK_SUBAGENTS: '0',
+        ...GROK_CLOSED_ENV,
+        ...accessEnv,
       },
       wallTimeoutMs:
         wallTimeoutMs > 0 ? Math.max(1, wallTimeoutMs - (Date.now() - startedAt)) : wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
+      ...(req.access ? { maxStdoutBytes: TOOL_TURN_MAX_STDOUT_BYTES } : {}),
     })) {
       if (ev.type === 'line') {
+        const steps = reader.read(ev.line);
         const parsedEvents = parseGrokNdjsonLine(ev.line, {
-          hasStreamedText: fullText.trim().length > 0,
+          hasStreamedText: (fullText + tools.pending).trim().length > 0,
           hasStreamedThinking: thinking.length > 0,
         });
-        if (parsedEvents.length === 0) unread.add(ev.line);
+        if (parsedEvents.length === 0 && steps.length === 0) unread.add(ev.line);
         for (const pe of parsedEvents) {
           if (pe.type === 'init') {
             if (!emittedInit) {
@@ -766,9 +803,7 @@ export class GrokCliAdapter implements ProviderAdapter {
               emittedInit = true;
               yield { type: 'init', provider: 'grok', transport: 'cli-oneshot', model };
             }
-            if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
-            fullText += pe.text;
-            yield pe;
+            yield* answer(tools.text(pe.text));
           } else if (pe.type === 'thinking_delta') {
             if (!emittedInit) {
               emittedInit = true;
@@ -794,8 +829,14 @@ export class GrokCliAdapter implements ProviderAdapter {
             yield pe;
           }
         }
+        for (const event of steps.flatMap((step) => tools.apply(step))) {
+          if (event.type === 'thinking_delta') thinking += event.text;
+          yield event;
+          if (event.type === 'error') return null;
+        }
         continue;
       }
+      yield* answer(tools.flush());
 
       if (ev.terminationReason === 'aborted') {
         if (!hadError) {
@@ -833,7 +874,7 @@ export class GrokCliAdapter implements ProviderAdapter {
         yield {
           type: 'error',
           code: ERROR_CODES.CLI_PARSE_ERROR,
-          message: 'Grok CLI exceeded maximum stdout size cap (2 MB).',
+          message: 'Grok CLI exceeded maximum stdout size cap.',
           retryable: false,
         };
         return null;
@@ -909,6 +950,7 @@ export class GrokCliAdapter implements ProviderAdapter {
         if (refused === spawnOpts.model) this.unknownModels.delete(setting);
       }
 
+      yield* tools.citations(fullText);
       yield {
         type: 'done',
         fullText,

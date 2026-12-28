@@ -1,0 +1,260 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ActivityKind, TurnAccess } from '../../shared/access.js';
+import { SECRET_FILE_NAMES, SECRET_FOLDER_NAMES } from '../sandbox/secret-files.js';
+import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolStep } from './tool-use.js';
+
+/**
+ * How Antigravity is limited. No `agy` program was available while this was written: the flags,
+ * the rule format and the order "deny, then ask, then allow" come from its changelog. Everything
+ * here is therefore built to stop with a message when `agy` does not do what is expected.
+ */
+
+/** The first version whose changelog names `--settings`. Older ones start in Default mode anyway. */
+const SETTINGS_SINCE = [1, 5, 8] as const;
+const UPDATE_FIX = 'Run `agy update` on your Mac, then `npm run doctor -- --check-access`.';
+
+/** Null when the version is unknown, which is treated like a current one. */
+export function agyTakesSettings(versionLine: string | undefined): boolean | null {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(versionLine ?? '');
+  if (!match) return null;
+  for (const [i, wanted] of SETTINGS_SINCE.entries()) {
+    const part = Number(match[i + 1]);
+    if (part !== wanted) return part > wanted;
+  }
+  return true;
+}
+
+export const AGY_TOO_OLD_MESSAGE = `This version of Antigravity cannot be limited to one folder or to web search. ${UPDATE_FIX}`;
+
+export function agyAccessSettings(
+  access: TurnAccess | undefined,
+  sandboxDir: string,
+): Record<string, unknown> {
+  const folder = access?.projectDir ?? null;
+  const insideAndBelow = (dir: string, name: string): string[] => [
+    `read_file(${dir}/${name})`,
+    `read_file(${dir}/**/${name})`,
+  ];
+  return {
+    // Default mode. In Auto mode agy decides for itself what it runs and reads.
+    agentMode: '',
+    permissions: {
+      allow: [
+        ...(folder ? [`read_file(${folder})`, `read_file(${folder}/**)`] : []),
+        ...(access?.web ? ['search_web(*)'] : []),
+      ],
+      ask: [],
+      deny: [
+        'command(*)',
+        'write_file(*)',
+        'mcp(*)',
+        'mcp(*/*)',
+        'read_url(*)',
+        'execute_url(*)',
+        ...(access?.web ? [] : ['search_web(*)']),
+        ...(folder
+          ? [
+              // The working folder is open by default, and other turns keep their prompt files there.
+              `read_file(${sandboxDir})`,
+              `read_file(${sandboxDir}/**)`,
+              ...SECRET_FILE_NAMES.flatMap((name) => insideAndBelow(folder, name)),
+              ...SECRET_FOLDER_NAMES.flatMap((name) => insideAndBelow(folder, `${name}/**`)),
+            ]
+          : ['read_file(*)']),
+      ],
+    },
+  };
+}
+
+/** Writes the settings file for this kind of turn when it is missing or differs, and returns its path. */
+export function writeAgyAccessSettings(
+  agyHomeDir: string,
+  access: TurnAccess | undefined,
+  sandboxDir: string,
+): string {
+  const content = `${JSON.stringify(agyAccessSettings(access, sandboxDir), null, 2)}\n`;
+  // One file per set of limits, so turns that run side by side never change each other's.
+  const id = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
+  const filePath = path.join(agyHomeDir, `ai-collab-limits-${id}.json`);
+  try {
+    if (fs.lstatSync(filePath).isFile() && fs.readFileSync(filePath, 'utf8') === content) {
+      fs.chmodSync(filePath, 0o600);
+      return filePath;
+    }
+  } catch {
+    // Missing or unreadable: written below.
+  }
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  fs.rmSync(tmpPath, { force: true });
+  fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  fs.renameSync(tmpPath, filePath);
+  return filePath;
+}
+
+const BAD_FLAG_RE =
+  /(unknown|unrecogni[sz]ed|undefined|invalid|unsupported|not defined|needs an argument)[^\n]*--?(settings|mode)\b/i;
+const COMPLAINT_RE = /malformed|invalid|fail|could ?n[o']t|cannot|can't|unable|ignor|unknown|unsupported|not found|error/i;
+
+/** The message to show when agy said on stderr that it did not take the limits, or null. */
+export function agyLimitsRejected(stderr: string): string | null {
+  const line = stderr
+    .split('\n')
+    .find((l) => BAD_FLAG_RE.test(l) || (l.includes('ai-collab-limits-') && COMPLAINT_RE.test(l)));
+  return line === undefined
+    ? null
+    : `Antigravity did not accept the limits AI-Collab sets for it, so its answer was stopped. ${UPDATE_FIX} It said: ${line.trim().slice(0, 300)}`;
+}
+
+/** The message to show when agy's first event says that it works without asking, or null. */
+export function agyModeProblem(line: string, access: TurnAccess | undefined): string | null {
+  const obj = parseJsonRecord(line);
+  if (!obj || String(obj.event ?? obj.type).toLowerCase() !== 'init') return null;
+  const init = asRecord(obj.init) ?? obj;
+  const modes = [init.permission_mode, init.agent_mode, init.mode].map((m) => String(m ?? '').toLowerCase());
+  if (modes.includes('auto')) {
+    return `Antigravity started in Auto mode, which ignores AI-Collab's choice, so its answer was stopped. ${UPDATE_FIX}`;
+  }
+  // The deny rules still hold in this mode, but nothing would stop it from reading other folders.
+  if (access?.projectDir && modes.includes('always-proceed')) {
+    return 'Antigravity is set to act without asking, so AI-Collab cannot keep it inside one folder. In `agy`, open `/config`, set Tool Permission to request-review, then ask again.';
+  }
+  return null;
+}
+
+// Matched against the tool names in the changelog: search_web, read_url_content, read_file,
+// write_file, edit_file, call_mcp_tool, define_subagent, run_workflow.
+const KIND_PATTERNS: ReadonlyArray<[RegExp, ActivityKind]> = [
+  [/search_web|web_search/i, 'web_search'],
+  [/url|browser|fetch/i, 'other'],
+  [/read_file|view_file|read_many/i, 'read_file'],
+  [/grep|find|glob|search/i, 'search_files'],
+  [/list/i, 'list_files'],
+];
+const ACTS_RE = /url|browser|fetch|command|terminal|shell|exec|write|edit|replace|create|delete|mcp|subagent|workflow/i;
+const TEXT_STEP_RE =
+  /^(user_input|(agent|model|assistant)?_?(response|message|thought|thinking|reasoning)|assistant)$/i;
+
+const RUNNING_RE = /^(active|running|pending|started|in_progress|waiting|queued)?$/i;
+const FAILED_RE = /fail|error|cancel|timeout/i;
+const REFUSED_RE = /denied|refused|rejected|not permitted|not allowed|permission/i;
+/** Longer output is a file or a search result, even when it contains one of those words. */
+const MAX_REFUSAL_CHARS = 600;
+
+const callOf = (step: Record<string, unknown>): Record<string, unknown> =>
+  asRecord(step.tool_call) ?? asRecord(step.tool_use) ?? asRecord(step.tool) ?? step;
+
+function toolName(step: Record<string, unknown>): string | null {
+  const stepType = asText(step.step_type) ?? '';
+  if (TEXT_STEP_RE.test(stepType)) return null;
+  const call = callOf(step);
+  const named = asText(call.tool_name) ?? asText(call.toolName) ?? asText(call.name) ?? asText(step.tool);
+  if (named) return named;
+  const known = [/tool/i, ACTS_RE, ...KIND_PATTERNS.map(([re]) => re)];
+  return known.some((re) => re.test(stepType)) ? stepType : null;
+}
+
+/** True for a step that reports a tool, whose text is a file or a search result and not the answer. */
+export function isAgyToolStep(step: Record<string, unknown>): boolean {
+  return toolName(step) !== null;
+}
+
+function kindOf(name: string): ActivityKind {
+  return KIND_PATTERNS.find(([re]) => re.test(name))?.[1] ?? 'other';
+}
+
+function describeInput(step: Record<string, unknown>): Pick<ToolCall, 'path' | 'query'> {
+  const call = callOf(step);
+  const input =
+    [call.input, call.args, call.arguments, call.parameters, call.tool_input, call.tool_args]
+      .map((raw) => (typeof raw === 'string' ? parseJsonRecord(raw) : asRecord(raw)))
+      .find((r) => r !== null) ?? call;
+  const pick = (re: RegExp): string | undefined => {
+    const entry = Object.entries(input).find(([key, value]) => re.test(key) && asText(value));
+    return entry ? asText(entry[1]) : undefined;
+  };
+  return {
+    path: pick(/path|directory|folder|^file$|target_?file/i)?.replace(/^file:\/\//, ''),
+    query: pick(/query|pattern/i),
+  };
+}
+
+function outputText(step: Record<string, unknown>): string {
+  return [step.output, step.result, step.tool_output, step.tool_result, step.content, step.text, step.error]
+    .filter((v) => v !== undefined && v !== null)
+    .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))
+    .join('\n');
+}
+
+/** Reads tool steps and the list of refused actions from agy's event stream. */
+export class AgyToolReader {
+  /** Finished steps without any output. The last event tells whether those were refused. */
+  private unproven: Array<Omit<ToolCall, 'outcome'>> = [];
+  private sawRefusal = false;
+
+  read(line: string): ToolStep[] {
+    const obj = parseJsonRecord(line);
+    if (!obj) return [];
+    const kind = String(obj.event ?? obj.type).toLowerCase();
+    if (kind === 'result') return this.end(asRecord(obj.result) ?? obj);
+    if (kind !== 'step_update') return [];
+    const step = asRecord(obj.step_update) ?? asRecord(obj.step) ?? obj;
+    const name = toolName(step);
+    if (!name) return [];
+    const state = asText(step.state) ?? asText(step.status) ?? '';
+    const output = outputText(step);
+    if (RUNNING_RE.test(state)) return [{ type: 'started' }];
+
+    const kindOfTool = kindOf(name);
+    const call = {
+      name,
+      kind: kindOfTool,
+      ...describeInput(step),
+      harmless: kindOfTool === 'other' && !ACTS_RE.test(name),
+    };
+    if (REFUSED_RE.test(state) || (output.length < MAX_REFUSAL_CHARS && REFUSED_RE.test(output))) {
+      this.sawRefusal = true;
+      return [{ type: 'call', call: { ...call, outcome: 'refused' } }];
+    }
+    if (FAILED_RE.test(state) || step.error) return [{ type: 'call', call: { ...call, outcome: 'failed' } }];
+    if (!output) {
+      this.unproven.push(call);
+      return [];
+    }
+    return [
+      { type: 'call', call: { ...call, outcome: 'used' } },
+      ...(call.kind === 'web_search'
+        ? linksIn(output).map((url): ToolStep => ({ type: 'source', url }))
+        : []),
+    ];
+  }
+
+  private end(result: Record<string, unknown>): ToolStep[] {
+    const denied = Array.isArray(result.denied_actions) ? result.denied_actions : [];
+    const outcome = denied.length > 0 ? 'refused' : 'used';
+    const steps = this.unproven.map((call): ToolStep => ({ type: 'call', call: { ...call, outcome } }));
+    if (steps.length === 0 && !this.sawRefusal) {
+      steps.push(...denied.map((raw): ToolStep => ({ type: 'call', call: refusedAction(raw) })));
+    }
+    this.unproven = [];
+    return steps;
+  }
+}
+
+/** An entry of `denied_actions`: `action(target)`, or an object that holds both. */
+function refusedAction(raw: unknown): ToolCall {
+  const entry = asRecord(raw);
+  const text = asText(raw) ?? '';
+  const rule = /^([\w-]+)\((.*)\)$/s.exec(text.trim());
+  const name =
+    rule?.[1] ?? asText(entry?.action) ?? asText(entry?.tool) ?? asText(entry?.name) ?? (text.slice(0, 60) || 'unknown');
+  const target = rule?.[2] ?? asText(entry?.target) ?? asText(entry?.resource);
+  const kind = kindOf(name);
+  return {
+    name,
+    kind,
+    outcome: 'refused',
+    ...(target ? (kind === 'web_search' ? { query: target } : { path: target }) : {}),
+  };
+}

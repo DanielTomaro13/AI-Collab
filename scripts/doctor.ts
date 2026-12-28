@@ -12,8 +12,10 @@ import {
 } from '../src/server/adapters/process-runner.js';
 import { redactSecrets } from '../src/server/hooks/secret-guard.js';
 import { redactString } from '../src/server/logger.js';
+import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { canonicalizePath, probeSeatbelt } from '../src/server/sandbox/seatbelt.js';
-import type { ProviderId } from '../src/shared/types.js';
+import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
+import { checkAccess } from './check-access.js';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -726,6 +728,18 @@ async function checkLaunchAgent(): Promise<DoctorCheck | null> {
   };
 }
 
+/** The adapters of the CLIs that are installed. */
+function installedCliAdapters(config: AppConfig) {
+  const registry = new AdapterRegistry({
+    config,
+    circuitStore: { getCircuitState: () => undefined, upsertCircuitState: (row) => ({ ...row, updatedAt: Date.now() }) },
+  });
+  return PROVIDER_IDS.filter((id) => {
+    const cfg = config.providers[id];
+    return cfg.transport === 'cli' && resolveBinaryOnPath(cfg.bin) !== null;
+  }).map((id) => registry.getAdapter(id));
+}
+
 function formatTable(checks: DoctorCheck[]): string {
   const statusTag: Record<CheckStatus, string> = {
     pass: 'PASS',
@@ -776,6 +790,12 @@ async function main(): Promise<void> {
   const launchdCheck = await checkLaunchAgent();
   if (launchdCheck) {
     checks.push(launchdCheck);
+  }
+
+  // Costs model calls, so only when asked for.
+  if (argv.includes('--check-access')) {
+    process.stderr.write('Asking each CLI to read a test file. This uses two short model calls per CLI...\n');
+    checks.push(...(await checkAccess(installedCliAdapters(config))));
   }
 
   const redactor = redact ? createRedactor() : (s: string) => s;

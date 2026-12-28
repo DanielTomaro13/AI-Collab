@@ -28,6 +28,8 @@ export interface WrapWithSeatbeltOptions {
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
+  /** The one project folder this turn may read. Absent or null opens none. */
+  projectDir?: string | null;
   homeDir?: string;
   tmpDir?: string;
   profilePath?: string;
@@ -47,10 +49,21 @@ export interface SeatbeltParams {
   TMP_DIR: string;
   PROVIDER_WRITE_DIR: string;
   PROVIDER_AUTH_DIR: string;
+  /** A second folder the CLI may read and write. Same as PROVIDER_AUTH_DIR when it needs none. */
+  PROVIDER_STATE_DIR: string;
+  /** Something the CLI may read but not change. Same as PROVIDER_AUTH_DIR when it needs none. */
+  PROVIDER_READ_DIR: string;
+  PROVIDER_BINARY: string;
   APP_DATA_DIR: string;
   REPO_DIR: string;
+  PROJECT_DIR: string;
+  /** The folder around the project, whose other contents are closed. */
+  PROJECT_PARENT_DIR: string;
+  /** The folder directly inside the home folder that holds the project, for example Documents. */
+  PROJECT_TOP_DIR: string;
   DENY_SIBLING_1: string;
   DENY_SIBLING_2: string;
+  DENY_SIBLING_3: string;
 }
 
 const SANDBOX_EXEC_PATH = '/usr/bin/sandbox-exec';
@@ -309,19 +322,20 @@ function resolveSiblingDenyDirs(
   provider: ProviderId,
   realAppDataDir: string,
   grokDir: string,
-): [string, string] {
+): [string, string, string] {
   const claudeDir = canonicalizePath(path.join(realAppDataDir, 'claude-home'));
   const antigravityDir = canonicalizePath(path.join(realAppDataDir, 'antigravity-home'));
+  const codexDir = canonicalizePath(path.join(realAppDataDir, 'codex-home'));
 
   switch (provider) {
     case 'claude':
-      return [grokDir, antigravityDir];
+      return [grokDir, antigravityDir, codexDir];
     case 'grok':
-      return [claudeDir, antigravityDir];
+      return [claudeDir, antigravityDir, codexDir];
     case 'antigravity':
-      return [claudeDir, grokDir];
+      return [claudeDir, grokDir, codexDir];
     case 'codex':
-      return [claudeDir, grokDir];
+      return [claudeDir, grokDir, antigravityDir];
   }
 }
 
@@ -330,12 +344,92 @@ function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, grokD
     case 'claude':
       return canonicalizePath(path.join(realHomeDir, '.claude'));
     case 'antigravity':
-      return canonicalizePath(path.join(realHomeDir, '.antigravity'));
+      return canonicalizePath(path.join(realHomeDir, '.gemini', 'antigravity-cli'));
     case 'grok':
       return grokDir;
     case 'codex':
       return canonicalizePath(path.join(realHomeDir, '.codex'));
   }
+}
+
+/** What a CLI keeps in the home folder besides its login folder. */
+function extraProviderPaths(
+  provider: ProviderId,
+  realHomeDir: string,
+): { stateDir?: string; readDir?: string } {
+  switch (provider) {
+    case 'claude':
+      return { readDir: canonicalizePath(path.join(realHomeDir, '.claude.json')) };
+    case 'antigravity': {
+      const configDir = canonicalizePath(path.join(realHomeDir, '.gemini', 'config'));
+      return { stateDir: path.join(configDir, 'projects'), readDir: configDir };
+    }
+    case 'grok':
+    case 'codex':
+      return {};
+  }
+}
+
+/** True for `.nvm`, `Library` and the like: CLIs and their settings live there. */
+function isHiddenOrLibraryInHome(target: string, realHomeDir: string): boolean {
+  const [first = ''] = path.relative(realHomeDir, target).split(path.sep);
+  return isEqualOrParentDir(realHomeDir, target) && (first.startsWith('.') || first === 'Library');
+}
+
+/**
+ * The folder around the project, when everything else in it can be closed without closing system
+ * files or the CLI itself. Null leaves this to the CLI's own rules.
+ */
+function closableParentDir(
+  realProjectDir: string,
+  realHomeDir: string,
+  programs: string[],
+): string | null {
+  const parent = path.dirname(realProjectDir);
+  if (parent === realHomeDir) {
+    // The profile recognizes hidden folders and Library only in a home folder two levels deep.
+    if (!/^\/[^/]+\/[^/]+$/.test(realHomeDir)) return null;
+  } else {
+    const roots = [realHomeDir, path.join(path.dirname(realHomeDir), 'Shared')];
+    const onOtherDisk = /^\/Volumes\/[^/]/.test(parent);
+    if (!onOtherDisk && !roots.some((root) => isEqualOrParentDir(root, parent))) return null;
+  }
+  const closesProgram = programs.some(
+    (file) => isEqualOrParentDir(parent, file) && !isHiddenOrLibraryInHome(file, realHomeDir),
+  );
+  return closesProgram ? null : parent;
+}
+
+function projectParams(
+  opts: { projectDir?: string | null; binary?: string },
+  realHomeDir: string,
+  realSandboxDir: string,
+): Pick<SeatbeltParams, 'PROJECT_DIR' | 'PROJECT_PARENT_DIR' | 'PROJECT_TOP_DIR'> {
+  // A parameter cannot be left out, so an unused one names something that does not exist.
+  const none = path.join(realSandboxDir, '.no-project');
+  if (!opts.projectDir) return { PROJECT_DIR: none, PROJECT_PARENT_DIR: none, PROJECT_TOP_DIR: none };
+
+  const realProjectDir = canonicalizePath(opts.projectDir);
+  if (isEqualOrParentDir(realProjectDir, realHomeDir) || isEqualOrParentDir(realProjectDir, realSandboxDir)) {
+    throw new AppError({
+      code: ERROR_CODES.SANDBOX_ERROR,
+      message: 'This project folder holds your home folder or the work folder of AI-Collab. Choose a smaller folder.',
+      status: 500,
+      retryable: false,
+    });
+  }
+  const programs = [process.execPath, ...(opts.binary ? [opts.binary] : [])];
+  const parent = closableParentDir(
+    realProjectDir,
+    realHomeDir,
+    programs.flatMap((file) => [file, canonicalizePath(file)]),
+  );
+  const [top = ''] = path.relative(realHomeDir, realProjectDir).split(path.sep);
+  return {
+    PROJECT_DIR: assertSafeParamValue('PROJECT_DIR', realProjectDir),
+    PROJECT_PARENT_DIR: parent ?? none,
+    PROJECT_TOP_DIR: isEqualOrParentDir(realHomeDir, realProjectDir) ? path.join(realHomeDir, top) : none,
+  };
 }
 
 /**
@@ -394,6 +488,8 @@ export function buildSeatbeltParams(opts: {
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
+  projectDir?: string | null;
+  binary?: string;
   homeDir?: string;
   tmpDir?: string;
 }): SeatbeltParams {
@@ -432,7 +528,12 @@ export function buildSeatbeltParams(opts: {
     ),
   );
 
-  const [sibling1, sibling2] = resolveSiblingDenyDirs(opts.provider, realAppDataDir, realGrokHomeDir);
+  const [sibling1, sibling2, sibling3] = resolveSiblingDenyDirs(
+    opts.provider,
+    realAppDataDir,
+    realGrokHomeDir,
+  );
+  const extra = extraProviderPaths(opts.provider, realHomeDir);
 
   return {
     HOME_DIR: realHomeDir,
@@ -440,10 +541,17 @@ export function buildSeatbeltParams(opts: {
     TMP_DIR: realTmpDir,
     PROVIDER_WRITE_DIR: realProviderWriteDir,
     PROVIDER_AUTH_DIR: realProviderAuthDir,
+    PROVIDER_STATE_DIR: extra.stateDir ?? realProviderAuthDir,
+    PROVIDER_READ_DIR: extra.readDir ?? realProviderAuthDir,
+    PROVIDER_BINARY: opts.binary
+      ? assertSafeParamValue('PROVIDER_BINARY', canonicalizePath(opts.binary))
+      : realProviderAuthDir,
     APP_DATA_DIR: realAppDataDir,
     REPO_DIR: realRepoDir,
+    ...projectParams(opts, realHomeDir, realSandboxDir),
     DENY_SIBLING_1: assertSafeParamValue('DENY_SIBLING_1', sibling1),
     DENY_SIBLING_2: assertSafeParamValue('DENY_SIBLING_2', sibling2),
+    DENY_SIBLING_3: assertSafeParamValue('DENY_SIBLING_3', sibling3),
   };
 }
 
@@ -509,39 +617,12 @@ export async function wrapWithSeatbelt(
   }
 
   const resolvedProfile = assertSafeParamValue('PROFILE_PATH', fs.realpathSync(rawProfilePath));
-  const params = buildSeatbeltParams({
-    provider: opts.provider,
-    sandboxDir: opts.sandboxDir,
-    appDataDir: opts.appDataDir,
-    grokHomeDir: opts.grokHomeDir,
-    repoDir: opts.repoDir,
-    providerWriteDir: opts.providerWriteDir,
-    providerAuthDir: opts.providerAuthDir,
-    homeDir: opts.homeDir,
-    tmpDir: opts.tmpDir,
-  });
+  const params = buildSeatbeltParams(opts);
 
   const args: string[] = [
     '-f',
     resolvedProfile,
-    '-D',
-    `HOME_DIR=${params.HOME_DIR}`,
-    '-D',
-    `SANDBOX_DIR=${params.SANDBOX_DIR}`,
-    '-D',
-    `TMP_DIR=${params.TMP_DIR}`,
-    '-D',
-    `PROVIDER_WRITE_DIR=${params.PROVIDER_WRITE_DIR}`,
-    '-D',
-    `PROVIDER_AUTH_DIR=${params.PROVIDER_AUTH_DIR}`,
-    '-D',
-    `APP_DATA_DIR=${params.APP_DATA_DIR}`,
-    '-D',
-    `REPO_DIR=${params.REPO_DIR}`,
-    '-D',
-    `DENY_SIBLING_1=${params.DENY_SIBLING_1}`,
-    '-D',
-    `DENY_SIBLING_2=${params.DENY_SIBLING_2}`,
+    ...Object.entries(params).flatMap(([name, value]) => ['-D', `${name}=${value}`]),
     '--',
     opts.binary,
     ...opts.argv,

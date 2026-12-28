@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ActivityKind, TurnAccess } from '../../shared/access.js';
 import { ERROR_CODES } from '../../shared/errors.js';
 import {
   SafeModelIdSchema,
@@ -18,12 +19,23 @@ import {
   ensureIsolatedProviderDir,
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
+import { SECRET_GLOBS } from '../sandbox/secret-files.js';
 import { blankApiReply, blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
   runNdjsonProcess,
 } from './process-runner.js';
+import {
+  asRecord,
+  asText,
+  parseJsonRecord,
+  TOOL_TURN_MAX_STDOUT_BYTES,
+  ToolLog,
+  withFolderNote,
+  type ToolCall,
+  type ToolStep,
+} from './tool-use.js';
 import type { ProcessLifecycleCallbacks } from './types.js';
 
 const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
@@ -43,12 +55,6 @@ export interface ClaudeParseOptions {
 export interface StreamTurnRuntimeOptions {
   lifecycle?: ProcessLifecycleCallbacks;
   messageId?: string;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function asFiniteNumber(value: unknown): number | undefined {
@@ -336,6 +342,119 @@ export function parseClaudeNdjsonLine(
   return events;
 }
 
+const FILE_TOOLS = ['Read', 'Grep', 'Glob'];
+/** Named as well as left out of `--tools`, so a CLI that adds tools of its own still refuses them. */
+const NEVER_ALLOWED = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'Task', 'Agent', 'Skill'];
+
+/**
+ * The arguments that decide what Claude may use. Without access it gets no tools at all.
+ * With a folder it runs in `dontAsk` mode, which refuses every path outside that folder.
+ */
+export function buildClaudeAccessArgs(
+  access: TurnAccess | undefined,
+  sandboxDir: string,
+): string[] {
+  const folder = access?.projectDir ?? null;
+  const tools = [...(folder ? FILE_TOOLS : []), ...(access?.web ? ['WebSearch'] : [])];
+  if (tools.length === 0) return ['--tools', ''];
+  // `//` starts an absolute path in Claude's rules. The working folder is closed too, because other
+  // turns keep their prompt files there. Secret files are closed everywhere, so the name of the
+  // project folder never becomes part of a pattern.
+  const deny = [
+    ...NEVER_ALLOWED,
+    ...(access?.web ? [] : ['WebSearch']),
+    `Read(/${sandboxDir}/**)`,
+    ...SECRET_GLOBS.map((glob) => `Read(//${glob})`),
+  ];
+  return [
+    '--tools',
+    tools.join(','),
+    '--permission-mode',
+    'dontAsk',
+    '--settings',
+    JSON.stringify({ permissions: { allow: access?.web ? ['WebSearch'] : [], deny } }),
+    ...(folder ? ['--add-dir', folder] : []),
+  ];
+}
+
+const TOOL_KINDS: Record<string, ActivityKind> = {
+  Read: 'read_file',
+  Grep: 'search_files',
+  Glob: 'list_files',
+  WebSearch: 'web_search',
+};
+/** How Claude Code words a refusal by its own permission rules. */
+const REFUSED_RE = /denied by your permission settings|has been denied|haven't granted/i;
+const SEARCH_LINKS_RE = /^Links: (\[.*\])$/m;
+
+/** Reads tool calls and their results from Claude's event stream. */
+export class ClaudeToolReader {
+  private readonly open = new Map<string, Pick<ToolCall, 'kind' | 'name' | 'path' | 'query' | 'harmless'>>();
+
+  read(line: string): ToolStep[] {
+    const obj = parseJsonRecord(line);
+    if (!obj) return [];
+    if (obj.type === 'stream_event') {
+      const event = asRecord(obj.event);
+      const starts =
+        event?.type === 'content_block_start' &&
+        String(asRecord(event.content_block)?.type).endsWith('tool_use');
+      return starts ? [{ type: 'started' }] : [];
+    }
+    const content = asRecord(obj.message)?.content;
+    if (!Array.isArray(content)) return [];
+    const blocks = content.map(asRecord).filter((b) => b !== null);
+    if (obj.type === 'assistant') return blocks.flatMap((b) => this.call(b));
+    if (obj.type === 'user') return blocks.flatMap((b) => this.result(b));
+    return [];
+  }
+
+  private call(block: Record<string, unknown>): ToolStep[] {
+    if (block.type !== 'tool_use' || typeof block.id !== 'string') return [];
+    const name = asText(block.name) ?? 'unknown';
+    const input = asRecord(block.input) ?? {};
+    this.open.set(block.id, {
+      name,
+      kind: TOOL_KINDS[name] ?? 'other',
+      path: asText(input.file_path) ?? asText(input.path),
+      query: asText(input.query) ?? asText(input.pattern),
+      // How the CLI hands back an answer that has to match a JSON schema.
+      harmless: name === 'StructuredOutput',
+    });
+    return [{ type: 'started' }];
+  }
+
+  private result(block: Record<string, unknown>): ToolStep[] {
+    const id = block.type === 'tool_result' ? asText(block.tool_use_id) : undefined;
+    const call = id ? this.open.get(id) : undefined;
+    if (!id || !call) return [];
+    this.open.delete(id);
+    if (call.harmless) return [];
+    const text = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
+    const outcome =
+      block.is_error !== true ? 'used' : REFUSED_RE.test(text) ? 'refused' : 'failed';
+    const steps: ToolStep[] = [{ type: 'call', call: { ...call, outcome } }];
+    if (call.kind === 'web_search' && outcome === 'used') steps.push(...this.sources(text));
+    return steps;
+  }
+
+  private sources(text: string): ToolStep[] {
+    let links: unknown;
+    try {
+      links = JSON.parse(SEARCH_LINKS_RE.exec(text)?.[1] ?? '[]');
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(links)) return [];
+    return links.flatMap((raw): ToolStep[] => {
+      const link = asRecord(raw);
+      const url = asText(link?.url);
+      const title = asText(link?.title);
+      return url ? [{ type: 'source', url, ...(title ? { title } : {}) }] : [];
+    });
+  }
+}
+
 export class ClaudeCliAdapter implements ProviderAdapter {
   readonly id = 'claude' as const;
   readonly transport = 'cli-oneshot' as const;
@@ -350,6 +469,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: true,
+      access: { web: true, files: true },
       models: {
         fast: config.providers.claude.models.fast,
         deep: config.providers.claude.models.deep,
@@ -442,7 +562,10 @@ export class ClaudeCliAdapter implements ProviderAdapter {
 
     // Keep the system prompt out of argv/`ps` by writing a 0600 file in the sandbox cwd.
     const systemPromptPath = path.join(sandboxDir, `claude-system-prompt-${crypto.randomUUID()}.txt`);
-    fs.writeFileSync(systemPromptPath, req.systemPrompt ?? '', { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(systemPromptPath, withFolderNote(req.systemPrompt ?? '', req.access), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
     try {
       fs.chmodSync(systemPromptPath, 0o600);
     } catch {
@@ -462,8 +585,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       '--strict-mcp-config',
       '--setting-sources',
       '',
-      '--tools',
-      '',
+      ...buildClaudeAccessArgs(req.access, sandboxDir),
       '--system-prompt-file',
       systemPromptPath,
       '--model',
@@ -490,6 +612,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         grokHomeDir: this.config.paths.grokHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: claudeHomeDir,
+        projectDir: req.access?.projectDir,
       });
     } catch (err) {
       try {
@@ -515,6 +638,14 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     let limitedResetsAtMs: number | undefined;
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
+    const reader = new ClaudeToolReader();
+    const tools = new ToolLog('Claude', req.access, { structured: Boolean(req.jsonSchema) });
+    const answer = (text: string): AdapterEvent[] => {
+      if (!text) return [];
+      if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+      fullText += text;
+      return [{ type: 'text_delta', text }];
+    };
 
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
     const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
@@ -533,13 +664,15 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       stallTimeoutMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
+      ...(req.access ? { maxStdoutBytes: TOOL_TURN_MAX_STDOUT_BYTES } : {}),
     })) {
       if (ev.type === 'line') {
+        const steps = reader.read(ev.line);
         const parsedEvents = parseClaudeNdjsonLine(ev.line, {
-          hasStreamedText: fullText.trim().length > 0,
+          hasStreamedText: (fullText + tools.pending).trim().length > 0,
           hasStreamedThinking: thinking.length > 0,
         });
-        if (parsedEvents.length === 0) unread.add(ev.line);
+        if (parsedEvents.length === 0 && steps.length === 0) unread.add(ev.line);
         for (const pe of parsedEvents) {
           if (pe.type === 'init') {
             if (!emittedInit) {
@@ -551,9 +684,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
               emittedInit = true;
               yield { type: 'init', provider: 'claude', transport: 'cli-oneshot', model };
             }
-            if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
-            fullText += pe.text;
-            yield pe;
+            yield* answer(tools.text(pe.text));
           } else if (pe.type === 'thinking_delta') {
             if (!emittedInit) {
               emittedInit = true;
@@ -583,8 +714,14 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             yield withReset;
           }
         }
+        for (const event of steps.flatMap((step) => tools.apply(step))) {
+          if (event.type === 'thinking_delta') thinking += event.text;
+          yield event;
+          if (event.type === 'error') return;
+        }
         continue;
       }
+      yield* answer(tools.flush());
 
       // Exit event
       if (ev.terminationReason === 'aborted') {
@@ -623,7 +760,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         yield {
           type: 'error',
           code: ERROR_CODES.CLI_PARSE_ERROR,
-          message: 'Claude CLI exceeded maximum stdout size cap (2 MB).',
+          message: 'Claude CLI exceeded maximum stdout size cap.',
           retryable: false,
         };
         return;
@@ -688,6 +825,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         yield { type: 'init', provider: 'claude', transport: 'cli-oneshot', model };
       }
 
+      yield* tools.citations(fullText);
       yield {
         type: 'done',
         fullText,

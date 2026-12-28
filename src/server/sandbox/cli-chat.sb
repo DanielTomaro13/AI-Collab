@@ -5,6 +5,9 @@
 ;; functional while globally blocking filesystem writes (except explicit
 ;; allowlisted targets) and blocking reads of sensitive host directories,
 ;; AI-Collab server state, repository files, and sibling provider configs.
+;; A turn may open one project folder for reading.
+;;
+;; The last rule that matches decides, so the order below matters.
 ;;
 ;; All parameters MUST be canonicalized via fs.realpathSync() and supplied
 ;; via `sandbox-exec -D KEY=VALUE` flags (never interpolated into `-p`).
@@ -13,60 +16,185 @@
 (allow default)
 
 ;; 1. Block all filesystem writes globally, then allow only narrow targets.
+;;    The project folder stays closed for writing even when it is in the
+;;    folder for temporary files.
 (deny file-write*)
 (allow file-write*
-  (subpath (param "SANDBOX_DIR"))
   (subpath (param "TMP_DIR"))
-  (subpath (param "PROVIDER_WRITE_DIR"))
-  (subpath (param "PROVIDER_AUTH_DIR"))
   (literal "/dev/null")
   (literal "/dev/tty"))
+(deny file-write*
+  (subpath (param "PROJECT_DIR")))
+(allow file-write*
+  (subpath (param "SANDBOX_DIR"))
+  (subpath (param "PROVIDER_WRITE_DIR"))
+  (subpath (param "PROVIDER_AUTH_DIR"))
+  (subpath (param "PROVIDER_STATE_DIR")))
 
-;; 2. Deny reads of sensitive user directories/files, AI-Collab data dir
-;;    (ai-collab.db, .env, cli-token, vapid.json, traces), and repo dir.
+;; 2. Deny reads of private places in the home folder. Login and state
+;;    folders of the CLIs are in this list too; section 5 opens the ones
+;;    that belong to the CLI that runs.
 (deny file-read*
   (subpath (string-append (param "HOME_DIR") "/.ssh"))
   (subpath (string-append (param "HOME_DIR") "/.aws"))
+  (subpath (string-append (param "HOME_DIR") "/.azure"))
   (subpath (string-append (param "HOME_DIR") "/.gnupg"))
   (subpath (string-append (param "HOME_DIR") "/.kube"))
+  (subpath (string-append (param "HOME_DIR") "/.docker"))
+  (subpath (string-append (param "HOME_DIR") "/.terraform.d"))
+  (subpath (string-append (param "HOME_DIR") "/.password-store"))
+  (subpath (string-append (param "HOME_DIR") "/.vault-token"))
   (subpath (string-append (param "HOME_DIR") "/.netrc"))
   (subpath (string-append (param "HOME_DIR") "/.npmrc"))
+  (subpath (string-append (param "HOME_DIR") "/.pypirc"))
+  (subpath (string-append (param "HOME_DIR") "/.pgpass"))
   (subpath (string-append (param "HOME_DIR") "/.git-credentials"))
+  (subpath (string-append (param "HOME_DIR") "/.cargo/credentials"))
+  (subpath (string-append (param "HOME_DIR") "/.cargo/credentials.toml"))
   (subpath (string-append (param "HOME_DIR") "/.config"))
   (subpath (string-append (param "HOME_DIR") "/.grok"))
   (subpath (string-append (param "HOME_DIR") "/.gemini"))
   (subpath (string-append (param "HOME_DIR") "/.claude"))
+  (subpath (string-append (param "HOME_DIR") "/.claude.json"))
+  (subpath (string-append (param "HOME_DIR") "/.claude.json.backup"))
+  (subpath (string-append (param "HOME_DIR") "/.codex"))
   (subpath (string-append (param "HOME_DIR") "/.antigravity"))
   (subpath (string-append (param "HOME_DIR") "/Documents"))
   (subpath (string-append (param "HOME_DIR") "/Desktop"))
   (subpath (string-append (param "HOME_DIR") "/Downloads"))
+  (subpath (string-append (param "HOME_DIR") "/Movies"))
+  (subpath (string-append (param "HOME_DIR") "/Music"))
+  (subpath (string-append (param "HOME_DIR") "/Pictures")))
+
+;;    What was typed in terminals and tools.
+(deny file-read*
+  (subpath (string-append (param "HOME_DIR") "/.bash_history"))
+  (subpath (string-append (param "HOME_DIR") "/.bash_sessions"))
+  (subpath (string-append (param "HOME_DIR") "/.zsh_history"))
+  (subpath (string-append (param "HOME_DIR") "/.zsh_sessions"))
+  (subpath (string-append (param "HOME_DIR") "/.sh_history"))
+  (subpath (string-append (param "HOME_DIR") "/.local/share/fish"))
+  (subpath (string-append (param "HOME_DIR") "/.python_history"))
+  (subpath (string-append (param "HOME_DIR") "/.node_repl_history"))
+  (subpath (string-append (param "HOME_DIR") "/.psql_history"))
+  (subpath (string-append (param "HOME_DIR") "/.mysql_history"))
+  (subpath (string-append (param "HOME_DIR") "/.sqlite_history"))
+  (subpath (string-append (param "HOME_DIR") "/.lesshst"))
+  (subpath (string-append (param "HOME_DIR") "/.viminfo")))
+
+;;    Mail, messages, browser profiles, iCloud Drive and other cloud drives.
+;;    Library/Keychains stays readable: Claude and Antigravity keep their
+;;    login there, and macOS reads it to check certificates.
+(deny file-read*
   (subpath (string-append (param "HOME_DIR") "/Library/Messages"))
   (subpath (string-append (param "HOME_DIR") "/Library/Mail"))
-  (subpath (param "APP_DATA_DIR"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Safari"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Cookies"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Containers/com.apple.Safari"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Google/Chrome"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Chromium"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Firefox"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/BraveSoftware"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Microsoft Edge"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Arc"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Vivaldi"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Application Support/com.operasoftware.Opera"))
+  (subpath (string-append (param "HOME_DIR") "/Library/Mobile Documents"))
+  (subpath (string-append (param "HOME_DIR") "/Library/CloudStorage")))
+
+(deny file-read*
   (subpath (param "REPO_DIR")))
 
-;; 3. Allow stat() on the literal APP_DATA_DIR container (not its contents)
-;;    and re-allow reads of the child's own SANDBOX_DIR, PROVIDER_WRITE_DIR,
-;;    and PROVIDER_AUTH_DIR (CLI login state such as ~/.claude).
+;; 3. Open the project folder of this turn. The CLIs look up every folder on
+;;    the way to it, so stat() works there. Its neighbours are closed, except
+;;    hidden folders and Library when it is directly in the home folder.
 (allow file-read-metadata
-  (literal (param "APP_DATA_DIR")))
+  (subpath (param "PROJECT_TOP_DIR")))
+(deny file-read-data
+  (require-all
+    (subpath (param "PROJECT_PARENT_DIR"))
+    (require-not (literal (param "HOME_DIR")))
+    (require-not (require-all
+      (subpath (param "HOME_DIR"))
+      (regex #"^/[^/]+/[^/]+/(\.[^/]*|Library)(/|$)")))))
+(allow file-read*
+  (subpath (param "PROJECT_DIR")))
+
+;;    Files with passwords or keys stay closed in it. This repeats the lists
+;;    in secret-files.ts.
+(deny file-read-data file-read-xattr
+  (require-all
+    (subpath (param "PROJECT_DIR"))
+    (require-any
+      (regex #"/\.env$")
+      (regex #"/\.env\.[^/]*$")
+      (regex #"/\.envrc$")
+      (regex #"/[^/]*\.pem$")
+      (regex #"/[^/]*\.key$")
+      (regex #"/[^/]*\.p12$")
+      (regex #"/[^/]*\.pfx$")
+      (regex #"/id_rsa[^/]*$")
+      (regex #"/id_dsa[^/]*$")
+      (regex #"/id_ecdsa[^/]*$")
+      (regex #"/id_ed25519[^/]*$")
+      (regex #"/\.npmrc$")
+      (regex #"/\.netrc$")
+      (regex #"/_netrc$")
+      (regex #"/\.pypirc$")
+      (regex #"/\.pgpass$")
+      (regex #"/\.htpasswd$")
+      (regex #"/\.git-credentials$")
+      (regex #"/\.credentials$")
+      (regex #"/\.credentials\.[^/]*$")
+      (regex #"/credentials$")
+      (regex #"/credentials\.json$")
+      (regex #"/credentials\.yml$")
+      (regex #"/credentials\.yaml$")
+      (regex #"/credentials\.toml$")
+      (regex #"/\.git/config$")
+      (regex #"/\.ssh(/|$)")
+      (regex #"/\.aws(/|$)")
+      (regex #"/\.gnupg(/|$)")
+      (regex #"/\.docker(/|$)"))))
+
+;; 4. Deny reads of the AI-Collab data dir (ai-collab.db, .env, cli-token,
+;;    vapid.json, traces), also when the project folder contains it.
+(deny file-read*
+  (subpath (param "APP_DATA_DIR")))
+
+;; 5. Allow stat() on the containers of the folders that follow (not on their
+;;    contents) and re-allow reads of the child's own SANDBOX_DIR,
+;;    PROVIDER_WRITE_DIR, login and state folders.
+(allow file-read-metadata
+  (literal (param "APP_DATA_DIR"))
+  (literal (string-append (param "HOME_DIR") "/.gemini")))
 
 (allow file-read*
+  (literal (param "PROVIDER_BINARY"))
   (subpath (param "SANDBOX_DIR"))
   (subpath (param "PROVIDER_WRITE_DIR"))
-  (subpath (param "PROVIDER_AUTH_DIR")))
+  (subpath (param "PROVIDER_AUTH_DIR"))
+  (subpath (param "PROVIDER_STATE_DIR"))
+  (subpath (param "PROVIDER_READ_DIR")))
 
-;; 4. Strictly deny reads and writes of sibling provider config directories
+;; 6. Strictly deny reads and writes of sibling provider config directories
 ;;    (last-match-wins so sibling isolation cannot be overridden).
 (deny file-read*
   (subpath (param "DENY_SIBLING_1"))
-  (subpath (param "DENY_SIBLING_2")))
+  (subpath (param "DENY_SIBLING_2"))
+  (subpath (param "DENY_SIBLING_3")))
 
 (deny file-write*
   (subpath (param "DENY_SIBLING_1"))
-  (subpath (param "DENY_SIBLING_2")))
+  (subpath (param "DENY_SIBLING_2"))
+  (subpath (param "DENY_SIBLING_3")))
 
-;; 5. Prevent provider CLIs (specifically Grok) from modifying, unlinking, or
-;;    replacing their own deny-all `config.toml` policy (last-match-wins).
+;; 7. Prevent provider CLIs from modifying, unlinking, or replacing the files
+;;    that limit them (last-match-wins).
 (deny file-write*
-  (literal (string-append (param "PROVIDER_WRITE_DIR") "/config.toml")))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/config.toml"))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/config.toml"))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/guard.cjs"))
+  (require-all
+    (subpath (param "PROVIDER_WRITE_DIR"))
+    (regex #"/ai-collab-limits-[0-9a-f]+\.json$")))

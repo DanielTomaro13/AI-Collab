@@ -1,0 +1,307 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  buildSeatbeltParams,
+  DEFAULT_SEATBELT_PROFILE_PATH,
+  wrapWithSeatbelt,
+  type SeatbeltParams,
+} from '../src/server/sandbox/seatbelt.js';
+import { SECRET_PATH_PATTERNS } from '../src/server/sandbox/secret-files.js';
+import type { ProviderId } from '../src/shared/types.js';
+
+/**
+ * `sandbox-exec` exists only on a Mac. These tests read the real profile and apply its rules the
+ * way macOS documents them: the last rule that matches decides. They do not prove that macOS
+ * accepts the profile.
+ */
+type Expr = string | { regex: string } | Expr[];
+
+function parseProfile(source: string): Expr[] {
+  const tokens = source.match(/;[^\n]*|#"(?:[^"])*"|"[^"]*"|[()]|[^\s()";]+/g) ?? [];
+  const stack: Expr[][] = [[]];
+  for (const token of tokens) {
+    if (token.startsWith(';')) continue;
+    if (token === '(') stack.push([]);
+    else if (token === ')') {
+      const done = stack.pop()!;
+      stack.at(-1)!.push(done);
+    } else stack.at(-1)!.push(token.startsWith('#"') ? { regex: token.slice(2, -1) } : token);
+  }
+  expect(stack).toHaveLength(1);
+  return stack[0]!;
+}
+
+const PROFILE = parseProfile(fs.readFileSync(DEFAULT_SEATBELT_PROFILE_PATH, 'utf8'));
+
+function text(expr: Expr, params: SeatbeltParams): string {
+  if (typeof expr === 'string') return JSON.parse(expr) as string;
+  if (!Array.isArray(expr)) throw new Error('not a text');
+  const [head, ...rest] = expr;
+  if (head === 'string-append') return rest.map((part) => text(part, params)).join('');
+  if (head === 'param') {
+    const value = params[text(rest[0]!, params) as keyof SeatbeltParams];
+    if (value === undefined) throw new Error(`unknown parameter in ${JSON.stringify(expr)}`);
+    return value;
+  }
+  throw new Error(`unknown text ${String(head)}`);
+}
+
+function matches(filter: Expr, file: string, params: SeatbeltParams): boolean {
+  if (!Array.isArray(filter)) throw new Error('not a filter');
+  const [head, ...rest] = filter;
+  const inner = () => rest.map((part) => matches(part, file, params));
+  switch (head) {
+    case 'literal':
+      return file === text(rest[0]!, params);
+    case 'subpath': {
+      const folder = text(rest[0]!, params);
+      return file === folder || file.startsWith(`${folder}/`);
+    }
+    case 'regex':
+      return new RegExp((rest[0] as { regex: string }).regex).test(file);
+    case 'require-all':
+      return inner().every(Boolean);
+    case 'require-any':
+      return inner().some(Boolean);
+    case 'require-not':
+      return !inner()[0];
+    default:
+      throw new Error(`unknown filter ${String(head)}`);
+  }
+}
+
+type Operation = 'file-read-data' | 'file-read-metadata' | 'file-write-data';
+
+function allowed(operation: Operation, file: string, params: SeatbeltParams): boolean {
+  let decision = false;
+  for (const rule of PROFILE) {
+    if (!Array.isArray(rule) || (rule[0] !== 'allow' && rule[0] !== 'deny')) continue;
+    const names = rule.slice(1).filter((part) => typeof part === 'string');
+    const filters = rule.slice(1).filter((part) => typeof part !== 'string');
+    const named = names.some(
+      (name) => name === 'default' || name === operation || (name.endsWith('*') && operation.startsWith(name.slice(0, -1))),
+    );
+    if (named && (filters.length === 0 || filters.some((f) => matches(f, file, params)))) {
+      decision = rule[0] === 'allow';
+    }
+  }
+  return decision;
+}
+
+const USERS = path.join('/', 'Users');
+const HOME = `${USERS}/tester`;
+const REPO = `${HOME}/AI-Collab`;
+const DATA = `${REPO}/data`;
+const WRITE_DIRS: Record<ProviderId, string> = {
+  claude: `${DATA}/claude-home`,
+  antigravity: `${DATA}/antigravity-home`,
+  grok: `${DATA}/grok-home`,
+  codex: `${DATA}/codex-home`,
+};
+const CLIS = ['claude', 'antigravity', 'grok'] as const;
+const ALL = [...CLIS, 'codex'] as const;
+
+const paramsFor = (provider: ProviderId, extra: { projectDir?: string; binary?: string; tmpDir?: string } = {}) =>
+  buildSeatbeltParams({
+    provider,
+    homeDir: HOME,
+    sandboxDir: `${HOME}/.ai-collab/sandbox`,
+    appDataDir: DATA,
+    repoDir: REPO,
+    tmpDir: '/private/var/folders/xy/T',
+    providerWriteDir: WRITE_DIRS[provider],
+    binary: `${HOME}/.local/bin/${provider}`,
+    ...extra,
+  });
+
+const canRead = (file: string, params: SeatbeltParams) => allowed('file-read-data', file, params);
+const canStat = (file: string, params: SeatbeltParams) => allowed('file-read-metadata', file, params);
+const canWrite = (file: string, params: SeatbeltParams) => allowed('file-write-data', file, params);
+
+describe('what the macOS sandbox closes for every CLI', () => {
+  const PRIVATE = [
+    '.ssh/id_ed25519',
+    '.aws/credentials',
+    '.docker/config.json',
+    '.config/gh/hosts.yml',
+    '.netrc',
+    '.zsh_history',
+    '.zsh_sessions/a.session',
+    '.bash_history',
+    '.python_history',
+    '.local/share/fish/fish_history',
+    '.antigravity/state.json',
+    '.gemini/oauth_creds.json',
+    'Documents/letter.txt',
+    'Desktop/notes.txt',
+    'Downloads/file.zip',
+    'Pictures/photo.jpg',
+    'Library/Messages/chat.db',
+    'Library/Mail/V10/x',
+    'Library/Safari/History.db',
+    'Library/Cookies/Cookies.binarycookies',
+    'Library/Application Support/Google/Chrome/Default/Cookies',
+    'Library/Application Support/Firefox/Profiles/x/logins.json',
+    'Library/Mobile Documents/com~apple~CloudDocs/taxes.pdf',
+    'Library/CloudStorage/Drive/file.txt',
+    'AI-Collab/data/ai-collab.db',
+    'AI-Collab/data/cli-token',
+    'AI-Collab/.env',
+    'AI-Collab/src/server/config.ts',
+  ];
+
+  it.each(ALL)('%s cannot read private places or write outside its own folders', (provider) => {
+    const params = paramsFor(provider);
+    expect(PRIVATE.filter((name) => canRead(`${HOME}/${name}`, params))).toEqual([]);
+    expect(canRead(`${HOME}/Library/Keychains/login.keychain-db`, params)).toBe(true);
+    expect(canRead('/usr/lib/libSystem.B.dylib', params)).toBe(true);
+    expect([`${HOME}/x`, `${HOME}/.zshrc`, '/etc/hosts', `${REPO}/x`].filter((f) => canWrite(f, params))).toEqual([]);
+  });
+
+  it('gives each CLI its own login and state only', () => {
+    const LOGINS: Array<[string, ProviderId]> = [
+      [`${HOME}/.claude/.credentials.json`, 'claude'],
+      [`${HOME}/.claude.json`, 'claude'],
+      [`${HOME}/.codex/auth.json`, 'codex'],
+      [`${HOME}/.gemini/antigravity-cli/conversations/x`, 'antigravity'],
+      [`${HOME}/.gemini/config/config.json`, 'antigravity'],
+      ...ALL.map((id): [string, ProviderId] => [`${WRITE_DIRS[id]}/auth.json`, id]),
+    ];
+    for (const provider of ALL) {
+      const params = paramsFor(provider);
+      expect(LOGINS.filter(([file]) => canRead(file, params)).map(([file]) => file)).toEqual(
+        LOGINS.filter(([, owner]) => owner === provider).map(([file]) => file),
+      );
+      for (const other of ALL) {
+        expect(canWrite(`${WRITE_DIRS[other]}/x`, params), `${provider} -> ${other}`).toBe(other === provider);
+      }
+    }
+  });
+
+  it('lets Antigravity change its state but not its shared settings', () => {
+    const params = paramsFor('antigravity');
+    expect(canWrite(`${HOME}/.gemini/antigravity-cli/cache/x`, params)).toBe(true);
+    expect(canWrite(`${HOME}/.gemini/config/projects/default-cli-project.json`, params)).toBe(true);
+    expect(canWrite(`${HOME}/.gemini/config/config.json`, params)).toBe(false);
+    expect(canWrite(`${HOME}/.gemini/config/hooks.json`, params)).toBe(false);
+  });
+
+  it('keeps the files that limit a CLI closed for writing', () => {
+    const grok = paramsFor('grok');
+    for (const name of ['config.toml', 'access/config.toml', 'access/guard.cjs']) {
+      expect(canWrite(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(false);
+      expect(canRead(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(true);
+    }
+    expect(canWrite(`${WRITE_DIRS.grok}/access/sessions/x`, grok)).toBe(true);
+    const limits = `${WRITE_DIRS.antigravity}/ai-collab-limits-0a1b2c3d4e5f.json`;
+    expect(canWrite(limits, paramsFor('antigravity'))).toBe(false);
+    expect(canRead(limits, paramsFor('antigravity'))).toBe(true);
+  });
+});
+
+describe('the one project folder of a turn', () => {
+  const PLACES: Array<[string, string]> = [
+    [`${HOME}/Documents/work/app`, `${HOME}/Documents/work/other/a.txt`],
+    [`${HOME}/Desktop/app`, `${HOME}/Desktop/other.txt`],
+    [`${HOME}/code/app`, `${HOME}/code/other/a.txt`],
+    [`${HOME}/app`, `${HOME}/other/a.txt`],
+    [`${USERS}/Shared/team/app`, `${USERS}/Shared/team/other/a.txt`],
+    ['/Volumes/disk/app', '/Volumes/disk/other/a.txt'],
+  ];
+
+  it.each(PLACES)('opens %s and nothing next to it', (projectDir, neighbour) => {
+    for (const provider of CLIS) {
+      const closed = paramsFor(provider);
+      const open = paramsFor(provider, { projectDir });
+      expect(canRead(`${projectDir}/src/a.ts`, open)).toBe(true);
+      expect(canRead(neighbour, open)).toBe(false);
+      expect(canRead(path.dirname(projectDir), open)).toBe(path.dirname(projectDir) === HOME);
+      expect(canWrite(`${projectDir}/src/a.ts`, open)).toBe(false);
+      // The CLIs resolve links, which needs stat() on every folder on the way.
+      for (let dir = projectDir; dir !== '/'; dir = path.dirname(dir)) expect(canStat(dir, open), dir).toBe(true);
+      // Hidden folders and Library hold the CLIs themselves and their logins.
+      expect(canRead(`${HOME}/.local/share/${provider}/versions/1/bin`, open)).toBe(true);
+      expect(canRead(`${HOME}/Library/Keychains/login.keychain-db`, open)).toBe(true);
+      expect(canRead(`${HOME}/.ssh/id_rsa`, open)).toBe(false);
+      if (/Documents|Desktop/.test(projectDir)) expect(canRead(`${projectDir}/src/a.ts`, closed)).toBe(false);
+    }
+  });
+
+  it('keeps files with passwords or keys closed in it', () => {
+    const projectDir = `${HOME}/Documents/app`;
+    const params = paramsFor('claude', { projectDir });
+    const secrets = [
+      '.env', '.env.local', 'api/.env.production', 'server.pem', 'certs/site.key', 'id_rsa', 'keys/id_ed25519.pub',
+      '.git/config', 'vendor/x/.git/config', '.npmrc', '.netrc', 'credentials.json', '.aws/credentials', '.ssh/known_hosts',
+    ];
+    expect(secrets.filter((name) => canRead(`${projectDir}/${name}`, params))).toEqual([]);
+    const ordinary = ['.git/HEAD', '.gitignore', 'src/environment.ts', 'docs/keys.md', 'src/credentials.ts', 'package.json'];
+    expect(ordinary.filter((name) => !canRead(`${projectDir}/${name}`, params))).toEqual([]);
+  });
+
+  it('repeats the list in secret-files.ts exactly', () => {
+    const rule = PROFILE.find(
+      (r) => Array.isArray(r) && r[0] === 'deny' && r[1] === 'file-read-data' && r[2] === 'file-read-xattr',
+    ) as Expr[];
+    const any = ((rule[3] as Expr[])[2] as Expr[]).slice(1) as Array<['regex', { regex: string }]>;
+    expect(any.map(([, value]) => value.regex)).toEqual([...SECRET_PATH_PATTERNS]);
+  });
+
+  it('keeps the data folder closed when AI-Collab itself is the project', () => {
+    for (const provider of CLIS) {
+      const params = paramsFor(provider, { projectDir: REPO });
+      expect(canRead(`${REPO}/src/server/config.ts`, params)).toBe(true);
+      expect(canRead(`${REPO}/.env`, params)).toBe(false);
+      expect(canRead(`${DATA}/ai-collab.db`, params)).toBe(false);
+      expect(canWrite(`${REPO}/src/server/config.ts`, params)).toBe(false);
+      for (const other of ALL) {
+        expect(canRead(`${WRITE_DIRS[other]}/x`, params)).toBe(other === provider);
+        expect(canWrite(`${WRITE_DIRS[other]}/x`, params)).toBe(other === provider);
+      }
+    }
+  });
+
+  it('is not writable in the folder for temporary files either', () => {
+    const params = paramsFor('claude', { projectDir: '/private/var/folders/xy/T/app' });
+    expect(canWrite('/private/var/folders/xy/T/x', params)).toBe(true);
+    expect(canWrite('/private/var/folders/xy/T/app/x', params)).toBe(false);
+    expect(canRead('/private/var/folders/xy/T/app/x', params)).toBe(true);
+  });
+
+  it('leaves the folder around it open when the CLI itself is installed there', () => {
+    const params = paramsFor('claude', { projectDir: `${HOME}/tools/app`, binary: `${HOME}/tools/node/bin/claude` });
+    expect(canRead(`${HOME}/tools/node/lib/cli.js`, params)).toBe(true);
+    const system = paramsFor('claude', { projectDir: '/opt/app' });
+    expect(canRead('/opt/homebrew/bin/node', system)).toBe(true);
+  });
+
+  it('refuses a folder that holds the home folder or the work folder', () => {
+    for (const projectDir of [USERS, HOME, `${HOME}/.ai-collab`]) {
+      expect(() => paramsFor('claude', { projectDir }), projectDir).toThrow(/smaller folder/);
+    }
+  });
+});
+
+it('hands every parameter that the profile uses to sandbox-exec', async () => {
+  const wrapped = await wrapWithSeatbelt({
+    mode: 'strict',
+    binary: '/usr/bin/env',
+    argv: ['x'],
+    provider: 'grok',
+    homeDir: HOME,
+    sandboxDir: `${HOME}/.ai-collab/sandbox`,
+    appDataDir: DATA,
+    repoDir: REPO,
+    tmpDir: '/private/var/folders/xy/T',
+    providerWriteDir: WRITE_DIRS.grok,
+    projectDir: `${HOME}/Documents/app`,
+    probeResult: { available: true },
+  });
+  const given = wrapped.args.filter((_, i) => wrapped.args[i - 1] === '-D').map((v) => v.split('=')[0]);
+  const used = new Set(fs.readFileSync(DEFAULT_SEATBELT_PROFILE_PATH, 'utf8').match(/(?<=\(param ")\w+/g));
+  expect([...used].filter((name) => !given.includes(name))).toEqual([]);
+  expect(given.filter((name) => !used.has(name!))).toEqual([]);
+  expect(wrapped.args).toContain(`PROJECT_DIR=${HOME}/Documents/app`);
+  expect(wrapped.args).toContain(`DENY_SIBLING_3=${WRITE_DIRS.codex}`);
+});

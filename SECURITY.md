@@ -56,15 +56,32 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 - iOS Shortcuts / Action Button automation (`POST /api/shortcuts/ask`) requires Layer 1 Tailscale Identity **and** a dedicated, revocable SHA-256-hashed scoped bearer token restricted strictly to thread/run creation (never admin, export, or token management).
 - `AI_COLLAB_DEV_NO_AUTH=true` is strictly for local `dev:mock` testing on loopback and must never be enabled for Tailscale or remote access.
 
-### 4. Chat-Only, Tool-Less Child CLI Defaults
-- In v1, AI-Collab invokes provider CLIs (`claude`, `agy`, `grok`) strictly in **non-interactive, chat-only, tool-less modes**—no shell execution, no file editing, no MCP servers, and no slash commands.
+### 4. Chat Only by Default, Read-Only Access When You Switch It On
+- AI-Collab invokes provider CLIs (`claude`, `agy`, `grok`) in **non-interactive** modes, and a turn is **chat only** unless you gave the agent access: it gets no tools at all.
+- You can give an agent two things, separately: **web search**, and **reading the files of one project folder**. Nothing else can be switched on. Running commands, changing files, MCP servers, subagents, slash commands and opening web pages stay off in every turn.
+- Each limit is set on the command line of the CLI, and checked again while its answer arrives. When a CLI reports that it did something the turn does not allow, AI-Collab stops the turn and shows an error instead of the answer. That second check depends on what the CLI reports, so it is a safety net and not the lock itself.
+
+  | | Chat only | Web search | Files of one folder |
+  | :--- | :--- | :--- | :--- |
+  | **Claude** | `--tools ""` | `WebSearch`, never `WebFetch` | `Read`, `Grep`, `Glob` with `--add-dir <folder>` in `dontAsk` mode, which refuses other paths |
+  | **Grok** | `--deny '*'` and a config that denies every tool | `web_search`, never `web_fetch` | `read_file`, `list_dir`, `grep`; a script from AI-Collab decides about every call, and a call is refused when the script cannot run |
+  | **Antigravity** | Default mode and a settings file that denies commands, file access, MCP, web pages and web search | the same file with `search_web` allowed | the same file with `read_file` allowed for the folder |
+
+- **Files with passwords or keys stay closed** in a project folder: `.env` and `.env.*`, `*.pem`, `*.key`, SSH keys, `.npmrc`, `.netrc`, `.git/config`, credentials files and a few more. The list is in `src/server/sandbox/secret-files.ts`. It goes by name, so a password in an ordinary file such as `notes.txt` can be read.
+- **Links** in the folder that lead outside it do not open what they point at.
+- What an agent reads is sent to its provider, like the text of your prompt. Files and search results can contain text that tries to give the agent instructions. It still cannot do more than the table above allows, but its answer can be influenced. With web search and files both switched on, words from a file can end up in a search query.
+- **What was tested.** The limits for Claude were tested with Claude Code 2.1.358 and those for Grok with Grok 1.0.116 against a stand-in server, both on Linux. **Antigravity could not be tested**: its flags and rules follow its published changelog. If `agy` rejects them, the turn ends with an error; versions before 1.5.8 can only chat. Run `npm run doctor -- --check-access` on your Mac to test all of them with a harmless file. It uses two short model calls per CLI.
 - All subprocesses are spawned with `shell: false`, detached process groups (`-pgid` reaping), and prompts streamed via **`stdin`** (preventing `--flag` injection, shell metacharacter interpretation, `ARG_MAX` truncation, and prompt leakage in `ps`).
 - Child processes receive a **minimal allowlisted environment** (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR`, plus only that specific adapter's required variables). Unrelated cloud credentials (`AWS_*`, `GH_TOKEN`, `SSH_AUTH_SOCK`) and sibling provider API keys are never inherited. AI-Collab does not use `SESSION_SECRET` or `VAPID_PRIVATE_KEY` environment variables; session cookies are hashed in SQLite, the Mac CLI token lives in `data/cli-token`, and the Web Push VAPID keypair is auto-generated into `data/vapid.json`.
-- Child processes execute inside an empty external sandbox working directory (`~/.local/state/ai-collab/sandbox`, `0700`, non-symlink) placed outside this repository so CLIs walking parent directories cannot discover `.git`, `.env`, `CLAUDE.md`, or `.mcp.json`.
+- Every turn, with or without access, runs with an empty working folder: child processes execute inside an empty external sandbox working directory (`~/.local/state/ai-collab/sandbox`, `0700`, non-symlink) placed outside this repository so CLIs walking parent directories cannot discover `.git`, `.env`, `CLAUDE.md`, or `.mcp.json`.
 
 ### 5. macOS Seatbelt Isolation (`sandbox-exec`)
 - On macOS, child CLI processes are wrapped in a static, parameterized **targeted-deny Seatbelt profile** (`src/server/sandbox/cli-chat.sb`) using canonicalized `fs.realpathSync` `-D` parameters (never string-interpolated profiles).
-- The profile denies filesystem writes outside narrow temp/cache paths and explicitly denies reads of sensitive user and runtime locations including `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.config/gh`, `~/Documents`, `~/Desktop`, AI-Collab's `data/ai-collab.db` and `.env`, and **sibling provider configuration directories** (for example, `claude` cannot read `data/grok-home` and `grok` cannot read `~/.claude`).
+- The profile denies filesystem writes outside narrow temp/cache paths and explicitly denies reads of sensitive user and runtime locations: SSH, cloud, Docker and package registry logins, `~/.config`, shell and tool histories, `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, mail, messages, browser profiles, iCloud Drive and other cloud drives, AI-Collab's `data/ai-collab.db` and `.env`, and **sibling provider configuration directories** (for example, `claude` cannot read `data/grok-home` and `grok` cannot read `~/.claude`).
+- It is a list of closed places, not of open ones. Other folders in your home folder, for example `~/code`, are not closed by it in chat-only turns. There the limits in section 4 apply alone.
+- **The project folder** of a turn is opened for reading, also when it is in `~/Documents` or `~/Desktop`, and never for writing. Files with passwords or keys in it stay closed. The folders next to it are closed too, unless the CLI itself is installed there or the project is outside your home folder and other disks.
+- Each CLI can still read what its login needs: Claude `~/.claude`, `~/.claude.json` and the Keychain files; Antigravity `~/.gemini/antigravity-cli`, `~/.gemini/config` and the Keychain files; Grok only its own folder under `data/`. The Keychain files stay readable for all three, because macOS also uses them to check certificates. Their contents are encrypted, and macOS decides which program may use an entry.
+- The rules of the profile are covered by tests that evaluate them outside macOS. The profile with these additions has not run on a Mac yet; `npm run doctor -- --check-access` does that.
 - Use `SANDBOX_MODE=strict` under `launchd` in production; `SANDBOX_MODE=auto` is supported for already-sandboxed development shells where macOS Seatbelt cannot nest.
 
 ### 6. Personal Single-User CLI Subscription Auth / ToS Boundary vs. Multi-User API Keys
@@ -75,9 +92,9 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 
 ### 7. Zero Standalone-App Pollution
 - AI-Collab stores all conversation history, briefs, profiles, and metadata exclusively in its own `0600` local SQLite database (`data/ai-collab.db`).
-- **Claude CLI** runs with `--no-session-persistence --setting-sources "" --tools ""`, writing zero files to `~/.claude/projects`.
-- **Antigravity CLI** runs via `agy --print=<prompt>` in headless chat-only mode without touching `Antigravity.app` conversations.
-- **Grok CLI** runs with an isolated `GROK_HOME` under `data/grok-home/` with every tool denied, both by a rule in its isolated `config.toml` and by the `--deny '*'` flag on each run, keeping `~/.grok` and standalone Grok apps untouched.
+- **Claude CLI** runs with `--no-session-persistence --setting-sources ""`, writing zero files to `~/.claude/projects` and ignoring your own Claude settings, hooks and `CLAUDE.md` files.
+- **Antigravity CLI** runs via `agy --print=<prompt>` in headless mode without touching `Antigravity.app` conversations. Its limits are in settings files in `data/antigravity-home/`, passed with `--settings`, so your own `~/.gemini` settings are not changed. `agy` still reads them, hooks included, and keeps its own record of headless runs in `~/.gemini/antigravity-cli`.
+- **Grok CLI** runs with an isolated `GROK_HOME` under `data/grok-home/`. Chat-only turns deny every tool, both by a rule in its isolated `config.toml` and by the `--deny '*'` flag on each run. Turns with access use a second folder, `data/grok-home/access/`, with their own rules. Grok normally also loads hooks, MCP servers, rules and skills that were set up for Claude Code, Cursor or Codex; AI-Collab switches that off. `~/.grok` and standalone Grok apps stay untouched.
 
 ### 8. Browser, Data & Push Hygiene
 - **Strict CSP:** Zero `'unsafe-inline'`, `default-src 'none'`, `frame-ancestors 'none'`, `object-src 'none'`, `Referrer-Policy: no-referrer`.
@@ -95,4 +112,5 @@ Before hosting AI-Collab for daily mobile use:
 2. Confirm Funnel is not enabled on AI-Collab's Serve port (`tailscale funnel status`). An unrelated Funnel on another port should stay off AI-Collab; if 443 is occupied, use `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
 3. Confirm `AI_COLLAB_DEV_NO_AUTH=false`, `ALLOW_NON_LOOPBACK=false`, and `SANDBOX_MODE=strict` (under `launchd`).
 4. Confirm `TAILSCALE_ALLOWED_LOGINS` is restricted exclusively to your own Tailscale login.
-5. Periodically audit paired devices and automation tokens via the Settings UI or `npm run auth:revoke`.
+5. Before you give agents access to files or web search, and after updating a CLI, run `npm run doctor -- --check-access` and confirm that every line passes.
+6. Periodically audit paired devices and automation tokens via the Settings UI or `npm run auth:revoke`.

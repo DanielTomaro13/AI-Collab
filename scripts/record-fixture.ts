@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
+import { writeAgyAccessSettings } from '../src/server/adapters/antigravity-access.js';
 import { buildGrokCliArgs, ensureIsolatedGrokHome } from '../src/server/adapters/grok.js';
 import {
   resolveBinaryOnPath,
@@ -12,7 +13,11 @@ import {
 } from '../src/server/adapters/process-runner.js';
 import { redactSecrets, scanForSecrets } from '../src/server/hooks/secret-guard.js';
 import { redactString } from '../src/server/logger.js';
-import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
+import {
+  ensureExternalSandboxDir,
+  ensureIsolatedProviderDir,
+  wrapWithSeatbelt,
+} from '../src/server/sandbox/seatbelt.js';
 import { SafeModelIdSchema, type ProviderId } from '../src/shared/types.js';
 
 type FixtureProvider = 'claude' | 'agy' | 'grok';
@@ -227,15 +232,17 @@ function buildCliInvocation(
   }
 
   if (fp === 'agy') {
+    const agyHomeDir = ensureIsolatedProviderDir(config.paths.antigravityHomeDir, 'antigravity');
     return {
       binary: resolved,
       args: buildAgyCliArgs({
         model,
         printTimeoutSec: 60,
         prompt,
+        limits: { settingsPath: writeAgyAccessSettings(agyHomeDir, undefined, sandboxDir) },
       }),
       extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
-      providerWriteDir: path.join(os.homedir(), '.antigravity'),
+      providerWriteDir: agyHomeDir,
     };
   }
 

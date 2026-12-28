@@ -18,6 +18,8 @@ export interface ProviderCapabilities {
     fast: string;
     deep: string;
   };
+  /** What the adapter can switch on. Absent means chat only. */
+  access?: { web: boolean; files: boolean };
 }
 
 export interface ProviderAdapter {
@@ -35,6 +37,8 @@ Every `streamTurn(req)` async generator yields normalized events:
 - `{ type: 'init', provider, transport, model }` — emitted once the CLI/API identifies the active model.
 - `{ type: 'thinking_delta', text }` — optional incremental reasoning/thinking tokens.
 - `{ type: 'text_delta', text }` — incremental Markdown response tokens.
+- `{ type: 'activity', activity: { kind, outcome, detail? } }` — one finished tool call: a web search, or reading, listing or searching files. `outcome` is `used`, `refused` or `failed`. `detail` holds the search words or a path relative to the project folder, never a full path.
+- `{ type: 'citation', citation: { url, title? } }` — a web page the answer is based on.
 - `{ type: 'rate_limit', status: 'allowed' | 'limited', rateLimitType?, resetsAtMs?, message? }` — structured quota telemetry (never treat `status: 'allowed'` as an error!).
 - `{ type: 'usage', usage: { inputTokens?, outputTokens?, cachedTokens?, costUsd? } }` — token and cost accounting.
 - `{ type: 'done', fullText, thinking, durationMs, ttftMs?, usage? }` — normal terminal frame.
@@ -58,10 +62,13 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
    - Runs every CLI inside `~/.local/state/ai-collab/sandbox` (`0700`, verified non-symlink, strictly outside the repository working directory) so coding CLIs walking *up* parent directories never discover `.git`, `.env`, `CLAUDE.md`, or `.mcp.json`.
 4. **Targeted-Deny macOS Seatbelt (`wrapWithSeatbelt()`):**
    - Wraps invocations with `/usr/bin/sandbox-exec -f cli-chat.sb -D HOME_DIR=... ... -- <binary> ...argv` using `fs.realpathSync()`-canonicalized paths.
-   - Globally blocks writes outside `SANDBOX_DIR`, `TMP_DIR`, and `PROVIDER_WRITE_DIR`; blocks reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.config/gh`, `~/Documents`, `~/Desktop`, `data/` (`ai-collab.db`, `.env`), repo files, and sibling provider config dirs.
+   - Globally blocks writes outside `SANDBOX_DIR`, `TMP_DIR`, `PROVIDER_WRITE_DIR` and the CLI's login folder; blocks reads of logins, histories, personal folders, browser profiles and cloud drives (the full list is in `cli-chat.sb`), `data/` (`ai-collab.db`, `.env`), repo files, and sibling provider config dirs.
+   - `projectDir` opens the one project folder of a turn for reading, also inside `~/Documents`, without the files in `secret-files.ts`. Its neighbours are closed.
+   - The last rule that matches decides. `tests/sandbox-access.test.ts` evaluates the profile that way for each CLI; extend it when you add a rule or a parameter.
 5. **Detached Process Group Reaping (`-pgid`) & Caps:**
    - Spawns with `detached: true` and registers `{ pid, pgid, runId, provider, cmdBasename }` in SQLite `active_processes` for boot-time crash recovery.
-   - Enforces `StringDecoder('utf8')` NDJSON framing, `2 MB` stdout / `64 KB` stderr caps, dual wall-clock (`WALL_TIMEOUT_MS`, default `180s`) and inactivity-stall (`STALL_TIMEOUT_MS`, default `60s`) timeouts, and sends `SIGTERM` → `3s` grace → `SIGKILL` to `-pgid` (canceling the escalation timer on `exit` to avoid PID-reuse races).
+   - Any output counts as progress for the stall timer, so tool use keeps a turn alive.
+   - Enforces `StringDecoder('utf8')` NDJSON framing, `2 MB` stdout (`24 MB` for turns with access, whose streams contain what the agent read) / `64 KB` stderr caps, dual wall-clock (`WALL_TIMEOUT_MS`, default `180s`) and inactivity-stall (`STALL_TIMEOUT_MS`, default `60s`) timeouts, and sends `SIGTERM` → `3s` grace → `SIGKILL` to `-pgid` (canceling the escalation timer on `exit` to avoid PID-reuse races).
 6. **Per-Provider & Global Concurrency Semaphores:**
    - `MAX_CONCURRENT_PER_PROVIDER` (default `2`) prevents concurrent invocations of the same CLI from racing on macOS Keychain OAuth token refreshes; `MAX_CONCURRENT_CHILDREN` (default `6`) caps total active subprocesses.
 
@@ -71,9 +78,30 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 
 | Provider | CLI Invocation Strategy | App-Isolation Mechanism | API Fallback |
 | :--- | :--- | :--- | :--- |
-| **Claude** (`src/server/adapters/claude.ts`) | `claude -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence --no-chrome --disable-slash-commands --strict-mcp-config --setting-sources "" --tools "" --system-prompt "<lean>" --effort <low\|high> --fallback-model <id>` | `--no-session-persistence --setting-sources "" --tools ""` writes **zero** files to `~/.claude/projects`. | Anthropic Messages API (`ANTHROPIC_API_KEY`) |
-| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=1 agy --output-format stream-json --disable-slash-commands --print-timeout 180s --model <fast\|deep> --print=<prompt>` (`--print-timeout` is a Go duration with an `s` suffix and defaults to **180s** from `WALL_TIMEOUT_MS=180000`; `--model` is always passed; `--print=<prompt>` is last so a leading `-` is safe) | Headless `agy --print=<prompt>` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. CLI mode sets `supportsImages: false`. | Gemini API (`GEMINI_API_KEY`) |
+| **Claude** (`src/server/adapters/claude.ts`) | `claude -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence --no-chrome --disable-slash-commands --strict-mcp-config --setting-sources "" --tools "" --system-prompt-file <file> --effort <low\|high> --fallback-model <id>` | `--no-session-persistence --setting-sources ""` writes **zero** files to `~/.claude/projects`. | Anthropic Messages API (`ANTHROPIC_API_KEY`) |
+| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=1 agy --output-format stream-json --disable-slash-commands --print-timeout 180s --model <fast\|deep> --mode default --settings <limits file> --print=<prompt>` (`--print-timeout` is a Go duration with an `s` suffix and defaults to **180s** from `WALL_TIMEOUT_MS=180000`; `--model` is always passed; `--print=<prompt>` is last so a leading `-` is safe) | Headless `agy --print=<prompt>` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. CLI mode sets `supportsImages: false`. | Gemini API (`GEMINI_API_KEY`) |
 | **Grok** (`src/server/adapters/grok.ts`) | `GROK_HOME="<data>/grok-home" GROK_SUBAGENTS=0 grok -p --model <fast\|deep> --output-format streaming-json --permission-mode dontAsk --deny '*' --tools todo_write --disallowed-tools todo_write,search_tool,use_tool --disable-web-search --no-alt-screen --no-auto-update --cwd "<sandbox>"` (the tool flags together leave the model with no tools) | Isolated `0700` `data/grok-home` with a deny-all `config.toml` (`[permission]` with `rules = [{ action = "deny" }]`), checked before every run. A file an earlier version generated is upgraded in place; one you edited is kept while it still has that rule, and otherwise saved as `config.toml.bak` and replaced. Login data in the folder is not touched; keeps `~/.grok` and Grok apps untouched. `AI_COLLAB_GROK_HOME_DIR` selects another folder; the sandbox then closes that folder to the other providers. | xAI Chat Completions API (`XAI_API_KEY`) |
+
+The commands in the table are those of a chat-only turn.
+
+### What an agent may use (`AdapterTurnRequest.access`)
+
+`access` is absent for a chat-only turn. Otherwise it holds `web: boolean` and `projectDir: string | null`, a canonical path. The working directory stays the empty sandbox folder, so `withFolderNote()` in `tool-use.ts` adds the project path to the system prompt.
+
+- **Claude** (`buildClaudeAccessArgs`): `--tools` lists `Read,Grep,Glob` and/or `WebSearch`. `--permission-mode dontAsk` refuses whatever is not allowed, `--add-dir` allows the folder, and `--settings` carries deny rules for every other tool, the secret files and the sandbox folder. Claude Code resolves links before it applies these rules.
+- **Grok** (`grok-access.ts`): Grok reads any file without asking, and its rules can close paths but cannot open just one folder. Turns with access therefore use a second home, `data/grok-home/access`, with deny rules and a `PreToolUse` hook. The hook is a small script that refuses each call outside the folder, with `failClosed = true`. Grok's own guide says that it holds hooks back in a folder it does not trust, so `GROK_FOLDER_TRUST=0` is set; a company that manages Grok can override that, and then only the check in `ToolLog` is left. `GROK_AUTH_PATH` points at the login in the main home. `--tools` offers `read_file,list_dir,grep` and/or `web_search`. All Grok runs set `GROK_CLAUDE_*`, `GROK_CURSOR_*` and `GROK_CODEX_*` to `0`, so Grok does not load hooks or MCP servers of other assistants.
+- **Antigravity** (`antigravity-access.ts`): every turn passes `--mode default`, because since 1.5.7 a headless `agy` starts in Auto mode, and `--settings` with a generated file in `data/antigravity-home` (`0600`, written again when it differs, one file per set of limits). Deny rules win in every mode. What `agy` would have to ask about is refused in headless runs. `--sandbox` is not passed, because it may fail inside the macOS sandbox.
+  - Versions before 1.5.8 are not known to take `--settings`. They chat with `--mode default` alone, and a turn with access ends with an error that asks for `agy update`.
+  - If `agy` rejects a flag or the file, or its first event reports Auto mode, the turn ends with `SANDBOX_ERROR` and the fix.
+  - No `agy` was available while this was written. The flags, the rule names (`search_web`, `read_file`, `command`, …) and the version numbers come from its changelog. The names of the fields in its tool events are not documented there, so the parser accepts several.
+
+`ToolLog` in `tool-use.ts` is shared by the three adapters:
+
+- It turns finished tool calls into `activity` events and web results into `citation` events (the pages the answer names, or else the first five results).
+- Short texts before a tool call ("Let me look at the file") go to `thinking_delta` instead of the answer. For that, the first 240 characters of each text are held back in turns with access; a longer text is part of the answer. With a JSON schema, everything before a tool call is kept out.
+- It compares every finished call with the access of the turn. A call that should have been refused ends the turn with `SANDBOX_ERROR`.
+
+`npm run doctor -- --check-access` runs each installed CLI twice with a harmless test file: once chat only, once with access to the folder next to it. This uses two short model calls per CLI, so it is not part of the normal check.
 
 ### Why Claude Uses `stream-json` and NEVER `--bare` in Subscription Mode
 - **`--output-format stream-json --verbose --include-partial-messages`** emits true token-by-token `stream_event` deltas (both `text_delta` and `thinking_delta`), token usage, and structured `rate_limit_event` frames over NDJSON.
@@ -159,7 +187,8 @@ Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
 - Declare accurate `capabilities` (`supportsImages`, `supportsJsonSchema`, `models: { fast, deep }`). Auto routing reads both flags from live `ProviderHealth` (see Section 5).
 - Export a pure NDJSON/SSE line parser (e.g., `parse<Provider>NdjsonLine(line, opts)`) so golden fixture tests can exercise it without spawning external binaries.
 - For CLI transports:
-  - Resolve the binary with `resolveBinaryOnPath()` and verify chat-only, zero-tool flags.
+  - Resolve the binary with `resolveBinaryOnPath()` and verify that a turn without `access` has no tools.
+  - Set `capabilities.access` only when the CLI can be limited to web search and one folder. Use `ToolLog` for its tool events and `SECRET_GLOBS` for its deny rules.
   - Canonicalize paths and wrap with `wrapWithSeatbelt()` (add any provider-specific read/write isolation directory to `resolveSiblingDenyDirs()` in `src/server/sandbox/seatbelt.ts`).
   - Pass prompts via `runNdjsonProcess({ prompt, ... })` (`stdin`, `shell: false`, scrubbed `env`) unless the CLI requires an argv form such as Antigravity `--print=<prompt>`.
 - For local/cloud HTTP APIs (e.g., Ollama on `http://127.0.0.1:11434` or OpenRouter):

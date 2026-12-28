@@ -24,7 +24,17 @@ import {
   resolveBinaryOnPath,
   runNdjsonProcess,
 } from './process-runner.js';
+import {
+  AGY_TOO_OLD_MESSAGE,
+  agyLimitsRejected,
+  agyModeProblem,
+  agyTakesSettings,
+  AgyToolReader,
+  isAgyToolStep,
+  writeAgyAccessSettings,
+} from './antigravity-access.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
+import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -36,12 +46,6 @@ const ANTIGRAVITY_API_MODEL_FALLBACKS: Record<string, string> = {
 export interface AgyParseOptions {
   hasStreamedText?: boolean;
   hasStreamedThinking?: boolean;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function asFiniteNumber(value: unknown): number | undefined {
@@ -183,12 +187,14 @@ function isAgyErrorStatus(status: string): boolean {
  * `--print-timeout` must be a Go duration (`180s`); the prompt is passed as
  * `--print=<prompt>` so a leading `-` is never consumed as a flag. Bare `-p`
  * plus stdin fails on 1.6.4 because `-p`/`--print` takes a string argument.
+ * `limits.settingsPath` is null for versions that have no `--settings`.
  */
 export function buildAgyCliArgs(opts: {
   model: string;
   printTimeoutSec: number;
   prompt: string;
   jsonSchema?: unknown;
+  limits?: { settingsPath: string | null };
 }): string[] {
   const timeoutSec = Math.max(10, Math.ceil(opts.printTimeoutSec));
   const cliArgs: string[] = [
@@ -200,6 +206,11 @@ export function buildAgyCliArgs(opts: {
     '--model',
     opts.model,
   ];
+  if (opts.limits) {
+    // Since 1.5.7 agy starts in Auto mode, which runs commands and reads files without asking.
+    cliArgs.push('--mode', 'default');
+    if (opts.limits.settingsPath) cliArgs.push('--settings', opts.limits.settingsPath);
+  }
   if (opts.jsonSchema !== undefined) {
     cliArgs.push('--json-schema', JSON.stringify(opts.jsonSchema));
   }
@@ -309,7 +320,7 @@ export function parseAgyNdjsonLine(
           : '';
     const stepType = typeof step.step_type === 'string' ? step.step_type.toLowerCase() : '';
 
-    if (stepType === 'user_input') {
+    if (stepType === 'user_input' || isAgyToolStep(step)) {
       const usage = extractAgyUsage(obj.usage ?? step.usage, obj.cost_usd);
       if (usage) {
         events.push({ type: 'usage', usage });
@@ -471,6 +482,8 @@ export class AntigravityCliAdapter implements ProviderAdapter {
 
   private readonly config: AppConfig;
   private readonly logger?: Logger;
+  /** Whether the installed agy takes a settings file, by path and time of its binary. */
+  private readonly takesSettings = new Map<string, boolean>();
 
   constructor(config: AppConfig, logger?: Logger) {
     this.config = config;
@@ -478,6 +491,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: true,
+      access: { web: true, files: true },
       models: {
         fast: config.providers.antigravity.models.fast,
         deep: config.providers.antigravity.models.deep,
@@ -504,8 +518,22 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       hasApiFallback: Boolean(this.config.providers.antigravity.apiKey),
       capabilities: this.capabilities,
       lastCheckedAt: Date.now(),
-      ...(probe.error ? { detail: probe.error } : {}),
+      ...(probe.error
+        ? { detail: probe.error }
+        : agyTakesSettings(probe.version) === false
+          ? { detail: `Chat only. ${AGY_TOO_OLD_MESSAGE}` }
+          : {}),
     };
+  }
+
+  private async supportsSettings(binary: string): Promise<boolean> {
+    const key = `${binary}:${fs.statSync(binary, { throwIfNoEntry: false })?.mtimeMs ?? 0}`;
+    const known = this.takesSettings.get(key);
+    if (known !== undefined) return known;
+    const probe = await probeCliBinary(binary, { extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } });
+    const answer = agyTakesSettings(probe.version);
+    if (answer !== null) this.takesSettings.set(key, answer);
+    return answer ?? true;
   }
 
   async *streamTurn(
@@ -557,16 +585,37 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
     const printTimeoutSec = Math.max(10, Math.ceil(wallTimeoutMs / 1000));
 
-    // Strictly uses `agy --print=<prompt>` one-shot CLI — NEVER calls Antigravity.app ConversationService.
-    const cliArgs = buildAgyCliArgs({
-      model,
-      printTimeoutSec,
-      prompt: buildAgyPrintPrompt(req),
-      ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
-    });
+    const usesTools = Boolean(req.access?.web || req.access?.projectDir);
+    const withSettings = await this.supportsSettings(resolvedBinary);
+    if (usesTools && !withSettings) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.SANDBOX_ERROR,
+        message: AGY_TOO_OLD_MESSAGE,
+        retryable: false,
+      };
+      return;
+    }
 
     let wrapped;
     try {
+      const agyHomeDir = ensureIsolatedProviderDir(
+        this.config.paths.antigravityHomeDir,
+        'antigravity',
+      );
+      // Strictly uses `agy --print=<prompt>` one-shot CLI — NEVER calls Antigravity.app ConversationService.
+      const cliArgs = buildAgyCliArgs({
+        model,
+        printTimeoutSec,
+        prompt: buildAgyPrintPrompt({
+          prompt: req.prompt,
+          systemPrompt: withFolderNote(req.systemPrompt, req.access),
+        }),
+        ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
+        limits: {
+          settingsPath: withSettings ? writeAgyAccessSettings(agyHomeDir, req.access, sandboxDir) : null,
+        },
+      });
       wrapped = await wrapWithSeatbelt({
         mode: this.config.sandboxMode,
         binary: resolvedBinary,
@@ -576,10 +625,8 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         appDataDir: this.config.paths.dataDir,
         grokHomeDir: this.config.paths.grokHomeDir,
         repoDir: process.cwd(),
-        providerWriteDir: ensureIsolatedProviderDir(
-          this.config.paths.antigravityHomeDir,
-          'antigravity',
-        ),
+        providerWriteDir: agyHomeDir,
+        projectDir: req.access?.projectDir,
       });
     } catch (err) {
       yield {
@@ -600,6 +647,22 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
     let limitedResetsAtMs: number | undefined;
+    const reader = new AgyToolReader();
+    const tools = new ToolLog('Antigravity', req.access, {
+      structured: Boolean(req.access && req.jsonSchema),
+    });
+    const answer = (text: string): AdapterEvent[] => {
+      if (!text) return [];
+      if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+      fullText += text;
+      return [{ type: 'text_delta', text }];
+    };
+    const stop = (message: string): AdapterEvent => ({
+      type: 'error',
+      code: ERROR_CODES.SANDBOX_ERROR,
+      message,
+      retryable: false,
+    });
 
     for await (const ev of runNdjsonProcess({
       command: wrapped.command,
@@ -617,13 +680,20 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       stallTimeoutMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
+      ...(usesTools ? { maxStdoutBytes: TOOL_TURN_MAX_STDOUT_BYTES } : {}),
     })) {
       if (ev.type === 'line') {
+        const modeProblem = agyModeProblem(ev.line, req.access);
+        if (modeProblem) {
+          yield stop(modeProblem);
+          return;
+        }
+        const steps = reader.read(ev.line);
         const parsedEvents = parseAgyNdjsonLine(ev.line, {
-          hasStreamedText: fullText.trim().length > 0,
+          hasStreamedText: (fullText + tools.pending).trim().length > 0,
           hasStreamedThinking: thinking.length > 0,
         });
-        if (parsedEvents.length === 0) unread.add(ev.line);
+        if (parsedEvents.length === 0 && steps.length === 0) unread.add(ev.line);
         for (const pe of parsedEvents) {
           if (pe.type === 'init') {
             if (!emittedInit) {
@@ -635,9 +705,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
               emittedInit = true;
               yield { type: 'init', provider: 'antigravity', transport: 'cli-oneshot', model };
             }
-            if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
-            fullText += pe.text;
-            yield pe;
+            yield* answer(tools.text(pe.text));
           } else if (pe.type === 'thinking_delta') {
             if (!emittedInit) {
               emittedInit = true;
@@ -659,8 +727,14 @@ export class AntigravityCliAdapter implements ProviderAdapter {
             yield pe;
           }
         }
+        for (const event of steps.flatMap((step) => tools.apply(step))) {
+          if (event.type === 'thinking_delta') thinking += event.text;
+          yield event;
+          if (event.type === 'error') return;
+        }
         continue;
       }
+      yield* answer(tools.flush());
 
       if (ev.terminationReason === 'aborted') {
         if (!hadError) {
@@ -698,7 +772,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         yield {
           type: 'error',
           code: ERROR_CODES.CLI_PARSE_ERROR,
-          message: 'Antigravity CLI exceeded maximum stdout size cap (2 MB).',
+          message: 'Antigravity CLI exceeded maximum stdout size cap.',
           retryable: false,
         };
         return;
@@ -716,6 +790,13 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       }
 
       if (hadError) {
+        return;
+      }
+
+      const rejected = agyLimitsRejected(ev.stderr);
+      if (rejected) {
+        this.logger?.warn('antigravity_limits_rejected', { exitCode: ev.code });
+        yield stop(rejected);
         return;
       }
 
@@ -763,6 +844,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         yield { type: 'init', provider: 'antigravity', transport: 'cli-oneshot', model };
       }
 
+      yield* tools.citations(fullText);
       yield {
         type: 'done',
         fullText,
