@@ -110,7 +110,7 @@ describe('what each agent is doing', () => {
     const moved = [item('s1', 'grok', 'running')];
     const next = message({ id: 'n', kind: 'subtask', agentId: 'grok', status: 'streaming', stepRoleLabel: 's1' });
     expect(rows([stopped, next], moved, [], ['team_plan', 'subtask'])).toEqual({
-      claude: 'queued: Gave “Title s1” to Grok',
+      claude: 'free: Gave “Title s1” to Grok',
       grok: 'streaming: Writing “Title s1”, taken over from Claude',
     });
     // Its own other part goes on.

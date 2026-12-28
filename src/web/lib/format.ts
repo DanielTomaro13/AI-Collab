@@ -513,7 +513,11 @@ export type TeamAgentLiveStatus =
   | 'streaming'
   | 'done'
   | 'reassigned'
-  | 'error';
+  | 'error'
+  /** Its part went to somebody else, and nothing has come in its place yet. */
+  | 'free'
+  /** The owner stopped it. */
+  | 'stopped';
 
 export interface TeamAgentRowModel {
   agentId: ProviderId;
@@ -522,6 +526,8 @@ export interface TeamAgentRowModel {
   status: TeamAgentLiveStatus;
   /** What the agent is doing or has done, as a short sentence. */
   step: string;
+  /** Titles of its other parts that nobody works on yet. */
+  later: string[];
   /** What a waiting agent waits for, otherwise the first line it wrote. */
   snippet: string;
   /** The last thing it searched or read, while it works. */
@@ -569,9 +575,13 @@ function workItemStatusToLive(status: WorkItemRecord['status']): TeamAgentLiveSt
 function messageStatusToLive(status: MessageRecord['status']): TeamAgentLiveStatus {
   if (status === 'streaming') return 'streaming';
   if (status === 'completed') return 'done';
-  if (status === 'error' || status === 'aborted' || status === 'interrupted') return 'error';
+  if (status === 'aborted') return 'stopped';
+  if (status === 'error' || status === 'interrupted') return 'error';
   return 'queued';
 }
+
+const isOpenPart = ({ status }: WorkItemRecord) =>
+  status === 'pending' || status === 'running' || status === 'reassigned';
 
 /** Titles of the inputs a subtask that has not started is still waiting for. */
 function unfinishedInputs(
@@ -584,8 +594,7 @@ function unfinishedInputs(
   return runItems
     .filter(
       (other) =>
-        dependsOn.includes(other.subtaskId) &&
-        (other.status === 'pending' || other.status === 'running' || other.status === 'reassigned')
+        dependsOn.includes(other.subtaskId) && isOpenPart(other)
     )
     .map((other) => other.title);
 }
@@ -676,8 +685,8 @@ function describeRowStep(opts: {
     if (latest?.kind === 'team_converge' || latest?.kind === 'reply') return 'Wrote the final answer';
     return `Finished ${section}`;
   }
+  if (status === 'stopped') return item ? `You stopped its work on ${section}` : 'You stopped it';
   if (status === 'error') {
-    if (latest?.status === 'aborted') return 'Stopped';
     if (latest?.kind === 'team_review') return 'Could not check the work';
     if (latest?.kind === 'team_answer') return 'Could not answer a teammate';
     if (latest?.kind === 'team_converge') return 'Could not write the final answer';
@@ -687,7 +696,7 @@ function describeRowStep(opts: {
       : `Could not finish ${section}`;
   }
   const given = handedOver(latest, runItems);
-  if (given && item?.status !== 'pending') return `Gave “${given.title}” to ${AGENT_META[given.owner].name}`;
+  if (given && status === 'free') return `Gave “${given.title}” to ${AGENT_META[given.owner].name}`;
   return item ? `Next: ${section}` : 'Waiting for the next step';
 }
 
@@ -733,11 +742,15 @@ export function buildTeamAgentRows(opts: {
     if (working.length > 0) status = 'streaming';
     else if (live.length > 0) status = 'waiting';
     else if (waitsFor.length > 0) status = 'waiting';
-    else if (item && (phase === 'plan' || phase === 'specialists')) status = workItemStatusToLive(item.status);
-    else if (handedOver(latest, runItems)) status = 'queued';
+    else if (item && (phase === 'plan' || phase === 'specialists')) {
+      status = workItemStatusToLive(item.status);
+      if (status === 'error' && latest?.status === 'aborted') status = 'stopped';
+    } else if (handedOver(latest, runItems)) status = 'free';
     else if (latest) status = messageStatusToLive(latest.status);
     else if (item) status = workItemStatusToLive(item.status);
 
+    const hasNext = status === 'streaming' || status === 'queued' || live.length > 0;
+    const later = owned.filter((w) => w !== item && !writing.includes(w) && isOpenPart(w)).reverse();
     const kind = latest?.kind;
     const roleLabel =
       kind === 'team_converge' || (planning && agentId === lead)
@@ -764,6 +777,7 @@ export function buildTeamAgentRows(opts: {
         status === 'waiting' && waitsFor.length > 0
           ? `Waiting for ${waitsFor.join(', ')}`
           : firstLineSnippet(text),
+      later: hasNext ? later.map((w) => w.title) : [],
       activity: live.length === 1 ? describeLatestActivity(live[0]!) : null,
       startedAt: working[0]
         ? workStart(working[0])

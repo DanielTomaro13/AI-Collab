@@ -13,7 +13,7 @@ import {
 } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import { describeTeamStep } from '../lib/team.js';
-import { describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
+import { describeLater, describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { RunWorkView, useRunWork } from './WorkView.js';
 
@@ -84,7 +84,10 @@ function toWorkRow(row: TeamAgentRowModel, now: number, workingMs: number): Work
     role: row.roleLabel,
     status: row.status,
     text: row.step,
-    detail: row.activity ?? (working ? describeProgress(row.wordCount) : null),
+    detail:
+      [row.activity ?? (working ? describeProgress(row.wordCount) : null), describeLater(row.later)]
+        .filter(Boolean)
+        .join(' · ') || null,
     time:
       working && row.startedAt !== null
         ? formatClock(Math.max(0, now - row.startedAt))

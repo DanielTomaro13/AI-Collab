@@ -183,7 +183,7 @@ describe('a wait for a free place', () => {
   it('is told where the owner chooses who else could do a part, and asks for new figures when it ends', () => {
     const [step] = buildRunSteps(live, [waits], parts);
     expect(listHelpers({ ready: ['claude'], except: 'grok', active: [step!], usage: null })).toEqual([
-      { agentId: 'claude', note: 'Waiting for a free place. Next: “Budget”' },
+      { agentId: 'claude', note: 'Waiting for a free place. Next: “Budget”', busy: true },
     ]);
     expect(describeChange([waits], [])).not.toBe(describeChange([waited(waits, 20)], []));
   });
@@ -424,8 +424,8 @@ describe('the words', () => {
       usage: { providers: [{ provider: 'antigravity', canRefresh: false, last7Days: { messages: 0, inputTokens: 0, outputTokens: 0 }, windows: [{ key: 'w', label: 'Week', utilization: 0.93, resetsAtMs: null, updatedAt: 0 }] }] },
     });
     expect(helpers).toEqual([
-      { agentId: 'antigravity', note: 'Free now · 93% of its limit used' },
-      { agentId: 'grok', note: 'Writing “Budget”' },
+      { agentId: 'antigravity', note: 'Free now · 93% of its limit used', busy: false },
+      { agentId: 'grok', note: 'Writing “Budget”', busy: true },
     ]);
   });
 });

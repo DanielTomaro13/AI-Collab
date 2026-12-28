@@ -72,7 +72,9 @@ export function WorkActions({
     act(async () => {
       await api.assignWork(runId, part!.id, to);
       const taker = AGENT_META[to].name;
-      return working ? `${taker} goes on with “${part!.title}” now.` : `${taker} will do “${part!.title}”.`;
+      if (!working) return `${taker} will do “${part!.title}”.`;
+      const mayWait = helpers.some((helper) => helper.agentId === to && helper.busy);
+      return `${taker} takes over “${part!.title}”${mayWait ? ' as soon as a place is free' : ''}.`;
     }, describeAssignError);
 
   const stop = () =>
