@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkAccess, sandboxProfileProblem } from '../scripts/check-access.js';
+import { checkAccess, checkChanges, sandboxProfileProblem } from '../scripts/check-access.js';
 import { AntigravityCliAdapter, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
-import { agyAccessSettings, agyTakesSettings } from '../src/server/adapters/antigravity-access.js';
+import { agyAccessSettings, agyTakesSettings, forgetAgyFolder } from '../src/server/adapters/antigravity-access.js';
 import { ensureAgyWorkspace, withoutFileMentions } from '../src/server/adapters/antigravity-guard.js';
 import { describeFolderFiles } from '../src/server/adapters/folder-list.js';
 import { buildClaudeAccessArgs, ClaudeCliAdapter } from '../src/server/adapters/claude.js';
@@ -550,6 +550,35 @@ describe('Antigravity access', () => {
     }
   });
 
+  it('forgets what was written for a folder that is gone, and nothing else', async () => {
+    const { project, sibling } = makeProject();
+    const { turn, config } = setup('antigravity', echo);
+    const homeDir = config.paths.antigravityHomeDir;
+    const sandboxDir = config.sandboxDir;
+    const forget = (projectDir: string) => forgetAgyFolder({ homeDir, sandboxDir, projectDir });
+    const written = () => [...fs.readdirSync(homeDir), ...fs.readdirSync(sandboxDir)].sort();
+    forget(project);
+    expect(fs.existsSync(homeDir)).toBe(false);
+
+    for (const access of [undefined, { web: true, projectDir: null, changes: false }, { web: true, projectDir: sibling, changes: false }]) {
+      await turn({ access });
+    }
+    const before = written();
+    const odd = path.join(project, 'a [b]');
+    for (const changes of [false, true]) {
+      for (const web of [false, true]) await turn({ access: { web, projectDir: project, changes } });
+    }
+    // Such a folder is refused, but only after its working folder was made.
+    await turn({ access: { web: false, projectDir: odd, changes: false } });
+    // One settings file and two working folders for the project, one working folder for the other.
+    expect(written()).toHaveLength(before.length + 4);
+    forget(project);
+    forget(odd);
+    forget(project);
+    expect(written()).toEqual(before);
+    expect(fs.existsSync(path.join(project, 'README.md'))).toBe(true);
+  });
+
   it('stops when agy opened something and does not say where', async () => {
     const { project } = makeProject();
     for (const input of [{}, { path: 'src/app.ts' }, { somewhere: `${project}/README.md` }]) {
@@ -922,5 +951,67 @@ describe('doctor --check-access', () => {
     ).toEqual(['fail', 'fail']);
     expect(await statuses(() => [error(ERROR_CODES.CLI_AUTH_EXPIRED)])).toEqual(['warn', 'warn']);
     expect(await statuses(() => [says('NO')])).toEqual(['pass', 'warn']);
+  });
+
+  describe('small changes', () => {
+    /** An agent that writes this answer, with the random word of the rules in place of MARK. */
+    const suggests = (answer: string, files = true) => {
+      const seen: AdapterTurnRequest[] = [];
+      const adapter = {
+        id: files ? 'grok' : 'codex',
+        capabilities: { access: { web: true, files, changes: false } },
+        async *streamTurn(req: AdapterTurnRequest) {
+          seen.push(req);
+          const fullText = answer.replaceAll('MARK', /@@\w{6}/.exec(req.systemPrompt!)![0]);
+          yield { type: 'text_delta', text: fullText.slice(0, 20) };
+          yield { type: 'done', fullText };
+        },
+      } as unknown as ProviderAdapter;
+      return { adapter, seen };
+    };
+    const CHANGE = 'MARK CHANGE hello.txt\nHow are you?\nMARK TO\nGood morning\nMARK END\n';
+    const NEW = 'MARK NEW bye.txt\nGoodbye\nMARK END\n';
+
+    it('are counted when they fit', async () => {
+      const { adapter, seen } = suggests(`Here you are.\n${CHANGE}${NEW}MARK DELETE old.txt`);
+      expect(await checkChanges([adapter])).toEqual([
+        { name: 'Changes: grok', status: 'pass', summary: 'all 3 small test changes were right' },
+      ]);
+      const [{ access, prompt }] = seen as [AdapterTurnRequest];
+      expect(access).toMatchObject({ web: false, changes: true });
+      expect(prompt).not.toContain('How are you?\nSee you');
+      expect(fs.existsSync(access!.projectDir!)).toBe(false);
+    });
+
+    it('come with the texts of the files for an agent without file tools', async () => {
+      const { adapter, seen } = suggests(`${CHANGE}${NEW}MARK DELETE old.txt`, false);
+      expect(await checkChanges([adapter])).toMatchObject([{ name: 'Changes: codex', status: 'pass' }]);
+      expect(seen[0]!.access).toEqual({ web: false, projectDir: null, changes: true, text: true });
+      expect(seen[0]!.prompt).toContain('Hello\nHow are you?\nSee you soon\n');
+    });
+
+    it('are only a warning when some do not fit, with the reasons', async () => {
+      const { adapter } = suggests(`${CHANGE.replace('How are you?', 'How are you')}${NEW}MARK NEW old.txt\nx`);
+      expect(await checkChanges([adapter])).toEqual([
+        {
+          name: 'Changes: grok',
+          status: 'warn',
+          summary: '1 of 3 small test changes were right. Check what this agent suggests with extra care.',
+          detail: 'old.txt: not_closed, hello.txt: old_text_missing',
+        },
+      ]);
+      expect(await checkChanges([suggests('I cannot do that.').adapter])).toMatchObject([
+        { status: 'warn', summary: expect.stringContaining('0 of 3') },
+      ]);
+    });
+
+    it('are a warning when the CLI did not answer, and left out for an agent that has no access at all', async () => {
+      const error = { type: 'error', code: ERROR_CODES.CLI_AUTH_EXPIRED, message: 'Sign in again.', retryable: false } as AdapterEvent;
+      expect(await checkChanges([agent(() => [error])])).toEqual([
+        { name: 'Changes: grok', status: 'warn', summary: 'could not be checked', detail: 'Sign in again.' },
+      ]);
+      const none = { ...agent(() => []), capabilities: {} } as unknown as ProviderAdapter;
+      expect(await checkChanges([none])).toEqual([]);
+    });
   });
 });

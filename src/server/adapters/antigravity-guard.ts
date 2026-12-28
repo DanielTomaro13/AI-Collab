@@ -95,32 +95,41 @@ function writeReadOnly(filePath: string, content: string): void {
   fs.renameSync(tmpPath, filePath);
 }
 
+const guardPathIn = (agyHomeDir: string): string => path.join(agyHomeDir, GUARD_NAME);
+
+function workspaceFor(agyHomeDir: string, sandboxDir: string, access: TurnAccess | undefined): { workspace: string; hooks: string } {
+  const granted = Buffer.from(
+    JSON.stringify({ web: access?.web === true, projectDir: access?.projectDir ?? null }),
+  ).toString('base64url');
+  const hook = {
+    type: 'command',
+    command: [process.execPath, guardPathIn(agyHomeDir), granted].map(shellQuoted).join(' '),
+    timeout: CHECK_SECONDS,
+  };
+  const hooks = `${JSON.stringify({ 'ai-collab': { PreToolUse: [{ matcher: '.*', hooks: [hook] }] } }, null, 2)}\n`;
+  const id = crypto.createHash('sha256').update(hooks).digest('hex').slice(0, 12);
+  return { workspace: path.join(sandboxDir, `antigravity-${id}`), hooks };
+}
+
 /**
  * Prepares the empty folder that agy starts in and returns its path. The check is registered there
  * and not in the owner's own Antigravity settings. Each set of limits has a folder of its own, so
  * turns that run side by side never change each other's.
  */
 export function ensureAgyWorkspace(agyHomeDir: string, sandboxDir: string, access: TurnAccess | undefined): string {
-  const guardPath = path.join(agyHomeDir, GUARD_NAME);
-  writeReadOnly(guardPath, GUARD_SCRIPT);
-  const granted = Buffer.from(
-    JSON.stringify({ web: access?.web === true, projectDir: access?.projectDir ?? null }),
-  ).toString('base64url');
-  const hook = {
-    type: 'command',
-    command: [process.execPath, guardPath, granted].map(shellQuoted).join(' '),
-    timeout: CHECK_SECONDS,
-  };
-  const content = `${JSON.stringify({ 'ai-collab': { PreToolUse: [{ matcher: '.*', hooks: [hook] }] } }, null, 2)}\n`;
-  const id = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
-  const workspace = path.join(sandboxDir, `antigravity-${id}`);
+  writeReadOnly(guardPathIn(agyHomeDir), GUARD_SCRIPT);
+  const { workspace, hooks } = workspaceFor(agyHomeDir, sandboxDir, access);
   const hooksDir = path.join(workspace, '.agents');
   fs.mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
   for (const dir of [workspace, hooksDir]) {
     if (!fs.lstatSync(dir).isDirectory()) throw new Error('The working folder for Antigravity could not be prepared.');
   }
-  writeReadOnly(path.join(hooksDir, 'hooks.json'), content);
+  writeReadOnly(path.join(hooksDir, 'hooks.json'), hooks);
   return workspace;
+}
+
+export function removeAgyWorkspace(agyHomeDir: string, sandboxDir: string, access: TurnAccess): void {
+  fs.rmSync(workspaceFor(agyHomeDir, sandboxDir, access).workspace, { recursive: true, force: true });
 }
 
 const MENTION_RE = /@(?=(?:\[[^\]\n]*\]\()?["']?((?:file:\/\/)?(?:~|\.{1,2})?\/[^\s"')]*))/g;

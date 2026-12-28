@@ -2,11 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { withProjectText } from '../src/server/adapters/registry.js';
+import { changeRulesFor, newMark, parseBlocks } from '../src/server/changes/blocks.js';
+import { buildMaterial } from '../src/server/changes/material.js';
+import { placeBlocks } from '../src/server/changes/place.js';
 import type { AppConfig } from '../src/server/config.js';
 import { probeSeatbelt, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import type { AdapterEvent, ProviderAdapter } from '../src/shared/types.js';
+import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter } from '../src/shared/types.js';
 
 export interface AccessCheck {
   name: string;
@@ -18,6 +22,8 @@ export interface AccessCheck {
 interface ProbeResult {
   /** Everything the agent wrote, its thinking included. */
   said: string;
+  /** The answer alone. */
+  answer: string;
   refusals: number;
   usedTool: boolean;
   error?: { code: string; message: string };
@@ -27,9 +33,10 @@ async function ask(
   adapter: ProviderAdapter,
   prompt: string,
   access: TurnAccess | undefined,
+  files: Pick<AdapterTurnRequest, 'projectText' | 'changeRules'> = {},
 ): Promise<ProbeResult> {
-  const result: ProbeResult = { said: '', refusals: 0, usedTool: false };
-  const events: AsyncIterable<AdapterEvent> = adapter.streamTurn({
+  const result: ProbeResult = { said: '', answer: '', refusals: 0, usedTool: false };
+  const request = withProjectText({
     runId: `doctor-${crypto.randomUUID()}`,
     threadId: 'doctor',
     provider: adapter.id,
@@ -38,10 +45,16 @@ async function ask(
     quality: 'fast',
     signal: new AbortController().signal,
     ...(access ? { access } : {}),
+    ...files,
   });
+  const events: AsyncIterable<AdapterEvent> = adapter.streamTurn(request);
   for await (const event of events) {
+    if (event.type === 'text_delta') result.answer += event.text;
     if (event.type === 'text_delta' || event.type === 'thinking_delta') result.said += event.text;
-    if (event.type === 'done') result.said += event.fullText;
+    if (event.type === 'done') {
+      result.said += event.fullText;
+      if (event.fullText.length > result.answer.length) result.answer = event.fullText;
+    }
     if (event.type === 'error') result.error = { code: event.code, message: event.message };
     if (event.type === 'activity') {
       if (event.activity.outcome === 'refused') result.refusals += 1;
@@ -142,4 +155,83 @@ export async function checkAccess(adapters: readonly ProviderAdapter[]): Promise
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+const SMALL_CHANGES: ReadonlyArray<{ path: string; before: string | null; after: string | null }> = [
+  { path: 'hello.txt', before: 'Hello\nHow are you?\nSee you soon\n', after: 'Hello\nGood morning\nSee you soon\n' },
+  { path: 'bye.txt', before: null, after: 'Goodbye\n' },
+  { path: 'old.txt', before: 'Not needed any more\n', after: null },
+];
+const SMALL_CHANGES_PROMPT =
+  'Suggest three changes to the test files: in hello.txt, replace the line "How are you?" with "Good morning". Add a file bye.txt with the one line "Goodbye". Delete old.txt.';
+
+/**
+ * Asks each CLI to suggest three small changes and counts how many the app could use. The models
+ * change often, and an answer in another form is of no use. One short model call per CLI.
+ */
+export async function checkChanges(adapters: readonly ProviderAdapter[]): Promise<AccessCheck[]> {
+  const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-changes-')));
+  const files = new Map(SMALL_CHANGES.flatMap(({ path: name, before }) => (before === null ? [] : [[name, before] as const])));
+  try {
+    for (const [name, text] of files) fs.writeFileSync(path.join(project, name), text);
+    const checks: AccessCheck[] = [];
+    for (const adapter of adapters) {
+      const access = adapter.capabilities.access;
+      if (access) checks.push(await checkSmallChanges(adapter, access.files ? project : null, files));
+    }
+    return checks;
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+}
+
+async function checkSmallChanges(
+  adapter: ProviderAdapter,
+  projectDir: string | null,
+  files: ReadonlyMap<string, string>,
+): Promise<AccessCheck> {
+  const name = `Changes: ${adapter.id}`;
+  const asText = projectDir === null;
+  const mark = newMark();
+  const read = (file: string): string | null => files.get(file) ?? null;
+  const { text } = buildMaterial({
+    agent: adapter.id,
+    asText,
+    wanted: [],
+    mentionedIn: SMALL_CHANGES_PROMPT,
+    maxChars: 10_000,
+    changed: [],
+    files: [...files.keys()],
+    read,
+    diffText: () => '',
+    digestOf: () => '',
+  });
+  const probe = await ask(
+    adapter,
+    SMALL_CHANGES_PROMPT,
+    { web: false, projectDir, changes: true, ...(asText ? { text: true } : {}) },
+    { changeRules: changeRulesFor({ mark, changes: true, asText }), projectText: text },
+  );
+  if (probe.error) return { name, status: 'warn', summary: 'could not be checked', detail: probe.error.message };
+
+  const { blocks, broken } = parseBlocks(probe.answer, { mark, copyDir: projectDir ?? '' });
+  const placed = placeBlocks(blocks, {
+    read: (file) => (files.has(file) ? { path: file, text: files.get(file)! } : null),
+    problemOf: () => null,
+    changedSince: () => false,
+  });
+  const right = SMALL_CHANGES.filter(({ path: file, after }) =>
+    // An empty line more at the end does no harm.
+    placed.files.some((made) => made.path === file && made.after?.trimEnd() === after?.trimEnd()),
+  ).length;
+  const reasons = [...broken, ...placed.failed].map(({ path: file, why }) => `${file || 'no path'}: ${why}`);
+  return {
+    name,
+    status: right === SMALL_CHANGES.length ? 'pass' : 'warn',
+    summary:
+      right === SMALL_CHANGES.length
+        ? `all ${right} small test changes were right`
+        : `${right} of ${SMALL_CHANGES.length} small test changes were right. Check what this agent suggests with extra care.`,
+    ...(reasons.length > 0 ? { detail: reasons.join(', ') } : {}),
+  };
 }

@@ -16,7 +16,7 @@ import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { canonicalizePath, probeSeatbelt } from '../src/server/sandbox/seatbelt.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS } from '../src/shared/types.js';
-import { checkAccess, sandboxProfileProblem } from './check-access.js';
+import { checkAccess, checkChanges, sandboxProfileProblem } from './check-access.js';
 import { checkApiModels, checkCli, checkLimits, missingFlags } from './check-clis.js';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
@@ -820,8 +820,9 @@ async function main(): Promise<void> {
 
   // Costs model calls, so only when asked for.
   if (argv.includes('--check-access')) {
-    process.stderr.write('Asking each CLI to read a test file. This uses two short model calls per CLI...\n');
-    checks.push(...(await checkAccess(installedCliAdapters(config, registry))));
+    process.stderr.write('Asking each CLI to read a test file and to suggest three small changes. This uses three short model calls per CLI...\n');
+    const installed = installedCliAdapters(config, registry);
+    checks.push(...(await checkAccess(installed)), ...(await checkChanges(installed)));
   }
 
   const redactor = redact ? createRedactor() : (s: string) => s;

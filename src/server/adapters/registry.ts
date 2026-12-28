@@ -75,7 +75,7 @@ type RuntimeAwareAdapter = ProviderAdapter & {
 };
 
 /** The request for the plan's own CLI, with the project's texts and the rules for changes in it. */
-function withProjectText(request: AdapterTurnRequest): AdapterTurnRequest {
+export function withProjectText(request: AdapterTurnRequest): AdapterTurnRequest {
   if (!request.projectText && !request.changeRules) return request;
   const { projectText, changeRules, ...rest } = request;
   // Both come first: the end of a prompt says what to do now, and which trailer to write.
