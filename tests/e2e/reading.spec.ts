@@ -160,7 +160,7 @@ test.describe('Text size', () => {
       await openFake(page, council('completed'));
       if (browserName !== 'chromium') {
         // Safari's engine has no such setting here, so the page gets the size it would lead to.
-        await page.addStyleTag({ content: `:root { font-size: ${16 * scale}px !important; }` });
+        await page.evaluate((px) => document.documentElement.style.setProperty('font-size', `${px}px`), 16 * scale);
       }
       const answer = page.getByText('The final answer text.');
       await expect(answer).toBeVisible();
