@@ -221,6 +221,20 @@ describe('who did how much', () => {
     expect(of(today(), 'claude')).toMatchObject({ steps: 4, failed: 3, workingMs: 2 * MINUTE });
   });
 
+  it('counts a step that a restart cut off up to the last event of its run', () => {
+    const run = addRun({ status: 'running' });
+    addStep({ ago: 20 * MINUTE, took: null, status: 'streaming', run });
+    addStep({ ago: 18 * MINUTE, waited: 3 * MINUTE, took: null, status: 'streaming', run, agent: 'grok' });
+    addStep({ ago: 18 * MINUTE, waited: null, took: null, status: 'streaming', run, agent: 'antigravity' });
+    repo.appendEvent({ threadId, runId: run, type: 'message.delta', payload: {}, createdAt: now - 5 * MINUTE });
+    repo.appendEvent({ threadId, runId: addRun(), type: 'run.completed', payload: {}, createdAt: now });
+    repo.reconcileStaleRunsOnBoot('after-the-restart');
+
+    expect(of(today(), 'claude')).toMatchObject({ steps: 1, failed: 1, workingMs: 15 * MINUTE });
+    expect(of(today(), 'grok')).toMatchObject({ steps: 1, failed: 1, workingMs: 10 * MINUTE });
+    expect(of(today(), 'antigravity')).toMatchObject({ steps: 0, workingMs: 0 });
+  });
+
   it('counts from the moment the agent got a free place', () => {
     addStep({ ago: 30 * MINUTE, waited: 10 * MINUTE, took: 5 * MINUTE });
     // Runs while the one above waits.
