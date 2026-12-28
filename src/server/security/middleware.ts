@@ -56,6 +56,14 @@ export function securityHeadersMiddleware(): MiddlewareHandler {
   };
 }
 
+/** Keeps API answers, which hold conversations, out of the browser's own cache. */
+export function privateByDefault(): MiddlewareHandler {
+  return async (c, next) => {
+    await next();
+    if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store');
+  };
+}
+
 /**
  * Tailscale Funnel fail-safe middleware.
  * Immediately rejects any request carrying `Tailscale-Funnel-Request` with 403 + warning log.

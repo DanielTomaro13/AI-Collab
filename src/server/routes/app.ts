@@ -58,8 +58,11 @@ import {
   csrfAndOriginMiddleware,
   funnelFailSafeMiddleware,
   hostAllowlistMiddleware,
+  privateByDefault,
   securityHeadersMiddleware,
 } from '../security/middleware.js';
+import { compressJson } from './compress.js';
+import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -452,67 +455,13 @@ function formatThreadMarkdownExport(
   return `${lines.join('\n')}\n`;
 }
 
-function getMimeTypeForStaticFile(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  switch (ext) {
-    case '.html':
-      return 'text/html; charset=utf-8';
-    case '.js':
-    case '.mjs':
-      return 'application/javascript; charset=utf-8';
-    case '.css':
-      return 'text/css; charset=utf-8';
-    case '.svg':
-      return 'image/svg+xml';
-    case '.png':
-      return 'image/png';
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg';
-    case '.webp':
-      return 'image/webp';
-    case '.ico':
-      return 'image/x-icon';
-    case '.webmanifest':
-      return 'application/manifest+json; charset=utf-8';
-    case '.json':
-      return 'application/json; charset=utf-8';
-    case '.woff2':
-      return 'font/woff2';
-    default:
-      return 'application/octet-stream';
-  }
-}
-
-function resolveSafeStaticFile(canonicalRoot: string, reqPath: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(reqPath);
-  } catch {
-    return null;
-  }
-
-  if (decoded.includes('\0')) return null;
-
-  const trimmed = decoded.replace(/^\/+/, '');
-  if (trimmed.length === 0) return null;
-
-  const candidate = path.resolve(canonicalRoot, trimmed);
-  if (candidate !== canonicalRoot && !candidate.startsWith(`${canonicalRoot}${path.sep}`)) {
-    return null;
-  }
-
-  try {
-    const real = fs.realpathSync(candidate);
-    if (real !== canonicalRoot && !real.startsWith(`${canonicalRoot}${path.sep}`)) {
-      return null;
-    }
-    const stat = fs.statSync(real);
-    if (!stat.isFile()) return null;
-    return real;
-  } catch {
-    return null;
-  }
+function assertProfileExists(repo: Repository, profileId: string | null | undefined): void {
+  if (!profileId || repo.getProfile(profileId)) return;
+  throw new AppError({
+    code: ERROR_CODES.VALIDATION_ERROR,
+    message: 'This profile no longer exists. Choose another one.',
+    status: 400,
+  });
 }
 
 function ensureDevSessionForPush(repo: Repository): string {
@@ -568,6 +517,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   // ---------------------------------------------------------------------------
 
   app.use('*', securityHeadersMiddleware());
+  app.use('/api/*', compressJson());
+  app.use('/api/*', privateByDefault());
   app.use('*', funnelFailSafeMiddleware(logger));
   app.use('*', hostAllowlistMiddleware(config, logger, getBoundPort));
   app.use('/api/*', csrfAndOriginMiddleware(config, logger, getBoundPort));
@@ -1259,10 +1210,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       afterSeq = Number.parseInt(afterSeqQuery.trim(), 10);
     }
 
-    c.header('Cache-Control', 'no-cache, no-transform');
     c.header('X-Accel-Buffering', 'no');
 
-    return streamSSE(c, async (stream) => {
+    const response = streamSSE(c, async (stream) => {
       let closed = false;
       let resolveClosed: (() => void) | null = null;
       const closedPromise = new Promise<void>((resolve) => {
@@ -1358,6 +1308,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         unregisterStream();
       }
     });
+    // Set last, because streamSSE() writes its own value.
+    response.headers.set('Cache-Control', 'no-cache, no-transform');
+    return response;
   });
 
   // ---------------------------------------------------------------------------
@@ -1697,74 +1650,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   // 12. Static Built PWA Assets & SPA Fallback (`/`, `/t/*`)
   // ---------------------------------------------------------------------------
 
-  app.get('*', (c) => {
-    const reqPath = c.req.path;
-    if (reqPath.startsWith('/api/')) {
-      const env: ApiErrorEnvelope = {
-        error: {
-          code: ERROR_CODES.NOT_FOUND,
-          message: 'API endpoint not found.',
-          retryable: false,
-        },
-      };
-      return c.json(env, 404);
-    }
-
-    if (!fs.existsSync(publicDir)) {
-      return c.text('AI-Collab PWA not built yet. Run `npm run build:web` or `npm run dev`.', 404);
-    }
-
-    let canonicalPublicDir: string;
-    try {
-      canonicalPublicDir = fs.realpathSync(publicDir);
-    } catch {
-      return c.text('Static assets directory unavailable.', 404);
-    }
-
-    // Try exact static file match first (e.g. /assets/*, /icons/*, /sw.js, /manifest.webmanifest)
-    const staticFile = resolveSafeStaticFile(canonicalPublicDir, reqPath);
-    if (staticFile) {
-      const content = fs.readFileSync(staticFile);
-      const mimeType = getMimeTypeForStaticFile(staticFile);
-      c.header('Content-Type', mimeType);
-
-      if (reqPath === '/sw.js' || reqPath === '/index.html') {
-        c.header('Cache-Control', 'no-cache, no-store, must-revalidate');
-      } else if (reqPath.startsWith('/assets/')) {
-        c.header('Cache-Control', 'public, max-age=31536000, immutable');
-      } else {
-        c.header('Cache-Control', 'public, max-age=3600');
-      }
-
-      applySecurityHeaders(c);
-      return c.body(content);
-    }
-
-    // Missing hashed/static files must 404. Falling back to index.html would
-    // return HTTP 200 text/html under a .js/.css URL; iOS PWAs can cache that
-    // response and Safari then refuses to execute it as a module (nosniff).
-    const looksLikeStaticFile =
-      reqPath.startsWith('/assets/') ||
-      reqPath.startsWith('/icons/') ||
-      /\.[a-zA-Z0-9]{1,10}$/.test(reqPath);
-    if (looksLikeStaticFile) {
-      c.header('Cache-Control', 'no-store');
-      applySecurityHeaders(c);
-      return c.text('Not Found', 404);
-    }
-
-    // SPA fallback for `/` and `/t/*` (and other client routes without file extensions)
-    const indexFile = resolveSafeStaticFile(canonicalPublicDir, '/index.html');
-    if (indexFile) {
-      const html = fs.readFileSync(indexFile, 'utf8');
-      c.header('Content-Type', 'text/html; charset=utf-8');
-      c.header('Cache-Control', 'no-cache, no-store, must-revalidate');
-      applySecurityHeaders(c);
-      return c.body(html);
-    }
-
-    return c.text('Not Found', 404);
-  });
+  registerStaticRoutes(app, publicDir);
 
   return {
     app,
