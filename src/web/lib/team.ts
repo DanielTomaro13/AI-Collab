@@ -25,6 +25,37 @@ export function withTeamQuestion(questions: TeamQuestion[], next: TeamQuestion):
     : [...questions, next];
 }
 
+/** The parts after one of them was started, finished or given to somebody else, as they are stored. */
+export function withPartEvent(
+  items: WorkItemRecord[],
+  type: string,
+  part: Record<string, unknown>,
+): WorkItemRecord[] {
+  const facts = part as Partial<Pick<WorkItemRecord, 'owner' | 'messageId'>>;
+  const status =
+    type === 'team.subtask.started'
+      ? 'running'
+      : type === 'team.subtask.done'
+        ? part.ok === false
+          ? 'failed'
+          : 'completed'
+        : // A part that nobody had started yet just waits for somebody else now.
+          part.status === 'pending'
+          ? 'pending'
+          : 'reassigned';
+  return items.map((item) =>
+    item.id === part.workItemId
+      ? {
+          ...item,
+          status,
+          owner: facts.owner ?? item.owner,
+          messageId: facts.messageId ?? item.messageId,
+          updatedAt: Date.now(),
+        }
+      : item,
+  );
+}
+
 export interface TeamStep {
   number: number;
   total: number;

@@ -251,6 +251,29 @@ test.describe('Without the Mac', () => {
     await expect(composer(page)).toHaveValue('Still my text');
   });
 
+  test('an answer that was cut off by a restart does not go on for ever', async ({ page }) => {
+    const answer = (status: 'streaming' | 'interrupted') =>
+      fakeMessage({ id: 'answer', content: 'Half an answer', status });
+    const conversation = teamConversation({
+      runs: [fakeRun({ mode: 'parallel', selectedAgents: ['claude'] })],
+      messages: [answer('streaming')],
+    });
+    await openFake(page, conversation);
+    await expect(page.getByText('Writing…')).toBeVisible();
+
+    conversation.runs = [{ ...conversation.runs[0]!, status: 'interrupted', finishedAt: Date.now() }];
+    conversation.messages = [answer('interrupted')];
+    await emit(page, 'run.interrupted', { reason: 'server_restart' });
+    await expect(page.getByText('Interrupted', { exact: true })).toBeVisible();
+    await expect(page.getByText('Writing…')).toHaveCount(0);
+    await expect(composer(page)).toBeVisible();
+
+    const again = fakeMessage({ id: 'again', content: 'The whole answer', createdAt: Date.now() + 1000 });
+    await emit(page, 'message.done', { message: again });
+    await expect(page.getByText('The whole answer')).toBeVisible();
+    await expect(page.getByText('Half an answer')).toHaveCount(0);
+  });
+
   test('loading again starts a new stream where the loaded text ends', async ({ page }) => {
     const answer = (content: string, status: 'streaming' | 'completed') =>
       fakeMessage({ id: 'answer', content, status });

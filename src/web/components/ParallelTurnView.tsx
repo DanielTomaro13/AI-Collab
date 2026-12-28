@@ -69,7 +69,8 @@ export function ParallelTurnView({
   // A retry writes a new answer, so the attempt before it that did not work is not shown any more.
   const answers = messages.filter(
     (m, i) =>
-      (m.status !== 'error' && m.status !== 'aborted') ||
+      m.status === 'completed' ||
+      m.status === 'streaming' ||
       !messages.slice(i + 1).some((later) => later.agentId === m.agentId)
   );
   const visibleMessages =

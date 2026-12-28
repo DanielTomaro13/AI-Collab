@@ -134,6 +134,7 @@ import {
   unknownSubtaskIds,
   unavailableInputs,
   withUniqueIds,
+  withUniqueRoles,
   type AttributedPatch,
   type DependencyPlan,
   type TeamReviewEntry,
@@ -3868,14 +3869,8 @@ export class OrchestrationEngine {
     const from = item.owner;
     const stoppedMessageId = part.messageId;
     const status = stoppedMessageId ? 'reassigned' : 'pending';
-    const updated = this.repo.updateWorkItem(itemId, { owner, status })!;
     const { work, participants } = team;
-    work.items[work.items.findIndex((i) => i.id === itemId)] = updated;
-    work.plan = {
-      ...work.plan,
-      subtasks: work.plan.subtasks.map((s) => (s.id === item.subtaskId ? { ...s, owner } : s)),
-    };
-    this.repo.updateRunPlan(runId, JSON.stringify(work.plan));
+    const updated = this.changeOwner(work, item, owner, status);
     if (!participants.includes(owner)) participants.push(owner);
     this.eventBus.publish({
       threadId: handle.threadId,
@@ -3894,6 +3889,23 @@ export class OrchestrationEngine {
       part.next = owner;
       handle.messageAbortControllers.get(stoppedMessageId)?.abort();
     }
+    return updated;
+  }
+
+  /** The part, the list of parts and the plan all name the new owner, in the run and in the database. */
+  private changeOwner(
+    work: TeamWork,
+    item: WorkItemRecord,
+    owner: ProviderId,
+    status: 'pending' | 'reassigned',
+  ): WorkItemRecord {
+    const updated = this.repo.updateWorkItem(item.id, { owner, status })!;
+    work.items[work.items.findIndex((i) => i.id === item.id)] = updated;
+    work.plan = {
+      ...work.plan,
+      subtasks: work.plan.subtasks.map((s) => (s.id === item.subtaskId ? { ...s, owner } : s)),
+    };
+    this.repo.updateRunPlan(item.runId, JSON.stringify(work.plan));
     return updated;
   }
 
@@ -4499,7 +4511,7 @@ export class OrchestrationEngine {
     if (plan.execution === 'team' && participants.length > 1) {
       plan = { ...plan, subtasks: this.spreadParts(handle, plan.subtasks, participants) };
     }
-    let dependencies = resolveDependencies(withUniqueIds(plan.subtasks));
+    let dependencies = resolveDependencies(withUniqueRoles(withUniqueIds(plan.subtasks)));
     plan = withTidyQuestions({ ...plan, subtasks: dependencies.subtasks });
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
@@ -4757,9 +4769,8 @@ export class OrchestrationEngine {
       handle.degraded = true;
       reassigned.add(index);
       failedAgents.add(from);
-      const item = workItems[index]!;
+      const item = this.changeOwner(work, workItems[index]!, to, 'reassigned');
       const workItemId = item.id;
-      this.repo.updateWorkItem(workItemId, { owner: to, status: 'reassigned' });
       this.eventBus.publish({
         threadId: handle.threadId,
         runId: handle.runId,
@@ -4823,7 +4834,7 @@ export class OrchestrationEngine {
     if (completedSpecialists.length === 0) {
       await this.finalizeRunAndPostProcess(handle, 'failed', {
         errorCode: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        errorMessage: 'All specialist subtasks failed.',
+        errorMessage: 'None of the agents could do its part.',
       });
       return;
     }
@@ -6927,7 +6938,7 @@ export class OrchestrationEngine {
     },
   ): void {
     handle.settled = true;
-    this.repo.updateRunStatus(handle.runId, status, {
+    const run = this.repo.updateRunStatus(handle.runId, status, {
       ...(extra?.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
       ...(extra?.errorMessage !== undefined
         ? {
@@ -6952,6 +6963,8 @@ export class OrchestrationEngine {
           : {}),
         ...(extra?.errorCode ? { errorCode: extra.errorCode } : {}),
         ...(extra?.errorMessage ? { errorMessage: extra.errorMessage } : {}),
+        // What the run stored on its way has to be on an open page as well.
+        ...(run ? { run } : {}),
       },
     });
 

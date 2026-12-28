@@ -64,7 +64,7 @@ import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { countWorking, describeChange } from './lib/work.js';
-import { withTeamQuestion } from './lib/team.js';
+import { withPartEvent, withTeamQuestion } from './lib/team.js';
 import {
   clearCachedConversations,
   clearOfflineCache,
@@ -1002,10 +1002,15 @@ export function App() {
           break;
         }
 
+        case 'run.interrupted':
+          // The server was gone and closed everything that was open, so all of it is read again.
+          reloadThread();
+          void refreshThreads();
+          break;
+
         case 'run.degraded':
         case 'run.paused':
-        case 'run.completed':
-        case 'run.interrupted': {
+        case 'run.completed': {
           const run = p.run as RunRecord | undefined;
           const status = (p.status as RunRecord['status'] | undefined) ?? run?.status;
           const runId = (p.runId as string | undefined) ?? ev.runId ?? run?.id;
@@ -1039,18 +1044,13 @@ export function App() {
                       status,
                       errorMessage:
                         typeof p.errorMessage === 'string' ? p.errorMessage : r.errorMessage,
-                      finishedAt:
-                        ev.type === 'run.completed' || ev.type === 'run.interrupted'
-                          ? Date.now()
-                          : r.finishedAt,
+                      finishedAt: ev.type === 'run.completed' ? Date.now() : r.finishedAt,
                     }
                   : r
               )
             );
           }
-          if (ev.type === 'run.completed' || ev.type === 'run.interrupted') {
-            void refreshThreads();
-          }
+          if (ev.type === 'run.completed') void refreshThreads();
           break;
         }
 
@@ -1246,7 +1246,13 @@ export function App() {
           if (runId && plan) {
             setRuns((prev) =>
               prev.map((r) =>
-                r.id === runId ? { ...r, planJson: JSON.stringify(plan) } : r
+                r.id === runId
+                  ? {
+                      ...r,
+                      planJson: JSON.stringify(plan),
+                      moderatorAgent: (p.lead as ProviderId | undefined) ?? r.moderatorAgent,
+                    }
+                  : r
               )
             );
           }
@@ -1297,62 +1303,11 @@ export function App() {
           break;
         }
 
-        case 'team.subtask.started': {
-          const workItemId = typeof p.workItemId === 'string' ? p.workItemId : undefined;
-          const owner = typeof p.owner === 'string' ? (p.owner as WorkItemRecord['owner']) : undefined;
-          if (workItemId) {
-            setWorkItems((prev) =>
-              prev.map((item) =>
-                item.id === workItemId
-                  ? { ...item, status: 'running', owner: owner ?? item.owner, updatedAt: Date.now() }
-                  : item
-              )
-            );
-          }
+        case 'team.subtask.started':
+        case 'team.subtask.done':
+        case 'team.subtask.reassigned':
+          setWorkItems((prev) => withPartEvent(prev, ev.type, p));
           break;
-        }
-
-        case 'team.subtask.done': {
-          const workItemId = typeof p.workItemId === 'string' ? p.workItemId : undefined;
-          const ok = p.ok !== false;
-          const messageId = typeof p.messageId === 'string' ? p.messageId : undefined;
-          if (workItemId) {
-            setWorkItems((prev) =>
-              prev.map((item) =>
-                item.id === workItemId
-                  ? {
-                      ...item,
-                      status: ok ? 'completed' : 'failed',
-                      messageId: messageId ?? item.messageId,
-                      updatedAt: Date.now(),
-                    }
-                  : item
-              )
-            );
-          }
-          break;
-        }
-
-        case 'team.subtask.reassigned': {
-          const workItemId = typeof p.workItemId === 'string' ? p.workItemId : undefined;
-          const to = typeof p.to === 'string' ? (p.to as WorkItemRecord['owner']) : undefined;
-          if (workItemId) {
-            setWorkItems((prev) =>
-              prev.map((item) =>
-                item.id === workItemId
-                  ? {
-                      ...item,
-                      // A part that nobody had started yet just waits for somebody else now.
-                      status: p.status === 'pending' ? 'pending' : 'reassigned',
-                      owner: to ?? item.owner,
-                      updatedAt: Date.now(),
-                    }
-                  : item
-              )
-            );
-          }
-          break;
-        }
 
         case 'team.question': {
           const question = p.question as TeamQuestion | undefined;
@@ -1384,7 +1339,7 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads]
+    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle

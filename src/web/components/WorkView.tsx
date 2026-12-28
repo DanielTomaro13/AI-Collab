@@ -87,7 +87,7 @@ export function RunWorkView({ run, work, rows, compact, inline, onExpand }: RunW
             >
               <span className="teamwork-drawer-text">
                 <span className="option-card-title">How much each did</span>
-                {!open && <span className="option-card-desc">{summarize(amounts)}</span>}
+                {!open && <span className="option-card-desc">{summarize(amounts, isRunActive(run.status))}</span>}
               </span>
               <ChevronIcon size={16} className="chevron" />
             </button>
@@ -104,9 +104,9 @@ export function RunWorkView({ run, work, rows, compact, inline, onExpand }: RunW
   );
 }
 
-function summarize(amounts: readonly AgentAmount[]): string {
+function summarize(amounts: readonly AgentAmount[], live: boolean): string {
   const active = amounts.filter((a) => a.workingMs > 0);
-  if (active.length === 0) return 'Nobody has started yet';
+  if (active.length === 0) return live ? 'Nobody has started yet' : 'No time was measured';
   return active
     .map((a) => `${AGENT_META[a.agentId].name} ${formatSpan(a.workingMs)}`)
     // Breaks between two agents only
@@ -222,7 +222,7 @@ const Strip = memo(function Strip({ run, messages, onExpand }: WorkStripProps) {
       >
         <span className="teamwork-drawer-text">
           <span className="option-card-title">{active ? 'Who is doing what' : 'Who did what'}</span>
-          {!open && <span className="option-card-desc">{summarize(work.amounts)}</span>}
+          {!open && <span className="option-card-desc">{summarize(work.amounts, active)}</span>}
         </span>
         <ChevronIcon size={18} className="chevron" />
       </button>

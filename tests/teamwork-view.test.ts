@@ -145,6 +145,14 @@ describe('team answer', () => {
     expect(doc.querySelector('[role="status"]')!.textContent).toMatch(/final merge was stopped/i);
   });
 
+  it('says that the final step never started when the run ended before it', () => {
+    for (const status of ['aborted', 'interrupted'] as const) {
+      const doc = render(run({ status }), [message({ kind: 'team_review', status })]);
+      expect(doc.body.textContent).toContain('UNMERGED_SECTION');
+      expect(doc.querySelector('[role="status"]')!.textContent).toMatch(/final merge never started/i);
+    }
+  });
+
   it('says the final step is running again during a retry', () => {
     const doc = render(run(), [
       failedMerge,
