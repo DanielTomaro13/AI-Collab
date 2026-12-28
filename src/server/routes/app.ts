@@ -19,7 +19,7 @@ import {
   RoutingPolicySchema,
 } from '../../shared/types.js';
 import { AssignWorkSchema } from '../../shared/workload.js';
-import { assertProjectExists, getAccessOverview } from '../access.js';
+import { assertMayChangeFiles, assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { attachmentInfo, removeAttachmentFiles, saveAttachments } from '../attachments.js';
 import { NO_CHANGES } from '../changes/none.js';
@@ -155,6 +155,7 @@ const CreateThreadSchema = z.object({
   useUserProfile: z.boolean().optional(),
   workspaceId: z.string().min(1).max(128).nullable().optional(),
   webAccess: z.boolean().optional(),
+  changeFiles: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
 });
 
@@ -171,6 +172,7 @@ const UpdateThreadSchema = z.object({
   archived: z.boolean().optional(),
   workspaceId: z.string().min(1).max(128).nullable().optional(),
   webAccess: z.boolean().optional(),
+  changeFiles: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
 });
 
@@ -833,8 +835,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   });
 
   // ---------------------------------------------------------------------------
-  // What agents may use. Project folders are added on the Mac only (`npm run projects`),
-  // so there is deliberately no route that takes a path.
+  // What agents may use. Project folders are added and opened for changes on the Mac only
+  // (`npm run projects`), so there is deliberately no route that takes a path or opens a folder.
   // ---------------------------------------------------------------------------
 
   app.get('/api/access', authed, (c) => c.json(getAccessOverview({ repo, adapters, config })));
@@ -951,6 +953,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
         : undefined;
     assertProjectExists(repo, body.workspaceId);
+    assertMayChangeFiles({ repo, changes }, body);
     assertProfileExists(repo, body.profileId);
     const thread = repo.createThread({
       ...body,
@@ -996,6 +999,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const id = c.req.param('id');
     const body = await parseJsonBody(c, UpdateThreadSchema);
     assertProjectExists(repo, body.workspaceId);
+    assertMayChangeFiles({ repo, changes }, body, repo.getThread(id));
     assertProfileExists(repo, body.profileId);
     const thread = repo.updateThread(id, body);
     if (!thread) {

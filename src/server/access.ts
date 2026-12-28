@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   effectiveAccess,
   NO_ACCESS,
+  allowChangesCommand,
   type AccessOverview,
   type RunAccessSnapshot,
   type RunAgentAccess,
@@ -12,8 +13,9 @@ import {
 import { AppError, ERROR_CODES } from '../shared/errors.js';
 import { PROVIDER_IDS, type ProviderCapabilities, type ProviderId, type ThreadRecord } from '../shared/types.js';
 import { copiesDirFor } from './changes/copies-dir.js';
+import type { ChangeService } from './changes/types.js';
 import type { AppConfig } from './config.js';
-import type { Repository } from './db/repo.js';
+import type { ProjectRecord, Repository } from './db/repo.js';
 
 type AccessConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'>;
 type CapabilitySource = { getCapabilities(provider: ProviderId): ProviderCapabilities };
@@ -89,17 +91,55 @@ export function assertProjectExists(repo: Repository, projectId: string | null |
   }
 }
 
+function closedForChanges({ name }: ProjectRecord): AppError {
+  return new AppError({
+    code: ERROR_CODES.CHANGES_CLOSED,
+    message: `“${name}” is closed for changes. Allow it on the Mac.`,
+    status: 409,
+    actionHint: `Run \`${allowChangesCommand(name)}\` on your Mac.`,
+  });
+}
+
+/**
+ * Throws unless this choice about file changes may be saved for a conversation. Switching them on
+ * needs a folder that was opened for them on the Mac, and no changes to another folder that still
+ * wait here. `thread` is missing for a new conversation.
+ */
+export function assertMayChangeFiles(
+  { repo, changes }: { repo: Repository; changes: ChangeService },
+  choice: { workspaceId?: string | null; changeFiles?: boolean },
+  thread?: Pick<ThreadRecord, 'id' | 'workspaceId' | 'changeFiles'>,
+): void {
+  if (!choice.changeFiles) return;
+  const folder = choice.workspaceId !== undefined ? choice.workspaceId : thread?.workspaceId;
+  if (thread?.changeFiles && thread.workspaceId === folder) return;
+  const project = folder ? repo.getProject(folder) : undefined;
+  if (!project) {
+    throw new AppError({
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: 'Choose a folder first. Then agents can suggest changes in it.',
+      status: 400,
+    });
+  }
+  if (!project.changes) throw closedForChanges(project);
+  if (thread) changes.assertMayUse(thread.id, project);
+}
+
 export function getAccessOverview(deps: {
   repo: Repository;
   adapters: CapabilitySource;
   config: AccessConfig;
 }): AccessOverview {
   return {
-    agents: PROVIDER_IDS.map((provider) => ({
-      provider,
-      limit: deps.repo.getAccessLimit(provider),
-      supported: { ...(deps.adapters.getCapabilities(provider).access ?? NO_ACCESS) },
-    })),
+    agents: PROVIDER_IDS.map((provider) => {
+      const supported = { ...(deps.adapters.getCapabilities(provider).access ?? NO_ACCESS) };
+      return {
+        provider,
+        limit: deps.repo.getAccessLimit(provider),
+        supported,
+        ...(supported.changes && !supported.files ? { text: true } : {}),
+      };
+    }),
     projects: deps.repo.listProjects().map((p) => ({
       id: p.id,
       name: p.name,
