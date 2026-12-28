@@ -117,7 +117,7 @@ Always open the **Tailscale HTTPS URL** from `AI_COLLAB_PUBLIC_URL`. Do **not** 
 5. The empty thread shows **Just ask**. The composer defaults to **`Auto ▾`** with placeholder **`Ask anything…`**. Agent chips stay hidden. Type a prompt and send — you do not need to toggle Claude, Grok, or Antigravity first. Auto routes a focused question to the best healthy model, or starts a 4-phase Collaborate team when you ask the agents to work together or the task is a build with several distinct parts. Tap **`Auto ▾`** to open **How should this run?** and choose **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, or **Relay**. Choosing **Work Together (Team)** changes the pill to **`Team ▾`**. Choosing **Single Model**, **Ask Selected**, **Work It Out**, or **Relay** shows the agent chips again.
 
 ### After a single-model Auto answer
-When Auto finishes with one reply, the feed shows a routing badge such as **`Auto → Claude · …`** and the **`Escalate to Team →`** button. A completed manual **Single Model** or one-agent **Ask Selected** turn also shows **`Escalate to Team →`**. Escalate calls `POST /api/runs/:id/escalate`, keeps the original prompt and answer as context, and starts Collaborate across every currently healthy provider. Escalate needs a completed single-model run and at least two healthy providers.
+When Auto finishes with one reply, the feed shows a routing badge such as **`Auto → Claude · …`** and the **`Ask the whole team →`** button. A completed manual **Single Model** or one-agent **Ask Selected** turn also shows **`Ask the whole team →`**. Escalate calls `POST /api/runs/:id/escalate`, keeps the original prompt and answer as context, and starts Collaborate across every currently healthy provider. Escalate needs a completed single-model run and at least two healthy providers.
 
 ### Live Team progress and how the team did it
 During a Collaborate run, the feed shows a live **Team progress** card (`aria-label="Team progress"`) with the current step, such as **Step 2 of 4: writing**, and one row per agent with what it is doing and for how long. When the plan check is on, a card first shows the plan: change agents, remove parts, add a note, then **Start**. An agent whose subtask needs a teammate's output shows **waiting** and what it waits for. After the run finishes, the unified **Team answer** appears, followed by **How the team did it**: who wrote which part, what the reviewers found, and the full drafts one tap away. If the final merge fails, the **Team answer** is the team's unmerged work, with a short notice above it. Locking the phone does not cancel the run; reopen the Home Screen app to resume the SSE stream.
@@ -126,14 +126,14 @@ During a Collaborate run, the feed shows a live **Team progress** card (`aria-la
 1. Open the Tailscale HTTPS URL in **Chrome**.
 2. Pair your device.
 3. Tap the **⋮ menu** → **Install app** (or **Add to Home screen**) → **Install**.
-4. Launch AI-Collab and use the default **`Auto ▾`** composer, **`Escalate to Team →`**, live **Team progress**, and **How the team did it** the same way as on iPhone.
+4. Launch AI-Collab and use the default **`Auto ▾`** composer, **`Ask the whole team →`**, live **Team progress**, and **How the team did it** the same way as on iPhone.
 
 ### Mac (Safari — Add to Dock)
 1. On the Mac, open the same Tailscale HTTPS URL in **Safari** (for example `https://<your-mac>.<your-tailnet>.ts.net` or the `:8443` URL).
 2. Complete pairing if prompted.
 3. Choose **File → Add to Dock**.
 4. Launch AI-Collab from the Dock icon. Never use `http://127.0.0.1:8787` for the installed Mac app.
-5. The Mac window uses the same default **`Auto ▾`** one-box composer, **How should this run?** mode sheet, **`Escalate to Team →`**, live **Team progress**, and **How the team did it** as the phone PWA.
+5. The Mac window uses the same default **`Auto ▾`** one-box composer, **How should this run?** mode sheet, **`Ask the whole team →`**, live **Team progress**, and **How the team did it** as the phone PWA.
 
 ---
 

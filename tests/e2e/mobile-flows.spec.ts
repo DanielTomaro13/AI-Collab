@@ -243,7 +243,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await expect(pill).not.toContainText('Team');
 
     await chooseComposerIntent(page, /Ask Selected/i);
-    await expect(pill).toContainText('Parallel');
+    await expect(pill).toContainText('Ask Selected');
     await expect(page.getByRole('group', { name: 'Select AI agents' })).toBeVisible();
 
     await chooseComposerIntent(page, /^Auto/);
@@ -280,7 +280,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
 
     const feed = page.getByRole('main', { name: 'Conversation feed' });
-    await expect(feed.getByRole('button', { name: /Escalate to Team/i })).toHaveCount(0);
+    await expect(feed.getByRole('button', { name: /Ask the whole team/i })).toHaveCount(0);
     await expect(feed.getByText(/The team needs two agents that are ready/)).toBeVisible();
     await expectNoHorizontalOverflow(page);
     expect(problems).toEqual([]);

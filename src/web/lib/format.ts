@@ -26,7 +26,6 @@ import { countWords, visibleText } from './readable.js';
 export interface AgentMeta {
   id: ProviderId;
   name: string;
-  shortName: string;
   cliName: string;
   colorClass: string;
 }
@@ -35,28 +34,24 @@ export const AGENT_META: Record<ProviderId, AgentMeta> = {
   antigravity: {
     id: 'antigravity',
     name: 'Antigravity',
-    shortName: 'AGY',
     cliName: 'agy',
     colorClass: 'agent-antigravity',
   },
   claude: {
     id: 'claude',
     name: 'Claude',
-    shortName: 'Claude',
     cliName: 'claude',
     colorClass: 'agent-claude',
   },
   grok: {
     id: 'grok',
     name: 'Grok',
-    shortName: 'Grok',
     cliName: 'grok',
     colorClass: 'agent-grok',
   },
   codex: {
     id: 'codex',
     name: 'ChatGPT',
-    shortName: 'GPT',
     cliName: 'codex',
     colorClass: 'agent-codex',
   },
@@ -108,26 +103,22 @@ export const COMPOSER_INTENTS = [
 ] as const;
 export type ComposerIntent = (typeof COMPOSER_INTENTS)[number];
 
-export const MODE_LABELS: Record<RunMode, { label: string; short: string; desc: string }> = {
+export const MODE_LABELS: Record<RunMode, { label: string; desc: string }> = {
   parallel: {
     label: 'Ask Selected',
-    short: 'Parallel',
-    desc: 'All selected agents answer at the same time',
+    desc: 'Everyone you pick answers, and you compare',
   },
   council: {
     label: 'Work It Out',
-    short: 'Council',
-    desc: 'Separate drafts → critique → one verdict',
+    desc: 'They write apart, check each other and settle on one answer',
   },
   relay: {
     label: 'Relay',
-    short: 'Relay',
     desc: 'One agent after another, each with its own role',
   },
   collaborate: {
-    label: 'Work Together',
-    short: 'Team',
-    desc: 'They plan, share the work, check each other and give one answer',
+    label: 'Team',
+    desc: 'They plan, share the work, check each other and write one answer',
   },
 };
 
@@ -436,12 +427,11 @@ export function composerPillLabel(opts: {
     }
     return 'Auto';
   }
-  if (intent === 'team') return 'Team';
   if (intent === 'single') {
     const picked = selectedAgents[0];
     return picked ? AGENT_META[picked].name : 'Single';
   }
-  return MODE_LABELS[intentToRunMode(intent)].short;
+  return MODE_LABELS[intentToRunMode(intent)].label;
 }
 
 export function formatRoutingBadgeLabel(run: RunRecord): string | null {

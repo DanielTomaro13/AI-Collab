@@ -245,7 +245,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     expect(darkColors.fg).not.toBe(lightColors.fg);
   });
 
-  test('default Auto composer sends without agent chips and shows RoutingBadge plus Escalate to Team', async ({
+  test('default Auto composer sends without agent chips and shows RoutingBadge plus Ask the whole team', async ({
     page,
   }) => {
     await page.goto('/');
@@ -269,7 +269,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expect(feed.locator('.routing-badge-label')).toContainText(/Auto → Claude/i);
     await expect(feed.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
 
-    const escalateBtn = feed.getByRole('button', { name: /Escalate to Team/i });
+    const escalateBtn = feed.getByRole('button', { name: /Ask the whole team/i });
     await expect(escalateBtn).toBeVisible();
     await expect(escalateBtn).toBeEnabled();
   });
@@ -354,7 +354,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test('Escalate to Team ignores double-tap and opens live TeamProgressCard without leftover CTA', async ({
+  test('Ask the whole team ignores double-tap and opens live TeamProgressCard without leftover CTA', async ({
     page,
   }) => {
     await page.goto('/');
@@ -372,7 +372,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
       if (req.method() === 'POST' && req.url().includes('/escalate')) escalatePosts += 1;
     });
 
-    const escalateBtn = feed.getByRole('button', { name: /Escalate to Team/i });
+    const escalateBtn = feed.getByRole('button', { name: /Ask the whole team/i });
     await expect(escalateBtn).toBeVisible();
     await escalateBtn.evaluate((button) => {
       button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -386,7 +386,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expect(feed.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible({
       timeout: 30_000,
     });
-    await expect(feed.getByRole('button', { name: /Escalate to Team/i })).toHaveCount(0);
+    await expect(feed.getByRole('button', { name: /Ask the whole team/i })).toHaveCount(0);
 
     const teamwork = feed.getByRole('button', { name: /How the team did it/i });
     await teamwork.click();

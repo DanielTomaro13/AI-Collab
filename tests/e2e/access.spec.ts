@@ -120,9 +120,11 @@ test.describe('What agents may use', () => {
 
   test('a change that cannot be saved is undone and holds back the message', async ({ page }) => {
     await startConversation(page);
+    let answerNow = () => {};
+    const sendPressed = new Promise<void>((resolve) => (answerNow = resolve));
     await page.route('**/api/threads/*', async (route) => {
       if (route.request().method() !== 'PATCH') return route.fallback();
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await sendPressed;
       return route.fulfill({ status: 500, json: { error: { message: 'No' } } });
     });
     let sent = false;
@@ -135,6 +137,7 @@ test.describe('What agents may use', () => {
     await sheet.getByRole('switch', { name: /Web search/ }).click();
     await sheet.getByRole('button', { name: 'Done' }).click();
     await send(page, 'And now with the web');
+    answerNow();
     await expect(page.getByText('Could not save that. Nothing was changed.')).toBeVisible();
     await expect(chip(page)).toHaveText('Chat only');
     await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveValue(
@@ -382,7 +385,7 @@ test.describe('Agents and their limits', () => {
     });
     await page.goto('/');
     await page.locator('button.mode-pill-btn').click();
-    await page.getByRole('button', { name: /^Ask Selected/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /^Ask Selected/ }).click();
     await page.getByRole('button', { name: 'Done' }).click();
     const claude = page.locator('.agent-picker-row').getByRole('button', { name: /Claude/ });
     await expect(claude).toContainText('91%');
