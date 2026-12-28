@@ -12,8 +12,7 @@ import type { ProviderId } from '../src/shared/types.js';
 
 /**
  * `sandbox-exec` exists only on a Mac. These tests read the real profile and apply its rules the
- * way macOS documents them: the last rule that matches decides. They do not prove that macOS
- * accepts the profile.
+ * way macOS does. `seatbelt-macos.test.ts` tries the most important ones with macOS itself.
  */
 type Expr = string | { regex: string } | Expr[];
 
@@ -74,19 +73,21 @@ function matches(filter: Expr, file: string, params: SeatbeltParams): boolean {
 type Operation = 'file-read-data' | 'file-read-metadata' | 'file-write-data';
 
 function allowed(operation: Operation, file: string, params: SeatbeltParams): boolean {
-  let decision = false;
+  // macOS asks the rules that name the operation itself first. Only when none of them matches does
+  // it go on to those for a whole group, such as `file-read*`, and then to the default.
+  let byName: boolean | undefined;
+  let byGroup: boolean | undefined;
   for (const rule of PROFILE) {
     if (!Array.isArray(rule) || (rule[0] !== 'allow' && rule[0] !== 'deny')) continue;
     const names = rule.slice(1).filter((part) => typeof part === 'string');
     const filters = rule.slice(1).filter((part) => typeof part !== 'string');
-    const named = names.some(
-      (name) => name === 'default' || name === operation || (name.endsWith('*') && operation.startsWith(name.slice(0, -1))),
-    );
-    if (named && (filters.length === 0 || filters.some((f) => matches(f, file, params)))) {
-      decision = rule[0] === 'allow';
+    if (filters.length > 0 && !filters.some((f) => matches(f, file, params))) continue;
+    if (names.includes(operation)) byName = rule[0] === 'allow';
+    if (names.some((name) => name === 'default' || (name.endsWith('*') && operation.startsWith(name.slice(0, -1))))) {
+      byGroup = rule[0] === 'allow';
     }
   }
-  return decision;
+  return byName ?? byGroup ?? false;
 }
 
 const USERS = path.join('/', 'Users');

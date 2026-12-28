@@ -42,7 +42,7 @@ const tempDirs: string[] = [];
 const servers: RunningServer[] = [];
 
 function makeTempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-usage-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-usage-')));
   tempDirs.push(dir);
   return dir;
 }

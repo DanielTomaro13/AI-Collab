@@ -7,7 +7,10 @@
 ;; AI-Collab server state, repository files, and sibling provider configs.
 ;; A turn may open one project folder for reading.
 ;;
-;; The last rule that matches decides, so the order below matters.
+;; The last rule that matches decides, so the order below matters. That holds
+;; only among rules that name the same operation: a rule for `file-read-data`
+;; beats every rule for `file-read*`, wherever it stands. So every rule about
+;; reading names the single operations as well.
 ;;
 ;; All parameters MUST be canonicalized via canonicalizePath() and supplied
 ;; via `sandbox-exec -D KEY=VALUE` flags (never interpolated into `-p`).
@@ -34,7 +37,7 @@
 ;; 2. Deny reads of private places in the home folder. Login and state
 ;;    folders of the CLIs are in this list too; section 5 opens the ones
 ;;    that belong to the CLI that runs.
-(deny file-read*
+(deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (string-append (param "HOME_DIR") "/.ssh"))
   (subpath (string-append (param "HOME_DIR") "/.aws"))
   (subpath (string-append (param "HOME_DIR") "/.azure"))
@@ -67,7 +70,7 @@
   (subpath (string-append (param "HOME_DIR") "/Pictures")))
 
 ;;    What was typed in terminals and tools.
-(deny file-read*
+(deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (string-append (param "HOME_DIR") "/.bash_history"))
   (subpath (string-append (param "HOME_DIR") "/.bash_sessions"))
   (subpath (string-append (param "HOME_DIR") "/.zsh_history"))
@@ -85,7 +88,7 @@
 ;;    Mail, messages, browser profiles, iCloud Drive and other cloud drives.
 ;;    Library/Keychains stays readable: Claude and Antigravity keep their
 ;;    login there, and macOS reads it to check certificates.
-(deny file-read*
+(deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (string-append (param "HOME_DIR") "/Library/Messages"))
   (subpath (string-append (param "HOME_DIR") "/Library/Mail"))
   (subpath (string-append (param "HOME_DIR") "/Library/Safari"))
@@ -102,7 +105,7 @@
   (subpath (string-append (param "HOME_DIR") "/Library/Mobile Documents"))
   (subpath (string-append (param "HOME_DIR") "/Library/CloudStorage")))
 
-(deny file-read*
+(deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "REPO_DIR")))
 
 ;; 3. Open the project folder of this turn. The CLIs look up every folder on
@@ -117,7 +120,7 @@
     (require-not (require-all
       (subpath (param "HOME_DIR"))
       (regex #"^/[^/]+/[^/]+/(\.[^/]*|Library)(/|$)")))))
-(allow file-read*
+(allow file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "PROJECT_DIR")))
 
 ;;    Files with passwords or keys stay closed in it. This repeats the lists
@@ -165,7 +168,7 @@
 
 ;; 4. Deny reads of the AI-Collab data dir (ai-collab.db, .env, cli-token,
 ;;    vapid.json, traces), also when the project folder contains it.
-(deny file-read*
+(deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "APP_DATA_DIR")))
 
 ;; 5. Allow stat() on the containers of the folders that follow (not on their
@@ -188,7 +191,7 @@
   (literal (param "PROVIDER_PARENT_7"))
   (literal (param "PROVIDER_PARENT_8")))
 
-(allow file-read*
+(allow file-read* file-read-data file-read-metadata file-read-xattr
   (literal (param "PROVIDER_BINARY"))
   (subpath (param "SANDBOX_DIR"))
   (subpath (param "PROVIDER_WRITE_DIR"))
@@ -198,7 +201,7 @@
 
 ;; 6. Strictly deny reads and writes of sibling provider config directories
 ;;    (last-match-wins so sibling isolation cannot be overridden).
-(deny file-read*
+(deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "DENY_SIBLING_1"))
   (subpath (param "DENY_SIBLING_2"))
   (subpath (param "DENY_SIBLING_3")))
