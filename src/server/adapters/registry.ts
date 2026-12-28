@@ -470,6 +470,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return;
     }
 
+    // A login check began before anything it could find out, so its success always counts.
+    const startedAt = probingLogin ? undefined : Date.now();
     let sawTerminal = false;
     let emittedText = false;
 
@@ -494,7 +496,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         if (ev.type === 'done') {
           sawTerminal = true;
           if (!usingApiFallback) {
-            this.circuitBreaker.recordSuccess(provider, activeAdapter.transport);
+            this.circuitBreaker.recordSuccess(provider, activeAdapter.transport, { startedAt });
           }
           yield ev;
           continue;
