@@ -73,6 +73,9 @@ function listSteps(repo: Repository, scope: StepScope): AgentStep[] {
     .map((row) => ({ ...row, runActive: row.runActive === 1 }));
 }
 
+const isKnownAgent = (id: string): id is ProviderId =>
+  (PROVIDER_IDS as readonly string[]).includes(id);
+
 interface MeasuredStep extends AgentStep {
   agentId: ProviderId;
   work: WorkKind;
@@ -87,13 +90,13 @@ interface MeasuredStep extends AgentStep {
  */
 function measureStep(step: AgentStep, now: number): MeasuredStep | null {
   const work = workKindOf(step.kind);
-  if (!work || !(PROVIDER_IDS as readonly string[]).includes(step.agentId)) return null;
+  if (!work || !isKnownAgent(step.agentId)) return null;
   if (step.status === 'completed' && step.latencyMs === null) return null;
   const running = step.status === 'streaming' && step.runActive;
   const end = running ? now : step.createdAt + Math.max(0, step.latencyMs ?? 0);
   return {
     ...step,
-    agentId: step.agentId as ProviderId,
+    agentId: step.agentId,
     work,
     start: step.createdAt,
     end: Math.max(step.createdAt, end),
@@ -259,11 +262,11 @@ export function describeActiveSteps(
 ): ActiveStep[] {
   const working = steps.flatMap((step): ActiveStep[] => {
     const kind = workKindOf(step.kind);
-    if (step.status !== 'streaming' || !kind) return [];
+    if (step.status !== 'streaming' || !kind || !isKnownAgent(step.agentId)) return [];
     const item = workItems.find((w) => w.messageId === step.id);
     return [
       {
-        agentId: step.agentId as ProviderId,
+        agentId: step.agentId,
         kind,
         title: item?.title ?? (run.mode === 'relay' ? step.roleLabel : null),
         state: 'working',

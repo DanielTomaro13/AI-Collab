@@ -346,6 +346,13 @@ describe('who did how much', () => {
       expect(today().now).toMatchObject([{ runId: run, status: 'waiting_steer', threadTitle: 'Other', steps: [] }]);
     });
 
+    it('leaves out an agent it does not know', () => {
+      const run = addRun({ mode: 'parallel', status: 'running' });
+      addStep({ ago: MINUTE, run, agent: 'someone-new', took: null, status: 'streaming' });
+      addStep({ ago: MINUTE, run, agent: 'grok', kind: 'reply', took: null, status: 'streaming' });
+      expect(today().now[0]!.steps.map((s) => s.agentId)).toEqual(['grok']);
+    });
+
     it('survives a plan it cannot read', () => {
       const run = addRun({ status: 'running', lead: 'claude' });
       repo.db.run("UPDATE runs SET plan_json = '{' WHERE id = ?", run);
