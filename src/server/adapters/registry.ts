@@ -74,10 +74,25 @@ type RuntimeAwareAdapter = ProviderAdapter & {
   ): AsyncGenerator<AdapterEvent, void, void>;
 };
 
-/** The paid API has no tools, so a turn that moves there must not be told that it has some. */
+/** The request for the plan's own CLI, with the project's texts and the rules for changes in it. */
+function withProjectText(request: AdapterTurnRequest): AdapterTurnRequest {
+  if (!request.projectText && !request.changeRules) return request;
+  const { projectText, changeRules, ...rest } = request;
+  // Both come first: the end of a prompt says what to do now, and which trailer to write.
+  return {
+    ...rest,
+    systemPrompt: [changeRules, request.systemPrompt].filter(Boolean).join('\n\n'),
+    prompt: [projectText, request.prompt].filter(Boolean).join('\n\n'),
+  };
+}
+
+/**
+ * The paid API has no tools and gets nothing from the project folder, so a turn that moves there
+ * must not be told that it has some.
+ */
 function withoutAccess(request: AdapterTurnRequest): AdapterTurnRequest {
-  if (!request.access) return request;
-  const { access: _access, ...rest } = request;
+  if (!request.access && !request.projectText && !request.changeRules) return request;
+  const { access: _access, projectText: _projectText, changeRules: _changeRules, ...rest } = request;
   const note = 'Correction: web search and project files are not available for this answer. Say so where it matters.';
   return { ...rest, systemPrompt: [request.systemPrompt, note].filter(Boolean).join('\n\n') };
 }
@@ -378,7 +393,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const { request, messageId, forceApiFallback, userInitiated, onQueue } = opts;
     const provider = request.provider;
     const primary = this.primaryAdapters[provider];
-    const apiFallback = this.getApiFallbackAdapter(provider);
+    const apiFallback = request.planOnly ? null : this.getApiFallbackAdapter(provider);
 
     const explicitApi = Boolean(forceApiFallback || request.transportOverride === 'api');
     let activeAdapter: ProviderAdapter = primary;
@@ -481,7 +496,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     try {
       if (waited) onQueue?.(false);
       const stream = (activeAdapter as RuntimeAwareAdapter).streamTurn(
-        activeAdapter === primary ? request : withoutAccess(request),
+        activeAdapter === primary && primary.transport !== 'api' ? withProjectText(request) : withoutAccess(request),
         runtimeOpts,
       );
       for await (const ev of stream) {
