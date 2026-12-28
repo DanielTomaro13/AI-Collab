@@ -396,6 +396,22 @@ describe('the owner decides while agents work', () => {
     expect(openSet(c, thread).blocked).toBeNull();
     expect(c.events.at(-1)!.type).toBe('changes.updated');
   });
+
+  it('and the agents keep the files of the owner where both changed the same lines', async () => {
+    await runWith(c, thread, shop, { 'src/cart.js': { old: 'two', text: '2' }, 'a.js': 'a\n' });
+    const now = { ...FILES, 'src/cart.js': FILES['src/cart.js'].replace('two', 'zwei'), 'a.js': 'mine\n' };
+    writeFiles(shop.path, now);
+    const run = await openRun(c, thread, shop);
+    const set = openSet(c, thread);
+    expect(set.files.map((file) => file.state)).toEqual(['clash', 'clash']);
+    expect(readFiles(run.dir!)).toEqual(now);
+    const { digest } = fileOf(set, 'src/cart.js');
+    c.service.look(set.id, { path: 'src/cart.js', digest, keep: false });
+    expect(readFiles(run.dir!)).toEqual(now);
+    c.service.discard(set.id);
+    expect(readFiles(run.dir!)).toEqual(now);
+    await run.close();
+  });
 });
 
 describe('changes to another folder', () => {

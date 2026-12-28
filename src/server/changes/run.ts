@@ -109,7 +109,8 @@ export class ProjectCopy implements ChangeRun {
 
   /** Shows the agents the owner's version of a file that is left out, or their own again. */
   show(file: StoredFile): void {
-    if (this.closing || !fs.existsSync(this.dir)) return;
+    // After a clash the copy has the owner's version already, and `before` is an older one.
+    if (this.closing || file.state === 'clash' || !fs.existsSync(this.dir)) return;
     this.put(file.path, isInCopy(file) ? file.after : file.before);
   }
 
