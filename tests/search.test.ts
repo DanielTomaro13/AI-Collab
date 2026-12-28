@@ -238,6 +238,19 @@ describe('the excerpt', () => {
     expect(excerpt.length).toBeLessThan(170);
   });
 
+  it('does not show the labels that agents know each other by', () => {
+    open();
+    const id = thread('Holiday');
+    repo.createMessage({
+      threadId: id,
+      role: 'assistant',
+      kind: 'critique',
+      agentId: 'grok',
+      content: 'The boat in proposal_B is too small.',
+    });
+    expect(search('boat').conversations[0]!.hits[0]!.excerpt).toBe('The boat in Proposal B is too small.');
+  });
+
   it('is the beginning when the words are only in an address', () => {
     expect(makeExcerpt(`Start here. [Link](https://example.com/tent) ${FILLER}`, ['tent'])).toMatch(/^Start here\. Link/);
   });

@@ -7,7 +7,7 @@ import {
   type SearchHit,
 } from '../../shared/search.js';
 import type { MessageRecord } from '../../shared/types.js';
-import { visibleText } from '../../web/lib/readable.js';
+import { namePeers, visibleText } from '../../web/lib/readable.js';
 import type { DbClient } from './client.js';
 
 const MAX_CONVERSATIONS = 30;
@@ -171,10 +171,10 @@ function readHits(db: DbClient, entries: readonly number[], terms: readonly stri
   );
   return rows
     .sort((a, b) => entries.indexOf(a.entry) - entries.indexOf(b.entry))
-    .map(({ entry: _entry, status, content, ...row }) => ({
-      ...row,
-      excerpt: makeExcerpt(visibleText({ kind: row.kind, status, content }), terms),
-    }));
+    .map(({ entry: _entry, status, content, ...row }) => {
+      const text = visibleText({ kind: row.kind, status, content });
+      return { ...row, excerpt: makeExcerpt(row.kind === 'critique' ? namePeers(text, {}) : text, terms) };
+    });
 }
 
 /** A piece of the text around the place where most of the terms stand together, on one line. */
