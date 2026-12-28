@@ -143,6 +143,7 @@ describe('Claude access', () => {
     for (const access of [undefined, { web: true, projectDir: null }, { web: false, projectDir: project }]) {
       const { env } = JSON.parse(answerOf(await turn({ access }))!) as { env: Record<string, string> };
       expect(env.CLAUDE_CODE_DISABLE_ATTACHMENTS).toBe('1');
+      expect(env.CLAUDE_CODE_TMPDIR).toBe(env.TMPDIR);
     }
   });
 

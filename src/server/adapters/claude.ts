@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { ActivityKind, TurnAccess } from '../../shared/access.js';
 import { ERROR_CODES } from '../../shared/errors.js';
@@ -407,7 +408,11 @@ export function buildClaudeAccessArgs(
  * Claude puts a file into the prompt itself when the text names it with an `@`, whoever wrote that
  * text. No tool is called and `dontAsk` does not apply, so this is switched off for every turn.
  */
-const CLAUDE_ENV = { CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' };
+const CLAUDE_ENV = {
+  CLAUDE_CODE_DISABLE_ATTACHMENTS: '1',
+  // Its own choice on a Mac is /tmp, where the sandbox lets no program write.
+  CLAUDE_CODE_TMPDIR: os.tmpdir(),
+};
 
 const TOOL_KINDS: Record<string, ActivityKind> = {
   Read: 'read_file',
