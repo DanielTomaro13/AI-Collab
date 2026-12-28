@@ -175,7 +175,8 @@ export type CouncilConfig = z.infer<typeof CouncilConfigSchema>;
 
 export const AttachmentInputSchema = z.object({
   filename: z.string().min(1).max(200),
-  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+  /** Every text file is sent as `text/plain`. */
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'text/plain']),
   dataBase64: z.string().min(1).max(8 * 1024 * 1024),
   sizeBytes: z.number().int().min(1).max(5 * 1024 * 1024),
 });
@@ -191,11 +192,14 @@ export interface AttachmentRecord {
   createdAt: number;
 }
 
-/** An attached image as clients see it. `GET /api/attachments/:id` returns the image itself. */
+/** A picture or text file as clients see it. `GET /api/attachments/:id` returns the content itself. */
 export type AttachmentInfo = Pick<
   AttachmentRecord,
   'id' | 'messageId' | 'filename' | 'mimeType' | 'sizeBytes'
->;
+> & {
+  /** Set when agents only got the beginning and the end of a long text file. */
+  shortened?: boolean;
+};
 
 export interface ProfileRecord {
   id: string;

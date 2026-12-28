@@ -16,6 +16,9 @@ const MAX_LABEL_CHARS = 300;
 export const WEB_AND_FILES_NOTICE =
   'This run can use both the web and your project files. Words from the files could end up in web searches.';
 
+export const WEB_AND_ATTACHED_NOTICE =
+  'This run can use the web. Words from the files you added could end up in web searches.';
+
 /** True when text from the project folder can reach a search query, directly or through a teammate. */
 export function mixesWebAndFiles(access: RunAccessSnapshot): boolean {
   const agents = Object.values(access.agents);

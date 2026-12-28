@@ -6,6 +6,7 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
+import { isTextFile, MAX_TEXT_FILES, TEXT_FILE_MIME } from '../../shared/text-files.js';
 import {
   AttachmentInputSchema,
   CouncilConfigSchema,
@@ -28,6 +29,7 @@ import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
+import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
 import { parseSynthesisVerdictSafe, type OrchestrationEngine } from '../orchestrator/engine.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
@@ -68,6 +70,7 @@ import { registerWorkloadRoutes } from './workload.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
 const DEV_LOCAL_SESSION_ID = 'dev-local-session';
+const MAX_PICTURES = 4;
 
 type AppVariables = {
   auth: AuthContext;
@@ -186,7 +189,11 @@ const StartRunSchema = z
     relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
     routing: RoutingPolicySchema.optional(),
     idempotencyKey: z.string().trim().min(1).max(128).optional(),
-    attachments: z.array(AttachmentInputSchema).max(4).optional(),
+    attachments: z
+      .array(AttachmentInputSchema)
+      .max(MAX_PICTURES + MAX_TEXT_FILES)
+      .refine((list) => list.filter((a) => !isTextFile(a)).length <= MAX_PICTURES)
+      .optional(),
     parentTurnId: z.string().min(1).max(128).nullable().optional(),
     forkedFromRunId: z.string().min(1).max(128).nullable().optional(),
   })
@@ -1057,10 +1064,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.delete('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
-    const images = repo.listAttachmentsByThread(id).map((a) => a.storagePath);
+    const files = repo.listAttachmentsByThread(id).map((a) => a.storagePath);
     const deleted = await engine.deleteThread(id);
     eventBus.disconnectThread(id);
-    if (deleted) removeAttachmentFiles(images);
+    if (deleted) removeAttachmentFiles(files);
     if (!deleted) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
@@ -1284,8 +1291,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     const content = body.content ?? body.prompt ?? '';
 
-    const attachments = saveAttachments(config.paths.attachmentsDir, body.attachments ?? []);
-    const discardImages = () => removeAttachmentFiles(attachments.map((a) => a.storagePath));
+    const { attachments, notices } = saveAttachments(config.paths.attachmentsDir, body.attachments ?? [], {
+      secretGuardMode: config.secretGuardMode,
+      maxTextBytes: fileTextLimit(config.contextBudgetTokens),
+    });
+    const discardFiles = () => removeAttachmentFiles(attachments.map((a) => a.storagePath));
 
     const result = await engine
       .startRun({
@@ -1298,16 +1308,16 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         relayConfig: body.relayConfig,
         routing: body.routing,
         idempotencyKey,
-        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
         parentTurnId: body.parentTurnId,
         forkedFromRunId: body.forkedFromRunId,
       })
       .catch((err: unknown) => {
-        discardImages();
+        discardFiles();
         throw err;
       });
-    // The earlier request already saved the same images.
-    if (result.deduplicated) discardImages();
+    // The earlier request already saved the same files.
+    if (result.deduplicated) discardFiles();
 
     return c.json(
       {
@@ -1329,11 +1339,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     if (!attachment || !bytes) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: 'This image is no longer there.',
+        message: 'This picture or file is no longer there.',
         status: 404,
       });
     }
-    c.header('Content-Type', attachment.mimeType);
+    c.header('Content-Type', isTextFile(attachment) ? `${TEXT_FILE_MIME}; charset=utf-8` : attachment.mimeType);
     c.header('Cache-Control', 'private, no-store');
     return c.body(new Uint8Array(bytes));
   });
