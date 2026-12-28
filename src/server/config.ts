@@ -107,6 +107,10 @@ export function expandHomeDir(inputPath: string, baseDir = process.cwd()): strin
   return path.resolve(baseDir, trimmed);
 }
 
+/** A quoted value, up to its closing quote. Only a comment may follow it. */
+const QUOTED_VALUE_RE = /^(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*(?:#.*)?$/;
+const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' };
+
 /**
  * Simple `.env` parser supporting comments, optional `export ` prefix, and
  * single/double/unquoted values. Never throws on malformed lines.
@@ -124,26 +128,12 @@ export function parseEnvFile(content: string): Record<string, string> {
     const key = normalized.slice(0, eqIndex).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
 
-    let value = normalized.slice(eqIndex + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
-      const quote = value[0];
-      value = value.slice(1, -1);
-      if (quote === '"') {
-        value = value
-          .replace(/\\n/g, '\n')
-          .replace(/\\r/g, '\r')
-          .replace(/\\t/g, '\t')
-          .replace(/\\"/g, '"')
-          .replace(/\\\\/g, '\\');
-      }
-    } else {
-      const hashIdx = value.indexOf(' #');
-      if (hashIdx !== -1) {
-        value = value.slice(0, hashIdx).trim();
-      }
+    const value = normalized.slice(eqIndex + 1);
+    const quoted = QUOTED_VALUE_RE.exec(value.trim());
+    if (quoted) {
+      parsed[key] =
+        quoted[2] ?? quoted[1]!.replace(/\\(.)/g, (whole, char: string) => ESCAPES[char] ?? whole);
+      continue;
     }
 
     parsed[key] = value;
