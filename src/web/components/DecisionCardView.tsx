@@ -27,15 +27,16 @@ const LONG_CHARS = 120;
 function EffectNote({ id, effect }: { id: string; effect: DecisionEffect }) {
   const [showAll, setShowAll] = useState(false);
   const isLong = effect.text.length > LONG_CHARS || effect.text.split('\n').length > 3;
+  const short = isLong && !showAll;
   return (
     <div className="decision-effect">
       <div id={id}>
         <p className="decision-effect-head">{EFFECT_WORDS[effect.kind]}</p>
         <p
           id={`${id}-text`}
-          className={isLong && !showAll ? 'decision-effect-text short' : 'decision-effect-text'}
+          className={short ? 'decision-effect-text short' : 'decision-effect-text'}
         >
-          {effect.text}
+          {short ? effect.text.replace(/\n\s*\n/g, '\n') : effect.text}
         </p>
       </div>
       {isLong && (

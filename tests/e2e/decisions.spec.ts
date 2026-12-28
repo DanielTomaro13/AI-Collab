@@ -69,6 +69,9 @@ test('the card says what each choice does before it is made', async ({ page }) =
   expect(await height()).toBeGreaterThan(short * 1.5);
   await card(page).getByRole('button', { name: 'Show less' }).click();
   expect(await height()).toBe(short);
+  // Reading the rest is not a choice.
+  await expect(card(page)).not.toContainText('You chose');
+  await expect(card(page).getByRole('alert')).toHaveCount(0);
 });
 
 test('a choice that changed the Room Brief can be undone', async ({ page }) => {
@@ -116,7 +119,8 @@ test('a choice made elsewhere, or during an answer, shows what is going on', asy
   const conversation = await open(page);
   await refuse(page, 409, 'RUN_CONFLICT', 'A run is already active for this thread.');
   const reloaded = page.waitForResponse('**/api/threads/fake-thread');
-  await option(page, 'Berlin').click();
+  // A tap on what it does counts like one on the name.
+  await card(page).getByText('Write the plan for Berlin.').click({ force: true });
   await reloaded;
   await expect(card(page).getByRole('alert')).toHaveText(
     'An answer is still being written here. Choose again when it is finished.',

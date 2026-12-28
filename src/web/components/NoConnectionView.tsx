@@ -26,7 +26,7 @@ export function NoConnectionView({ offline, onRetry }: NoConnectionViewProps) {
               : 'It may be asleep, or Tailscale is off on your Mac or on this device.'}
           </p>
           <p className="option-card-desc">
-            No conversations are saved on this device yet. AI-Collab opens by itself as soon as your
+            No conversations are saved on this device yet. The app opens by itself as soon as your
             Mac answers.
           </p>
         </div>

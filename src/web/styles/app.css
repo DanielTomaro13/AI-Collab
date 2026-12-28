@@ -994,6 +994,7 @@ button:disabled {
   display: block;
   width: 88px;
   height: 88px;
+  padding: 0;
   overflow: hidden;
   border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.16);
@@ -1262,9 +1263,15 @@ button:disabled {
 }
 
 .decision-option {
+  position: relative;
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  transition: background 0.15s ease;
+}
+
+.decision-option:has(.decision-option-btn:hover:not(:disabled)) {
+  background: var(--accent-soft);
 }
 
 .decision-option.recommended {
@@ -1275,17 +1282,25 @@ button:disabled {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   text-align: left;
   gap: 2px;
   width: 100%;
-  min-height: 48px;
-  padding: 10px 12px;
+  min-height: 44px;
+  padding: 10px 12px 6px;
   border-radius: inherit;
-  transition: background 0.15s ease;
 }
 
-.decision-option-btn:hover:not(:disabled) {
-  background: var(--accent-soft);
+/* The whole box makes the choice, except for the button that shows the rest of the text */
+.decision-option-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.decision-effect .btn-ghost {
+  position: relative;
 }
 
 .decision-option-label {
