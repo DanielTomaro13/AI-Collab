@@ -163,6 +163,12 @@ describe('a second round', () => {
     expect(t.of('direct')).toHaveLength(2);
     expect(t.answers(run.id)[0]!.content).toBe('Good answer.');
     expect(t.answers(run.id)[0]!.activity[0]).toEqual({ kind: 'change_file', detail: 'src/total.js', outcome: 'failed' });
+
+    // The answer says what it wanted to change, so the next question says that the file does not have it.
+    t.h.script = () => 'Next.';
+    const next = await t.start(run.threadId, 'parallel', { selectedAgents: ['grok'] });
+    await t.finish(next.id);
+    expect(t.of('direct', 'grok')[0]!.prompt).toMatch(/claude: Good answer\.\n\nThe changes .* did not fit.*: src\/total\.js\n/);
   });
 
   for (const how of ['an error', 'an exception', 'a refusal by a hook'] as const) {
