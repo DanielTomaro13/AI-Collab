@@ -9,6 +9,10 @@ import type { ProcessLifecycleCallbacks } from './types.js';
 export const DEFAULT_MAX_STDOUT_BYTES = 2 * 1024 * 1024; // 2 MB
 export const DEFAULT_MAX_STDERR_BYTES = 64 * 1024; // 64 KB
 export const DEFAULT_KILL_GRACE_MS = 3_000;
+/** How long output may still arrive once the program itself has ended. */
+const DRAIN_AFTER_EXIT_MS = 1_500;
+/** How long helpers get between being asked to stop and being killed. */
+const HELPER_KILL_GRACE_MS = 1_000;
 export const DEFAULT_FALLBACK_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin';
 
 const ALLOWLISTED_BASE_ENV_KEYS = ['PATH', 'HOME', 'USER', 'LANG', 'TMPDIR'] as const;
@@ -82,7 +86,10 @@ export interface ReapProcessResult {
 export interface CliProbeResult {
   found: boolean;
   resolvedPath?: string;
+  /** The first line the program printed. */
   version?: string;
+  /** Everything it printed, up to a limit. */
+  output?: string;
   error?: string;
 }
 
@@ -235,10 +242,51 @@ function signalProcessGroup(child: ChildProcess, sig: NodeJS.Signals): void {
 }
 
 /**
+ * Signals a group whose first process has ended. Never the bare PID: that may already belong to
+ * another program, while the group id stays reserved for as long as a member is alive.
+ */
+function signalGroupOnly(pgid: number, sig: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-pgid, sig);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const groupsBeingStopped = new Set<number>();
+let killsGroupsOnExit = false;
+
+/** Ends helpers a program left behind, which would otherwise keep running without anyone knowing. */
+function stopHelpers(pgid: number | undefined): void {
+  if (pgid === undefined || pgid <= 1 || groupsBeingStopped.has(pgid)) return;
+  if (!signalGroupOnly(pgid, 'SIGTERM')) return;
+
+  groupsBeingStopped.add(pgid);
+  if (!killsGroupsOnExit) {
+    killsGroupsOnExit = true;
+    // The server may stop before the grace period is over.
+    process.once('exit', () => {
+      for (const group of groupsBeingStopped) signalGroupOnly(group, 'SIGKILL');
+    });
+  }
+  const deadline = Date.now() + HELPER_KILL_GRACE_MS;
+  const timer = setInterval(() => {
+    const alive = signalGroupOnly(pgid, 0);
+    if (alive && Date.now() < deadline) return;
+    if (alive) signalGroupOnly(pgid, 'SIGKILL');
+    clearInterval(timer);
+    groupsBeingStopped.delete(pgid);
+  }, 100);
+  timer.unref();
+}
+
+/**
  * Spawns a detached CLI subprocess with `shell: false`, minimal allowlisted env,
  * stdin prompt delivery, UTF-8 `StringDecoder` NDJSON line framing, 2 MB stdout cap,
  * 64 KB stderr ring buffer, dual wall-clock & stall timeouts, lifecycle callbacks,
- * and PID-reuse-safe `-pgid` SIGTERM -> 3s SIGKILL escalation.
+ * and PID-reuse-safe `-pgid` SIGTERM -> 3s SIGKILL escalation. The turn is over when the program
+ * ends: helpers it started are stopped, and cannot hold up the answer by keeping its output open.
  */
 export async function* runNdjsonProcess(
   opts: RunNdjsonProcessOptions,
@@ -316,6 +364,8 @@ export async function* runNdjsonProcess(
   const stderrRing = new StderrRingBuffer(maxStderrBytes);
 
   let exited = false;
+  let exitCode: number | null = null;
+  let exitSignal: NodeJS.Signals | null = null;
   let terminating = false;
   let terminationReason: ProcessTerminationReason = 'completed';
   let spawnErrorCode: string | undefined;
@@ -324,27 +374,13 @@ export async function* runNdjsonProcess(
   let wallTimer: ReturnType<typeof setTimeout> | null = null;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   let sigkillTimer: ReturnType<typeof setTimeout> | null = null;
+  let drainTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearAllTimers = (): void => {
-    if (wallTimer !== null) {
-      clearTimeout(wallTimer);
-      wallTimer = null;
+    for (const timer of [wallTimer, stallTimer, sigkillTimer, drainTimer]) {
+      if (timer !== null) clearTimeout(timer);
     }
-    if (stallTimer !== null) {
-      clearTimeout(stallTimer);
-      stallTimer = null;
-    }
-    if (sigkillTimer !== null) {
-      clearTimeout(sigkillTimer);
-      sigkillTimer = null;
-    }
-  };
-
-  const clearSigkillTimer = (): void => {
-    if (sigkillTimer !== null) {
-      clearTimeout(sigkillTimer);
-      sigkillTimer = null;
-    }
+    wallTimer = stallTimer = sigkillTimer = drainTimer = null;
   };
 
   const terminateGroup = (reason: ProcessTerminationReason): void => {
@@ -354,7 +390,7 @@ export async function* runNdjsonProcess(
       terminationReason = reason;
     }
     if (exited) {
-      clearAllTimers();
+      finalize(exitCode, exitSignal);
       return;
     }
 
@@ -462,6 +498,9 @@ export async function* runNdjsonProcess(
     if (terminationReason !== 'stdout_cap') {
       flushLines(true);
     }
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    stopHelpers(spawnedPid);
     pushEvent({
       type: 'exit',
       code,
@@ -475,11 +514,20 @@ export async function* runNdjsonProcess(
     });
   };
 
-  child.on('exit', () => {
+  child.on('exit', (code, sig) => {
     exited = true;
-    // CRITICAL: Cancel SIGKILL timer immediately on exit to protect against PID reuse.
-    clearSigkillTimer();
+    exitCode = code;
+    exitSignal = sig;
+    // CRITICAL: Cancel SIGKILL timer immediately on exit to protect against PID reuse. The time
+    // limits end here too: they must not turn a finished answer into a failed one.
+    clearAllTimers();
     unregisterOnce();
+    if (streamEnded) return;
+    drainTimer = setTimeout(
+      // One more turn of the event loop first, so that output which is already here is read.
+      () => setImmediate(() => finalize(code, sig)),
+      terminating ? 0 : DRAIN_AFTER_EXIT_MS,
+    );
   });
 
   child.on('error', (err: NodeJS.ErrnoException) => {
@@ -517,12 +565,7 @@ export async function* runNdjsonProcess(
     if (opts.signal) {
       opts.signal.removeEventListener('abort', onAbort);
     }
-    if (!exited) {
-      terminateGroup('aborted');
-    } else {
-      clearAllTimers();
-      unregisterOnce();
-    }
+    terminateGroup('aborted');
   }
 }
 
@@ -786,6 +829,7 @@ export async function reapProcessGroup(
 
   while (Date.now() < deadline) {
     if (!isPidAlive(pid)) {
+      if (targetPgid === pid) stopHelpers(pid);
       return {
         pid,
         pgid,
@@ -862,12 +906,77 @@ export async function reapProcessGroup(
   };
 }
 
+export interface ShortCommandResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  spawnError?: string;
+}
+
+/** Runs a quick question to a CLI, such as its version. Never waits longer than `timeoutMs`. */
+export function runShortCommand(
+  file: string,
+  args: string[],
+  opts: { env: Record<string, string>; timeoutMs: number; maxChars?: number },
+): Promise<ShortCommandResult> {
+  const maxChars = opts.maxChars ?? 8_192;
+  return new Promise<ShortCommandResult>((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let drainTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const child = spawn(file, args, {
+      shell: false,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: opts.env,
+    });
+
+    const finish = (result: Partial<ShortCommandResult>): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (drainTimer !== null) clearTimeout(drainTimer);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      stopHelpers(child.pid);
+      resolve({ code: null, stdout, stderr, timedOut: false, ...result });
+    };
+
+    const timer = setTimeout(() => finish({ timedOut: true }), opts.timeoutMs);
+    timer.unref();
+
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      if (stdout.length < maxChars) stdout += chunk;
+    });
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => {
+      if (stderr.length < maxChars) stderr += chunk;
+    });
+
+    child.on('error', (err) => finish({ spawnError: err.message }));
+    child.on('exit', (code) => {
+      if (settled) return;
+      drainTimer = setTimeout(() => setImmediate(() => finish({ code })), 250);
+    });
+    child.on('close', (code) => finish({ code }));
+  });
+}
+
 /**
  * Non-destructive `--version` CLI binary probe using a minimal scrubbed environment.
  */
 export async function probeCliBinary(
   binName: string,
-  opts: { timeoutMs?: number; extraEnv?: Record<string, string>; args?: string[] } = {},
+  opts: {
+    timeoutMs?: number;
+    extraEnv?: Record<string, string>;
+    args?: string[];
+    maxChars?: number;
+  } = {},
 ): Promise<CliProbeResult> {
   const env = buildScrubbedEnv(opts.extraEnv);
   const resolvedPath = resolveBinaryOnPath(binName, env.PATH);
@@ -878,102 +987,26 @@ export async function probeCliBinary(
     };
   }
 
-  const args = opts.args ?? ['--version'];
   const timeoutMs = opts.timeoutMs ?? 5_000;
-
-  return new Promise<CliProbeResult>((resolve) => {
-    let settled = false;
-    let exited = false;
-    let stdout = '';
-    let stderr = '';
-    let sigkillTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const finish = (result: CliProbeResult): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (sigkillTimer !== null) {
-        clearTimeout(sigkillTimer);
-        sigkillTimer = null;
-      }
-      resolve(result);
-    };
-
-    const child = spawn(resolvedPath, args, {
-      shell: false,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env,
-    });
-
-    const timer = setTimeout(() => {
-      if (!exited) {
-        signalProcessGroup(child, 'SIGTERM');
-        sigkillTimer = setTimeout(() => {
-          sigkillTimer = null;
-          if (!exited) {
-            signalProcessGroup(child, 'SIGKILL');
-          }
-        }, 1_500);
-        sigkillTimer.unref();
-      }
-      finish({
-        found: true,
-        resolvedPath,
-        error: `Version probe timed out after ${timeoutMs}ms`,
-      });
-    }, timeoutMs);
-    timer.unref();
-
-    child.stdout?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk: string) => {
-      if (stdout.length < 2048) stdout += chunk;
-    });
-
-    child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (chunk: string) => {
-      if (stderr.length < 2048) stderr += chunk;
-    });
-
-    child.on('exit', () => {
-      exited = true;
-      if (sigkillTimer !== null) {
-        clearTimeout(sigkillTimer);
-        sigkillTimer = null;
-      }
-    });
-
-    child.on('error', (err) => {
-      exited = true;
-      finish({
-        found: false,
-        resolvedPath,
-        error: err.message,
-      });
-    });
-
-    child.on('close', (code) => {
-      exited = true;
-      const versionLine = (stdout || stderr)
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find((line) => line.length > 0);
-
-      if (code === 0) {
-        finish({
-          found: true,
-          resolvedPath,
-          ...(versionLine ? { version: versionLine } : {}),
-        });
-        return;
-      }
-
-      finish({
-        found: true,
-        resolvedPath,
-        ...(versionLine ? { version: versionLine } : {}),
-        error: `Probe exited with code ${code ?? 'null'}`,
-      });
-    });
+  const result = await runShortCommand(resolvedPath, opts.args ?? ['--version'], {
+    env,
+    timeoutMs,
+    ...(opts.maxChars ? { maxChars: opts.maxChars } : {}),
   });
+  if (result.spawnError) return { found: false, resolvedPath, error: result.spawnError };
+  if (result.timedOut) {
+    return { found: true, resolvedPath, error: `Version probe timed out after ${timeoutMs}ms` };
+  }
+
+  const version = (result.stdout || result.stderr)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  return {
+    found: true,
+    resolvedPath,
+    output: `${result.stdout}\n${result.stderr}`,
+    ...(version ? { version } : {}),
+    ...(result.code === 0 ? {} : { error: `Probe exited with code ${result.code ?? 'null'}` }),
+  };
 }
