@@ -1406,14 +1406,18 @@ export function App() {
     const before = Object.fromEntries(
       Object.keys(patch).map((key) => [key, choices[key as keyof ConversationChoices]])
     ) as Partial<ConversationChoices>;
-    const show = (values: Partial<ConversationChoices>) =>
+    const show = (values: Partial<ConversationChoices>) => {
       setActiveThread((prev) => (prev?.id === threadId ? { ...prev, ...values } : prev));
+      setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, ...values } : t)));
+    };
 
     show(patch);
     const earlier = savingChoicesRef.current ?? Promise.resolve(true);
-    const saving = earlier.then(async () => {
+    const saving: Promise<boolean> = earlier.then(async () => {
       try {
         await api.updateThread(threadId, patch);
+        // The conversation may have been loaded again meanwhile, from before this change.
+        if (savingChoicesRef.current === saving) show(patch);
         return true;
       } catch {
         show(before);

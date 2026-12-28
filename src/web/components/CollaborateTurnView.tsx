@@ -231,7 +231,7 @@ export function CollaborateTurnView({
         >
           <span className="teamwork-drawer-text">
             <span className="option-card-title">How the team did it</span>
-            <span className="option-card-desc">{summarizeTeamwork(sections, reviews)}</span>
+            <span className="option-card-desc">{summarizeTeamwork(sections, reviews, hasAnswer)}</span>
           </span>
           <ChevronIcon size={18} className="chevron" />
         </button>

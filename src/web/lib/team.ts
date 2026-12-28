@@ -165,7 +165,14 @@ export function readReviewText(text: string): TeamReview | null {
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** One line that says what the team did, for the closed drawer. */
-export function summarizeTeamwork(sections: TeamSectionView[], reviews: TeamReviewView[]): string {
+export function summarizeTeamwork(
+  sections: TeamSectionView[],
+  reviews: TeamReviewView[],
+  answered: boolean,
+): string {
+  if (sections.length > 0 && sections.every((s) => s.outcome === 'skipped')) {
+    return answered ? 'One AI answered instead' : 'Only the plan was made';
+  }
   const parts: string[] = [];
   const written = sections.filter((s) => s.outcome === 'written' || s.outcome === 'fixed').length;
   if (written > 0) parts.push(count(written, 'section', 'sections'));

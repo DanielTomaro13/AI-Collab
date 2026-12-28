@@ -1,7 +1,7 @@
 {
   "name": "AI-Collab",
   "short_name": "AI-Collab",
-  "description": "Private multi-agent orchestration harness for Antigravity, Claude, and Grok.",
+  "description": "Private multi-agent orchestration harness for Antigravity, Claude, Grok and ChatGPT.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
@@ -49,9 +49,9 @@
       ]
     },
     {
-      "name": "Ask All 3",
-      "short_name": "All 3",
-      "description": "Ask Antigravity, Claude, and Grok in parallel",
+      "name": "Ask Everyone",
+      "short_name": "Everyone",
+      "description": "Ask all agents in parallel",
       "url": "/?preset=all3",
       "icons": [
         {

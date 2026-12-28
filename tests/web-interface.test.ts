@@ -320,7 +320,7 @@ describe('the work of a team in words', () => {
       phase: 'specialists',
     });
     expect(rows.find((r) => r.agentId === 'claude')?.step).toBe('Writing “Weeks”');
-    expect(rows.find((r) => r.agentId === 'codex')?.step).toBe('Waiting to start');
+    expect(rows.find((r) => r.agentId === 'codex')?.step).toBe('Waiting for the next step');
 
     const alone = buildTeamAgentRows({
       run: run({ planJson: JSON.stringify({ ...PLAN, execution: 'solo', soloAgent: 'grok' }) }),

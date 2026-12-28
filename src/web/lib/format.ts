@@ -630,7 +630,7 @@ function describeRowStep(opts: {
       ? `Could not finish “${heir.title}”. ${AGENT_META[heir.owner].name} took it over.`
       : `Could not finish ${section}`;
   }
-  return item ? `Next: ${section}` : 'Waiting to start';
+  return item ? `Next: ${section}` : 'Waiting for the next step';
 }
 
 export function buildTeamAgentRows(opts: {

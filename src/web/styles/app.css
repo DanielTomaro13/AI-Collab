@@ -1122,6 +1122,10 @@ button:disabled {
   gap: 10px;
 }
 
+.cards-stack > .decision-card {
+  margin: 0;
+}
+
 .decision-card-prompt {
   margin: 0;
   font-weight: 650;
@@ -1970,8 +1974,8 @@ button:disabled {
   justify-content: center;
   gap: 5px;
   min-height: 44px;
-  min-width: 60px;
-  flex: 0 1 auto;
+  max-width: 55%;
+  flex: 0 0 auto;
   padding: 0 11px;
   border-radius: var(--radius-pill);
   background: var(--bg-surface);
@@ -2028,6 +2032,11 @@ button:disabled {
 
 .mode-pill-btn:hover {
   border-color: var(--accent);
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
 }
 
 .composer-textarea {
@@ -2503,6 +2512,7 @@ button:disabled {
 .teamwork-bullets {
   margin: 0;
   padding-left: 18px;
+  list-style: disc;
   font-size: 13.5px;
   overflow-wrap: anywhere;
 }
@@ -3046,6 +3056,7 @@ dialog.sheet-dialog.fullscreen-dialog {
 .not-set-up-row {
   display: flex;
   flex-direction: column;
+  font-size: 14px;
 }
 
 /* Subscription use */
@@ -3166,6 +3177,12 @@ dialog.sheet-dialog.fullscreen-dialog {
 
   .plan-card-actions .btn-primary {
     flex: 0 1 180px;
+  }
+}
+
+@media (max-width: 359px) {
+  .access-chip.on svg {
+    display: none;
   }
 }
 

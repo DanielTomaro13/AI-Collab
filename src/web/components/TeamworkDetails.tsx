@@ -144,7 +144,7 @@ export function TeamworkDetails({
                 onExpand({ kind: 'markdown', title: 'Before the final answer', markdown: unmergedText })
               }
             >
-              Read the parts before that
+              Read the sections as they were
             </button>
           )}
         </section>

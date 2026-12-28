@@ -55,6 +55,13 @@ interface FeedProps {
   onToast: (msg: string) => void;
 }
 
+/** What is read out when a run ends, if not that the answer is ready. */
+const FINISHED_WORDS: Partial<Record<RunRecord['status'], string>> = {
+  aborted: 'Stopped.',
+  failed: 'It did not work.',
+  interrupted: 'Interrupted.',
+};
+
 export function Feed({
   runs,
   rounds,
@@ -95,11 +102,11 @@ export function Feed({
     [providers]
   );
 
-  const latestRunId =
-    runs.reduce<(typeof runs)[number] | null>(
-      (latest, run) => (!latest || run.startedAt >= latest.startedAt ? run : latest),
-      null
-    )?.id ?? null;
+  const latestRun = runs.reduce<RunRecord | null>(
+    (latest, run) => (!latest || run.startedAt >= latest.startedAt ? run : latest),
+    null
+  );
+  const latestRunId = latestRun?.id ?? null;
   const hasActiveRun = runs.some((run) => isRunActive(run.status));
 
   const contentSignature = useMemo(() => {
@@ -133,6 +140,30 @@ export function Feed({
     }
   };
 
+  const [announcement, setAnnouncement] = useState('');
+  const workingRunRef = useRef<string | null>(null);
+  const latestStatus = latestRun?.status;
+  useEffect(() => {
+    if (isRunActive(latestStatus)) {
+      workingRunRef.current = latestRunId;
+      setAnnouncement('');
+      return;
+    }
+    // Only for a run that finished while the owner was here, not for one that was opened.
+    if (!latestStatus || workingRunRef.current !== latestRunId) return;
+    workingRunRef.current = null;
+    setAnnouncement(FINISHED_WORDS[latestStatus] ?? 'The answer is ready.');
+
+    // A team's answer appears all at once: start reading at its top instead of its end.
+    const el = scrollRef.current;
+    const answer = el?.querySelector('.turn-block:last-of-type .synthesis-card');
+    if (!el || !answer || !pinnedRef.current || latestRun?.mode !== 'collaborate') return;
+    const top = answer.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
+    if (el.scrollHeight - (el.scrollTop + top) <= el.clientHeight) return;
+    pinnedRef.current = false;
+    el.scrollTop += top;
+  }, [latestRunId, latestStatus, latestRun?.mode]);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -164,6 +195,9 @@ export function Feed({
       onScroll={handleScroll}
       aria-label="Conversation feed"
     >
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
       <div className="feed-inner">
         {turns.length === 0 ? (
           <section className="empty-state">

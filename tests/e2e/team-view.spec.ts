@@ -175,6 +175,20 @@ test.describe('Team runs', () => {
     }
   });
 
+  test('says that the answer is ready and starts at its top', async ({ page }) => {
+    const finished = finishedTeamConversation();
+    const long = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}.`).join('\n\n');
+    const messages = finished.messages.map((m) => (m.id === 'final' ? { ...m, content: long } : m));
+    await openFake(page, { ...finished, messages, runs: [fakeRun({ planJson: JSON.stringify(PLAN) })] });
+    await expect(page.locator('section[aria-label="Team progress"]')).toBeVisible();
+    const announced = page.locator('main > .sr-only[role="status"]');
+    await expect(announced).toHaveText('');
+    await emit(page, 'run.completed', { run: finished.runs[0]! });
+    await expect(announced).toHaveText('The answer is ready.');
+    await expect(page.getByText('Paragraph 1.', { exact: true })).toBeInViewport();
+    await expect(page.getByText('Paragraph 60.', { exact: true })).not.toBeInViewport();
+  });
+
   test('reads findings from the review itself when they were not stored apart', async ({ page }) => {
     const conversation = finishedTeamConversation();
     conversation.messages = conversation.messages.map((m) =>
@@ -191,6 +205,40 @@ test.describe('Team runs', () => {
     await expect(page.getByText('The advertising costs are missing.')).toBeVisible();
     await expectNoJson(page);
   });
+});
+
+test('a council never shows the raw verdicts while they are being written', async ({ page }) => {
+  await openFake(
+    page,
+    teamConversation({
+      runs: [fakeRun({ mode: 'council' })],
+      rounds: [
+        {
+          id: 'r2',
+          runId: RUN_ID,
+          roundIndex: 2,
+          roundKind: 'critique',
+          labelMapJson: null,
+          status: 'running',
+          startedAt: Date.now(),
+          finishedAt: null,
+        },
+      ],
+      messages: [
+        fakeMessage({ id: 'draft', content: 'My first draft.' }),
+        fakeMessage({ id: 'critique', kind: 'critique', agentId: 'grok', status: 'streaming' }),
+      ],
+    }),
+  );
+  for (const text of [
+    'Response B is right about the dates.\n\n',
+    '```ai-collab-verdict\n{"stance": "revised",',
+    ' "reason": "The dates were wrong."}\n```',
+  ]) {
+    await emit(page, 'message.delta', { messageId: 'critique', text });
+    await expect(page.getByText('Response B is right about the dates.')).toBeVisible();
+    await expectNoJson(page);
+  }
 });
 
 test.describe('Checking the plan', () => {

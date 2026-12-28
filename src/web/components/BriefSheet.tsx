@@ -72,7 +72,7 @@ export function BriefSheet({
 
       <div className="sheet-body">
         <p className="option-card-desc">
-          Injected read-only ahead of every turn so all 3 agents stay aligned on goals, constraints,
+          Injected read-only ahead of every turn so all agents stay aligned on goals, constraints,
           and locked decisions.
         </p>
 

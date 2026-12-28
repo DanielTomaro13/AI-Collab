@@ -114,7 +114,7 @@ export function ProfileSheet({
       <div className="sheet-body">
         <p className="option-card-desc">
           Stored strictly inside your local AI-Collab SQLite DB—zero leakage into standalone Claude,
-          Grok, or Antigravity apps.
+          Grok, Antigravity or ChatGPT apps.
         </p>
 
         {/* Active Thread Binding */}
