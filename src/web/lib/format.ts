@@ -282,6 +282,19 @@ export function getProviderChipBadge(health?: ProviderHealth): {
   return { statusClass: 'ready', badgeText: null };
 }
 
+export const CONSENSUS_WORDS = {
+  unanimous: 'Consensus reached',
+  majority: 'Majority verdict',
+  split: 'Split verdict',
+} as const;
+
+/** What an agent did with its own view after it read the others. */
+export const STANCE_WORDS = {
+  kept: 'Kept its view',
+  revised: 'Changed its view',
+  merged: 'Combined both views',
+} as const;
+
 export function parseSynthesisVerdict(json: string | null | undefined): SynthesisVerdict | null {
   if (!json) return null;
   try {

@@ -5,6 +5,7 @@ import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
   AGENT_META,
+  STANCE_WORDS,
   WAITS_FOR_PLACE,
   describeFailure,
   formatCostUsd,
@@ -34,12 +35,6 @@ interface MessageCardProps {
   onToggleStar?: (messageId: string, nextStarred: boolean) => void;
   onToast: (msg: string) => void;
 }
-
-const STANCE_WORDS = {
-  kept: 'Kept its view',
-  revised: 'Changed its view',
-  merged: 'Combined both views',
-} as const;
 
 /** Commands stand between backticks. */
 function HintText({ text }: { text: string }) {

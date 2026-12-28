@@ -201,7 +201,7 @@ it('writes the decision and what was chosen into the export', async () => {
   const read = async () => (await get(e.server.baseUrl, `/api/threads/${thread.id}/export`)).body.toString();
   expect(await read()).toContain('**Decision: Which day?**\n\n- [ ] Saturday: More people\n- [ ] Sunday\n\nNot decided yet.');
   await e.api(`/api/decisions/${e.messages(run.id, 'synthesis')[0]!.id}/resolve`, 'POST', { optionId: 'sat' });
-  expect(await read()).toMatch(/- \[x\] Saturday: More people\n- \[ \] Sunday\n\nChosen: Saturday \(\d{4}-/);
+  expect(await read()).toMatch(/- \[x\] Saturday: More people\n- \[ \] Sunday\n\nChosen: Saturday \(\d+ \w+ \d{4}, \d\d:\d\d\)/);
 });
 
 it('leaves no empty conversation behind when a Shortcut could not start its question', async () => {

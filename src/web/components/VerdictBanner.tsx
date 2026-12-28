@@ -1,5 +1,5 @@
 import type { SynthesisVerdict } from '../../shared/types.js';
-import { AGENT_META } from '../lib/format.js';
+import { AGENT_META, CONSENSUS_WORDS } from '../lib/format.js';
 import { BriefIcon, CopyIcon, ShareIcon } from './Icons.js';
 
 interface VerdictBannerProps {
@@ -20,12 +20,7 @@ export function VerdictBanner({
   const confidencePct =
     typeof verdict.confidence === 'number' ? `${Math.round(verdict.confidence * 100)}%` : null;
 
-  const heading =
-    verdict.consensus === 'unanimous'
-      ? 'Consensus reached'
-      : verdict.consensus === 'majority'
-        ? 'Majority verdict'
-        : 'Split verdict';
+  const heading = CONSENSUS_WORDS[verdict.consensus];
 
   const filledCount =
     verdict.consensus === 'unanimous' ? 3 : verdict.consensus === 'majority' ? 2 : 1;
