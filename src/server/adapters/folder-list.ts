@@ -1,12 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isToolFolder, sameName } from '../changes/rules.js';
 import { isSecretPath } from '../sandbox/secret-files.js';
-
-/** Folders that tools fill by themselves. Their files would push the owner's own out of the list. */
-const FILLED_BY_TOOLS = new Set([
-  '.git', '.hg', '.svn', 'node_modules', 'bower_components', 'dist', 'build', 'out', 'coverage', 'target',
-  'vendor', 'venv', '__pycache__', 'Pods', 'DerivedData',
-]);
 
 const MAX_LISTED = 300;
 const MAX_LIST_CHARS = 10_000;
@@ -15,7 +10,7 @@ const MAX_FOLDERS_READ = 400;
 /**
  * The files of a project folder as text for the model, for a CLI that can open files but has no tool
  * that lists them. Files near the top come first. Links, hidden folders and files with passwords or
- * keys are left out.
+ * keys are left out, and so are folders that tools fill: they would push the owner's own files out.
  */
 export function describeFolderFiles(projectDir: string): string {
   const files: string[] = [];
@@ -38,9 +33,9 @@ export function describeFolderFiles(projectDir: string): string {
     for (const entry of entries) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
       // A line break in a name could pass for text of its own.
-      if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry.name) || isSecretPath(relative)) continue;
+      if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(entry.name) || isSecretPath(relative) || isSecretPath(sameName(relative))) continue;
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith('.') && !FILLED_BY_TOOLS.has(entry.name)) queue.push(relative);
+        if (!entry.name.startsWith('.') && !isToolFolder(entry.name)) queue.push(relative);
       } else if (entry.isFile()) {
         if (files.length >= MAX_LISTED || chars + relative.length > MAX_LIST_CHARS) {
           complete = false;

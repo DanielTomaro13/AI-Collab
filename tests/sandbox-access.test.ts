@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import {
   buildSeatbeltParams,
   DEFAULT_SEATBELT_PROFILE_PATH,
@@ -103,7 +104,7 @@ const WRITE_DIRS: Record<ProviderId, string> = {
 const CLIS = ['claude', 'antigravity', 'grok'] as const;
 const ALL = [...CLIS, 'codex'] as const;
 
-const paramsFor = (provider: ProviderId, extra: { projectDir?: string; binary?: string; tmpDir?: string } = {}) =>
+const paramsFor = (provider: ProviderId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string } = {}) =>
   buildSeatbeltParams({
     provider,
     homeDir: HOME,
@@ -300,7 +301,9 @@ describe('the one project folder of a turn', () => {
 
   it('repeats the list in secret-files.ts exactly', () => {
     const rule = PROFILE.find(
-      (r) => Array.isArray(r) && r[0] === 'deny' && r[1] === 'file-read-data' && r[2] === 'file-read-xattr',
+      (r) =>
+        Array.isArray(r) && r[0] === 'deny' && r[1] === 'file-read-data' && r[2] === 'file-read-xattr' &&
+        Array.isArray(r[3]) && r[3][0] === 'require-all',
     ) as Expr[];
     const any = ((rule[3] as Expr[])[2] as Expr[]).slice(1) as Array<['regex', { regex: string }]>;
     expect(any.map(([, value]) => value.regex)).toEqual([...SECRET_PATH_PATTERNS]);
@@ -341,6 +344,41 @@ describe('the one project folder of a turn', () => {
   });
 });
 
+describe('the copy of a project folder that agents work on', () => {
+  const SANDBOXES = [`${HOME}/.ai-collab/sandbox`, '/private/var/folders/xy/T/sandbox', '/Volumes/disk/ai/sandbox'];
+
+  it.each(SANDBOXES)('is the only copy that a turn can read when the work folder is %s', (sandboxDir) => {
+    const copies = copiesDirFor(sandboxDir);
+    const copy = `${copies}/shop/run1`;
+    const real = `${HOME}/Documents/shop`;
+    for (const provider of ALL) {
+      const params = paramsFor(provider, { sandboxDir, projectDir: copy });
+      expect(canRead(`${copy}/src/a.ts`, params)).toBe(true);
+      expect(canRead(copy, params)).toBe(true);
+      expect(canRead(`${copy}/.env`, params)).toBe(false);
+      for (let dir = copy; dir !== '/'; dir = path.dirname(dir)) expect(canStat(dir, params), dir).toBe(true);
+      const others = [copies, `${copies}/shop`, `${copies}/shop/run2/src/a.ts`, `${copies}/shop/run10/a.ts`, `${copies}/other/run3/a.ts`];
+      expect(others.filter((file) => canRead(file, params))).toEqual([]);
+      expect(canRead(`${real}/src/a.ts`, params)).toBe(false);
+      const everywhere = [copies, `${copies}/shop`, copy, `${copy}/src/a.ts`, `${copy}/new.ts`, `${copies}/shop/run2/a.ts`, `${real}/a.ts`];
+      expect(everywhere.filter((file) => canWrite(file, params))).toEqual([]);
+      // Its own work folder is next to the copies.
+      expect(canWrite(`${sandboxDir}/x`, params)).toBe(true);
+      expect(canRead(`${sandboxDir}/x`, params)).toBe(true);
+    }
+  });
+
+  it.each(SANDBOXES)('is closed in every other turn when the work folder is %s', (sandboxDir) => {
+    const file = `${copiesDirFor(sandboxDir)}/shop/run1/src/a.ts`;
+    for (const provider of ALL) {
+      for (const params of [paramsFor(provider, { sandboxDir }), paramsFor(provider, { sandboxDir, projectDir: `${HOME}/Documents/shop` })]) {
+        expect(canRead(file, params)).toBe(false);
+        expect(canWrite(file, params)).toBe(false);
+      }
+    }
+  });
+});
+
 it('hands every parameter that the profile uses to sandbox-exec', async () => {
   const wrapped = await wrapWithSeatbelt({
     mode: 'strict',
@@ -361,5 +399,6 @@ it('hands every parameter that the profile uses to sandbox-exec', async () => {
   expect([...used].filter((name) => !given.includes(name))).toEqual([]);
   expect(given.filter((name) => !used.has(name!))).toEqual([]);
   expect(wrapped.args).toContain(`PROJECT_DIR=${HOME}/Documents/app`);
+  expect(wrapped.args).toContain(`COPIES_DIR=${HOME}/.ai-collab/copies-sandbox`);
   expect(wrapped.args).toContain(`DENY_SIBLING_3=${WRITE_DIRS.codex}`);
 });
