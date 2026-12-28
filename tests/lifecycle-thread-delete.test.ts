@@ -19,7 +19,7 @@ import { startServer, type RunningServer } from '../src/server/index.js';
 const PROVIDERS: ProviderId[] = ['claude', 'grok', 'antigravity'];
 const MODES: RunMode[] = ['parallel', 'council', 'relay', 'collaborate'];
 const TITLE_MAX_OUTPUT_TOKENS = 40;
-const SUMMARY_MAX_OUTPUT_TOKENS = 600;
+const SUMMARY_MAX_OUTPUT_TOKENS = 1500;
 
 interface TrackedTurn {
   req: AdapterTurnRequest;

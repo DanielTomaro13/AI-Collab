@@ -158,7 +158,9 @@ AI-Collab counters both in `src/server/orchestrator/prompts.ts`:
      { "stance": "kept", "confidence": 0.85, "top_risk": "..." }
      ```
      ````
-   - The server strips and validates the trailer with Zod (`CritiqueVerdictSchema` / `SynthesisVerdictSchema`), storing structured metadata in `messages.parsed_verdict_json` while gracefully falling back to prose-only rendering if a model omits or malforms the trailer.
+   - The server strips the trailer, normalises it, and validates it with Zod (`CritiqueVerdictSchema` / `SynthesisVerdictSchema`, plus `TeamPlanSchema` / `TeamReviewSchema` for Collaborate), storing verdicts in `messages.parsed_verdict_json`. If a model omits the trailer or writes one that stays invalid, the message is shown as prose only. Every recognised trailer block is removed from the displayed text, valid or not.
+   - Normalising (`src/server/orchestrator/trailer-json.ts`) tolerates trailing commas, comments, single quotes, and unescaped quotation marks; drops `null` and unusable optional fields; maps casing and a fixed list of aliases; shortens over-long strings and lists; and removes invalid list items one by one. Fields that carry a decision are never filled in: a subtask whose `owner` is not exactly a known provider name (`claude`, `grok`, `antigravity`, `agy`, `gemini`, in any casing) is removed, a team plan that loses every subtask it listed is rejected (the run then uses `fallbackTeamPlan` and is marked degraded), and a verdict without a valid `stance` or `consensus` is rejected. Input that is not a JSON object is always rejected.
+   - JSON without a trailer tag is accepted only when its required fields are named and valued exactly as in the schema. A tag that is only mentioned, in prose or in quoted source code, is left in the text.
 5. **Prompt Bundle Versioning:**
    - Every run records `prompt_bundle_version` (`PROMPT_BUNDLE_VERSION` + `PROMPT_BUNDLE_HASH`) so prompt regressions can be correlated directly against trace files.
 
@@ -173,17 +175,20 @@ Implemented in `src/server/orchestrator/context-budget.ts`, AI-Collab assembles 
 [2] <user_profile>                 (Tier 1 — max 2,000 chars, from `profiles` table)
 [3] <project_brief>                (Tier 1 — max 4,000 chars, thread-attached project profile)
 [4] <room_brief>                   (Tier 1 — max 6,000 chars, pinned thread Decision Ledger)
-[5] <thread_summary>               (Tier 2 — rolling structured Facts / Decisions / Open Loops)
-[6] Recent Carryover Turns         (Tier 2 — Council carries ONLY prompt + Final Synthesis)
+[5] <thread_summary>               (Tier 2 — max 8,000 chars, rolling Facts / Decisions / Open Loops)
+[6] Recent Carryover Turns         (Tier 2 — whole while they fit; Council carries ONLY prompt + Final Synthesis)
 [7] Current User Prompt            (Tier 3 — volatile current turn)
 [8] <peer_output ...> / Relay Prev (Tier 3 — volatile round inputs)
 ```
 
 ### Key Budgeting Rules
-- **Consensus Carryover (No Debate Bloat):** When carrying prior turns into future turns, `formatRunForCarryover()` includes **only the user prompt + Final Synthesis** for Council turns (never all intermediate Round 1/Round 2 chatter), **starred replies** (or concise replies capped at `1,600` chars) for Parallel turns, and the **final completed step** for Relay turns.
+- **Consensus Carryover (No Debate Bloat):** When carrying prior turns into future turns, `formatRunForCarryover()` includes **only the user prompt + Final Synthesis** for Council turns (never all intermediate Round 1/Round 2 chatter), **starred replies** (or all replies when none is starred) for Parallel turns, the **final completed step** for Relay turns, and the **converged answer** for Collaborate turns.
+- **Recent Turns Stay Whole:** Carried turns share the room left in `CONTEXT_BUDGET_TOKENS` after the pinned blocks, the current prompt, and any round inputs assembled with it. Going from the newest turn back, each one is carried word for word while it fits, so a follow-up such as "fix the bug in `fn_7`" sees the whole earlier answer. Carried turns never push the prompt over the budget.
+- **What Gets Shortened:** A turn that no longer fits is shortened with `truncateHeadTail()`, longest message first, and leaves up to half of the history room to the turns before it. Side-by-side Parallel answers also give way when older turns need the room; they keep at least their compact size (`1,600` chars per answer, `4,000` for other messages) where that fits. Turns older than that are left out and reach the model only through `<thread_summary>`.
 - **Pinned `Room Brief` Immunity:** The thread's `brief_md` (4 headings: `Goal & Constraints`, `Locked Decisions`, `Open Questions`, `Working Plan`) is injected read-only ahead of `<thread_summary>` so locked decisions are never lost during rolling compaction. Agents can only *propose* updates via `brief_patch`; the user applies them with one tap.
 - **75% Head + 25% Tail Truncation:** Whenever a draft or history item exceeds its character cap (`truncateHeadTail()`), AI-Collab preserves the **first 75%** and **last 25%** with an explicit `[...truncated N chars...]` marker—ensuring final recommendations and verdict trailers at the end of a draft are never sliced off. Text that agents pass to each other within a run has no fixed cap: it is sent in full while it fits `CONTEXT_BUDGET_TOKENS`, with up to a quarter of that kept for earlier turns, and past that only the longest texts are trimmed. The Antigravity CLI takes its prompt as a command-line argument, so when it may receive such text, the text and the earlier turns are trimmed further to keep the prompt under 116 KiB on Linux and 768 KiB elsewhere. At the default budget only long texts in non-Latin scripts get that large.
-- **Compaction Trigger:** When estimated tokens (`~4 chars/token`) reach `75%` of `CONTEXT_BUDGET_TOKENS` (default `24000`), rolling background compaction condenses older turns into `<thread_summary>` (`## Facts`, `## Decisions`, `## Open Loops`).
+- **Compaction Trigger:** When estimated tokens (`~4 chars/token`) reach `75%` of `CONTEXT_BUDGET_TOKENS` (default `24000`), or a turn had to be left out, rolling background compaction condenses older turns into `<thread_summary>` (`## Facts`, `## Decisions`, `## Open Loops`). At least the two newest turns, and as many more as fit in half of the history room, are kept out of the summary.
+- **Summary Input and Safety:** Summaries are written from the full text of the turns, not from shortened copies. A backlog above `120,000` chars is covered over several runs, and a single larger turn is spread over up to four requests. A summary replaces older turns only when the provider finished it: after an error, a timeout, an API output limit, or an empty reply nothing is saved, the previous summary stays in use, and the next run tries again.
 
 ---
 

@@ -689,13 +689,13 @@ describe('extractVerdictTrailer', () => {
     const resMalformed = extractVerdictTrailer(malformed, CritiqueVerdictSchema);
     expect(resMalformed.verdict).toBeNull();
     expect(resMalformed.rawJson).toBeNull();
-    expect(resMalformed.cleanText).toBe(malformed);
+    expect(resMalformed.cleanText).toBe('Prose answer.');
 
     const schemaInvalid =
       'Prose answer.\n\n```ai-collab-verdict\n{"consensus":"invalid_enum","decision_card":{"prompt":"x","options":[{"id":"only_one","label":"Too few"}]}}\n```';
     const resInvalid = extractVerdictTrailer(schemaInvalid, SynthesisVerdictSchema);
     expect(resInvalid.verdict).toBeNull();
-    expect(resInvalid.cleanText).toBe(schemaInvalid);
+    expect(resInvalid.cleanText).toBe('Prose answer.');
 
     const plainProse = 'Just regular Markdown prose with no trailer.';
     const resMissing = extractVerdictTrailer(plainProse, CritiqueVerdictSchema);

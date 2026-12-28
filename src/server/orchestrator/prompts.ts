@@ -6,6 +6,13 @@ import type {
   ProviderId,
   QualityTier,
 } from '../../shared/types.js';
+import {
+  findLooseObjects,
+  findTrailerBlocks,
+  hasExactRequiredFields,
+  normalizeTrailer,
+  removeSpans,
+} from './trailer-json.js';
 
 export const PROMPT_BUNDLE_VERSION = 'ai-collab-v1.2.0';
 
@@ -225,7 +232,7 @@ export function escapeXmlDelimiter(text: string, tag: string): string {
   const safeTag = tag.trim();
   if (!safeTag || !text) return text;
   const escapedTag = escapeRegExp(safeTag);
-  const tagRe = new RegExp(`<(\\/?${escapedTag}(?=[\\s>\\/]|$))([^>]*)>`, 'gi');
+  const tagRe = new RegExp(`<(\\/?${escapedTag}(?=[\\s>\\/]|$))([^<>]*)>`, 'gi');
   let out = text.replace(tagRe, (_match, name: string, rest: string) => `&lt;${name}${rest}&gt;`);
   // Also escape any bare unclosed `<tag` or `</tag` fragments at end-of-string
   const bareRe = new RegExp(`<(\\/?${escapedTag}(?=[\\s>\\/]|$))`, 'gi');
@@ -726,131 +733,42 @@ export interface ExtractedVerdict<T> {
   rawJson: string | null;
 }
 
-function tryParseSchemaJson<T>(rawJson: string, schema: z.ZodType<T>): T | null {
-  try {
-    const parsedJson: unknown = JSON.parse(rawJson);
-    const validated = schema.safeParse(parsedJson);
-    return validated.success ? validated.data : null;
-  } catch {
-    return null;
-  }
-}
-
-function stripMatchedSpan(rawText: string, index: number, length: number): string {
-  const before = rawText.slice(0, index);
-  const after = rawText.slice(index + length);
-  return `${before.trimEnd()}${after.trim().length > 0 ? `\n\n${after.trimStart()}` : ''}`.trim();
-}
-
-function extractLastFence(
-  rawText: string,
-  languagePattern: string,
-): { rawJson: string; index: number; length: number } | null {
-  const regex = new RegExp(
-    '```' + languagePattern + '[ \\t]*\\r?\\n?([\\s\\S]*?)```[ \\t]*(?:\\r?\\n)?',
-    'gi',
-  );
-  let lastMatch: RegExpExecArray | null = null;
-  let current: RegExpExecArray | null;
-  while ((current = regex.exec(rawText)) !== null) {
-    lastMatch = current;
-  }
-  if (!lastMatch) return null;
-  const rawJson = (lastMatch[1] ?? '').trim();
-  if (!rawJson) return null;
-  return { rawJson, index: lastMatch.index, length: lastMatch[0].length };
-}
-
-function findLastValidJsonObject<T>(
-  rawText: string,
-  schema: z.ZodType<T>,
-): { value: T; start: number; end: number; rawJson: string } | null {
-  for (let end = rawText.length - 1; end >= 0; end -= 1) {
-    if (rawText[end] !== '}') continue;
-    let depth = 0;
-    for (let i = end; i >= 0; i -= 1) {
-      const ch = rawText[i];
-      if (ch === '}') depth += 1;
-      else if (ch === '{') {
-        depth -= 1;
-        if (depth === 0) {
-          const rawJson = rawText.slice(i, end + 1);
-          const value = tryParseSchemaJson(rawJson, schema);
-          if (value) return { value, start: i, end: end + 1, rawJson };
-          break;
-        }
-      }
-    }
-  }
-  return null;
-}
-
-function extractLooseStructuredJson<T>(rawText: string, schema: z.ZodType<T>): ExtractedVerdict<T> {
-  const jsonFence = extractLastFence(rawText, '(?:json)?');
-  if (jsonFence) {
-    const validated = tryParseSchemaJson(jsonFence.rawJson, schema);
-    if (validated) {
-      return {
-        cleanText: stripMatchedSpan(rawText, jsonFence.index, jsonFence.length),
-        verdict: validated,
-        rawJson: jsonFence.rawJson,
-      };
-    }
-  }
-
-  const trimmed = rawText.trim();
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    const validated = tryParseSchemaJson(trimmed, schema);
-    if (validated) {
-      return { cleanText: '', verdict: validated, rawJson: trimmed };
-    }
-  }
-
-  const found = findLastValidJsonObject(rawText, schema);
-  if (!found) {
-    return { cleanText: rawText, verdict: null, rawJson: null };
-  }
-  return {
-    cleanText: stripMatchedSpan(rawText, found.start, found.end - found.start),
-    verdict: found.value,
-    rawJson: found.rawJson,
-  };
-}
-
+/**
+ * Extracts the last usable trailer with the given language tag, normalised to `schema`,
+ * and removes every trailer block from the display text. A block that cannot be read or
+ * validated is removed as well, with `verdict: null`. Without a usable tagged block, the
+ * last JSON object elsewhere in the reply that has the required fields is accepted. NEVER
+ * throws.
+ */
 export function extractFencedTrailer<T>(
   rawText: string,
   languageTag: string,
   schema: z.ZodType<T>,
 ): ExtractedVerdict<T> {
-  if (!rawText) {
-    return { cleanText: rawText, verdict: null, rawJson: null };
+  const blocks = findTrailerBlocks(rawText);
+  const cleanText = removeSpans(rawText, blocks);
+  const tagged = blocks.filter((b) => b.tag === languageTag.toLowerCase());
+  const mislabelled = blocks.filter((b) => b.tag !== languageTag.toLowerCase());
+
+  for (const block of [...tagged.reverse(), ...mislabelled.reverse()]) {
+    if (!block.value) continue;
+    const verdict = normalizeTrailer(block.value, schema, {
+      deriveMissing: block.tag === languageTag.toLowerCase(),
+    });
+    if (verdict) return { cleanText, verdict, rawJson: block.rawJson };
   }
 
-  try {
-    const safeTag = languageTag.replace(/[^A-Za-z0-9_-]/g, '');
-    const tagged = extractLastFence(rawText, safeTag);
-    if (tagged) {
-      const validated = tryParseSchemaJson(tagged.rawJson, schema);
-      if (validated) {
-        return {
-          cleanText: stripMatchedSpan(rawText, tagged.index, tagged.length),
-          verdict: validated,
-          rawJson: tagged.rawJson,
-        };
-      }
+  for (const object of findLooseObjects(cleanText).reverse()) {
+    if (!hasExactRequiredFields(object.value, schema)) continue;
+    const verdict = normalizeTrailer(object.value, schema, { deriveMissing: false });
+    if (verdict) {
+      return { cleanText: removeSpans(cleanText, [object]), verdict, rawJson: object.rawJson };
     }
-    return extractLooseStructuredJson(rawText, schema);
-  } catch {
-    return { cleanText: rawText, verdict: null, rawJson: null };
   }
+  return { cleanText, verdict: null, rawJson: null };
 }
 
-/**
- * Safely extracts and Zod-validates the last fenced ```ai-collab-verdict JSON trailer,
- * stripping it from display Markdown. If missing, malformed JSON, or failing Zod
- * validation, falls back gracefully to `{ cleanText: rawText, verdict: null, rawJson: null }`
- * and NEVER throws.
- */
+/** `extractFencedTrailer` for the ```ai-collab-verdict trailer. */
 export function extractVerdictTrailer<T>(
   rawText: string,
   schema: z.ZodType<T>,
@@ -858,26 +776,18 @@ export function extractVerdictTrailer<T>(
   return extractFencedTrailer(rawText, 'ai-collab-verdict', schema);
 }
 
+/** Removes every trailer block from text that is shown without being parsed. */
+export function stripTrailerBlocks(text: string): string {
+  return removeSpans(text, findTrailerBlocks(text));
+}
+
 /** Parse a JSON object from model output that may include prose or markdown fences. */
 export function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.trim();
-  const fences = [...trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
-  const candidates: string[] = [];
-  for (let i = fences.length - 1; i >= 0; i -= 1) {
-    const inner = fences[i]?.[1]?.trim();
-    if (inner) candidates.push(inner);
-  }
-  candidates.push(trimmed);
-
-  for (const candidate of candidates) {
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start === -1 || end === -1 || end <= start) continue;
-    try {
-      return JSON.parse(candidate.slice(start, end + 1));
-    } catch {
-      // Try the next candidate (earlier fence or unfenced body).
-    }
-  }
-  throw new Error('Model did not return JSON.');
+  const objects = findLooseObjects(raw).reverse();
+  const best =
+    objects.find((o) => o.fenced) ??
+    objects.find((o) => Object.keys(o.value).length > 0) ??
+    objects[0];
+  if (!best) throw new Error('Model did not return JSON.');
+  return best.value;
 }

@@ -775,6 +775,23 @@ describe('collaborate subtask dependencies', () => {
   });
 });
 
+describe('collaborate plan with unusable subtasks', () => {
+  it('runs what is left and marks the run degraded', async () => {
+    const plan = basePlan();
+    const t = await boot((call) =>
+      call.phase === 'plan'
+        ? planReply({
+            ...plan,
+            subtasks: [plan.subtasks[0], plan.subtasks[1], { ...plan.subtasks[2], owner: 'nobody' }],
+          })
+        : undefined,
+    );
+    const run = await t.run({ mode: 'collaborate' });
+    expect(t.of('subtask')).toHaveLength(2);
+    expect(run.status).toBe('completed_degraded');
+  });
+});
+
 describe('steering notes', () => {
   const NOTE = 'STEER_NOTE use Postgres, not MySQL';
 
@@ -1354,5 +1371,16 @@ describe('collaborate final step failure', () => {
     expect(run.status).toBe('completed_degraded');
     for (const provider of PROVIDERS) expect(run.artifactMd).toContain(`DRAFT_${provider}`);
     expect(run.artifactMd).toMatch(/Grok[^\n]*\n+PATCH_BODY/);
+  });
+
+  it('keeps the assembled sections when the lead writes a verdict but no answer', async () => {
+    const t = await boot((call) =>
+      call.phase === 'converge' ? verdictReply('', { consensus: 'unanimous', confidence: 0.9 }) : undefined,
+    );
+    const run = await t.run({ mode: 'collaborate' });
+    expect(run.status).toBe('completed_degraded');
+    for (const provider of PROVIDERS) expect(run.artifactMd).toContain(`DRAFT_${provider}`);
+    const final = t.server.repo.listMessagesByRun(run.id).find((m) => m.kind === 'team_converge');
+    expect(final).toMatchObject({ status: 'error', errorCode: 'MODEL_NO_ANSWER' });
   });
 });
