@@ -125,6 +125,22 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
     expect(result.lists).toEqual([project]);
   });
 
+  it.each(PROVIDER_IDS)('leaves the own folder of %s open when the project is next to AI-Collab', async (provider) => {
+    const own = path.join(ensureIsolatedProviderDir(path.join(data, `${provider}-home`), provider), 'login.json');
+    fs.writeFileSync(own, 'x');
+    const nextToApp = path.join(base, 'shop');
+    const page = path.join(nextToApp, 'index.html');
+    fs.mkdirSync(nextToApp, { recursive: true });
+    fs.writeFileSync(page, 'x');
+    const result = await reach(provider, { reads: [own, page, files.documents, files.database, files.code] }, nextToApp);
+    expect(result.reads).toEqual([own, page]);
+  });
+
+  it('keeps the data folder closed when AI-Collab itself is the project', async () => {
+    const result = await reach('claude', { reads: [files.code, files.database, files.documents], lists: [app, data] }, app);
+    expect(result).toEqual({ reads: [files.code], writes: [], lists: [app] });
+  });
+
   it('keeps the files that limit a CLI closed for writing', async () => {
     const home = ensureIsolatedProviderDir(path.join(data, 'antigravity-home'), 'antigravity');
     const workspace = path.join(sandboxDir, 'antigravity-0a1b2c3d4e5f');

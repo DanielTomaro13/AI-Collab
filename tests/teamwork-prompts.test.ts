@@ -17,7 +17,8 @@ const UNCLEAR_PROMPT = "Let's work together on my wedding, USER_PROMPT and so on
 const PROVIDERS: ProviderId[] = ['antigravity', 'claude', 'grok'];
 const NONCE = '[a-f0-9]{32}';
 /** Linux refuses to start a process when one argument is this long. */
-const MAX_AGY_ARG_BYTES = 128 * 1024;
+/** Linux limits a single argument; macOS all of them together. */
+const MAX_AGY_ARG_BYTES = (process.platform === 'linux' ? 128 : 1024) * 1024;
 
 type Phase =
   | 'plan'
