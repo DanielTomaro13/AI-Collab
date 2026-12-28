@@ -277,6 +277,44 @@ describe('npm run db:restore', () => {
     expect(modeOf(path.join(backupsDir, kept!))).toBe(0o600);
   });
 
+  it('does not give access back to devices and tokens that were removed after the backup', () => {
+    createVersion5();
+    const change = (work: (repo: Repository) => void) =>
+      open(dbPath, (client) => work(new Repository(client)));
+    let phone = '';
+    let tablet = '';
+    let shortcut = '';
+    change((repo) => {
+      const device = (deviceLabel: string) => {
+        const { id } = repo.createSession({ tokenHash: deviceLabel, deviceLabel, tailscaleLogin: null, expiresAt: Date.now() + 1e9 });
+        repo.upsertPushSubscription({ sessionId: id, endpoint: `https://push.example/${id}`, p256dh: 'k', auth: 'a' });
+        return id;
+      };
+      [phone, tablet] = [device('phone'), device('tablet')];
+      shortcut = repo.createAutomationToken({ label: 'Shortcut', tokenHash: 'hash', scopes: [] }).id;
+    });
+    const good = path.join(dir, 'good.db');
+    open(dbPath, (client) => backupDatabase(client.db, good));
+    change((repo) => {
+      repo.revokeSession(phone);
+      repo.revokeAutomationToken(shortcut);
+    });
+
+    const restored = script('restore-db', ['--from', good, '--yes']);
+    expect(restored).toMatchObject({ status: 0, out: expect.not.stringContaining('may have access again') });
+    open(dbPath, (client) => {
+      const ended = (table: string) =>
+        client.all<{ id: string }>(`SELECT id FROM ${table} WHERE revoked_at IS NOT NULL`).map((row) => row.id);
+      expect(ended('sessions')).toEqual([phone]);
+      expect(ended('automation_tokens')).toEqual([shortcut]);
+      const told = client.all<{ session_id: string }>('SELECT session_id FROM push_subscriptions');
+      expect(told.map((row) => row.session_id)).toEqual([tablet]);
+    });
+
+    fs.writeFileSync(dbPath, 'not a database at all, just some text');
+    expect(script('restore-db', ['--from', good, '--yes']).out).toContain('may have access again');
+  });
+
   it('gives images that the restored database does not know time to be needed again', () => {
     createVersion5();
     const good = path.join(dir, 'good.db');

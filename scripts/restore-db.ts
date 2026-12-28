@@ -113,6 +113,41 @@ function keepCurrentDatabase(dbPath: string, backupsDir: string): void {
   }
 }
 
+interface EndedAccess {
+  table: 'sessions' | 'automation_tokens';
+  id: string;
+  revoked_at: number;
+}
+
+/** The devices and tokens that were removed. Null when the current database cannot tell. */
+function readEndedAccess(dbPath: string): EndedAccess[] | null {
+  if (!fs.existsSync(dbPath)) return null;
+  try {
+    const live = new DbClient(dbPath, { autoMigrate: false });
+    try {
+      return (['sessions', 'automation_tokens'] as const).flatMap((table) =>
+        live
+          .all<Omit<EndedAccess, 'table'>>(`SELECT id, revoked_at FROM ${table} WHERE revoked_at IS NOT NULL`)
+          .map((row) => ({ table, ...row })),
+      );
+    } finally {
+      live.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** Going back to older conversations does not give a device back the access it lost since. */
+function keepAccessEnded(backup: DbClient, ended: readonly EndedAccess[]): void {
+  for (const { table, id, revoked_at } of ended) {
+    backup.run(`UPDATE ${table} SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, revoked_at, id);
+  }
+  backup.run(
+    'DELETE FROM push_subscriptions WHERE session_id IN (SELECT id FROM sessions WHERE revoked_at IS NOT NULL)',
+  );
+}
+
 function unlinkIfExists(filePath: string): void {
   try {
     fs.unlinkSync(filePath);
@@ -179,6 +214,7 @@ async function main(): Promise<void> {
   fs.chmodSync(workDir, 0o700);
   const sourceCopy = path.join(workDir, 'source.db');
   const restoredTmp = `${dbPath}.restore-tmp`;
+  let endedAccess: EndedAccess[] | null = null;
 
   try {
     fs.copyFileSync(sourcePath, sourceCopy);
@@ -190,6 +226,8 @@ async function main(): Promise<void> {
       assertUsableBackup(sourceClient, sourcePath);
       const backupsDir = ensureBackupsDir(config.paths.dataDir);
       if (fs.existsSync(dbPath)) keepCurrentDatabase(dbPath, backupsDir);
+      endedAccess = readEndedAccess(dbPath);
+      if (endedAccess) keepAccessEnded(sourceClient, endedAccess);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {
       sourceClient.close();
@@ -200,6 +238,12 @@ async function main(): Promise<void> {
     fs.renameSync(restoredTmp, dbPath);
 
     process.stdout.write(`Database restored from ${sourcePath} -> ${dbPath} (mode 0600)\n`);
+    if (!endedAccess) {
+      process.stdout.write(
+        'A device that you removed after this backup was made may have access again. ' +
+          'Check the list of devices in Settings, or sign all of them out with: npm run auth:revoke\n',
+      );
+    }
   } finally {
     cleanupSqliteSidecars(restoredTmp);
     try {
