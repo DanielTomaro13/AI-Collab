@@ -18,17 +18,19 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-export interface SecuredServer {
+export interface OwnServer {
   url: string;
-  /** Runs the command the owner runs on the Mac: `pair` or `revoke-all`. */
-  auth: (command: string) => Promise<string>;
+  /** Holds its data and nothing else. */
+  dir: string;
+  /** Runs a script the owner runs on the Mac, and returns what it says. */
+  run: (script: string, ...args: string[]) => Promise<string>;
   stop: () => Promise<void>;
 }
 
-/** A second server with mock agents, which asks every device to sign in. */
-export async function startSecuredServer(): Promise<SecuredServer> {
+/** A second server with mock agents and data of its own. */
+export async function startOwnServer(settings: Record<string, string> = {}): Promise<OwnServer> {
   const port = await freePort();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-e2e-auth-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-e2e-own-')));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOST: '127.0.0.1',
@@ -36,11 +38,12 @@ export async function startSecuredServer(): Promise<SecuredServer> {
     AI_COLLAB_DATA_DIR: path.join(dir, 'data'),
     AI_COLLAB_SANDBOX_DIR: path.join(dir, 'sandbox'),
     AI_COLLAB_DEFAULT_TRANSPORT: 'mock',
-    AI_COLLAB_DEV_NO_AUTH: 'false',
+    AI_COLLAB_DEV_NO_AUTH: 'true',
     TAILSCALE_ALLOWED_LOGINS: '',
     PUBLIC_URL: '',
     CAFFEINATE_MODE: 'off',
     LOG_LEVEL: 'warn',
+    ...settings,
   };
   // Its own process group, because npx starts the server as a child of a child.
   const child = spawn('npx', [...TSX, 'src/server/index.ts'], {
@@ -57,11 +60,9 @@ export async function startSecuredServer(): Promise<SecuredServer> {
   }
   return {
     url,
-    auth: async (command) =>
-      (await promisify(execFile)('npx', [...TSX, 'scripts/auth-cli.ts', command], {
-        cwd: ROOT,
-        env,
-      })).stdout,
+    dir,
+    run: async (script, ...args) =>
+      (await promisify(execFile)('npx', [...TSX, `scripts/${script}`, ...args], { cwd: ROOT, env })).stdout,
     stop: async () => {
       const ended = new Promise((resolve) => child.once('exit', resolve));
       if (child.pid) process.kill(-child.pid, 'SIGTERM');
@@ -69,6 +70,17 @@ export async function startSecuredServer(): Promise<SecuredServer> {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     },
   };
+}
+
+export interface SecuredServer extends OwnServer {
+  /** Runs the command the owner runs on the Mac: `pair` or `revoke-all`. */
+  auth: (command: string) => Promise<string>;
+}
+
+/** A second server, which asks every device to sign in. */
+export async function startSecuredServer(): Promise<SecuredServer> {
+  const server = await startOwnServer({ AI_COLLAB_DEV_NO_AUTH: 'false' });
+  return { ...server, auth: (command) => server.run('auth-cli.ts', command) };
 }
 
 /** `hang` leaves the request open, like a Mac that sleeps. `drop` ends the connection. */

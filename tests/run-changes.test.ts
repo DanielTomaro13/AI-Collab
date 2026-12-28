@@ -145,4 +145,14 @@ describe('the mock agents', () => {
     expect([...files.values()].some(({ findings }) => findings.length > 0)).toBe(true);
     expect(t.of('revision').length).toBeGreaterThan(0);
   });
+
+  it('share as many files as the message says', async () => {
+    const { t } = await boot();
+    const thread = t.conversation();
+    const run = await t.start(thread.id, 'collaborate', { content: 'Change 30 files' });
+    expect((await t.finish(run.id)).status).toMatch(/^completed/);
+    const authors = [...t.service.waiting(thread.id).values()].map(({ by }) => by.map(({ agent }) => agent).join());
+    expect(authors).toHaveLength(30);
+    for (const agent of ['antigravity', 'claude', 'grok']) expect(authors.filter((by) => by === agent)).toHaveLength(10);
+  });
 });
