@@ -21,16 +21,13 @@ LOG_ROTATE_BYTES=$((5 * 1024 * 1024))
 env_get() {
   local key="$1"
   local file="${REPO_DIR}/.env"
-  local raw=""
   if [ ! -f "${file}" ]; then
     return 0
   fi
-  raw="$(grep -E "^${key}=" "${file}" 2>/dev/null | tail -n 1 | cut -d '=' -f 2- || true)"
-  raw="${raw#\"}"
-  raw="${raw%\"}"
-  raw="${raw#\'}"
-  raw="${raw%\'}"
-  printf '%s' "${raw}"
+  # Without quotes and without a comment after the value
+  grep -E "^${key}=" "${file}" 2>/dev/null | tail -n 1 | cut -d '=' -f 2- \
+    | sed -E -e 's/^[[:space:]]*"([^"]*)".*$/\1/' -e t -e "s/^[[:space:]]*'([^']*)'.*$/\1/" -e t \
+      -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]+//' -e 's/[[:space:]]+$//' || true
 }
 
 is_ephemeral_node_path() {
@@ -220,7 +217,7 @@ if [ -f "${REPO_DIR}/.env" ]; then
   if [ -n "${RAW_SANDBOX}" ]; then
     case "${RAW_SANDBOX}" in
       "~") SANDBOX_DIR="${HOME}" ;;
-      "~/"*) SANDBOX_DIR="${HOME}/${RAW_SANDBOX#~/}" ;;
+      "~/"*) SANDBOX_DIR="${HOME}/${RAW_SANDBOX#"~/"}" ;;
       *) SANDBOX_DIR="${RAW_SANDBOX}" ;;
     esac
   fi
