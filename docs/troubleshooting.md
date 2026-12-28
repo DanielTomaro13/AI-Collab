@@ -201,14 +201,15 @@ Retry and the new prompt start the CLI once to check the login: if it works, the
 
 ## 8. Auto Routing, Escalate, and Team Progress
 
-**Symptoms:** The composer is not on **`Auto ▾`**, agent chips are missing, **`Escalate to Team →`** does not appear, a Collaborate run shows no **Teamwork** drawer yet, or send fails with `422 PROVIDER_UNAVAILABLE`.
+**Symptoms:** The composer is not on **`Auto ▾`**, agent chips are missing, **`Escalate to Team →`** does not appear, a Collaborate run does not show **How the team did it** yet, or send fails with `422 PROVIDER_UNAVAILABLE`.
 
 **Checks & Fixes:**
 1. **Default Auto composer:** A new thread stores intent `auto`. The pill reads **`Auto ▾`**, or **`Auto (<Name>) ▾`** when only one provider is ready. Placeholder text is **`Ask anything…`**. Agent chips are hidden for **Auto** and **Work Together (Team)** (`Team ▾`).
 2. **Mode sheet labels:** Tap the pill to open **How should this run?** Exact cards are **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, and **Relay**.
 3. **`422 PROVIDER_UNAVAILABLE`:** Auto found zero routable providers, every `@mention` was unhealthy, or escalate found fewer than two healthy providers. Re-login the CLIs, wait for a quota reset, or run `npm run doctor`. Optional router knobs: `ROUTER_LLM_ENABLED=false` skips the Fast-LLM classifier; `ROUTER_TIMEOUT_MS` (default `8000`, range `200`–`15000`) bounds that classifier.
 4. **Missing `Escalate to Team →`:** The button appears only on a completed single-model Parallel turn when at least two providers are ready. Multi-agent Parallel, Council, Relay, and Collaborate turns do not show it.
-5. **Looking for Teamwork during a live Collaborate run:** Live progress is the **Team progress** card. The **`Teamwork (N agents · M steps)`** drawer appears only after the run finishes, under the unified **Team answer**.
+5. **Looking for the drafts during a live Collaborate run:** Live progress is the **Team progress** card. **How the team did it** appears only after the run finishes, under the unified **Team answer**.
+6. **A team shows its plan and nothing happens:** It waits for you. Tap **Start**, or wait until the countdown ends. Turn this off under **Check the team's plan first** in the mode sheet.
 6. After a UI rebuild, also rule out a stale PWA cache (Section 1).
 
 ---

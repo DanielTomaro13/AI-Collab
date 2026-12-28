@@ -28,7 +28,10 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | Unauthenticated liveness probe. | `200` `{ "status": "ok" }` |
 | `GET` | `/api/providers/health` | Authenticated health, auth status, capabilities, and circuit-breaker state for all providers. Query: `?refresh=1` forces a refresh. | `200` `{ "providers": ProviderHealth[] }` |
-| `POST` | `/api/providers/:id/reset` | Resets a provider circuit breaker (`antigravity` \| `claude` \| `grok`) and returns refreshed health. The app calls it from **I've logged in, try again**. | `200` `{ ok: true, health }` |
+| `POST` | `/api/providers/:id/reset` | Resets a provider circuit breaker (`antigravity` \| `claude` \| `grok` \| `codex`) and returns refreshed health. The app calls it from **I've logged in, try again**. | `200` `{ ok: true, health }` |
+| `GET` | `/api/access` | The owner's limits per agent, what each connection supports, and the registered project folders (names only, never paths). | `200` `AccessOverview` |
+| `PUT` | `/api/access/:provider` | Changes the owner's limits for one agent. | Body: `{ web?, files? }` → `200` `AccessOverview` |
+| `GET` | `/api/usage` | How much of each subscription is used. `utilization` is 0 to 1, or null. `?refresh=1` first asks the CLIs that support it, at most once per five minutes each. Agents that are not set up are left out. | `200` `{ providers: [{ provider, windows: [{ key, label, utilization, resetsAtMs, updatedAt }], last7Days, canRefresh, note? }] }` |
 
 ### Auth, Pairing & Sessions
 
@@ -88,6 +91,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | `POST` | `/api/runs/:id/synthesize` | Triggers or retries Moderator Synthesis on preserved R1+R2 drafts (optional explicit `moderator`). | Body: `{ moderator? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No request body is required (`{}` is accepted). See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
+| `POST` | `/api/runs/:id/plan` | Answers a team plan that is waiting. Edits must fit the plan and its participants. | Body: `{ action: 'approve' \| 'solo', owners?: { [subtaskId]: agent }, remove?: subtaskId[], note? }` → `200` `{ ok: true, run }`; `400` for an edit that does not fit, `404` for an unknown run, `409` when no plan is waiting any more |
 | `POST` | `/api/runs/:id/add-agent` | **`+ Ask Missing`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
 | `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `202` `{ ok: true, run }` |
 | `GET` | `/api/runs/:id/trace` | Returns the metadata-only JSONL trace spans for a run (`data/traces/<runId>.jsonl`). | `200` `{ runId, spans: TraceSpan[] }` |
@@ -100,7 +104,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 2. Else if `mode` is present **or** `selectedAgents` is a non-empty array, the policy is `"manual"`.
 3. Else the policy is `"auto"`.
 
-On the Auto path the engine ignores a client-supplied mode for execution and uses `RouteDecision.resolvedMode`. Manual Collaborate is requested with `{ "routing": "manual", "mode": "collaborate", "selectedAgents": ["claude", "grok", "antigravity"] }` (any healthy subset of 1–3). A single remaining agent always resolves to `mode: "parallel"`.
+On the Auto path the engine ignores a client-supplied mode for execution and uses `RouteDecision.resolvedMode`. Manual Collaborate is requested with `{ "routing": "manual", "mode": "collaborate", "selectedAgents": ["claude", "grok", "antigravity"] }` (any healthy subset). A single remaining agent always resolves to `mode: "parallel"`.
 
 Successful `202` body:
 
@@ -123,15 +127,18 @@ Successful `202` body:
 - `configSnapshot.routing`: `RouteDecision`
 - `configSnapshot.escalateFromRunId` / `priorAnswerContext`: present on runs started by escalate
 - `forkedFromRunId`: source run id when escalated
+- `planWaiting`: `{ runId, deadlineMs, participants }` while a team plan waits for an answer, otherwise `null`
+- Threads carry `webAccess`, `workspaceId` (a registered project folder), and `planCheck` (`never` \| `deep` \| `always`); all three can be set on create and with `PATCH`
+- Messages carry `activity` (searches, files read, refusals) and `citations` (sources)
 
 **`RouteDecision` (`configSnapshot.routing`, also on `run.routed`):**
 
 | Field | Type | Meaning |
 | :--- | :--- | :--- |
 | `policy` | `"auto"` \| `"manual"` | Resolved routing policy. |
-| `outcome` | `"single"` \| `"team"` | One agent vs. two or three. |
+| `outcome` | `"single"` \| `"team"` | One agent vs. several. |
 | `provider` | `ProviderId` (optional) | Set when `outcome` is `"single"`. |
-| `agents` | `ProviderId[]` (1–3) | Healthy agents selected for the run. |
+| `agents` | `ProviderId[]` (1–4) | Healthy agents selected for the run. |
 | `resolvedMode` | `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"` | Mode the engine actually runs. Single-agent outcomes always resolve to `"parallel"`. |
 | `quality` | `"fast"` \| `"deep"` | Quality tier copied onto the run unless the client sent `quality`. |
 | `taskClass` | `"coding"` \| `"reasoning"` \| `"research"` \| `"current_events"` \| `"creative"` \| `"multimodal"` \| `"chat"` \| `"other"` | Heuristic / classifier task label. |
@@ -246,8 +253,12 @@ data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","p
 | `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, and `routeDecision`. |
 | `run.routed` | Emitted **before** `run.started`. Payload: `{ routeDecision: RouteDecision, run }`. |
 | `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer stayed unusable after normalisation and the server substituted `fallbackTeamPlan`. |
-| `team.subtask.started` | A specialist subtask began. Payload: `{ workItemId, subtaskId, owner, revision }` (`revision: true` during the optional revision round). |
-| `team.subtask.done` | A specialist subtask finished. Payload: `{ workItemId, subtaskId, owner, ok, messageId }`. |
+| `team.plan.waiting` | The plan waits for the owner. Payload: `{ plan, workItems, deadlineMs, participants }`. |
+| `team.plan.approved` | The wait is over. Payload: `{ plan, workItems, by: 'user' \| 'timeout', solo? }`. Removed parts have status `skipped`. |
+| `message.activity` | A streaming agent used something, was refused, or found a source. Payload: `{ messageId, agentId, activity?, citation? }`. |
+| `usage.updated` | A new plan usage reading arrived. Payload: `{ provider, windows }`. |
+| `team.subtask.started` | A specialist subtask began. Payload: `{ workItemId, subtaskId, title, role, owner, agent, status, messageId, revision }` (`revision: true` during the optional revision round). |
+| `team.subtask.done` | A specialist subtask finished. Payload: `{ workItemId, subtaskId, title, role, owner, agent, status, ok, messageId }`. |
 | `team.subtask.reassigned` | A failed specialist work item was reassigned to the lead or the fastest surviving agent. Payload: `{ workItemId, from, to }`. Also emits `run.degraded` with `reason: "specialist_reassigned"`. |
 | `team.review` | Cross-review completed and `artifactMd` assembled. Payload: `{ artifactMd, reviews: TeamReview[] }` where `TeamReview` is `{ criticalGap, gaps[], patchedSections[{ section, patch }], confidence? }`. |
 | `team.converged` | Lead produced the unified collaborative deliverable. Success payload: `{ messageId, artifactMd, verdict }`. If converge fails, payload is `{ artifactMd, degraded: true }` and the run finishes `completed_degraded`. |
@@ -294,7 +305,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | Code | Typical HTTP / Context | Retryable | Meaning & Recommended Action |
 | :--- | :--- | :--- | :--- |
 | `CLI_NOT_FOUND` | Adapter / `503` | No | CLI binary missing on `PATH`. Run `npm run doctor` on the Mac. |
-| `CLI_AUTH_EXPIRED` | Adapter / `401` | No | Local CLI OAuth token expired; opens `open_auth` circuit. Re-login (`claude auth login` / `agy login` / `npm run grok:login`), then Retry. |
+| `CLI_AUTH_EXPIRED` | Adapter / `401` | No | Local CLI OAuth token expired; opens `open_auth` circuit. Re-login (`claude auth login` / `agy login` / `npm run grok:login` / `npm run codex:login`), then Retry. |
 | `CLI_SUBSCRIPTION_CAP` | Adapter / `429` | No | Rolling subscription quota window hit; opens `open_quota` until `resetsAtMs` with **zero retries**. Wait or tap `Retry via API ($)`. |
 | `CLI_TIMEOUT_WALL` | Adapter / `504` | Yes | Exceeded `WALL_TIMEOUT_MS` (default `180000`). Retry or shorten prompt. |
 | `CLI_TIMEOUT_STALL` | Adapter / `504` | Yes | No stdout output for `STALL_TIMEOUT_MS` (default `60000`). Retry or use `fast` tier. |
@@ -309,7 +320,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `API_QUOTA_EXCEEDED` | Adapter / `402`/`429` | No | Upstream API billing/credit quota exhausted; opens `open_quota`. |
 | `API_UPSTREAM_ERROR` | Adapter / `502` | Yes | Upstream `5xx`, network transport error, or a response without any answer text or a stated reason. |
 | `CIRCUIT_OPEN` | Pre-flight / `503` | No | Provider circuit breaker is currently open (`open_quota`, `open_infra`, or `open_auth`). |
-| `BUDGET_EXCEEDED` | Hook / `402` | No | `MAX_RUN_COST_USD`, `MAX_DAILY_COST_USD`, or `MAX_OUTPUT_TOKENS` safety cap exceeded. |
+| `BUDGET_EXCEEDED` | Hook / `402` | No | `MAX_RUN_COST_USD`, `MAX_DAILY_COST_USD`, or `MAX_OUTPUT_TOKENS` safety cap exceeded. The two cost caps apply to paid API use only. |
 | `SECRET_DETECTED` | Hook / `422` | No | Built-in `secret-guard` detected an API key or PEM private key in the prompt (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. |
 | `RUN_ABORTED` | Run / `200` | No | Run or card was stopped by the user (`POST /api/runs/:id/stop`). |
 | `RUN_CONFLICT` | `409` | No | Another run is already active in this thread (response includes `activeRunId`). |

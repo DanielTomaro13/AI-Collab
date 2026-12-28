@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Choose what agents may use.** A button next to the prompt shows the current access and switches on web search or one project folder for the conversation. Settings → Access holds the limits per agent. New conversations start with chat only. Agents can never run commands, change files, or open web pages.
+- `npm run projects -- add <folder>` registers a folder that agents may read. Folders can only be added on the Mac. Files with passwords or keys stay closed, and links that lead out of the folder do not work.
+- Answers show which files were read, what was searched, what was refused, and links to sources. Sources found by one agent reach its teammates and the final answer.
+- **ChatGPT as an optional fourth agent**, through the official Codex CLI and your ChatGPT plan (`npm run codex:login`). It can look at images and, when allowed, search the web. Without it nothing changes.
+- **Check the team's plan first** (Never / Deep runs / Always): give parts to other agents, leave parts out, add a note, let one agent answer, or stop. Without an answer the team starts after `PLAN_APPROVAL_TIMEOUT_MS` (5 minutes by default). A push message says when a plan is ready.
+- **Subscription use** in Settings, with bars, reset times, and totals for the last seven days (`GET /api/usage`). Auto and Work Together avoid an agent whose plan is nearly used up when another one has room, and say why. Agents you choose yourself are never swapped.
+- `npm run doctor -- --check-access` tests with a harmless file that each installed CLI keeps to its limits. It uses two short model calls per CLI.
 - **Prompt benchmark:** `npm run bench` compares providers and modes with drawings, a generated exam and teamwork checks on a temporary server, and writes a readable report. `--server-dir <checkout>` and `--compare` give a before/after comparison of two versions of the app. See `docs/benchmark.md`, and `docs/benchmark-results.md` for the first results.
 - An **"I've logged in, try again"** button in Settings → Agent Status, and above the message box when no provider is ready.
 - Collaborate shows the team's assembled work with a short notice when the final merge fails, is stopped, or comes back without an answer.
@@ -17,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Wave 2 — Phone-First Auto UX:** Default **`Auto ▾`** one-box composer that routes focused prompts to the best healthy model or starts Collaborate / Work Together; **`Escalate to Team →`** on single-model answers; live **Team progress** during Collaborate; post-run **`Teamwork (N agents · M steps)`** drawer; mode sheet cards **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, and **Relay**.
 
 ### Changed
+- A team run shows each agent's step, elapsed time, and activity. Afterwards the answer comes first, followed by **How the team did it** in plain words.
+- The prompt box grows with its text up to about 40% of the visible height.
+- Agents are told today's date and whether they can search the web or read files, and are asked to say what needs checking when they cannot.
+- Auto asks Claude first to classify a prompt, puts at most three agents on a team, and sends images to an agent that can see them without a paid API.
+- When the lead cannot write a team's final answer, another agent writes it.
+- Antigravity starts in Default mode with limits from AI-Collab. Versions before 1.5.8 can chat but cannot get access; run `agy update`.
+- A turn stops with an error when a CLI reports that it did something the turn does not allow.
+- Grok no longer loads hooks, MCP servers, rules, and skills that were set up for other tools.
 - **Auto routing:** a team starts only when you ask the agents as a group (for example "as a council", "work together on", "ask the others") or set a build task with several distinct parts. Topic words, lists, length, and pasted code, logs or quotes no longer start one. When routing is uncertain and the classifier is off, slow or fails, one model answers.
 - **Collaborate:** a reviser receives its own draft and each reviewer's comments on it; the lead receives every review in full with the goal and success criteria; subtasks run in dependency order and receive their inputs' output; the planner may answer with a single model only when Auto's classifier guessed that a team was needed, not when you asked for one.
 - **Council:** a +1 Round works from the original answers, all critiques and the previous synthesis. Critiques reach the moderator word for word.
@@ -30,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wave 3C documentation audit: aligned `README.md`, `docs/phone-tailscale-setup.md`, `docs/architecture.md`, `docs/api-reference.md`, and `docs/troubleshooting.md` with the merged Wave 2A UI. Live Collaborate progress is the **Team progress** card; the **Teamwork** drawer appears after the run finishes. `.env.example` and `docs/adapters.md` already matched `ROUTER_TIMEOUT_MS` / `ROUTER_LLM_ENABLED` and the Auto health/capability contract.
 
 ### Fixed
+- Retrying a team's final answer, a part, a revision, a review, or a relay step sends that step's real prompt, and a successful retry of the final answer updates the run. Retrying a plan is refused with an explanation.
+- Retries and added agents can be stopped, and attachments are sent again with them.
+- Answers from your subscriptions no longer count towards `MAX_RUN_COST_USD` and `MAX_DAILY_COST_USD`; the price shown on them is only an estimate. Paid API use now counts towards both, estimated from the tokens used.
+- Plans, reviews, and verdicts are never shown as raw data, also not while an answer is being written.
+- The conversation keeps following new text while several agents write at once.
 - Grok replies and reasoning from the current Grok CLI are shown again.
 - A turn that ends without any answer text is reported as an error with a Retry, not saved as a completed empty reply. It does not pause the provider when the model reached its output limit or declined.
 - In a follow-up to side-by-side answers, each agent is told which earlier replies are its own.
@@ -40,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rolling summaries are written from the full text of older turns. A summary or automatic title that failed, was cut off, or came back empty is not saved.
 - Text passed from other agents is trimmed when needed so an Antigravity CLI prompt fits in one command-line argument.
 - Antigravity CLI adapter now matches `agy` 1.6.4: `--print-timeout <N>s`, prompt via `--print=<prompt>` (safe for leading `-`), stdin closed immediately, and NDJSON parsing of `event`-keyed `init` / `step_update` (`text_delta`, `usage`) / `result` (`status`, `response`, `usage`) frames without duplicating streamed text.
+
+### Security
+- On a Mac, the CLIs can no longer read shell histories, Docker and package logins, browser profiles, cloud drives, or the Pictures, Movies, and Music folders. Each CLI can read only its own login.
 
 ## [0.1.0] - 2026-12-25
 

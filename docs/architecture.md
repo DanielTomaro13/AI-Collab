@@ -91,7 +91,7 @@ stateDiagram-v2
 ### Collaboration Modes
 
 1. **Parallel (`parallel`):**
-   - Spawns all selected agents (`1–3`) concurrently under a single `direct` round.
+   - Spawns all selected agents (`1–4`) concurrently under a single `direct` round.
    - Supports per-card cancellation (`POST /api/runs/:id/stop` with `{ agentId }`), per-card retry (`POST /api/messages/:id/retry`), zero-waste **`+ Ask Missing`** (`POST /api/runs/:id/add-agent`), and **`Work It Out →`** (`POST /api/runs/:id/promote`) which promotes existing completed Parallel answers directly into Council Round 2 Cross-Critique + Synthesis.
 2. **Council (`council`):**
    - **Round 1 (`independent` — Anti-Anchoring):** Each agent drafts independently without seeing peer responses while streaming live to the user. A sticky stepper exposes **`Proceed with 2`** (`POST /api/runs/:id/proceed`) once at least 2 drafts finish.
@@ -108,10 +108,20 @@ stateDiagram-v2
    - Independent subtasks run at the same time. A subtask with `dependsOn` stays `pending` until its inputs finish and then receives their full output. Unknown ids and self-references are dropped, a cycle is opened at its earliest subtask, and a wait ends after two `WALL_TIMEOUT_MS` periods; the subtask is then told which inputs are missing (`<missing_inputs>`), and dropped links are reported in a `run.notice`.
    - The revision round runs only when a reviewer reported something. It rewrites the sections the gaps name, and each owner receives its own draft plus every named review of it. The lead then receives the goal and success criteria, the sections, each reviewer's full review, and the patches grouped by section and author: sections patched by more than one reviewer are marked `CONFLICT`, patches that match no section are listed separately, and patches for a section revised since are left out.
    - Partial specialist failure reassigns the work item to the lead or fastest surviving agent and finishes `completed_degraded` instead of stalling.
-   - Steer Gate maps `plan → specialists`, `specialists → specialists` while a subtask is still waiting to start and `→ review` otherwise, and `review`/`revision → converge`. The event says `specialists` or `revision` instead when a re-run subtask or a revision was the first to see the note. On the solo path the note is announced as `converge`. The PWA mode sheet labels this path **Work Together (Team)**. While a Collaborate run is live, the feed shows a **Team progress** card; after completion it shows the unified **Team answer** plus a **`Teamwork (N agents · M steps)`** drawer. **`Escalate to Team →`** (`POST /api/runs/:id/escalate`) appears on a completed single-model answer when at least two providers are ready.
+   - Steer Gate maps `plan → specialists`, `specialists → specialists` while a subtask is still waiting to start and `→ review` otherwise, and `review`/`revision → converge`. The event says `specialists` or `revision` instead when a re-run subtask or a revision was the first to see the note. On the solo path the note is announced as `converge`. The PWA mode sheet labels this path **Work Together (Team)**. While a Collaborate run is live, the feed shows a **Team progress** card; after completion it shows the unified **Team answer** followed by **How the team did it**, built from stored messages and the stored plan so that it looks the same after a reload. **`Escalate to Team →`** (`POST /api/runs/:id/escalate`) appears on a completed single-model answer when at least two providers are ready.
 5. **Auto router (`routing: "auto"`):**
    - Default one-box path. Honors `@mentions`, skips the classifier when only one provider is healthy, uses a heuristic, and asks a Fast-LLM JSON classifier when the heuristic is unsure (`ROUTER_TIMEOUT_MS`, default `8000`, range `200`–`15000`; disable with `ROUTER_LLM_ENABLED=false`). Secret-guard runs **before** any router LLM call. Routable providers come from live `AdapterRegistry.getAllHealth(true)` plus `ProviderCircuitBreaker`; `supportsImages` and `supportsJsonSchema` steer multimodal picks and classifier selection. With two healthy providers, team runs use those two agents only.
    - `route-signals.ts` reads the prompt after removing code, logs, tables, and quotations. Only a request addressed to the agents as a group or a multi-part build task starts a team; every other outcome, including a classifier timeout, is one model. The classifier gets at most the first 3,000 and last 1,000 characters of a prompt. `tests/router-auto-prompts*.ts` hold the labelled prompts used to measure this; add a prompt there when Auto picks the wrong route.
+   - The fallback order is Claude, ChatGPT, Grok, Antigravity, and an Auto team has at most three agents. The classifier is the first agent in that order that supports JSON schemas. `@all` means every agent that is set up and healthy.
+   - `orchestrator/lead.ts` adjusts a route when a plan is above `HIGH_USAGE` (85%) and another healthy agent has room: Auto picks that agent, and a team gets a different lead. The route reason names the limit. Agents the user selected or mentioned are never swapped.
+
+### Access, Plan Check, and Retries
+
+- **Access (`src/shared/access.ts`, `src/server/access.ts`):** an agent gets something only when the owner's limit, the conversation's switch, and the transport all allow it. A run stores what each agent may use when it starts (`configSnapshot.access`). Before every turn the engine checks this again against the current limits, so access can be taken away during a run but never added. Routing, title, and summary calls get none, and a turn that moves to the paid API loses it.
+- **Activity and sources:** adapters report `activity` and `citation` events. `turn-sources.ts` checks, limits, and cleans them before they are stored or shown. Links go along with an agent's text to its teammates, and the final answer lists its own links together with the ones it was given.
+- **Plan check:** after `team.plan` a run can go to `waiting_steer` and publish `team.plan.waiting` with a deadline. The wait ends exactly once: by the user's answer, the deadline, or a stop. An answer that arrived before the deadline wins, even if its note is still being checked. The wait lives in memory, so a restart ends the run as `interrupted`.
+- **Retries:** a retry of a team step is rebuilt from the stored plan, the newest version of each part, the reviews, and the user's notes, with the same prompt builders as the run itself. A step that cannot be rebuilt is refused with `409`.
+- **Plan usage:** `adapters/usage-readings.ts` turns what the CLIs report into usage windows, without any I/O. `adapters/usage.ts` stores readings that arrive during subscription turns and, on request, runs the CLIs' own usage commands with the same isolation as turns, one at a time and at most once per five minutes per provider. There is no background polling and no login file is read. A window whose reset time has passed counts as empty until a new reading arrives.
 
 ### Partial-Failure Matrix
 
@@ -126,7 +136,7 @@ stateDiagram-v2
 | **Relay Step *k*** | Failure at step `k = 1` | No prior handoff exists; terminates with Retry. | `failed` |
 | **Relay Step *k*** | Failure at step `k > 1` | Preserves prior completed steps and emits `run.paused`. User chooses **Retry Step *k*** or **Skip Step *k* & Continue** via `POST /api/runs/:id/relay-resume`. | `paused_on_error` → resumes `running` |
 | **Collaborate specialists** | 1 of *N* subtasks fails | Reassigns the work item once to the lead or fastest surviving agent, emits `team.subtask.reassigned`, and continues. A failed input is reassigned before the subtasks that wait for it start. | `completed_degraded` (or `failed` if every specialist fails) |
-| **Collaborate converge** | Lead synthesis fails | Keeps the assembled `artifact_md` as the deliverable and shows it as the **Team answer** with a short notice; the failed card is in the **Teamwork** drawer. | `completed_degraded` |
+| **Collaborate converge** | Lead synthesis fails | Asks the other agents in turn (`run.degraded`, reason `final_answer_fallback`). If all fail, keeps the assembled `artifact_md` as the deliverable and shows it as the **Team answer** with a short notice; the failed card is under **How the team did it**. | `completed_degraded` |
 
 ---
 
@@ -200,10 +210,12 @@ Implemented in `src/server/sandbox/seatbelt.ts` and `src/server/sandbox/cli-chat
 - **Why Targeted-Deny Instead of `(deny default)`:** A blanket `(deny default)` SBPL profile breaks macOS Mach IPC (`securityd`, `trustd`, `mDNSResponder`) needed by `claude`, `agy`, and `grok` to validate TLS certificates and refresh OAuth tokens in `login.keychain-db`.
 - **Policy Structure (`cli-chat.sb`):**
   1. Starts with `(allow default)`, then **globally blocks all filesystem writes** with `(deny file-write*)`.
-  2. Re-allows writes strictly to `SANDBOX_DIR` (`~/.local/state/ai-collab/sandbox`), `TMP_DIR`, `PROVIDER_WRITE_DIR` (e.g., isolated `data/grok-home` for Grok), `/dev/null`, and `/dev/tty`.
-  3. Explicitly denies reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.config/gh`, `~/Documents`, `~/Desktop`, `APP_DATA_DIR` (`data/ai-collab.db`, `.env`, `cli-token`, `vapid.json`, traces), and `REPO_DIR`.
+  2. Re-allows writes strictly to `SANDBOX_DIR` (`~/.local/state/ai-collab/sandbox`), `TMP_DIR`, `PROVIDER_WRITE_DIR` (e.g., isolated `data/grok-home` for Grok), the login and state folder of the CLI (`PROVIDER_AUTH_DIR`, `PROVIDER_STATE_DIR`), `/dev/null`, and `/dev/tty`. A project folder is never writable.
+  3. Explicitly denies reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.config/gh`, shell and tool histories, personal folders such as `~/Documents` and `~/Desktop`, mail, messages, browser profiles, cloud drives, `APP_DATA_DIR` (`data/ai-collab.db`, `.env`, `cli-token`, `vapid.json`, traces), and `REPO_DIR`.
   4. Re-allows `file-read-metadata` (`stat()`) on the literal `APP_DATA_DIR` container and `file-read*` on `SANDBOX_DIR` and `PROVIDER_WRITE_DIR`.
-  5. Places **last-match-wins** `(deny file-read* ...)` and `(deny file-write* ...)` rules on `DENY_SIBLING_1` and `DENY_SIBLING_2` so sibling providers cannot read or modify each other's config directories (`claude` cannot access `data/grok-home` or `~/.antigravity`; `grok` cannot access `~/.claude` or `~/.antigravity`).
+  5. Places **last-match-wins** `(deny file-read* ...)` and `(deny file-write* ...)` rules on `DENY_SIBLING_1` to `DENY_SIBLING_3` so sibling providers cannot read or modify each other's config directories (`claude` cannot access `data/grok-home` or `~/.gemini/antigravity-cli`; `grok` cannot access `~/.claude`).
+  6. `PROJECT_DIR` opens the one folder of the turn for reading, without the names listed in `secret-files.ts`. An unused parameter names a path that does not exist. The files that limit a CLI are not writable by it.
+- **Tests:** `tests/sandbox-access.test.ts` evaluates the profile with a small last-match-wins evaluator, because `sandbox-exec` exists only on macOS.
 - **Safe Parameterization:** All paths are canonicalized with `fs.realpathSync()` (resolving symlinks such as `/tmp` → `/private/tmp`), validated against control/NUL bytes, and passed via `-D KEY=VALUE` flags to the static `.sb` file—never string-interpolated into `-p`.
 - **Nested Sandbox Handling:** macOS Seatbelt does not nest (running `sandbox-exec` inside an already-sandboxed shell exits `71`). `SANDBOX_MODE` supports:
   - `strict` *(recommended under `launchd`)* — refuses to spawn if `probeSeatbelt()` fails (`SANDBOX_ERROR`).
@@ -245,7 +257,7 @@ Before binding the HTTP port on boot, `reconcileOnBoot()` runs:
 ### Lifecycle Hooks (`src/server/hooks/registry.ts`)
 - **Intercepting / Vetoable Hooks** (sequential, bounded timeout, default 5s):
   - `before_turn`: Inspects/mutates prompts or vetoes a turn before any adapter is called. Runs the built-in **`secret-guard`** (`src/server/hooks/secret-guard.ts`) which scans for leaked credentials (`sk-ant-*`, `AIza*`, `xai-*`, `ghp_*`, `AKIA*`, PEM private keys, etc.) according to `SECRET_GUARD_MODE` (`block | redact | warn | off`).
-  - `before_adapter_call`: Enforces per-run/daily spend caps (`BUDGET_EXCEEDED`) and adapter pre-flight checks.
+  - `before_adapter_call`: Enforces per-run/daily spend caps (`BUDGET_EXCEEDED`), which cover paid API use only; `orchestrator/spend.ts` estimates the price from tokens and adapter pre-flight checks.
   - `after_round`: Inspects round outcomes and attaches metadata.
   - `before_synthesis`: Can adjust Moderator selection or synthesis prompts.
 - **Non-Blocking Observer Hooks** (`Promise.allSettled`, never throws into the orchestrator):
