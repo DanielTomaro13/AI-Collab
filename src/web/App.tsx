@@ -363,14 +363,27 @@ export function App() {
   });
 
   const pushToast = useCallback(
-    (message: string, opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }) => {
+    (
+      message: string,
+      opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number; once?: boolean }
+    ) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, actionLabel: opts?.actionLabel, onAction: opts?.onAction }]);
+      setToasts((prev) =>
+        opts?.once && prev.some((t) => t.message === message)
+          ? prev
+          : [...prev.slice(-3), { id, message, actionLabel: opts?.actionLabel, onAction: opts?.onAction }]
+      );
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, opts?.durationMs ?? 3500);
     },
     []
+  );
+
+  /** Both the reply to a new message and the live events can bring the same notice. */
+  const showNotice = useCallback(
+    (message: string) => pushToast(message, { durationMs: 6000, once: true }),
+    [pushToast]
   );
 
   // Sync URL with History API
@@ -1287,7 +1300,7 @@ export function App() {
 
         case 'run.notice': {
           if (typeof p.message === 'string') {
-            pushToast(p.message);
+            showNotice(p.message);
           }
           break;
         }
@@ -1392,7 +1405,7 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread]
+    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread, showNotice]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle
@@ -1926,6 +1939,8 @@ export function App() {
 
       sentRef.current = null;
       forgetSentText(sent);
+      // The first events of a new conversation can be over before it is open.
+      res.notices?.forEach((notice) => showNotice(notice));
       // The owner may be reading another conversation by now.
       if (activeThreadIdRef.current !== sent.threadId) return true;
 

@@ -235,6 +235,8 @@ export interface StartRunResponse {
   run: RunRecord;
   promptMessage: MessageRecord;
   deduplicated?: boolean;
+  /** What the owner should know about this message, also sent as `run.notice` events. */
+  notices?: string[];
 }
 
 export interface InterjectResponse {
