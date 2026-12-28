@@ -24,6 +24,8 @@ npm run dev:mock
 
 `npm run dev:mock` starts both the Hono backend and Vite PWA frontend using the deterministic mock provider adapter (`AI_COLLAB_DEFAULT_TRANSPORT=mock`) with local dev auth bypass (`AI_COLLAB_DEV_NO_AUTH=true`) on loopback only—zero external network calls and zero cost.
 
+It can run next to a real AI-Collab on the same Mac. It keeps its conversations in `data-mock/`, listens on port 8788 (set `PORT` to choose another), and ignores the logins, API keys and Tailscale settings in `.env`. Delete `data-mock/` to start again.
+
 > If you also want to run local environment diagnostics at any time, use:
 > ```bash
 > npm run doctor -- --redact
