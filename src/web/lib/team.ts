@@ -8,6 +8,7 @@ import {
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 import {
   COLLABORATE_PHASE_LABELS,
   parseTeamPlan,
@@ -16,6 +17,13 @@ import {
   type CollaborateUiPhase,
 } from './format.js';
 import { splitTrailers, visibleText } from './readable.js';
+
+/** Adds a question between agents, or its answer. */
+export function withTeamQuestion(questions: TeamQuestion[], next: TeamQuestion): TeamQuestion[] {
+  return questions.some((q) => q.id === next.id)
+    ? questions.map((q) => (q.id === next.id ? next : q))
+    : [...questions, next];
+}
 
 export interface TeamStep {
   number: number;
@@ -33,11 +41,20 @@ export function describeTeamStep(
     parseTeamPlan(run.planJson)?.execution === 'solo' ||
     rounds.some((r) => r.roundKind === 'direct') ||
     messages.some((m) => m.kind === 'reply');
+  // Both steps are left out when there is nothing to do in them.
+  const hasAnswers = phase === 'answers' || rounds.some((r) => r.roundKind === 'team_answer');
   const hasRevision =
     phase === 'revision' || rounds.some((r) => r.roundKind === 'team_revision');
   const steps: CollaborateUiPhase[] = alone
     ? ['plan', 'converge']
-    : ['plan', 'specialists', 'review', ...(hasRevision ? (['revision'] as const) : []), 'converge'];
+    : [
+        'plan',
+        'specialists',
+        ...(hasAnswers ? (['answers'] as const) : []),
+        'review',
+        ...(hasRevision ? (['revision'] as const) : []),
+        'converge',
+      ];
   const at = phase === 'done' ? steps.length - 1 : Math.max(0, steps.indexOf(phase));
   return {
     number: at + 1,

@@ -119,6 +119,31 @@ test.describe('Team runs', () => {
     await expect(agentRow(page, 'Claude')).toContainText('taken over from ChatGPT');
   });
 
+  test('names the question an agent answers, and counts that step', async ({ page }) => {
+    const question = {
+      id: 'question',
+      runId: RUN_ID,
+      from: 'claude',
+      to: 'grok',
+      question: 'Which risk comes first?',
+      answer: null,
+      answerMessageId: null,
+      createdAt: Date.now(),
+    };
+    await openFake(
+      page,
+      teamConversation({ workItems: fakeWorkItems({ s1: 'completed', s2: 'completed', s3: 'completed' }) }),
+    );
+    await emit(page, 'team.question', { question });
+    await emit(page, 'message.started', {
+      message: fakeMessage({ id: 'answer', kind: 'team_answer', agentId: 'grok', status: 'streaming' }),
+    });
+    await expect(page.locator('.team-progress-phase')).toHaveText(
+      "Step 3 of 5: answering each other's questions",
+    );
+    await expect(agentRow(page, 'Grok')).toContainText('Answering Claude: “Which risk comes first?”');
+  });
+
   test('never shows the raw plan while it is being written', async ({ page }) => {
     await openFake(
       page,
@@ -327,6 +352,33 @@ test.describe('Checking the plan', () => {
     await expect(progress).not.toContainText('Risks and how to handle them');
   });
 
+  test('questions can be answered, and say what happens without an answer', async ({ page }) => {
+    let decision: unknown = null;
+    await page.route(`**/api/runs/${RUN_ID}/plan`, (route) => {
+      decision = route.request().postDataJSON();
+      return route.fulfill({ json: { ok: true } });
+    });
+    const questions = [
+      { id: 'q1', question: 'Do you ship abroad?', assumption: 'Only inside the country.' },
+      { id: 'q2', question: 'Who writes the texts?', assumption: '' },
+    ];
+    await openFake(page, teamConversation());
+    await emit(page, 'team.plan.waiting', {
+      plan: { ...PLAN, questions },
+      workItems: fakeWorkItems({}),
+      deadlineMs: Date.now() + 299_000,
+    });
+    const card = page.locator('section[aria-label="Check the team\'s plan"]');
+    await expect(card).toContainText('Without an answer the team goes by this: Only inside the country.');
+    await expect(card).toContainText('Without an answer the team decides.');
+    const field = card.getByRole('textbox', { name: 'Do you ship abroad?' });
+    expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await field.fill('Yes, to Austria.');
+    await card.getByRole('textbox', { name: 'Who writes the texts?' }).fill('  ');
+    await card.getByRole('button', { name: 'Start', exact: true }).click();
+    await expect.poll(() => decision).toEqual({ action: 'approve', answers: { q1: 'Yes, to Austria.' } });
+  });
+
   test('the list of agents says who cannot use what the conversation allows', async ({ page }) => {
     const card = await openWaitingPlan(page, {
       access: {
@@ -402,4 +454,34 @@ test.describe('Checking the plan', () => {
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
       .toBeLessThanOrEqual(0);
   });
+});
+
+test('a real team run asks the owner, then the agents ask each other', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('button.mode-pill-btn').click();
+  const sheet = page.locator('dialog[aria-labelledby="mode-sheet-title"]');
+  await sheet.getByRole('button', { name: /Work Together \(Team\)/i }).click();
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await page
+    .getByRole('textbox', { name: 'Message prompt' })
+    .fill('Plan our street party. Ask me if something is unclear, and ask each other.');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+
+  const card = page.locator('section[aria-label="Check the team\'s plan"]');
+  await card.getByRole('textbox', { name: 'Who is this for?' }).fill('For the neighbours.');
+  await card.getByRole('button', { name: 'Start', exact: true }).click();
+
+  const main = page.getByRole('main', { name: 'Conversation feed' });
+  await expect(main.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible();
+  await expect(main).toContainText('My answer: For the neighbours.');
+  await main.getByRole('button', { name: /How the team did it/i }).click();
+  const exchange = main.locator('section[aria-label="What they asked each other"]');
+  await expect(exchange).toContainText(/Claude asked [A-Z]/);
+  await expect(exchange).toContainText('comes first, the rest can follow.');
+  await expectNoJson(page);
+
+  // Everything is still there after a reload.
+  await page.reload();
+  await main.getByRole('button', { name: /How the team did it/i }).click();
+  await expect(exchange).toContainText('comes first, the rest can follow.');
 });

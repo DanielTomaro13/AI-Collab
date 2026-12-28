@@ -22,6 +22,7 @@ import type {
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 
 export class ApiClientError extends Error {
   readonly code: string;
@@ -161,6 +162,7 @@ export interface ThreadDetailResponse {
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
   workItems?: WorkItemRecord[];
+  teamQuestions?: TeamQuestion[];
   latestSeq: number;
   /** A team plan that waits for the owner's answer. */
   planWaiting?: { runId: string; deadlineMs: number; participants?: ProviderId[] } | null;
@@ -727,6 +729,7 @@ export class ThreadEventStream {
       'team.subtask.started',
       'team.subtask.done',
       'team.subtask.reassigned',
+      'team.question',
       'team.review',
       'team.converged',
       'sync_required',

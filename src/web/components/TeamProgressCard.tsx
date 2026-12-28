@@ -4,6 +4,7 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 import {
   AGENT_META,
   buildTeamAgentRows,
@@ -24,6 +25,7 @@ interface TeamProgressCardProps {
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
   workItems: WorkItemRecord[];
+  questions?: TeamQuestion[];
   onExpand: (item: FullscreenContent) => void;
 }
 
@@ -41,12 +43,13 @@ export function TeamProgressCard({
   rounds,
   messages,
   workItems,
+  questions,
   onExpand,
 }: TeamProgressCardProps) {
   const now = useNow(true);
   const phase = deriveCollaboratePhase(run, rounds, messages, workItems);
   const step = describeTeamStep(run, rounds, messages, phase);
-  const rows = buildTeamAgentRows({ run, messages, workItems, phase });
+  const rows = buildTeamAgentRows({ run, messages, workItems, phase, questions });
   const headline = `Step ${step.number} of ${step.total}: ${step.label}`;
 
   return (

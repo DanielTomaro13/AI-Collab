@@ -34,7 +34,7 @@ describe('giving a part to another agent', () => {
     await hold(t, 'claude');
     const run = await t.start(t.thread().id, 'collaborate');
     const { s1 } = await t.waitFor(
-      () => t.of('subtask', 'grok').length > 0 && parts(t, run.id).s1?.messageId && parts(t, run.id),
+      () => t.of('subtask', 'grok').length > 0 && !!parts(t, run.id).s1?.messageId && parts(t, run.id),
       'the part to start',
     );
     await t.waitFor(() => t.server.repo.getMessage(s1!.messageId!)!.content.length > 0, 'the first words');
@@ -109,7 +109,7 @@ describe('giving a part to another agent', () => {
       agent === 'grok' && prompt.includes('claude_unfinished') ? never() : undefined;
     const run = await t.start(t.thread().id, 'collaborate');
     const s1 = await t.waitFor(
-      () => t.of('subtask', 'grok').length > 0 && parts(t, run.id).s1?.messageId && parts(t, run.id).s1,
+      () => t.of('subtask', 'grok').length > 0 && !!parts(t, run.id).s1?.messageId && parts(t, run.id).s1,
       'the part',
     );
     const { engine } = t.server;
@@ -149,7 +149,7 @@ describe('giving a part to another agent', () => {
           : undefined;
     const finalize = repo.finalizeMessage.bind(repo);
     const run = await t.start(t.thread().id, 'collaborate');
-    const s1 = await t.waitFor(() => parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
+    const s1 = await t.waitFor(() => !!parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
     repo.finalizeMessage = (id, patch) => {
       if (id === s1!.messageId) finish();
       return finalize(id, patch);
@@ -173,7 +173,7 @@ describe('giving a part to another agent', () => {
     const t = await bootEngine();
     await hold(t, 'claude');
     const run = await t.start(t.thread().id, 'collaborate');
-    const s1 = await t.waitFor(() => parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
+    const s1 = await t.waitFor(() => !!parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
     t.h.before = ({ phase }) => (phase === 'subtask' ? never() : undefined);
     await assign(t, run.id, s1!.id, 'grok');
     await t.api(`/api/runs/${run.id}/stop`, 'POST', {});
@@ -211,7 +211,7 @@ describe('giving a part to another agent', () => {
       phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', teamPlan({ subtasks: teamPlan().subtasks.slice(0, 1) })) : undefined;
     t.h.during = (call) => (call.phase === 'subtask' && call.agent === 'claude' ? never() : undefined);
     const run = await t.start(t.thread().id, 'collaborate', { selectedAgents: ['claude', 'grok'] });
-    const s1 = await t.waitFor(() => parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
+    const s1 = await t.waitFor(() => !!parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
     expect((await assign(t, run.id, s1!.id, 'codex')).status).toBe(202);
     await t.finish(run.id);
     expect(t.of('review').map((c) => c.agent).sort()).toEqual(['claude', 'grok']);
@@ -266,7 +266,7 @@ describe('a hand-over that is not possible', () => {
     const transport = adapters.getConfiguredTransport.bind(adapters);
     adapters.getConfiguredTransport = (id) => (id === 'grok' ? 'api' : transport(id));
     const run = await t.start(t.thread().id, 'collaborate');
-    const s1 = await t.waitFor(() => parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
+    const s1 = await t.waitFor(() => !!parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
     const live = (engine as unknown as { activeRuns: Map<string, { runCostUsd: number }> }).activeRuns;
     live.get(run.id)!.runCostUsd = 0.6;
     const res = await assign(t, run.id, s1!.id, 'grok');
@@ -280,7 +280,7 @@ describe('a server that restarts after a hand-over', () => {
     const t = await bootEngine();
     await hold(t, 'claude');
     const run = await t.start(t.thread().id, 'collaborate');
-    const s1 = await t.waitFor(() => parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
+    const s1 = await t.waitFor(() => !!parts(t, run.id).s1?.messageId && parts(t, run.id).s1, 'the part');
     t.h.before = ({ phase, agent }) => (phase === 'subtask' && agent === 'codex' ? never() : undefined);
     await assign(t, run.id, s1!.id, 'codex');
     await t.waitFor(() => t.of('subtask', 'codex').length > 0, 'the new agent');
