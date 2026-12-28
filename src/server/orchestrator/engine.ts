@@ -145,6 +145,7 @@ import {
   type TeamReviewEntry,
   type TeamSection,
 } from './teamwork.js';
+import { ThreadTitles, readGeneratedTitle } from './thread-titles.js';
 import { TrailerFilter } from './trailer-json.js';
 import {
   TurnRecorder,
@@ -591,33 +592,6 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function buildFallbackTitle(prompt: string): string {
-  const cleaned = prompt
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`]*`/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return 'Conversation';
-  const words = cleaned.split(' ').slice(0, 6).join(' ');
-  const trimmed = words.length > 52 ? `${words.slice(0, 49).trimEnd()}...` : words;
-  return trimmed.replace(/[.!?:;,\s]+$/, '') || 'Conversation';
-}
-
-function sanitizeGeneratedTitle(raw: string, fallbackPrompt: string): string {
-  const line = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l.length > 0);
-  if (!line) return buildFallbackTitle(fallbackPrompt);
-  const cleaned = line
-    .replace(/^["'`#*\-\s]+/, '')
-    .replace(/["'`.\s!?]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned.length < 2) return buildFallbackTitle(fallbackPrompt);
-  return cleaned.length > 64 ? cleaned.slice(0, 64).trimEnd() : cleaned;
-}
-
 function buildCritiqueTally(
   critiques: readonly CritiqueResultEntry[],
   expectedAgents: readonly ProviderId[],
@@ -772,6 +746,7 @@ export class OrchestrationEngine {
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
   private readonly pendingNextRoundSteersByRun = new Map<string, PendingSteer[]>();
   private readonly pausedRelays = new Map<string, RelayPausedState>();
+  private readonly titles: ThreadTitles;
   private readonly backgroundControllers = new Set<AbortController>();
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
   private readonly threadDeletions = new Map<string, Promise<boolean>>();
@@ -783,6 +758,7 @@ export class OrchestrationEngine {
     this.repo = deps.repo;
     this.adapters = deps.adapters;
     this.eventBus = deps.eventBus;
+    this.titles = new ThreadTitles(deps.repo, deps.eventBus);
     this.hooks = deps.hooks ?? new HookRegistry();
     this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
@@ -876,6 +852,8 @@ export class OrchestrationEngine {
     if (activeBeforeRoute) {
       throw new RunConflictError(activeBeforeRoute.id);
     }
+
+    this.titles.nameAfterQuestion(thread, rawContent);
 
     // 2. Secret-guard BEFORE any router LLM call, then resolve routing.
     const earlyGuard = applySecretGuardToStoredText(rawContent, this.config.secretGuardMode);
@@ -7126,14 +7104,14 @@ export class OrchestrationEngine {
 
   private maybeTriggerAutoTitle(handle: ActiveRunHandle, assistantSample: string): void {
     const thread = this.repo.getThread(handle.threadId);
-    if (!thread || thread.title !== 'New Conversation') return;
+    if (!thread || !this.titles.wantsBetterTitle(thread)) return;
 
     const controller = new AbortController();
     this.backgroundControllers.add(controller);
 
     const task = (async () => {
       try {
-        let title = buildFallbackTitle(handle.triggerPrompt);
+        let title: string | null = null;
         const provider = handle.selectedAgents[0] ?? 'claude';
         const usable = await this.adapters.isUsable(provider);
 
@@ -7150,27 +7128,15 @@ export class OrchestrationEngine {
               wallTimeoutMs: 10_000,
               stallTimeoutMs: 8_000,
               signal: controller.signal,
-            });
-            if (generated) title = sanitizeGeneratedTitle(generated, handle.triggerPrompt);
+            }, Boolean(handle.routeDecision?.insteadOf));
+            title = generated && readGeneratedTitle(generated);
           } catch {
-            // Fallback title already computed
+            // The words of the question stay the title.
           }
         }
 
         if (this.shuttingDown || this.repo.db.isClosed) return;
-        const latestThread = this.repo.getThread(handle.threadId);
-        if (!latestThread || latestThread.title !== 'New Conversation') return;
-
-        this.repo.renameThread(handle.threadId, title);
-        this.eventBus.publish({
-          threadId: handle.threadId,
-          runId: handle.runId,
-          type: 'thread.updated',
-          payload: {
-            threadId: handle.threadId,
-            title,
-          },
-        });
+        this.titles.improve(thread, title, handle.triggerPrompt, handle.runId);
       } catch (err) {
         this.logger.warn('Auto-title background task failed', {
           threadId: handle.threadId,
@@ -7230,7 +7196,7 @@ export class OrchestrationEngine {
             wallTimeoutMs: 60_000,
             stallTimeoutMs: 30_000,
             signal: controller.signal,
-          });
+          }, Boolean(handle.routeDecision?.insteadOf));
           if (!updated) {
             if (!controller.signal.aborted) {
               this.logger.warn('Rolling summary was incomplete and was not saved', {
@@ -7268,14 +7234,14 @@ export class OrchestrationEngine {
    * finished it: an error, an abort, an API output limit, or a stream that just ends all
    * leave text that must not be stored as if it were complete.
    */
-  private async collectFinishedText(request: AdapterTurnRequest): Promise<string | null> {
+  private async collectFinishedText(request: AdapterTurnRequest, neverPaid = false): Promise<string | null> {
     const bill = new TurnBill(request.provider);
     let text = '';
     let finished = false;
     let failed = false;
     let overApi = false;
     let outputTokens = 0;
-    for await (const ev of this.adapters.streamTurn({ request })) {
+    for await (const ev of this.adapters.streamTurn({ request, neverPaid })) {
       bill.add(ev);
       if (ev.type === 'init') {
         overApi = ev.transport === 'api';
