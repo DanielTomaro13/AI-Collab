@@ -79,13 +79,13 @@ test('the owner sees before and after sending that a long file is shortened', as
 
 test('files that cannot be used are refused in plain words, and the others are kept', async ({ page }) => {
   await page.goto('/');
-  await add(page, [text('bill.pdf', 'x', 'application/pdf'), lease]);
-  await expect(page.getByText(/"bill\.pdf" cannot be added/)).toBeVisible();
+  await add(page, [text('bill.docx', 'x', 'application/msword'), lease]);
+  await expect(page.getByText(/"bill\.docx" cannot be added\. You can add pictures, PDFs and text files/)).toBeVisible();
   await expect(chips(page)).toHaveCount(1);
   await add(page, [text('huge.txt', 'x'.repeat(600 * 1024))]);
   await expect(page.getByText(/"huge\.txt" is too big/)).toBeVisible();
   await add(page, [text('b.txt', 'b'), text('c.txt', 'c'), text('d.txt', 'd')]);
-  await expect(page.getByText(/up to 3 pictures and 3 text files/)).toBeVisible();
+  await expect(page.getByText(/up to 3 pictures and 3 other files/)).toBeVisible();
   await expect(chips(page)).toHaveCount(3);
 });
 

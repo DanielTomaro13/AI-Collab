@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AttachmentInputSchema } from './types.js';
 
-/** Text files that can be added to a message. PDF and Office files are not text. */
+/** Text files that can be added to a message. Office files are not text. */
 export const TEXT_FILE_MIME = 'text/plain';
 export const MAX_TEXT_FILES = 3;
 export const MAX_TEXT_FILE_BYTES = 500 * 1024;
@@ -29,6 +29,15 @@ export function isTextFileName(name: string): boolean {
 }
 
 export const isTextFile = (file: { mimeType: string }): boolean => file.mimeType === TEXT_FILE_MIME;
+
+/** Of a PDF only the text is sent. The browser reads it, and the text keeps the name of the PDF. */
+export const isPdfName = (name: string): boolean => /\.pdf$/i.test(name.trim());
+
+/** Stands above the text of each page of a PDF. */
+export const pageMark = (page: number, pages: number): string => `[Page ${page} of ${pages}]`;
+
+export const leftOutMark = (from: number, to: number): string =>
+  from === to ? `[Page ${from} is left out here]` : `[Pages ${from} to ${to} are left out here]`;
 
 export const MAX_PICTURES_PER_MESSAGE = 4;
 

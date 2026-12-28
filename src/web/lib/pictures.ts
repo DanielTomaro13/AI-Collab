@@ -4,6 +4,23 @@ import { AGENT_META, joinNames, listReadyProviders, type ComposerIntent } from '
 const names = (ids: ProviderId[], word: 'and' | 'or' = 'and') =>
   joinNames(ids.map((id) => AGENT_META[id].name), word);
 
+function canLookAtPictures(id: ProviderId, providers: ProviderHealth[]): boolean {
+  const health = providers.find((p) => p.provider === id);
+  return Boolean(health?.capabilities.supportsImages || health?.hasApiFallback);
+}
+
+/** Which of the chosen agents can look at pictures, and who else is ready and could. */
+export function whoCanLook(
+  agents: ProviderId[],
+  providers: ProviderHealth[]
+): { chosen: ProviderId[]; others: ProviderId[] } {
+  const able = (ids: ProviderId[]) => ids.filter((id) => canLookAtPictures(id, providers));
+  return {
+    chosen: able(agents),
+    others: able(listReadyProviders(providers)).filter((id) => !agents.includes(id)),
+  };
+}
+
 /**
  * What the owner should know before pictures go to these agents, or null.
  *
@@ -16,8 +33,7 @@ export function pictureNote(
   providers: ProviderHealth[]
 ): string | null {
   const healthOf = (id: ProviderId) => providers.find((p) => p.provider === id);
-  const canLook = (id: ProviderId) =>
-    Boolean(healthOf(id)?.capabilities.supportsImages || healthOf(id)?.hasApiFallback);
+  const canLook = (id: ProviderId) => canLookAtPictures(id, providers);
 
   const known = agents.filter(healthOf);
   const able = known.filter(canLook);

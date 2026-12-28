@@ -31,7 +31,7 @@ export function WaitingLine({ waiting, providers, readOnly, onChange, onCancel }
           <span>{problem ? `Not sent. ${problem}` : describeWaiting(waiting, providers)}</span>
         </p>
         <p className="waiting-line-preview">
-          {[countOf(pictures, 'picture'), countOf(files, 'text file'), text.trim()].filter(Boolean).join(' · ')}
+          {[countOf(pictures, 'picture'), countOf(files, 'file'), text.trim()].filter(Boolean).join(' · ')}
         </p>
       </div>
       <div className="waiting-line-buttons">

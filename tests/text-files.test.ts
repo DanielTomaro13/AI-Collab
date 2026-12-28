@@ -218,6 +218,66 @@ describe('a long text file', () => {
   });
 });
 
+describe('the text of a PDF', () => {
+  const pdf = (pages: number, lines = 40) =>
+    [
+      `[Text of a PDF with ${pages} pages. Pictures in it are not included.]`,
+      ...Array.from({ length: pages }, (_, i) => `[Page ${i + 1} of ${pages}]\n${`Words of page ${i + 1}.\n`.repeat(lines)}`.trim()),
+    ].join('\n\n');
+  const prepare = (maxTextBytes: number, ...files: AttachmentInput[]) =>
+    prepareTextFiles(files, { secretGuardMode: 'block', maxTextBytes });
+
+  it('reaches the agents and the owner with the name of the PDF and its pages', async () => {
+    const e = await bootEngine();
+    const thread = e.thread();
+    await ask(e, thread.id, [textFile('lease.pdf', pdf(2, 1))]);
+    const snapshot = await e.api<{ attachments: AttachmentInfo[] }>(`/api/threads/${thread.id}`);
+    const info = snapshot.body.attachments[0]!;
+    expect(info).toMatchObject({ filename: 'lease.pdf', mimeType: 'text/plain' });
+    expect(info).not.toHaveProperty('shortened');
+    const got = await (await fetch(`${e.server.baseUrl}/api/attachments/${info.id}`)).text();
+    expect(got).toMatch(/\[Page 2 of 2\]\nWords of page 2\.$/);
+    expect(blocks(e.of('direct')[0]!.prompt)).toEqual([{ name: 'lease.pdf', added: 'with this message', text: got }]);
+  });
+
+  it('keeps whole pages when it is long, and says which', () => {
+    const { files, notices: said } = prepare(12_000, textFile('contract.pdf', pdf(60)));
+    const { text, shortened } = files[0]!;
+    expect(shortened).toBe(true);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(12_000);
+    expect(Buffer.byteLength(text)).toBeGreaterThan(10_000);
+    const [, front, back] = /^"contract\.pdf" is long, so the agents only get pages 1 to (\d+) and (\d+) to 60 of 60\./.exec(said[0]!)!;
+    expect(text).toContain(`\n\n[Pages ${Number(front) + 1} to ${Number(back) - 1} are left out here]\n\n[Page ${back} of 60]\n`);
+    for (const page of text.split(/\[Page \d+ of 60\]\n/).slice(1)) expect(page.match(/Words of page/g)).toHaveLength(40);
+    expect(text).toContain(`[Page ${front} of 60]`);
+    expect(text).toContain('[Page 60 of 60]');
+  });
+
+  it('names pages that the app already left out, also after more had to go', () => {
+    const long = pdf(9).replace(/\[Page 4 of 9\][^]*(?=\[Page 8 of 9\])/, '[Pages 4 to 7 are left out here]\n\n');
+    const whole = prepare(50_000, textFile('a.pdf', long));
+    expect(whole.files[0]).toMatchObject({ text: long, shortened: true });
+    expect(whole.notices).toEqual(['"a.pdf" is long, so the agents only get pages 1 to 3 and 8 to 9 of 9. Open it to see what they got.']);
+    const less = prepare(2_700, textFile('a.pdf', long));
+    expect(less.notices).toEqual(['"a.pdf" is long, so the agents only get pages 1 to 2 and 9 of 9. Open it to see what they got.']);
+    expect(less.files[0]!.text.match(/left out here/g)).toHaveLength(1);
+  });
+
+  it('is cut inside a page when that page alone is too long', () => {
+    const { files, notices: said } = prepare(3_000, textFile('plan.pdf', pdf(1, 900)));
+    expect(files[0]!.text).toMatch(/\[Page 1 of 1\]\n[^]*characters left out here/);
+    expect(said).toEqual([expect.stringMatching(/^"plan\.pdf" is long, so the agents only get the beginning and the end/)]);
+  });
+
+  it('is checked for secrets like any other file', () => {
+    expect(() => prepare(50_000, textFile('letter.pdf', `[Page 1 of 1]\n${KEY}`))).toThrow(/"letter\.pdf"/);
+  });
+
+  it('is all that can be sent: the Mac opens no PDF', () => {
+    expect(() => prepare(50_000, textFile('letter.pdf', '%PDF-1.7\n1 0 obj'))).toThrow(/Only the text of "letter\.pdf" can be sent/);
+  });
+});
+
 describe('the check for secrets in a text file', () => {
   const note = `Login for the shop\nkey: ${KEY}\n`;
 
@@ -284,11 +344,11 @@ describe('which files can be added', () => {
 
   it('says why a file is refused', async () => {
     const zip = Buffer.from([0x50, 0x4b, 3, 4, 0, 0, 0, 0]);
-    expect(await refusal([textFile('bill.pdf', 'x')])).toBe('400 "bill.pdf" is not a text file, so it cannot be added.');
+    expect(await refusal([textFile('bill.docx', 'x')])).toBe('400 "bill.docx" is not a text file, so it cannot be added.');
     expect(await refusal([textFile('odd.txt', zip)])).toBe('400 "odd.txt" does not hold text, so the agents cannot read it.');
     expect(await refusal([textFile('none.txt', ' \n')])).toBe('400 "none.txt" is empty.');
     expect(await refusal([textFile('big.txt', 'x'.repeat(MAX_TEXT_FILE_BYTES + 1))])).toMatch(/^400 "big\.txt" is too big.* 500 KB\.$/);
-    expect(await refusal(['a', 'b', 'c', 'd'].map((n) => textFile(`${n}.txt`, n)))).toBe('400 A message can have up to 3 text files.');
+    expect(await refusal(['a', 'b', 'c', 'd'].map((n) => textFile(`${n}.txt`, n)))).toBe('400 A message can have up to 3 files besides pictures.');
   });
 
   it('takes three pictures and three files of full size in one message', async () => {

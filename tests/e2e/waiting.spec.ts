@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { ProviderHealth, RunRecord } from '../../src/shared/types.js';
+import { lines, makePdf } from '../pdf-maker.js';
 import { THREAD_ID, emit, openFake, teamConversation } from './fakes.js';
 import { ALL_READY } from './work-fakes.js';
 
@@ -125,6 +126,31 @@ test.describe('A message for later', () => {
     await expect(page.locator('.user-bubble')).toContainText('A long and careful question');
   });
 
+  test('takes a PDF along once it is read, and so does changing the question', async ({ page }) => {
+    await claudeAtLimit(page);
+    await page.goto('/');
+    const password = 'open sesame';
+    const buffer = makePdf([{ content: lines(60, 100, ['The rent goes up by three per cent.']) }], { password });
+    await page.locator('input.hidden-file-input').setInputFiles({ name: 'lease.pdf', mimeType: 'application/pdf', buffer });
+    await composer(page).fill('@claude What do I pay now?');
+    const offer = page.getByRole('button', { name: /^Send when Claude is back/ });
+    await expect(page.getByText(/This PDF is locked/)).toBeVisible();
+    await expect(offer).toBeDisabled();
+    await page.locator('input[type="password"]').fill(password);
+    await page.keyboard.press('Enter');
+    await expect(offer).toBeEnabled();
+    await offer.click();
+
+    const card = page.locator('.user-bubble').getByRole('button', { name: /lease\.pdf/ });
+    await expect(card).toBeVisible();
+    await expect(page.locator('.message-card').filter({ hasText: 'Claude' })).toBeVisible();
+    await expect(page.locator('.attachment-chip')).toHaveCount(0);
+    await page.locator('.user-bubble-wrap').getByRole('button', { name: 'More for this message' }).click();
+    await page.getByRole('button', { name: /Change and ask again/ }).click();
+    await expect(composer(page)).toHaveValue('@claude What do I pay now?');
+    await expect(page.locator('.attachment-chip')).toHaveText(['lease.pdf']);
+  });
+
   test('that was not sent says why, and its text can be put back', async ({ page }) => {
     const waiting = {
       id: 'w1',
@@ -140,7 +166,7 @@ test.describe('A message for later', () => {
     await openFake(page, teamConversation({ runs: [] }));
     await emit(page, 'waiting.updated', {});
     await expect(line(page)).toContainText('Waits until Claude is back');
-    await expect(line(page)).toContainText('1 picture · 1 text file · And in English?');
+    await expect(line(page)).toContainText('1 picture · 1 file · And in English?');
 
     waiting.problem = 'Claude is signed out.';
     await emit(page, 'waiting.updated', {});

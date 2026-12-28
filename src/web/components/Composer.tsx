@@ -25,13 +25,17 @@ import {
 } from '../lib/format.js';
 import { describeNoneReady } from '../../shared/readiness.js';
 import { resizeImageFile } from '../lib/image-resize.js';
-import { pictureNote } from '../lib/pictures.js';
+import { isPdf } from '../lib/pdf-files.js';
+import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '../lib/pending-pdfs.js';
+import { pictureNote, whoCanLook } from '../lib/pictures.js';
 import { readTextFile } from '../lib/text-files.js';
 import { describeReturn } from '../lib/waiting.js';
 import { ClockIcon, CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
+import { PdfCard } from './PdfCard.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 
-interface PendingAttachment extends BoxFile {
+/** Only a picture has a preview. */
+interface PendingAttachment extends PdfPart {
   id: string;
 }
 
@@ -42,13 +46,16 @@ export interface PutBack {
   files: BoxFile[];
 }
 
+const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
 /** What was added to a conversation but not sent yet. */
 interface Unsent {
   attachments: PendingAttachment[];
+  pdfs: PendingPdf[];
   steerText: string;
 }
 
-const NOTHING_UNSENT: Unsent = { attachments: [], steerText: '' };
+const NOTHING_UNSENT: Unsent = { attachments: [], pdfs: [], steerText: '' };
 const MAX_PICTURES = 3;
 
 interface ComposerProps {
@@ -88,7 +95,6 @@ interface ComposerProps {
   onToast: (msg: string, opts?: { actionLabel?: string; onAction?: () => void }) => void;
 }
 
-const newFileId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 function isCoarsePointer(): boolean {
   if (typeof window === 'undefined') return false;
@@ -138,7 +144,7 @@ export function Composer({
   // Pictures and notes belong to the conversation they were added to and wait there.
   const [unsent, setUnsent] = useState<Record<string, Unsent>>({});
   const place = threadId ?? 'new';
-  const { attachments, steerText } = unsent[place] ?? NOTHING_UNSENT;
+  const { attachments, pdfs, steerText } = unsent[place] ?? NOTHING_UNSENT;
   const change = useCallback((at: string, next: (before: Unsent) => Partial<Unsent>) => {
     setUnsent((prev) => {
       const before = prev[at] ?? NOTHING_UNSENT;
@@ -149,6 +155,27 @@ export function Composer({
     (text: string) => change(place, () => ({ steerText: text })),
     [change, place]
   );
+  // A new conversation can move to a place of its own while a PDF is read, so all places are searched.
+  const changePdf = useCallback<ChangePdf>((id, next) => {
+    const parts = Array.isArray(next) ? next.map((part) => ({ ...part, id: newId() })) : null;
+    const update = (was: Unsent): Unsent =>
+      parts
+        ? {
+            ...was,
+            pdfs: was.pdfs.filter((pdf) => pdf.id !== id),
+            attachments: [...was.attachments, ...parts],
+          }
+        : { ...was, pdfs: was.pdfs.map((pdf) => (pdf.id === id ? { ...pdf, ...next } : pdf)) };
+    setUnsent((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).map(([at, was]) => [
+          at,
+          was.pdfs.some((pdf) => pdf.id === id) ? update(was) : was,
+        ])
+      )
+    );
+  }, []);
+  const pendingPdfs = usePendingPdfs(changePdf, onToast);
   const [submittingSteer, setSubmittingSteer] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
@@ -156,7 +183,9 @@ export function Composer({
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
   const textFiles = attachments.map((a) => a.attachment).filter(isTextFile);
-  const pictureCount = attachments.length - textFiles.length;
+  const fileCount = textFiles.length + pdfs.length;
+  const pictureCount =
+    attachments.length - textFiles.length + pdfs.reduce((sum, pdf) => sum + pdf.pictures, 0);
   const picturesNote = pictureCount > 0 ? pictureNote(intent, selectedAgents, providers) : null;
   const longFiles =
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
@@ -193,7 +222,7 @@ export function Composer({
     };
     fill(
       putBack.text,
-      putBack.files.map((file) => ({ ...file, id: newFileId() }))
+      putBack.files.map((file) => ({ ...file, id: newId() }))
     );
     const wasThere = currentValue.trim() && currentValue.trim() !== putBack.text.trim();
     if (wasThere || attachments.length > 0) {
@@ -229,17 +258,19 @@ export function Composer({
     const pictures = files.filter(isPicture).slice(0, Math.max(0, MAX_PICTURES - pictureCount));
     const texts = files
       .filter((file) => !isPicture(file))
-      .slice(0, Math.max(0, MAX_TEXT_FILES - textFiles.length));
+      .slice(0, Math.max(0, MAX_TEXT_FILES - fileCount));
     if (pictures.length + texts.length < files.length) {
       onToast(
-        `You can add up to ${MAX_PICTURES} pictures and ${MAX_TEXT_FILES} text files to a message.`
+        `You can add up to ${MAX_PICTURES} pictures and ${MAX_TEXT_FILES} other files to a message.`
       );
     }
 
-    for (const file of [...pictures, ...texts]) {
+    const added = texts.filter(isPdf).map(pendingPdfs.add);
+    if (added.length > 0) change(place, (before) => ({ pdfs: [...before.pdfs, ...added] }));
+    for (const file of [...pictures, ...texts.filter((text) => !isPdf(text))]) {
       try {
         const added = {
-          id: newFileId(),
+          id: newId(),
           ...(isPicture(file)
             ? await resizeImageFile(file)
             : { attachment: await readTextFile(file) }),
@@ -256,6 +287,7 @@ export function Composer({
     !sending &&
     !readOnly &&
     !noneReady &&
+    pdfs.length === 0 &&
     (intent === 'auto' || intent === 'team' || selectedAgents.length > 0);
 
   const handleSubmit = async () => {
@@ -276,6 +308,10 @@ export function Composer({
     if (!cleaned || sending || readOnly) return;
     if (noneReady) {
       onToast(noneReadyText);
+      return;
+    }
+    if (pdfs.length > 0) {
+      onToast('A PDF is not ready yet. Wait for it, or take it out.');
       return;
     }
     const sent = await onSend(
@@ -352,12 +388,14 @@ export function Composer({
     <div
       className="field-group"
       data-unsent={
-        Object.values(unsent).some((u) => u.attachments.length > 0 || u.steerText.trim())
+        Object.values(unsent).some(
+          (u) => u.attachments.length > 0 || u.pdfs.length > 0 || u.steerText.trim()
+        )
           ? ''
           : undefined
       }
     >
-      {attachments.length > 0 && (
+      {attachments.length + pdfs.length > 0 && (
         <div className={attachments.length > 2 ? 'composer-attachments many' : 'composer-attachments'}>
           {attachments.map((att) => (
             <div key={att.id} className="attachment-chip">
@@ -387,6 +425,25 @@ export function Composer({
               </button>
             </div>
           ))}
+          {pdfs.map((pdf) => (
+            <PdfCard
+              key={pdf.id}
+              pdf={pdf}
+              lookers={whoCanLook(selectedAgents, providers)}
+              roomForPictures={Math.max(0, MAX_PICTURES - pictureCount)}
+              onUnlock={(password) => pendingPdfs.unlock(pdf.id, password)}
+              onDraw={(count) => pendingPdfs.draw(pdf, count)}
+              onRemove={() => pendingPdfs.remove(pdf.id)}
+            />
+          ))}
+          {attachments.map(
+            (att) =>
+              att.note && (
+                <div key={`note-${att.id}`} className="attachment-warning" role="status">
+                  {att.note}
+                </div>
+              )
+          )}
           {(running || picturesNote) && (
             <div className="attachment-warning" role="status">
               {running ? 'Pictures and files go with your next message, not with a note.' : picturesNote}
@@ -413,7 +470,7 @@ export function Composer({
           <button
             type="button"
             className="btn-secondary"
-            disabled={leaving}
+            disabled={leaving || pdfs.length > 0}
             onClick={() => void handleSendLater()}
           >
             <ClockIcon />
@@ -484,16 +541,16 @@ export function Composer({
                   type="button"
                   className="icon-btn composer-photo-btn"
                   onClick={() => fileInputRef.current?.click()}
-                  aria-label="Add a picture or text file"
-                  title="Add a picture or text file"
-                  disabled={pictureCount >= MAX_PICTURES && textFiles.length >= MAX_TEXT_FILES}
+                  aria-label="Add a picture, PDF or text file"
+                  title="Add a picture, PDF or text file"
+                  disabled={pictureCount >= MAX_PICTURES && fileCount >= MAX_TEXT_FILES}
                 >
                   <PaperclipIcon />
                 </button>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept={`image/*,text/*,application/json,${TEXT_FILE_ACCEPT}`}
+                  accept={`image/*,application/pdf,.pdf,text/*,application/json,${TEXT_FILE_ACCEPT}`}
                   multiple
                   className="hidden-file-input"
                   aria-hidden="true"

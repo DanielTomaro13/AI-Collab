@@ -245,6 +245,7 @@ export const ALL_READY = {
     enabled: true,
     ready: true,
     authStatus: 'ok',
+    capabilities: { supportsImages: provider === 'codex' },
   })),
 };
 

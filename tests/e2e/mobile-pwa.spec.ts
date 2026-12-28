@@ -200,7 +200,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     // 3. Key touch tap targets >= 44px height
     const tapTargets = [
       page.locator('button.mode-pill-btn'),
-      page.getByRole('button', { name: 'Add a picture or text file' }),
+      page.getByRole('button', { name: 'Add a picture, PDF or text file' }),
       page.getByRole('button', { name: 'Send prompt' }),
       page.getByRole('button', { name: 'Open Room Brief' }),
       page.getByRole('button', { name: 'Open Settings' }),
