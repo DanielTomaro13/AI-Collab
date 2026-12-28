@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
-import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import {
+  NO_ACCESS,
+  type AgentAccess,
+  type Citation,
+  type RunAccessSnapshot,
+  type RunAgentAccess,
+  type TurnAccess,
+} from '../../shared/access.js';
 import { endedEarly } from '../../shared/again.js';
 import { briefHas } from '../../shared/brief.js';
 import { decisionEffect } from '../../shared/decisions.js';
@@ -9,6 +16,7 @@ import { parseMentions } from '../../shared/mentions.js';
 import {
   CouncilConfigSchema,
   CritiqueVerdictSchema,
+  PROVIDER_IDS,
   SynthesisVerdictSchema,
   TeamPlanSchema,
   TeamReviewSchema,
@@ -44,7 +52,7 @@ import {
 import { describeFirstBack } from '../../shared/readiness.js';
 import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
-import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
+import { accessInRun, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
 import type { ChangeService } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
@@ -875,7 +883,8 @@ export class OrchestrationEngine {
     if (activeBeforeRoute) {
       throw new RunConflictError(activeBeforeRoute.id);
     }
-    this.assertFolderFree(thread.id, this.snapshotAccess(thread.id, [], opts.access));
+    const access = this.snapshotAccess(thread.id, PROVIDER_IDS, opts.access);
+    this.assertFolderFree(thread.id, access);
 
     this.titles.nameAfterQuestion(thread, rawContent);
 
@@ -915,6 +924,7 @@ export class OrchestrationEngine {
                 : thread.defaultAgents)
             : opts.selectedAgents,
         hasAttachments: Boolean(pictures),
+        prefer: PROVIDER_IDS.filter((id) => access?.agents[id]?.changes),
       },
     );
 
@@ -2635,12 +2645,18 @@ export class OrchestrationEngine {
     if (!LIMIT_ERROR_CODES.has(only.errorCode ?? '')) return null;
 
     const { agentId } = only;
-    const mayUse = (id: ProviderId) => this.teamAccess(handle.runId, [id])[id]!;
-    const had = mayUse(agentId);
+    const access = this.repo.getRun(handle.runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    const mayUse = (id: ProviderId): RunAgentAccess =>
+      access
+        ? accessInRun({ repo: this.repo, adapters: this.adapters, config: this.config, snapshot: access, agent: id })
+        : NO_ACCESS;
+    const seesFiles = (id: ProviderId) => mayUse(id).files || mayUse(id).text === true;
     const standIn = await pickStandIn({ config: this.config, repo: this.repo, adapters: this.adapters }, route, {
       prompt: handle.triggerPrompt,
       hasAttachments: Boolean(handle.attachments?.length),
-      hasSameAccess: (id) => (mayUse(id).web || !had.web) && (mayUse(id).files || !had.files),
+      hasSameAccess: (id) =>
+        (mayUse(id).web || !mayUse(agentId).web) && (seesFiles(id) || !seesFiles(agentId)),
+      prefer: PROVIDER_IDS.filter((id) => mayUse(id).changes),
     });
     const run = this.repo.getRun(handle.runId);
     if (!standIn || !run || handle.abortController.signal.aborted) return null;
@@ -2652,7 +2668,6 @@ export class OrchestrationEngine {
       provider: standIn,
       insteadOf: { agent: agentId, why: 'limit', ...(untilMs ? { untilMs } : {}) },
     };
-    const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
     const updated = this.repo.updateRunAgents(run.id, [standIn], {
       ...run.configSnapshot,
       ...(access ? { access: { ...access, agents: { ...access.agents, [standIn]: mayUse(standIn) } } } : {}),

@@ -3,10 +3,11 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessOverview, RunAccessSnapshot } from '../src/shared/access.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../src/shared/errors.js';
-import { PROVIDER_IDS, type ProviderId, type RunRecord, type ThreadRecord } from '../src/shared/types.js';
+import { PROVIDER_IDS, type ProviderId, type RouteDecision, type RunRecord, type ThreadRecord } from '../src/shared/types.js';
 import type { WaitingMessage } from '../src/shared/waiting.js';
 import { NO_CHANGES } from '../src/server/changes/none.js';
 import type { ProjectRecord } from '../src/server/db/repo.js';
+import { classifyHeuristic } from '../src/server/orchestrator/router.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
 type Server = Awaited<ReturnType<typeof bootEngine>>;
@@ -296,5 +297,93 @@ describe('a message that waits', () => {
     expect(await leave(t, thread, () => change(t, thread.id))).toMatch(reason);
     const { body } = await t.api<{ waiting: WaitingMessage }>(`/api/threads/${thread.id}/waiting`);
     expect(body.waiting.text).toBe(later.content);
+  });
+});
+
+describe('Auto in a conversation with changes on', () => {
+  const route = async (t: Awaited<ReturnType<typeof boot>>, content: string, thread = t.thread()) => {
+    const { run } = await t.server.engine.startRun({ threadId: thread.id, content, routing: 'auto' });
+    await t.finish(run.id);
+    return run.configSnapshot.routing as RouteDecision;
+  };
+
+  it('asks an agent that may change files, and elsewhere the usual one', async () => {
+    const t = await boot(['antigravity']);
+    const question = 'Fix the bug in the total of the cart';
+    expect((await route(t, question)).agents).toEqual(['antigravity']);
+    expect((await route(t, question, t.thread({ changeFiles: false }))).agents).toEqual(['claude']);
+    expect((await route(t, `@grok ${question}`)).agents).toEqual(['grok']);
+    expect((await route(t, `Ask Grok to fix the bug in the cart`)).agents).toEqual(['grok']);
+    t.repo.setAccessLimit('antigravity', { ...all, changes: false });
+    expect((await route(t, question)).agents).toEqual(['claude']);
+  });
+
+  it('puts them into the team', async () => {
+    const t = await boot(['antigravity']);
+    const team = await route(t, 'Please work together on the architecture of the cart and list the tradeoffs');
+    expect(team.resolvedMode).toBe('collaborate');
+    expect(team.agents).toHaveLength(3);
+    expect(team.agents).toContain('antigravity');
+  });
+
+  it('keeps to them when a model chooses who answers, unless the message names another agent', async () => {
+    const t = await boot(['antigravity', 'grok'], { ROUTER_LLM_ENABLED: 'true' });
+    const chooses = (outcome: string, choice: Record<string, unknown>) => {
+      t.h.script = ({ phase, prompt }) =>
+        phase === 'service' && prompt.includes('router_prompt')
+          ? JSON.stringify({ outcome, taskClass: 'chat', confidence: 0.9, reason: 'It fits', ...choice })
+          : undefined;
+    };
+    const unsure = 'Обсудите все вместе, стоит ли нам переходить на микросервисы.';
+    chooses('single', { provider: 'grok' });
+    expect(await route(t, unsure)).toMatchObject({ source: 'llm', agents: ['grok'] });
+    chooses('single', { provider: 'claude' });
+    expect((await route(t, unsure)).agents).toEqual(['grok']);
+    expect((await route(t, unsure, t.thread({ changeFiles: false }))).agents).toEqual(['claude']);
+    expect((await route(t, `${unsure} Claude?`)).agents).toEqual(['claude']);
+  });
+
+  it('lets one of them take over for another, and nobody else, when an agent should do less', async () => {
+    const t = await boot(['claude', 'antigravity']);
+    const question = 'Fix the bug in the total of the cart';
+    t.repo.setWorkShare('claude', 'less');
+    expect((await route(t, question)).agents).toEqual(['antigravity']);
+    t.repo.setAccessLimit('antigravity', { ...all, changes: false });
+    expect((await route(t, question)).agents).toEqual(['claude']);
+    expect((await route(t, question, t.thread({ changeFiles: false }))).agents).not.toEqual(['claude']);
+  });
+
+  it('does not stay with the last agent when that one may not change files', () => {
+    const last = { selectedAgents: ['grok'], status: 'completed' } as RunRecord;
+    const choose = (prefer: ProviderId[]) =>
+      classifyHeuristic({
+        prompt: 'And what about the footer?',
+        healthy: ['antigravity', 'claude', 'grok'],
+        healthById: new Map(),
+        quality: 'fast',
+        lastRun: last,
+        prefer,
+      }).decision.agents;
+    expect(choose([])).toEqual(['grok']);
+    expect(choose(['grok', 'claude'])).toEqual(['grok']);
+    expect(choose(['claude'])).toEqual(['claude']);
+    // None of them is ready, so it goes on as if there were no such wish.
+    expect(choose(['codex'])).toEqual(['grok']);
+  });
+
+  it('gives the question to one that may change files when the first is at its limit', async () => {
+    const t = await boot(['claude', 'codex']);
+    const answer = t.server.adapters.getAdapter('claude');
+    vi.spyOn(answer, 'streamTurn').mockImplementation(async function* () {
+      yield { type: 'error', code: 'CLI_SUBSCRIPTION_CAP', message: 'Limit reached', retryable: false };
+    });
+    const { run } = await t.server.engine.startRun({
+      threadId: t.thread().id,
+      content: 'Fix the bug in the total of the cart',
+      routing: 'auto',
+    });
+    const done = await t.finish(run.id);
+    expect(done.selectedAgents).toEqual(['codex']);
+    expect(access(done).agents.codex).toEqual({ web: false, files: false, changes: true, text: true });
   });
 });

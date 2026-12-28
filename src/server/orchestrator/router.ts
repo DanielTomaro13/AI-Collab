@@ -26,7 +26,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
-import { firstInLine, isNamed, steerByUsage } from './lead.js';
+import { firstInLine, isNamed, preferred, steerByUsage } from './lead.js';
 import { PROVIDER_DISPLAY_NAMES, extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
 import { TurnBill } from './spend.js';
@@ -71,10 +71,18 @@ function byStrength(taskClass: TaskClass): ProviderId[] {
   return [...new Set([...(specialist ? [specialist] : []), ...FALLBACK_ORDER])];
 }
 
-/** The team Auto puts together: the strongest agents for the task, in the usual display order. */
-export function pickTeam(taskClass: TaskClass, healthy: readonly ProviderId[]): ProviderId[] {
+/**
+ * The team Auto puts together: those of `prefer`, then the strongest agents for the task, in the
+ * usual display order.
+ */
+export function pickTeam(
+  taskClass: TaskClass,
+  healthy: readonly ProviderId[],
+  prefer: readonly ProviderId[] = [],
+): ProviderId[] {
   const team = byStrength(taskClass)
     .filter((id) => healthy.includes(id))
+    .sort((a, b) => Number(prefer.includes(b)) - Number(prefer.includes(a)))
     .slice(0, AUTO_TEAM_SIZE);
   return healthy.filter((id) => team.includes(id));
 }
@@ -92,6 +100,11 @@ export interface RoutePromptInput {
   mode?: RunMode;
   selectedAgents?: ProviderId[];
   hasAttachments?: boolean;
+  /**
+   * The agents that may suggest file changes, where the conversation has that switched on. Auto asks
+   * one of them, if any is ready. It never replaces an agent the owner chose or named.
+   */
+  prefer?: readonly ProviderId[];
 }
 
 export interface RouterDeps {
@@ -261,6 +274,7 @@ export function classifyHeuristic(opts: {
   quality: QualityTier;
   lastRun?: RunRecord | null;
   hasAttachments?: boolean;
+  prefer?: readonly ProviderId[];
 }): HeuristicRoute {
   const prompt = opts.prompt.trim();
   const taskClass = classifyTaskClass(prompt, opts.hasAttachments);
@@ -269,7 +283,8 @@ export function classifyHeuristic(opts: {
   const takesImages = opts.hasAttachments
     ? healthy.filter((id) => opts.healthById.get(id)?.capabilities.supportsImages)
     : [];
-  const candidates = takesImages.length > 0 ? takesImages : healthy;
+  const able = takesImages.length > 0 ? takesImages : healthy;
+  const candidates = preferred(able, opts.prefer);
 
   const single = (
     provider: ProviderId,
@@ -294,7 +309,7 @@ export function classifyHeuristic(opts: {
     confident: confidence >= 0.75,
     decision: {
       outcome: 'team',
-      agents: pickTeam(taskClass, healthy),
+      agents: pickTeam(taskClass, healthy, opts.prefer),
       resolvedMode: mode,
       taskClass,
       confidence,
@@ -314,7 +329,7 @@ export function classifyHeuristic(opts: {
     return single(provider, 'You asked for a short answer', 0.9);
   }
 
-  const askedFor = agentAskedFor(prompt, candidates);
+  const askedFor = agentAskedFor(prompt, able);
   if (askedFor) {
     return single(askedFor, `You asked for ${PROVIDER_DISPLAY_NAMES[askedFor]}`, 0.9);
   }
@@ -537,9 +552,11 @@ async function classifyWithLlm(opts: {
   healthy: RoutableProvider[];
   quality: QualityTier;
   heuristic: HeuristicRoute;
+  prefer: readonly ProviderId[];
 }): Promise<RouteDecision> {
-  const { deps, prompt, threadId, healthy, quality, heuristic } = opts;
+  const { deps, prompt, threadId, healthy, quality, heuristic, prefer } = opts;
   const healthyIds = healthy.map((h) => h.id);
+  const first = preferred(healthyIds, prefer);
 
   const classifier = FALLBACK_ORDER.map((id) => healthy.find((h) => h.id === id)).find(
     (h) => h?.health.capabilities.supportsJsonSchema,
@@ -571,6 +588,8 @@ async function classifyWithLlm(opts: {
     }
   }
 
+  const pickOne = (taskClass: TaskClass) =>
+    pickSpecialistForPrompt(prompt, taskClass, first, new Map(healthy.map((h) => [h.id, h.health])));
   const nonce = generateNonce();
   const fallbackProvider = heuristic.decision.provider;
   const systemPrompt =
@@ -608,19 +627,18 @@ async function classifyWithLlm(opts: {
           ? [
               parsed.provider && healthyIds.includes(parsed.provider)
                 ? parsed.provider
-                : pickSpecialistForPrompt(
-                    prompt,
-                    parsed.taskClass,
-                    healthyIds,
-                    new Map(healthy.map((h) => [h.id, h.health])),
-                  ),
+                : pickOne(parsed.taskClass),
             ]
-          : pickTeam(parsed.taskClass, healthyIds);
-    if (agents.length === 0) agents = healthyIds.slice(0, 1);
+          : pickTeam(parsed.taskClass, healthyIds, prefer);
+    if (agents.length === 0) agents = first.slice(0, 1);
     if (outcome === 'single') agents = agents.slice(0, 1);
-    if (outcome === 'team' && agents.length < 2) agents = pickTeam(parsed.taskClass, healthyIds);
+    if (outcome === 'team' && agents.length < 2) agents = pickTeam(parsed.taskClass, healthyIds, prefer);
     if (outcome === 'team' && agents.length > AUTO_TEAM_SIZE) {
-      agents = pickTeam(parsed.taskClass, agents);
+      agents = pickTeam(parsed.taskClass, agents, prefer);
+    }
+    if (!agents.some((id) => first.includes(id) || isNamed(id, prompt))) {
+      agents =
+        outcome === 'single' ? [pickOne(parsed.taskClass)] : pickTeam(parsed.taskClass, healthyIds, prefer);
     }
 
     return decisionFromAgents({
@@ -662,6 +680,8 @@ export async function pickStandIn(
     hasAttachments: boolean;
     /** Whether an agent may use as much as the one whose place it takes. */
     hasSameAccess: (candidate: ProviderId) => boolean;
+    /** As for the first choice. */
+    prefer?: readonly ProviderId[];
   },
 ): Promise<ProviderId | null> {
   const [chosen] = route.agents;
@@ -676,7 +696,7 @@ export async function pickStandIn(
   );
   const ids = free.map(({ id }) => id);
   const equal = ids.filter(opts.hasSameAccess);
-  const candidates = firstInLine(equal.length > 0 ? equal : ids, repo);
+  const candidates = firstInLine(preferred(equal.length > 0 ? equal : ids, opts.prefer), repo);
   if (candidates.length === 0) return null;
   const healthById = new Map(free.map(({ id, health }) => [id, health]));
   return pickSpecialistForPrompt(opts.prompt, route.taskClass, candidates, healthById);
@@ -765,6 +785,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     steerByUsage(route, {
       prompt: input.prompt,
       healthy: healthyIds,
+      prefer: input.prefer,
       readings: deps.repo,
       pick: (ids) => pickSpecialistForPrompt(input.prompt, route.taskClass, ids, healthById),
     });
@@ -840,6 +861,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     quality,
     lastRun,
     hasAttachments: input.hasAttachments,
+    prefer: input.prefer,
   });
 
   if (heuristic.confident || !deps.config.routerLlmEnabled) {
@@ -876,5 +898,6 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     healthy,
     quality,
     heuristic,
+    prefer: input.prefer ?? [],
   }));
 }

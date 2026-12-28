@@ -177,6 +177,23 @@ export function snapshotRunAccess(deps: {
   };
 }
 
+/** What an agent may use that takes over in a run: the run's choices, under the owner's limits of now. */
+export function accessInRun(deps: {
+  repo: Repository;
+  adapters: CapabilitySource;
+  config: AccessConfig;
+  snapshot: RunAccessSnapshot;
+  agent: ProviderId;
+}): RunAgentAccess {
+  const { snapshot, agent, ...rest } = deps;
+  const thread = {
+    webAccess: snapshot.web,
+    workspaceId: snapshot.projectId,
+    changeFiles: snapshot.changes === true,
+  };
+  return snapshotRunAccess({ ...rest, thread, agents: [agent] }).agents[agent] ?? NO_ACCESS;
+}
+
 /**
  * What one agent may use on one turn. A run never gains access after it started, and it loses
  * access at once when the owner lowers a limit, removes the folder or closes it for changes.
