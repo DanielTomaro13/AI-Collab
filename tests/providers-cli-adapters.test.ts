@@ -221,7 +221,9 @@ describe('Grok streaming-json parsing', () => {
           message: expect.stringContaining(message),
         },
       ]);
-      expect(parseGrokNdjsonLine(line, { hasStreamedText: true })).toEqual([]);
+      expect(parseGrokNdjsonLine(line, { hasStreamedText: true })).toMatchObject([
+        { type: 'error', code: ERROR_CODES.MODEL_NO_ANSWER, message: expect.stringContaining('complete') },
+      ]);
     }
   });
 

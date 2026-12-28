@@ -33,7 +33,7 @@ import {
   thinkingTokensIn,
   UnreadEventTally,
 } from './reply-checks.js';
-import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
+import { asRecord, parseJsonRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
 
 const XAI_CHAT_COMPLETIONS_URL = 'https://api.x.ai/v1/chat/completions';
 
@@ -62,7 +62,8 @@ const INCOMPLETE_STOP_REASONS = new Set([
   'hook_stopped',
 ]);
 
-const UNKNOWN_MODEL_RE = /unknown model id|couldn't set model/i;
+/** The first two come from the CLI, the last one from xAI, about a model that the account does not have. */
+const UNKNOWN_MODEL_RE = /unknown model id|couldn't set model|\bmodel\b.* does not exist/i;
 
 export interface GrokParseOptions {
   hasStreamedText?: boolean;
@@ -133,12 +134,20 @@ function extractGrokUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
   };
 }
 
+/** The sentence inside `Internal error: {"message": …}`, without the technical list that follows it. */
+function readableGrokError(text: string): string {
+  const [, json] = /^(?:Error: )?Internal error: (\{[\s\S]*\})$/.exec(text) ?? [];
+  const message = json && parseJsonRecord(json)?.message;
+  return typeof message === 'string' && message ? message.split('\n\n  Model:')[0]!.trim() : text;
+}
+
 function classifyGrokCliError(
   text: string,
   resetsAtMs?: number,
 ): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
-  const clean = text.trim() || 'Grok CLI returned an error.';
-  if (/\bmax_tokens_truncation\b/.test(clean)) {
+  const raw = text.trim() || 'Grok CLI returned an error.';
+  const clean = readableGrokError(raw);
+  if (/\bmax_tokens_truncation\b/.test(raw)) {
     return {
       code: ERROR_CODES.MODEL_NO_ANSWER,
       message: 'Grok reached its output limit before finishing its answer.',
@@ -146,7 +155,7 @@ function classifyGrokCliError(
     };
   }
   if (
-    mentionsHttp401(clean) ||
+    mentionsHttp401(raw) ||
     /\b(not logged in|grok login|unauthorized|invalid api key|authentication|token expired|session expired)\b/i.test(
       clean,
     )
@@ -158,8 +167,8 @@ function classifyGrokCliError(
     };
   }
   if (
-    /\b(rate[_\s-]?limit|usage limit|quota|limit reached|too many requests|RESOURCE_EXHAUSTED|429)\b/i.test(
-      clean,
+    /\b(rate[_\s-]?limit(?:_error|_exceeded)?|usage limit|quota|limit reached|too many requests|RESOURCE_EXHAUSTED|429)\b/i.test(
+      raw,
     )
   ) {
     return {
@@ -168,6 +177,9 @@ function classifyGrokCliError(
       retryable: false,
       ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
     };
+  }
+  if (UNKNOWN_MODEL_RE.test(clean)) {
+    return { code: ERROR_CODES.CLI_MODEL_UNAVAILABLE, message: clean, retryable: false };
   }
   return {
     code: ERROR_CODES.CLI_EXIT_NONZERO,
@@ -458,6 +470,9 @@ export function parseGrokNdjsonLine(
         const noAnswer = modelNoAnswer('Grok', stopReason);
         if (noAnswer) events.push(noAnswer);
       }
+    } else {
+      const cutShort = modelNoAnswer('Grok', stopReason, true);
+      if (cutShort) events.push(cutShort);
     }
     return events;
   }
@@ -514,9 +529,10 @@ const GROK_CLOSED_ENV: Record<string, string> = {
   GROK_MEMORY: '0',
   GROK_WEB_FETCH: '0',
   GROK_BACKEND_SEARCH: '0',
-  // Extra model calls for a title and a summary that nobody sees.
+  // Extra model calls for titles and summaries that nobody sees. One for a first title stays.
   GROK_TITLE_REFRESH: '0',
   GROK_SESSION_RECAP: '0',
+  GROK_TURN_SUMMARY: '0',
   ...Object.fromEntries(
     ['CLAUDE', 'CURSOR', 'CODEX'].flatMap((other) =>
       ['SKILLS', 'RULES', 'AGENTS', 'MCPS', 'HOOKS'].map((part) => [`GROK_${other}_${part}_ENABLED`, '0']),
@@ -704,7 +720,11 @@ export class GrokCliAdapter implements ProviderAdapter {
       let answered = false;
       for await (const ev of this.runOnce(req, runtimeOpts, spawnOpts)) {
         if (ev.type === 'text_delta') answered = true;
-        if (ev.type === 'error' && ev.code === ERROR_CODES.CLI_EXIT_NONZERO && !answered) {
+        if (
+          ev.type === 'error' &&
+          (ev.code === ERROR_CODES.CLI_EXIT_NONZERO || ev.code === ERROR_CODES.CLI_MODEL_UNAVAILABLE) &&
+          !answered
+        ) {
           yield {
             type: 'error',
             code: ERROR_CODES.CLI_MODEL_UNAVAILABLE,
