@@ -1,218 +1,184 @@
-# Phone & Tailscale Setup Guide
+# Phone and Tailscale guide
 
-This guide walks through hosting AI-Collab privately on your Mac and installing it as a standalone mobile PWA on your iPhone or Android phone over Tailscale HTTPS—with **zero open firewall ports** and optional **iPhone Action Button / Siri Shortcuts** capture.
+This guide connects your phone to the AI-Collab on your Mac. The connection is private: [Tailscale](https://tailscale.com/) joins your own devices, no port of your router or firewall is opened, and nothing is reachable from the public internet.
+
+The short version is in the [README](../README.md#set-it-up-on-your-mac). Here is each step in detail.
+
+**On this page:** [1. Tailscale](#1-prepare-tailscale) · [2. Settings](#2-fill-in-env) · [3. Open it to your devices](#3-open-it-to-your-own-devices) · [4. Connect the phone](#4-connect-your-phone) · [5. Add it to the Home Screen](#5-add-it-to-the-home-screen) · [6. Notifications](#6-notifications) · [7. The service on the Mac](#7-the-service-on-the-mac) · [8. Action button and Siri](#8-ask-with-the-action-button-or-siri)
 
 ---
 
-## 1. Enable Tailscale MagicDNS & HTTPS Certificates
+## 1. Prepare Tailscale
 
-1. Install and sign in to **Tailscale** on both your **Mac** and your **phone** using the same tailnet account.
-2. Open the [Tailscale Admin Console](https://login.tailscale.com/admin/dns):
-   - Under **DNS → MagicDNS**, click **Enable MagicDNS**.
-   - Under **DNS → HTTPS Certificates**, click **Enable HTTPS**.
-3. Verify your Mac's private Tailscale FQDN from a terminal on your Mac:
+1. Install Tailscale on the Mac and on the phone, and sign in to the same account on both.
+2. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), on the page **DNS**, switch on **MagicDNS** and **HTTPS Certificates**.
+3. In a terminal on the Mac, look up the name of your Mac:
    ```bash
    tailscale status --self
    ```
-   Note your Mac's MagicDNS hostname, e.g., `<your-mac>.<your-tailnet>.ts.net`, and your Tailscale login email (the email shown in Tailscale admin, e.g., `owner@example.invalid`).
+   It looks like `<your-mac>.<your-tailnet>.ts.net`. You also need the email address of your Tailscale account.
 
 ---
 
-## 2. Configure `.env` for Private Remote Access
+## 2. Fill in `.env`
 
-If you haven't already bootstrapped `.env`, run `./scripts/setup.sh` (or copy `.env.example` to `.env` with `chmod 600 .env`).
-
-Set these security and URL fields in `.env`:
+`./scripts/setup.sh` creates the file `.env` in the AI-Collab folder. Fill in these three lines:
 
 ```dotenv
-HOST=127.0.0.1
-PORT=8787
-ALLOW_NON_LOOPBACK=false
-
-# Your Mac's Tailscale MagicDNS hostname (and URL for QR pairing / Mac CLI links)
-ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net
-AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net
-
-# Restrict Layer 1 Tailscale identity strictly to your own Tailscale login
+# Who may use it: the email address of your Tailscale account
 TAILSCALE_ALLOWED_LOGINS=owner@example.invalid
 
-# Ensure dev auth bypass is OFF for real/remote hosting
-AI_COLLAB_DEV_NO_AUTH=false
-
-# Use strict Seatbelt under launchd (or auto in nested dev shells)
-SANDBOX_MODE=strict
+# The name of your Mac, and the address that the QR code and links use
+ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net
+AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net
 ```
 
-Build and verify your setup:
+Leave `HOST=127.0.0.1`, `ALLOW_NON_LOOPBACK=false`, and `AI_COLLAB_DEV_NO_AUTH=false` as they are. They keep the app closed to everything except Tailscale.
+
+Settings are read only at the start. After a change, restart the service:
 
 ```bash
-npm run build
-npm run doctor
+launchctl kickstart -k gui/$(id -u)/com.ai-collab.server
 ```
 
 ---
 
-## 3. Expose Privately via Tailscale Serve (and Verify Funnel Is OFF)
+## 3. Open it to your own devices
 
-Run **Tailscale Serve** in the background so Tailscale terminates automatic Let's Encrypt TLS and proxies exclusively over loopback to `127.0.0.1:8787`.
-
-If port **443** is free:
+AI-Collab itself listens only on the Mac (`127.0.0.1:8787`). `tailscale serve` passes it on to your devices with HTTPS:
 
 ```bash
 tailscale serve --bg http://127.0.0.1:8787
 ```
 
-If Tailscale Funnel or another Serve app already owns **443**, do **not** clobber that listener. Publish AI-Collab on **8443** instead:
+**If another app already uses port 443,** leave that one alone and take port 8443:
 
 ```bash
 tailscale serve --bg --https=8443 http://127.0.0.1:8787
 ```
 
-Then update `.env`:
+Then the port belongs into `.env` as well:
 
 ```dotenv
 ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net:8443
 AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net:8443
 ```
 
-Verify Serve is active and **Funnel is not enabled on AI-Collab's port**:
-
-```bash
-tailscale serve status
-tailscale funnel status
-```
-
-An unrelated Funnel on a different port can stay in place; AI-Collab itself must remain Serve-only.
+Check the result with `tailscale serve status` and `npm run doctor`.
 
 > [!CAUTION]
-> **Never run `tailscale funnel` for AI-Collab.** Funnel exposes a service to the public internet. AI-Collab enforces a built-in fail-safe that rejects any request containing `Tailscale-Funnel-Request` with HTTP `403`, but Funnel must never be enabled on AI-Collab's Serve port.
+> **Never use `tailscale funnel` for AI-Collab.** Funnel opens an app to the whole internet. AI-Collab refuses every request that comes through Funnel (`403`), but it must not be switched on for its port. A Funnel for another app on another port can stay.
 
 ---
 
-## 4. Pair Your Phone (QR Code or Manual PIN)
+## 4. Connect your phone
 
-Start the server (`npm start` or via `launchd` in Section 7), then create a pairing code on your Mac. It works once and for 5 minutes:
+The server has to run (section 7). Then make a code on the Mac:
 
 ```bash
 npm run auth:pair
 ```
 
-This prints:
-- A terminal **QR code** whose URL carries a 256-bit one-time token in the URL fragment (`https://<your-mac>.<your-tailnet>.ts.net/#token=...`), which the PWA immediately exchanges for a `__Host-ai_collab_session` cookie and strips via `history.replaceState`.
-- A fallback **manual PIN** (hard-invalidated after 5 failed attempts).
+This shows a QR code and a PIN. They work once and for five minutes. Five wrong PINs lock them.
 
-Make sure Tailscale is connected on your phone, scan the QR code (or visit `AI_COLLAB_PUBLIC_URL` — `https://<your-mac>.<your-tailnet>.ts.net` or the `:8443` URL — and enter the PIN), and give your device a label (e.g., `iPhone`).
+1. Switch Tailscale on on the phone.
+2. Scan the QR code. Or open your `https://` address and type the PIN.
+3. Give the phone a name, such as `iPhone`, so that you recognise it later.
 
----
+A device that is connected can also make the code for the next one, under **Settings → Phone & Devices → Make a code**. The same page lists all connected devices and signs them out. A device stays connected for 30 days.
 
-## 5. Install as a Standalone App (iPhone, Android, Mac)
-
-Always open the **Tailscale HTTPS URL** from `AI_COLLAB_PUBLIC_URL`. Do **not** install or pin `http://127.0.0.1:8787` on a phone or as a Mac Dock app — that loopback URL is only reachable on the Mac itself and cannot carry Tailscale identity or a Secure cookie from another device.
-
-### iOS (Safari — Required for Standalone Mode & Push)
-1. Open `https://<your-mac>.<your-tailnet>.ts.net` (or the `:8443` URL) in **Safari** (not Chrome/Firefox on iOS).
-2. Complete pairing so the session cookie is stored.
-3. Tap the **Share** button (`□↑`) → **Add to Home Screen** → **Add**.
-4. Launch **AI-Collab** from your Home Screen icon. It opens in full-screen standalone mode (`display: standalone`) with safe-area insets and `visualViewport` keyboard clearance.
-5. The empty thread shows **Just ask**. The composer defaults to **`Auto ▾`** with placeholder **`Ask anything…`**. Agent chips stay hidden. Type a prompt and send — you do not need to toggle Claude, Grok, or Antigravity first. Auto routes a focused question to the best healthy model, or starts a 4-phase Collaborate team when you ask the agents to work together or the task is a build with several distinct parts. Tap **`Auto ▾`** to open **How should this run?** and choose **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, or **Relay**. Choosing **Work Together (Team)** changes the pill to **`Team ▾`**. Choosing **Single Model**, **Ask Selected**, **Work It Out**, or **Relay** shows the agent chips again.
-
-### After a single-model Auto answer
-When Auto finishes with one reply, the feed shows a routing badge such as **`Auto → Claude · …`** and the **`Ask the whole team →`** button. A completed manual **Single Model** or one-agent **Ask Selected** turn also shows **`Ask the whole team →`**. Escalate calls `POST /api/runs/:id/escalate`, keeps the original prompt and answer as context, and starts Collaborate across every currently healthy provider. Escalate needs a completed single-model run and at least two healthy providers.
-
-### Live Team progress and how the team did it
-During a Collaborate run, the feed shows a live **Team progress** card (`aria-label="Team progress"`) with the current step, such as **Step 2 of 4: writing**, and one row per agent with what it is doing and for how long. When the plan check is on, a card first shows the plan: change agents, remove parts, add a note, then **Start**. An agent whose subtask needs a teammate's output shows **waiting** and what it waits for. After the run finishes, the unified **Team answer** appears, followed by **How the team did it**: who wrote which part, what the reviewers found, and the full drafts one tap away. If the final merge fails, the **Team answer** is the team's unmerged work, with a short notice above it. Locking the phone does not cancel the run; reopen the Home Screen app to resume the SSE stream.
-
-### Android (Chrome)
-1. Open the Tailscale HTTPS URL in **Chrome**.
-2. Pair your device.
-3. Tap the **⋮ menu** → **Install app** (or **Add to Home screen**) → **Install**.
-4. Launch AI-Collab and use the default **`Auto ▾`** composer, **`Ask the whole team →`**, live **Team progress**, and **How the team did it** the same way as on iPhone.
-
-### Mac (Safari — Add to Dock)
-1. On the Mac, open the same Tailscale HTTPS URL in **Safari** (for example `https://<your-mac>.<your-tailnet>.ts.net` or the `:8443` URL).
-2. Complete pairing if prompted.
-3. Choose **File → Add to Dock**.
-4. Launch AI-Collab from the Dock icon. Never use `http://127.0.0.1:8787` for the installed Mac app.
-5. The Mac window uses the same default **`Auto ▾`** one-box composer, **How should this run?** mode sheet, **`Ask the whole team →`**, live **Team progress**, and **How the team did it** as the phone PWA.
+The QR code carries a one-time token behind the `#` of the address. The app exchanges it for a cookie and removes it from the address.
 
 ---
 
-## 6. Enable Optional Web Push Notifications
+## 5. Add it to the Home Screen
 
-AI-Collab automatically generates a `0600` VAPID keypair in `data/vapid.json` on first boot (override contact metadata via `VAPID_SUBJECT=mailto:owner@example.invalid` in `.env`).
+Always use the `https://` address from `AI_COLLAB_PUBLIC_URL`, on the Mac too. `http://127.0.0.1:8787` works only on the Mac itself and is not made for signing in.
 
-1. Open the installed **Home Screen** AI-Collab PWA (on iOS 16.4+, Web Push works **only** when launched from the Home Screen icon, not inside a Safari tab).
-2. Open **Settings → General → Notifications** and tap **Turn on**, then grant permission.
-3. Tap **Send Test Notification** to confirm delivery.
+**iPhone.** Open the address in **Safari**, connect the phone (section 4), then tap **Share → Add to Home Screen → Add**. Notifications need this step.
 
-**Lock-Screen Privacy:** Push payloads never include your prompt or AI responses—only short status alerts such as *"Council finished — Consensus reached"*, *"Council split — Decision needed"*, or *"Relay paused — Tap to retry"*. On iOS, tapping a push uses an IndexedDB `pendingThreadId` handoff so cold-booting the PWA still opens `/t/<threadId>` directly.
+**Android.** Open the address in **Chrome**, connect the phone, then tap **⋮ → Install app** (or **Add to Home screen**).
+
+**Mac.** Open the address in **Safari**, connect the browser, then choose **File → Add to Dock**.
+
+The app is the same everywhere. How to ask, see who does what, and step in is in the [README](../README.md#ask-a-question). You can lock the phone or close the app at any time: the agents go on, and the app catches up when you open it.
 
 ---
 
-## 7. Run 24/7 with macOS `launchd` (`scripts/install-launchd.sh`)
+## 6. Notifications
 
-To keep AI-Collab running automatically in the background across logins and restarts—while preserving access to macOS Keychain OAuth tokens—install the LaunchAgent:
+AI-Collab can tell you when an answer is ready or when it needs you.
+
+1. On an iPhone, open the app from the **Home Screen**. In a Safari tab, notifications are not possible (iOS 16.4 or newer is needed).
+2. Open **Settings → General → Notifications**, tap **Turn on**, and allow them.
+3. Tap **Send a test**.
+
+The lock screen never shows your question or an answer, only a short line such as:
+
+- *Replies ready — Tap to open*
+- *Your team's plan is ready to check*
+- *Council split — Decision needed*
+- *Relay paused — Tap to retry*
+
+A tap opens the conversation. The keys for sending are created by themselves in `data/vapid.json`. `VAPID_SUBJECT` in `.env` can hold a contact address for the notification services.
+
+---
+
+## 7. The service on the Mac
 
 ```bash
-npm run deploy:mac
-# or, after setup:
-./scripts/install-launchd.sh
+npm run deploy:mac               # sets up, builds, and starts the service
+./scripts/install-launchd.sh     # the same without the set-up
 ```
 
-What the installer configures in `~/Library/LaunchAgents/com.ai-collab.server.plist`:
-- **`LimitLoadToSessionType = Aqua`** bootstrapped via `launchctl bootstrap gui/$(id -u)` so `claude`, `agy`, and `grok` can read/refresh OAuth tokens from `login.keychain-db`.
-- **Stable Node binary** resolved with `realpath`, refusing ephemeral fnm multishell paths that disappear when the installing shell exits.
-- **Explicit `PATH`** including `$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
-- **`Umask = 63` (`0077`)** so runtime files remain owner-only.
-- **Direct `node` execution** (not wrapped in `caffeinate`), while the Node server itself spawns `caffeinate -s -w <process.pid>` (configured via `CAFFEINATE_MODE=ac|always|off`) so graceful `SIGTERM` shutdowns work cleanly and `caffeinate` exits automatically if Node stops.
-- Logs under `data/logs/` (`0700`), rotated/truncated when they grow large.
-- Warnings if `.env` is missing `TAILSCALE_ALLOWED_LOGINS`, `ALLOWED_HOSTS`, or `AI_COLLAB_PUBLIC_URL`.
-- If Funnel is already active on port 443, the installer recommends `tailscale serve --bg --https=8443 http://127.0.0.1:8787` instead of clobbering 443.
+The service `com.ai-collab.server` starts by itself when you log in to the Mac. For those who want the details:
 
-To remove the LaunchAgent later (preserving `data/` unless `--purge-data` is passed):
+- It is a LaunchAgent in `~/Library/LaunchAgents/com.ai-collab.server.plist`, in your own session (`LimitLoadToSessionType = Aqua`), so that the agents' programs can read their sign-in from the keychain.
+- It starts `node` directly, with a fixed path to the program. If you change Node.js, run the installer again. It refuses the temporary paths of `fnm`.
+- It sets a `PATH` that includes Homebrew and `~/.local/bin`, and names each agent's program that it would not find there.
+- It always uses the strict sandbox (`SANDBOX_MODE=strict`), whatever `.env` says.
+- Files are readable only for you (`Umask = 63`). Logs are in `data/logs/` and are shortened when they get large.
+- It warns when one of the three lines from section 2 is missing.
+
+The server keeps the Mac awake with `caffeinate`. `CAFFEINATE_MODE` in `.env` decides when: `ac` (on power, the default), `always`, or `off`.
+
+> [!WARNING]
+> **A closed MacBook sleeps**, even on power, unless a display is connected. While it sleeps, the phone cannot reach it. Keep the lid open, connect a display and power, or use a Mac mini or Mac Studio.
+
+To remove the service and keep your data:
 
 ```bash
 ./scripts/uninstall-launchd.sh
-# Optional: turn off only AI-Collab's Serve port (never global `tailscale serve off`)
-./scripts/uninstall-launchd.sh --disable-tailscale
+./scripts/uninstall-launchd.sh --disable-tailscale   # also closes AI-Collab's Tailscale port
 ```
-
-> [!WARNING]
-> **MacBook Lid-Closed Caveat:** Closing a MacBook lid without an external display + power adapter (clamshell mode) still puts macOS to sleep even when `caffeinate` is active, making the Mac unreachable over Tailscale until woken. A Mac mini / Mac Studio, a clamshell-docked MacBook, or keeping the lid open on AC power keeps AI-Collab reachable 24/7.
 
 ---
 
-## 8. "Ask While Walking" — 4-Step iPhone Action Button / Siri Shortcut
+## 8. Ask with the Action button or Siri
 
-AI-Collab's `POST /api/shortcuts/ask` endpoint returns `{ threadId, runId, url }` right away, without waiting for the answer, so it never hits iOS Shortcuts' ~30-second execution timeout. Omit `mode` and `agents` to use Auto routing (the same one-box policy as the PWA). The run finishes in the background on your Mac and sends a Web Push notification when ready.
+You speak a question, the Mac starts the work, and the phone gets a notification when it is done. The shortcut does not wait for the answer, so the time limit of iOS shortcuts does not matter.
 
-### Step 1 — Mint a Scoped Automation Token
-1. In the AI-Collab web app, open **Settings → Shortcuts** (or run `npm run auth:shortcut-token`, or call `POST /api/tokens`).
-2. Create a token labeled e.g. `iPhone Action Button` with scope **`shortcuts:ask`**.
-3. Copy the token immediately (only its SHA-256 hash is stored in SQLite; it can be revoked anytime from Settings).
+**1. Make a key.** Open **Settings → Shortcuts**, give the key a name, tap **Make a key**, and copy it. It is shown only once. In a terminal, `npm run auth:shortcut-token` does the same. The key can only ask questions, nothing else. You can delete it on the same page.
 
-### Step 2 — Create the Shortcut in Apple Shortcuts
-Open the **Shortcuts** app on your iPhone, tap **`+`**, name it **Ask AI-Collab**, and add these **4 actions**:
+**2. Build the shortcut.** In Apple's **Shortcuts** app, tap **+**, call it **Ask AI-Collab**, and add four actions:
 
-1. **Dictate Text** *(or **Ask for Input** → Text with prompt `"Ask AI-Collab"`)*
-2. **Get Contents of URL**:
-   - **URL:** `https://<your-mac>.<your-tailnet>.ts.net/api/shortcuts/ask` (use the `:8443` origin if that is your `AI_COLLAB_PUBLIC_URL`)
+1. **Dictate Text** (or **Ask for Input**)
+2. **Get Contents of URL**
+   - **URL:** `https://<your-mac>.<your-tailnet>.ts.net/api/shortcuts/ask` (with `:8443` if you use that port)
    - **Method:** `POST`
-   - **Headers:**
-     - `Authorization`: `Bearer <YOUR_SCOPED_TOKEN>`
-     - `Content-Type`: `application/json`
-   - **Request Body:** `JSON`
-     - `prompt` *(Text)* → `Dictated Text`
-     - `quality` *(Text — optional)* → `fast` *(or `deep`)*
-     - Leave `mode` and `agents` unset for **Auto**. To force a manual power mode, add `mode` *(Text)* → `collaborate` *(or `parallel` / `council` / `relay`)* and optional `agents` *(Array)* → `["antigravity", "claude", "grok"]`.
-3. **Get Dictionary Value**: Get `url` from `Contents of URL`.
-4. **Show Notification** *(or **Open URLs**)*:
-   - Title: `AI-Collab started`
-   - Body: `Running on your Mac — tap notification when finished.` *(or pass the `url` directly to **Open URLs** to watch it stream live).*
+   - **Headers:** `Authorization` with the value `Bearer <your key>`, and `Content-Type` with the value `application/json`
+   - **Request Body:** `JSON`, with a text field `prompt` that holds the **Dictated Text**
+3. **Get Dictionary Value:** `url` from **Contents of URL**
+4. **Show Notification** with a text such as "AI-Collab started", or **Open URLs** with the `url` to watch it work
 
-### Step 3 — Bind to Action Button or Siri
-- **iPhone Action Button:** **Settings → Action Button → Shortcut → Ask AI-Collab**.
-- **Siri / Lock Screen / Control Center:** Say *"Hey Siri, Ask AI-Collab"* or add the Shortcut to your Control Center / Lock Screen widget.
+Without more fields, Auto decides who answers. A team that starts this way does not wait for you to check its plan. These fields are optional:
 
-### Step 4 — Test Over Cellular (5G)
-Ensure Tailscale is active on your iPhone, trigger the Action Button, speak a question, and verify you receive a near-instant confirmation followed by a Web Push notification when your Mac finishes the run.
+| Field | Values |
+| :--- | :--- |
+| `quality` | `fast` or `deep` |
+| `mode` | `collaborate` (a team), `council` (Work It Out), `parallel` (Ask Selected), or `relay` |
+| `agents` | A list of `claude`, `antigravity`, `grok`, `codex` |
+
+**3. Put it on the button.** On the iPhone: **Settings → Action Button → Shortcut → Ask AI-Collab**. Siri knows it by its name: "Hey Siri, Ask AI-Collab".
+
+**4. Try it** away from your Wi-Fi, with Tailscale switched on. The first notification comes from the shortcut, the second one from AI-Collab when the answer is ready.
