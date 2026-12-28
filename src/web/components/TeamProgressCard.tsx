@@ -5,19 +5,16 @@ import type {
   WorkItemRecord,
 } from '../../shared/types.js';
 import {
-  AGENT_META,
   buildTeamAgentRows,
   deriveCollaboratePhase,
   formatClock,
-  formatDurationMs,
-  type TeamAgentLiveStatus,
   type TeamAgentRowModel,
 } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
-import { visibleText } from '../lib/readable.js';
 import { describeTeamStep } from '../lib/team.js';
-import { AgentMark } from './AgentMark.js';
+import { describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
 import type { FullscreenContent } from './MarkdownView.js';
+import { RunWorkView, useRunWork } from './WorkView.js';
 
 interface TeamProgressCardProps {
   run: RunRecord;
@@ -27,15 +24,6 @@ interface TeamProgressCardProps {
   onExpand: (item: FullscreenContent) => void;
 }
 
-const STATUS_WORDS: Record<TeamAgentLiveStatus, string> = {
-  queued: 'Next',
-  waiting: 'Waiting',
-  streaming: 'Working',
-  done: 'Done',
-  reassigned: 'Taking over',
-  error: 'Failed',
-};
-
 export function TeamProgressCard({
   run,
   rounds,
@@ -44,6 +32,7 @@ export function TeamProgressCard({
   onExpand,
 }: TeamProgressCardProps) {
   const now = useNow(true);
+  const work = useRunWork(run, messages, workItems);
   const phase = deriveCollaboratePhase(run, rounds, messages, workItems);
   const step = describeTeamStep(run, rounds, messages, phase);
   const rows = buildTeamAgentRows({ run, messages, workItems, phase });
@@ -71,62 +60,33 @@ export function TeamProgressCard({
         ))}
       </div>
 
-      <div className="team-agent-rows">
-        {rows.map((row) => (
-          <TeamAgentRow key={row.agentId} row={row} now={now} onExpand={onExpand} />
-        ))}
-      </div>
+      <RunWorkView
+        run={run}
+        work={work}
+        rows={rows.map((row) =>
+          toWorkRow(row, now, work.amounts.find((a) => a.agentId === row.agentId)?.workingMs ?? 0),
+        )}
+        compact
+        onExpand={onExpand}
+      />
     </section>
   );
 }
 
-function TeamAgentRow({
-  row,
-  now,
-  onExpand,
-}: {
-  row: TeamAgentRowModel;
-  now: number;
-  onExpand: (item: FullscreenContent) => void;
-}) {
-  const meta = AGENT_META[row.agentId];
+/** The clock of what an agent does now; when it is through with something, all its time so far. */
+function toWorkRow(row: TeamAgentRowModel, now: number, workingMs: number): WorkRow {
   const working = row.status === 'streaming';
-  const detail =
-    row.activity ?? (row.wordCount > 0 ? `${row.wordCount} words so far` : working ? 'Thinking' : null);
-  const time = working
-    ? row.startedAt !== null && formatClock(now - row.startedAt)
-    : row.tookMs !== null && formatDurationMs(row.tookMs);
-
-  return (
-    <button
-      type="button"
-      className={`team-agent-row ${row.status}`}
-      onClick={() =>
-        onExpand({
-          kind: 'markdown',
-          title: `${meta.name} · ${row.title}`,
-          markdown: row.message ? visibleText(row.message) : '',
-          messageId: row.message?.id,
-        })
-      }
-    >
-      <AgentMark agentId={row.agentId} />
-      <span className="team-agent-row-main">
-        <span className="team-agent-row-title">
-          <span className="agent-name-tag">{meta.name}</span>
-          <span className="option-card-desc">{row.roleLabel}</span>
-        </span>
-        <span className="team-agent-row-step">{row.step}</span>
-        {detail && <span className="team-agent-row-snippet">{detail}</span>}
-      </span>
-      <span className="team-agent-row-side">
-        <span className={`team-status-pill ${row.status}`}>{STATUS_WORDS[row.status]}</span>
-        {time && (
-          <span className="team-agent-row-time" aria-hidden="true">
-            {time}
-          </span>
-        )}
-      </span>
-    </button>
-  );
+  return {
+    agentId: row.agentId,
+    role: row.roleLabel,
+    status: row.status,
+    text: row.step,
+    detail: row.activity ?? (working ? describeProgress(row.wordCount) : null),
+    time:
+      working && row.startedAt !== null
+        ? formatClock(Math.max(0, now - row.startedAt))
+        : row.status === 'done' && workingMs > 0
+          ? formatSpan(workingMs)
+          : null,
+  };
 }

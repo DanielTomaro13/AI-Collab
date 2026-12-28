@@ -1,4 +1,5 @@
 import type { MessageRecord } from '../../shared/types.js';
+import { countWords } from '../../shared/workload.js';
 
 /**
  * Plans, reviews and verdicts end with a JSON block for the app. The server takes it out when the
@@ -94,9 +95,7 @@ export function visibleText(message: Pick<MessageRecord, 'kind' | 'content' | 's
   return splitTrailers(message.content, message.status === 'streaming').visible;
 }
 
-export function countWords(text: string): number {
-  return text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-}
+export { countWords };
 
 /** An error message without the JSON some programs put into it; the sentence inside is kept. */
 export function plainDetail(detail: string | null | undefined): string | null {

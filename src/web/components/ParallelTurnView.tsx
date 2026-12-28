@@ -10,6 +10,7 @@ import { AgentMark } from './AgentMark.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { RoutingBadge } from './RoutingBadge.js';
+import { WorkStrip } from './WorkView.js';
 
 interface ParallelTurnViewProps {
   run: RunRecord;
@@ -124,6 +125,8 @@ export function ParallelTurnView({
           />
         ))}
       </div>
+
+      <WorkStrip run={run} messages={messages} onExpand={onExpand} />
 
       {/* Zero-Waste Follow-Up Escalations */}
       {!active && (

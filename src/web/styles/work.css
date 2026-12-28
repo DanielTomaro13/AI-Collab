@@ -1,0 +1,967 @@
+/* ==========================================================================
+   Who does what: the time line of a run, the amounts and the work screen
+   ========================================================================== */
+
+:root {
+  /* Fills for the agents' marks. Each pair can be told apart with every kind of colour vision. */
+  --work-antigravity: light-dark(#0891b2, #0fa3bd);
+  --work-claude: light-dark(#d97706, #d68a10);
+  --work-grok: light-dark(#7c3aed, #8b6cf0);
+  --work-codex: light-dark(#db2777, #e2508f);
+  /* Text on those fills, at least 4.5:1 */
+  --work-on-antigravity: #0b0d12;
+  --work-on-claude: #0b0d12;
+  --work-on-grok: light-dark(#ffffff, #0b0d12);
+  --work-on-codex: light-dark(#ffffff, #0b0d12);
+}
+
+[data-agent='antigravity'] {
+  --work-fill: var(--work-antigravity);
+  --work-on-fill: var(--work-on-antigravity);
+}
+
+[data-agent='claude'] {
+  --work-fill: var(--work-claude);
+  --work-on-fill: var(--work-on-claude);
+}
+
+[data-agent='grok'] {
+  --work-fill: var(--work-grok);
+  --work-on-fill: var(--work-on-grok);
+}
+
+[data-agent='codex'] {
+  --work-fill: var(--work-codex);
+  --work-on-fill: var(--work-on-codex);
+}
+
+/* --------------------------------------------------------------------------
+   A run: the time line, and beside it how much each did
+   -------------------------------------------------------------------------- */
+
+.work-view {
+  container-type: inline-size;
+}
+
+.team-agent-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.team-agent-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 4px 7px;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  text-align: left;
+}
+
+.team-agent-row:first-child {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.team-agent-row:hover .agent-name-tag {
+  text-decoration: underline;
+}
+
+.team-agent-row-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.team-agent-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.work-row-open {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transform: rotate(-90deg);
+}
+
+.team-agent-row-time {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.team-agent-row-detail {
+  color: var(--text-secondary);
+}
+
+/* One line less for each agent where the sentence is short */
+.work-timeline.inline .team-agent-row-step {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.work-lane {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 3px 0;
+}
+
+.work-tick {
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--at) * 100%);
+  width: 1px;
+  background: var(--border-subtle);
+}
+
+.work-line {
+  position: relative;
+  display: block;
+  height: 20px;
+}
+
+.work-line + .work-line {
+  margin-top: 2px;
+}
+
+.work-wait {
+  position: absolute;
+  top: calc(50% - 1px);
+  left: 0;
+  width: calc(var(--to) * 100%);
+  height: 2px;
+  background: var(--border-strong);
+}
+
+/* A gap of 2px keeps two bars that follow each other apart */
+.work-bar {
+  container-type: inline-size;
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--from) * 100%);
+  width: max(4px, calc((var(--to) - var(--from)) * 100% - 2px));
+  display: flex;
+  align-items: center;
+  border-radius: 0 4px 4px 0;
+  background: var(--work-fill);
+  color: var(--work-on-fill);
+  overflow: hidden;
+}
+
+/* Still growing: the end stays open and beats */
+.work-bar.working {
+  border-radius: 0;
+}
+
+.work-bar.working::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 4px;
+  background: var(--text-primary);
+  animation: pulse 1.6s infinite;
+}
+
+/* Did not finish: an empty bar */
+.work-bar.failed,
+.work-bar.stopped {
+  background: var(--bg-surface);
+  border: 2px solid var(--work-fill);
+  color: var(--text-primary);
+}
+
+.work-bar-label {
+  display: none;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.work-bar-label.tiny,
+.work-bar-label.short {
+  padding: 0 3px;
+}
+
+@container (min-width: 29px) {
+  .work-bar-label.tiny {
+    display: block;
+  }
+}
+
+@container (min-width: 39px) {
+  .work-bar-label.short {
+    display: block;
+  }
+}
+
+@container (min-width: 50px) {
+  .work-bar-label.tiny,
+  .work-bar-label.short {
+    padding: 0 6px;
+  }
+
+  .work-bar-label.medium {
+    display: block;
+  }
+}
+
+@container (min-width: 96px) {
+  .work-bar-label.long {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.work-axis {
+  position: relative;
+  height: 17px;
+  margin: 2px 4px 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.work-axis > span {
+  position: absolute;
+  left: calc(var(--at) * 100%);
+  transform: translateX(-50%);
+}
+
+.work-axis > .first {
+  transform: none;
+}
+
+.work-axis > .last {
+  transform: translateX(-100%);
+}
+
+.work-axis > .work-pause {
+  padding: 0 3px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.work-note {
+  margin: 4px 4px 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.work-how-much-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px;
+  border-top: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.work-how-much-toggle .chevron {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  transition: transform 0.15s ease;
+}
+
+.work-how-much-toggle[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+.work-how-much-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.work-how-much-body.closed,
+.work-how-much-toggle + .work-how-much-body .work-heading {
+  display: none;
+}
+
+.work-how-much-toggle + .work-how-much-body {
+  padding-top: 6px;
+}
+
+.work-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.work-view-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@container (min-width: 600px) {
+  .work-view-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr);
+    gap: 22px;
+    align-items: start;
+  }
+
+  .work-how-much-toggle {
+    display: none;
+  }
+
+  .work-how-much-body.closed {
+    display: flex;
+  }
+
+  .work-how-much-toggle + .work-how-much-body {
+    padding-top: 0;
+  }
+
+  .work-how-much-toggle + .work-how-much-body .work-heading {
+    display: block;
+  }
+}
+
+.work-sentence {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.work-amounts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.work-amounts li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.work-amounts .option-card-desc {
+  white-space: pre-line;
+}
+
+.work-amount-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-amount-share {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.work-amount-value {
+  font-weight: 700;
+}
+
+/* The line on the left is the zero that all bars share */
+.work-amount-track {
+  display: block;
+  height: 12px;
+  border-left: 1px solid var(--border-strong);
+}
+
+.work-amount-bar {
+  display: block;
+  width: calc(var(--to) * 100%);
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--work-fill);
+  transition: width 0.3s ease;
+}
+
+.work-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-table th,
+.work-table td {
+  padding: 6px 8px 6px 0;
+  border-top: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+}
+
+.work-table thead th {
+  border-top: none;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.work-table .option-card-desc {
+  display: block;
+}
+
+.work-section,
+.work-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.work-strip {
+  padding: 0;
+  gap: 0;
+}
+
+.work-strip-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-radius: var(--radius-lg);
+  font-size: 13px;
+  text-align: left;
+}
+
+.work-strip > .work-view {
+  padding: 0 14px 12px;
+}
+
+/* --------------------------------------------------------------------------
+   One step, and handing it over
+   -------------------------------------------------------------------------- */
+
+.work-step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.work-tab-title {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+
+.work-step-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.work-step-head .card-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.work-facts dt {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.work-facts dd {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.work-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.work-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.work-question p {
+  margin: 0;
+}
+
+.work-helpers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 6px;
+}
+
+.work-helper {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+  text-align: left;
+}
+
+.work-helper:hover {
+  border-color: var(--border-strong);
+}
+
+.work-helper-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* --------------------------------------------------------------------------
+   The button in the top bar
+   -------------------------------------------------------------------------- */
+
+.work-btn {
+  position: relative;
+}
+
+.work-btn-count,
+.work-btn-dot {
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.work-btn-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  color: var(--accent-text);
+}
+
+.work-btn-dot {
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+}
+
+@media (max-width: 379px) {
+  .top-bar-actions .pill-btn > span:not(.brief-dot) {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   The work screen
+   -------------------------------------------------------------------------- */
+
+.work-part {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.work-part + .work-part {
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.work-part-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.work-empty {
+  margin: 0;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+.work-stale {
+  margin: 0;
+}
+
+.work-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.work-loading > span:not(.sr-only) {
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  animation: pulse 1.6s infinite;
+}
+
+.work-run {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.work-run-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 12px;
+  background: var(--bg-surface-2);
+  text-align: left;
+}
+
+.work-run-open:hover .option-card-title {
+  text-decoration: underline;
+}
+
+.work-run-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.work-needs-you,
+.work-run > .option-card-desc {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.work-needs-you {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--warning-ink);
+}
+
+.work-run-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px;
+}
+
+.work-run-steps li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  padding: 9px 0;
+}
+
+.work-run-steps li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.work-run-steps .work-actions,
+.work-run-steps .work-question {
+  flex-basis: 100%;
+}
+
+/* In line with the text beside the mark */
+.work-run-steps .work-actions {
+  padding-left: 33px;
+}
+
+.work-run-steps .work-question .work-actions {
+  padding-left: 0;
+}
+
+.work-run-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--work-fill);
+  animation: pulse 1.6s infinite;
+}
+
+.work-figures {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.work-figures.old {
+  opacity: 0.5;
+}
+
+.work-days {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.work-readout {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 42px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.work-readout strong {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.work-days-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+}
+
+.work-day-input:focus-visible + .work-days-chart {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* The lines are equally far apart, so the labels need no positions of their own */
+.work-days-scale {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: space-between;
+  margin-top: 8px;
+  line-height: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.work-days-plot {
+  position: relative;
+  display: flex;
+  height: 132px;
+  margin-top: 8px;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.work-days-line {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(var(--at) * 100%);
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.work-day {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 4px 4px 0 0;
+}
+
+/* A frame and no fill: the marks need the plain surface behind them */
+.work-day.picked {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.work-days-names > .picked {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.work-day-column {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  width: min(24px, calc(100% - 3px));
+  height: calc(var(--to) * 100%);
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+
+.work-day-piece {
+  flex: var(--share) 1 0;
+  min-height: 1px;
+  background: var(--work-fill);
+}
+
+.work-days-names {
+  grid-column: 2;
+  display: flex;
+}
+
+.work-days-names > span {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.work-days-names > span:last-child:nth-child(n + 20) {
+  justify-content: flex-end;
+}
+
+.work-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.work-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.work-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--work-fill);
+}
+
+.work-share-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.work-share-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 0;
+}
+
+.work-share-list li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.work-share-list li:first-child {
+  padding-top: 4px;
+}
+
+.work-share-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (min-width: 900px) {
+  dialog.sheet-dialog.work-dialog {
+    width: min(1040px, 94vw);
+  }
+
+  .work-screen {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'now much' 'shares much';
+    grid-template-rows: auto 1fr;
+    gap: 22px 30px;
+    align-items: start;
+  }
+
+  .work-screen:has(> .work-stale) {
+    grid-template-areas: 'note note' 'now much' 'shares much';
+    grid-template-rows: auto auto 1fr;
+  }
+
+  .work-stale {
+    grid-area: note;
+  }
+
+  .work-now {
+    grid-area: now;
+  }
+
+  .work-much {
+    grid-area: much;
+  }
+
+  .work-shares {
+    grid-area: shares;
+  }
+
+  .work-loading,
+  .work-screen > .work-empty {
+    grid-column: 1 / -1;
+  }
+
+  .work-screen > .work-much {
+    padding-top: 0;
+    border-top: none;
+  }
+}
+
+/* Forced colours leave no fills, so the marks get outlines */
+@media (forced-colors: active) {
+  .work-bar,
+  .work-amount-bar,
+  .work-day-piece,
+  .work-swatch {
+    border: 1px solid CanvasText;
+  }
+}

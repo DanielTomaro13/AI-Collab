@@ -34,6 +34,8 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | `GET` | `/api/access` | The owner's limits per agent, what each connection supports, and the registered project folders (names only, never paths). | `200` `AccessOverview` |
 | `PUT` | `/api/access/:provider` | Changes the owner's limits for one agent. | Body: `{ web?, files? }` → `200` `AccessOverview` |
 | `GET` | `/api/usage` | How much of each subscription is used. `utilization` is 0 to 1, or null. `?refresh=1` first asks the CLIs that support it, at most once per five minutes each. Agents that are not set up are left out. | `200` `{ providers: [{ provider, windows: [{ key, label, utilization, resetsAtMs, updatedAt }], last7Days, canRefresh, note? }] }` |
+| `GET` | `/api/workload` | Who worked on what, and how much. `?days=1`, `7` (default) or `30` covers the last days, today included, in the server's time zone; `?threadId=` covers one conversation instead. Working time comes from `latency_ms`; steps of one agent that overlap count once, and a step that is going on counts until now. `now` lists every run that is going on, in all conversations. `400` for other values, `404` for an unknown conversation. | `200` `WorkloadOverview` (`src/shared/workload.ts`): `{ since, now: ActiveRun[], agents: AgentWork[], days: [{ day, workingMs }], shares }` |
+| `PUT` | `/api/workload/share/:provider` | How much work an agent should get when Auto or a team plan chooses. | Body: `{ share: "less" \| "normal" \| "more" }` → `200` `{ shares }` |
 
 ### Auth, Pairing & Sessions
 

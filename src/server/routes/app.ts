@@ -63,6 +63,7 @@ import {
 import { compressJson } from './compress.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
+import { registerWorkloadRoutes } from './workload.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
 const DEV_LOCAL_SESSION_ID = 'dev-local-session';
@@ -896,6 +897,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   });
 
   registerUsageRoutes(app, authed, { repo, adapters });
+  registerWorkloadRoutes(app, authed, { repo });
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD

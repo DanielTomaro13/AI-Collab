@@ -23,13 +23,62 @@ export function workKindOf(kind: MessageKind): WorkKind | undefined {
   return KIND_OF_MESSAGE[kind];
 }
 
+/** Words with a letter or a digit in them, so the signs of Markdown do not count. */
+export function countWords(text: string): number {
+  return text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
+export interface WorkSpan {
+  kind: WorkKind;
+  start: number;
+  end: number;
+}
+
+/**
+ * How long one agent worked. Where its steps overlap, the time counts once and is divided between
+ * them, so the kinds of work always add up to the total.
+ */
+export function measureWork(spans: readonly WorkSpan[]): {
+  workingMs: number;
+  byKind: Partial<Record<WorkKind, number>>;
+} {
+  const edges = spans
+    .filter((span) => span.end > span.start)
+    .flatMap(({ kind, start, end }) => [
+      { at: start, kind, change: 1 },
+      { at: end, kind, change: -1 },
+    ])
+    .sort((a, b) => a.at - b.at);
+  const open: Partial<Record<WorkKind, number>> = {};
+  const byKind: Partial<Record<WorkKind, number>> = {};
+  let openSteps = 0;
+  let workingMs = 0;
+  let last = 0;
+  for (const { at, kind, change } of edges) {
+    if (openSteps > 0 && at > last) {
+      workingMs += at - last;
+      for (const [k, n] of Object.entries(open) as Array<[WorkKind, number]>) {
+        if (n > 0) byKind[k] = (byKind[k] ?? 0) + ((at - last) * n) / openSteps;
+      }
+    }
+    open[kind] = (open[kind] ?? 0) + change;
+    openSteps += change;
+    last = at;
+  }
+  return { workingMs, byKind };
+}
+
 /** What one agent did in a period, a conversation or a run. */
 export interface AgentWork {
   agentId: ProviderId;
-  /** Finished steps, failed ones included. */
+  /** Finished steps, those that failed or were stopped included. */
   steps: number;
+  /** Steps that did not get to their end: failed, stopped or interrupted. */
   failed: number;
+  /** Steps that overlap count once. The step that is going on now is included. */
   workingMs: number;
+  /** Words of the texts it wrote, unfinished ones included. */
+  words: number;
   inputTokens: number;
   outputTokens: number;
   toolUses: number;
@@ -47,6 +96,8 @@ export interface ActiveStep {
   messageId: string | null;
   /** Set for a part of a team plan: this is what can be handed to another agent. */
   workItemId: string | null;
+  /** What has to be finished before a waiting step can start. */
+  waitsFor: Array<{ agentId: ProviderId; title: string | null }>;
 }
 
 export interface ActiveRun {
@@ -67,17 +118,25 @@ export const WORK_SHARES = ['less', 'normal', 'more'] as const;
 export const WorkShareSchema = z.enum(WORK_SHARES);
 export type WorkShare = z.infer<typeof WorkShareSchema>;
 
+/** The periods that can be asked for. One day is today, in the server's time zone. */
+export const WORKLOAD_DAYS = [1, 7, 30] as const;
+export type WorkloadDays = (typeof WORKLOAD_DAYS)[number];
+
 /** Answer of `GET /api/workload`. */
 export interface WorkloadOverview {
   /** Start of the period, or of the conversation when one was asked for. */
   since: number;
   /** Runs that are going on now, in every conversation. */
   now: ActiveRun[];
+  /** Every agent the app knows, in their usual order, also those that did nothing. */
   agents: AgentWork[];
   /** Working time per day, oldest first, for days in the server's time zone. Empty for one conversation. */
   days: Array<{ day: string; workingMs: Partial<Record<ProviderId, number>> }>;
   shares: Record<ProviderId, WorkShare>;
 }
+
+/** Body of `PUT /api/workload/share/:provider`. */
+export const WorkSharePatchSchema = z.object({ share: WorkShareSchema });
 
 /** Something one agent asked a teammate during a team run. */
 export interface TeamQuestion {

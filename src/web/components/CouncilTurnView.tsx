@@ -23,6 +23,7 @@ import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { VerdictBanner } from './VerdictBanner.js';
+import { RunWorkSection, WorkStrip } from './WorkView.js';
 
 interface CouncilTurnViewProps {
   run: RunRecord;
@@ -274,6 +275,10 @@ export function CouncilTurnView({
         </button>
       )}
 
+      {!active && synthesisMessage && debateExpanded && (
+        <RunWorkSection run={run} messages={messages} onExpand={onExpand} />
+      )}
+
       {/* TIER 3: Segmented Agent Tabs + R1 Drafts & R2 Critiques */}
       {showTier3 && (r1Messages.length > 0 || critiqueMessages.length > 0) && (
         <div className={debateExpanded ? 'cards-stack' : 'cards-stack collapsed-tier'}>
@@ -340,6 +345,10 @@ export function CouncilTurnView({
             </div>
           )}
         </div>
+      )}
+
+      {(active || !synthesisMessage) && (
+        <WorkStrip run={run} messages={messages} onExpand={onExpand} />
       )}
 
       {/* Post-Council Follow-Up Actions */}

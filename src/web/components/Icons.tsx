@@ -251,3 +251,12 @@ export function ChevronIcon({ size = 16, className }: IconProps) {
     </LineIcon>
   );
 }
+
+/** Bars on a time line: who works when. */
+export function WorkIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className={className} aria-hidden="true">
+      <path d="M4 6h8M9 12h11M4 18h5M14 18h3" />
+    </svg>
+  );
+}

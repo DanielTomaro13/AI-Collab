@@ -9,6 +9,7 @@ import { AGENT_META } from '../lib/format.js';
 import { plainDetail } from '../lib/readable.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
+import { WorkStrip } from './WorkView.js';
 
 interface RelayTurnViewProps {
   run: RunRecord;
@@ -88,6 +89,8 @@ export function RelayTurnView({
           </div>
         </div>
       )}
+
+      <WorkStrip run={run} messages={messages} onExpand={onExpand} />
     </div>
   );
 }

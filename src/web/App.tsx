@@ -58,6 +58,7 @@ import {
 import { deployedShellIsNewer } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
 import { mergeUsageWindows } from './lib/usage.js';
+import { countWorking, describeChange } from './lib/work.js';
 import {
   clearOfflineCache,
   consumePendingThreadId,
@@ -81,6 +82,8 @@ import { ProfileSheet } from './components/ProfileSheet.js';
 import { SettingsSheet, type SettingsTab, type ThemePref } from './components/SettingsSheet.js';
 import { ThreadDrawer } from './components/ThreadDrawer.js';
 import { TopBar } from './components/TopBar.js';
+import { WorkSheet } from './components/WorkSheet.js';
+import { WorkStepDetails } from './components/WorkStepDetails.js';
 
 const THEME_STORAGE_KEY = 'ai_collab_theme';
 const DRAFT_PREFIX = 'ai_collab_draft_';
@@ -306,6 +309,7 @@ export function App() {
   const [previousBriefMd, setPreviousBriefMd] = useState<string | null>(null);
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workOpen, setWorkOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [fullscreenItem, setFullscreenItem] = useState<FullscreenContent | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -761,8 +765,23 @@ export function App() {
   useEffect(() => {
     if (!canUseLiveSession || !(accessSheetOpen || settingsOpen)) return;
     void refreshAccess();
-    if (settingsOpen) void refreshUsage();
-  }, [canUseLiveSession, accessSheetOpen, settingsOpen, refreshAccess, refreshUsage]);
+  }, [canUseLiveSession, accessSheetOpen, settingsOpen, refreshAccess]);
+
+  useEffect(() => {
+    if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
+  }, [canUseLiveSession, settingsOpen, workOpen, refreshUsage]);
+
+  // Events arrive for the open conversation only, so ask now and then while others are at work.
+  const workElsewhere = threads.some(
+    (t) => t.id !== activeThreadId && isRunActive(t.activeRunStatus)
+  );
+  useEffect(() => {
+    if (!canUseLiveSession || !workElsewhere) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshThreads();
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [canUseLiveSession, workElsewhere, refreshThreads]);
 
   // Load active thread snapshot
   const loadThreadSnapshot = useCallback(
@@ -1948,6 +1967,7 @@ export function App() {
     );
   }
 
+  const online = connectionState === 'connected' || connectionState === 'reconnecting';
   const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !activeRun);
 
   const notifications = (
@@ -2025,6 +2045,8 @@ export function App() {
           title={currentThread?.title || 'AI-Collab'}
           hasBrief={Boolean(activeThread?.briefMd?.trim())}
           connectionState={connectionState}
+          agentsWorking={online ? countWorking(messages) : 0}
+          workElsewhere={online && workElsewhere}
           onOpenDrawer={() => setDrawerOpen(true)}
           onOpenBrief={() => {
             if (!activeThreadId) {
@@ -2033,6 +2055,7 @@ export function App() {
             }
             setBriefSheetOpen(true);
           }}
+          onOpenWork={() => setWorkOpen(true)}
           onOpenPhoneQr={() => {
             setSettingsTab('devices');
             setSettingsOpen(true);
@@ -2342,6 +2365,34 @@ export function App() {
       <FullscreenSheet
         item={fullscreenItem}
         onClose={() => setFullscreenItem(null)}
+        onToast={(msg) => pushToast(msg)}
+      >
+        {fullscreenItem?.step && (
+          <WorkStepDetails
+            step={fullscreenItem.step}
+            runs={runs}
+            messages={messages}
+            workItems={workItems}
+            ready={listReadyProviders(providers)}
+            usage={usage}
+            onToast={(msg) => pushToast(msg)}
+          />
+        )}
+      </FullscreenSheet>
+
+      <WorkSheet
+        open={workOpen}
+        threadId={activeThreadId}
+        change={workOpen ? describeChange(messages, workItems) : ''}
+        online={online}
+        providers={providers}
+        usage={usage}
+        onRefreshUsage={handleRefreshUsage}
+        onOpenThread={(threadId) => {
+          setWorkOpen(false);
+          navigateToThread(threadId);
+        }}
+        onClose={() => setWorkOpen(false)}
         onToast={(msg) => pushToast(msg)}
       />
 

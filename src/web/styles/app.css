@@ -2272,37 +2272,6 @@ button:disabled {
   animation: pulse 1.6s infinite;
 }
 
-.team-agent-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.team-agent-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  min-height: 60px;
-  padding: 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-2);
-  text-align: left;
-}
-
-.team-agent-row.streaming {
-  border-color: var(--accent);
-}
-
-.team-agent-row-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
 .team-agent-row-title {
   display: flex;
   flex-wrap: wrap;
@@ -2314,22 +2283,6 @@ button:disabled {
   font-size: 13.5px;
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-
-.team-agent-row-snippet {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.team-agent-row-side {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
 }
 
 .team-status-pill,
@@ -3225,11 +3178,6 @@ select.field-input {
 }
 
 @media (min-width: 900px) {
-  .team-agent-rows {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .plan-item {
     flex-direction: row;
     align-items: center;
