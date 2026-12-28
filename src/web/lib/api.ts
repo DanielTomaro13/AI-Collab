@@ -23,6 +23,7 @@ import type {
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
+import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 
@@ -441,6 +442,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ briefMd }),
     });
+  },
+
+  /** The words in titles, questions and answers. With `threadId`, all places in one conversation. */
+  search(query: string, threadId?: string): Promise<SearchAnswer> {
+    const params = new URLSearchParams({ q: query, ...(threadId ? { threadId } : {}) });
+    return apiFetch(`/api/search?${params}`);
   },
 
   exportThreadMarkdown(threadId: string): Promise<string> {

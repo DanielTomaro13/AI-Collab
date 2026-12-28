@@ -1,6 +1,152 @@
 /* ==========================================================================
-   The menu of a conversation
+   Search, headings and archive in the list, and the menu of a conversation
    ========================================================================== */
+
+.search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-field .field-input {
+  /* Smaller text makes a phone zoom in when the field is tapped */
+  font-size: max(16px, calc(15 * var(--px)));
+  padding-left: 36px;
+  padding-right: 44px;
+  appearance: none;
+}
+
+.search-field .field-input::-webkit-search-cancel-button,
+.search-field .field-input::-webkit-search-decoration {
+  display: none;
+}
+
+.search-field-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.search-field .icon-btn {
+  position: absolute;
+  right: 0;
+}
+
+/* While something is looked for, only the search is of use */
+.drawer-controls.searching > :not(.search-field),
+.drawer-list[hidden] {
+  display: none;
+}
+
+.search-hint,
+.search-status {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: calc(12.5 * var(--px));
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.drawer-controls .search-hint {
+  padding: 2px 2px 4px;
+}
+
+.drawer-heading {
+  margin: 0;
+  padding: 10px 10px 2px;
+  font-size: calc(12 * var(--px));
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+[role='listitem']:first-child > .drawer-heading {
+  padding-top: 2px;
+}
+
+.drawer-list > [role='listitem'] > .btn-ghost {
+  width: 100%;
+}
+
+.found-item {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.found-item:last-child {
+  border-bottom: none;
+}
+
+.found-title,
+.found-hit {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  text-align: left;
+}
+
+.found-title:hover,
+.found-hit:hover {
+  background: var(--bg-surface-2);
+}
+
+.found-title,
+.found-who {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.found-when {
+  flex-shrink: 0;
+  font-size: calc(11.5 * var(--px));
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.found-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.found-who {
+  font-size: calc(12 * var(--px));
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.found-excerpt {
+  font-size: calc(13 * var(--px));
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.found-item mark {
+  color: inherit;
+  font-weight: 650;
+  background: light-dark(#fde68a, #6b4d0c);
+  border-radius: 3px;
+}
+
+::highlight(found-words) {
+  color: light-dark(#0f172a, #fff7e0);
+  background-color: light-dark(#fde68a, #6b4d0c);
+}
+
+.found-more {
+  align-self: flex-start;
+}
 
 .top-bar-title-btn {
   display: flex;
@@ -61,4 +207,11 @@
 .menu-rename {
   display: flex;
   gap: 8px;
+}
+
+/* The message that was opened from the search takes the focus, for screen readers */
+.message-card:focus,
+.user-bubble:focus,
+.interjection-pill:focus {
+  outline: none;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { SearchHit } from '../../shared/search.js';
 import type {
   ProfileRecord,
   ProviderHealth,
@@ -13,16 +14,21 @@ import {
   listAvailableAgents,
 } from '../lib/format.js';
 import { TabStrip } from './Choices.js';
+import { SearchField, SearchResults } from './ConversationSearch.js';
+import { useArchivedThreads } from '../lib/archived.js';
+import { describeAge } from '../lib/find.js';
 import { findOpener } from '../lib/hooks.js';
 import {
+  ArchiveIcon,
   CloseIcon,
-  EditIcon,
   PinIcon,
   PlusIcon,
   TrashIcon,
 } from './Icons.js';
 
 const A2HS_DISMISSED_KEY = 'ai_collab_a2hs_dismissed';
+/** Drawing every one of some thousand conversations would make the list slow to open. */
+const ROWS_AT_ONCE = 80;
 
 function isIosNonStandalone(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
@@ -40,12 +46,18 @@ interface ThreadDrawerProps {
   activeThreadId: string | null;
   profiles: ProfileRecord[];
   providers: ProviderHealth[];
+  /** False while the Mac cannot be reached. It does the searching and keeps what is archived. */
+  online: boolean;
+  /** Deleted here, although the Mac may still have it for a moment. */
+  isDeleted: (threadId: string) => boolean;
   onClose: () => void;
   onSelectThread: (threadId: string) => void;
   onCreateThread: (profileId: string | null) => void;
   onPinThread: (thread: ThreadSummary) => void;
-  onRenameThread: (threadId: string, title: string) => void;
+  onArchiveThread: (thread: ThreadSummary) => void;
   onDeleteThread: (thread: ThreadSummary) => void;
+  /** Opens what was found, at the message if there is one. */
+  onOpenFound: (threadId: string, hit: SearchHit | null, terms: string[]) => void;
   onOpenProfiles: () => void;
 }
 
@@ -55,18 +67,25 @@ export function ThreadDrawer({
   activeThreadId,
   profiles,
   providers,
+  online,
+  isDeleted,
   onClose,
   onSelectThread,
   onCreateThread,
   onPinThread,
-  onRenameThread,
+  onArchiveThread,
   onDeleteThread,
+  onOpenFound,
   onOpenProfiles,
 }: ThreadDrawerProps) {
-  const [filter, setFilter] = useState<'all' | 'active'>('all');
+  const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('all');
+  const [query, setQuery] = useState('');
+  const searching = online && query.trim() !== '';
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  const archived = useArchivedThreads(online && filter === 'archived', threads);
+  const [rows, setRows] = useState(ROWS_AT_ONCE);
+  useEffect(() => setRows(ROWS_AT_ONCE), [filter]);
   const [newThreadProfileId, setNewThreadProfileId] = useState<string>('');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState('');
   const [a2hsDismissed, setA2hsDismissed] = useState(() => {
     try {
       return localStorage.getItem(A2HS_DISMISSED_KEY) === '1';
@@ -105,7 +124,15 @@ export function ThreadDrawer({
   const attention = threads.filter(
     (t) => unread(t) || isRunActive(t.activeRunStatus) || t.hasPendingDecision
   );
-  const visibleThreads = (filter === 'active' ? attention : threads).slice().sort((a, b) => {
+  const listed =
+    filter === 'archived'
+      ? ((online && archived.threads) || [])
+          .filter((t) => !isDeleted(t.id))
+          .map((t) => ({ ...t, pinned: false }))
+      : filter === 'active'
+        ? attention
+        : threads;
+  const visibleThreads = listed.slice().sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return b.updatedAt - a.updatedAt;
   });
@@ -117,14 +144,6 @@ export function ThreadDrawer({
 
   const agents = listAvailableAgents(providers);
   const showA2hs = isIosNonStandalone() && !a2hsDismissed;
-
-  const commitRename = (threadId: string) => {
-    const next = editingTitle.trim();
-    setEditingId(null);
-    if (next) {
-      onRenameThread(threadId, next);
-    }
-  };
 
   return (
     <>
@@ -164,7 +183,14 @@ export function ThreadDrawer({
           </button>
         </div>
 
-        <div className="drawer-controls">
+        <div className={searching ? 'drawer-controls searching' : 'drawer-controls'}>
+          {online ? (
+            <SearchField value={query} onChange={setQuery} resultsRef={resultsRef} />
+          ) : (
+            <p className="search-hint">
+              Searching needs your Mac. It works again when your Mac can be reached.
+            </p>
+          )}
           <div className="drawer-new-row">
             <button
               type="button"
@@ -198,19 +224,39 @@ export function ThreadDrawer({
           <TabStrip
             label="Which conversations to show"
             tabs={[
-              { value: 'all', label: `All (${threads.length})` },
+              { value: 'all', label: 'All' },
               {
                 value: 'active',
                 label: `Active or new${attention.length > 0 ? ` (${attention.length})` : ''}`,
               },
+              { value: 'archived', label: 'Archived' },
             ]}
             value={filter}
             onChange={setFilter}
           />
         </div>
 
-        <div className="drawer-list" role="list">
-          {visibleThreads.length === 0 ? (
+        {searching && (
+          <SearchResults
+            query={query}
+            resultsRef={resultsRef}
+            isDeleted={isDeleted}
+            onOpen={(threadId, hit, terms) => {
+              onOpenFound(threadId, hit, terms);
+              onClose();
+            }}
+          />
+        )}
+        <div className="drawer-list" role="list" hidden={searching}>
+          {visibleThreads.length === 0 && filter === 'archived' ? (
+            <p className="search-hint" role="status">
+              {!online || archived.failed
+                ? 'Archived conversations are kept on your Mac. They show up when your Mac can be reached.'
+                : archived.threads
+                  ? 'Nothing is archived. What you archive goes out of the list, but the search still finds it.'
+                  : 'Loading…'}
+            </p>
+          ) : visibleThreads.length === 0 ? (
             <div className="settings-card">
               <div className="option-card-title">
                 {filter === 'active' ? 'All caught up' : 'No conversations yet'}
@@ -238,57 +284,32 @@ export function ThreadDrawer({
               )}
             </div>
           ) : (
-            visibleThreads.map((thread) => {
+            visibleThreads.slice(0, rows).flatMap((thread, i) => {
+              const age = describeAge(thread);
+              const isFirst = i === 0 || describeAge(visibleThreads[i - 1]!) !== age;
               const isSelected = thread.id === activeThreadId;
-              const isEditing = editingId === thread.id;
-              return (
+              const row = (
                 <div
                   key={thread.id}
                   role="listitem"
                   className={isSelected ? 'thread-item active' : 'thread-item'}
                 >
                   <div className="thread-item-top">
-                    {isEditing ? (
-                      <form
-                        className="drawer-new-row"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          commitRename(thread.id);
-                        }}
-                      >
-                        <input
-                          type="text"
-                          className="field-input"
-                          value={editingTitle}
-                          onChange={(e) => setEditingTitle(e.target.value)}
-                          onBlur={() => commitRename(thread.id)}
-                          onKeyDown={(e) => {
-                            if (e.key !== 'Escape') return;
-                            e.stopPropagation();
-                            setEditingId(null);
-                          }}
-                          autoFocus
-                          maxLength={120}
-                          aria-label="Rename conversation"
-                        />
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        className="thread-item-title-btn"
-                        onClick={() => {
-                          onSelectThread(thread.id);
-                          onClose();
-                        }}
-                      >
-                        {unread(thread) && (
-                          <span className="unread-dot" role="img" aria-label="New" />
-                        )}
-                        <span className="thread-item-title">
-                          {thread.title || 'Untitled conversation'}
-                        </span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="thread-item-title-btn"
+                      onClick={() => {
+                        onSelectThread(thread.id);
+                        onClose();
+                      }}
+                    >
+                      {unread(thread) && (
+                        <span className="unread-dot" role="img" aria-label="New" />
+                      )}
+                      <span className="thread-item-title">
+                        {thread.title || 'Untitled conversation'}
+                      </span>
+                    </button>
                   </div>
 
                   <div className="thread-item-meta">
@@ -310,8 +331,8 @@ export function ThreadDrawer({
                       <span className="status-chip paused">Paused</span>
                     )}
                     {unread(thread) && <span>New</span>}
-                    {!isEditing && (
-                      <div className="thread-item-actions">
+                    <div className="thread-item-actions">
+                      {!thread.archived && (
                         <button
                           type="button"
                           className="icon-btn icon-btn-sm"
@@ -321,33 +342,49 @@ export function ThreadDrawer({
                         >
                           <PinIcon filled={thread.pinned} />
                         </button>
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-sm"
-                          onClick={() => {
-                            setEditingId(thread.id);
-                            setEditingTitle(thread.title);
-                          }}
-                          aria-label="Rename conversation"
-                          title="Rename"
-                        >
-                          <EditIcon />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-sm"
-                          onClick={() => onDeleteThread(thread)}
-                          aria-label="Delete conversation"
-                          title="Delete"
-                        >
-                          <TrashIcon />
-                        </button>
-                      </div>
-                    )}
+                      )}
+                      <button
+                        type="button"
+                        className={thread.archived ? 'btn-ghost' : 'icon-btn icon-btn-sm'}
+                        onClick={() => onArchiveThread(thread)}
+                        aria-label={thread.archived ? 'Bring back conversation' : 'Archive conversation'}
+                        title={thread.archived ? 'Bring back' : 'Archive'}
+                      >
+                        <ArchiveIcon out={thread.archived} />
+                        {thread.archived && 'Bring back'}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-sm"
+                        onClick={() => onDeleteThread(thread)}
+                        aria-label="Delete conversation"
+                        title="Delete"
+                      >
+                        <TrashIcon />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
+              if (!isFirst) return [row];
+              const heading = (
+                <div key={age} role="listitem">
+                  <h3 className="drawer-heading">{age}</h3>
+                </div>
+              );
+              return [heading, row];
             })
+          )}
+          {visibleThreads.length > rows && (
+            <div role="listitem">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setRows((n) => n + ROWS_AT_ONCE)}
+              >
+                Show older conversations
+              </button>
+            </div>
           )}
         </div>
 

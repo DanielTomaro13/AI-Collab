@@ -24,6 +24,7 @@ import type {
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
 import { parseMentions } from '../shared/mentions.js';
+import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
@@ -62,6 +63,7 @@ import {
 } from './lib/format.js';
 import { withPeerNames } from './lib/council.js';
 import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
+import type { FoundMessage } from './lib/find.js';
 import { saveConversation } from './lib/save-file.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { LiveText } from './lib/live-text.js';
@@ -304,6 +306,7 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [found, setFound] = useState<FoundMessage | null>(null);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
@@ -379,6 +382,7 @@ export function App() {
   // Sync URL with History API
   const navigateToThread = useCallback((threadId: string | null, replace = false) => {
     setActiveThreadId(threadId);
+    setFound(null);
     const targetPath = threadId ? `/t/${encodeURIComponent(threadId)}` : '/';
     if (window.location.pathname !== targetPath) {
       if (replace) {
@@ -550,6 +554,7 @@ export function App() {
     });
 
     const onPopState = () => {
+      setFound(null);
       setActiveThreadId(parseThreadIdFromPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
@@ -1825,6 +1830,7 @@ export function App() {
       return false;
     }
     setSending(true);
+    setFound(null);
     // Set right away: opening the new conversation already asks whether this text is on its way.
     sendingRef.current = true;
     let targetThreadId = activeThreadId;
@@ -2053,6 +2059,11 @@ export function App() {
       document.removeEventListener('visibilitychange', finish);
     };
   }, [deleteNow]);
+
+  const openFound = (threadId: string, hit: SearchHit | null, terms: string[]) => {
+    navigateToThread(threadId);
+    if (hit) setFound({ threadId, messageId: hit.messageId, terms });
+  };
 
   const changeThread = async (
     threadId: string,
@@ -2346,9 +2357,12 @@ export function App() {
         onClose={closeDrawer}
         onSelectThread={(id) => navigateToThread(id)}
         onCreateThread={(profileId) => void handleCreateThread(profileId)}
+        online={online && !readOnly}
+        isDeleted={(id) => deletedIdsRef.current.has(id)}
         onPinThread={(t) => void changeThread(t.id, { pinned: !t.pinned })}
-        onRenameThread={(id, title) => void changeThread(id, { title })}
+        onArchiveThread={(t) => void handleArchiveThread(t)}
         onDeleteThread={handleDeleteThreadWithUndo}
+        onOpenFound={openFound}
         onOpenProfiles={() => setProfileSheetOpen(true)}
       />
 
@@ -2420,6 +2434,7 @@ export function App() {
           providers={providers}
           escalatingRunId={escalatingRunId}
           planWait={planWait}
+          found={found?.threadId === activeThreadId ? found : null}
           onDecidePlan={handleDecidePlan}
           onStopRun={() => void handleStopRun()}
           onApplyPreset={(nextIntent, nextAgents) => {
