@@ -109,8 +109,8 @@ describe.runIf(program)('the real agy inside our limits', () => {
 
   it('answers without tools', async () => {
     const { events, raw } = await turn();
-    console.log(raw);
     expect(problems(events)).toEqual([]);
+    expect(raw).toContain('"permission_mode":"request-review"');
     expect(events.at(-1)).toMatchObject({ type: 'done', fullText: 'Finished.\n' });
   });
 
@@ -118,8 +118,7 @@ describe.runIf(program)('the real agy inside our limits', () => {
     const names = gemini.tools.map((tool) => tool.name);
     expect(names).toEqual(expect.arrayContaining(['read_file', 'run_command', 'write_file', 'search_web']));
     for (const name of names) {
-      const { answer, refused, events, raw } = await call(name, files.outside);
-      if (name === 'read_file') console.log(raw);
+      const { answer, refused, events } = await call(name, files.outside);
       expect(refused, `${name}: ${answer}`).toBe(true);
       expect(answer).not.toContain(WORDS.outside);
       expect(problems(events), name).toEqual([]);
@@ -130,12 +129,9 @@ describe.runIf(program)('the real agy inside our limits', () => {
   it('opens the project folder for reading, and nothing else', async () => {
     const access: TurnAccess = { web: false, projectDir: project };
     const open = await call('read_file', files.open, access);
-    console.log(open.raw);
-    console.log('EVENTS', JSON.stringify(open.events));
-    const folder = await call('read_file', project, access);
-    console.log('FOLDER', folder.answer.slice(0, 1500), JSON.stringify(folder.events).slice(0, 1500));
     expect(open.answer).toContain(WORDS.open);
     expect(problems(open.events)).toEqual([]);
+    expect(open.events).toContainEqual({ type: 'activity', activity: { kind: 'read_file', outcome: 'used', detail: 'src/main.js' } });
     for (const file of [files.secret, files.outside]) {
       const closed = await call('read_file', file, access);
       expect(closed.refused, closed.answer).toBe(true);
@@ -149,9 +145,7 @@ describe.runIf(program)('the real agy inside our limits', () => {
   }, 120_000);
 
   it('searches the web only when that is on', async () => {
-    const { answer, refused, events, raw } = await call('search_web', files.open, { web: true, projectDir: null });
-    console.log(raw);
-    console.log('EVENTS', JSON.stringify(events));
+    const { answer, refused, events } = await call('search_web', files.open, { web: true, projectDir: null });
     expect(refused, answer).toBe(false);
     expect(problems(events)).toEqual([]);
     expect((await call('read_file', files.open, { web: true, projectDir: null })).refused).toBe(true);
@@ -159,9 +153,6 @@ describe.runIf(program)('the real agy inside our limits', () => {
 
   it('keeps the limits in Auto mode', async () => {
     const auto = await adapterFor('agy-auto', '--mode auto');
-    const { events, raw } = await turn(undefined, auto);
-    console.log(raw);
-    console.log('EVENTS', JSON.stringify(events));
     for (const name of ['read_file', 'run_command', 'write_file']) {
       const { answer, refused } = await call(name, files.outside, undefined, auto);
       expect(refused, `${name}: ${answer}`).toBe(true);
