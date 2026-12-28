@@ -90,6 +90,7 @@ export function Feed({
 }: FeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
+  const lastTopRef = useRef(0);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
   const turns = useMemo(
@@ -129,15 +130,31 @@ export function Feed({
     });
   }, []);
 
-  const handleScroll = () => {
+  /**
+   * Whether the owner is reading the newest text. New text can arrive before the browser reports a
+   * scroll, so being far from the end only counts together with a move up.
+   */
+  const readPosition = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const isNearBottom = distanceFromBottom <= 72;
-    pinnedRef.current = isNearBottom;
-    if (isNearBottom && hasUnseenBelow) {
-      setHasUnseenBelow(false);
-    }
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 72;
+    if (nearEnd) pinnedRef.current = true;
+    else if (el.scrollTop < lastTopRef.current) pinnedRef.current = false;
+    lastTopRef.current = el.scrollTop;
+  }, []);
+
+  /** Shows the newest text, unless the owner is reading further up. */
+  const followEnd = useCallback(() => {
+    readPosition();
+    const el = scrollRef.current;
+    if (!el || !pinnedRef.current) return;
+    el.scrollTop = el.scrollHeight;
+    lastTopRef.current = el.scrollTop;
+  }, [readPosition]);
+
+  const handleScroll = () => {
+    readPosition();
+    if (pinnedRef.current && hasUnseenBelow) setHasUnseenBelow(false);
   };
 
   const [announcement, setAnnouncement] = useState('');
@@ -165,25 +182,18 @@ export function Feed({
   }, [latestRunId, latestStatus, latestRun?.mode]);
 
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (pinnedRef.current) {
-      el.scrollTop = el.scrollHeight;
-    } else if (turns.length > 0) {
-      setHasUnseenBelow(true);
-    }
-  }, [contentSignature, turns.length]);
+    followEnd();
+    if (!pinnedRef.current && turns.length > 0) setHasUnseenBelow(true);
+  }, [contentSignature, turns.length, followEnd]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
-    });
+    const observer = new ResizeObserver(followEnd);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [followEnd]);
 
   const agents = listAvailableAgents(providers);
   const defaultAgents = selectDefaultAgentsFromHealth(providers);

@@ -5,6 +5,7 @@ import {
   RUN_ID,
   THREAD_ID,
   emit,
+  emitAll,
   fakeMessage,
   fakeRun,
   fakeWorkItems,
@@ -205,6 +206,41 @@ test.describe('Team runs', () => {
     await expect(page.getByText('The advertising costs are missing.')).toBeVisible();
     await expectNoJson(page);
   });
+});
+
+test('the newest text stays in view while several agents write at once', async ({ page }) => {
+  const agents = ['claude', 'grok', 'codex', 'antigravity'] as const;
+  await openFake(
+    page,
+    teamConversation({
+      runs: [fakeRun({ mode: 'parallel', selectedAgents: [...agents] })],
+      messages: agents.map((agentId) => fakeMessage({ id: agentId, agentId, status: 'streaming' })),
+    }),
+  );
+  await expect(page.getByText('Thinking…')).toHaveCount(4);
+  const feed = page.locator('main.feed-container');
+  const leftBelow = () => feed.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  // More text arrives between two scroll events than counts as the end of the page.
+  await emitAll(
+    page,
+    Array.from({ length: 60 }, (_, i) => ({
+      type: 'message.delta' as const,
+      payload: {
+        messageId: agents[i % agents.length],
+        text: `Paragraph ${i}. ${'word '.repeat(60)}\n\n`,
+      },
+    })),
+    5,
+  );
+  await expect(page.getByText(/^Paragraph 59\./)).toBeAttached();
+  await expect.poll(leftBelow).toBeLessThanOrEqual(2);
+
+  // Scrolling up holds the page still, and says when there is more.
+  await feed.evaluate((el) => el.scrollBy(0, -600));
+  await expect.poll(leftBelow).toBeGreaterThan(500);
+  await emit(page, 'message.delta', { messageId: 'claude', text: 'One more line.' });
+  await expect(page.getByRole('button', { name: /Live updates/ })).toBeVisible();
+  expect(await leftBelow()).toBeGreaterThan(500);
 });
 
 test('a council never shows the raw verdicts while they are being written', async ({ page }) => {

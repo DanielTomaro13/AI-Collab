@@ -278,16 +278,30 @@ export async function openFake(page: Page, conversation: FakeConversation): Prom
 
 let seq = 1;
 
-/** Sends one event the way the server does: under its own name. */
-export async function emit(
+/** Sends events the way the server does: each under its own name. */
+export async function emitAll(
+  page: Page,
+  events: Array<{ type: ThreadSSEEvent['type']; payload: Record<string, unknown> }>,
+  pauseMs = 0,
+): Promise<void> {
+  const numbered = events.map((ev) => {
+    seq += 1;
+    return { ...ev, seq, threadId: THREAD_ID, runId: RUN_ID, createdAt: Date.now() };
+  });
+  await page.evaluate(
+    async ({ list, pause }) => {
+      const target = (window as unknown as { __events: EventTarget }).__events;
+      for (const ev of list) {
+        target.dispatchEvent(new MessageEvent(ev.type, { data: JSON.stringify(ev) }));
+        if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
+      }
+    },
+    { list: numbered, pause: pauseMs },
+  );
+}
+
+export const emit = (
   page: Page,
   type: ThreadSSEEvent['type'],
   payload: Record<string, unknown>,
-): Promise<void> {
-  seq += 1;
-  const event = { seq, threadId: THREAD_ID, runId: RUN_ID, type, payload, createdAt: Date.now() };
-  await page.evaluate((ev) => {
-    const target = (window as unknown as { __events: EventTarget }).__events;
-    target.dispatchEvent(new MessageEvent(ev.type, { data: JSON.stringify(ev) }));
-  }, event);
-}
+): Promise<void> => emitAll(page, [{ type, payload }]);
