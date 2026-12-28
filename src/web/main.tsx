@@ -9,6 +9,11 @@ if (!rootEl) {
   throw new Error('Root container #root not found.');
 }
 
+// Safari may do waiting work, such as handling an answer of the server, after text was entered but
+// before React hears of it. React then puts the old text back, and the new one is lost. With a
+// listener for the moment before, that work is done while the old text is still right.
+document.addEventListener('beforeinput', () => {}, { capture: true, passive: true });
+
 createRoot(rootEl).render(
   <StrictMode>
     <App />

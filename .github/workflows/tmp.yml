@@ -1,0 +1,37 @@
+name: Measure (temporary)
+
+on:
+  push:
+    branches: ["claude/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, fix: "yes" }
+          - { os: macos-15-intel, fix: "no" }
+          - { os: macos-15-intel, fix: "yes again" }
+          - { os: macos-latest, fix: "yes" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16.0"
+          cache: "npm"
+      - if: matrix.fix == 'no'
+        run: sed -i '' '/beforeinput/d' src/web/main.tsx && git diff --stat
+      - run: npm ci && npm run build
+      - run: npx playwright install ${{ matrix.os == 'ubuntu-latest' && '--with-deps' || '' }} webkit
+      - run: |
+          npx playwright test connection --project "iPhone 15 (WebKit)" --retries 0 --repeat-each 25 -g "entered while the Mac answers" | sed -n 's/^ *✓.*/LETTERS ok/p; s/^ *✘.*/LETTERS BAD/p; /Received:/p; /passed/p; /failed/p' || true
+          npx playwright test zz-fix --project "iPhone 15 (WebKit)" --retries 0 | grep -vE "^ +(✓|✘)"
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
+          TIMES: "170"

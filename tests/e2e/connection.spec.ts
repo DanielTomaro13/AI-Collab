@@ -63,6 +63,23 @@ test.describe('Sending', () => {
     await expect(composer(page)).toHaveValue('');
   });
 
+  test('text that is entered while the Mac answers is not lost', async ({ page }) => {
+    await page.goto('/');
+    await composer(page).click();
+    let answers = 0;
+    page.on('response', (response) => {
+      if (new URL(response.url()).pathname === '/api/threads') answers += 1;
+    });
+    await page.evaluate(() => {
+      setInterval(() => document.dispatchEvent(new Event('visibilitychange')), 25);
+    });
+    // As from dictation: without the keys being pressed
+    const text = 'All of this has to arrive. '.repeat(6).trim();
+    for (const letter of text) await page.keyboard.insertText(letter);
+    await expect(composer(page)).toHaveValue(text);
+    expect(answers).toBeGreaterThan(5);
+  });
+
   test('the box is free while a message is on its way, and nothing is lost if it fails', async ({
     page,
   }) => {
