@@ -1,7 +1,7 @@
 # AI-Collab
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js >= 22.13](https://img.shields.io/badge/node-%3E%3D22.13-339933.svg)](https://nodejs.org/)
+[![Node.js >= 22.16](https://img.shields.io/badge/node-%3E%3D22.16-339933.svg)](https://nodejs.org/)
 [![CI](https://github.com/DanielTomaro13/AI-Collab/actions/workflows/ci.yml/badge.svg)](https://github.com/DanielTomaro13/AI-Collab/actions/workflows/ci.yml)
 
 **AI-Collab** is a local **multi-agent CLI orchestration harness** with a private, installable mobile PWA for **Antigravity (`agy`)**, **Claude (`claude`)**, and **Grok (`grok`)**.
@@ -41,7 +41,7 @@ Open **`http://localhost:5173`** in your browser (or resize to a mobile viewport
 
 ## Real CLI Quickstart (Mac + Phone over Tailscale HTTPS)
 
-> **Prerequisites:** macOS with Node.js `>=22.13.0` (Node `25.x` recommended; see [`.nvmrc`](.nvmrc)), at least one installed & logged-in CLI (`claude`, `agy`, `grok`, or `codex`), and [Tailscale](https://tailscale.com/) for private phone access.
+> **Prerequisites:** macOS with Node.js `>=22.16.0` (Node `25.x` recommended; see [`.nvmrc`](.nvmrc)), at least one installed & logged-in CLI (`claude`, `agy`, `grok`, or `codex`), and [Tailscale](https://tailscale.com/) for private phone access.
 
 ```bash
 # 1. Clone and bootstrap hooks, .env, SQLite DB, and mock tests

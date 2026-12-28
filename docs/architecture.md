@@ -1,6 +1,6 @@
 # AI-Collab Architecture
 
-AI-Collab is a single-server local **multi-agent CLI orchestration harness** built on Node.js (`>=22.13.0`, built-in `node:sqlite`), Hono, and a mobile-first React/Vite PWA. This guide details the internal layers, state machines, prompt-security defenses, sandboxing, persistence guarantees, and the v2 warm-pool ACP roadmap.
+AI-Collab is a single-server local **multi-agent CLI orchestration harness** built on Node.js (`>=22.16.0`, built-in `node:sqlite`), Hono, and a mobile-first React/Vite PWA. This guide details the internal layers, state machines, prompt-security defenses, sandboxing, persistence guarantees, and the v2 warm-pool ACP roadmap.
 
 ---
 

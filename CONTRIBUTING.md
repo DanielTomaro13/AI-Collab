@@ -9,7 +9,7 @@ Thank you for your interest in contributing to **AI-Collab**! This project is bu
 You do **not** need API keys, paid subscriptions, Tailscale, or external CLIs installed to develop and test AI-Collab locally.
 
 ### Prerequisites
-- **Node.js `>=22.13.0`** (CI runs Node `25.x`; see [`.nvmrc`](.nvmrc))
+- **Node.js `>=22.16.0`** (CI runs Node `25.x`; see [`.nvmrc`](.nvmrc))
 - **Git**
 - *(Recommended)* [`gitleaks`](https://github.com/gitleaks/gitleaks) for local pre-commit secret scanning (`brew install gitleaks` on macOS)
 
