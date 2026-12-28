@@ -77,6 +77,7 @@ export class TurnRecorder {
     const parsed = CitationSchema.safeParse(this.withShortLabel(raw, 'title'));
     if (!parsed.success || this.citations.length >= MAX_CITATIONS_PER_MESSAGE) return null;
     const { url, title } = parsed.data;
+    if (/[\s\p{Cc}]/u.test(url) || !URL.canParse(url)) return null;
     if (this.citations.some((c) => c.url === url)) return null;
     if (this.opts.secretGuardMode !== 'off' && scanForSecrets(url).hasSecrets) return null;
     const label = title && this.guard(title).trim();

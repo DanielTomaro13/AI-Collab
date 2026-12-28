@@ -342,8 +342,9 @@ export class UsageService {
   private async refresh(providers: readonly ProviderId[]): Promise<void> {
     const { adapters, repo } = this.deps;
     for (const provider of providers) {
-      const last = this.askedAt.get(provider);
-      if (last !== undefined && this.now() - last < USAGE_REFRESH_INTERVAL_MS) continue;
+      const sinceLast = this.now() - (this.askedAt.get(provider) ?? -Infinity);
+      // Negative after the clock was set back, which must not block checks until it catches up.
+      if (sinceLast >= 0 && sinceLast < USAGE_REFRESH_INTERVAL_MS) continue;
       if (!adapters.askUsage || !adapters.canAskUsage?.(provider)) continue;
       this.askedAt.set(provider, this.now());
       const answer = await adapters.askUsage(provider);
