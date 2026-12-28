@@ -124,7 +124,7 @@ export function MyTeams({ teams, chosenId, access, limit, onChoose, onOpenAll, c
           <PlusIcon />
           <span className="option-card-text">
             <span className="option-card-title">Make your own team</span>
-            <span className="option-card-desc">Say who does what once. Then one tap starts it</span>
+            <span className="option-card-desc">Give each agent a job once. Then one tap starts it</span>
           </span>
         </button>
       )}

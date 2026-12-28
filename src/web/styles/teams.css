@@ -52,7 +52,32 @@
   -webkit-line-clamp: 2;
   min-width: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+/* With `Deep` the name keeps the whole first line */
+.mode-pill-btn:has(.team-name + .role-pill) {
+  display: inline-grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-content: center;
+  gap: 1px 5px;
+}
+
+.mode-pill-btn .team-name:has(+ .role-pill) {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.team-name + .role-pill {
+  grid-row: 2;
+  justify-self: start;
+  padding: 0 6px;
+}
+
+.team-name + .role-pill + span {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
 }
 
 /* Two by two in the same width for every team, so the names stand below each other */
@@ -76,10 +101,24 @@
   min-width: 0;
 }
 
+/* The job stands in the same box as its agent */
 .team-member {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.team-member .switch-row {
+  background: none;
+  border: 0;
+}
+
+.team-member .job-input {
+  width: auto;
+  margin: 0 12px 12px;
+  background: var(--bg-surface);
 }
 
 .job-input {

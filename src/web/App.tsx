@@ -1826,7 +1826,7 @@ export function App() {
       applyTeam(team);
       return;
     }
-    changeChoices({ ...NEW_CONVERSATION, team: null });
+    changeChoices({ webAccess: false, workspaceId: null, team: null });
     setQuality('fast');
     void persistThreadDefaults({ defaultQuality: 'fast' });
     applyIntent('auto');
