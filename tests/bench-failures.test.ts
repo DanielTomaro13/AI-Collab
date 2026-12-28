@@ -257,7 +257,7 @@ describe('team and budget checks with scripted provider states', () => {
   });
 
   it('repeats a task that the app refused before any model was asked', async () => {
-    const refused = { status: 'error' as const, messages: [{ agentId: 'claude' as const, status: 'error', content: '', errorCode: 'PROVIDER_UNAVAILABLE' }] };
+    const refused = { status: 'failed' as const, messages: [{ agentId: 'claude' as const, status: 'error' as const, content: '', errorCode: 'PROVIDER_UNAVAILABLE' }] };
     const once = new ScriptedClient((_, client) => ({ agents: ['claude'], ...(client.started.length === 1 ? refused : {}) }));
     const [item] = await run(once, 'exam', 'single:claude', 1, ['claude']);
     expect(item!.outcome).toBe('fail');
