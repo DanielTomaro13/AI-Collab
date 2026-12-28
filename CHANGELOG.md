@@ -14,8 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Who does what
 - **A picture of every run** with more than one step: a line for each agent, a bar for each step, and how much each did by time, text, or steps. Tap a bar for its details and the full text.
 - **The screen "Who does what"**, behind the button with the bars at the top: what goes on in every conversation, how much each agent did in this chat, today, in 7 or in 30 days, and how full each subscription is.
+- The button shows how many agents work in this conversation, `+` or a dot when they work in another one, and `!` when another conversation waits for you.
 - **Give to…** hands a part of a team to another agent while the team works. The text written so far goes along, and the part does not count as failed.
 - **Stop** ends the work of one agent while the others go on.
+- **Waiting is not work.** Only a few agents work at the same time. One that has to wait is shown as "Waiting for a free place", and its time starts when it begins.
 - **Less, Normal, or More** work for each agent. Auto and team plans follow it and say so. Agents you pick yourself always take part.
 
 Teams
@@ -42,6 +44,8 @@ Phone and desktop
 - Text follows the text size set on the phone or in the browser.
 - **New text** leads to the end of an answer that is being written, and from there the page follows.
 - **Retry** on the message that the Mac cannot be reached.
+- The pictures you sent stand above your question and open large on a tap.
+- A decision shows what it will do before you choose it, and one that changed the Room Brief can be undone.
 - Tabs can be moved through with the arrow keys, Home, and End.
 
 On the Mac
@@ -99,6 +103,10 @@ Agents
 - **Retry via API** works with current Claude models, and a wrong model name shows what the provider says.
 - Answers from your subscriptions no longer count towards the cost limits. Paid use does, and includes the thinking of Gemini and Grok.
 - The tokens and time of stopped and failed answers are counted.
+- The tokens that Claude reads include the part that went through its cache. Before, the figure was far too low, so do not compare it with older benchmark results.
+- The short question with which Auto chooses counts towards the daily cost limit when it goes through a paid API, and is not asked once the limit is reached.
+- A relay with a picture does not start when its first agent cannot look at pictures. The app says so.
+- When `AI_COLLAB_GROK_HOME_DIR` names your own Grok folder, your chats in it are left alone.
 
 Conversations
 - The first message, text, pictures, notes, and an unsaved brief are kept when sending or saving fails, and stay with their conversation.
@@ -112,11 +120,20 @@ Conversations
 - Summaries of long conversations are made from the full text, and one that failed is not saved.
 - In a follow-up to side-by-side answers, each agent knows which earlier answer is its own.
 - Wide tables scroll instead of breaking words, checklists show what is done, and very long answers no longer freeze the page.
+- An answer that is nested thousands of levels deep is shown as plain text instead of leaving the app empty.
+- After a restart of AI-Collab, an open page no longer shows a cut-off answer as still being written. It shows what is there and offers Retry.
+- A finished answer stays finished when AI-Collab restarts while one step is being repeated.
 
 Phone and Mac
 - The app opens with the saved conversations when the Mac does not answer, and a half-loaded update no longer replaces the version that works.
 - A phone that was signed out shows the sign-in page, deletes its saved conversations, and gets no more notifications.
 - Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
+- Safari on the Mac itself stays signed in at the plain `http://127.0.0.1` address, as long as Tailscale sign-in names are not set.
+- Safari: **Retry** gets through again after the Mac was asleep.
+- Without the Mac and without saved conversations, the app says what is wrong and opens by itself once the Mac answers.
+- The sign-in page says whether the device was removed or its 30 days were over.
+- A device that was connected again gets notifications again.
+- The secret guard lets the public address of a coin or contract pass.
 - The server starts again after a power loss, also when its old process number is in use by another program.
 - `npm run db:backup` finishes while an agent is writing.
 - The app asks for Node.js 22.16 or newer. It never started on 22.13 to 22.15.
@@ -126,6 +143,7 @@ Phone and Mac
 ### Security
 - The check for keys knows many more kinds of keys, and passwords in addresses. It no longer stops harmless text that only looks like a key. The log leaves keys out too.
 - Grok's own records of a conversation are deleted after each answer.
+- Going back to an older copy of the database does not give removed devices and keys their access back.
 - Files that a message names with an `@` follow the limits of the conversation for every agent.
 - More kinds of key and password files stay closed.
 - On a Mac, the agents' programs can no longer read shell histories, Docker and package sign-ins, browser profiles, cloud drives, or the Pictures, Movies, and Music folders. Each program can read only its own sign-in.

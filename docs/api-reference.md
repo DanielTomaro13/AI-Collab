@@ -34,7 +34,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | `GET` | `/api/access` | The owner's limits per agent, what each connection supports, and the registered project folders (names only, never paths). | `200` `AccessOverview` |
 | `PUT` | `/api/access/:provider` | Changes the owner's limits for one agent. | Body: `{ web?, files? }` → `200` `AccessOverview` |
 | `GET` | `/api/usage` | How much of each subscription is used. `utilization` is 0 to 1, or null. `?refresh=1` first asks the CLIs that support it, at most once per five minutes each. Agents that are not set up are left out. | `200` `{ providers: [{ provider, windows: [{ key, label, utilization, resetsAtMs, updatedAt }], last7Days, canRefresh, note? }] }` |
-| `GET` | `/api/workload` | Who worked on what, and how much. `?days=1`, `7` (default) or `30` covers the last days, today included, in the server's time zone; `?threadId=` covers one conversation instead. Working time comes from `latency_ms`; steps of one agent that overlap count once, and a step that is going on counts until now. `now` lists every run that is going on, in all conversations. `400` for other values, `404` for an unknown conversation. | `200` `WorkloadOverview` (`src/shared/workload.ts`): `{ since, now: ActiveRun[], agents: AgentWork[], days: [{ day, workingMs }], shares }` |
+| `GET` | `/api/workload` | Who worked on what, and how much. `?days=1`, `7` (default) or `30` covers the last days, today included, in the server's time zone; `?threadId=` covers one conversation instead. Working time comes from `latency_ms`, which starts when the agent got a free place; a step that waits for one, or never got one, does not count. In `now`, such a step has the state `queued` and `startedAt: null`. Steps of one agent that overlap count once, and a step that is going on counts until now. `now` lists every run that is going on, in all conversations, with `agentCount`, the number of agents that take part. `400` for other values, `404` for an unknown conversation. | `200` `WorkloadOverview` (`src/shared/workload.ts`): `{ since, now: ActiveRun[], agents: AgentWork[], days: [{ day, workingMs }], shares }` |
 | `PUT` | `/api/workload/share/:provider` | How much work an agent should get when Auto or a team plan chooses. | Body: `{ share: "less" \| "normal" \| "more" }` → `200` `{ shares }` |
 
 ### Auth, Pairing & Sessions
@@ -89,7 +89,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/threads/:id/runs` | Starts an Auto, Parallel, Council, Relay, or Collaborate run. `routing` is `"auto"` \| `"manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. Omitting `routing`, `mode`, and `selectedAgents` defaults to Auto. Supports the `Idempotency-Key` header or `idempotencyKey` in the body for safe mobile retries: the same key in the same thread returns the first run with `deduplicated: true`. Returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Takes up to 4 images. ChatGPT receives them through its CLI; the CLIs of Claude, Antigravity, and Grok cannot take images (`supportsImages: false`), so those need the API transport. See Section 2.1. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content?, prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId?, idempotencyKey? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
-| `POST` | `/api/runs/:id/stop` | Stops an active run—or cancels a single agent card when `agentId` is specified. | Body: `{ agentId?, reason? }` → `200` `{ ok: true, run }` or `{ ok: true, cancelled, messageId? }` |
+| `POST` | `/api/runs/:id/stop` | Stops an active run, or with `agentId` only what that agent writes. An agent can write several parts at once: `messageId` says which one, otherwise the one it started last is stopped. | Body: `{ agentId?, messageId?, reason? }` → `200` `{ ok: true, run }` or `{ ok: true, cancelled, messageId? }` |
 | `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during a Council, Collaborate, or Relay run without killing drafts. Late steers automatically promote (`synthesis` / `next_round`, Collaborate `specialists` / `review` / `converge`, or Relay `next_step`). `appliedTo` is the next planned phase; later phases of the run see the note as well, and so does a Collaborate revision or re-run subtask that comes first. A note for a paused last Relay step that is then skipped goes to the next turn. | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt" \| "specialists" \| "review" \| "converge" \| "next_step", message }` |
 | `POST` | `/api/runs/:id/proceed` | **Go on with 2:** Advances Council R1 to R2 early once `>=2` drafts are complete, aborting stragglers. | `200` `{ ok: true, completedAgents, skippedAgents }` |
 | `POST` | `/api/runs/:id/round` | Appends one more round (additional critique/rebuttal + fresh synthesis) to a completed Council run. The round works from the original answers, all earlier critiques, and the previous synthesis. | Body: `{ steerPrompt? }` → `202` `{ ok: true, run }` |
@@ -282,6 +282,7 @@ data: {}
 | `round.started` | New round began (`direct`, `independent`, `critique`, `rebuttal`, `synthesis`, `relay_step`, `team_plan`, `subtask`, `team_answer`, `team_review`, `team_revision`, `team_converge`). |
 | `round.completed` | Round finished; carries summary counts / verdict tallies. |
 | `message.started` | Agent message card created (`agentId`, `transportMode`, `modelId`, `kind`). |
+| `message.place` | An agent has to wait because too many are at work, or got its place. Payload: `{ messageId, agentId, queuedAt }` when the wait begins, `{ messageId, agentId, gotPlaceAt }` when it ends. Not sent for a step that starts at once. |
 | `message.thinking` | Batched (~60ms) reasoning/thinking text delta. |
 | `message.delta` | Batched (~60ms) Markdown response text delta. |
 | `message.done` | Message finalized (`status`, `parsedVerdictJson`, latency, tokens, cost, or error details). |
@@ -292,8 +293,8 @@ data: {}
 | `thread.updated` | Thread metadata changed (e.g., auto-title generated, pin/archive). |
 | `provider.status` | Provider quota reset timestamp changed, or its login expired or works again (`health`). |
 | `run.paused` | Relay run paused at step `k > 1` (`paused_on_error`) awaiting Retry/Skip. |
-| `run.completed` | Run reached terminal state (`completed`, `completed_degraded`, `aborted`, `failed`). |
-| `run.interrupted` | Run was interrupted by a server restart and reconciled on boot. |
+| `run.completed` | Run reached terminal state (`completed`, `completed_degraded`, `aborted`, `failed`). `run` holds the run as it is stored, with its plan, lead and result. |
+| `run.interrupted` | The server restarted while the run was going on and closed everything that was open. Load the conversation again. A run that had already ended and only repeated one step keeps its earlier state. |
 | `sync_required` | Client's `Last-Event-ID` fell behind `min_retained_seq`; client should re-fetch `GET /api/threads/:id`. |
 
 ---

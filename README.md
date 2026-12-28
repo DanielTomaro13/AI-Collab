@@ -126,9 +126,9 @@ Closing the app does not stop the agents. They go on, on your Mac.
 
 **While agents work** you see a line for each agent and a bar for each step: planning, writing, checking, fixing, the final answer. A thin line means it is waiting. Tap a bar to read what was written and how long it took. Below stands how much each agent did, by time, text, or steps. After a team has finished, this is in **How the team did it**.
 
-**The button with the bars at the top** opens **Who does what** for all conversations. It shows a number while agents work in this conversation, and a dot when they work in another one. The screen has three parts:
+**The button with the bars at the top** opens **Who does what** for all conversations. It shows how many agents work in this conversation. `2+` means that others work in another conversation too, a dot that they work only there, and `!` that another conversation waits for you. The screen has three parts:
 
-- **Now:** who works on what, who waits for whom, and whether something waits for you.
+- **Now:** who works on what, who waits for whom, and whether something waits for you. Runs that wait for you come first and have a button that leads there.
 - **How much:** what each agent did in this chat, today, in 7 days, or in 30 days.
 - **Who should do more or less:** how full each subscription is, and the choice **Less**, **Normal**, or **More** for each agent.
 
@@ -204,7 +204,7 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 
 | What you see | What to do |
 | :--- | :--- |
-| **"Mac unreachable"** on the phone | Is the Mac awake, and is Tailscale on, on both devices? A closed MacBook sleeps. Until then you can read the conversations saved on the phone. |
+| **"Mac unreachable"** or **"Your Mac cannot be reached"** on the phone | Is the Mac awake, and is Tailscale on, on both devices? A closed MacBook sleeps. Until then you can read the conversations saved on the phone. |
 | An agent says **Log in** | Sign in again on the Mac with the command from the [table above](#set-it-up-on-your-mac), then tap **I've logged in, try again** in **Settings → General**. |
 | An agent says **Resets …** or **Limit reached** | Its subscription is used up until then. The others go on without it. |
 | An agent says **Short break** | It failed three times in a row, for example because its service was down. It is tried again after a minute. |

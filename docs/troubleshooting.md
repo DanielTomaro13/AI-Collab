@@ -190,6 +190,7 @@ rm -r "$HOME/~"
   npm run db:restore -- --from data/backups/ai-collab-YYYYMMDD-HHMMSS.db --yes
   ./scripts/install-launchd.sh
   ```
+  Devices and keys that you removed since then stay removed. If the damaged database cannot tell, the command says so: check the devices in Settings, or run `npm run auth:revoke`.
 - **Pictures** are files in `data/attachments/` and are not part of a copy. AI-Collab keeps pictures that the restored database does not know for 7 more days, so you can undo it.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need four times the size of `data/ai-collab.db` for a short time) and start again.
