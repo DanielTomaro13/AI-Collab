@@ -5863,12 +5863,17 @@ export class OrchestrationEngine {
     let waitsForPlace = false;
     /** Rounds that ended well. More than one only where files are changed. */
     let rounds = 0;
+    let waitsSince: number | null = null;
     const onQueue = (waiting: boolean) => {
       const at = Date.now();
-      if (rounds === 0) {
-        waitsForPlace = waiting;
-        if (!waiting) startMs = at;
+      if (rounds > 0) {
+        // The answer began with its first round. Only this wait is not part of its time.
+        if (waitsSince !== null) startMs += at - waitsSince;
+        waitsSince = waiting ? at : null;
+        return;
       }
+      waitsForPlace = waiting;
+      if (!waiting) startMs = at;
       this.repo.updateMessagePlace(opts.message.id, waiting, at);
       this.eventBus.publish({
         threadId: opts.threadId,
@@ -6232,7 +6237,7 @@ export class OrchestrationEngine {
       if (opts.handle) opts.handle.runCostUsd += paidUsd;
     }
 
-    const latencyMs = waitsForPlace ? 0 : Date.now() - startMs;
+    const latencyMs = waitsForPlace ? 0 : (waitsSince ?? Date.now()) - startMs;
     const usageFacts = {
       inputTokens: inputTokens ?? null,
       outputTokens: outputTokens ?? null,

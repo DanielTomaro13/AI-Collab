@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import type { AdapterEvent, AdapterTurnRequest } from '../src/shared/types.js';
+import { gotPlace, workStart } from '../src/shared/workload.js';
 import { ask, bootChanges, change, markOf, newFile, SHOP } from './changes-engine.js';
 import { AGENTS, closeAll } from './engine-harness.js';
 
@@ -209,6 +210,39 @@ describe('a second round', () => {
       expect(t.notices(run.id), close).toEqual(['Claude may not change files any more, so its changes were not kept.']);
       expect(t.service.openCopies, close).toBe(0);
     }
+  });
+
+  it('may wait for a free place, which does not count as work', async () => {
+    const WAIT_MS = 400;
+    const t = await bootChanges({ env: { MAX_CONCURRENT_PER_PROVIDER: '1' } });
+    const [mine, other] = [t.conversation(), t.conversation({ changeFiles: false })];
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    t.h.script = (call) => {
+      if (call.req.threadId !== mine.id) return 'Other.';
+      return call.prompt.includes('your answer so far') ? right(call) : `Good answer.\n\n${wrong(call)}`;
+    };
+    const started = gate();
+    const asked = gate();
+    t.h.before = (call) => {
+      if (call.req.threadId === other.id) return pause(WAIT_MS);
+      return started.open(), asked.passed;
+    };
+    const run = await t.start(mine.id, 'parallel', ONE);
+    await started.passed;
+    const next = await t.start(other.id, 'parallel', ONE);
+    await t.waitFor(() => t.answers(next.id)[0]?.queuedAt, 'the other question to wait');
+    await pause(50);
+    asked.open();
+    await t.waitFor(() => t.calls.length === 2, 'the other question to get the place');
+    // It worked already, so it does not count as one that never began.
+    expect(gotPlace(t.answers(run.id)[0]!)).toBe(true);
+    expect((await t.finish(run.id)).status).toBe('completed');
+
+    expect(t.of('direct').map((call) => call.req.threadId)).toEqual([mine.id, other.id, mine.id]);
+    const [message] = t.answers(run.id);
+    expect(workStart(message!)).toBe(message!.createdAt);
+    expect(message!.latencyMs).toBeGreaterThanOrEqual(50);
+    expect(message!.latencyMs).toBeLessThan(t.server.repo.getRun(run.id)!.finishedAt! - message!.createdAt - WAIT_MS / 2);
   });
 
   it('is left out when there is hardly any time left', async () => {
