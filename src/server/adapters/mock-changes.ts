@@ -26,6 +26,9 @@ function currentRequest(prompt: string): string {
   return /<current_prompt\b[^>]*>([\s\S]*?)<\/current_prompt>/.exec(own)?.[1] ?? own;
 }
 
+/** How many files the message asks for, as in "change 30 files". */
+const countIn = (request: string): number => Number(/\b(\d{1,3}) (?:new )?files\b/i.exec(request)?.[1] ?? 0);
+
 const wantsChanges = (request: string): boolean => /\b(add|change|delete|fix|write)\b/i.test(request);
 
 /** Every file that the agent can see: those of its folder, or those the app has told it about. */
@@ -104,7 +107,7 @@ export function buildChangeBlocks(provider: ProviderId, req: AdapterTurnRequest)
   const planned = /^Files to change: (.+)$/m.exec(withoutProjectText(req.prompt))?.[1]?.split(', ');
   const named = (text: string): string[] => [...new Set(text.match(FILE_NAME) ?? [])];
   const toDelete = named([...request.matchAll(/\bdelete ((?:[\w./-]+(?:,| and)? ?)+)/gi)].map((m) => m[1]).join(' '));
-  const count = Number(/\b(\d{1,3}) (?:new )?files\b/i.exec(request)?.[1] ?? 0);
+  const count = countIn(request);
   const wanted =
     refused !== undefined
       ? named(refused)
@@ -127,11 +130,16 @@ export function buildChangeBlocks(provider: ProviderId, req: AdapterTurnRequest)
 export const isSecondTry = (req: AdapterTurnRequest): boolean =>
   /^--- \w{6} files that did not fit ---$/m.test(req.prompt);
 
-/** Gives each part of a plan a file of its own, when the planner was told about file changes. */
+/** Shares the files among the parts of a plan, at least one for each, when the planner was told about file changes. */
 export function planFiles(req: AdapterTurnRequest, subtasks: TeamPlan['subtasks']): TeamPlan['subtasks'] {
-  if (!/"files":/.test(req.systemPrompt) || !wantsChanges(currentRequest(req.prompt))) return subtasks;
+  const request = currentRequest(req.prompt);
+  if (!/"files":/.test(req.systemPrompt) || !wantsChanges(request)) return subtasks;
   const files = visibleFiles(req);
-  return subtasks.map((part, i) => ({ ...part, files: [files[i] ?? `notes/${part.id}.md`] }));
+  const wanted = Array.from(
+    { length: Math.max(countIn(request), subtasks.length) },
+    (_, i) => files[i] ?? `notes/${subtasks[i]?.id ?? `file-${i + 1}`}.md`,
+  );
+  return subtasks.map((part, i) => ({ ...part, files: wanted.filter((_, n) => n % subtasks.length === i) }));
 }
 
 /** What a reviewer says about files that others changed: "find a problem" finds one, the next review solves it. */

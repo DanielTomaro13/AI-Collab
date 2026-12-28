@@ -155,7 +155,7 @@ describe.each(['apply', 'undo'] as const)('a server that is killed during %s', (
 
   it('has everything as before or everything done at the next start', async () => {
     expect(steps).toBeGreaterThan(20);
-    // The server of other tests goes through every step without a server. Here a few of them are enough.
+    // `changes-apply.test.ts` goes through every step without a server. Here a few of them are enough.
     const moments = Array.from({ length: 8 }, (_, i) => 1 + Math.round((i * (steps - 1)) / 7));
     const done: boolean[] = [];
     await inParallel(moments, 2, async (killAt) => {

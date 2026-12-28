@@ -1,4 +1,4 @@
-import type { AccessOverview } from '../../shared/access.js';
+import { allowChangesCommand, type AccessOverview } from '../../shared/access.js';
 import type { ProviderId } from '../../shared/types.js';
 import {
   BLOCK_REASONS,
@@ -7,7 +7,6 @@ import {
   type AccessBlock,
   type ConversationChoices,
 } from '../lib/access.js';
-import { openFolderCommand } from '../lib/changes.js';
 import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { AgentMark } from './AgentMark.js';
@@ -145,7 +144,7 @@ export function AccessSheet({
                   `Agents work on a copy of “${chosenProject.name}”. You see every change and decide.`
                 ) : (
                   <>
-                    Allow it on the Mac first: <code>{openFolderCommand(chosenProject.name)}</code>
+                    Allow it on the Mac first: <code>{allowChangesCommand(chosenProject.name)}</code>
                   </>
                 )
               }

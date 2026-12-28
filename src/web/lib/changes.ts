@@ -167,12 +167,6 @@ export function filesPerAgent(files: readonly ChangedFile[]): Array<{ agent: Pro
     .sort((a, b) => b.files - a.files);
 }
 
-/** A command can only be copied as it is when the name of the folder is in quotes. */
-export function openFolderCommand(folder: string): string {
-  const plain = /^[\p{L}\p{N}._-]+$/u.test(folder);
-  return `npm run projects -- changes ${plain ? folder : `'${folder.replaceAll("'", `'\\''`)}'`} on`;
-}
-
 /** Why nothing can be written or put back right now. */
 export function describeBlocked(set: Pick<ChangeSet, 'blocked' | 'folder' | 'status'>): string | null {
   switch (set.blocked) {

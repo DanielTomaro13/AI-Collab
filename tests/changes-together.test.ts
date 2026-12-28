@@ -373,7 +373,6 @@ describe('two devices', () => {
 });
 
 it('a conversation that is deleted while its changes are applied: either both files are there, or none', async () => {
-  const results = new Set<string>();
   for (const wait of [0, 1, 3, 6, 10, 20]) {
     const t = await bootChanges();
     const thread = t.conversation();
@@ -389,7 +388,6 @@ it('a conversation that is deleted while its changes are applied: either both fi
     const isGone = deleted.status === 200;
     if (!isGone) expect(deleted.body.error!.code).toBe('CHANGES_WAITING');
     expect(applied.status === 200 || isGone, `${applied.status} ${deleted.status}`).toBe(true);
-    results.add(`${applied.status} ${deleted.status}`);
     if (applied.status === 200) {
       expect(Object.keys(readFiles(t.projectDir))).toHaveLength(Object.keys(before).length + 40);
       // Whatever became of the conversation, it can be undone on the Mac.
@@ -401,7 +399,6 @@ it('a conversation that is deleted while its changes are applied: either both fi
     expect(fs.existsSync(path.join(t.projectDir, 'new'))).toBe(false);
     await t.close();
   }
-  expect(results.size).toBeGreaterThan(0);
 }, 60_000);
 
 describe('a message that waits', () => {
