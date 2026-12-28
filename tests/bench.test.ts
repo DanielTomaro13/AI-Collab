@@ -652,19 +652,22 @@ describe('benchmark runs against a temporary server', () => {
     expect(items.filter((i) => i.group === TEAMWORK_GROUPS.handoff).map((i) => i.outcome)).toEqual(['pass', 'pass', 'pass', 'pass']);
   }, E2E_TIMEOUT_MS);
 
-  it("uses the owner's Grok login folder without changing its login, also on a checkout without the setting", async () => {
-    const older = checkout('config.ts', 'AI_COLLAB_GROK_HOME_DIR', 'NOT_A_SETTING');
-    const home = inside('owner', 'grok-home');
+  it.each([
+    ['grok', 'GROK'],
+    ['codex', 'CODEX'],
+  ])("uses the owner's %s login folder without changing its login, also on a checkout without the setting", async (id, setting) => {
+    const older = checkout('config.ts', `AI_COLLAB_${setting}_HOME_DIR`, 'NOT_A_SETTING');
+    const home = inside('owner', `${id}-home`);
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(home, 'auth.json'), '{"login":"sample"}', { mode: 0o600 });
     const question = generateExam('alpha')[0]!;
     const { code, results } = await bench(
-      ['--suite', 'exam', '--modes', 'single:grok', '--providers', 'grok', '--limit', '1', '--seed', 'alpha', '--yes', '--server-dir', older],
+      ['--suite', 'exam', '--modes', `single:${id}`, '--providers', id, '--limit', '1', '--seed', 'alpha', '--yes', '--server-dir', older],
       standIns([{ find: question.prompt.slice(0, 120), reply: `ANSWER: ${question.key.value}` }]),
     );
     expect(code).toBe(0);
     expect(results!.items.map((i) => i.outcome)).toEqual(['pass']);
-    expect(fs.readFileSync(inside('bin', 'grok-home.txt'), 'utf8')).toBe(home);
+    expect(fs.readFileSync(inside('bin', `${id}-home.txt`), 'utf8')).toBe(home);
     expect(fs.readFileSync(path.join(home, 'auth.json'), 'utf8')).toBe('{"login":"sample"}');
     expect(leftovers()).toEqual([]);
   }, E2E_TIMEOUT_MS);

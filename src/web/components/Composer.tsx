@@ -7,6 +7,13 @@ import type {
   RunRecord,
 } from '../../shared/types.js';
 import {
+  isTextFile,
+  isTextFileName,
+  MAX_FILE_TEXT_BYTES,
+  MAX_TEXT_FILES,
+  TEXT_FILE_ACCEPT,
+} from '../../shared/text-files.js';
+import {
   AGENT_META,
   composerPillLabel,
   isRunActive,
@@ -17,13 +24,15 @@ import {
 } from '../lib/format.js';
 import { resizeImageFile } from '../lib/image-resize.js';
 import { pictureNote } from '../lib/pictures.js';
-import { CloseIcon, PhotoIcon, SendIcon, StopIcon } from './Icons.js';
+import { readTextFile } from '../lib/text-files.js';
+import { CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 
 interface PendingAttachment {
   id: string;
   attachment: AttachmentInput;
-  previewUrl: string;
+  /** Only a picture has one. */
+  previewUrl?: string;
 }
 
 /** What was added to a conversation but not sent yet. */
@@ -119,8 +128,11 @@ export function Composer({
   const running = isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
-  const picturesNote =
-    attachments.length > 0 ? pictureNote(intent, selectedAgents, providers) : null;
+  const textFiles = attachments.map((a) => a.attachment).filter(isTextFile);
+  const pictureCount = attachments.length - textFiles.length;
+  const picturesNote = pictureCount > 0 ? pictureNote(intent, selectedAgents, providers) : null;
+  const longFiles =
+    textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
   const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
   const noneReady = noReadyProviders(providers);
   const agentNames = joinNames(
@@ -168,22 +180,28 @@ export function Composer({
     e.target.value = '';
     if (files.length === 0) return;
 
-    const remaining = Math.max(0, MAX_PICTURES - attachments.length);
-    if (files.length > remaining) {
-      onToast(`You can add up to ${MAX_PICTURES} pictures to a message.`);
+    const isPicture = (file: File) => file.type.startsWith('image/') && !isTextFileName(file.name);
+    const pictures = files.filter(isPicture).slice(0, Math.max(0, MAX_PICTURES - pictureCount));
+    const texts = files
+      .filter((file) => !isPicture(file))
+      .slice(0, Math.max(0, MAX_TEXT_FILES - textFiles.length));
+    if (pictures.length + texts.length < files.length) {
+      onToast(
+        `You can add up to ${MAX_PICTURES} pictures and ${MAX_TEXT_FILES} text files to a message.`
+      );
     }
 
-    for (const file of files.slice(0, remaining)) {
+    for (const file of [...pictures, ...texts]) {
       try {
-        const resized = await resizeImageFile(file);
         const added = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          attachment: resized.attachment,
-          previewUrl: resized.previewUrl,
+          ...(isPicture(file)
+            ? await resizeImageFile(file)
+            : { attachment: await readTextFile(file) }),
         };
         change(place, (before) => ({ attachments: [...before.attachments, added] }));
       } catch (err) {
-        onToast(err instanceof Error ? err.message : 'Could not attach image.');
+        onToast(err instanceof Error ? err.message : `"${file.name}" could not be added.`);
       }
     }
   };
@@ -255,11 +273,21 @@ export function Composer({
       }
     >
       {!running && attachments.length > 0 && (
-        <div className="composer-attachments">
+        <div className={attachments.length > 2 ? 'composer-attachments many' : 'composer-attachments'}>
           {attachments.map((att) => (
             <div key={att.id} className="attachment-chip">
-              <img src={att.previewUrl} alt={att.attachment.filename} className="attachment-thumb" />
-              <span>{att.attachment.filename.slice(0, 18)}</span>
+              {att.previewUrl ? (
+                <img
+                  src={att.previewUrl}
+                  alt={att.attachment.filename}
+                  className="attachment-thumb"
+                />
+              ) : (
+                <span className="attachment-thumb attachment-file-icon">
+                  <FileIcon />
+                </span>
+              )}
+              <span className="attachment-name">{att.attachment.filename}</span>
               <button
                 type="button"
                 className="icon-btn attachment-remove-btn"
@@ -277,6 +305,12 @@ export function Composer({
           {picturesNote && (
             <div className="attachment-warning" role="status">
               {picturesNote}
+            </div>
+          )}
+          {longFiles && (
+            <div className="attachment-warning" role="status">
+              That is a lot of text. The agents will only get the beginning and the end of long
+              files.
             </div>
           )}
         </div>
@@ -360,16 +394,16 @@ export function Composer({
                   type="button"
                   className="icon-btn composer-photo-btn"
                   onClick={() => fileInputRef.current?.click()}
-                  aria-label="Attach photo or screenshot"
-                  title="Attach photo or screenshot"
-                  disabled={attachments.length >= MAX_PICTURES}
+                  aria-label="Add a picture or text file"
+                  title="Add a picture or text file"
+                  disabled={pictureCount >= MAX_PICTURES && textFiles.length >= MAX_TEXT_FILES}
                 >
-                  <PhotoIcon />
+                  <PaperclipIcon />
                 </button>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept={`image/*,text/*,application/json,${TEXT_FILE_ACCEPT}`}
                   multiple
                   className="hidden-file-input"
                   aria-hidden="true"

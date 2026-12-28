@@ -10,6 +10,7 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
 import type { DecisionProblem } from '../lib/decisions.js';
@@ -33,6 +34,7 @@ import { MessageCard } from './MessageCard.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
+import { SentFiles } from './SentFiles.js';
 import { SentPictures } from './SentPictures.js';
 
 /** What the owner can do inside of one turn. */
@@ -139,12 +141,15 @@ const TurnBlock = memo(function TurnBlock({
   onApplyBrief,
   onToast,
 }: TurnBlockProps) {
+  const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
+  const sentFiles = pictures?.filter(isTextFile) ?? [];
   return (
     <section className="turn-block">
       {turn.promptMessage && (
         <div className="user-bubble-wrap">
           <div className="user-bubble">
-            {pictures && <SentPictures pictures={pictures} onExpand={onExpand} />}
+            {sentPictures.length > 0 && <SentPictures pictures={sentPictures} onExpand={onExpand} />}
+            {sentFiles.length > 0 && <SentFiles files={sentFiles} onExpand={onExpand} />}
             <div>{turn.promptMessage.content}</div>
             {turn.run && (
               <div className="user-bubble-meta">

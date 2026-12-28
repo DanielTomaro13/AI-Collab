@@ -45,7 +45,8 @@ import { NO_CHANGES } from '../changes/none.js';
 import type { ChangeService } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
-import { attachmentInfo } from '../attachments.js';
+import { attachmentInfo, picturesAmong } from '../attachments.js';
+import { fenceFiles, fileTextLimit, hasAttachedFiles, pickFiles, type ConversationFiles } from './attached-files.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { HookRegistry } from '../hooks/registry.js';
@@ -146,6 +147,7 @@ import {
 import { TrailerFilter } from './trailer-json.js';
 import {
   TurnRecorder,
+  WEB_AND_ATTACHED_NOTICE,
   WEB_AND_FILES_NOTICE,
   citeAnswer,
   mixesWebAndFiles,
@@ -251,6 +253,8 @@ export interface StartRunOptions {
   relayConfig?: RelayStepConfig[];
   idempotencyKey?: string | null;
   attachments?: AttachmentRecord[];
+  /** What was changed in the files, for the owner to read. */
+  attachmentNotices?: readonly string[];
   parentTurnId?: string | null;
   forkedFromRunId?: string | null;
   routing?: RoutingPolicy;
@@ -886,8 +890,9 @@ export class OrchestrationEngine {
       selectedAgents: opts.selectedAgents,
     });
 
+    const pictures = picturesAmong(opts.attachments);
     const wantsRelay = routingPolicy === 'manual' && (opts.mode ?? thread.defaultMode) === 'relay';
-    if (wantsRelay && opts.attachments?.length && !parsedMentions.mentionedAgents) {
+    if (wantsRelay && pictures && !parsedMentions.mentionedAgents) {
       this.assertStarterSeesPictures(opts.relayConfig?.[0] ?? thread.relayConfig[0]);
     }
 
@@ -905,7 +910,7 @@ export class OrchestrationEngine {
                 ? opts.selectedAgents
                 : thread.defaultAgents)
             : opts.selectedAgents,
-        hasAttachments: Boolean(opts.attachments && opts.attachments.length > 0),
+        hasAttachments: Boolean(pictures),
       },
     );
 
@@ -982,7 +987,7 @@ export class OrchestrationEngine {
     }
 
     // 4. Daily spend budget check.
-    this.assertDailyBudget(selectedAgents, Boolean(opts.attachments && opts.attachments.length > 0));
+    this.assertDailyBudget(selectedAgents, Boolean(pictures));
 
     // 5. Execute `before_turn` intercept hook chain (includes secret-guard veto/redact!)
     const hookResult = await this.hooks.runBeforeTurn({
@@ -1005,7 +1010,7 @@ export class OrchestrationEngine {
     }
 
     const sanitizedPrompt = hookResult.context.prompt;
-    const notices = [...hookResult.notices];
+    const notices = [...hookResult.notices, ...(opts.attachmentNotices ?? [])];
 
     const [only] = selectedAgents;
     if (routeDecision.source === 'mention' && only && opts.mode && opts.mode !== 'parallel' && mode === 'parallel') {
@@ -1019,7 +1024,7 @@ export class OrchestrationEngine {
       );
     }
 
-    if (opts.attachments && opts.attachments.length > 0) {
+    if (pictures) {
       const apiImageAgents = selectedAgents.filter(
         (id) =>
           !this.adapters.getCapabilities(id).supportsImages && this.adapters.hasApiFallback(id),
@@ -1140,6 +1145,9 @@ export class OrchestrationEngine {
     if (this.mixesWebAndFiles(txResult.run)) {
       notices.push(WEB_AND_FILES_NOTICE);
     }
+    if (opts.attachments && opts.attachments.length > (pictures?.length ?? 0)) {
+      notices.push(...this.fileNotices(txResult.run));
+    }
 
     for (const notice of notices) {
       this.eventBus.publish({
@@ -1156,7 +1164,7 @@ export class OrchestrationEngine {
       councilConfig,
       relayConfig,
       triggerPrompt: sanitizedPrompt,
-      attachments: opts.attachments,
+      attachments: pictures,
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision,
       userInitiatedAgent:
@@ -5599,6 +5607,7 @@ export class OrchestrationEngine {
             now: new Date(),
             web: access?.web ?? false,
             projectName,
+            hasAttachedFiles: hasAttachedFiles(opts.prompt),
             hasSources: (opts.sources?.length ?? 0) > 0,
           }),
           prompt: opts.prompt,
@@ -5985,6 +5994,31 @@ export class OrchestrationEngine {
   private mixesWebAndFiles(run: RunRecord): boolean {
     const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
     return access !== undefined && mixesWebAndFiles(access);
+  }
+
+  /** What the owner should know about the text files that came with this message. */
+  private fileNotices(run: RunRecord): string[] {
+    const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
+    const { leftOut } = this.filesFor(run);
+    const [first, ...more] = leftOut;
+    return [
+      ...(Object.values(access?.agents ?? {}).some((agent) => agent.web) ? [WEB_AND_ATTACHED_NOTICE] : []),
+      ...(first
+        ? [
+            `The agents no longer get "${first}"${more.length > 0 ? ` and ${more.length} more` : ''} from earlier, because the new files need the room.`,
+          ]
+        : []),
+    ];
+  }
+
+  /** The text files that belong to a turn of this run: its own, and those of the messages before it. */
+  private filesFor(run: RunRecord, runs = this.runsUpTo(run)): ConversationFiles {
+    const questions = new Set([run, ...runs].map((r) => r.triggerMsgId));
+    return pickFiles(
+      this.repo.listAttachmentsByThread(run.threadId).filter((a) => questions.has(a.messageId)),
+      run.triggerMsgId,
+      fileTextLimit(this.config.contextBudgetTokens),
+    );
   }
 
   /** What the agent may use on the turn that starts now, checked against the owner's current limits. */
@@ -6578,9 +6612,9 @@ export class OrchestrationEngine {
     return new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 409 });
   }
 
+  /** The pictures of the message that a run answers. Text files are part of every prompt instead. */
   private attachmentsOf(run: RunRecord): AttachmentRecord[] | undefined {
-    const stored = run.triggerMsgId ? this.repo.listAttachmentsByMessage(run.triggerMsgId) : [];
-    return stored.length > 0 ? stored : undefined;
+    return picturesAmong(run.triggerMsgId ? this.repo.listAttachmentsByMessage(run.triggerMsgId) : []);
   }
 
   // --- Retrying one step of a finished team run ------------------------------------
@@ -6881,6 +6915,11 @@ export class OrchestrationEngine {
     });
   }
 
+  /** A retry in an older run sees the conversation as it was then. */
+  private runsUpTo(run: RunRecord): RunRecord[] {
+    return this.repo.listRuns(run.threadId, 100).filter((r) => r.startedAt <= run.startedAt);
+  }
+
   private buildContextForThread(
     thread: ThreadRecord,
     currentPrompt: string,
@@ -6893,10 +6932,7 @@ export class OrchestrationEngine {
     const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
     const latestSummary = this.repo.getLatestThreadSummary(thread.id);
     const current = this.repo.getRun(currentRunId);
-    // A retry in an older run sees the conversation as it was then.
-    const runs = this.repo
-      .listRuns(thread.id, 100)
-      .filter((run) => !current || run.startedAt <= current.startedAt);
+    const runs = current ? this.runsUpTo(current) : this.repo.listRuns(thread.id, 100);
     const messages = this.repo.listMessages(thread.id);
 
     return assembleThreadContext({
@@ -6908,6 +6944,7 @@ export class OrchestrationEngine {
       messages,
       currentPrompt,
       currentRunId,
+      ...(current ? { fileBlocks: fenceFiles(this.filesFor(current, runs)) } : {}),
       volatileBlocks,
       budgetTokens,
       ...(nonce ? { nonce } : {}),

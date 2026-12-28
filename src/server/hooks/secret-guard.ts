@@ -123,7 +123,7 @@ export type SecretGuardHookFn = (
  * - `'redact'`: replaces matched secrets with `[REDACTED:<type>]` and attaches a notice.
  * - `'warn'`: allows the turn unchanged and attaches a warning notice.
  */
-export function createSecretGuardHook(mode: SecretGuardMode): SecretGuardHookFn {
+export function createSecretGuardHook(mode: SecretGuardMode, what = 'This text'): SecretGuardHookFn {
   const validatedMode = SecretGuardModeSchema.parse(mode);
 
   return (ctx: BeforeTurnContext): InterceptHookResult<BeforeTurnMutation> => {
@@ -142,7 +142,7 @@ export function createSecretGuardHook(mode: SecretGuardMode): SecretGuardHookFn 
       return {
         action: 'veto',
         code: ERROR_CODES.SECRET_DETECTED,
-        message: `This text seems to contain a secret (${found}), so it was not sent.`,
+        message: `${what} seems to contain a secret (${found}), so it was not sent.`,
         status: 422,
         retryable: false,
         actionHint: getActionHint(ERROR_CODES.SECRET_DETECTED),
@@ -154,26 +154,28 @@ export function createSecretGuardHook(mode: SecretGuardMode): SecretGuardHookFn 
       return {
         action: 'allow',
         prompt: redactedText,
-        notice: `This text seemed to contain a secret (${found}). AI-Collab took it out before sending.`,
+        notice: `${what} seemed to contain a secret (${found}). AI-Collab took it out before sending.`,
       };
     }
 
     return {
       action: 'allow',
-      notice: `This text seems to contain a secret (${found}). It was sent as it is.`,
+      notice: `${what} seems to contain a secret (${found}). It was sent as it is.`,
     };
   };
 }
 
 /**
- * Applies the outbound secret guardrail to stored user text (Room Briefs, profiles, retries).
+ * Applies the outbound secret guardrail to stored user text (Room Briefs, profiles, files, retries).
  * Throws `AppError(SECRET_DETECTED)` in `block` mode; redacts in `redact` mode.
+ * `what` starts the message to the owner and names the text it is about.
  */
 export function applySecretGuardToStoredText(
   text: string,
   mode: SecretGuardMode,
+  what?: string,
 ): { text: string; notice?: string } {
-  const hook = createSecretGuardHook(mode);
+  const hook = createSecretGuardHook(mode, what);
   const result = hook({
     threadId: 'stored-text',
     prompt: text,

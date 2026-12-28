@@ -638,6 +638,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
         grokHomeDir: this.config.paths.grokHomeDir,
+        codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: agyHomeDir,
         projectDir: req.access?.projectDir,

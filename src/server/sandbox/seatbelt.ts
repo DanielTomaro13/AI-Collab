@@ -23,8 +23,9 @@ export interface WrapWithSeatbeltOptions {
   provider: ProviderId;
   sandboxDir: string;
   appDataDir: string;
-  /** Grok's isolated home when it lives outside `appDataDir`. */
+  /** The isolated homes of Grok and ChatGPT when they live outside `appDataDir`. */
   grokHomeDir?: string;
+  codexHomeDir?: string;
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
@@ -349,10 +350,10 @@ function resolveSiblingDenyDirs(
   provider: ProviderId,
   realAppDataDir: string,
   grokDir: string,
+  codexDir: string,
 ): [string, string, string] {
   const claudeDir = canonicalizePath(path.join(realAppDataDir, 'claude-home'));
   const antigravityDir = canonicalizePath(path.join(realAppDataDir, 'antigravity-home'));
-  const codexDir = canonicalizePath(path.join(realAppDataDir, 'codex-home'));
 
   switch (provider) {
     case 'claude':
@@ -524,6 +525,7 @@ export function buildSeatbeltParams(opts: {
   sandboxDir: string;
   appDataDir: string;
   grokHomeDir?: string;
+  codexHomeDir?: string;
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
@@ -545,6 +547,7 @@ export function buildSeatbeltParams(opts: {
   const realAppDataDir = assertSafeParamValue('APP_DATA_DIR', canonicalizePath(opts.appDataDir));
   const realRepoDir = assertSafeParamValue('REPO_DIR', canonicalizePath(opts.repoDir));
   const realGrokHomeDir = canonicalizePath(opts.grokHomeDir ?? path.join(realAppDataDir, 'grok-home'));
+  const realCodexHomeDir = canonicalizePath(opts.codexHomeDir ?? path.join(realAppDataDir, 'codex-home'));
 
   if (
     isEqualOrParentDir(realProviderWriteDir, realAppDataDir) ||
@@ -571,6 +574,7 @@ export function buildSeatbeltParams(opts: {
     opts.provider,
     realAppDataDir,
     realGrokHomeDir,
+    realCodexHomeDir,
   );
   const extra = extraProviderPaths(opts.provider, realHomeDir);
 

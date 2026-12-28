@@ -15,7 +15,9 @@ interface FullscreenSheetProps {
 
 export function FullscreenSheet({ item, onClose, onToast, children }: FullscreenSheetProps) {
   const dialogRef = useSheet(item !== null);
-  const [wrapLines, setWrapLines] = useState(false);
+  const [wraps, setWraps] = useState({ code: false, file: true });
+  const textKind = item?.kind === 'code' || item?.kind === 'file' ? item.kind : null;
+  const wrapLines = textKind !== null && wraps[textKind];
   const [zoomed, setZoomed] = useState(false);
   useEffect(() => setZoomed(false), [item]);
 
@@ -56,13 +58,13 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
               Zoom in
             </button>
           )}
-          {item?.kind === 'code' && (
+          {textKind && (
             <>
               <button
                 type="button"
                 className={wrapLines ? 'pill-btn active' : 'pill-btn'}
                 aria-pressed={wrapLines}
-                onClick={() => setWrapLines((w) => !w)}
+                onClick={() => setWraps((w) => ({ ...w, [textKind]: !w[textKind] }))}
               >
                 Wrap lines
               </button>
@@ -84,9 +86,10 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
       </div>
 
       <div className="sheet-body">
-        {item?.kind === 'code' && (
+        {item?.note && <p className="option-card-desc">{item.note}</p>}
+        {textKind && (
           <pre className={wrapLines ? 'fullscreen-code-pre wrap' : 'fullscreen-code-pre'}>
-            <code>{item.codeText ?? ''}</code>
+            <code>{item?.codeText ?? ''}</code>
           </pre>
         )}
         {item?.kind === 'image' && item.imageUrl && (

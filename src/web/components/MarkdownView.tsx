@@ -3,9 +3,12 @@ import { renderSafeMarkdown } from '../lib/markdown.js';
 import type { StepRef } from '../lib/work.js';
 
 export interface FullscreenContent {
-  kind: 'code' | 'table' | 'markdown' | 'image';
+  /** A `file` is text like `code`, but its lines are wrapped until the owner changes that. */
+  kind: 'code' | 'file' | 'table' | 'markdown' | 'image';
   title: string;
   codeText?: string;
+  /** Shown above the text of a file. */
+  note?: string;
   tableHtml?: string;
   markdown?: string;
   imageUrl?: string;

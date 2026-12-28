@@ -3,7 +3,7 @@
  * only from the environment prepared by `server.ts`; no `.env` file is read.
  *
  * It uses `loadConfig()` and `startServer({ config })`, so it also works with
- * checkouts older than the AI_COLLAB_GROK_HOME_DIR setting.
+ * checkouts older than the settings for the login folders of Grok and ChatGPT.
  */
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,6 +21,8 @@ async function main(): Promise<void> {
   const config = loadConfig(undefined, { envFilePath: null });
   const grokHome = process.env.AI_COLLAB_GROK_HOME_DIR;
   if (grokHome) config.paths.grokHomeDir = grokHome;
+  const codexHome = process.env.AI_COLLAB_CODEX_HOME_DIR;
+  if (codexHome) config.paths.codexHomeDir = codexHome;
 
   const server = await startServer({ config, skipStartupQr: true });
   process.once('disconnect', () => {

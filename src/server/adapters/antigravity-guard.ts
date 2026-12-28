@@ -24,11 +24,11 @@ const PATH_KEY = /path|dir|folder|file|uri/i;
 const PATTERN_KEY = /pattern|query|glob|regex|include|exclude|name|type/i;
 // Words to look for are free text. A pattern for file names must not lead out of the folder.
 const SEARCH_TEXT_KEY = /query|regex/i;
-const LEADS_OUT = /^(\\/|~|file:)|(^|\\/)\\.\\.(\\/|$)/;
+const LEADS_OUT = /^\\s*(\\/|~|file:)|(^|\\/)\\.\\.(\\/|$)/i;
 const record = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
 
-function closed(folder, target) {
-  const file = target.replace(/^file:\\/\\//, '');
+// Takes the plain path of a file or folder, not an address such as file://.
+function closed(folder, file) {
   if (!path.isAbsolute(file)) return 'give the full path of something inside ' + folder + '.';
   let root;
   let real;

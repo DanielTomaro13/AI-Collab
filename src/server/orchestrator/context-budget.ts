@@ -381,6 +381,8 @@ export interface AssembleThreadContextOptions {
   messages: readonly MessageRecord[];
   currentPrompt: string;
   currentRunId?: string;
+  /** Files that the user added to this conversation, each in a block of its own. */
+  fileBlocks?: readonly string[];
   /** Additional volatile blocks appended after the current prompt (e.g., `<peer_output>`). */
   volatileBlocks?: readonly string[];
   budgetTokens: number;
@@ -406,9 +408,10 @@ export interface AssembledContext {
  *   2. `<project_brief>` (if selected, capped at 4,000 chars)
  *   3. `<room_brief>` (read-only `thread.briefMd`, capped at 6,000 chars, EXEMPT from compaction)
  *   4. `<thread_summary>` (latest persisted structured summary, if present, capped at 8,000 chars)
- *   5. Recent turns (Tier 2 Consensus Carryover, whole while they fit the remaining budget,
+ *   5. `<attached_file>` blocks, EXEMPT from compaction (`attached-files.ts` keeps them small enough)
+ *   6. Recent turns (Tier 2 Consensus Carryover, whole while they fit the remaining budget,
  *      shortened then dropped oldest-first when they do not)
- *   6. Current user prompt + any `<peer_output>` / volatile blocks
+ *   7. Current user prompt + any `<peer_output>` / volatile blocks
  */
 export function assembleThreadContext(opts: AssembleThreadContextOptions): AssembledContext {
   const staticSections: string[] = [];
@@ -442,10 +445,13 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
     staticSections.push(fenceTaggedBlock('thread_summary', capped));
   }
 
+  // 5. <attached_file>
+  staticSections.push(...(opts.fileBlocks ?? []));
+
   const staticText = staticSections.join(SECTION_SEPARATOR);
   const staticTokens = estimateTokens(staticText);
 
-  // 6. Volatile section (Current Prompt + optional peer/relay/steer blocks)
+  // 7. Volatile section (Current Prompt + optional peer/relay/steer blocks)
   const volatileSections: string[] = [];
   if (opts.currentPrompt.trim().length > 0) {
     volatileSections.push(
@@ -464,7 +470,7 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
   const volatileText = volatileSections.join(SECTION_SEPARATOR);
   const volatileTokens = estimateTokens(volatileText);
 
-  // 5. Recent turns (Tier 2 Consensus Carryover) fitted inside remaining budget
+  // 6. Recent turns (Tier 2 Consensus Carryover) fitted inside remaining budget
   const allTurns = buildCarryoverTurns({
     runs: opts.runs,
     messages: opts.messages,
