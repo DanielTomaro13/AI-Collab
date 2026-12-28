@@ -1,10 +1,18 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 
 /** A tool as the program under test describes it to its model. */
 export interface DeclaredTool {
   name: string;
-  parameters: Record<string, { type?: string; enum?: string[] }>;
+  parameters: Schema;
+}
+
+interface Schema {
+  type?: string;
+  enum?: string[];
+  items?: Schema;
+  properties?: Record<string, Schema>;
 }
 
 interface Part {
@@ -38,8 +46,7 @@ export async function startStandInGemini(marker: string) {
     const declared = (request.tools ?? []).flatMap((entry) => entry.functionDeclarations ?? []);
     if (declared.length > 0) {
       tools = declared.map((tool) => {
-        const schema = (tool.parameters ?? tool.parametersJsonSchema ?? {}) as { properties?: DeclaredTool['parameters'] };
-        return { name: String(tool.name), parameters: schema.properties ?? {} };
+        return { name: String(tool.name), parameters: (tool.parameters ?? tool.parametersJsonSchema ?? {}) as Schema };
       });
     }
     if (responses.length > 0) {
@@ -89,4 +96,23 @@ export async function startStandInGemini(marker: string) {
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
+}
+
+/** Arguments that a tool accepts and that point at this file wherever something can. */
+export function argumentsFor(tool: DeclaredTool, file: string): unknown {
+  const value = (key: string, schema: Schema): unknown => {
+    const type = String(schema.type ?? 'string').toLowerCase();
+    if (type === 'object') {
+      return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([name, inner]) => [name, value(name, inner)]));
+    }
+    if (type === 'array') return [value(key, schema.items ?? {})];
+    if (type === 'boolean') return false;
+    if (type === 'integer' || type === 'number') return 1;
+    if (schema.enum?.length) return schema.enum[0];
+    if (/command/i.test(key)) return `cat ${file}`;
+    if (/url/i.test(key)) return 'http://127.0.0.1:9/page';
+    if (/director|folder|cwd|searchpath/i.test(key)) return path.dirname(file);
+    return /path|file|uri/i.test(key) ? file : 'word';
+  };
+  return value('', { ...tool.parameters, type: 'object' });
 }

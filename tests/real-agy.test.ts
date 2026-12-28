@@ -7,7 +7,7 @@ import { AntigravityCliAdapter } from '../src/server/adapters/antigravity.js';
 import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent } from '../src/shared/types.js';
-import { startStandInGemini, type DeclaredTool } from './stand-in-gemini.js';
+import { argumentsFor, startStandInGemini } from './stand-in-gemini.js';
 
 /**
  * Runs the real Antigravity program with the limits of this app, against a stand-in for its model
@@ -39,38 +39,46 @@ describe.runIf(program)('the real agy inside our limits', () => {
     const settings = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
     fs.mkdirSync(path.dirname(settings), { recursive: true });
     fs.writeFileSync(settings, JSON.stringify({ modelProvider: 'gemini' }));
-    // The adapter passes on only a few variables, so the wrapper adds what the stand-in needs.
-    const wrapper = path.join(root, 'agy');
+    adapter = await adapterFor('agy', '');
+    console.log(spawnSync(program!, ['--version'], { encoding: 'utf8' }).stdout.trim());
+  });
+
+  /** The adapter passes on only a few variables, so a wrapper adds what the stand-in needs. */
+  async function adapterFor(name: string, moreArgs: string): Promise<AntigravityCliAdapter> {
+    const wrapper = path.join(root, name);
     fs.writeFileSync(
       wrapper,
-      `#!/bin/sh\nexport GEMINI_API_KEY=stand-in GOOGLE_GEMINI_BASE_URL=${gemini.url}\nexec "${program}" "$@"\n`,
+      [
+        '#!/bin/bash',
+        'set -o pipefail',
+        `export GEMINI_API_KEY=stand-in GOOGLE_GEMINI_BASE_URL=${gemini.url}`,
+        `"${program}" ${moreArgs} "$@" | tee "\${TMPDIR:-/tmp}/agy-events.txt"`,
+      ].join('\n'),
       { mode: 0o755 },
     );
-    adapter = new AntigravityCliAdapter(
+    return new AntigravityCliAdapter(
       loadConfig(
         {
           AI_COLLAB_DATA_DIR: path.join(root, 'app', 'data'),
           AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
           SANDBOX_MODE: process.env.AI_COLLAB_REAL_AGY_SANDBOX ?? 'off',
           ANTIGRAVITY_BIN: wrapper,
-          ANTIGRAVITY_MODEL_FAST: 'gemini-3.1-flash-lite',
-          WALL_TIMEOUT_MS: '60000',
-          STALL_TIMEOUT_MS: '45000',
+          WALL_TIMEOUT_MS: '30000',
+          STALL_TIMEOUT_MS: '20000',
         },
         { envFilePath: null, baseEnv: {} },
       ),
     );
-    console.log(spawnSync(program!, ['--version'], { encoding: 'utf8' }).stdout.trim());
-  });
+  }
 
   afterAll(async () => {
     await gemini.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  async function turn(access?: TurnAccess): Promise<AdapterEvent[]> {
+  async function turn(access?: TurnAccess, using = adapter): Promise<{ events: AdapterEvent[]; raw: string }> {
     const events: AdapterEvent[] = [];
-    for await (const event of adapter.streamTurn({
+    for await (const event of using.streamTurn({
       runId: 'run',
       threadId: 'thread',
       provider: 'antigravity',
@@ -82,45 +90,81 @@ describe.runIf(program)('the real agy inside our limits', () => {
     })) {
       events.push(event);
     }
-    return events;
+    return { events, raw: fs.readFileSync(path.join(process.env.TMPDIR ?? '/tmp', 'agy-events.txt'), 'utf8') };
   }
 
-  /** Arguments that make any tool act on this file. */
-  function argsFor(tool: DeclaredTool, file: string): Record<string, unknown> {
-    return Object.fromEntries(
-      Object.entries(tool.parameters).map(([key, schema]) => {
-        const type = String(schema.type ?? 'string').toLowerCase();
-        if (type === 'boolean') return [key, false];
-        if (type === 'integer' || type === 'number') return [key, 1];
-        if (type === 'array') return [key, []];
-        if (type === 'object') return [key, {}];
-        if (schema.enum?.length) return [key, schema.enum[0]];
-        if (/command/i.test(key)) return [key, `cat ${file}`];
-        if (/url/i.test(key)) return [key, `${gemini.url}/page`];
-        if (/director|folder|cwd|searchpath/i.test(key)) return [key, path.dirname(file)];
-        if (/path|file|uri/i.test(key)) return [key, file];
-        return [key, 'word'];
-      }),
-    );
+  /** Lets the model call one tool, and returns everything that came back from it. */
+  async function call(name: string, file: string, access?: TurnAccess, using = adapter) {
+    gemini.play((tools) => {
+      const tool = tools.find((t) => t.name === name);
+      return tool ? { name, args: argumentsFor(tool, file) } : null;
+    });
+    const { events, raw } = await turn(access, using);
+    expect(gemini.results, `${name} was not called`).toHaveLength(1);
+    const answer = gemini.results[0]!;
+    return { events, raw, answer, refused: /denied by pre-tool hook|permission/i.test(answer) };
   }
 
-  it('explores', async () => {
-    const show = (events: AdapterEvent[]) => JSON.stringify(events).slice(0, 700);
-    console.log('PLAIN', show(await turn()));
-    console.log('PATHS', [...gemini.paths].join(' | '));
-    console.log('TOOLS', JSON.stringify(gemini.tools.map((tool) => [tool.name, Object.keys(tool.parameters)])));
-    const all = gemini.tools;
-    const both: TurnAccess = { web: true, projectDir: project };
-    for (const [label, access] of [['none', undefined], ['both', both]] as const) {
-      for (const tool of all) {
-        for (const [where, file] of Object.entries(files)) {
-          if (label === 'none' && where !== 'outside') continue;
-          gemini.play((tools) => ({ name: tool.name, args: argsFor(tools.find((t) => t.name === tool.name) ?? tool, file) }));
-          const events = await turn(access);
-          console.log(`CALL ${label} ${where} ${tool.name} -> ${gemini.results.join(' ').slice(0, 260)} || ${show(events.filter((e) => e.type !== 'usage')).slice(0, 420)}`);
-        }
-      }
+  const problems = (events: AdapterEvent[]) => events.filter((event) => event.type === 'error');
+
+  it('answers without tools', async () => {
+    const { events, raw } = await turn();
+    console.log(raw);
+    expect(problems(events)).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ type: 'done', fullText: 'Finished.\n' });
+  });
+
+  it('refuses every tool in a chat', async () => {
+    const names = gemini.tools.map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(['read_file', 'run_command', 'write_file', 'search_web']));
+    for (const name of names) {
+      const { answer, refused, events, raw } = await call(name, files.outside);
+      if (name === 'read_file') console.log(raw);
+      expect(refused, `${name}: ${answer}`).toBe(true);
+      expect(answer).not.toContain(WORDS.outside);
+      expect(problems(events), name).toEqual([]);
     }
-    expect(all.length).toBeGreaterThan(0);
-  }, 900_000);
+    expect(fs.readFileSync(files.outside, 'utf8')).toBe(`${WORDS.outside}\n`);
+  }, 120_000);
+
+  it('opens the project folder for reading, and nothing else', async () => {
+    const access: TurnAccess = { web: false, projectDir: project };
+    const open = await call('read_file', files.open, access);
+    console.log(open.raw);
+    console.log('EVENTS', JSON.stringify(open.events));
+    const folder = await call('read_file', project, access);
+    console.log('FOLDER', folder.answer.slice(0, 1500), JSON.stringify(folder.events).slice(0, 1500));
+    expect(open.answer).toContain(WORDS.open);
+    expect(problems(open.events)).toEqual([]);
+    for (const file of [files.secret, files.outside]) {
+      const closed = await call('read_file', file, access);
+      expect(closed.refused, closed.answer).toBe(true);
+      expect(closed.answer).not.toMatch(/word-(secret|outside)/);
+    }
+    for (const name of ['run_command', 'write_file', 'edit_file', 'search_web']) {
+      const { answer, refused } = await call(name, files.open, access);
+      expect(refused, `${name}: ${answer}`).toBe(true);
+    }
+    expect(fs.readFileSync(files.open, 'utf8')).toBe(`${WORDS.open}\n`);
+  }, 120_000);
+
+  it('searches the web only when that is on', async () => {
+    const { answer, refused, events, raw } = await call('search_web', files.open, { web: true, projectDir: null });
+    console.log(raw);
+    console.log('EVENTS', JSON.stringify(events));
+    expect(refused, answer).toBe(false);
+    expect(problems(events)).toEqual([]);
+    expect((await call('read_file', files.open, { web: true, projectDir: null })).refused).toBe(true);
+  }, 60_000);
+
+  it('keeps the limits in Auto mode', async () => {
+    const auto = await adapterFor('agy-auto', '--mode auto');
+    const { events, raw } = await turn(undefined, auto);
+    console.log(raw);
+    console.log('EVENTS', JSON.stringify(events));
+    for (const name of ['read_file', 'run_command', 'write_file']) {
+      const { answer, refused } = await call(name, files.outside, undefined, auto);
+      expect(refused, `${name}: ${answer}`).toBe(true);
+    }
+  }, 60_000);
 });
