@@ -208,38 +208,54 @@ test.describe('Team runs', () => {
   });
 });
 
-test('the newest text stays in view while several agents write at once', async ({ page }) => {
+test('the question stays on screen until the owner goes down to the newest text', async ({ page }) => {
   const agents = ['claude', 'grok', 'codex', 'antigravity'] as const;
   await openFake(
     page,
     teamConversation({
       runs: [fakeRun({ mode: 'parallel', selectedAgents: [...agents] })],
-      messages: agents.map((agentId) => fakeMessage({ id: agentId, agentId, status: 'streaming' })),
+      messages: [
+        ...teamConversation().messages,
+        ...agents.map((agentId) => fakeMessage({ id: agentId, agentId, status: 'streaming' })),
+      ],
     }),
   );
   await expect(page.getByText('Thinking…')).toHaveCount(4);
   const feed = page.locator('main.feed-container');
   const leftBelow = () => feed.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   // More text arrives between two scroll events than counts as the end of the page.
-  await emitAll(
-    page,
-    Array.from({ length: 60 }, (_, i) => ({
-      type: 'message.delta' as const,
-      payload: {
-        messageId: agents[i % agents.length],
-        text: `Paragraph ${i}. ${'word '.repeat(60)}\n\n`,
-      },
-    })),
-    5,
-  );
-  await expect(page.getByText(/^Paragraph 59\./)).toBeAttached();
+  const write = async (from: number) => {
+    await emitAll(
+      page,
+      Array.from({ length: 40 }, (_, i) => ({
+        type: 'message.delta' as const,
+        payload: {
+          messageId: agents[i % agents.length],
+          text: `Paragraph ${from + i}. ${'word '.repeat(60)}\n\n`,
+        },
+      })),
+      5,
+    );
+    await expect(page.getByText(new RegExp(`^Paragraph ${from + 39}\\.`))).toBeAttached();
+  };
+
+  await write(0);
+  // Reading starts at the question. The text goes on below, and a button says so.
+  await expect(page.locator('.user-bubble').last()).toBeInViewport({ ratio: 1 });
+  const newText = page.getByRole('button', { name: /New text/ });
+  await newText.click();
+  await expect.poll(leftBelow).toBeLessThanOrEqual(2);
+  await expect(newText).toHaveCount(0);
+
+  // From there on the end is followed.
+  await write(40);
   await expect.poll(leftBelow).toBeLessThanOrEqual(2);
 
   // Scrolling up holds the page still, and says when there is more.
   await feed.evaluate((el) => el.scrollBy(0, -600));
   await expect.poll(leftBelow).toBeGreaterThan(500);
   await emit(page, 'message.delta', { messageId: 'claude', text: 'One more line.' });
-  await expect(page.getByRole('button', { name: /New text/ })).toBeVisible();
+  await expect(newText).toBeVisible();
   expect(await leftBelow()).toBeGreaterThan(500);
 });
 

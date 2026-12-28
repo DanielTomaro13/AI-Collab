@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   MessageRecord,
   PlanDecision,
@@ -19,7 +19,9 @@ import {
   readRunRouteDecision,
   selectDefaultAgentsFromHealth,
   type ComposerIntent,
+  type TurnGroup,
 } from '../lib/format.js';
+import { useStableCallbacks } from '../lib/hooks.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -28,17 +30,8 @@ import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 
-interface FeedProps {
-  load: 'loading' | 'ready' | 'failed';
-  onReload: () => void;
-  runs: RunRecord[];
-  rounds: RunRoundRecord[];
-  messages: MessageRecord[];
-  workItems: WorkItemRecord[];
-  providers: ProviderHealth[];
-  escalatingRunId?: string | null;
-  planWait?: PlanWait | null;
-  onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
+/** What the owner can do inside of one turn. */
+interface TurnActions {
   onExpand: (item: FullscreenContent) => void;
   onProceedRun: (runId: string) => void;
   onAddCouncilRound: (runId: string) => void;
@@ -57,6 +50,42 @@ interface FeedProps {
   onToast: (msg: string) => void;
 }
 
+interface FeedProps extends TurnActions {
+  load: 'loading' | 'ready' | 'failed';
+  onReload: () => void;
+  runs: RunRecord[];
+  rounds: RunRoundRecord[];
+  messages: MessageRecord[];
+  workItems: WorkItemRecord[];
+  providers: ProviderHealth[];
+  escalatingRunId?: string | null;
+  planWait?: PlanWait | null;
+  onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
+}
+
+const PRESETS: ReadonlyArray<{ intent: ComposerIntent; title: string; text: string }> = [
+  {
+    intent: 'team',
+    title: MODE_LABELS.collaborate.label,
+    text: 'They share the work, for a plan or a long report',
+  },
+  {
+    intent: 'council',
+    title: MODE_LABELS.council.label,
+    text: 'They argue it out, for a hard decision',
+  },
+  {
+    intent: 'parallel',
+    title: MODE_LABELS.parallel.label,
+    text: 'You compare their answers yourself',
+  },
+  {
+    intent: 'relay',
+    title: MODE_LABELS.relay.label,
+    text: 'One writes, the next one improves it',
+  },
+];
+
 /** What is read out when a run ends, if not that the answer is ready. */
 const FINISHED_WORDS: Partial<Record<RunRecord['status'], string>> = {
   aborted: 'Stopped.',
@@ -64,17 +93,23 @@ const FINISHED_WORDS: Partial<Record<RunRecord['status'], string>> = {
   interrupted: 'Interrupted.',
 };
 
-export function Feed({
-  load,
-  onReload,
-  runs,
-  rounds,
-  messages,
+interface TurnBlockProps extends TurnActions {
+  turn: TurnGroup;
+  workItems: WorkItemRecord[];
+  providers: ProviderHealth[];
+  planWait: PlanWait | null;
+  escalating: boolean;
+  escalateAvailable: boolean;
+}
+
+/** One question with everything that was answered to it. */
+const TurnBlock = memo(function TurnBlock({
+  turn,
   workItems,
   providers,
-  escalatingRunId,
   planWait,
-  onApplyPreset,
+  escalating,
+  escalateAvailable,
   onExpand,
   onProceedRun,
   onAddCouncilRound,
@@ -91,18 +126,181 @@ export function Feed({
   onResolveDecision,
   onApplyBrief,
   onToast,
+}: TurnBlockProps) {
+  return (
+    <section className="turn-block">
+      {turn.promptMessage && (
+        <div className="user-bubble-wrap">
+          <div className="user-bubble">
+            <div>{turn.promptMessage.content}</div>
+            {turn.run && (
+              <div className="user-bubble-meta">
+                <span>
+                  {readRunRouteDecision(turn.run)?.policy === 'auto'
+                    ? 'Auto'
+                    : MODE_LABELS[turn.run.mode].label}
+                </span>
+                <span>·</span>
+                <span>{turn.run.quality === 'deep' ? 'Deep' : 'Fast'}</span>
+                <span>·</span>
+                <span>
+                  {(turn.run.selectedAgents ?? [])
+                    .map((a) => AGENT_META[a]?.name ?? a)
+                    .join(', ')}
+                </span>
+                {readRunAccess(turn.run) && (
+                  <>
+                    <span>·</span>
+                    <span>{readRunAccess(turn.run)}</span>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {turn.interjections.map((inj) => (
+        <div key={inj.id} className="interjection-pill">
+          <span className="interjection-label">Your note</span>
+          <span>{inj.content}</span>
+        </div>
+      ))}
+
+      {turn.run?.mode === 'collaborate' ? (
+        <CollaborateTurnView
+          run={turn.run}
+          rounds={turn.rounds}
+          messages={turn.messages}
+          workItems={workItems}
+          providers={providers}
+          planWait={planWait}
+          onDecidePlan={onDecidePlan}
+          onStopRun={onStopRun}
+          onExpand={onExpand}
+          onRetryMessage={onRetryMessage}
+          onToggleStar={onToggleStar}
+          onResolveDecision={onResolveDecision}
+          onApplyBrief={onApplyBrief}
+          onToast={onToast}
+        />
+      ) : turn.run?.mode === 'council' ? (
+        <CouncilTurnView
+          run={turn.run}
+          rounds={turn.rounds}
+          messages={turn.messages}
+          providers={providers}
+          onExpand={onExpand}
+          onProceed={onProceedRun}
+          onAddRound={onAddCouncilRound}
+          onSynthesize={onSynthesizeRun}
+          onRetryMessage={onRetryMessage}
+          onCancelAgent={onCancelAgent}
+          onToggleStar={onToggleStar}
+          onResolveDecision={onResolveDecision}
+          onApplyBrief={onApplyBrief}
+          onToast={onToast}
+        />
+      ) : turn.run?.mode === 'relay' ? (
+        <RelayTurnView
+          run={turn.run}
+          messages={turn.messages}
+          providers={providers}
+          onExpand={onExpand}
+          onRetryMessage={onRetryMessage}
+          onCancelAgent={onCancelAgent}
+          onToggleStar={onToggleStar}
+          onResumeRelay={onResumeRelay}
+          onToast={onToast}
+        />
+      ) : turn.run ? (
+        <ParallelTurnView
+          run={turn.run}
+          messages={turn.messages}
+          providers={providers}
+          escalating={escalating}
+          escalateAvailable={escalateAvailable}
+          onExpand={onExpand}
+          onRetryMessage={onRetryMessage}
+          onCancelAgent={onCancelAgent}
+          onToggleStar={onToggleStar}
+          onAddAgent={onAddAgentToRun}
+          onPromoteToCouncil={onPromoteToCouncil}
+          onEscalateToTeam={onEscalateToTeam}
+          onToast={onToast}
+        />
+      ) : (
+        turn.messages.map((msg) => (
+          <MessageCard
+            key={msg.id}
+            message={msg}
+            providerHealth={providers.find((p) => p.provider === msg.agentId)}
+            onExpand={onExpand}
+            onToggleStar={onToggleStar}
+            onToast={onToast}
+          />
+        ))
+      )}
+    </section>
+  );
+});
+
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((item, i) => item === b[i]);
+}
+
+/** Hands out the same turn as before when nothing in it changed, so it is not drawn again. */
+function useTurns(
+  runs: RunRecord[],
+  rounds: RunRoundRecord[],
+  messages: MessageRecord[]
+): TurnGroup[] {
+  const beforeRef = useRef<TurnGroup[]>([]);
+  return useMemo(() => {
+    const before = new Map(beforeRef.current.map((turn) => [turn.key, turn]));
+    const turns = groupThreadTurns(runs, rounds, messages).map((turn) => {
+      const old = before.get(turn.key);
+      const same =
+        old &&
+        old.run === turn.run &&
+        old.promptMessage === turn.promptMessage &&
+        sameItems(old.rounds, turn.rounds) &&
+        sameItems(old.messages, turn.messages) &&
+        sameItems(old.interjections, turn.interjections);
+      return same ? old : turn;
+    });
+    beforeRef.current = turns;
+    return turns;
+  }, [runs, rounds, messages]);
+}
+
+/** Closer to the end than this counts as being there. */
+const NEAR_END_PX = 72;
+
+const FeedView = memo(function FeedView({
+  load,
+  onReload,
+  runs,
+  rounds,
+  messages,
+  workItems,
+  providers,
+  escalatingRunId,
+  planWait,
+  onApplyPreset,
+  ...actions
 }: FeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** Shows what is new, unless the owner moved up to read. */
   const pinnedRef = useRef(true);
+  /** The owner went to the end, so the text is followed there. Otherwise the question stays on screen. */
+  const toTheEndRef = useRef(false);
   const lastTopRef = useRef(0);
   /** The run whose finished answer was put at its top: the rest below it is not news. */
   const placedRunRef = useRef<string | null>(null);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
-  const turns = useMemo(
-    () => groupThreadTurns(runs, rounds, messages),
-    [runs, rounds, messages]
-  );
+  const turns = useTurns(runs, rounds, messages);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -121,14 +319,16 @@ export function Feed({
     for (const m of messages) {
       totalLen += m.content.length + m.thinking.length;
     }
-    const waiting = runs.filter((run) => run.status === 'waiting_steer').length;
-    return `${turns.length}:${messages.length}:${totalLen}:${waiting}`;
+    // An error box or a paused run changes what is on screen without any new text.
+    const statuses = [...runs, ...messages].map((item) => item.status).join();
+    return `${turns.length}:${messages.length}:${totalLen}:${statuses}`;
   }, [turns.length, messages, runs]);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
     if (!el) return;
     pinnedRef.current = true;
+    toTheEndRef.current = true;
     setHasUnseenBelow(false);
     el.scrollTo({
       top: el.scrollHeight,
@@ -143,24 +343,43 @@ export function Feed({
   const readPosition = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 72;
-    if (nearEnd) pinnedRef.current = true;
-    else if (el.scrollTop < lastTopRef.current) pinnedRef.current = false;
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX;
+    if (nearEnd) {
+      pinnedRef.current = true;
+      if (el.scrollTop > lastTopRef.current) toTheEndRef.current = true;
+    } else if (el.scrollTop < lastTopRef.current) {
+      pinnedRef.current = false;
+      toTheEndRef.current = false;
+    }
     lastTopRef.current = el.scrollTop;
   }, []);
 
-  /** Shows the newest text, unless the owner is reading further up. */
-  const followEnd = useCallback(() => {
+  // A paused run waits for buttons at its end.
+  const needsOwner = latestRun?.status === 'paused_on_error' || latestRun?.status === 'waiting_steer';
+
+  /**
+   * Shows new text until the question reaches the top of the screen. From there the owner reads
+   * down at their own pace, unless they went to the end themselves.
+   */
+  const follow = useCallback(() => {
     readPosition();
     const el = scrollRef.current;
     if (!el || !pinnedRef.current) return;
-    el.scrollTop = el.scrollHeight;
+    let target = el.scrollHeight - el.clientHeight;
+    const question = el.querySelector('.turn-block:last-of-type');
+    if (question && !toTheEndRef.current && !needsOwner) {
+      const top = question.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      target = Math.min(target, el.scrollTop + top - 12);
+    }
+    if (target > el.scrollTop) el.scrollTop = target;
     lastTopRef.current = el.scrollTop;
-  }, [readPosition]);
+  }, [readPosition, needsOwner]);
 
   const handleScroll = () => {
     readPosition();
-    if (pinnedRef.current && hasUnseenBelow) setHasUnseenBelow(false);
+    const el = scrollRef.current;
+    if (!el || !hasUnseenBelow) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX) setHasUnseenBelow(false);
   };
 
   const [announcement, setAnnouncement] = useState('');
@@ -177,10 +396,13 @@ export function Feed({
     workingRunRef.current = null;
     setAnnouncement(FINISHED_WORDS[latestStatus] ?? 'The answer is ready.');
 
-    // A team's answer appears all at once: start reading at its top instead of its end.
+    // The final answer moves above everything that led to it: start reading at its top.
     const el = scrollRef.current;
-    const answer = el?.querySelector('.turn-block:last-of-type .synthesis-card');
-    if (!el || !answer || !pinnedRef.current || latestRun?.mode !== 'collaborate') return;
+    const first = { collaborate: '.synthesis-card', council: '.verdict-banner, .synthesis-card' };
+    const mode = latestRun?.mode;
+    if (!el || !pinnedRef.current || (mode !== 'collaborate' && mode !== 'council')) return;
+    const answer = el.querySelector('.turn-block:last-of-type')?.querySelector(first[mode]);
+    if (!answer) return;
     const top = answer.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
     if (el.scrollHeight - (el.scrollTop + top) <= el.clientHeight) return;
     pinnedRef.current = false;
@@ -189,25 +411,39 @@ export function Feed({
   }, [latestRunId, latestStatus, latestRun?.mode]);
 
   const empty = turns.length === 0;
+  const lastTurnKey = turns.at(-1)?.key;
+  const working = isRunActive(latestStatus);
+  const shownTurnRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (empty) {
+    const el = scrollRef.current;
+    if (!el) return;
+    // A new question, or the last one of another conversation, is always shown.
+    if (shownTurnRef.current !== lastTurnKey) {
+      shownTurnRef.current = lastTurnKey;
       pinnedRef.current = true;
+      toTheEndRef.current = false;
       setHasUnseenBelow(false);
-      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      el.scrollTop = 0;
+      lastTopRef.current = 0;
+    }
+    if (empty) {
+      el.scrollTop = 0;
       return;
     }
-    followEnd();
-    if (!pinnedRef.current && placedRunRef.current !== latestRunId) setHasUnseenBelow(true);
-  }, [contentSignature, empty, latestRunId, followEnd]);
+    follow();
+    const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const news = working || (!pinnedRef.current && placedRunRef.current !== latestRunId);
+    if (news && below > NEAR_END_PX) setHasUnseenBelow(true);
+  }, [contentSignature, empty, lastTurnKey, latestRunId, working, follow]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || empty || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(followEnd);
+    const observer = new ResizeObserver(follow);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [empty, followEnd]);
+  }, [empty, follow]);
 
   const agents = listAvailableAgents(providers);
   const defaultAgents = selectDefaultAgentsFromHealth(providers);
@@ -262,148 +498,31 @@ export function Feed({
             </div>
 
             <div className="preset-grid">
-              <button
-                type="button"
-                className="preset-card"
-                onClick={() => onApplyPreset('council', defaultAgents)}
-              >
-                <span className="preset-card-title">Work It Out</span>
-                <span className="preset-card-sub">They draft, criticise and settle on one answer</span>
-              </button>
-              <button
-                type="button"
-                className="preset-card"
-                onClick={() => onApplyPreset('parallel', defaultAgents)}
-              >
-                <span className="preset-card-title">Ask Everyone</span>
-                <span className="preset-card-sub">Compare their answers yourself</span>
-              </button>
-              <button
-                type="button"
-                className="preset-card"
-                onClick={() => onApplyPreset('relay', defaultAgents)}
-              >
-                <span className="preset-card-title">Relay</span>
-                <span className="preset-card-sub">One writes, the next one improves it</span>
-              </button>
+              {PRESETS.map(({ intent, title, text }) => (
+                <button
+                  key={intent}
+                  type="button"
+                  className="preset-card"
+                  onClick={() => onApplyPreset(intent, defaultAgents)}
+                >
+                  <span className="preset-card-title">{title}</span>
+                  <span className="preset-card-sub">{text}</span>
+                </button>
+              ))}
             </div>
           </section>
         ) : (
           turns.map((turn) => (
-            <section key={turn.key} className="turn-block">
-              {turn.promptMessage && (
-                <div className="user-bubble-wrap">
-                  <div className="user-bubble">
-                    <div>{turn.promptMessage.content}</div>
-                    {turn.run && (
-                      <div className="user-bubble-meta">
-                        <span>
-                          {readRunRouteDecision(turn.run)?.policy === 'auto'
-                            ? 'Auto'
-                            : MODE_LABELS[turn.run.mode].label}
-                        </span>
-                        <span>·</span>
-                        <span>{turn.run.quality === 'deep' ? 'Deep' : 'Fast'}</span>
-                        <span>·</span>
-                        <span>
-                          {(turn.run.selectedAgents ?? [])
-                            .map((a) => AGENT_META[a]?.shortName ?? a)
-                            .join(', ')}
-                        </span>
-                        {readRunAccess(turn.run) && (
-                          <>
-                            <span>·</span>
-                            <span>{readRunAccess(turn.run)}</span>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {turn.interjections.map((inj) => (
-                <div key={inj.id} className="interjection-pill">
-                  <span className="interjection-label">Your note</span>
-                  <span>{inj.content}</span>
-                </div>
-              ))}
-
-              {turn.run?.mode === 'collaborate' ? (
-                <CollaborateTurnView
-                  run={turn.run}
-                  rounds={turn.rounds}
-                  messages={turn.messages}
-                  workItems={workItems}
-                  providers={providers}
-                  planWait={planWait?.runId === turn.run.id ? planWait : null}
-                  onDecidePlan={onDecidePlan}
-                  onStopRun={onStopRun}
-                  onExpand={onExpand}
-                  onRetryMessage={onRetryMessage}
-                  onToggleStar={onToggleStar}
-                  onResolveDecision={onResolveDecision}
-                  onApplyBrief={onApplyBrief}
-                  onToast={onToast}
-                />
-              ) : turn.run?.mode === 'council' ? (
-                <CouncilTurnView
-                  run={turn.run}
-                  rounds={turn.rounds}
-                  messages={turn.messages}
-                  providers={providers}
-                  onExpand={onExpand}
-                  onProceed={onProceedRun}
-                  onAddRound={onAddCouncilRound}
-                  onSynthesize={onSynthesizeRun}
-                  onRetryMessage={onRetryMessage}
-                  onCancelAgent={onCancelAgent}
-                  onToggleStar={onToggleStar}
-                  onResolveDecision={onResolveDecision}
-                  onApplyBrief={onApplyBrief}
-                  onToast={onToast}
-                />
-              ) : turn.run?.mode === 'relay' ? (
-                <RelayTurnView
-                  run={turn.run}
-                  messages={turn.messages}
-                  providers={providers}
-                  onExpand={onExpand}
-                  onRetryMessage={onRetryMessage}
-                  onCancelAgent={onCancelAgent}
-                  onToggleStar={onToggleStar}
-                  onResumeRelay={onResumeRelay}
-                  onToast={onToast}
-                />
-              ) : turn.run ? (
-                <ParallelTurnView
-                  run={turn.run}
-                  messages={turn.messages}
-                  providers={providers}
-                  escalating={escalatingRunId === turn.run.id}
-                  escalateAvailable={!hasActiveRun && turn.run.id === latestRunId}
-                  onExpand={onExpand}
-                  onRetryMessage={onRetryMessage}
-                  onCancelAgent={onCancelAgent}
-                  onToggleStar={onToggleStar}
-                  onAddAgent={onAddAgentToRun}
-                  onPromoteToCouncil={onPromoteToCouncil}
-                  onEscalateToTeam={onEscalateToTeam}
-                  onToast={onToast}
-                />
-              ) : (
-                turn.messages.map((msg) => (
-                  <MessageCard
-                    key={msg.id}
-                    message={msg}
-                    providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
-                    onExpand={onExpand}
-                    onToggleStar={onToggleStar}
-                    onToast={onToast}
-                  />
-                ))
-              )}
-            </section>
+            <TurnBlock
+              key={turn.key}
+              turn={turn}
+              workItems={workItems}
+              providers={providers}
+              planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
+              escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
+              escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
+              {...actions}
+            />
           ))
         )}
       </div>
@@ -419,4 +538,9 @@ export function Feed({
       )}
     </main>
   );
+});
+
+/** Typing a message changes the page around the conversation, but not the conversation itself. */
+export function Feed(props: FeedProps) {
+  return <FeedView {...useStableCallbacks(props)} />;
 }

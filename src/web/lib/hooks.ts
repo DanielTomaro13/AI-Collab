@@ -13,6 +13,24 @@ export function useNow(running: boolean): number {
 }
 
 /**
+ * The same props with functions that stay the same and always call the latest ones, so that a
+ * component wrapped in `memo` is only drawn again when its data changed.
+ */
+export function useStableCallbacks<T extends object>(props: T): T {
+  const latest = useRef(props);
+  latest.current = props;
+  const stable = useRef<Partial<T>>({});
+  const result = { ...props };
+  for (const key of Object.keys(props) as Array<keyof T>) {
+    if (typeof props[key] !== 'function') continue;
+    stable.current[key] ??= ((...args: unknown[]) =>
+      (latest.current[key] as (...a: unknown[]) => unknown)(...args)) as T[keyof T];
+    result[key] = stable.current[key]!;
+  }
+  return result;
+}
+
+/**
  * Opens a native dialog as a modal sheet. The control that opened it gets the focus back when it
  * closes; Safari does not focus a button that is tapped, so the browser alone cannot do that.
  */
