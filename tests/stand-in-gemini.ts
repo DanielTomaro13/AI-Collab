@@ -12,6 +12,7 @@ interface Schema {
   type?: string;
   enum?: string[];
   items?: Schema;
+  minItems?: number | string;
   properties?: Record<string, Schema>;
 }
 
@@ -105,7 +106,7 @@ export function argumentsFor(tool: DeclaredTool, file: string): unknown {
     if (type === 'object') {
       return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([name, inner]) => [name, value(name, inner)]));
     }
-    if (type === 'array') return [value(key, schema.items ?? {})];
+    if (type === 'array') return Array.from({ length: Math.max(1, Number(schema.minItems ?? 1)) }, () => value(key, schema.items ?? {}));
     if (type === 'boolean') return false;
     if (type === 'integer' || type === 'number') return 1;
     if (schema.enum?.length) return schema.enum[0];
