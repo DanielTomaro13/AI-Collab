@@ -37,6 +37,7 @@ import {
   type ToolStep,
 } from './tool-use.js';
 import type { ProcessLifecycleCallbacks } from './types.js';
+import { claudeRateLimitWindows } from './usage-readings.js';
 
 const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -206,6 +207,10 @@ export function parseClaudeNdjsonLine(
             : undefined;
       const resetsAtMs = normalizeResetTimestampMs(info.resetsAt ?? info.resets_at);
       const message = typeof info.message === 'string' ? info.message : undefined;
+      const windows = claudeRateLimitWindows(info);
+      const utilization =
+        asFiniteNumber(info.utilization) ??
+        windows.find((w) => w.rateLimitType === rateLimitType)?.utilization;
 
       events.push({
         type: 'rate_limit',
@@ -213,7 +218,12 @@ export function parseClaudeNdjsonLine(
         ...(rateLimitType ? { rateLimitType } : {}),
         ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
         ...(message ? { message } : {}),
+        ...(utilization !== undefined ? { utilization } : {}),
       });
+      // The plan's other limits. They did not decide on this reply, so they are never 'limited'.
+      for (const w of windows) {
+        if (w.rateLimitType !== rateLimitType) events.push({ type: 'rate_limit', status: 'allowed', ...w });
+      }
       break;
     }
 

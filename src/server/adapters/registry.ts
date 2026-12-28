@@ -32,6 +32,8 @@ import type {
   ProcessLifecycleCallbacks,
   StreamWithControlOptions,
 } from './types.js';
+import { askPlan, canAskPlan, type RateLimitListener } from './usage.js';
+import type { UsageAnswer } from './usage-readings.js';
 
 export { parseClaudeNdjsonLine, parseAgyNdjsonLine, parseGrokNdjsonLine };
 
@@ -43,6 +45,8 @@ export interface AdapterRegistryOptions {
   circuitStore: CircuitStateStore;
   logger?: Logger;
   lifecycle?: ProcessLifecycleCallbacks;
+  /** Told about every plan reading that arrives while a subscription answers. */
+  onRateLimit?: RateLimitListener;
   semaphore?: ProviderSemaphore;
   circuitBreaker?: ProviderCircuitBreaker;
   circuitBreakerOptions?: CircuitBreakerOptions;
@@ -71,6 +75,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   private readonly config: AppConfig;
   private readonly logger?: Logger;
   private readonly lifecycle?: ProcessLifecycleCallbacks;
+  private readonly onRateLimit?: RateLimitListener;
   private readonly semaphore: ProviderSemaphore;
   private readonly circuitBreaker: ProviderCircuitBreaker;
   private readonly healthCacheTtlMs: number;
@@ -83,6 +88,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     this.config = opts.config;
     this.logger = opts.logger;
     this.lifecycle = opts.lifecycle;
+    this.onRateLimit = opts.onRateLimit;
     this.healthCacheTtlMs = opts.healthCacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS;
 
     this.semaphore =
@@ -253,6 +259,24 @@ export class AdapterRegistry implements AdapterRegistryLike {
 
   async getAllHealth(forceRefresh = false): Promise<ProviderHealth[]> {
     return Promise.all(PROVIDER_IDS.map((provider) => this.getHealth(provider, forceRefresh)));
+  }
+
+  canAskUsage(provider: ProviderId): boolean {
+    const primary = this.primaryAdapters[provider];
+    return primary.readUsage !== undefined || canAskPlan(provider, primary.transport);
+  }
+
+  async askUsage(provider: ProviderId): Promise<UsageAnswer> {
+    const primary = this.primaryAdapters[provider];
+    if (!primary.readUsage) {
+      return askPlan(provider, {
+        config: this.config,
+        ...(this.logger ? { logger: this.logger } : {}),
+        ...(this.lifecycle ? { lifecycle: this.lifecycle } : {}),
+      });
+    }
+    const windows = await primary.readUsage().catch(() => null);
+    return windows ? { windows } : { note: 'There are no figures right now.' };
   }
 
   peekCircuit(provider: ProviderId): { allowed: boolean; state: string } {
@@ -508,6 +532,9 @@ export class AdapterRegistry implements AdapterRegistryLike {
           return;
         }
 
+        if (ev.type === 'rate_limit' && activeAdapter.transport !== 'api') {
+          this.onRateLimit?.(request, ev);
+        }
         yield ev;
       }
     } finally {

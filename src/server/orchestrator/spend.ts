@@ -1,0 +1,57 @@
+import type { AdapterEvent, ProviderId, TokenUsage } from '../../shared/types.js';
+
+/**
+ * US dollars per million tokens [input, output], from LiteLLM's public price list, December 2026.
+ * The APIs report tokens, not a price, and the spending caps need one. A model that is not listed
+ * counts at the `other` price, which is high on purpose: a cap should trip early rather than late.
+ */
+const API_PRICES: Partial<
+  Record<ProviderId, { models: ReadonlyArray<readonly [RegExp, number, number]>; other: readonly [number, number] }>
+> = {
+  claude: { models: [[/haiku/, 1, 5], [/sonnet/, 3, 15]], other: [15, 75] },
+  antigravity: {
+    models: [[/^gemini-2\.5-flash/, 0.3, 2.5], [/^gemini-2\.5-pro/, 1.25, 10], [/flash|hydrogen/, 1.5, 9]],
+    other: [4, 20],
+  },
+  grok: { models: [[/^grok-4\.[5-7]/, 2, 6]], other: [3, 15] },
+};
+
+function apiCostUsd(provider: ProviderId, model: string, usage: TokenUsage): number {
+  if (usage.costUsd !== undefined) return usage.costUsd;
+  const prices = API_PRICES[provider];
+  if (!prices) return 0;
+  const listed = prices.models.find(([name]) => name.test(model.toLowerCase()));
+  const [input, output] = listed ? [listed[1], listed[2]] : prices.other;
+  return ((usage.inputTokens ?? 0) * input + (usage.outputTokens ?? 0) * output) / 1e6;
+}
+
+/**
+ * What one turn costs in money. A subscription turn costs nothing: the price its CLI reports is an
+ * estimate of what the same tokens would cost through the API. The registry can switch to the API
+ * while a turn is running, so only the events say which one answered.
+ */
+export class TurnBill {
+  /** The API model that is answering now, or null while a subscription answers. */
+  private model: string | null = null;
+  private usage: TokenUsage = {};
+  /** Paid attempts of this turn that have ended. */
+  private earlierUsd: number | null = null;
+
+  constructor(private readonly provider: ProviderId) {}
+
+  add(event: AdapterEvent): void {
+    if (event.type === 'init') {
+      this.earlierUsd = this.paidUsd;
+      this.model = event.transport === 'api' ? event.model : null;
+      this.usage = {};
+    } else if (event.type === 'usage' || event.type === 'done') {
+      this.usage = { ...this.usage, ...event.usage };
+    }
+  }
+
+  /** Null when only a subscription was used. */
+  get paidUsd(): number | null {
+    if (this.model === null) return this.earlierUsd;
+    return (this.earlierUsd ?? 0) + apiCostUsd(this.provider, this.model, this.usage);
+  }
+}

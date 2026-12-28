@@ -40,6 +40,8 @@ export interface RunNdjsonProcessOptions {
   args: string[];
   cwd: string;
   prompt: string;
+  /** For programs that exit when stdin closes. Leaving the loop over the events ends them. */
+  keepStdinOpen?: boolean;
   runId: string;
   messageId?: string;
   provider: ProviderId;
@@ -445,7 +447,8 @@ export async function* runNdjsonProcess(
     child.stdin.on('error', () => {
       // Ignore EPIPE / ERR_STREAM_DESTROYED when a child exits before reading stdin.
     });
-    child.stdin.end(opts.prompt, 'utf8');
+    if (opts.keepStdinOpen) child.stdin.write(opts.prompt, 'utf8');
+    else child.stdin.end(opts.prompt, 'utf8');
   }
 
   const finalize = (code: number | null, sig: NodeJS.Signals | null): void => {

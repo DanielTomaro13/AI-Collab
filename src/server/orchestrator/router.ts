@@ -17,6 +17,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
+import { steerByUsage } from './lead.js';
 import { PROVIDER_DISPLAY_NAMES, extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
 
@@ -670,6 +671,13 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
 
   const healthyIds = healthy.map((h) => h.id);
   const healthById = new Map(healthy.map((h) => [h.id, h.health]));
+  const steer = (route: RouteDecision): RouteDecision =>
+    steerByUsage(route, {
+      prompt: input.prompt,
+      healthy: healthyIds,
+      readings: deps.repo,
+      pick: (ids) => pickSpecialistForPrompt(input.prompt, route.taskClass, ids, healthById),
+    });
 
   if (mentions.mentionedAgents && mentions.mentionedAgents.length > 0) {
     const mentioned = mentions.hadAll ? healthyIds : filterHealthy(mentions.mentionedAgents, healthyIds);
@@ -677,7 +685,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       throw await noneAvailableError(deps.adapters, 'mentioned', mentions.mentionedAgents, input);
     }
     const outcomeTeam = mentions.hadAll || mentioned.length >= 2;
-    return decisionFromAgents({
+    return steer(decisionFromAgents({
       policy,
       agents: outcomeTeam ? mentioned : mentioned.slice(0, 1),
       mode: outcomeTeam ? 'collaborate' : 'parallel',
@@ -690,7 +698,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
           : 'Honored mentioned agents',
       taskClass,
       confidence: 1,
-    });
+    }));
   }
 
   if (policy === 'manual') {
@@ -704,7 +712,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     }
     const agents = filtered;
     const mode = input.mode ?? 'parallel';
-    return decisionFromAgents({
+    return steer(decisionFromAgents({
       policy: 'manual',
       agents,
       mode: agents.length === 1 && mode !== 'collaborate' ? 'parallel' : mode,
@@ -716,7 +724,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
           : 'Manual agent and mode selection',
       taskClass,
       confidence: 1,
-    });
+    }));
   }
 
   if (healthy.length === 1) {
@@ -744,12 +752,12 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
   });
 
   if (heuristic.confident || !deps.config.routerLlmEnabled) {
-    return RouteDecisionSchema.parse({
+    return steer(RouteDecisionSchema.parse({
       ...heuristic.decision,
       policy: 'auto',
       quality,
       source: 'heuristic',
-    });
+    }));
   }
 
   // Scan again immediately before the classifier call.
@@ -770,12 +778,12 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     classifierPrompt = applySecretGuardToStoredText(input.prompt, 'redact').text;
   }
 
-  return classifyWithLlm({
+  return steer(await classifyWithLlm({
     deps,
     prompt: classifierPrompt,
     threadId: input.threadId,
     healthy,
     quality,
     heuristic,
-  });
+  }));
 }

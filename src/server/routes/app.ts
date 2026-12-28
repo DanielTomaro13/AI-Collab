@@ -60,6 +60,7 @@ import {
   hostAllowlistMiddleware,
   securityHeadersMiddleware,
 } from '../security/middleware.js';
+import { registerUsageRoutes } from './usage.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
 const DEV_LOCAL_SESSION_ID = 'dev-local-session';
@@ -991,6 +992,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     repo.setAccessLimit(parsedId.data, { ...repo.getAccessLimit(parsedId.data), ...patch });
     return c.json(getAccessOverview({ repo, adapters, config }));
   });
+
+  registerUsageRoutes(app, authed, { repo, adapters });
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
