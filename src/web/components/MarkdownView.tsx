@@ -13,6 +13,8 @@ export interface FullscreenContent {
   markdown?: string;
   imageUrl?: string;
   messageId?: string;
+  /** Words to mark in the text, when it was opened from the search. */
+  terms?: string[];
   /** Shown with its facts and controls instead of the text alone. */
   step?: StepRef;
 }

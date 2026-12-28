@@ -18,8 +18,6 @@ import {
   RelayStepConfigSchema,
   RunModeSchema,
   RoutingPolicySchema,
-  type MessageRecord,
-  type ThreadRecord,
 } from '../../shared/types.js';
 import { AssignWorkSchema } from '../../shared/workload.js';
 import { assertProjectExists, getAccessOverview } from '../access.js';
@@ -33,7 +31,7 @@ import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
-import { parseSynthesisVerdictSafe, type OrchestrationEngine } from '../orchestrator/engine.js';
+import type { OrchestrationEngine } from '../orchestrator/engine.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { validatePushEndpointWithDns, type WebPushService } from '../push/web-push.js';
 import {
@@ -66,6 +64,8 @@ import {
   securityHeadersMiddleware,
 } from '../security/middleware.js';
 import { compressJson } from './compress.js';
+import { registerExportRoutes } from './export.js';
+import { registerSearchRoutes } from './search.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
 import { registerWorkloadRoutes } from './workload.js';
@@ -339,70 +339,6 @@ async function parseJsonBody<T extends z.ZodType>(c: Context, schema: T): Promis
   }
 
   return parsed.data;
-}
-
-/** The question at the end of an answer, its options and what was chosen. */
-function formatDecision(msg: MessageRecord): string[] {
-  const card = parseSynthesisVerdictSafe(msg.parsedVerdictJson)?.decision_card;
-  if (!card) return [];
-  const chosen = card.options.find((o) => o.id === card.resolvedOptionId);
-  return [
-    `**Decision: ${card.prompt.trim()}**`,
-    '',
-    ...card.options.map((o) => `- [${o === chosen ? 'x' : ' '}] ${o.label}${o.description ? `: ${o.description}` : ''}`),
-    '',
-    chosen
-      ? `Chosen: ${card.resolvedLabel ?? chosen.label}${card.resolvedAt ? ` (${new Date(card.resolvedAt).toISOString()})` : ''}`
-      : 'Not decided yet.',
-    '',
-  ];
-}
-
-function formatThreadMarkdownExport(
-  thread: ThreadRecord,
-  messages: readonly MessageRecord[],
-): string {
-  const lines: string[] = [
-    `# ${thread.title}`,
-    '',
-    `- **Thread ID:** \`${thread.id}\``,
-    `- **Default Mode:** ${thread.defaultMode}`,
-    `- **Agents:** ${thread.defaultAgents.join(', ')}`,
-    `- **Exported:** ${new Date().toISOString()}`,
-    '',
-  ];
-
-  if (thread.briefMd.trim().length > 0) {
-    lines.push('## Room Brief', '', thread.briefMd.trim(), '', '---', '');
-  }
-
-  lines.push('## Conversation', '');
-
-  for (const msg of messages) {
-    const timestamp = new Date(msg.createdAt).toISOString();
-    let heading: string;
-    if (msg.role === 'user') {
-      heading = msg.kind === 'interjection' ? `### User Steer (${timestamp})` : `### User (${timestamp})`;
-    } else if (msg.kind === 'synthesis') {
-      heading = `### Synthesis — ${msg.agentId ?? 'Moderator'} (${timestamp})`;
-    } else if (msg.kind === 'critique') {
-      heading = `### Critique — ${msg.agentId ?? 'Agent'} (${timestamp})`;
-    } else if (msg.kind === 'relay_step') {
-      heading = `### Relay (${msg.stepRoleLabel ?? 'Step'}) — ${msg.agentId ?? 'Agent'} (${timestamp})`;
-    } else {
-      heading = `### ${msg.agentId ?? 'Assistant'} (${timestamp})`;
-    }
-
-    lines.push(heading, '');
-    if (msg.content.trim().length > 0) {
-      lines.push(msg.content.trim(), '');
-    } else if (msg.errorCode) {
-      lines.push(`*Error (${msg.errorCode})*`, '');
-    }
-    lines.push(...formatDecision(msg));
-  }
-
-  return `${lines.join('\n')}\n`;
 }
 
 function assertProfileExists(repo: Repository, profileId: string | null | undefined): void {
@@ -912,6 +848,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo });
+  registerSearchRoutes(app, authed, { db: repo.db });
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
@@ -992,6 +929,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     const threads = repo.listThreadSummaries({
       includeArchived,
+      onlyArchived: filter === 'archived',
       onlyActiveOrUnread,
     });
     return c.json({ threads });
@@ -1131,30 +1069,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ ok: true, thread });
   });
 
-  app.get('/api/threads/:id/export', authed, (c) => {
-    const id = c.req.param('id');
-    const thread = repo.getThread(id);
-    if (!thread) {
-      throw new AppError({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Thread not found.',
-        status: 404,
-      });
-    }
-
-    const messages = repo.listMessages(id);
-    const markdown = formatThreadMarkdownExport(thread, messages);
-    const safeSlug =
-      thread.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 48) || thread.id;
-
-    c.header('Content-Type', 'text/markdown; charset=utf-8');
-    c.header('Content-Disposition', `attachment; filename="ai-collab-${safeSlug}.md"`);
-    return c.body(markdown);
-  });
+  registerExportRoutes(app, authed, { repo });
 
   // ---------------------------------------------------------------------------
   // 8. Thread-Scoped SSE Event Stream (Last-Event-ID Replay + Heartbeat)

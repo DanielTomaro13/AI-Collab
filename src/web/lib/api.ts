@@ -23,6 +23,7 @@ import type {
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
+import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 
@@ -371,7 +372,7 @@ export const api = {
   },
 
   // Threads
-  async listThreads(filter?: 'all' | 'active' | 'unread'): Promise<ThreadSummary[]> {
+  async listThreads(filter?: 'all' | 'active' | 'unread' | 'archived'): Promise<ThreadSummary[]> {
     const qs = filter && filter !== 'all' ? `?filter=${encodeURIComponent(filter)}` : '';
     const res = await apiFetch<{ threads: ThreadSummary[] } | ThreadSummary[]>(`/api/threads${qs}`);
     return Array.isArray(res) ? res : res.threads ?? [];
@@ -450,24 +451,17 @@ export const api = {
     });
   },
 
-  async exportThreadMarkdown(threadId: string): Promise<string> {
-    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/export`, {
-      credentials: 'same-origin',
-      headers: { Accept: 'text/markdown, text/plain, application/json' },
-    });
-    if (!res.ok) {
-      throw new ApiClientError({
-        code: `HTTP_${res.status}`,
-        message: 'Failed to export thread Markdown.',
-        status: res.status,
-      });
-    }
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      const data = (await res.json()) as { markdown?: string };
-      return data.markdown ?? '';
-    }
-    return res.text();
+  /** The words in titles, questions and answers. With `threadId`, all places in one conversation. */
+  search(query: string, threadId?: string): Promise<SearchAnswer> {
+    const params = new URLSearchParams({ q: query, ...(threadId ? { threadId } : {}) });
+    return apiFetch(`/api/search?${params}`);
+  },
+
+  exportThreadMarkdown(threadId: string): Promise<string> {
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    return apiFetch(
+      `/api/threads/${encodeURIComponent(threadId)}/export?${new URLSearchParams({ timeZone })}`
+    );
   },
 
   // Runs

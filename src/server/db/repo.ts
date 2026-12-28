@@ -998,9 +998,14 @@ export class Repository {
 
   listThreadSummaries(opts?: {
     includeArchived?: boolean;
+    onlyArchived?: boolean;
     onlyActiveOrUnread?: boolean;
   }): ThreadSummary[] {
-    const whereClause = opts?.includeArchived ? '' : 'WHERE t.archived = 0';
+    const whereClause = opts?.onlyArchived
+      ? 'WHERE t.archived = 1'
+      : opts?.includeArchived
+        ? ''
+        : 'WHERE t.archived = 0';
     const rows = this.db.all<ThreadSummaryQueryRow>(
       `SELECT
          t.*,
@@ -1083,7 +1088,9 @@ export class Repository {
     const existing = this.getThread(id);
     if (!existing) return undefined;
 
-    const now = Date.now();
+    // Tidying up is no news in the conversation, so it keeps its place in the list.
+    const tidied = Object.keys(patch).every((key) => ['title', 'pinned', 'archived'].includes(key));
+    const now = tidied ? existing.updatedAt : Date.now();
     const next: ThreadRecord = {
       ...existing,
       title: patch.title !== undefined ? patch.title : existing.title,
@@ -1754,7 +1761,8 @@ export class Repository {
         now,
       );
 
-      this.db.run('UPDATE threads SET updated_at = ? WHERE id = ?', now, input.threadId);
+      // Something new in an archived conversation brings it back to the list.
+      this.db.run('UPDATE threads SET updated_at = ?, archived = 0 WHERE id = ?', now, input.threadId);
     });
 
     return {

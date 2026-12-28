@@ -198,26 +198,6 @@ export function SettingsSheet({
     }
   };
 
-  const handleExportMarkdown = async () => {
-    if (!activeThreadId) {
-      onToast('Open a conversation first.');
-      return;
-    }
-    try {
-      const md = await api.exportThreadMarkdown(activeThreadId);
-      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `ai-collab-${activeThreadId.slice(0, 8)}.md`;
-      a.click();
-      URL.revokeObjectURL(url);
-      onToast('Saved as a file');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not save it. Try again.');
-    }
-  };
-
   const handleCreateToken = async (e: React.FormEvent) => {
     e.preventDefault();
     const label = newTokenLabel.trim();
@@ -389,16 +369,7 @@ export function SettingsSheet({
 
             {usage && <UsageCard usage={usage} agents={available} onRefresh={onRefreshUsage} />}
 
-            {/* Export & Logout */}
             <div className="turn-followups">
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!activeThreadId}
-                onClick={() => void handleExportMarkdown()}
-              >
-                Save this conversation as a file
-              </button>
               <ConfirmButton
                 className="btn-danger"
                 label="Sign out"

@@ -80,7 +80,7 @@ describe('a question that Auto gave to an agent at its limit', () => {
 describe('who takes over', () => {
   it('may use no more than the owner allows it, and preferably as much as the first agent', async () => {
     const t = await bootEngine();
-    const allow = (agent: ProviderId, web: boolean) => t.server.repo.setAccessLimit(agent, { web, files: false });
+    const allow = (agent: ProviderId, web: boolean) => t.server.repo.setAccessLimit(agent, { web, files: false, changes: false });
     allow('claude', true);
     allow('codex', false);
     allow('antigravity', false);

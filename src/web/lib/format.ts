@@ -171,7 +171,18 @@ export function formatRelativeTime(tsMs: number): string {
   if (diffHr < 24) return `${diffHr}h`;
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d`;
-  return new Date(tsMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return formatDay(tsMs);
+}
+
+/** `Dec 3`, with the year when it is not this one. */
+export function formatDay(tsMs: number, now = Date.now()): string {
+  const date = new Date(tsMs);
+  const thisYear = date.getFullYear() === new Date(now).getFullYear();
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: thisYear ? undefined : 'numeric',
+  });
 }
 
 export function formatDurationMs(ms: number | null | undefined): string {
@@ -256,6 +267,19 @@ export function getProviderChipBadge(health?: ProviderHealth): {
   }
   return { statusClass: 'ready', badgeText: null };
 }
+
+export const CONSENSUS_WORDS = {
+  unanimous: 'Consensus reached',
+  majority: 'Majority verdict',
+  split: 'Split verdict',
+} as const;
+
+/** What an agent did with its own view after it read the others. */
+export const STANCE_WORDS = {
+  kept: 'Kept its view',
+  revised: 'Changed its view',
+  merged: 'Combined both views',
+} as const;
 
 export function parseSynthesisVerdict(json: string | null | undefined): SynthesisVerdict | null {
   if (!json) return null;

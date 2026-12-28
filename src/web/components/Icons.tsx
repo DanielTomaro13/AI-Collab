@@ -174,6 +174,35 @@ function LineIcon({ size, className, children }: IconProps & { children: React.R
   );
 }
 
+export function SearchIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <circle cx="11" cy="11" r="7" />
+      <line x1="20" y1="20" x2="16" y2="16" />
+    </LineIcon>
+  );
+}
+
+export function SaveIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M12 3v12M7 10l5 5 5-5" />
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </LineIcon>
+  );
+}
+
+/** A box with a lid. With `out`, an arrow leads out of it. */
+export function ArchiveIcon({ size = 15, out = false, className }: IconProps & { out?: boolean }) {
+  return (
+    <LineIcon size={size} className={className}>
+      <rect x="3" y="4" width="18" height="5" rx="1" />
+      <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9" />
+      {out ? <path d="M12 17v-5M9.5 14l2.5-2.5 2.5 2.5" /> : <path d="M10 13h4" />}
+    </LineIcon>
+  );
+}
+
 export function ChatIcon({ size = 16, className }: IconProps) {
   return (
     <LineIcon size={size} className={className}>

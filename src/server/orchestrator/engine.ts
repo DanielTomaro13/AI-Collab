@@ -51,6 +51,7 @@ import { attachmentInfo, picturesAmong } from '../attachments.js';
 import { fenceFiles, fileTextLimit, hasAttachedFiles, pickFiles, type ConversationFiles } from './attached-files.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
+import { removeFromSearch } from '../db/search.js';
 import { HookRegistry } from '../hooks/registry.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
@@ -2333,6 +2334,9 @@ export class OrchestrationEngine {
     const deletion = (async () => {
       this.changes.assertMayDelete(threadId);
       await this.stopThreadWork(threadId);
+      this.changes.assertMayDelete(threadId);
+      // Only once nothing refuses the deletion any more, or a conversation that stays could not be found.
+      await removeFromSearch(this.repo.db, threadId);
       this.changes.assertMayDelete(threadId);
       return this.repo.deleteThread(threadId);
     })().finally(() => {

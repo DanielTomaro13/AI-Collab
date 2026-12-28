@@ -5,6 +5,7 @@ import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
   AGENT_META,
+  STANCE_WORDS,
   WAITS_FOR_PLACE,
   describeFailure,
   failureDetail,
@@ -35,12 +36,6 @@ interface MessageCardProps {
   onToggleStar?: (messageId: string, nextStarred: boolean) => void;
   onToast: (msg: string) => void;
 }
-
-const STANCE_WORDS = {
-  kept: 'Kept its view',
-  revised: 'Changed its view',
-  merged: 'Combined both views',
-} as const;
 
 /** Commands stand between backticks. */
 function HintText({ text }: { text: string }) {
@@ -94,7 +89,7 @@ export function MessageCard({
     .join(' ');
 
   return (
-    <article className={cardClasses}>
+    <article className={cardClasses} data-message-id={message.id}>
       <header className="message-card-header">
         <div className="message-card-identity">
           {message.agentId && <AgentMark agentId={message.agentId} size={24} />}
