@@ -55,6 +55,7 @@ import {
   usableAgents,
   type ComposerIntent,
 } from './lib/format.js';
+import { withPeerNames } from './lib/council.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { LiveText } from './lib/live-text.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
@@ -1504,15 +1505,17 @@ export function App() {
     if (canUseLiveSession && drawerOpen) void refreshThreads();
   }, [canUseLiveSession, drawerOpen, refreshThreads]);
 
+  const readableMessages = useMemo(() => withPeerNames(messages, rounds), [messages, rounds]);
+
   // Keep an open agent inspector in sync with live streamed output
   useEffect(() => {
     setFullscreenItem((prev) => {
       if (!prev || prev.kind !== 'markdown' || !prev.messageId) return prev;
-      const live = messages.find((m) => m.id === prev.messageId);
+      const live = readableMessages.find((m) => m.id === prev.messageId);
       const text = live ? visibleText(live) : prev.markdown;
       return text === prev.markdown ? prev : { ...prev, markdown: text };
     });
-  }, [messages]);
+  }, [readableMessages]);
 
   // Derived active run
   const activeRun = useMemo(() => {
@@ -2258,7 +2261,7 @@ export function App() {
           }}
           runs={runs}
           rounds={rounds}
-          messages={messages}
+          messages={readableMessages}
           workItems={workItems}
           providers={providers}
           escalatingRunId={escalatingRunId}
