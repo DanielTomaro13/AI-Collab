@@ -18,6 +18,7 @@ import {
   ensureIsolatedProviderDir,
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
+import { blankApiReply, blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -118,7 +119,8 @@ function classifyClaudeCliError(
 ): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
   const clean = text.trim() || 'Claude CLI returned an error.';
   if (
-    /\b(not logged in|please log in|claude login|authentication_failed|authentication failed|invalid_api_key|oauth|token expired|unauthorized|401)\b/i.test(
+    mentionsHttp401(clean) ||
+    /\b(not logged in|please log in|claude (?:auth )?login|authentication_failed|authentication failed|invalid_api_key|oauth|token expired|unauthorized)\b/i.test(
       clean,
     )
   ) {
@@ -510,6 +512,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     let usage: TokenUsage = {};
     let hadError = false;
     let limitedResetsAtMs: number | undefined;
+    const unread = new UnreadEventTally();
     let sawRateLimited = false;
 
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
@@ -532,9 +535,10 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     })) {
       if (ev.type === 'line') {
         const parsedEvents = parseClaudeNdjsonLine(ev.line, {
-          hasStreamedText: fullText.length > 0,
+          hasStreamedText: fullText.trim().length > 0,
           hasStreamedThinking: thinking.length > 0,
         });
+        if (parsedEvents.length === 0) unread.add(ev.line);
         for (const pe of parsedEvents) {
           if (pe.type === 'init') {
             if (!emittedInit) {
@@ -663,7 +667,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         return;
       }
 
-      if (sawRateLimited && fullText.length === 0) {
+      if (sawRateLimited && fullText.trim().length === 0) {
         yield {
           type: 'error',
           code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
@@ -671,6 +675,11 @@ export class ClaudeCliAdapter implements ProviderAdapter {
           retryable: false,
           ...(limitedResetsAtMs !== undefined ? { resetsAtMs: limitedResetsAtMs } : {}),
         };
+        return;
+      }
+
+      if (fullText.trim().length === 0) {
+        yield blankCliReply('claude', 'Claude', unread, this.logger);
         return;
       }
 
@@ -978,6 +987,11 @@ export class ClaudeApiAdapter implements ProviderAdapter {
             return;
           }
         }
+      }
+
+      if (fullText.trim().length === 0) {
+        yield blankApiReply('Claude');
+        return;
       }
 
       yield {

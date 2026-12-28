@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
-import { ensureIsolatedGrokHome } from '../src/server/adapters/grok.js';
+import { buildGrokCliArgs, ensureIsolatedGrokHome } from '../src/server/adapters/grok.js';
 import {
   resolveBinaryOnPath,
   runNdjsonProcess,
@@ -242,19 +242,7 @@ function buildCliInvocation(
   const grokHomeDir = ensureIsolatedGrokHome(config.paths.grokHomeDir);
   return {
     binary: resolved,
-    args: [
-      '-p',
-      '--model',
-      model,
-      '--output-format',
-      'streaming-json',
-      '--permission-mode',
-      'dontAsk',
-      '--no-alt-screen',
-      '--no-auto-update',
-      '--cwd',
-      sandboxDir,
-    ],
+    args: buildGrokCliArgs({ model, sandboxDir }),
     extraEnv: {
       GROK_HOME: grokHomeDir,
       GROK_SUBAGENTS: '0',

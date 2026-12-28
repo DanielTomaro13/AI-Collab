@@ -18,6 +18,7 @@ import {
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
 import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
+import { blankApiReply, blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -122,7 +123,8 @@ function classifyAgyCliError(
 ): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
   const clean = text.trim() || 'Antigravity CLI returned an error.';
   if (
-    /\b(UNAUTHENTICATED|not logged in|agy login|authentication|invalid credentials|oauth|token expired|unauthorized|401|PERMISSION_DENIED)\b/i.test(
+    mentionsHttp401(clean) ||
+    /\b(UNAUTHENTICATED|not logged in|agy login|authentication|invalid credentials|oauth|token expired|unauthorized|PERMISSION_DENIED)\b/i.test(
       clean,
     )
   ) {
@@ -594,6 +596,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     let ttftMs: number | undefined;
     let usage: TokenUsage = {};
     let hadError = false;
+    const unread = new UnreadEventTally();
     let sawRateLimited = false;
     let limitedResetsAtMs: number | undefined;
 
@@ -616,9 +619,10 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     })) {
       if (ev.type === 'line') {
         const parsedEvents = parseAgyNdjsonLine(ev.line, {
-          hasStreamedText: fullText.length > 0,
+          hasStreamedText: fullText.trim().length > 0,
           hasStreamedThinking: thinking.length > 0,
         });
+        if (parsedEvents.length === 0) unread.add(ev.line);
         for (const pe of parsedEvents) {
           if (pe.type === 'init') {
             if (!emittedInit) {
@@ -738,7 +742,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         return;
       }
 
-      if (sawRateLimited && fullText.length === 0) {
+      if (sawRateLimited && fullText.trim().length === 0) {
         yield {
           type: 'error',
           code: ERROR_CODES.CLI_SUBSCRIPTION_CAP,
@@ -746,6 +750,11 @@ export class AntigravityCliAdapter implements ProviderAdapter {
           retryable: false,
           ...(limitedResetsAtMs !== undefined ? { resetsAtMs: limitedResetsAtMs } : {}),
         };
+        return;
+      }
+
+      if (fullText.trim().length === 0) {
+        yield blankCliReply('antigravity', 'Antigravity', unread, this.logger);
         return;
       }
 
@@ -1046,6 +1055,11 @@ export class AntigravityApiAdapter implements ProviderAdapter {
             yield { type: 'usage', usage: { ...usage } };
           }
         }
+      }
+
+      if (fullText.trim().length === 0) {
+        yield blankApiReply('Gemini');
+        return;
       }
 
       yield {

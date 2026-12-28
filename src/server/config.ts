@@ -230,8 +230,8 @@ const EnvSchema = z.object({
 
   GROK_TRANSPORT: OptionalTransportSchema,
   GROK_BIN: SafeBinarySchema.default('grok'),
-  GROK_MODEL_FAST: SafeModelIdSchema.default('grok-3-mini'),
-  GROK_MODEL_DEEP: SafeModelIdSchema.default('grok-4'),
+  GROK_MODEL_FAST: SafeModelIdSchema.default('grok-4.5'),
+  GROK_MODEL_DEEP: SafeModelIdSchema.default('grok-4.6'),
   XAI_API_KEY: OptionalNonEmptyStringSchema,
 
   AUTO_API_FALLBACK: BooleanEnvSchema.default(false),
