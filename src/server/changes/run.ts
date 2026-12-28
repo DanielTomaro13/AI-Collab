@@ -316,12 +316,14 @@ export class ProjectCopy implements ChangeRun {
   }
 }
 
-function soFar({ path: file, kind, by, findings }: StoredFile): ChangedSoFar {
+function soFar({ path: file, kind, by, findings, digest }: StoredFile): ChangedSoFar {
   return {
     path: file,
     kind,
     by: by.map(({ agent, messageId }) => ({ agent, messageId })),
-    findings: findings.filter((f) => f.solvedBy === null).map(({ agent, problem }) => ({ agent, problem })),
+    findings: findings
+      .filter((f) => f.solvedBy === null)
+      .map(({ agent, problem, digest: found }) => ({ agent, problem, before: found !== digest })),
   };
 }
 

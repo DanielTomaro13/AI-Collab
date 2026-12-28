@@ -326,6 +326,10 @@ it('a problem that a reviewer found is still shown after the file was corrected 
   const found = { agent: 'grok', problem: 'The list starts at one.' };
   expect(set.files[0]).toMatchObject({ path: 'src/cart.js', checkedBy: [], findings: [{ ...found, state: 'changed' }] });
   expect(set.files[1]!.findings).toEqual([]);
+  // The final answer must not call it unsolved, because it was written after the correction.
+  const [final] = t.of('converge');
+  expect(final!.prompt).toMatch(/problems that were found before the file was changed again.*---\n- src\/cart\.js: The list/);
+  expect(final!.prompt).not.toContain('not solved yet');
   await page.apply(set, page.good(set));
   expect(text(t, 'src/cart.js')).toContain('[2]');
   expect((await page.sets())[0]).toMatchObject({

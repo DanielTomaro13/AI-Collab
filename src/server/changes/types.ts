@@ -124,8 +124,8 @@ export interface ChangedSoFar {
   path: string;
   kind: 'new' | 'changed' | 'deleted';
   by: Array<{ agent: ProviderId; messageId: string }>;
-  /** Problems that nobody has solved yet. */
-  findings: Array<{ agent: ProviderId; problem: string }>;
+  /** Problems that nobody has called solved. `before` when the file was changed after that. */
+  findings: Array<{ agent: ProviderId; problem: string; before?: boolean }>;
 }
 
 export interface MaterialRequest {
