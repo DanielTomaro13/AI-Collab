@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderId, TeamPlan, TeamPlanSubtask } from '../src/shared/types.js';
 import { bootChanges, change, newFile } from './changes-engine.js';
 import { AGENTS, closeAll, fenced, review, section, teamPlan, type Call } from './engine-harness.js';
@@ -305,4 +305,34 @@ it('keeps the texts of files out of everything that is stored or announced', asy
   expect(t.service.textOf(thread.id, 'src/new.js')).toContain('NEW_FILE_TEXT');
   expect(t.shown(thread.id)).not.toMatch(/@@|CART_TEXT|TOTAL_TEXT|README_TEXT|NEW_FILE_TEXT/);
   expect(t.shown(thread.id)).not.toContain(t.root);
+});
+
+it('keeps the texts of files out of the log, also when they cannot be saved', async () => {
+  const lines: string[] = [];
+  const write = (chunk: unknown): boolean => lines.push(String(chunk)) > 0;
+  const spies = [
+    vi.spyOn(process.stdout, 'write').mockImplementation(write),
+    vi.spyOn(process.stderr, 'write').mockImplementation(write),
+  ];
+  try {
+    const t = await bootChanges({ env: { LOG_LEVEL: 'debug' } });
+    const thread = t.conversation();
+    t.withoutTools('grok');
+    t.service.beforeCommit = () => {
+      throw new Error('Could not write NEW_FILE_TEXT');
+    };
+    t.h.script = script((call) =>
+      call.phase === 'subtask' && call.agent === 'claude'
+        ? `CART_DONE\n\n${newFile(call, 'src/new.js', 'NEW_FILE_TEXT')}`
+        : undefined,
+    );
+    const run = await t.start(thread.id, 'collaborate');
+    expect((await t.finish(run.id)).status).toBe('completed');
+    expect(t.shown(thread.id)).not.toContain('NEW_FILE_TEXT');
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  const log = lines.join('');
+  expect(log).toContain('file_changes_failed');
+  expect(log).not.toMatch(/CART_TEXT|TOTAL_TEXT|README_TEXT|NEW_FILE_TEXT/);
 });
