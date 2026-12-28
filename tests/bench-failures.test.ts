@@ -256,6 +256,19 @@ describe('team and budget checks with scripted provider states', () => {
     expect(item!.outcome).toBe('fail');
   });
 
+  it('repeats a task that the app refused before any model was asked', async () => {
+    const refused = { status: 'error' as const, messages: [{ agentId: 'claude' as const, status: 'error', content: '', errorCode: 'PROVIDER_UNAVAILABLE' }] };
+    const once = new ScriptedClient((_, client) => ({ agents: ['claude'], ...(client.started.length === 1 ? refused : {}) }));
+    const [item] = await run(once, 'exam', 'single:claude', 1, ['claude']);
+    expect(item!.outcome).toBe('fail');
+    expect(once.started).toHaveLength(2);
+
+    const always = new ScriptedClient(() => ({ agents: ['claude'], ...refused }));
+    const [never] = await run(always, 'exam', 'single:claude', 1, ['claude']);
+    expect(never).toMatchObject({ outcome: 'infra', errorCode: 'PROVIDER_UNAVAILABLE' });
+    expect(always.started).toHaveLength(3);
+  });
+
   it('skips a task with the reason when a provider pause is long', async () => {
     const client = new ScriptedClient(() => ({ agents: ['claude', 'grok'], mode: 'council' }));
     client.circuits = { grok: { circuitState: 'open_infra', ready: false, cooldownUntilMs: Date.now() + 600_000, lastErrorCode: 'CLI_TIMEOUT_WALL' } };
