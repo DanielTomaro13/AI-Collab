@@ -337,11 +337,18 @@ test.describe('Checking the plan', () => {
       },
     });
     await expect(card.getByLabel('Who does “Budget”').locator('option')).toHaveText([
-      'Antigravity (no web search, no files)',
+      'Antigravity (chat only)',
       'Claude',
       'Grok (no files)',
-      'ChatGPT (no web search, no files)',
+      'ChatGPT',
     ]);
+    // The closed list has little room on a phone, so the line above it says this for the chosen agent.
+    const facts = card.getByRole('listitem').filter({ hasText: 'Budget' }).first().locator('.option-card-desc');
+    await expect(facts).toContainText('· chat only');
+    await card.getByLabel('Who does “Budget”').selectOption('grok');
+    await expect(facts).toContainText('· no files');
+    await card.getByLabel('Who does “Budget”').selectOption('claude');
+    await expect(facts).not.toContainText(/chat only|no files|no web/);
   });
 
   test('one AI can answer instead, and the run can be stopped', async ({ page }) => {

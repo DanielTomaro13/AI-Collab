@@ -24,16 +24,16 @@ interface PlanCardProps {
   onStop: () => void;
 }
 
-/** What the conversation allows but this agent cannot use, as an addition to its name. */
+/** What the conversation allows but this agent cannot use. */
 function missingAccess(run: RunRecord, id: ProviderId): string {
   const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
   if (!access) return '';
   const own = access.agents[id];
-  const missing = [
-    ...(access.web && !own?.web ? ['no web search'] : []),
-    ...(access.projectId && !own?.files ? ['no files'] : []),
-  ];
-  return missing.length > 0 ? ` (${missing.join(', ')})` : '';
+  const noWeb = access.web && !own?.web;
+  const noFiles = access.projectId !== null && !own?.files;
+  if (!noWeb && !noFiles) return '';
+  if (!own?.web && !own?.files) return 'chat only';
+  return noWeb ? 'no web' : 'no files';
 }
 
 /** The team waits here until the owner agrees with who does what, or the time is up. */
@@ -96,6 +96,11 @@ export function PlanCard({ run, plan, agents, deadlineMs, onDecide, onStop }: Pl
           const after = subtask.dependsOn
             .filter((id) => !removed.includes(id))
             .map((id) => titles.get(id) ?? id);
+          const facts = [
+            subtask.role,
+            ...(after.length > 0 ? [`after ${after.join(', ')}`] : []),
+            missingAccess(run, owner),
+          ];
           return (
             <li key={subtask.id} className={isRemoved ? 'plan-item removed' : 'plan-item'}>
               <div className="plan-item-head">
@@ -103,9 +108,7 @@ export function PlanCard({ run, plan, agents, deadlineMs, onDecide, onStop }: Pl
                 <span className="plan-item-text">
                   <span className="option-card-title">{subtask.title}</span>
                   <span className="option-card-desc">
-                    {isRemoved
-                      ? 'Left out'
-                      : `${subtask.role}${after.length > 0 ? ` · after ${after.join(', ')}` : ''}`}
+                    {isRemoved ? 'Left out' : facts.filter(Boolean).join(' · ')}
                   </span>
                 </span>
               </div>
@@ -124,12 +127,15 @@ export function PlanCard({ run, plan, agents, deadlineMs, onDecide, onStop }: Pl
                         }))
                       }
                     >
-                      {options.map((id) => (
-                        <option key={id} value={id}>
-                          {AGENT_META[id].name}
-                          {missingAccess(run, id)}
-                        </option>
-                      ))}
+                      {options.map((id) => {
+                        // The line above says it for the chosen agent, whose name has little room here.
+                        const missing = id === owner ? '' : missingAccess(run, id);
+                        return (
+                          <option key={id} value={id}>
+                            {missing ? `${AGENT_META[id].name} (${missing})` : AGENT_META[id].name}
+                          </option>
+                        );
+                      })}
                     </select>
                   </span>
                 )}
