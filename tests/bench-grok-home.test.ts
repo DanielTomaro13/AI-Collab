@@ -1,10 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AntigravityCliAdapter } from '../src/server/adapters/antigravity.js';
+import { ClaudeCliAdapter } from '../src/server/adapters/claude.js';
 import { GrokCliAdapter } from '../src/server/adapters/grok.js';
 import { loadConfig } from '../src/server/config.js';
-import { buildSeatbeltParams } from '../src/server/sandbox/seatbelt.js';
+import { buildSeatbeltParams, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
+import type { AdapterTurnRequest } from '../src/shared/types.js';
+
+vi.mock('../src/server/sandbox/seatbelt.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/server/sandbox/seatbelt.js')>();
+  return { ...original, wrapWithSeatbelt: vi.fn(original.wrapWithSeatbelt) };
+});
 
 describe('AI_COLLAB_GROK_HOME_DIR', () => {
   let base: string;
@@ -79,5 +87,29 @@ describe('AI_COLLAB_GROK_HOME_DIR', () => {
     expect([claude.DENY_SIBLING_1, claude.DENY_SIBLING_2]).toContain(grokHome);
     expect([agy.DENY_SIBLING_1, agy.DENY_SIBLING_2]).toContain(grokHome);
     expect(params('grok', grokHome).PROVIDER_AUTH_DIR).toBe(grokHome);
+  });
+
+  it('hands the configured folder to the sandbox on every request of each CLI', async () => {
+    const grokHome = path.join(base, 'shared', 'grok');
+    const bin = path.join(base, 'cli');
+    fs.writeFileSync(bin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const settings = config({
+      AI_COLLAB_GROK_HOME_DIR: grokHome, CLAUDE_BIN: bin, GROK_BIN: bin, ANTIGRAVITY_BIN: bin, SANDBOX_MODE: 'off',
+    });
+    const adapters = {
+      claude: new ClaudeCliAdapter(settings),
+      grok: new GrokCliAdapter(settings),
+      antigravity: new AntigravityCliAdapter(settings),
+    };
+    for (const [provider, adapter] of Object.entries(adapters)) {
+      vi.mocked(wrapWithSeatbelt).mockClear();
+      const request = {
+        runId: 'run', threadId: 'thread', provider, systemPrompt: '', prompt: 'Hello', quality: 'fast', signal: new AbortController().signal,
+      } as AdapterTurnRequest;
+      for await (const event of adapter.streamTurn(request)) void event;
+      expect(vi.mocked(wrapWithSeatbelt).mock.calls.map(([options]) => options), provider).toEqual([
+        expect.objectContaining({ provider, grokHomeDir: grokHome }),
+      ]);
+    }
   });
 });
