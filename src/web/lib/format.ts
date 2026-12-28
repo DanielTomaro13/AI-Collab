@@ -445,7 +445,13 @@ export function deriveCollaboratePhase(
   return 'plan';
 }
 
-export type TeamAgentLiveStatus = 'queued' | 'streaming' | 'done' | 'reassigned' | 'error';
+export type TeamAgentLiveStatus =
+  | 'queued'
+  | 'waiting'
+  | 'streaming'
+  | 'done'
+  | 'reassigned'
+  | 'error';
 
 export interface TeamAgentRowModel {
   agentId: ProviderId;
@@ -480,6 +486,23 @@ function messageStatusToLive(status: MessageRecord['status']): TeamAgentLiveStat
   return 'queued';
 }
 
+/** Titles of the inputs a subtask that has not started is still waiting for. */
+function unfinishedInputs(
+  item: WorkItemRecord,
+  plan: TeamPlan | null,
+  runItems: WorkItemRecord[]
+): string[] {
+  if (item.status !== 'pending') return [];
+  const dependsOn = plan?.subtasks.find((st) => st.id === item.subtaskId)?.dependsOn ?? [];
+  return runItems
+    .filter(
+      (other) =>
+        dependsOn.includes(other.subtaskId) &&
+        (other.status === 'pending' || other.status === 'running' || other.status === 'reassigned')
+    )
+    .map((other) => other.title);
+}
+
 export function buildTeamAgentRows(opts: {
   run: RunRecord;
   messages: MessageRecord[];
@@ -505,14 +528,19 @@ export function buildTeamAgentRows(opts: {
   const rows: TeamAgentRowModel[] = [];
   for (const agentId of PROVIDER_IDS) {
     if (!agentIds.has(agentId)) continue;
-    const item = [...runItems].reverse().find((w) => w.owner === agentId);
+    const owned = runItems.filter((w) => w.owner === agentId).reverse();
+    const item =
+      owned.find((w) => w.status === 'running') ??
+      owned.find((w) => w.status === 'pending') ??
+      owned[0];
+    const waitsFor = item ? unfinishedInputs(item, plan, runItems) : [];
     const agentMessages = messages.filter((m) => m.agentId === agentId);
     const latest = agentMessages[agentMessages.length - 1] ?? null;
     const planSubtask = plan?.subtasks.find((st) => st.owner === agentId);
 
     let status: TeamAgentLiveStatus = 'queued';
     if (item) {
-      status = workItemStatusToLive(item.status);
+      status = waitsFor.length > 0 ? 'waiting' : workItemStatusToLive(item.status);
     } else if (latest) {
       status = messageStatusToLive(latest.status);
     } else if (phase === 'plan' && (run.moderatorAgent === agentId || agentId === run.selectedAgents[0])) {
@@ -559,8 +587,13 @@ export function buildTeamAgentRows(opts: {
       roleLabel,
       title,
       status,
-      snippet: latest?.content ? firstLineSnippet(latest.content) : '',
-      message: latest,
+      snippet:
+        status === 'waiting'
+          ? `Waiting for ${waitsFor.join(', ')}`
+          : latest?.content
+            ? firstLineSnippet(latest.content)
+            : '',
+      message: status === 'waiting' ? null : latest,
     });
   }
   return rows;

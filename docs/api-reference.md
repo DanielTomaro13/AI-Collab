@@ -82,9 +82,9 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/threads/:id/runs` | Starts an Auto, Parallel, Council, Relay, or Collaborate run. `routing` is `"auto"` \| `"manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. Omitting `routing`, `mode`, and `selectedAgents` defaults to Auto. Supports `Idempotency-Key` header for safe mobile retries; returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Image attachments require API or mock transport (`supportsImages: true`); CLI adapters declare `supportsImages: false`. See Section 2.1. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content?, prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId?, idempotencyKey? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
 | `POST` | `/api/runs/:id/stop` | Stops an active run—or cancels a single agent card when `agentId` is specified. | Body: `{ agentId?, reason? }` → `200` `{ ok: true, run }` or `{ ok: true, cancelled, messageId? }` |
-| `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during Council R1 or Collaborate phases without killing drafts. Late steers automatically promote (`synthesis` / `next_round`, or Collaborate `specialists` / `review` / `converge`). | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt" \| "specialists" \| "review" \| "converge", message }` |
+| `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during a Council, Collaborate, or Relay run without killing drafts. Late steers automatically promote (`synthesis` / `next_round`, Collaborate `specialists` / `review` / `converge`, or Relay `next_step`). `appliedTo` is the first phase that sees the note; later phases of the run see it as well. | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt" \| "specialists" \| "review" \| "converge" \| "next_step", message }` |
 | `POST` | `/api/runs/:id/proceed` | **`Proceed with 2`:** Advances Council R1 to R2 early once `>=2` drafts are complete, aborting stragglers. | `200` `{ ok: true, completedAgents, skippedAgents }` |
-| `POST` | `/api/runs/:id/round` | Appends `+1 Round` (additional critique/rebuttal + fresh synthesis) to a completed Council run. | Body: `{ steerPrompt? }` → `202` `{ ok: true, run }` |
+| `POST` | `/api/runs/:id/round` | Appends `+1 Round` (additional critique/rebuttal + fresh synthesis) to a completed Council run. The round works from the original answers, all earlier critiques, and the previous synthesis. | Body: `{ steerPrompt? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/synthesize` | Triggers or retries Moderator Synthesis on preserved R1+R2 drafts (optional explicit `moderator`). | Body: `{ moderator? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No request body is required (`{}` is accepted). See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
@@ -155,7 +155,7 @@ Successful `202` body:
 | `messageId` | `string \| null` | Assistant message streaming this subtask. |
 | `createdAt` / `updatedAt` | `number` | Epoch ms. |
 
-`TeamPlan` stored in `planJson`: `{ goal, execution: "solo" \| "team", soloAgent?, needsRevisionRound, successCriteria[], subtasks[{ id, title, owner, role, instructions, dependsOn[] }], sharedArtifactOutline[] }`.
+`TeamPlan` stored in `planJson`: `{ goal, execution: "solo" \| "team", soloAgent?, needsRevisionRound, successCriteria[], subtasks[{ id, title, owner, role, instructions, dependsOn[] }], sharedArtifactOutline[] }`. `dependsOn` holds only the links the run honours: unknown ids, self-references, and the link that closes a cycle are removed. A work item stays `pending` while its inputs are unfinished.
 
 ### 2.2 `POST /api/runs/:id/escalate`
 
@@ -260,7 +260,7 @@ data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","p
 | `message.delta` | Batched (~60ms) Markdown response text delta. |
 | `message.done` | Message finalized (`status`, `parsedVerdictJson`, latency, tokens, cost, or error details). |
 | `steer.queued` | User steer accepted during an active round. |
-| `steer.applied` | Queued steer injected into Round 2, Synthesis, Collaborate `specialists` / `review` / `converge`, next round, or applied as an interrupt. |
+| `steer.applied` | Queued steer injected into Round 2, Synthesis, Collaborate `specialists` / `review` / `converge`, the next Relay step (`next_step`), next round, or applied as an interrupt. Published once per note, for the first phase that sees it. |
 | `decision.resolved` | Synthesis Decision Card option resolved (syncs chips across all devices). |
 | `brief.updated` | Thread Room Brief (`brief_md`) updated. |
 | `thread.updated` | Thread metadata changed (e.g., auto-title generated, pin/archive). |

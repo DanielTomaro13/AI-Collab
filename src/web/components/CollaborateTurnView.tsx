@@ -64,14 +64,25 @@ export function CollaborateTurnView({
     [workItems, run.id]
   );
 
+  // When the final merge did not finish, the assembled sections are the best answer there is.
+  const unfinishedMerge = useMemo(() => {
+    const merges = messages.filter((m) => m.kind === 'team_converge');
+    if (!run.artifactMd || merges.some((m) => m.status === 'completed')) return null;
+    return merges[merges.length - 1] ?? null;
+  }, [messages, run.artifactMd]);
+
   const convergeMessage = useMemo(() => {
-    const converged = [...messages].reverse().find((m) => m.kind === 'team_converge');
+    if (unfinishedMerge) return null;
+    const newestFirst = [...messages].reverse();
+    const converged =
+      newestFirst.find((m) => m.kind === 'team_converge' && m.status === 'completed') ??
+      newestFirst.find((m) => m.kind === 'team_converge');
     if (converged) return converged;
     if (!active) {
-      return [...messages].reverse().find((m) => m.kind === 'reply' && m.role === 'assistant') ?? null;
+      return newestFirst.find((m) => m.kind === 'reply' && m.role === 'assistant') ?? null;
     }
     return null;
-  }, [messages, active]);
+  }, [messages, active, unfinishedMerge]);
 
   const synthesisVerdict = useMemo(
     () => parseSynthesisVerdict(convergeMessage?.parsedVerdictJson),
@@ -104,7 +115,7 @@ export function CollaborateTurnView({
 
   return (
     <div className="cards-stack">
-      {run.status === 'completed_degraded' && (
+      {run.status === 'completed_degraded' && !unfinishedMerge && (
         <div className="attachment-warning" role="status">
           Team finished with partial availability
           {run.errorMessage ? ` (${run.errorMessage})` : ''}.
@@ -147,6 +158,18 @@ export function CollaborateTurnView({
         </div>
       )}
 
+      {unfinishedMerge && (
+        <div className="attachment-warning" role="status">
+          The final merge{' '}
+          {unfinishedMerge.status === 'streaming'
+            ? 'is running again. Until it finishes, this'
+            : unfinishedMerge.status === 'error'
+              ? 'failed, so this'
+              : 'was stopped, so this'}{' '}
+          is the team&apos;s work before it was merged. Details are under Teamwork.
+        </div>
+      )}
+
       {!convergeMessage && run.artifactMd && (
         <article className="message-card synthesis-card">
           <header className="message-card-header">
@@ -185,6 +208,10 @@ export function CollaborateTurnView({
                     />
                     <span>
                       {AGENT_META[st.owner]?.name ?? st.owner} · {st.role} — {st.title}
+                      {st.dependsOn.length > 0 &&
+                        ` (after ${st.dependsOn
+                          .map((id) => plan.subtasks.find((s) => s.id === id)?.title ?? id)
+                          .join(', ')})`}
                     </span>
                   </li>
                 ))}
@@ -234,7 +261,21 @@ export function CollaborateTurnView({
             />
           ))}
 
-          {run.artifactMd && (
+          {unfinishedMerge && (
+            <MessageCard
+              message={unfinishedMerge}
+              roleOverride="Final merge"
+              providerHealth={
+                unfinishedMerge.agentId ? healthMap.get(unfinishedMerge.agentId) : undefined
+              }
+              onExpand={onExpand}
+              onRetry={onRetryMessage}
+              onToggleStar={onToggleStar}
+              onToast={onToast}
+            />
+          )}
+
+          {convergeMessage && run.artifactMd && (
             <section className="teamwork-artifact" aria-label="Assembled artifact">
               <h3 className="teamwork-section-title">Assembled artifact</h3>
               <MarkdownView content={run.artifactMd} onExpand={onExpand} onToast={onToast} />
