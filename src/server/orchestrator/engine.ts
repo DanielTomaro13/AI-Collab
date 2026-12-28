@@ -13,6 +13,7 @@ import {
   type CouncilConfig,
   type CritiqueVerdict,
   type DecisionCard,
+  type MessageKind,
   type MessageRecord,
   type ProviderId,
   type QualityTier,
@@ -37,10 +38,14 @@ import { HookRegistry } from '../hooks/registry.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
+  COMPACTION_INPUT_MAX_CHARS,
+  COMPACTION_MAX_PARTS,
   ROOM_BRIEF_MAX_CHARS,
+  TURN_SEPARATOR,
   assembleThreadContext,
   buildCarryoverTurns,
   estimateTokens,
+  selectTurnsForCompaction,
   truncateHeadTail,
 } from './context-budget.js';
 import type { ThreadEventBus } from './event-bus.js';
@@ -70,6 +75,7 @@ import {
   generateNonce,
   sanitizeUntrustedModelOutput,
   shufflePeersForReviewer,
+  stripTrailerBlocks,
   type PeerDraftInput,
   type SkippedRelayStepInfo,
 } from './prompts.js';
@@ -84,6 +90,14 @@ const UNCONFIGURED_ERROR_CODES = new Set<string>([
 
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
 const MAX_COLLAB_WORK_ITEMS = 3;
+/** Messages whose prompt asks for a machine-readable trailer, which is never shown. */
+const TRAILER_MESSAGE_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
+  'critique',
+  'synthesis',
+  'team_plan',
+  'team_review',
+  'team_converge',
+]);
 
 export interface OrchestrationEngineDeps {
   config: AppConfig;
@@ -4232,6 +4246,9 @@ export class OrchestrationEngine {
     }
 
     const latencyMs = Date.now() - startMs;
+    const displayText = TRAILER_MESSAGE_KINDS.has(opts.message.kind)
+      ? stripTrailerBlocks(content)
+      : content;
 
     // Flush any buffered streaming deltas before finalizing
     this.eventBus.flush();
@@ -4240,7 +4257,7 @@ export class OrchestrationEngine {
       const finalized =
         this.repo.finalizeMessage(opts.message.id, {
           status: 'aborted',
-          content,
+          content: displayText,
           thinking,
           errorCode: ERROR_CODES.RUN_ABORTED,
           errorDetail: 'Stopped before completion',
@@ -4265,7 +4282,7 @@ export class OrchestrationEngine {
         agentId: opts.agentId,
         message: finalized,
         rawText: content,
-        cleanText: content,
+        cleanText: displayText,
         parsedVerdict: null,
         errorCode: ERROR_CODES.RUN_ABORTED,
         errorMessage: 'Aborted',
@@ -4273,7 +4290,7 @@ export class OrchestrationEngine {
     }
 
     if (succeeded && !errorCode) {
-      let cleanText = content;
+      let cleanText = displayText;
       let parsedVerdict: TVerdict | null = null;
 
       if (opts.verdictSchema) {
@@ -4283,6 +4300,10 @@ export class OrchestrationEngine {
           extracted.verdict && opts.transformVerdict
             ? opts.transformVerdict(extracted.verdict)
             : extracted.verdict;
+      } else if (opts.message.kind === 'team_plan') {
+        cleanText = extractFencedTrailer(content, 'ai-collab-plan', TeamPlanSchema).cleanText;
+      } else if (opts.message.kind === 'team_review') {
+        cleanText = extractFencedTrailer(content, 'ai-collab-review', TeamReviewSchema).cleanText;
       }
 
       if (typeof costUsd === 'number' && costUsd > 0) {
@@ -4349,7 +4370,7 @@ export class OrchestrationEngine {
     const finalized =
       this.repo.finalizeMessage(opts.message.id, {
         status: 'error',
-        content,
+        content: displayText,
         thinking,
         errorCode: finalCode,
         errorDetail: finalDetail,
@@ -4392,7 +4413,7 @@ export class OrchestrationEngine {
       agentId: opts.agentId,
       message: finalized,
       rawText: content,
-      cleanText: content,
+      cleanText: displayText,
       parsedVerdict: null,
       errorCode: finalCode,
       errorMessage: finalDetail,
@@ -4846,28 +4867,20 @@ export class OrchestrationEngine {
         const usable = await this.adapters.isUsable(provider);
 
         if (usable.ok && !controller.signal.aborted) {
-          let generated = '';
           try {
-            for await (const ev of this.adapters.streamTurn({
-              request: {
-                runId: handle.runId,
-                threadId: handle.threadId,
-                provider,
-                systemPrompt: buildAutoTitleSystemPrompt(),
-                prompt: buildAutoTitleUserPrompt(handle.triggerPrompt, assistantSample),
-                quality: 'fast',
-                maxOutputTokens: 40,
-                wallTimeoutMs: 10_000,
-                stallTimeoutMs: 8_000,
-                signal: controller.signal,
-              },
-            })) {
-              if (ev.type === 'text_delta') generated += ev.text;
-              if (ev.type === 'done' && ev.fullText) generated = ev.fullText;
-            }
-            if (generated.trim().length > 0) {
-              title = sanitizeGeneratedTitle(generated, handle.triggerPrompt);
-            }
+            const generated = await this.collectFinishedText({
+              runId: handle.runId,
+              threadId: handle.threadId,
+              provider,
+              systemPrompt: buildAutoTitleSystemPrompt(),
+              prompt: buildAutoTitleUserPrompt(handle.triggerPrompt, assistantSample),
+              quality: 'fast',
+              maxOutputTokens: 40,
+              wallTimeoutMs: 10_000,
+              stallTimeoutMs: 8_000,
+              signal: controller.signal,
+            });
+            if (generated) title = sanitizeGeneratedTitle(generated, handle.triggerPrompt);
           } catch {
             // Fallback title already computed
           }
@@ -4908,54 +4921,61 @@ export class OrchestrationEngine {
       try {
         if (this.shuttingDown || this.repo.db.isClosed) return;
 
+        const thread = this.repo.getThread(handle.threadId);
+        if (!thread) return;
         const latestSummary = this.repo.getLatestThreadSummary(handle.threadId);
-        const runs = this.repo.listRuns(handle.threadId, 200);
-        const messages = this.repo.listMessages(handle.threadId);
-
         const unsummarizedTurns = buildCarryoverTurns({
-          runs,
-          messages,
+          runs: this.repo.listRuns(handle.threadId, 200),
+          messages: this.repo.listMessages(handle.threadId),
           coversUntilRunId: latestSummary?.coversUntilRunId ?? null,
         });
+        const { staticTokens } = this.buildContextForThread(thread, '', handle.runId);
+        const toCompact = selectTurnsForCompaction(
+          unsummarizedTurns,
+          this.config.contextBudgetTokens - staticTokens,
+        );
+        const coversUntilRunId = toCompact.at(-1)?.runId;
+        if (!coversUntilRunId) return;
 
-        // Keep the 2 most recent turns verbatim; compact everything before them
-        if (unsummarizedTurns.length < 3) return;
-        const toCompact = unsummarizedTurns.slice(0, unsummarizedTurns.length - 2);
-        const lastCompactedRunTurn = [...toCompact].reverse().find((t) => t.runId !== null);
-        if (!lastCompactedRunTurn?.runId) return;
-
-        const transcript = toCompact.map((t) => t.text).join('\n\n---\n\n');
+        const transcript = truncateHeadTail(
+          toCompact.map((t) => t.text).join(TURN_SEPARATOR),
+          COMPACTION_INPUT_MAX_CHARS * COMPACTION_MAX_PARTS,
+        );
         const provider = handle.selectedAgents[0] ?? 'claude';
         const usable = await this.adapters.isUsable(provider);
         if (!usable.ok || controller.signal.aborted) return;
 
-        let summaryText = '';
-        for await (const ev of this.adapters.streamTurn({
-          request: {
+        let summaryText = latestSummary?.summaryText ?? '';
+        for (let from = 0; from < transcript.length; from += COMPACTION_INPUT_MAX_CHARS) {
+          const part = transcript.slice(from, from + COMPACTION_INPUT_MAX_CHARS);
+          const updated = await this.collectFinishedText({
             runId: handle.runId,
             threadId: handle.threadId,
             provider,
             systemPrompt: buildSummarySystemPrompt(),
-            prompt: buildSummaryUserPrompt(transcript, latestSummary?.summaryText),
+            prompt: buildSummaryUserPrompt(part, summaryText),
             quality: 'fast',
-            maxOutputTokens: 600,
-            wallTimeoutMs: 30_000,
-            stallTimeoutMs: 15_000,
+            maxOutputTokens: 1500,
+            wallTimeoutMs: 60_000,
+            stallTimeoutMs: 30_000,
             signal: controller.signal,
-          },
-        })) {
-          if (ev.type === 'text_delta') summaryText += ev.text;
-          if (ev.type === 'done' && ev.fullText) summaryText = ev.fullText;
+          });
+          if (!updated) {
+            this.logger.warn('Rolling summary was incomplete and was not saved', {
+              threadId: handle.threadId,
+              provider,
+            });
+            return;
+          }
+          summaryText = updated;
         }
-
-        const trimmed = summaryText.trim();
-        if (!trimmed || this.shuttingDown || this.repo.db.isClosed) return;
+        if (this.shuttingDown || this.repo.db.isClosed) return;
 
         this.repo.createThreadSummary({
           threadId: handle.threadId,
-          coversUntilRunId: lastCompactedRunTurn.runId,
-          summaryText: trimmed,
-          tokenEstimate: estimateTokens(trimmed),
+          coversUntilRunId,
+          summaryText,
+          tokenEstimate: estimateTokens(summaryText),
         });
       } catch (err) {
         this.logger.warn('Rolling compaction background task failed', {
@@ -4968,6 +4988,38 @@ export class OrchestrationEngine {
     })();
 
     this.trackBackgroundTask(task);
+  }
+
+  /**
+   * Runs a background turn and returns its trimmed text, or null unless the provider
+   * finished it: an error, an abort, an API output limit, or a stream that just ends all
+   * leave text that must not be stored as if it were complete.
+   */
+  private async collectFinishedText(request: AdapterTurnRequest): Promise<string | null> {
+    let text = '';
+    let finished = false;
+    let failed = false;
+    let overApi = false;
+    let outputTokens = 0;
+    for await (const ev of this.adapters.streamTurn({ request })) {
+      if (ev.type === 'init') {
+        overApi = ev.transport === 'api';
+      } else if (ev.type === 'text_delta') {
+        text += ev.text;
+      } else if (ev.type === 'usage') {
+        outputTokens = ev.usage.outputTokens ?? outputTokens;
+      } else if (ev.type === 'error') {
+        failed = true;
+      } else if (ev.type === 'done') {
+        finished = true;
+        if (ev.fullText) text = ev.fullText;
+        outputTokens = ev.usage?.outputTokens ?? outputTokens;
+      }
+    }
+    // CLI transports do not enforce `maxOutputTokens`, so only an API reply can hit it.
+    const hitLimit = overApi && outputTokens >= (request.maxOutputTokens ?? Infinity);
+    if (!finished || failed || hitLimit || request.signal.aborted) return null;
+    return text.trim() || null;
   }
 
   private trackBackgroundTask(task: Promise<void>): void {

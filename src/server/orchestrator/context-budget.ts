@@ -5,21 +5,41 @@ import type {
   ThreadRecord,
 } from '../../shared/types.js';
 import type { ThreadSummaryRecord } from '../db/repo.js';
-import { fenceTaggedBlock, fenceWithNonce } from './prompts.js';
+import { fenceTaggedBlock, fenceWithNonce, sanitizeUntrustedModelOutput } from './prompts.js';
 
 export const USER_PROFILE_MAX_CHARS = 2000;
 export const PROJECT_BRIEF_MAX_CHARS = 4000;
 export const ROOM_BRIEF_MAX_CHARS = 6000;
+export const THREAD_SUMMARY_MAX_CHARS = 8000;
+/** Compact sizes, used only when a turn cannot be carried whole. */
 export const DEFAULT_PARALLEL_REPLY_MAX_CHARS = 1600;
 export const DEFAULT_TURN_ITEM_MAX_CHARS = 4000;
+const STEER_MAX_CHARS = 1000;
 export const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.75;
+/** Most of the history room an oversized turn has to leave for the turns before it. */
+const OLDER_TURNS_SHARE = 0.5;
+/** Share of the history room that recent turns may keep when older ones are summarised. */
+const KEPT_AFTER_COMPACTION_SHARE = 0.5;
+const MIN_TURNS_KEPT_AFTER_COMPACTION = 2;
+/**
+ * Most transcript text sent in one summary request. Stays below 128 KB because Linux
+ * limits a single command-line argument to that, and `agy` takes its prompt as one.
+ */
+export const COMPACTION_INPUT_MAX_CHARS = 120_000;
+/** Requests one oversized turn may be spread over before its middle is left out. */
+export const COMPACTION_MAX_PARTS = 4;
+/** A shortened turn smaller than this says too little to be worth its place. */
+const MIN_SHORTENED_TURN_CHARS = 400;
+const SECTION_SEPARATOR = '\n\n';
+export const TURN_SEPARATOR = '\n\n---\n\n';
+const CHARS_PER_TOKEN = 4;
 
 /**
  * Fast, deterministic token heuristic (~4 chars per token).
  */
 export function estimateTokens(text: string): number {
   if (!text) return 0;
-  return Math.ceil(text.length / 4);
+  return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
 /**
@@ -69,24 +89,46 @@ export function truncateHeadTail(text: string, maxChars: number): string {
   return `${head}${finalMarker}${tail}`;
 }
 
+interface CarryoverItem {
+  label: string;
+  content: string;
+  /** Size this item is cut to when its turn has to give way to others. */
+  compactChars: number;
+}
+
 export interface CarryoverTurn {
   runId: string | null;
   startedAt: number;
+  /** The whole turn. Only `assembleThreadContext` shortens turns, and only to fit the budget. */
   text: string;
+  items: readonly CarryoverItem[];
+  /** Several answers to one prompt, which together can crowd out the other turns. */
+  sideBySide: boolean;
+}
+
+function renderItems(items: readonly CarryoverItem[], contents: readonly string[]): string {
+  return items.map((item, i) => `${item.label}: ${contents[i] ?? ''}`).join('\n');
+}
+
+function makeTurn(runId: string | null, startedAt: number, items: CarryoverItem[], answers: number): CarryoverTurn {
+  return {
+    runId,
+    startedAt,
+    text: renderItems(items, items.map((item) => item.content)),
+    items,
+    sideBySide: answers > 1,
+  };
 }
 
 /**
- * Formats a completed run using Tier 2 Consensus Carryover rules:
+ * Selects what a completed run contributes to later turns (Tier 2 Consensus Carryover):
  * - `council`: ONLY user prompt + Final Synthesis (+ any user interjections).
- *   If synthesis is absent (e.g., degraded 2->1 downgrade), falls back to concise completed replies.
- * - `parallel`: user prompt + starred replies (if any), else concise replies (+ interjections).
+ *   If synthesis is absent (e.g., degraded 2->1 downgrade), falls back to completed replies.
+ * - `parallel`: user prompt + starred replies (if any), else all replies (+ interjections).
  * - `relay`: user prompt + final completed relay step (+ interjections).
  * - `collaborate`: ONLY user prompt + converged final answer (+ interjections).
  */
-export function formatRunForCarryover(
-  run: RunRecord,
-  runMessages: readonly MessageRecord[],
-): string | null {
+function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): CarryoverTurn | null {
   const promptMsg =
     runMessages.find((m) => m.id === run.triggerMsgId) ??
     runMessages.find((m) => m.role === 'user' && m.kind === 'prompt');
@@ -97,72 +139,66 @@ export function formatRunForCarryover(
     (m) => m.role === 'assistant' && m.status === 'completed' && m.content.trim().length > 0,
   );
 
-  const lines: string[] = [];
-  if (promptMsg && promptMsg.content.trim().length > 0) {
-    lines.push(`User: ${truncateHeadTail(promptMsg.content.trim(), DEFAULT_TURN_ITEM_MAX_CHARS)}`);
-  }
+  const items: CarryoverItem[] = [];
+  const add = (label: string, content: string, compactChars = DEFAULT_TURN_ITEM_MAX_CHARS) =>
+    items.push({ label, content: content.trim(), compactChars });
+  let answers = 0;
+  const addReplies = (replies: readonly MessageRecord[]) => {
+    answers = replies.length;
+    for (const reply of replies) {
+      add(
+        `${reply.agentId ?? 'assistant'}${run.mode === 'parallel' && reply.starred ? ' ★' : ''}`,
+        reply.content,
+        answers > 1 ? DEFAULT_PARALLEL_REPLY_MAX_CHARS : DEFAULT_TURN_ITEM_MAX_CHARS,
+      );
+    }
+  };
 
-  for (const interj of interjections) {
-    lines.push(`User (steer): ${truncateHeadTail(interj.content.trim(), 1000)}`);
-  }
+  if (promptMsg && promptMsg.content.trim().length > 0) add('User', promptMsg.content);
+  for (const interj of interjections) add('User (steer)', interj.content, STEER_MAX_CHARS);
 
   if (run.mode === 'council') {
-    const syntheses = completedAssistant.filter((m) => m.kind === 'synthesis');
-    const latestSynthesis = syntheses[syntheses.length - 1];
+    const latestSynthesis = completedAssistant.filter((m) => m.kind === 'synthesis').at(-1);
     if (latestSynthesis) {
-      const label = latestSynthesis.agentId ? `Council Synthesis (${latestSynthesis.agentId})` : 'Council Synthesis';
-      lines.push(`${label}: ${truncateHeadTail(latestSynthesis.content.trim(), DEFAULT_TURN_ITEM_MAX_CHARS)}`);
+      add(
+        latestSynthesis.agentId ? `Council Synthesis (${latestSynthesis.agentId})` : 'Council Synthesis',
+        latestSynthesis.content,
+      );
     } else {
-      // Degraded council without synthesis: include concise completed replies
-      const fallbackReplies = completedAssistant.filter((m) => m.kind === 'reply');
-      for (const reply of fallbackReplies) {
-        const who = reply.agentId ?? 'assistant';
-        lines.push(`${who}: ${truncateHeadTail(reply.content.trim(), DEFAULT_PARALLEL_REPLY_MAX_CHARS)}`);
-      }
+      addReplies(completedAssistant.filter((m) => m.kind === 'reply'));
     }
   } else if (run.mode === 'collaborate') {
-    const converged = completedAssistant.filter((m) => m.kind === 'team_converge' || m.kind === 'synthesis');
-    const latest = converged[converged.length - 1];
+    const latest = completedAssistant
+      .filter((m) => m.kind === 'team_converge' || m.kind === 'synthesis')
+      .at(-1);
     if (latest) {
-      const who = latest.agentId ?? 'assistant';
-      lines.push(
-        `Collaborate Final (${who}): ${truncateHeadTail(latest.content.trim(), DEFAULT_TURN_ITEM_MAX_CHARS)}`,
-      );
+      add(`Collaborate Final (${latest.agentId ?? 'assistant'})`, latest.content);
     } else if (run.artifactMd && run.artifactMd.trim().length > 0) {
-      lines.push(`Collaborate Artifact: ${truncateHeadTail(run.artifactMd.trim(), DEFAULT_TURN_ITEM_MAX_CHARS)}`);
+      add('Collaborate Artifact', run.artifactMd);
     } else {
-      const fallback = completedAssistant.filter((m) => m.kind === 'reply' || m.kind === 'subtask');
-      for (const reply of fallback) {
-        const who = reply.agentId ?? 'assistant';
-        lines.push(`${who}: ${truncateHeadTail(reply.content.trim(), DEFAULT_PARALLEL_REPLY_MAX_CHARS)}`);
-      }
+      addReplies(completedAssistant.filter((m) => m.kind === 'reply' || m.kind === 'subtask'));
     }
   } else if (run.mode === 'relay') {
-    const steps = completedAssistant.filter((m) => m.kind === 'relay_step');
-    const finalStep = steps[steps.length - 1];
+    const finalStep = completedAssistant.filter((m) => m.kind === 'relay_step').at(-1);
     if (finalStep) {
       const rolePart = finalStep.stepRoleLabel ? ` [${finalStep.stepRoleLabel}]` : '';
-      const who = finalStep.agentId ?? 'assistant';
-      lines.push(
-        `Relay Final (${who}${rolePart}): ${truncateHeadTail(finalStep.content.trim(), DEFAULT_TURN_ITEM_MAX_CHARS)}`,
-      );
+      add(`Relay Final (${finalStep.agentId ?? 'assistant'}${rolePart})`, finalStep.content);
     }
   } else {
-    // parallel mode: prefer starred replies if any exist in this run, else concise replies
     const replies = completedAssistant.filter((m) => m.kind === 'reply');
     const starred = replies.filter((m) => m.starred);
-    const chosen = starred.length > 0 ? starred : replies;
-    for (const reply of chosen) {
-      const who = reply.agentId ?? 'assistant';
-      const starTag = reply.starred ? ' ★' : '';
-      lines.push(
-        `${who}${starTag}: ${truncateHeadTail(reply.content.trim(), DEFAULT_PARALLEL_REPLY_MAX_CHARS)}`,
-      );
-    }
+    addReplies(starred.length > 0 ? starred : replies);
   }
 
-  if (lines.length === 0) return null;
-  return lines.join('\n');
+  return items.length > 0 ? makeTurn(run.id, run.startedAt, items, answers) : null;
+}
+
+/** Full, unshortened carryover text of a run, or null when it contributes nothing. */
+export function formatRunForCarryover(
+  run: RunRecord,
+  runMessages: readonly MessageRecord[],
+): string | null {
+  return buildRunTurn(run, runMessages)?.text ?? null;
 }
 
 /**
@@ -223,30 +259,109 @@ export function buildCarryoverTurns(opts: {
       continue;
     }
 
-    const runMsgs = msgsByRun.get(run.id) ?? [];
-    const formatted = formatRunForCarryover(run, runMsgs);
-    if (formatted) {
-      turns.push({
-        runId: run.id,
-        startedAt: run.startedAt,
-        text: formatted,
-      });
-    }
+    const turn = buildRunTurn(run, msgsByRun.get(run.id) ?? []);
+    if (turn) turns.push(turn);
   }
 
   // Include standalone messages not attached to any run (if newer than summary cutoff)
   for (const msg of orphanMessages) {
     if (msg.createdAt <= coveredUntilTimestamp) continue;
     const label = msg.role === 'user' ? 'User' : (msg.agentId ?? 'Assistant');
-    turns.push({
-      runId: null,
-      startedAt: msg.createdAt,
-      text: `${label}: ${truncateHeadTail(msg.content.trim(), DEFAULT_PARALLEL_REPLY_MAX_CHARS)}`,
-    });
+    const item = { label, content: msg.content.trim(), compactChars: DEFAULT_TURN_ITEM_MAX_CHARS };
+    turns.push(makeTurn(null, msg.createdAt, [item], 1));
   }
 
   turns.sort((a, b) => a.startedAt - b.startedAt);
   return turns;
+}
+
+/** Shortens the longest items of a turn, and only those, until the turn fits `maxChars`. */
+function shortenTurn(turn: CarryoverTurn, maxChars: number): string {
+  const labels = renderItems(turn.items, []).length;
+  let room = maxChars - labels;
+  let itemCap = 0;
+  const lengths = turn.items.map((item) => item.content.length).sort((a, b) => a - b);
+  for (const [i, length] of lengths.entries()) {
+    itemCap = Math.max(0, Math.floor(room / (lengths.length - i)));
+    if (length > itemCap) break;
+    room -= length;
+  }
+  return renderItems(
+    turn.items,
+    turn.items.map((item) => truncateHeadTail(item.content, itemCap)),
+  );
+}
+
+function compactLength(turn: CarryoverTurn): number {
+  const labels = renderItems(turn.items, []).length;
+  return turn.items.reduce((sum, item) => sum + Math.min(item.content.length, item.compactChars), labels);
+}
+
+/**
+ * Fits the newest turns into `maxChars`. Turns are carried whole, newest first, while they
+ * fit. A turn that does not fit, or side-by-side answers that would take the room other
+ * turns need, are shortened but keep at least their compact size where possible. Older
+ * turns that no longer fit are left out.
+ */
+function fitTurns(turns: readonly CarryoverTurn[], maxChars: number): string[] {
+  const olderCompact: number[] = [];
+  let sum = 0;
+  for (const turn of turns) {
+    olderCompact.push(sum);
+    sum += compactLength(turn) + TURN_SEPARATOR.length;
+  }
+
+  const fitted: string[] = [];
+  let remaining = maxChars;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i]!;
+    const room = remaining - (fitted.length > 0 ? TURN_SEPARATOR.length : 0);
+    const shared = room - Math.min(olderCompact[i]!, Math.floor(maxChars * OLDER_TURNS_SHARE));
+
+    let text = turn.text.length <= (turn.sideBySide ? shared : room) ? sanitizeUntrustedModelOutput(turn.text) : null;
+    if (text === null || text.length > room) {
+      const target = Math.max(shared, Math.min(compactLength(turn), room));
+      if (target < Math.min(MIN_SHORTENED_TURN_CHARS, turn.text.length)) break;
+      text = sanitizeUntrustedModelOutput(shortenTurn(turn, target));
+      // Escaping can lengthen the text, so take the excess off once more.
+      if (text.length > room) {
+        text = sanitizeUntrustedModelOutput(shortenTurn(turn, Math.floor((target * room) / text.length)));
+      }
+      if (text.length > room) break;
+    }
+    fitted.unshift(text);
+    remaining = room - text.length;
+  }
+  return fitted;
+}
+
+/**
+ * Picks the oldest turns for the next rolling summary. The newest turns stay verbatim as
+ * long as they fit in half of `historyTokens`, so a summary never replaces more than it
+ * has to. The last picked turn always belongs to a run, which marks how far it reaches.
+ */
+export function selectTurnsForCompaction(
+  turns: readonly CarryoverTurn[],
+  historyTokens: number,
+): CarryoverTurn[] {
+  const keepChars = historyTokens * CHARS_PER_TOKEN * KEPT_AFTER_COMPACTION_SHARE;
+  let keepFrom = turns.length;
+  let kept = 0;
+  while (keepFrom > 0) {
+    kept += turns[keepFrom - 1]!.text.length;
+    if (turns.length - keepFrom >= MIN_TURNS_KEPT_AFTER_COMPACTION && kept > keepChars) break;
+    keepFrom -= 1;
+  }
+
+  const picked: CarryoverTurn[] = [];
+  let size = 0;
+  for (const turn of turns.slice(0, keepFrom)) {
+    size += turn.text.length;
+    if (picked.length > 0 && size > COMPACTION_INPUT_MAX_CHARS) break;
+    picked.push(turn);
+  }
+  while (picked.length > 0 && picked.at(-1)!.runId === null) picked.pop();
+  return picked;
 }
 
 export interface AssembleThreadContextOptions {
@@ -282,8 +397,9 @@ export interface AssembledContext {
  *   1. `<user_profile>` (if enabled, capped at 2,000 chars)
  *   2. `<project_brief>` (if selected, capped at 4,000 chars)
  *   3. `<room_brief>` (read-only `thread.briefMd`, capped at 6,000 chars, EXEMPT from compaction)
- *   4. `<thread_summary>` (latest persisted structured summary, if present)
- *   5. Recent turns (Tier 2 Consensus Carryover, pruned oldest-first if exceeding remaining budget)
+ *   4. `<thread_summary>` (latest persisted structured summary, if present, capped at 8,000 chars)
+ *   5. Recent turns (Tier 2 Consensus Carryover, whole while they fit the remaining budget,
+ *      shortened then dropped oldest-first when they do not)
  *   6. Current user prompt + any `<peer_output>` / volatile blocks
  */
 export function assembleThreadContext(opts: AssembleThreadContextOptions): AssembledContext {
@@ -313,12 +429,11 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
 
   // 4. <thread_summary>
   if (opts.latestSummary && opts.latestSummary.summaryText.trim().length > 0) {
-    staticSections.push(
-      fenceTaggedBlock('thread_summary', opts.latestSummary.summaryText.trim()),
-    );
+    const capped = truncateHeadTail(opts.latestSummary.summaryText.trim(), THREAD_SUMMARY_MAX_CHARS);
+    staticSections.push(fenceTaggedBlock('thread_summary', capped));
   }
 
-  const staticText = staticSections.join('\n\n');
+  const staticText = staticSections.join(SECTION_SEPARATOR);
   const staticTokens = estimateTokens(staticText);
 
   // 6. Volatile section (Current Prompt + optional peer/relay/steer blocks)
@@ -337,7 +452,7 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
       }
     }
   }
-  const volatileText = volatileSections.join('\n\n');
+  const volatileText = volatileSections.join(SECTION_SEPARATOR);
   const volatileTokens = estimateTokens(volatileText);
 
   // 5. Recent turns (Tier 2 Consensus Carryover) fitted inside remaining budget
@@ -348,24 +463,12 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
     excludeRunId: opts.currentRunId ?? null,
   });
 
-  const remainingBudget = Math.max(0, opts.budgetTokens - staticTokens - volatileTokens);
-  const selectedNewestFirst: CarryoverTurn[] = [];
-  let usedHistoryTokens = 0;
-
-  for (let i = allTurns.length - 1; i >= 0; i--) {
-    const turn = allTurns[i];
-    if (!turn) continue;
-    const turnTokens = estimateTokens(turn.text);
-    if (usedHistoryTokens + turnTokens <= remainingBudget) {
-      selectedNewestFirst.push(turn);
-      usedHistoryTokens += turnTokens;
-    } else {
-      // Stop once we cannot fit older turns (preserve contiguous recent tail)
-      break;
-    }
-  }
-
-  const selectedTurns = selectedNewestFirst.reverse();
+  const surrounding = [staticText, fenceTaggedBlock('recent_turns', ''), volatileText]
+    .filter((section) => section.length > 0)
+    .join(SECTION_SEPARATOR).length;
+  const historyChars = opts.budgetTokens * CHARS_PER_TOKEN - surrounding;
+  const selectedTurns = fitTurns(allTurns, historyChars);
+  const historyBody = selectedTurns.join(TURN_SEPARATOR);
   const truncatedTurnsCount = allTurns.length - selectedTurns.length;
 
   const finalSections: string[] = [];
@@ -373,14 +476,13 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
     finalSections.push(staticText);
   }
   if (selectedTurns.length > 0) {
-    const historyBody = selectedTurns.map((t) => t.text).join('\n\n---\n\n');
     finalSections.push(fenceTaggedBlock('recent_turns', historyBody));
   }
   if (volatileText.length > 0) {
     finalSections.push(volatileText);
   }
 
-  const prompt = finalSections.join('\n\n');
+  const prompt = finalSections.join(SECTION_SEPARATOR);
   const totalTokens = estimateTokens(prompt);
   const fullUncappedTokens =
     staticTokens +
@@ -393,7 +495,7 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
     prompt,
     estimatedTokens: totalTokens,
     staticTokens,
-    historyTokens: usedHistoryTokens,
+    historyTokens: estimateTokens(historyBody),
     volatileTokens,
     includedTurnsCount: selectedTurns.length,
     truncatedTurnsCount,
