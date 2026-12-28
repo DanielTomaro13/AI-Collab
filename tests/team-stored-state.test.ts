@@ -29,6 +29,22 @@ const onScreen = (t: Engine, run: RunRecord) =>
 /** What the last announcement that the run is over says about it. */
 const announced = (t: Engine, run: RunRecord) => t.events(run.id, 'run.completed').at(-1)!.payload.run as RunRecord;
 
+describe('a part whose agent failed', () => {
+  it('has its new owner in the plan and in the prompt as well', async () => {
+    const t = await bootEngine();
+    t.h.fail = ({ phase, agent }) => phase === 'subtask' && agent === 'antigravity';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    const items = stored(t, run);
+    expect(byPart(items).s2!.slice(0, 2)).toEqual(['claude', 'completed']);
+    const plan = JSON.parse(run.planJson!) as TeamPlan;
+    expect(plan.subtasks.map((s) => s.owner)).toEqual(items.map((i) => i.owner));
+
+    const { prompt } = t.of('subtask', 'claude').at(-1)!;
+    expect(prompt).toContain('- claude: Role s2 (Food)');
+    expect(prompt).not.toContain('"owner": "antigravity"');
+  });
+});
+
 describe('a page that is open during a run', () => {
   it('ends with the same parts as one that is loaded afterwards', async () => {
     const t = await bootEngine();

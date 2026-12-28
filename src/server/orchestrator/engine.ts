@@ -3868,14 +3868,8 @@ export class OrchestrationEngine {
     const from = item.owner;
     const stoppedMessageId = part.messageId;
     const status = stoppedMessageId ? 'reassigned' : 'pending';
-    const updated = this.repo.updateWorkItem(itemId, { owner, status })!;
     const { work, participants } = team;
-    work.items[work.items.findIndex((i) => i.id === itemId)] = updated;
-    work.plan = {
-      ...work.plan,
-      subtasks: work.plan.subtasks.map((s) => (s.id === item.subtaskId ? { ...s, owner } : s)),
-    };
-    this.repo.updateRunPlan(runId, JSON.stringify(work.plan));
+    const updated = this.changeOwner(work, item, owner, status);
     if (!participants.includes(owner)) participants.push(owner);
     this.eventBus.publish({
       threadId: handle.threadId,
@@ -3894,6 +3888,23 @@ export class OrchestrationEngine {
       part.next = owner;
       handle.messageAbortControllers.get(stoppedMessageId)?.abort();
     }
+    return updated;
+  }
+
+  /** The part, the list of parts and the plan all name the new owner, in the run and in the database. */
+  private changeOwner(
+    work: TeamWork,
+    item: WorkItemRecord,
+    owner: ProviderId,
+    status: 'pending' | 'reassigned',
+  ): WorkItemRecord {
+    const updated = this.repo.updateWorkItem(item.id, { owner, status })!;
+    work.items[work.items.findIndex((i) => i.id === item.id)] = updated;
+    work.plan = {
+      ...work.plan,
+      subtasks: work.plan.subtasks.map((s) => (s.id === item.subtaskId ? { ...s, owner } : s)),
+    };
+    this.repo.updateRunPlan(item.runId, JSON.stringify(work.plan));
     return updated;
   }
 
@@ -4757,9 +4768,8 @@ export class OrchestrationEngine {
       handle.degraded = true;
       reassigned.add(index);
       failedAgents.add(from);
-      const item = workItems[index]!;
+      const item = this.changeOwner(work, workItems[index]!, to, 'reassigned');
       const workItemId = item.id;
-      this.repo.updateWorkItem(workItemId, { owner: to, status: 'reassigned' });
       this.eventBus.publish({
         threadId: handle.threadId,
         runId: handle.runId,
