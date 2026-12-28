@@ -89,9 +89,11 @@ jobs:
         run: npm test
 
       - name: Build server & PWA
+        if: ${{ !cancelled() }}
         run: npm run build
 
       - name: Install, start and remove the login service
+        if: ${{ !cancelled() }}
         run: |
           bash scripts/install-launchd.sh
           curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8787/api/health
@@ -100,14 +102,17 @@ jobs:
           ! curl --silent --max-time 3 http://127.0.0.1:8787/api/health
 
       - name: Install Playwright browser (WebKit)
+        if: ${{ !cancelled() }}
         run: npx playwright install webkit
 
       - name: Record scrolling (temporary)
+        if: ${{ !cancelled() }}
         run: npx playwright test zz-anchor --project "iPhone 15 (WebKit)" --repeat-each 12 --retries 0 --trace off || true
         env:
           PLAYWRIGHT_WEBKIT: "1"
 
       - name: Run Playwright E2E tests in WebKit
+        if: ${{ !cancelled() }}
         run: npx playwright test --project "iPhone 15 (WebKit)"
         env:
           PLAYWRIGHT_WEBKIT: "1"
