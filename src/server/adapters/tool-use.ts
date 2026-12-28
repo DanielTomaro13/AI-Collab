@@ -72,6 +72,7 @@ export function withFolderNote(systemPrompt: string, access: TurnAccess | undefi
   if (!access?.projectDir) return systemPrompt;
   const note =
     `The project folder is ${access.projectDir}. Give your file tools full paths that start with it, but in everything you write use paths inside the folder, such as src/main.js. ` +
+    'Nothing else on this computer can be opened and nobody can approve it during your turn; for another folder the user has to choose it under Access. ' +
     'Files that hold passwords or keys, such as .env and .env.example, are closed and can be missing from lists and searches, so never say that such a file does not exist.';
   return systemPrompt.trim() ? `${systemPrompt}\n\n${note}` : note;
 }

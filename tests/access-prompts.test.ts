@@ -86,6 +86,7 @@ describe('the full path of the project folder', () => {
     const note = withFolderNote('BASE', { web: false, projectDir: '/work/shop' });
     expect(note).toContain('The project folder is /work/shop.');
     expect(note).toMatch(/in everything you write use paths inside the folder/i);
+    expect(note).toMatch(/nothing else.*can be opened.*under Access/i);
     expect(note).toMatch(/\.env\.example.*never say that such a file does not exist/i);
   });
 });
