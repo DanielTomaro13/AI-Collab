@@ -51,7 +51,8 @@ if (typeof document !== 'undefined') {
   );
 }
 
-function findOpener(): HTMLElement | null {
+/** The control that opened a sheet or list, also in Safari, which does not focus a tapped button. */
+export function findOpener(): HTMLElement | null {
   const focused = document.activeElement as HTMLElement | null;
   return focused && focused !== document.body ? focused : lastPressed;
 }

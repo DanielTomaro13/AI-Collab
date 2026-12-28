@@ -12,6 +12,7 @@ import {
   joinNames,
   listAvailableAgents,
 } from '../lib/format.js';
+import { findOpener } from '../lib/hooks.js';
 import {
   CloseIcon,
   EditIcon,
@@ -79,7 +80,7 @@ export function ThreadDrawer({
   useEffect(() => {
     if (!open) return;
     const drawer = drawerRef.current;
-    const opener = document.activeElement;
+    const opener = findOpener();
     closeButtonRef.current?.focus();
     const closeOnEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose();
@@ -89,7 +90,7 @@ export function ThreadDrawer({
       document.removeEventListener('keydown', closeOnEscape);
       const now = document.activeElement;
       const movedOn = now && now !== document.body && !drawer?.contains(now);
-      if (!movedOn && opener instanceof HTMLElement) opener.focus();
+      if (!movedOn && opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [open, onClose]);
 
