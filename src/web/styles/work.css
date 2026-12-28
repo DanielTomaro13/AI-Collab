@@ -558,8 +558,8 @@
 .work-btn-count,
 .work-btn-dot {
   position: absolute;
-  top: 4px;
-  right: 3px;
+  top: 2px;
+  right: 0;
   border-radius: var(--radius-pill);
   background: var(--accent);
 }
@@ -573,6 +573,11 @@
   line-height: 18px;
   text-align: center;
   color: var(--accent-text);
+}
+
+.work-btn-count.waiting {
+  background: var(--warning-ink);
+  color: var(--bg-surface);
 }
 
 .work-btn-dot {

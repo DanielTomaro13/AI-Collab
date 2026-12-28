@@ -6,6 +6,7 @@ import {
   type RelayStepConfig,
   type RunMode,
   type RunRecord,
+  type ThreadSummary,
   type WorkItemRecord,
 } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
@@ -500,6 +501,16 @@ export function agentsOfRun(run: RunRecord, steps: readonly WorkStep[]): Provide
 export function countWorking(messages: readonly MessageRecord[]): number {
   return new Set(messages.flatMap((m) => (m.status === 'streaming' && m.agentId ? [m.agentId] : [])))
     .size;
+}
+
+/** What goes on in the other conversations. One that waits for the owner matters more than work. */
+export function describeWorkElsewhere(
+  threads: ReadonlyArray<Pick<ThreadSummary, 'id' | 'activeRunStatus'>>,
+  openThreadId: string | null,
+): 'working' | 'waiting' | null {
+  const others = threads.filter((t) => t.id !== openThreadId).map((t) => t.activeRunStatus);
+  if (others.some((s) => s === 'waiting_steer' || s === 'paused_on_error')) return 'waiting';
+  return others.some(isRunActive) ? 'working' : null;
 }
 
 /** Changes when a step starts or ends or a part gets another owner, not with every word. */

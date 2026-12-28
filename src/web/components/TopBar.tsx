@@ -1,6 +1,6 @@
 import type { ConnectionState } from '../lib/api.js';
 import { BriefIcon, MenuIcon, PhoneQrIcon, SettingsIcon } from './Icons.js';
-import { WorkButton } from './WorkButton.js';
+import { WorkButton, type WorkElsewhere } from './WorkButton.js';
 
 interface TopBarProps {
   title: string;
@@ -8,8 +8,7 @@ interface TopBarProps {
   connectionState: ConnectionState;
   /** Agents at work in the open conversation. */
   agentsWorking: number;
-  /** Something is going on in another conversation. */
-  workElsewhere: boolean;
+  workElsewhere: WorkElsewhere;
   onOpenDrawer: () => void;
   onOpenBrief: () => void;
   onOpenWork: () => void;
