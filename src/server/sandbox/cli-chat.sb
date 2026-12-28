@@ -9,7 +9,7 @@
 ;;
 ;; The last rule that matches decides, so the order below matters.
 ;;
-;; All parameters MUST be canonicalized via fs.realpathSync() and supplied
+;; All parameters MUST be canonicalized via canonicalizePath() and supplied
 ;; via `sandbox-exec -D KEY=VALUE` flags (never interpolated into `-p`).
 
 (version 1)
@@ -128,11 +128,17 @@
     (require-any
       (regex #"/\.env$")
       (regex #"/\.env\.[^/]*$")
+      (regex #"/[^/]*\.env$")
       (regex #"/\.envrc$")
       (regex #"/[^/]*\.pem$")
       (regex #"/[^/]*\.key$")
       (regex #"/[^/]*\.p12$")
       (regex #"/[^/]*\.pfx$")
+      (regex #"/[^/]*\.p8$")
+      (regex #"/[^/]*\.ppk$")
+      (regex #"/[^/]*\.jks$")
+      (regex #"/[^/]*\.keystore$")
+      (regex #"/[^/]*\.kdbx$")
       (regex #"/id_rsa[^/]*$")
       (regex #"/id_dsa[^/]*$")
       (regex #"/id_ecdsa[^/]*$")
@@ -169,6 +175,19 @@
   (literal (param "APP_DATA_DIR"))
   (literal (string-append (param "HOME_DIR") "/.gemini")))
 
+;;    Codex and Grok resolve the full path of their settings folder when they
+;;    start, which needs stat() on every folder above it, for example
+;;    Documents and the AI-Collab folder. Their contents stay closed.
+(allow file-read-metadata
+  (literal (param "PROVIDER_PARENT_1"))
+  (literal (param "PROVIDER_PARENT_2"))
+  (literal (param "PROVIDER_PARENT_3"))
+  (literal (param "PROVIDER_PARENT_4"))
+  (literal (param "PROVIDER_PARENT_5"))
+  (literal (param "PROVIDER_PARENT_6"))
+  (literal (param "PROVIDER_PARENT_7"))
+  (literal (param "PROVIDER_PARENT_8")))
+
 (allow file-read*
   (literal (param "PROVIDER_BINARY"))
   (subpath (param "SANDBOX_DIR"))
@@ -193,6 +212,7 @@
 ;;    that limit them (last-match-wins).
 (deny file-write*
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/config.toml"))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/environments.toml"))
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/config.toml"))
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/guard.cjs"))
   (require-all

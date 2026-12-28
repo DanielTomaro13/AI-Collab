@@ -17,11 +17,12 @@ import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
 import {
   ensureExternalSandboxDir,
   ensureIsolatedProviderDir,
+  removeLeftovers,
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
 import { probeCliBinary, resolveBinaryOnPath, runNdjsonProcess } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
-import { blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
+import { blankCliReply, mentionsHttp401, UnreadEventTally, withoutPaths } from './reply-checks.js';
 
 /** The model setting that leaves the choice to the CLI. */
 const CLI_DEFAULT_MODEL = 'default';
@@ -307,10 +308,7 @@ function cleanMessage(raw: string): string {
   } catch {
     // Plain text already.
   }
-  return text
-    .replace(/,? url: \S+$/, '')
-    .replace(/(^|[\s"'`(])(?:\/[^\s"'`:)/]+){2,}/g, '$1<path>')
-    .slice(0, MAX_MESSAGE_CHARS);
+  return withoutPaths(text.replace(/,? url: \S+$/, '')).slice(0, MAX_MESSAGE_CHARS);
 }
 
 /** What the CLI wrote to stderr itself, without its log. */
@@ -570,19 +568,6 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 };
 
 const IMAGE_DIR_PREFIX = 'chatgpt-images-';
-const STALE_IMAGE_DIR_MS = 24 * 60 * 60 * 1000;
-
-/** Removes copies that a run left behind because the server stopped in the middle of it. */
-function removeStaleImageDirs(sandboxDir: string): void {
-  for (const name of fs.readdirSync(sandboxDir)) {
-    if (!name.startsWith(IMAGE_DIR_PREFIX)) continue;
-    const dir = path.join(sandboxDir, name);
-    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
-    if (stat && Date.now() - stat.mtimeMs > STALE_IMAGE_DIR_MS) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
-}
 
 /** ChatGPT through the official Codex CLI, on the owner's ChatGPT plan. */
 export class CodexCliAdapter implements ProviderAdapter {
@@ -698,7 +683,7 @@ export class CodexCliAdapter implements ProviderAdapter {
       if (hasSignIn(codexHome) && req.attachments && req.attachments.length > 0) {
         // The CLI sends the file name along, so it gets short relative names in a folder of
         // their own rather than the paths of the app's private data folder.
-        removeStaleImageDirs(sandboxDir);
+        removeLeftovers(sandboxDir, IMAGE_DIR_PREFIX);
         imageDir = fs.mkdtempSync(path.join(sandboxDir, IMAGE_DIR_PREFIX));
         for (const [i, attachment] of req.attachments.entries()) {
           const name = `image-${i + 1}.${IMAGE_EXTENSIONS[attachment.mimeType] ?? 'img'}`;

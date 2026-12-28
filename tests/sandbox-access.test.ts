@@ -179,6 +179,30 @@ describe('what the macOS sandbox closes for every CLI', () => {
     }
   });
 
+  it.each([`${HOME}/AI-Collab`, `${HOME}/Documents/code/tools/AI-Collab`, '/Volumes/disk/AI-Collab'])(
+    'lets each CLI look up the way to its own settings in %s and nothing more',
+    (repoDir) => {
+      for (const provider of ALL) {
+        const params = buildSeatbeltParams({
+          provider,
+          homeDir: HOME,
+          sandboxDir: `${HOME}/.ai-collab/sandbox`,
+          appDataDir: `${repoDir}/data`,
+          repoDir,
+          tmpDir: '/private/var/folders/xy/T',
+          providerWriteDir: `${repoDir}/data/${provider}-home`,
+        });
+        for (let dir = `${repoDir}/data/${provider}-home`; dir !== '/'; dir = path.dirname(dir)) {
+          expect(canStat(dir, params), dir).toBe(true);
+          if (dir.startsWith(repoDir) && !dir.endsWith('-home')) expect(canRead(dir, params), dir).toBe(false);
+          expect(canWrite(dir, params), dir).toBe(dir.endsWith('-home'));
+        }
+        const others = [`${repoDir}/.env`, `${repoDir}/src`, `${repoDir}/data/ai-collab.db`, `${HOME}/Documents/x`, `${HOME}/Desktop`];
+        expect(others.filter((file) => canStat(file, params) || canRead(file, params))).toEqual([]);
+      }
+    },
+  );
+
   it('lets Antigravity change its state but not its shared settings', () => {
     const params = paramsFor('antigravity');
     expect(canWrite(`${HOME}/.gemini/antigravity-cli/cache/x`, params)).toBe(true);
@@ -192,6 +216,15 @@ describe('what the macOS sandbox closes for every CLI', () => {
     for (const name of ['config.toml', 'access/config.toml', 'access/guard.cjs']) {
       expect(canWrite(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(false);
       expect(canRead(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(true);
+    }
+    const codex = paramsFor('codex');
+    for (const name of ['config.toml', 'environments.toml']) {
+      expect(canWrite(`${WRITE_DIRS.codex}/${name}`, codex), name).toBe(false);
+      expect(canRead(`${WRITE_DIRS.codex}/${name}`, codex), name).toBe(true);
+    }
+    // The CLI renews its sign-in and keeps its records there.
+    for (const name of ['auth.json', 'state_5.sqlite', 'log/x']) {
+      expect(canWrite(`${WRITE_DIRS.codex}/${name}`, codex), name).toBe(true);
     }
     expect(canWrite(`${WRITE_DIRS.grok}/access/sessions/x`, grok)).toBe(true);
     const limits = `${WRITE_DIRS.antigravity}/ai-collab-limits-0a1b2c3d4e5f.json`;
@@ -233,6 +266,7 @@ describe('the one project folder of a turn', () => {
     const params = paramsFor('claude', { projectDir });
     const secrets = [
       '.env', '.env.local', 'api/.env.production', 'server.pem', 'certs/site.key', 'id_rsa', 'keys/id_ed25519.pub',
+      'deploy/production.env', 'AuthKey.p8', 'login.ppk', 'app/release.jks', 'release.keystore', 'all.kdbx',
       '.git/config', 'vendor/x/.git/config', '.npmrc', '.netrc', 'credentials.json', '.aws/credentials', '.ssh/known_hosts',
     ];
     expect(secrets.filter((name) => canRead(`${projectDir}/${name}`, params))).toEqual([]);

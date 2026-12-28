@@ -17,7 +17,7 @@ import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { canonicalizePath, probeSeatbelt } from '../src/server/sandbox/seatbelt.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
-import { checkAccess } from './check-access.js';
+import { checkAccess, sandboxProfileProblem } from './check-access.js';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -259,6 +259,15 @@ async function checkChatGpt(config: AppConfig): Promise<DoctorCheck> {
 async function checkSeatbelt(config: AppConfig): Promise<DoctorCheck> {
   const probe = await probeSeatbelt();
   if (probe.available) {
+    const problem = config.sandboxMode === 'off' ? null : await sandboxProfileProblem(config);
+    if (problem) {
+      return {
+        name: 'macOS Seatbelt',
+        status: 'fail',
+        summary: "macOS does not accept AI-Collab's sandbox profile, so no agent can answer",
+        detail: problem,
+      };
+    }
     return {
       name: 'macOS Seatbelt',
       status: 'pass',

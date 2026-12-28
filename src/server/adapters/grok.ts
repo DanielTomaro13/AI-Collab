@@ -21,7 +21,7 @@ import {
   runNdjsonProcess,
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
-import { grokAccessEnv, grokAccessTools, GrokToolReader } from './grok-access.js';
+import { grokAccessEnv, grokAccessRuleArgs, grokAccessTools, grokLimitsRejected, GrokToolReader } from './grok-access.js';
 import {
   blankApiReply,
   blankCliReply,
@@ -539,8 +539,14 @@ export function buildGrokCliArgs(opts: {
 }): string[] {
   const granted = opts.access ? grokAccessTools(opts.access) : [];
   const toolArgs =
-    granted.length > 0
-      ? ['--tools', granted.join(','), '--disallowed-tools', 'todo_write,search_tool,use_tool']
+    opts.access && granted.length > 0
+      ? [
+          '--tools',
+          granted.join(','),
+          '--disallowed-tools',
+          'todo_write,search_tool,use_tool',
+          ...grokAccessRuleArgs(opts.access),
+        ]
       : ['--deny', '*', '--tools', 'todo_write', '--disallowed-tools', 'todo_write,search_tool,use_tool'];
   return [
     '-p',
@@ -709,11 +715,11 @@ export class GrokCliAdapter implements ProviderAdapter {
   ): AsyncGenerator<AdapterEvent, string | null, void> {
     const { resolvedBinary, sandboxDir, grokHomeDir, startedAt } = spawnOpts;
     const model = spawnOpts.model ?? 'grok';
-    const cliArgs = buildGrokCliArgs({ model: spawnOpts.model, sandboxDir, access: req.access });
 
     let wrapped;
     let accessEnv: Record<string, string> = {};
     try {
+      const cliArgs = buildGrokCliArgs({ model: spawnOpts.model, sandboxDir, access: req.access });
       if (req.access && grokAccessTools(req.access).length > 0) {
         accessEnv = grokAccessEnv(req.access, grokHomeDir);
       }
@@ -892,6 +898,13 @@ export class GrokCliAdapter implements ProviderAdapter {
       }
 
       if (hadError) {
+        return null;
+      }
+
+      const rejected = grokLimitsRejected(ev.stderr);
+      if (rejected) {
+        this.logger?.warn('grok_limits_rejected', { exitCode: ev.code });
+        yield { type: 'error', code: ERROR_CODES.SANDBOX_ERROR, message: rejected, retryable: false };
         return null;
       }
 

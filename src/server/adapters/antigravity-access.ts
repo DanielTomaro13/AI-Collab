@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ActivityKind, TurnAccess } from '../../shared/access.js';
 import { SECRET_FILE_NAMES, SECRET_FOLDER_NAMES } from '../sandbox/secret-files.js';
+import { withoutPaths } from './reply-checks.js';
 import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolStep } from './tool-use.js';
 
 /**
@@ -28,11 +29,16 @@ export function agyTakesSettings(versionLine: string | undefined): boolean | nul
 
 export const AGY_TOO_OLD_MESSAGE = `This version of Antigravity cannot be limited to one folder or to web search. ${UPDATE_FIX}`;
 
+export const AGY_FOLDER_NAME_MESSAGE =
+  'Antigravity cannot be limited to this project folder, because its path contains brackets, a comma, * or ?. Rename the folder, or leave files off for Antigravity.';
+
 export function agyAccessSettings(
   access: TurnAccess | undefined,
   sandboxDir: string,
 ): Record<string, unknown> {
   const folder = access?.projectDir ?? null;
+  // In a rule these characters could stand for other folders too.
+  if (folder && /[*?[\]{}()\\,\p{Cc}]/u.test(folder)) throw new Error(AGY_FOLDER_NAME_MESSAGE);
   const insideAndBelow = (dir: string, name: string): string[] => [
     `read_file(${dir}/${name})`,
     `read_file(${dir}/**/${name})`,
@@ -104,7 +110,7 @@ export function agyLimitsRejected(stderr: string): string | null {
     .find((l) => BAD_FLAG_RE.test(l) || (l.includes('ai-collab-limits-') && COMPLAINT_RE.test(l)));
   return line === undefined
     ? null
-    : `Antigravity did not accept the limits AI-Collab sets for it, so its answer was stopped. ${UPDATE_FIX} It said: ${line.trim().slice(0, 300)}`;
+    : `Antigravity did not accept the limits AI-Collab sets for it, so its answer was stopped. ${UPDATE_FIX} It said: ${withoutPaths(line.trim()).slice(0, 300)}`;
 }
 
 /** The message to show when agy's first event says that it works without asking, or null. */

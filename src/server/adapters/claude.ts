@@ -17,6 +17,7 @@ import type { Logger } from '../logger.js';
 import {
   ensureExternalSandboxDir,
   ensureIsolatedProviderDir,
+  removeLeftovers,
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
 import { SECRET_GLOBS } from '../sandbox/secret-files.js';
@@ -41,6 +42,8 @@ import { claudeRateLimitWindows } from './usage-readings.js';
 
 const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
+
+const PROMPT_FILE_PREFIX = 'claude-system-prompt-';
 
 const CLAUDE_API_MODEL_ALIASES: Record<string, string> = {
   sonnet: 'claude-sonnet-4-5',
@@ -366,13 +369,18 @@ export function buildClaudeAccessArgs(
 ): string[] {
   const folder = access?.projectDir ?? null;
   const tools = [...(folder ? FILE_TOOLS : []), ...(access?.web ? ['WebSearch'] : [])];
-  if (tools.length === 0) return ['--tools', ''];
+  // Without a folder no file is open to it, also not one that the text names with an `@`.
+  const noFiles = 'Read(//**)';
+  if (tools.length === 0) {
+    return ['--tools', '', '--settings', JSON.stringify({ permissions: { deny: [noFiles] } })];
+  }
   // `//` starts an absolute path in Claude's rules. The working folder is closed too, because other
   // turns keep their prompt files there. Secret files are closed everywhere, so the name of the
   // project folder never becomes part of a pattern.
   const deny = [
     ...NEVER_ALLOWED,
     ...(access?.web ? [] : ['WebSearch']),
+    ...(folder ? [] : [noFiles]),
     `Read(/${sandboxDir}/**)`,
     ...SECRET_GLOBS.map((glob) => `Read(//${glob})`),
   ];
@@ -386,6 +394,12 @@ export function buildClaudeAccessArgs(
     ...(folder ? ['--add-dir', folder] : []),
   ];
 }
+
+/**
+ * Claude puts a file into the prompt itself when the text names it with an `@`, whoever wrote that
+ * text. No tool is called and `dontAsk` does not apply, so this is switched off for every turn.
+ */
+const CLAUDE_ENV = { CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' };
 
 const TOOL_KINDS: Record<string, ActivityKind> = {
   Read: 'read_file',
@@ -571,7 +585,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     }
 
     // Keep the system prompt out of argv/`ps` by writing a 0600 file in the sandbox cwd.
-    const systemPromptPath = path.join(sandboxDir, `claude-system-prompt-${crypto.randomUUID()}.txt`);
+    removeLeftovers(sandboxDir, PROMPT_FILE_PREFIX);
+    const systemPromptPath = path.join(sandboxDir, `${PROMPT_FILE_PREFIX}${crypto.randomUUID()}.txt`);
     fs.writeFileSync(systemPromptPath, withFolderNote(req.systemPrompt ?? '', req.access), {
       encoding: 'utf8',
       mode: 0o600,
@@ -670,6 +685,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'claude',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
+      extraEnv: CLAUDE_ENV,
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,

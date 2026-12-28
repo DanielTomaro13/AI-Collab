@@ -43,7 +43,19 @@ export interface WrapWithSeatbeltResult {
   reason?: string;
 }
 
-export interface SeatbeltParams {
+/** Room for this many folders above PROVIDER_WRITE_DIR. A parameter cannot hold a list. */
+const PARENT_NAMES = [
+  'PROVIDER_PARENT_1',
+  'PROVIDER_PARENT_2',
+  'PROVIDER_PARENT_3',
+  'PROVIDER_PARENT_4',
+  'PROVIDER_PARENT_5',
+  'PROVIDER_PARENT_6',
+  'PROVIDER_PARENT_7',
+  'PROVIDER_PARENT_8',
+] as const;
+
+export interface SeatbeltParams extends Record<(typeof PARENT_NAMES)[number], string> {
   HOME_DIR: string;
   SANDBOX_DIR: string;
   TMP_DIR: string;
@@ -84,14 +96,15 @@ function assertSafeParamValue(name: string, value: string): string {
 }
 
 /**
- * Canonicalizes a filesystem path via `fs.realpathSync`.
+ * Canonicalizes a filesystem path. The native function also returns the letter case that is on
+ * the disk, which the sandbox compares and a Mac otherwise ignores.
  * If the leaf path does not yet exist (e.g. a sibling provider config dir),
  * canonicalizes the deepest existing ancestor and joins the remaining segments.
  */
 export function canonicalizePath(targetPath: string): string {
   const abs = path.resolve(targetPath);
   try {
-    return fs.realpathSync(abs);
+    return fs.realpathSync.native(abs);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
@@ -114,7 +127,7 @@ export function canonicalizePath(targetPath: string): string {
     trailing.unshift(path.basename(cursor));
     cursor = parent;
     try {
-      const realAncestor = fs.realpathSync(cursor);
+      const realAncestor = fs.realpathSync.native(cursor);
       return path.join(realAncestor, ...trailing);
     } catch {
       // Keep walking up until an existing ancestor is found.
@@ -153,7 +166,7 @@ export function ensureExternalSandboxDir(dirPath: string): string {
     });
   }
 
-  const realCwd = fs.realpathSync(process.cwd());
+  const realCwd = fs.realpathSync.native(process.cwd());
   const absPath = path.resolve(dirPath);
   const preCanonical = canonicalizePath(absPath);
 
@@ -216,7 +229,7 @@ export function ensureExternalSandboxDir(dirPath: string): string {
     });
   }
 
-  const realDir = fs.realpathSync(absPath);
+  const realDir = fs.realpathSync.native(absPath);
   if (isPathInsideOrEqual(realDir, realCwd)) {
     throw new AppError({
       code: ERROR_CODES.SANDBOX_ERROR,
@@ -229,11 +242,25 @@ export function ensureExternalSandboxDir(dirPath: string): string {
   return realDir;
 }
 
+const LEFTOVER_MS = 24 * 60 * 60 * 1000;
+
+/** Removes files and folders that a turn left behind because the server stopped in the middle of it. */
+export function removeLeftovers(sandboxDir: string, prefix: string): void {
+  for (const name of fs.readdirSync(sandboxDir)) {
+    if (!name.startsWith(prefix)) continue;
+    const target = path.join(sandboxDir, name);
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (stat && Date.now() - stat.mtimeMs > LEFTOVER_MS) fs.rmSync(target, { recursive: true, force: true });
+  }
+}
+
 /**
  * Probes whether macOS Seatbelt (`/usr/bin/sandbox-exec`) is available and
  * not blocked by a nested sandbox (exit code 71 / sandbox_apply error).
  */
-export async function probeSeatbelt(): Promise<SeatbeltProbeResult> {
+export async function probeSeatbelt(
+  args: readonly string[] = ['-p', '(version 1)(allow default)', '/usr/bin/true'],
+): Promise<SeatbeltProbeResult> {
   if (process.platform !== 'darwin') {
     return {
       available: false,
@@ -261,7 +288,7 @@ export async function probeSeatbelt(): Promise<SeatbeltProbeResult> {
 
     const child = spawn(
       SANDBOX_EXEC_PATH,
-      ['-p', '(version 1)(allow default)', '/usr/bin/true'],
+      [...args],
       {
         shell: false,
         detached: true,
@@ -432,6 +459,18 @@ function projectParams(
   };
 }
 
+/** The folders above `dir`, nearest first. `dir` itself stands in for the names that are left over. */
+function parentParams(dir: string): Record<(typeof PARENT_NAMES)[number], string> {
+  const parents: string[] = [];
+  for (let parent = path.dirname(dir); parent !== path.dirname(parent); parent = path.dirname(parent)) {
+    parents.push(parent);
+  }
+  return Object.fromEntries(PARENT_NAMES.map((name, i) => [name, parents[i] ?? dir])) as Record<
+    (typeof PARENT_NAMES)[number],
+    string
+  >;
+}
+
 /**
  * Ensures an isolated provider write directory exists under `data/` with 0700
  * permissions and is not a symlink. Returns the canonical path.
@@ -474,7 +513,7 @@ export function ensureIsolatedProviderDir(dirPath: string, provider: ProviderId)
   }
 
   fs.chmodSync(absDir, 0o700);
-  return fs.realpathSync(absDir);
+  return fs.realpathSync.native(absDir);
 }
 
 /**
@@ -540,6 +579,7 @@ export function buildSeatbeltParams(opts: {
     SANDBOX_DIR: realSandboxDir,
     TMP_DIR: realTmpDir,
     PROVIDER_WRITE_DIR: realProviderWriteDir,
+    ...parentParams(realProviderWriteDir),
     PROVIDER_AUTH_DIR: realProviderAuthDir,
     PROVIDER_STATE_DIR: extra.stateDir ?? realProviderAuthDir,
     PROVIDER_READ_DIR: extra.readDir ?? realProviderAuthDir,
@@ -616,7 +656,7 @@ export async function wrapWithSeatbelt(
     };
   }
 
-  const resolvedProfile = assertSafeParamValue('PROFILE_PATH', fs.realpathSync(rawProfilePath));
+  const resolvedProfile = assertSafeParamValue('PROFILE_PATH', fs.realpathSync.native(rawProfilePath));
   const params = buildSeatbeltParams(opts);
 
   const args: string[] = [

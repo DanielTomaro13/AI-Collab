@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ACCESS_LIMITS, effectiveAccess, type AccessOverview } from '../src/shared/access.js';
 import { PROVIDER_IDS, type ThreadRecord } from '../src/shared/types.js';
 import { projectPathProblem, resolveNewProjectPath, resolveTurnAccess, snapshotRunAccess } from '../src/server/access.js';
+import { canonicalizePath } from '../src/server/sandbox/seatbelt.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
 
 let root = '';
@@ -85,6 +86,22 @@ describe('access rules', () => {
       path.join(home, 'missing'),
     ]) {
       expect(problem(bad), bad).toEqual(expect.any(String));
+    }
+  });
+
+  it('compares folders by the name they have on the disk', () => {
+    // A Mac opens `library` as `Library`; the native function returns the real spelling.
+    const real = fs.realpathSync.native;
+    const spy = vi.spyOn(fs.realpathSync, 'native').mockImplementation(((p: string) =>
+      real(p).replace(/\/library(?=\/|$)/, '/Library')) as typeof real);
+    try {
+      fs.mkdirSync(path.join(home, 'library/Mail'), { recursive: true });
+      const typed = path.join(home, 'library/Mail');
+      expect(() => resolveNewProjectPath(typed, server.config, home)).toThrow(/Hidden folders and Library/);
+      expect(canonicalizePath(typed)).toBe(path.join(home, 'Library/Mail'));
+      expect(canonicalizePath(path.join(typed, 'new'))).toBe(path.join(home, 'Library/Mail/new'));
+    } finally {
+      spy.mockRestore();
     }
   });
 

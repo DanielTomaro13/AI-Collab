@@ -240,9 +240,12 @@ describe('Backend audit regressions', () => {
     });
 
     const request = { ...turnRequest('claude'), access: { web: true, projectDir: '/srv/shop' } };
-    for await (const _ of registry.streamTurn({ request })) void _;
-    expect(seen).toHaveLength(1);
-    expect(seen[0]!.access).toBeUndefined();
-    expect(seen[0]!.systemPrompt).toContain('web search and project files are not available');
+    // The first turn moves to the API when the subscription is used up, the second starts there.
+    for (const turns of [1, 2]) {
+      for await (const _ of registry.streamTurn({ request })) void _;
+      expect(seen).toHaveLength(turns);
+      expect(seen.at(-1)!.access).toBeUndefined();
+      expect(seen.at(-1)!.systemPrompt).toContain('web search and project files are not available');
+    }
   });
 });

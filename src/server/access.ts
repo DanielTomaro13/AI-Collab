@@ -17,9 +17,10 @@ import type { Repository } from './db/repo.js';
 type AccessConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'>;
 type CapabilitySource = { getCapabilities(provider: ProviderId): ProviderCapabilities };
 
+/** With the letter case that is on the disk: a Mac opens `~/library` as `~/Library`. */
 function realPath(target: string): string {
   try {
-    return fs.realpathSync(target);
+    return fs.realpathSync.native(target);
   } catch {
     return path.resolve(target);
   }

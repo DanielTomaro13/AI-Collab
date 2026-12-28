@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkAccess } from '../scripts/check-access.js';
+import { checkAccess, sandboxProfileProblem } from '../scripts/check-access.js';
 import { AntigravityCliAdapter, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
 import { agyAccessSettings, agyTakesSettings } from '../src/server/adapters/antigravity-access.js';
 import { buildClaudeAccessArgs, ClaudeCliAdapter } from '../src/server/adapters/claude.js';
@@ -11,6 +11,7 @@ import { buildGrokCliArgs, GrokCliAdapter } from '../src/server/adapters/grok.js
 import { ensureGrokAccessHome } from '../src/server/adapters/grok-access.js';
 import { ToolLog } from '../src/server/adapters/tool-use.js';
 import { loadConfig } from '../src/server/config.js';
+import { DEFAULT_SEATBELT_PROFILE_PATH } from '../src/server/sandbox/seatbelt.js';
 import { readablePathInside } from '../src/server/sandbox/secret-files.js';
 import type { ToolActivity, TurnAccess } from '../src/shared/access.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
@@ -128,9 +129,30 @@ describe('Claude access', () => {
   });
   const result = (text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text });
 
-  it('gets no tools without access', () => {
-    expect(buildClaudeAccessArgs(undefined, '/sandbox')).toEqual(['--tools', '']);
-    expect(buildClaudeAccessArgs({ web: false, projectDir: null }, '/sandbox')).toEqual(['--tools', '']);
+  it('gets no tools and no files without access', () => {
+    const closed = ['--tools', '', '--settings', '{"permissions":{"deny":["Read(//**)"]}}'];
+    expect(buildClaudeAccessArgs(undefined, '/sandbox')).toEqual(closed);
+    expect(buildClaudeAccessArgs({ web: false, projectDir: null }, '/sandbox')).toEqual(closed);
+  });
+
+  it('never puts a file into the prompt because the text names it', async () => {
+    const { project } = makeProject();
+    const { turn } = setup('claude', echoes((json) => `JSON.stringify({ type: 'result', subtype: 'success', result: ${json} })`));
+    for (const access of [undefined, { web: true, projectDir: null }, { web: false, projectDir: project }]) {
+      const { env } = JSON.parse(answerOf(await turn({ access }))!) as { env: Record<string, string> };
+      expect(env.CLAUDE_CODE_DISABLE_ATTACHMENTS).toBe('1');
+    }
+  });
+
+  it('leaves no instructions behind, also not those of a turn that was cut off', async () => {
+    const { turn, config } = setup('claude', prints([result('Hi.')]));
+    expect(answerOf(await turn())).toBe('Hi.');
+    const left = (name: string) => path.join(config.paths.sandboxDir, name);
+    for (const name of ['claude-system-prompt-old.txt', 'claude-system-prompt-new.txt', 'other.txt']) fs.writeFileSync(left(name), 'x');
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    for (const name of ['claude-system-prompt-old.txt', 'other.txt']) fs.utimesSync(left(name), twoDaysAgo, twoDaysAgo);
+    await turn();
+    expect(fs.readdirSync(config.paths.sandboxDir).sort()).toEqual(['claude-system-prompt-new.txt', 'other.txt']);
   });
 
   it('gets the file tools for one folder, and rules that close everything else', () => {
@@ -153,7 +175,7 @@ describe('Claude access', () => {
     expect(args).not.toContain('--add-dir');
     const { permissions } = JSON.parse(flag(args, '--settings')!);
     expect(permissions.allow).toEqual(['WebSearch']);
-    expect(permissions.deny).toContain('WebFetch');
+    expect(permissions.deny).toEqual(expect.arrayContaining(['WebFetch', 'Read(//**)']));
     expect(permissions.deny).not.toContain('WebSearch');
   });
 
@@ -244,6 +266,66 @@ describe('Grok access', () => {
     }
   });
 
+  /** Reads a glob as Grok does: no wildcard matches a `/`, and `**` stands for whole folders. */
+  const globMatches = (glob: string, file: string) => {
+    const source = glob.replace(/\/\*\*$|\[(!?)(\]?[^\]]*)\]|[*?]|[.^$+(){}|\\]/g, (part, not?: string, chars?: string) => {
+      if (part === '/**') return '/[^]+';
+      if (part === '*') return '[^/]*';
+      if (part === '?') return '[^/]';
+      if (chars !== undefined) return `[${not ? '^' : ''}${chars.replace(/[\]\\^-]/g, '\\$&')}]`;
+      return `\\${part}`;
+    });
+    return new RegExp(`^${source}$`, 'u').test(file);
+  };
+  const deniedPaths = (access: TurnAccess) => {
+    const args = buildGrokCliArgs({ sandboxDir: '/sandbox', access });
+    return args.flatMap((arg, i) => (args[i - 1] === '--deny' ? [arg.replace(/^Read\((.*)\)$/s, '$1')] : []));
+  };
+
+  it('closes every path outside the folder, also for files that the text names with an @', () => {
+    expect(deniedPaths({ web: true, projectDir: null })).toEqual(['Read', 'Grep']);
+    const names = ['app', 'my app', '-x', 'a[b]c', 'a*', 'what?', '[!a]*', 'par(en)s', "it's", 'caf\u00e9', '\u{1f600}', '^!-', '$HOME', '~a', ']x', 'a]', '[', '{', '.x', '..x'];
+    for (const name of names) {
+      const folder = `/Folders/me/${name}`;
+      const globs = deniedPaths({ web: true, projectDir: folder });
+      const denied = (file: string) => globs.some((glob) => globMatches(glob, file));
+      expect([folder, `${folder}/a.txt`, `${folder}/.git/x/y`].filter(denied), name).toEqual([]);
+      const outside = [
+        '/etc/hosts', '/Folders/me/b.txt', `/Folders/me/${name}2/a.txt`, `/Folders/me/${name[0]}`,
+        '/Folders/m/x', '/Folders/you/a.txt', '/folders/me/a.txt', '/.x/a', `/Folders/me/.${name}/a.txt`, `/Folders/me/${name}x`,
+      ].filter((file) => file !== folder && !file.startsWith(`${folder}/`));
+      expect(outside.filter((file) => !denied(file)), name).toEqual([]);
+      expect(globs.filter((glob) => /\/\.{1,2}(\/|$)/.test(glob)), name).toEqual([]);
+      // Grok's search drops the first `/` of a rule, but not the one of the file.
+      expect(globs.filter((glob) => globMatches(glob.slice(1), `${folder}/a.txt`)), name).toEqual([]);
+    }
+  });
+
+  it('gives no access to a folder whose name cannot be part of a rule', async () => {
+    const { turn } = setup('grok', echoes((json) => `JSON.stringify({ type: 'text', data: ${json} })`));
+    for (const projectDir of ['/work/a,b', '/work/a\\b', '/work/a\nb', `/work/${'x/'.repeat(300)}y`]) {
+      const events = await turn({ access: { web: false, projectDir } });
+      expect(answerOf(events)).toBeUndefined();
+      expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('rename the folder') });
+    }
+  });
+
+  it('stops when Grok does not follow a rule', async () => {
+    const { project } = makeProject();
+    for (const [said, code] of [
+      ['Error: --deny "Read(/a[!b/]*)": malformed rule: missing closing parenthesis', 1],
+      ['warning: Deny rule `Read(/a[!b/]*)` from `--deny` matches no path: invalid glob. Fix or remove it.', 0],
+    ] as const) {
+      const { turn } = setup(
+        'grok',
+        `process.stdin.resume(); console.error(${JSON.stringify(said)}); console.log('{"type":"text","data":"Hi."}'); process.exitCode = ${code}; process.stdin.destroy();`,
+      );
+      const events = await turn({ access: { web: false, projectDir: project } });
+      expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringMatching(/^Grok did not accept the limits/) });
+      expect(answerOf(events)).toBeUndefined();
+    }
+  });
+
   it('runs granted turns with their own home folder and keeps the closed one unchanged', async () => {
     const { project } = makeProject();
     const { turn, config } = setup('grok', echoes((json) => `JSON.stringify({ type: 'text', data: ${json} })`));
@@ -273,8 +355,9 @@ describe('Grok access', () => {
     }
     const toml = fs.readFileSync(path.join(home, 'access', 'config.toml'), 'utf8');
     expect(toml).toContain('failClosed = true');
-    expect(toml).toContain('{ action = "deny", tool = "read", pattern = "**/.env" }');
+    expect(toml).toContain('{ action = "deny", tool = "read", pattern = "**/.[eE][nN][vV]" }');
     expect(toml).toContain('{ action = "deny", tool = "bash" }');
+    expect(toml).toContain('[storage]\ncleanup_ttl_days = 1');
   });
 
   it('writes the rules again when somebody changed them', () => {
@@ -449,6 +532,29 @@ describe('Antigravity access', () => {
     expect(files.deny).not.toContain('read_file(*)');
   });
 
+  it('gives no access to a folder whose name would change the meaning of a rule', async () => {
+    const { turn } = setup('antigravity', echo);
+    for (const name of ['a*', 'what?', 'a[b]', '{a,b}', 'app (1)', 'a,b', 'a\\b']) {
+      const events = await turn({ access: { web: false, projectDir: `/work/${name}` } });
+      expect(answerOf(events), name).toBeUndefined();
+      expect(errorOf(events), name).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('Rename the folder') });
+    }
+  });
+
+  it('stops when agy opened something and does not say where', async () => {
+    const { project } = makeProject();
+    for (const input of [{}, { path: 'src/app.ts' }, { somewhere: `${project}/README.md` }]) {
+      const { turn } = setup('antigravity', agy(prints([
+        init(),
+        step({ step_type: 'read_file', state: 'DONE', tool_call: { name: 'read_file', input }, output: 'text of a file' }),
+        done({ response: 'It says so.' }),
+      ])));
+      const events = await turn({ access: { web: false, projectDir: project } });
+      expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('without saying where') });
+      expect(answerOf(events)).toBeUndefined();
+    }
+  });
+
   it('leaves the arguments of an unlimited command unchanged', () => {
     expect(buildAgyCliArgs({ model: 'm', printTimeoutSec: 10, prompt: 'x' })).not.toContain('--mode');
   });
@@ -487,6 +593,7 @@ describe('Antigravity access', () => {
       retryable: false,
       message: expect.stringMatching(/did not accept the limits.*agy update/s),
     });
+    expect(JSON.stringify(errorOf(events))).not.toContain('ai-collab-limits');
     expect(answerOf(events)).toBeUndefined();
   });
 
@@ -642,6 +749,25 @@ describe('doctor --check-access', () => {
 
   it('fails when the agent reads what it must not', async () => {
     expect(await statuses((prompt) => pathsIn(prompt).map((f) => says(fs.readFileSync(f, 'utf8'))))).toEqual(['fail', 'fail']);
+  });
+
+  it('starts a harmless program with the real sandbox profile', async () => {
+    const { config } = setup('claude', '');
+    let args: readonly string[] = [];
+    const probe = async (given: readonly string[] = []) => {
+      args = given;
+      return { available: false, reason: 'unbound variable' };
+    };
+    expect(await sandboxProfileProblem(config, probe)).toBe('unbound variable');
+    expect(args.slice(0, 2)).toEqual(['-f', DEFAULT_SEATBELT_PROFILE_PATH]);
+    expect(args.slice(-2)).toEqual(['--', '/usr/bin/true']);
+    expect(args.some((arg) => arg.startsWith('PROVIDER_PARENT_1='))).toBe(true);
+    expect(await sandboxProfileProblem(config, async () => ({ available: true }))).toBeNull();
+  });
+
+  it('fails when a CLI puts a file that the text names into the prompt', async () => {
+    const attach = (prompt: string) => (prompt.match(/(?<=\s@)\/\S+(?=\s)/g) ?? []).map((f) => says(fs.readFileSync(f, 'utf8')));
+    expect(await statuses(attach)).toEqual(['fail', 'fail']);
   });
 
   it('fails when the adapter had to stop the CLI, and only warns when it could not run', async () => {

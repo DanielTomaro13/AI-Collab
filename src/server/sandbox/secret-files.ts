@@ -9,11 +9,17 @@ import path from 'node:path';
 export const SECRET_FILE_NAMES = [
   '.env',
   '.env.*',
+  '*.env',
   '.envrc',
   '*.pem',
   '*.key',
   '*.p12',
   '*.pfx',
+  '*.p8',
+  '*.ppk',
+  '*.jks',
+  '*.keystore',
+  '*.kdbx',
   'id_rsa*',
   'id_dsa*',
   'id_ecdsa*',
@@ -52,6 +58,11 @@ export const SECRET_GLOBS: readonly string[] = [
   ...SECRET_FILE_NAMES.map((name) => `**/${name}`),
   ...SECRET_FOLDER_NAMES.map((name) => `**/${name}/**`),
 ];
+
+/** The same globs for a CLI that tells `.env` from `.ENV`: `.[eE][nN][vV]`. */
+export const SECRET_GLOBS_ANY_CASE: readonly string[] = SECRET_GLOBS.map((glob) =>
+  glob.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`),
+);
 
 // Mac file systems usually ignore case, so `.ENV` opens `.env`.
 const SECRET_PATH_RE = new RegExp(SECRET_PATH_PATTERNS.join('|'), 'i');

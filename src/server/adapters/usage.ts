@@ -144,7 +144,7 @@ function supportsAgyUsage(version: string | undefined): boolean {
 
 async function askAntigravity(deps: AskPlanDeps): Promise<UsageAnswer> {
   const { bin, models } = deps.config.providers.antigravity;
-  const env = { AGY_CLI_DISABLE_AUTO_UPDATE: '1' };
+  const env = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
   if (!supportsAgyUsage((await probeCliBinary(bin, { extraEnv: env })).version)) {
     return { note: 'Update the Antigravity command-line app on your Mac to version 1.5.22 or later to see its limits.' };
   }
