@@ -648,7 +648,7 @@ export function evaluateRequestAuth(
   if (!session || session.revokedAt !== null || session.expiresAt <= Date.now()) {
     return {
       ok: false,
-      reason: 'invalid_or_expired_session',
+      reason: session?.revokedAt ? 'revoked_session' : session ? 'expired_session' : 'unknown_session',
       error: new AppError({
         code: ERROR_CODES.AUTH_UNPAIRED,
         message: 'Session expired or revoked. Please pair this device again.',

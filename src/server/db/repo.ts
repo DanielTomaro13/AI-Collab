@@ -2523,21 +2523,28 @@ export class Repository {
     this.db.run('UPDATE sessions SET last_seen_at = ? WHERE id = ?', nowMs, id);
   }
 
+  /** Ends a session. Its device gets no more notifications. */
   revokeSession(id: string, nowMs: number = Date.now()): boolean {
-    const res = this.db.run(
-      'UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
-      nowMs,
-      id,
-    );
-    return Number(res.changes) > 0;
+    return this.db.transaction(() => {
+      this.db.run('DELETE FROM push_subscriptions WHERE session_id = ?', id);
+      const res = this.db.run(
+        'UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
+        nowMs,
+        id,
+      );
+      return Number(res.changes) > 0;
+    });
   }
 
   revokeAllSessions(nowMs: number = Date.now()): number {
-    const res = this.db.run(
-      'UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL',
-      nowMs,
-    );
-    return Number(res.changes);
+    return this.db.transaction(() => {
+      this.db.run('DELETE FROM push_subscriptions');
+      const res = this.db.run(
+        'UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL',
+        nowMs,
+      );
+      return Number(res.changes);
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -2818,7 +2825,8 @@ export class Repository {
 
   listPushSubscriptions(): PushSubscriptionRecord[] {
     const rows = this.db.all<PushSubscriptionRow>(
-      'SELECT * FROM push_subscriptions ORDER BY created_at DESC',
+      `SELECT p.* FROM push_subscriptions p JOIN sessions s ON s.id = p.session_id
+       WHERE s.revoked_at IS NULL ORDER BY p.created_at DESC`,
     );
     return rows.map(mapPushSubscription);
   }

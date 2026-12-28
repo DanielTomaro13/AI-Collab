@@ -575,8 +575,19 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const tsCheck = verifyTailscaleIdentity(c, config);
     const tsLogin = tsCheck.ok ? tsCheck.login : null;
 
+    // The owner took this device's access away, so what the app stored on it goes as well.
+    if (authRes.reason === 'revoked_session') {
+      c.header('Clear-Site-Data', '"cache", "storage"');
+    }
+
     return c.json({
       authenticated: false,
+      accessEnded:
+        authRes.reason === 'revoked_session'
+          ? 'revoked'
+          : authRes.reason === 'expired_session'
+            ? 'expired'
+            : null,
       pairingRequired: true,
       devNoAuth: false,
       tailscaleLogin: tsLogin,
