@@ -154,6 +154,8 @@ export async function bootEngine(
   const projectDir = path.join(root, 'shop');
   fs.mkdirSync(projectDir, { recursive: true });
   const pushes: LockScreenSafePushPayload[] = [];
+  /** For how many seconds each of them may still be delivered. */
+  const pushLifetimes: number[] = [];
   const server = await startServer({
     envOverrides: {
       HOST: '127.0.0.1',
@@ -171,7 +173,8 @@ export async function bootEngine(
     skipCaffeinate: true,
     skipStartupQr: true,
     skipSignalHandlers: true,
-    pushSender: async (_subscription, payload) => {
+    pushSender: async (_subscription, payload, { TTL }) => {
+      pushLifetimes.push(TTL);
       pushes.push(JSON.parse(payload) as LockScreenSafePushPayload);
     },
   });
@@ -247,6 +250,7 @@ export async function bootEngine(
     h,
     calls,
     pushes,
+    pushLifetimes,
     server,
     root,
     projectDir,

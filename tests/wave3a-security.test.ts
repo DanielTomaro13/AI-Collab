@@ -270,9 +270,11 @@ describe('Wave 3A routing, auth, and collaborate bounds', () => {
       const run = server.repo.getRun(started.body.run.id)!;
       const items = server.repo.listWorkItemsByRun(run.id);
       expect(items).toHaveLength(3);
-      const plan = JSON.parse(run.planJson ?? '{}') as { subtasks: unknown[] };
+      const plan = JSON.parse(run.planJson ?? '{}') as { subtasks: { title: string }[] };
       expect(plan.subtasks).toHaveLength(3);
-      expect(run.status).toBe('completed_degraded');
+      // The last one takes over the other five, so the plan is done completely.
+      expect(plan.subtasks[2]!.title.split(' + ')).toHaveLength(6);
+      expect(run.status).toBe('completed');
     } finally {
       await server.shutdown();
     }

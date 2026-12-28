@@ -9,6 +9,7 @@ import {
   type ProviderId,
   type TransportMode,
 } from '../../shared/types.js';
+import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { probeSeatbelt } from '../sandbox/seatbelt.js';
@@ -325,9 +326,10 @@ export class AdapterRegistry implements AdapterRegistryLike {
     return windows ? { windows } : { note: 'There are no figures right now.' };
   }
 
-  peekCircuit(provider: ProviderId): { allowed: boolean; state: string } {
+  peekCircuit(provider: ProviderId): { allowed: boolean; state: string; untilMs?: number } {
     const status = this.circuitBreaker.peekStatus(provider);
-    return { allowed: status.allowed, state: status.state };
+    const untilMs = status.resetsAtMs ?? status.cooldownUntilMs;
+    return { allowed: status.allowed, state: status.state, ...(untilMs !== null ? { untilMs } : {}) };
   }
 
   async isUsable(
@@ -341,7 +343,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `API fallback key is not configured for ${provider}.`,
+        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
       };
     }
 
@@ -350,7 +352,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `API key is not configured for ${provider}.`,
+        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
       };
     }
 
@@ -366,7 +368,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: status.code ?? ERROR_CODES.CIRCUIT_OPEN,
-        message: status.message ?? `Provider ${provider} is temporarily unavailable.`,
+        message: status.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
         ...(status.resetsAtMs !== null ? { resetsAtMs: status.resetsAtMs } : {}),
       };
     }
@@ -376,7 +378,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.CLI_NOT_FOUND,
-        message: 'ChatGPT is not set up on this Mac.',
+        message: 'ChatGPT is not set up on your Mac.',
       };
     }
 
@@ -390,10 +392,21 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
-    const { request, messageId, forceApiFallback, userInitiated, onQueue } = opts;
+    const { request, messageId, forceApiFallback, neverPaid, userInitiated, onQueue } = opts;
     const provider = request.provider;
     const primary = this.primaryAdapters[provider];
-    const apiFallback = request.planOnly ? null : this.getApiFallbackAdapter(provider);
+    const apiFallback =
+      neverPaid || request.planOnly ? null : this.getApiFallbackAdapter(provider);
+
+    if (neverPaid && (forceApiFallback || primary.transport === 'api')) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: `${PROVIDER_DISPLAY_NAMES[provider]} can only answer over the paid API.`,
+        retryable: false,
+      };
+      return;
+    }
 
     const explicitApi = Boolean(forceApiFallback || request.transportOverride === 'api');
     let activeAdapter: ProviderAdapter = primary;
@@ -405,7 +418,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.API_KEY_MISSING,
-          message: `API key is not configured for ${provider}.`,
+          message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
           retryable: false,
         };
         return;
@@ -432,7 +445,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
           yield {
             type: 'error',
             code: check.code ?? ERROR_CODES.CIRCUIT_OPEN,
-            message: check.message ?? `Provider ${provider} circuit is open.`,
+            message: check.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
             retryable: false,
             ...(check.resetsAtMs !== null ? { resetsAtMs: check.resetsAtMs } : {}),
           };
@@ -458,7 +471,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-          message: `${provider} cannot receive image attachments on the ${activeAdapter.transport} transport.`,
+          message: `${PROVIDER_DISPLAY_NAMES[provider]} cannot look at pictures.`,
           retryable: false,
         };
         return;
@@ -479,12 +492,14 @@ export class AdapterRegistry implements AdapterRegistryLike {
       yield {
         type: 'error',
         code: ERROR_CODES.RUN_ABORTED,
-        message: err instanceof Error ? err.message : `Aborted while queued for ${provider}.`,
+        message: err instanceof Error ? err.message : `Stopped while waiting for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
         retryable: false,
       };
       return;
     }
 
+    // A login check began before anything it could find out, so its success always counts.
+    const startedAt = probingLogin ? undefined : Date.now();
     let sawTerminal = false;
     let emittedText = false;
 
@@ -509,7 +524,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         if (ev.type === 'done') {
           sawTerminal = true;
           if (!usingApiFallback) {
-            this.circuitBreaker.recordSuccess(provider, activeAdapter.transport);
+            this.circuitBreaker.recordSuccess(provider, activeAdapter.transport, { startedAt });
           }
           yield ev;
           continue;

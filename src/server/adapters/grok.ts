@@ -673,7 +673,7 @@ export class GrokCliAdapter implements ProviderAdapter {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'Grok CLI chat-only transport cannot receive image attachments.',
+        message: 'Grok cannot look at pictures.',
         retryable: false,
       };
       return;

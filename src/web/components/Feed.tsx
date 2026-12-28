@@ -36,6 +36,7 @@ import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 import { SentFiles } from './SentFiles.js';
 import { SentPictures } from './SentPictures.js';
+import { StandInLine } from './StandInLine.js';
 
 /** What the owner can do inside of one turn. */
 interface TurnActions {
@@ -184,6 +185,8 @@ const TurnBlock = memo(function TurnBlock({
           <span>{inj.content}</span>
         </div>
       ))}
+
+      {turn.run && <StandInLine run={turn.run} />}
 
       {turn.run?.mode === 'collaborate' ? (
         <CollaborateTurnView

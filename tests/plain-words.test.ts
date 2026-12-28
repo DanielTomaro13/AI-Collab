@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import { describeFailure, formatRelativeTime } from '../src/web/lib/format.js';
@@ -39,5 +40,19 @@ describe('time since', () => {
   it('does not count zero minutes', () => {
     expect(formatRelativeTime(Date.now() - 50_000)).toBe('now');
     expect(formatRelativeTime(Date.now() - 61_000)).toBe('1m');
+  });
+});
+
+describe('messages from the server', () => {
+  const sources = ['orchestrator/engine.ts', 'orchestrator/router.ts', 'adapters/circuit-breaker.ts', 'adapters/registry.ts'];
+  const INTERNAL =
+    /\b(provider|healthy|circuit|degraded|surviving|thread|downgrad\w*|escalat\w*|promot\w*|council|collaborate|parallel|moderator|synthes\w*|quota|prompt|interjection)\b/i;
+
+  it.each(sources)('do not use the names that the code has for things (%s)', (file) => {
+    const code = fs.readFileSync(new URL(`../src/server/${file}`, import.meta.url), 'utf8');
+    const texts = [...code.matchAll(/(?:[mM]essage:|notices\.push\(|publishNotice\([^'`]*,)[^'`;{}]*(['`])((?:\$\{[^}]*\}|(?!\1).)+)\1/g)]
+      .map((match) => match[2]!.replace(/\$\{[^}]*\}/g, 'X'));
+    if (file.endsWith('engine.ts')) expect(texts.length).toBeGreaterThan(50);
+    expect(texts.filter((text) => INTERNAL.test(text))).toEqual([]);
   });
 });

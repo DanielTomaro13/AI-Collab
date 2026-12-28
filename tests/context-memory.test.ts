@@ -13,6 +13,7 @@ import type {
 import { PROVIDER_IDS } from '../src/shared/types.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
 import {
+  PREFERRED_NOTE,
   THREAD_SUMMARY_MAX_CHARS,
   assembleThreadContext,
   buildCarryoverTurns,
@@ -212,11 +213,12 @@ describe('side-by-side answers', () => {
     }
   });
 
-  it('carries only the starred answer when one was picked', () => {
+  it('carries all of them when one has a star, and says which one the user prefers', () => {
     const replies = answers(5000).map((r) => ({ ...r, starred: r.agentId === 'grok' }));
     const { prompt } = assemble([{ replies }]);
-    expect(prompt).toContain(replies.find((r) => r.agentId === 'grok')!.content);
-    expect(prompt).not.toContain('CLAUDE-BEGIN');
+    for (const reply of replies) expect(prompt).toContain(reply.content);
+    expect(prompt).toContain(`grok ${PREFERRED_NOTE}: GROK-BEGIN`);
+    expect(prompt.split(PREFERRED_NOTE)).toHaveLength(2);
   });
 });
 

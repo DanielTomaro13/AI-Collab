@@ -7,6 +7,7 @@ import type {
   ProviderId,
   QualityTier,
 } from '../../shared/types.js';
+import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
 import type { WorkShare } from '../../shared/workload.js';
 import {
   findLooseObjects,
@@ -57,12 +58,7 @@ export const COUNCIL_LENS_PROMPTS: Record<CouncilLens, CouncilLensSpec> = {
   },
 };
 
-export const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
-  antigravity: 'Antigravity',
-  claude: 'Claude',
-  grok: 'Grok',
-  codex: 'ChatGPT',
-};
+export { PROVIDER_DISPLAY_NAMES };
 
 const BASE_DIRECT_PROMPT =
   'You are a concise, high-signal AI collaborator in a multi-agent workspace. Answer the user directly in clean Markdown. Be accurate, concrete, and honest about uncertainty.';

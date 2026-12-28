@@ -634,7 +634,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'Claude CLI chat-only transport cannot receive image attachments.',
+        message: 'Claude cannot look at pictures.',
         retryable: false,
       };
       return;

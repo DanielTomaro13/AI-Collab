@@ -2478,6 +2478,7 @@ export function App() {
             setMessages((prev) =>
               prev.map((m) => (m.id === msgId ? { ...m, starred } : m))
             );
+            if (starred) pushToast('From now on the agents prefer this answer to the others.');
             void api.starMessage(msgId, starred).catch(() => {
               setMessages((prev) =>
                 prev.map((m) => (m.id === msgId ? { ...m, starred: !starred } : m))

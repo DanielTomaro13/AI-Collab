@@ -1,4 +1,5 @@
 import { ERROR_CODES } from '../../shared/errors.js';
+import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
 import type {
   AdapterEvent,
   AdapterTurnRequest,
@@ -58,13 +59,6 @@ function nextResetMs(key: string, now = Date.now()): number {
   const lengthMs = (key.startsWith('five_hour') ? 5 : 7 * 24) * 60 * 60 * 1000;
   return (Math.floor(now / lengthMs) + 1) * lengthMs;
 }
-
-const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
-  antigravity: 'Antigravity',
-  claude: 'Claude',
-  grok: 'Grok',
-  codex: 'ChatGPT',
-};
 
 const NON_RETRYABLE_ERRORS = new Set<string>([
   ERROR_CODES.CLI_SUBSCRIPTION_CAP,

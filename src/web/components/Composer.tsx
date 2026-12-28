@@ -18,10 +18,10 @@ import {
   composerPillLabel,
   isRunActive,
   joinNames,
-  listAvailableAgents,
   noReadyProviders,
   type ComposerIntent,
 } from '../lib/format.js';
+import { describeNoneReady } from '../../shared/readiness.js';
 import { resizeImageFile } from '../lib/image-resize.js';
 import { pictureNote } from '../lib/pictures.js';
 import { readTextFile } from '../lib/text-files.js';
@@ -135,13 +135,7 @@ export function Composer({
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
   const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
   const noneReady = noReadyProviders(providers);
-  const agentNames = joinNames(
-    listAvailableAgents(providers).map((id) => AGENT_META[id].name),
-    'or'
-  );
-  const noneReadyText = agentNames
-    ? `No agent is ready. Check ${agentNames} on your Mac, then try again.`
-    : 'No agent is ready. Set one up on your Mac, then try again.';
+  const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
 
   // The first message creates the conversation. What was added to it moves there, whether or not the
   // message got through.

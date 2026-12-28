@@ -7,13 +7,14 @@ import {
   AGENT_META,
   WAITS_FOR_PLACE,
   describeFailure,
+  failureDetail,
   formatCostUsd,
   formatDurationMs,
   formatTokens,
   getTransportLabel,
   parseCritiqueVerdict,
 } from '../lib/format.js';
-import { plainDetail, visibleText } from '../lib/readable.js';
+import { visibleText } from '../lib/readable.js';
 import { AgentMark } from './AgentMark.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
@@ -72,6 +73,7 @@ export function MessageCard({
   const tokensStr = formatTokens(message.inputTokens, message.outputTokens);
   const costStr = formatCostUsd(message.estimatedCostUsd);
 
+  const detail = failureDetail(message);
   const canRetryViaApi =
     message.status === 'error' &&
     (message.errorCode === ERROR_CODES.CLI_SUBSCRIPTION_CAP ||
@@ -223,12 +225,12 @@ export function MessageCard({
             <span className="error-box-title">
               {describeFailure(message.errorCode, agentMeta?.name)}
             </span>
-            {plainDetail(message.errorDetail) && <span>{plainDetail(message.errorDetail)}</span>}
+            {detail && <span>{detail}</span>}
             <HintText
               text={getActionHint(
                 message.errorCode ?? 'INTERNAL_ERROR',
                 message.agentId ?? undefined,
-                providerHealth?.resetsAtMs ?? undefined
+                providerHealth?.resetsAtMs ?? providerHealth?.cooldownUntilMs ?? undefined
               )}
             />
             {onRetry && (

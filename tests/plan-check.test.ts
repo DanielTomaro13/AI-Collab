@@ -169,8 +169,8 @@ describe('changing the plan', () => {
     await t.waitFor(() => t.events(run.id, 'team.plan.waiting').length > 0, 'the plan');
     for (const [decision, message] of [
       [{ action: 'approve', owners: { s1: 'antigravity' } }, /Antigravity is not part of this team/],
-      [{ action: 'approve', owners: { s9: 'grok' } }, /no subtask "s9"/],
-      [{ action: 'approve', remove: ['nope'] }, /no subtask "nope"/],
+      [{ action: 'approve', owners: { s9: 'grok' } }, /The plan has no such part any more/],
+      [{ action: 'approve', remove: ['nope'] }, /The plan has no such part any more/],
       [{ action: 'approve', owners: { s1: 'nobody' } }, /owners/],
       [{ action: 'later' }, /action/],
       [{}, /action/],

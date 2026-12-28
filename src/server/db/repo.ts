@@ -46,7 +46,7 @@ import type { DbClient } from './client.js';
 export class RunConflictError extends AppError {
   readonly activeRunId: string;
 
-  constructor(activeRunId: string, message = 'A run is already active for this thread.') {
+  constructor(activeRunId: string, message = 'The agents are still working in this conversation.') {
     super({
       code: ERROR_CODES.RUN_CONFLICT,
       message,
@@ -1035,7 +1035,8 @@ export class Repository {
            WHERE e.thread_id = t.id
              AND e.seq > t.last_read_seq
              AND e.event_type NOT IN (
-               'message.delta', 'message.thinking', 'message.activity', 'message.place'
+               'message.delta', 'message.thinking', 'message.activity', 'message.place',
+               'thread.updated'
              )
          ) AS unread_count,
          (
@@ -1474,6 +1475,21 @@ export class Repository {
     });
   }
 
+  /** Hands a run that has started to other agents. */
+  updateRunAgents(
+    id: string,
+    selectedAgents: ProviderId[],
+    configSnapshot: RunRecord['configSnapshot'],
+  ): RunRecord | undefined {
+    this.db.run(
+      'UPDATE runs SET selected_agents = ?, config_snapshot = ? WHERE id = ?',
+      JSON.stringify(selectedAgents),
+      JSON.stringify(configSnapshot),
+      id,
+    );
+    return this.getRun(id);
+  }
+
   /**
    * Transitions any prior-boot non-terminal runs (`queued`, `running`, `waiting_steer`)
    * to `interrupted`, marks their in-flight rounds and streaming messages `interrupted`
@@ -1541,11 +1557,17 @@ export class Repository {
         }
 
         if (streamingMsgs.length > 0) {
+          // Nobody measured these answers, so they took until the last event of the run.
           this.db.run(
             `UPDATE messages
-             SET status = 'interrupted', updated_at = ?
+             SET status = 'interrupted', updated_at = ?,
+               latency_ms = CASE WHEN queued_at IS NULL OR got_place_at IS NOT NULL THEN
+                 max(0, (SELECT max(created_at) FROM run_events WHERE thread_id = ? AND run_id = ?)
+                   - coalesce(got_place_at, created_at)) END
              WHERE run_id = ? AND status = 'streaming'`,
             now,
+            row.thread_id,
+            row.id,
             row.id,
           );
         }

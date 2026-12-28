@@ -1,4 +1,5 @@
 import {
+  NOT_READY_REASONS,
   PROVIDER_IDS,
   RouteDecisionSchema,
   TeamPlanSchema,
@@ -14,12 +15,13 @@ import {
   type RunRecord,
   type RunRoundRecord,
   type SynthesisVerdict,
-  type TaskClass,
   type TeamPlan,
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
-import { ERROR_CODES } from '../../shared/errors.js';
+import { describeLeftOut, describeNotReady, isSetUp } from '../../shared/readiness.js';
+import { TASK_CLASS_LABELS } from '../../shared/routing.js';
+import { formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
   workKindOf,
@@ -28,7 +30,9 @@ import {
   type WorkKind,
 } from '../../shared/workload.js';
 import { describeLatestActivity } from './access.js';
-import { countWords, visibleText } from './readable.js';
+import { countWords, plainDetail, visibleText } from './readable.js';
+
+export { isSetUp, joinNames };
 
 export interface AgentMeta {
   id: ProviderId;
@@ -67,12 +71,6 @@ export const AGENT_META: Record<ProviderId, AgentMeta> = {
 /** Who everybody starts with. ChatGPT only appears once it is set up. */
 const USUAL_AGENTS: readonly ProviderId[] = PROVIDER_IDS.filter((id) => id !== 'codex');
 
-export function isSetUp(health: ProviderHealth | undefined): boolean {
-  if (!health?.enabled) return false;
-  if (health.ready) return true;
-  return health.authStatus !== 'missing' && health.lastErrorCode !== ERROR_CODES.CLI_NOT_FOUND;
-}
-
 /** Agents to offer in pickers. Before the first health check these are the usual ones. */
 export function listAvailableAgents(providers: ProviderHealth[]): ProviderId[] {
   if (providers.length === 0) return [...USUAL_AGENTS];
@@ -92,12 +90,6 @@ export const MAX_RELAY_STEPS = 6;
 /** The first three agents, each with one of the usual roles. More steps can be added by hand. */
 export function defaultRelaySteps(agents: ProviderId[]): RelayStepConfig[] {
   return RELAY_ROLES.flatMap((role, i) => (agents[i] ? [{ agentId: agents[i], role }] : []));
-}
-
-/** `Claude, Grok or ChatGPT` */
-export function joinNames(names: string[], word: 'and' | 'or' = 'and'): string {
-  if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`;
 }
 
 export const COMPOSER_INTENTS = [
@@ -127,17 +119,6 @@ export const MODE_LABELS: Record<RunMode, { label: string; desc: string }> = {
     label: 'Team',
     desc: 'They plan, share the work, check each other and write one answer',
   },
-};
-
-export const TASK_CLASS_LABELS: Record<TaskClass, string> = {
-  coding: 'Coding task',
-  reasoning: 'Reasoning task',
-  research: 'Research task',
-  current_events: 'Current events',
-  creative: 'Creative task',
-  multimodal: 'Image task',
-  chat: 'Quick chat',
-  other: 'General task',
 };
 
 export const COLLABORATE_PHASES = [
@@ -228,12 +209,6 @@ export function formatCostUsd(cost?: number | null): string {
   return `$${cost.toFixed(2)}`;
 }
 
-export function formatResetTime(resetsAtMs: number | null | undefined): string {
-  if (!resetsAtMs) return '';
-  const d = new Date(resetsAtMs);
-  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-}
-
 export function getTransportLabel(transport: string | null | undefined): string {
   switch (transport) {
     case 'cli-oneshot':
@@ -270,7 +245,7 @@ export function getProviderChipBadge(health?: ProviderHealth): {
     const until = health.resetsAtMs ?? health.cooldownUntilMs;
     return {
       statusClass: 'cooldown',
-      badgeText: until ? `Resets ${formatResetTime(until)}` : 'Limit reached',
+      badgeText: until ? `Resets ${formatMoment(until)}` : 'Limit reached',
     };
   }
   if (health.circuitState === 'open_infra') {
@@ -443,6 +418,10 @@ export function composerPillLabel(opts: {
   return MODE_LABELS[intentToRunMode(intent)].label;
 }
 
+/** Words that stored routes used before their reasons were written for people. */
+const INTERNAL_REASON = /heuristic|specialist|conversational|factual|healthy|routing|routed|honored/i;
+
+/** Who Auto gave the question to, and why. Nothing for a choice the owner made. */
 export function formatRoutingBadgeLabel(run: RunRecord): string | null {
   const decision = readRunRouteDecision(run);
   const singleAgent =
@@ -454,11 +433,18 @@ export function formatRoutingBadgeLabel(run: RunRecord): string | null {
   const agentId = singleAgent ?? run.selectedAgents[0];
   if (!agentId) return null;
   const agentName = AGENT_META[agentId]?.name ?? agentId;
-  const detail = decision?.reason?.trim() || (decision ? TASK_CLASS_LABELS[decision.taskClass] : '');
-  if (decision?.policy === 'auto') {
-    return detail ? `Auto → ${agentName} · ${detail}` : `Auto → ${agentName}`;
-  }
-  return detail ? `${agentName} · ${detail}` : `${agentName} · Single model`;
+  if (!decision) return agentName;
+  if (decision.policy !== 'auto' || decision.source === 'mention') return null;
+  const why = INTERNAL_REASON.test(decision.reason) ? TASK_CLASS_LABELS[decision.taskClass] : decision.reason;
+  return `Auto → ${agentName} · ${why}`;
+}
+
+/** Who was asked for but did not answer, and who does it instead. */
+export function describeStandIns(run: RunRecord): string | null {
+  const { leftOut, insteadOf } = readRunRouteDecision(run) ?? {};
+  if (run.selectedAgents.length === 0) return null;
+  if (insteadOf) return `${describeNotReady(insteadOf)}, so ${nameAgents(run.selectedAgents)} answers.`;
+  return leftOut?.length ? describeLeftOut(leftOut, run.selectedAgents, run.mode) : null;
 }
 
 export function shouldShowRoutingBadge(run: RunRecord): boolean {
@@ -898,6 +884,19 @@ export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): Prov
   if (ready.length > 0) return ready;
   const available = listAvailableAgents(providers);
   return available.length > 0 ? available : [...USUAL_AGENTS];
+}
+
+/** Whether a message is the app's own sentence, such as `Grok is at its limit until 9:52 PM.` */
+const saysNotReady = (agent: ProviderId, message: string): boolean =>
+  NOT_READY_REASONS.some((why) => message.startsWith(describeNotReady({ agent, why })));
+
+/** What an agent's program said about a failure. The app's own words are in the headline and the hint already. */
+export function failureDetail(
+  message: Pick<MessageRecord, 'agentId' | 'errorCode' | 'errorDetail'>,
+): string | null {
+  const detail = plainDetail(message.errorDetail);
+  if (!detail || message.errorCode === 'CIRCUIT_OPEN') return null;
+  return message.agentId && saysNotReady(message.agentId, detail) ? null : detail;
 }
 
 /** What went wrong, in a sentence for people. The details follow it. */

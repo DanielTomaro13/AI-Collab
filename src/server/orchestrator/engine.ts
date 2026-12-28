@@ -39,6 +39,8 @@ import {
   type ThreadRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { describeFirstBack } from '../../shared/readiness.js';
+import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
@@ -107,6 +109,7 @@ import {
   listRoutableProviders,
   providerCanReceiveImages,
   resolveRoutingPolicy,
+  pickStandIn,
   routePrompt,
 } from './router.js';
 import { TurnBill } from './spend.js';
@@ -128,6 +131,7 @@ import {
   attributePatches,
   editPlan,
   fitTexts,
+  foldExtraParts,
   formatReview,
   formatTeamGoal,
   maxTeamParts,
@@ -144,6 +148,7 @@ import {
   type TeamReviewEntry,
   type TeamSection,
 } from './teamwork.js';
+import { ThreadTitles, readGeneratedTitle } from './thread-titles.js';
 import { TrailerFilter } from './trailer-json.js';
 import {
   TurnRecorder,
@@ -162,6 +167,9 @@ const UNCONFIGURED_ERROR_CODES = new Set<string>([
   ERROR_CODES.API_KEY_MISSING,
   ERROR_CODES.PROVIDER_UNAVAILABLE,
 ]);
+
+/** Failures that end only when a limit resets. */
+const LIMIT_ERROR_CODES = new Set<string>([ERROR_CODES.CLI_SUBSCRIPTION_CAP, ERROR_CODES.API_QUOTA_EXCEEDED]);
 
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
 /** Subtasks stop waiting for their inputs after this many wall-clock timeouts. */
@@ -308,7 +316,7 @@ interface ActiveRunHandle {
   readonly threadId: string;
   readonly mode: RunMode;
   readonly quality: QualityTier;
-  readonly selectedAgents: ProviderId[];
+  selectedAgents: ProviderId[];
   readonly councilConfig: CouncilConfig;
   readonly relayConfig: RelayStepConfig[];
   readonly triggerPrompt: string;
@@ -591,33 +599,6 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function buildFallbackTitle(prompt: string): string {
-  const cleaned = prompt
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`]*`/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return 'Conversation';
-  const words = cleaned.split(' ').slice(0, 6).join(' ');
-  const trimmed = words.length > 52 ? `${words.slice(0, 49).trimEnd()}...` : words;
-  return trimmed.replace(/[.!?:;,\s]+$/, '') || 'Conversation';
-}
-
-function sanitizeGeneratedTitle(raw: string, fallbackPrompt: string): string {
-  const line = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l.length > 0);
-  if (!line) return buildFallbackTitle(fallbackPrompt);
-  const cleaned = line
-    .replace(/^["'`#*\-\s]+/, '')
-    .replace(/["'`.\s!?]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned.length < 2) return buildFallbackTitle(fallbackPrompt);
-  return cleaned.length > 64 ? cleaned.slice(0, 64).trimEnd() : cleaned;
-}
-
 function buildCritiqueTally(
   critiques: readonly CritiqueResultEntry[],
   expectedAgents: readonly ProviderId[],
@@ -773,6 +754,7 @@ export class OrchestrationEngine {
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
   private readonly pendingNextRoundSteersByRun = new Map<string, PendingSteer[]>();
   private readonly pausedRelays = new Map<string, RelayPausedState>();
+  readonly titles: ThreadTitles;
   private readonly backgroundControllers = new Set<AbortController>();
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
   private readonly threadDeletions = new Map<string, Promise<boolean>>();
@@ -784,6 +766,7 @@ export class OrchestrationEngine {
     this.repo = deps.repo;
     this.adapters = deps.adapters;
     this.eventBus = deps.eventBus;
+    this.titles = new ThreadTitles(deps.repo, deps.eventBus);
     this.hooks = deps.hooks ?? new HookRegistry();
     this.changes = deps.changes ?? NO_CHANGES;
     this.logger = deps.logger ?? createLogger(deps.config.logLevel);
@@ -837,7 +820,7 @@ export class OrchestrationEngine {
     if (this.shuttingDown) {
       throw new AppError({
         code: ERROR_CODES.INTERNAL_ERROR,
-        message: 'Server is shutting down and not accepting new runs.',
+        message: 'AI-Collab is stopping on your Mac. Send this again when it runs.',
         status: 503,
         retryable: true,
       });
@@ -847,7 +830,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${opts.threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -856,7 +839,7 @@ export class OrchestrationEngine {
     if (rawContent.trim().length === 0 && (!opts.attachments || opts.attachments.length === 0)) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Prompt content cannot be empty.',
+        message: 'Write something first.',
         status: 400,
       });
     }
@@ -878,6 +861,8 @@ export class OrchestrationEngine {
     if (activeBeforeRoute) {
       throw new RunConflictError(activeBeforeRoute.id);
     }
+
+    this.titles.nameAfterQuestion(thread, rawContent);
 
     // 2. Secret-guard BEFORE any router LLM call, then resolve routing.
     const earlyGuard = applySecretGuardToStoredText(rawContent, this.config.secretGuardMode);
@@ -939,10 +924,15 @@ export class OrchestrationEngine {
       }
     }
 
+    // A relay keeps its steps, so an agent that was left out may take part after all.
+    if (routeDecision.leftOut) {
+      routeDecision.leftOut = routeDecision.leftOut.filter(({ agent }) => !selectedAgents.includes(agent));
+    }
+
     if (selectedAgents.length === 0) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'At least one agent must be selected.',
+        message: 'Choose at least one agent.',
         status: 422,
       });
     }
@@ -966,7 +956,7 @@ export class OrchestrationEngine {
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
         message:
           first.usable.message ??
-          `Mentioned agent "${first.agentId}" is not configured or unavailable.`,
+          `${PROVIDER_DISPLAY_NAMES[first.agentId]} is not ready right now.`,
         status: 422,
         provider: first.agentId,
         retryable: false,
@@ -978,7 +968,7 @@ export class OrchestrationEngine {
       const first = unconfiguredAgents[0]!;
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: first.usable.message ?? 'None of the selected agents are configured or available.',
+        message: first.usable.message ?? 'None of the chosen agents is ready right now.',
         status: 422,
         provider: first.agentId,
         retryable: false,
@@ -1018,10 +1008,9 @@ export class OrchestrationEngine {
       notices.push(`You named only ${name}, so ${name} answers alone this time.`);
     }
 
-    if (mode === 'collaborate' && selectedAgents.length === 1) {
-      notices.push(
-        `Collaborate needs at least two healthy providers; continuing with a solo plan using ${PROVIDER_DISPLAY_NAMES[selectedAgents[0]!]}.`,
-      );
+    // The page itself says so when somebody was left out.
+    if (mode === 'collaborate' && selectedAgents.length === 1 && !routeDecision.leftOut?.length) {
+      notices.push(`Only ${nameAgents(selectedAgents)} takes part, so it does the work alone.`);
     }
 
     if (pictures) {
@@ -1235,7 +1224,7 @@ export class OrchestrationEngine {
     if (!existing) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -1304,7 +1293,7 @@ export class OrchestrationEngine {
     if (!handle || handle.mode !== 'council' || handle.phase !== 'r1') {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Proceed-early is only available during an active Council Round 1.',
+        message: 'You can only go on early while the first drafts are written.',
         status: 409,
       });
     }
@@ -1313,7 +1302,7 @@ export class OrchestrationEngine {
     if (completedAgents.length < 2) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'At least 2 Round 1 drafts must complete before proceeding early.',
+        message: 'Two drafts have to be ready before the others can be left out.',
         status: 409,
       });
     }
@@ -1338,7 +1327,7 @@ export class OrchestrationEngine {
           reason: 'proceed_early',
           completedAgents,
           skippedAgents,
-          message: `Proceeding to Round 2 with ${completedAgents.length} completed drafts.`,
+          message: `${nameAgents(completedAgents)} go on without ${nameAgents(skippedAgents)}.`,
         },
       });
     }
@@ -1360,7 +1349,7 @@ export class OrchestrationEngine {
     if (!run) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -1369,7 +1358,7 @@ export class OrchestrationEngine {
     if (!trimmed) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Interjection content cannot be empty.',
+        message: 'Write something first.',
         status: 400,
       });
     }
@@ -1499,7 +1488,7 @@ export class OrchestrationEngine {
     if (!existing || existing.role !== 'assistant' || !existing.agentId || !existing.runId) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Assistant message "${messageId}" not found or cannot be retried.`,
+        message: 'This answer cannot be tried again.',
         status: 404,
       });
     }
@@ -1509,7 +1498,7 @@ export class OrchestrationEngine {
     if (!run || !thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: 'Associated run or thread not found.',
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -1644,7 +1633,7 @@ export class OrchestrationEngine {
     if (!run) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -1653,7 +1642,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${run.threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -1692,7 +1681,7 @@ export class OrchestrationEngine {
       if (alreadyCompleted) {
         throw new AppError({
           code: ERROR_CODES.VALIDATION_ERROR,
-          message: `Agent "${agentId}" has already answered in this run.`,
+          message: `${PROVIDER_DISPLAY_NAMES[agentId]} has already answered here.`,
           status: 409,
         });
       }
@@ -1763,7 +1752,7 @@ export class OrchestrationEngine {
     if (!sourceRun) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${sourceRunId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -1771,7 +1760,7 @@ export class OrchestrationEngine {
     if (sourceRun.mode !== 'parallel') {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Only parallel runs can be promoted to Council.',
+        message: 'The agents can only work out answers they gave separately.',
         status: 400,
       });
     }
@@ -1780,7 +1769,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${sourceRun.threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -1810,7 +1799,7 @@ export class OrchestrationEngine {
     if (r1Drafts.length < 2) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'At least 2 completed parallel replies are required to promote to Council.',
+        message: 'Two finished answers are needed for this.',
         status: 422,
       });
     }
@@ -1892,7 +1881,7 @@ export class OrchestrationEngine {
     if (!run) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -1900,7 +1889,7 @@ export class OrchestrationEngine {
     if (run.mode !== 'council') {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: '+1 Round is only supported for Council runs.',
+        message: 'One more round is only possible after Work It Out.',
         status: 400,
       });
     }
@@ -1915,7 +1904,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${run.threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -1955,7 +1944,7 @@ export class OrchestrationEngine {
     if (drafts.length < 2) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'At least 2 surviving participant outputs are required for another round.',
+        message: 'Two finished drafts are needed for another round.',
         status: 422,
       });
     }
@@ -1970,6 +1959,7 @@ export class OrchestrationEngine {
       errorCode: null,
       errorMessage: null,
     })!;
+    this.announceWorkingAgain(updated);
 
     const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
@@ -2006,7 +1996,7 @@ export class OrchestrationEngine {
     if (!run) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -2014,7 +2004,7 @@ export class OrchestrationEngine {
     if (run.mode !== 'council') {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Manual synthesis is only available for Council runs.',
+        message: 'This is only possible after Work It Out.',
         status: 400,
       });
     }
@@ -2029,7 +2019,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${run.threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -2047,7 +2037,7 @@ export class OrchestrationEngine {
     if (r1Drafts.length === 0 && r2Critiques.length === 0) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'No preserved drafts or critiques found to synthesize.',
+        message: 'There is no finished draft to write the answer from.',
         status: 422,
       });
     }
@@ -2064,6 +2054,7 @@ export class OrchestrationEngine {
       errorMessage: null,
       ...(moderator ? { moderatorAgent: moderator } : {}),
     })!;
+    this.announceWorkingAgain(updated);
 
     const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
@@ -2099,7 +2090,7 @@ export class OrchestrationEngine {
     if (!run) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -2107,7 +2098,10 @@ export class OrchestrationEngine {
     if (run.mode !== 'relay' || run.status !== 'paused_on_error') {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: `Run "${runId}" is not a paused relay run.`,
+        message:
+          run.mode === 'relay' && run.status === 'running'
+            ? 'The agents are already going on with this.'
+            : 'There is no step that waits for you here any more.',
         status: 409,
       });
     }
@@ -2122,7 +2116,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${run.threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -2135,6 +2129,7 @@ export class OrchestrationEngine {
       errorCode: null,
       errorMessage: null,
     })!;
+    this.announceWorkingAgain(updated);
 
     const handle = this.createRunHandle({
       run: updated,
@@ -2182,6 +2177,16 @@ export class OrchestrationEngine {
     return updated;
   }
 
+  /** An open page only shows that agents work, and a way to stop them, for a run it was told about. */
+  private announceWorkingAgain(run: RunRecord): void {
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.id,
+      type: 'run.started',
+      payload: { run },
+    });
+  }
+
   /**
    * Resolves a Decision Card option in SQLite, broadcasts `decision.resolved` over SSE,
    * and executes the option's configured action (`followup`, `another_round`, or `apply_brief`).
@@ -2195,7 +2200,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -2204,7 +2209,7 @@ export class OrchestrationEngine {
     if (!msg || msg.threadId !== threadId) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Message "${messageId}" not found in thread "${threadId}".`,
+        message: 'This question is no longer there.',
         status: 404,
       });
     }
@@ -2214,7 +2219,7 @@ export class OrchestrationEngine {
     if (!existingOption) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: `Unknown decision option "${optionId}".`,
+        message: 'This choice is no longer there.',
         status: 400,
       });
     }
@@ -2278,7 +2283,7 @@ export class OrchestrationEngine {
     if (!resolved) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Message "${msg.id}" not found.`,
+        message: 'This question is no longer there.',
         status: 404,
       });
     }
@@ -2379,7 +2384,7 @@ export class OrchestrationEngine {
     if (!this.threadDeletions.has(threadId) && this.repo.threadExists(threadId)) return;
     throw new AppError({
       code: ERROR_CODES.NOT_FOUND,
-      message: `Thread "${threadId}" not found.`,
+      message: 'This conversation is no longer there.',
       status: 404,
     });
   }
@@ -2579,10 +2584,59 @@ export class OrchestrationEngine {
       const aborted = handle.abortController.signal.aborted;
       await this.finalizeRunAndPostProcess(handle, aborted ? 'aborted' : 'failed', {
         errorCode: aborted ? ERROR_CODES.RUN_ABORTED : ERROR_CODES.NOT_FOUND,
-        errorMessage: aborted ? (handle.stopReason ?? 'Run aborted by user') : 'Thread not found.',
+        errorMessage: aborted ? (handle.stopReason ?? 'You stopped it.') : 'This conversation is no longer there.',
       });
     }
     return true;
+  }
+
+  /** Gives the question to another agent when the one Auto chose is at its limit and wrote nothing. */
+  private async replaceAgentAtLimit(
+    handle: ActiveRunHandle,
+    outcomes: readonly AgentStreamOutcome[],
+  ): Promise<ProviderId | null> {
+    const [only, another] = outcomes;
+    const route = handle.routeDecision;
+    if (!route || !only || another || only.ok || only.rawText.trim()) return null;
+    if (!LIMIT_ERROR_CODES.has(only.errorCode ?? '')) return null;
+
+    const { agentId } = only;
+    const mayUse = (id: ProviderId) => this.teamAccess(handle.runId, [id])[id]!;
+    const had = mayUse(agentId);
+    const standIn = await pickStandIn({ config: this.config, repo: this.repo, adapters: this.adapters }, route, {
+      prompt: handle.triggerPrompt,
+      hasAttachments: Boolean(handle.attachments?.length),
+      hasSameAccess: (id) => (mayUse(id).web || !had.web) && (mayUse(id).files || !had.files),
+    });
+    const run = this.repo.getRun(handle.runId);
+    if (!standIn || !run || handle.abortController.signal.aborted) return null;
+
+    const untilMs = only.resetsAtMs ?? this.adapters.peekCircuit?.(agentId).untilMs;
+    const routing: RouteDecision = {
+      ...route,
+      agents: [standIn],
+      provider: standIn,
+      insteadOf: { agent: agentId, why: 'limit', ...(untilMs ? { untilMs } : {}) },
+    };
+    const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
+    const updated = this.repo.updateRunAgents(run.id, [standIn], {
+      ...run.configSnapshot,
+      ...(access ? { access: { ...access, agents: { ...access.agents, [standIn]: mayUse(standIn) } } } : {}),
+      routing,
+    });
+    if (!updated) return null;
+    handle.selectedAgents = [standIn];
+    handle.routeDecision = routing;
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'run.routed',
+      payload: { routeDecision: routing, run: updated },
+    });
+    if (this.mixesWebAndFiles(updated) && !this.mixesWebAndFiles(run)) {
+      this.publishNotice(handle, WEB_AND_FILES_NOTICE);
+    }
+    return standIn;
   }
 
   private async executeParallel(handle: ActiveRunHandle): Promise<void> {
@@ -2611,38 +2665,41 @@ export class OrchestrationEngine {
     const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
     handle.needsCompaction = assembled.needsCompaction;
 
-    const outcomes = await Promise.all(
-      handle.selectedAgents.map(async (agentId) => {
-        const msg = this.repo.createMessage({
-          threadId: handle.threadId,
-          runId: handle.runId,
-          roundId: round.id,
-          role: 'assistant',
-          kind: 'reply',
-          agentId,
-          transportMode: this.adapters.getConfiguredTransport(agentId),
-          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
-          status: 'streaming',
-        });
+    const ask = async (agentId: ProviderId, neverPaid = false) => {
+      const msg = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'reply',
+        agentId,
+        transportMode: this.adapters.getConfiguredTransport(agentId),
+        modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+        status: 'streaming',
+      });
 
-        return this.streamMessageWithAdapter({
-          handle,
-          runId: handle.runId,
-          threadId: handle.threadId,
-          roundId: round.id,
-          roundIndex: 1,
-          roundKind: 'direct',
-          message: msg,
-          agentId,
-          quality: handle.quality,
-          systemPrompt: buildDirectSystemPrompt({ agentId, quality: handle.quality }),
-          prompt: assembled.prompt,
-          attachments: handle.attachments,
-          signal: handle.abortController.signal,
-          tracer: handle.tracer,
-        });
-      }),
-    );
+      return this.streamMessageWithAdapter({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId: round.id,
+        roundIndex: 1,
+        roundKind: 'direct',
+        message: msg,
+        agentId,
+        quality: handle.quality,
+        systemPrompt: buildDirectSystemPrompt({ agentId, quality: handle.quality }),
+        prompt: assembled.prompt,
+        attachments: handle.attachments,
+        signal: handle.abortController.signal,
+        tracer: handle.tracer,
+        neverPaid,
+      });
+    };
+
+    let outcomes = await Promise.all(handle.selectedAgents.map((agentId) => ask(agentId)));
+    const standIn = await this.replaceAgentAtLimit(handle, outcomes);
+    if (standIn) outcomes = [await ask(standIn, true)];
 
     const succeeded = outcomes.filter((o) => o.ok);
     const failed = outcomes.filter((o) => !o.ok);
@@ -2673,7 +2730,7 @@ export class OrchestrationEngine {
     if (handle.abortController.signal.aborted) {
       await this.finalizeRunAndPostProcess(handle, 'aborted', {
         errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
+        errorMessage: handle.stopReason ?? 'You stopped it.',
       });
       return;
     }
@@ -2682,7 +2739,7 @@ export class OrchestrationEngine {
       const firstErr = failed[0];
       await this.finalizeRunAndPostProcess(handle, 'failed', {
         errorCode: firstErr?.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
-        errorMessage: firstErr?.errorMessage ?? 'All selected agents failed.',
+        errorMessage: firstErr?.errorMessage ?? 'None of the agents could answer.',
       });
       return;
     }
@@ -2706,7 +2763,7 @@ export class OrchestrationEngine {
         type: 'run.notice',
         payload: {
           kind: 'single_agent_downgrade',
-          message: 'Council requires at least 2 agents — answering directly instead.',
+          message: `Only ${nameAgents(handle.selectedAgents)} takes part, so it answers alone.`,
         },
       });
       await this.executeParallel(handle);
@@ -2822,7 +2879,7 @@ export class OrchestrationEngine {
     if (handle.abortController.signal.aborted) {
       await this.finalizeRunAndPostProcess(handle, 'aborted', {
         errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
+        errorMessage: handle.stopReason ?? 'You stopped it.',
       });
       return;
     }
@@ -2833,7 +2890,7 @@ export class OrchestrationEngine {
       const firstErr = failedR1[0];
       await this.finalizeRunAndPostProcess(handle, 'failed', {
         errorCode: firstErr?.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
-        errorMessage: firstErr?.errorMessage ?? 'All agents failed in Round 1.',
+        errorMessage: firstErr?.errorMessage ?? 'None of the agents could write a draft.',
       });
       return;
     }
@@ -2849,7 +2906,7 @@ export class OrchestrationEngine {
           reason: 'insufficient_peers_for_council',
           succeededAgents: succeededR1.map((o) => o.agentId),
           failedAgents: failedR1.map((o) => o.agentId),
-          message: 'Only 1 agent completed Round 1; downgrading to single-agent answer.',
+          message: `Only ${nameAgents(succeededR1.map((o) => o.agentId))} wrote a draft, so that is the answer.`,
         },
       });
       await this.finalizeRunAndPostProcess(handle, 'completed_degraded', {
@@ -2869,7 +2926,7 @@ export class OrchestrationEngine {
           reason: 'agent_degraded',
           succeededAgents: succeededR1.map((o) => o.agentId),
           failedAgents: failedR1.map((o) => o.agentId),
-          message: `Continuing Council with ${succeededR1.length} surviving agents.`,
+          message: `${nameAgents(succeededR1.map((o) => o.agentId))} go on without ${nameAgents(failedR1.map((o) => o.agentId))}.`,
         },
       });
     }
@@ -2885,7 +2942,7 @@ export class OrchestrationEngine {
     if (handle.abortController.signal.aborted) {
       await this.finalizeRunAndPostProcess(handle, 'aborted', {
         errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
+        errorMessage: handle.stopReason ?? 'You stopped it.',
       });
       return;
     }
@@ -2903,7 +2960,7 @@ export class OrchestrationEngine {
       if (handle.abortController.signal.aborted) {
         await this.finalizeRunAndPostProcess(handle, 'aborted', {
           errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
+          errorMessage: handle.stopReason ?? 'You stopped it.',
         });
         return;
       }
@@ -2928,7 +2985,7 @@ export class OrchestrationEngine {
       if (handle.abortController.signal.aborted) {
         await this.finalizeRunAndPostProcess(handle, 'aborted', {
           errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
+          errorMessage: handle.stopReason ?? 'You stopped it.',
         });
         return;
       }
@@ -3164,7 +3221,7 @@ export class OrchestrationEngine {
           reason: 'r2_partial_failure',
           succeededAgents: succeeded.map((o) => o.agentId),
           failedAgents: failed.map((o) => o.agentId),
-          message: `Proceeding to Synthesis with ${succeeded.length}/${drafts.length} critiques.`,
+          message: `${succeeded.length} of ${drafts.length} agents checked the drafts. The final answer uses those checks.`,
         },
       });
     }
@@ -3406,7 +3463,7 @@ export class OrchestrationEngine {
       roundSpan.end({ status: 'error', errorCode: ERROR_CODES.RUN_ABORTED });
       await this.finalizeRunAndPostProcess(handle, 'aborted', {
         errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
+        errorMessage: handle.stopReason ?? 'You stopped it.',
       });
       return;
     }
@@ -3431,7 +3488,7 @@ export class OrchestrationEngine {
       await this.finalizeRunAndPostProcess(handle, 'completed_degraded', {
         errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
         errorMessage:
-          'Moderator synthesis failed; Round 1 and Round 2 outputs are preserved. Tap Synthesize to retry.',
+          'The final answer could not be written. The drafts and checks are still there.',
         assistantSample: r1Drafts[0]?.content,
       });
       return;
@@ -3547,7 +3604,7 @@ export class OrchestrationEngine {
     if (round) this.closeTeamRound(handle, round, 'aborted');
     await this.finalizeRunAndPostProcess(handle, 'aborted', {
       errorCode: ERROR_CODES.RUN_ABORTED,
-      errorMessage: handle.stopReason ?? 'Run aborted by user',
+      errorMessage: handle.stopReason ?? 'You stopped it.',
     });
   }
 
@@ -3751,6 +3808,8 @@ export class OrchestrationEngine {
       selectedAgents: handle.selectedAgents,
       durationMs: Date.now() - handle.startedAt,
       errorCode: null,
+      asksQuestions: Boolean(plan.questions?.length),
+      untilMs: deadlineMs,
       timestamp: Date.now(),
     });
     return answer;
@@ -3773,7 +3832,7 @@ export class OrchestrationEngine {
     if (!run) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
@@ -3785,7 +3844,7 @@ export class OrchestrationEngine {
     if (unknownQuestion !== undefined) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: `The plan has no question "${unknownQuestion}".`,
+        message: 'The plan has no such question any more.',
         status: 400,
       });
     }
@@ -3794,7 +3853,7 @@ export class OrchestrationEngine {
       if (unknown !== undefined) {
         throw new AppError({
           code: ERROR_CODES.VALIDATION_ERROR,
-          message: `The plan has no subtask "${unknown}".`,
+          message: 'The plan has no such part any more.',
           status: 400,
         });
       }
@@ -4501,8 +4560,10 @@ export class OrchestrationEngine {
     const extractedPlan = extractFencedTrailer(planOutcome.rawText, 'ai-collab-plan', TeamPlanSchema);
     let plan: TeamPlan =
       extractedPlan.verdict ?? this.fallbackTeamPlan(participants, handle.triggerPrompt);
-    if (!extractedPlan.verdict || countListedSubtasks(extractedPlan.rawJson) > plan.subtasks.length) {
-      handle.degraded = true;
+    const lost = countListedSubtasks(extractedPlan.rawJson) > plan.subtasks.length;
+    if (!extractedPlan.verdict || lost) handle.degraded = true;
+    if (extractedPlan.verdict && lost) {
+      this.publishNotice(handle, 'A part of the plan could not be read, so the team works without it.');
     }
 
     const allowed = new Set(participants);
@@ -4513,11 +4574,7 @@ export class OrchestrationEngine {
         owner: allowed.has(st.owner) ? st.owner : lead,
       })),
     };
-    const maxParts = maxTeamParts(participants.length);
-    if (plan.subtasks.length > maxParts) {
-      plan = { ...plan, subtasks: plan.subtasks.slice(0, maxParts) };
-      handle.degraded = true;
-    }
+    plan = { ...plan, subtasks: foldExtraParts(plan.subtasks, maxTeamParts(participants.length)) };
     if (plan.execution === 'team' && plan.subtasks.length === 0) {
       const { subtasks } = this.fallbackTeamPlan(participants, handle.triggerPrompt);
       plan = { ...plan, subtasks };
@@ -4635,7 +4692,7 @@ export class OrchestrationEngine {
       if (!soloOutcome.ok) {
         await this.finalizeRunAndPostProcess(handle, 'failed', {
           errorCode: soloOutcome.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
-          errorMessage: soloOutcome.errorMessage ?? 'Solo collaborate fallback failed.',
+          errorMessage: soloOutcome.errorMessage ?? 'The agent could not finish.',
         });
         return;
       }
@@ -5074,21 +5131,21 @@ export class OrchestrationEngine {
     if (!source) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Run "${runId}" not found.`,
+        message: 'This answer is no longer there.',
         status: 404,
       });
     }
     if (source.status !== 'completed' && source.status !== 'completed_degraded') {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Only completed runs can be escalated to a collaborative team.',
+        message: 'The team can start when this answer is finished.',
         status: 409,
       });
     }
     if (source.selectedAgents.length !== 1) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Escalate is available for completed single-model answers.',
+        message: 'The team can only take over an answer that one agent gave.',
         status: 400,
       });
     }
@@ -5097,7 +5154,7 @@ export class OrchestrationEngine {
     if (!thread) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Thread "${source.threadId}" not found.`,
+        message: 'This conversation is no longer there.',
         status: 404,
       });
     }
@@ -5119,7 +5176,7 @@ export class OrchestrationEngine {
         message: 'A team needs at least two agents that are ready.',
         status: 422,
         retryable: false,
-        actionHint: getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),
+        actionHint: describeFirstBack(await this.adapters.getAllHealth()) ?? undefined,
       });
     }
 
@@ -5157,7 +5214,7 @@ export class OrchestrationEngine {
     if (steps.length === 0) {
       await this.finalizeRunAndPostProcess(handle, 'failed', {
         errorCode: ERROR_CODES.VALIDATION_ERROR,
-        errorMessage: 'Relay configuration has no steps.',
+        errorMessage: 'This relay has no steps.',
       });
       return;
     }
@@ -5166,7 +5223,7 @@ export class OrchestrationEngine {
       if (handle.abortController.signal.aborted) {
         await this.finalizeRunAndPostProcess(handle, 'aborted', {
           errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
+          errorMessage: handle.stopReason ?? 'You stopped it.',
         });
         return;
       }
@@ -5273,7 +5330,7 @@ export class OrchestrationEngine {
         roundSpan.end({ status: 'error', errorCode: ERROR_CODES.RUN_ABORTED });
         await this.finalizeRunAndPostProcess(handle, 'aborted', {
           errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
+          errorMessage: handle.stopReason ?? 'You stopped it.',
         });
         return;
       }
@@ -5300,7 +5357,7 @@ export class OrchestrationEngine {
         if (i === 0 && completedSteps.length === 0) {
           await this.finalizeRunAndPostProcess(handle, 'failed', {
             errorCode: outcome.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
-            errorMessage: outcome.errorMessage ?? `Relay Step 1 (${step.agentId}) failed.`,
+            errorMessage: outcome.errorMessage ?? `${PROVIDER_DISPLAY_NAMES[step.agentId]} could not do the first step.`,
           });
           return;
         }
@@ -5322,7 +5379,7 @@ export class OrchestrationEngine {
           currentRound: stepNumber,
           errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
           errorMessage:
-            outcome.errorMessage ?? `Relay paused at Step ${stepNumber} (${step.role}).`,
+            outcome.errorMessage ?? `${PROVIDER_DISPLAY_NAMES[step.agentId]} could not do step ${stepNumber}.`,
         });
 
         this.eventBus.publish({
@@ -5336,7 +5393,7 @@ export class OrchestrationEngine {
             failedAgentId: step.agentId,
             failedRole: step.role,
             errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
-            errorMessage: outcome.errorMessage ?? 'Relay step failed.',
+            errorMessage: outcome.errorMessage ?? `${PROVIDER_DISPLAY_NAMES[step.agentId]} could not do this step.`,
             actions: ['retry', 'skip'],
           },
         });
@@ -5349,6 +5406,7 @@ export class OrchestrationEngine {
           selectedAgents: handle.selectedAgents,
           durationMs: Date.now() - handle.startedAt,
           errorCode: outcome.errorCode ?? null,
+          ...this.whoRests(step.agentId),
           timestamp: Date.now(),
         });
         return;
@@ -5500,6 +5558,7 @@ export class OrchestrationEngine {
     signal: AbortSignal;
     tracer: RunTracer;
     forceApiFallback?: boolean;
+    neverPaid?: boolean;
     userInitiated?: boolean;
     retriedFromMessageId?: string;
     verdictSchema?: z.ZodType<TVerdict>;
@@ -5528,8 +5587,8 @@ export class OrchestrationEngine {
       },
     });
 
-    const isSignedOut = () => this.adapters.peekCircuit?.(opts.agentId).state === 'open_auth';
-    const wasSignedOut = isSignedOut();
+    const readiness = () => JSON.stringify(this.adapters.peekCircuit?.(opts.agentId));
+    const readinessBefore = readiness();
     let startMs = Date.now();
     let waitsForPlace = false;
     const onQueue = (waiting: boolean) => {
@@ -5586,9 +5645,10 @@ export class OrchestrationEngine {
         this.mayUsePaidApi(opts.agentId, hasImages, opts.forceApiFallback)
       ) {
         errorCode = ERROR_CODES.BUDGET_EXCEEDED;
-        errorMessage = `Run spend cap ($${this.config.maxRunCostUsd.toFixed(2)}) for paid API use exceeded.`;
+        errorMessage = `The spend limit for one run ($${this.config.maxRunCostUsd.toFixed(2)}) for paid API use is reached.`;
       } else {
         const needsImageApiFallback =
+          !opts.neverPaid &&
           Boolean(opts.attachments && opts.attachments.length > 0) &&
           !this.adapters.getCapabilities(opts.agentId).supportsImages &&
           this.adapters.hasApiFallback(opts.agentId);
@@ -5647,6 +5707,7 @@ export class OrchestrationEngine {
             request: finalRequest,
             messageId: opts.message.id,
             forceApiFallback: overApi,
+            neverPaid: opts.neverPaid,
             userInitiated,
             onQueue,
           })) {
@@ -5790,7 +5851,7 @@ export class OrchestrationEngine {
     // Flush any buffered streaming deltas before finalizing
     this.eventBus.flush();
 
-    if (isSignedOut() !== wasSignedOut) {
+    if (readiness() !== readinessBefore) {
       this.publishProviderHealth(opts);
     }
 
@@ -6837,7 +6898,7 @@ export class OrchestrationEngine {
       unavailable: (subtaskId) =>
         written
           ? unavailableInputs(
-              { ...written, subtasks: written.subtasks.slice(0, maxTeamParts(participants.length)) },
+              { ...written, subtasks: foldExtraParts(written.subtasks, maxTeamParts(participants.length)) },
               removed.map((item) => item.subtaskId),
               subtaskId,
             )
@@ -7043,6 +7104,11 @@ export class OrchestrationEngine {
     });
   }
 
+  private whoRests(failedAgent: ProviderId): { failedAgent: ProviderId; untilMs?: number } {
+    const untilMs = this.adapters.peekCircuit?.(failedAgent).untilMs;
+    return { failedAgent, ...(untilMs ? { untilMs } : {}) };
+  }
+
   private async finalizeRunAndPostProcess(
     handle: ActiveRunHandle,
     status: 'completed' | 'completed_degraded' | 'aborted' | 'failed',
@@ -7068,6 +7134,7 @@ export class OrchestrationEngine {
         : {}),
       ...(extra?.consensus ? { consensus: extra.consensus } : {}),
       errorCode: extra?.errorCode ?? null,
+      ...(status === 'failed' && handle.selectedAgents.length === 1 ? this.whoRests(handle.selectedAgents[0]!) : {}),
       timestamp: Date.now(),
     });
 
@@ -7084,14 +7151,14 @@ export class OrchestrationEngine {
 
   private maybeTriggerAutoTitle(handle: ActiveRunHandle, assistantSample: string): void {
     const thread = this.repo.getThread(handle.threadId);
-    if (!thread || thread.title !== 'New Conversation') return;
+    if (!thread || !this.titles.wantsBetterTitle(thread)) return;
 
     const controller = new AbortController();
     this.backgroundControllers.add(controller);
 
     const task = (async () => {
       try {
-        let title = buildFallbackTitle(handle.triggerPrompt);
+        let title: string | null = null;
         const provider = handle.selectedAgents[0] ?? 'claude';
         const usable = await this.adapters.isUsable(provider);
 
@@ -7108,27 +7175,15 @@ export class OrchestrationEngine {
               wallTimeoutMs: 10_000,
               stallTimeoutMs: 8_000,
               signal: controller.signal,
-            });
-            if (generated) title = sanitizeGeneratedTitle(generated, handle.triggerPrompt);
+            }, Boolean(handle.routeDecision?.insteadOf));
+            title = generated && readGeneratedTitle(generated);
           } catch {
-            // Fallback title already computed
+            // The words of the question stay the title.
           }
         }
 
         if (this.shuttingDown || this.repo.db.isClosed) return;
-        const latestThread = this.repo.getThread(handle.threadId);
-        if (!latestThread || latestThread.title !== 'New Conversation') return;
-
-        this.repo.renameThread(handle.threadId, title);
-        this.eventBus.publish({
-          threadId: handle.threadId,
-          runId: handle.runId,
-          type: 'thread.updated',
-          payload: {
-            threadId: handle.threadId,
-            title,
-          },
-        });
+        this.titles.improve(handle.threadId, title, handle.triggerPrompt, handle.runId);
       } catch (err) {
         this.logger.warn('Auto-title background task failed', {
           threadId: handle.threadId,
@@ -7188,7 +7243,7 @@ export class OrchestrationEngine {
             wallTimeoutMs: 60_000,
             stallTimeoutMs: 30_000,
             signal: controller.signal,
-          });
+          }, Boolean(handle.routeDecision?.insteadOf));
           if (!updated) {
             if (!controller.signal.aborted) {
               this.logger.warn('Rolling summary was incomplete and was not saved', {
@@ -7226,14 +7281,14 @@ export class OrchestrationEngine {
    * finished it: an error, an abort, an API output limit, or a stream that just ends all
    * leave text that must not be stored as if it were complete.
    */
-  private async collectFinishedText(request: AdapterTurnRequest): Promise<string | null> {
+  private async collectFinishedText(request: AdapterTurnRequest, neverPaid = false): Promise<string | null> {
     const bill = new TurnBill(request.provider);
     let text = '';
     let finished = false;
     let failed = false;
     let overApi = false;
     let outputTokens = 0;
-    for await (const ev of this.adapters.streamTurn({ request })) {
+    for await (const ev of this.adapters.streamTurn({ request, neverPaid })) {
       bill.add(ev);
       if (ev.type === 'init') {
         overApi = ev.transport === 'api';
