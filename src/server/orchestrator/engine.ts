@@ -30,6 +30,7 @@ import {
   type ThreadRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
@@ -84,6 +85,12 @@ const UNCONFIGURED_ERROR_CODES = new Set<string>([
 
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
 const MAX_COLLAB_WORK_ITEMS = 3;
+
+/**
+ * Longest a thread delete waits for the thread's own work to stop. One second past the CLI
+ * SIGTERM -> SIGKILL grace period, so even a child that ignores SIGTERM is normally gone first.
+ */
+const THREAD_DELETE_SETTLE_MS = DEFAULT_KILL_GRACE_MS + 1_000;
 
 export interface OrchestrationEngineDeps {
   config: AppConfig;
@@ -184,6 +191,11 @@ interface ActiveRunHandle {
   priorAnswerContext: string | null;
   routeDecision: RouteDecision | null;
   completion: Promise<void>;
+}
+
+interface BackgroundWork {
+  readonly threadId: string;
+  readonly controller: AbortController;
 }
 
 interface RelayPausedState {
@@ -418,7 +430,8 @@ export class OrchestrationEngine {
   private readonly pendingNextRoundSteersByRun = new Map<string, PendingSteer[]>();
   private readonly pausedRelays = new Map<string, RelayPausedState>();
   private readonly backgroundControllers = new Set<AbortController>();
-  private readonly backgroundTasks = new Set<Promise<void>>();
+  private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
+  private readonly threadDeletions = new Map<string, Promise<boolean>>();
   private shuttingDown = false;
 
   constructor(deps: OrchestrationEngineDeps) {
@@ -459,7 +472,7 @@ export class OrchestrationEngine {
    */
   async waitForIdle(): Promise<void> {
     const active = Array.from(this.activeRuns.values()).map((h) => h.completion);
-    const bg = Array.from(this.backgroundTasks);
+    const bg = Array.from(this.backgroundTasks.keys());
     await Promise.allSettled([...active, ...bg]);
   }
 
@@ -670,6 +683,8 @@ export class OrchestrationEngine {
         );
       }
     }
+
+    this.assertThreadOpen(opts.threadId);
 
     // 6. Atomically create user message + run (enforcing Idempotency-Key & single active run lock)
     const runId = crypto.randomUUID();
@@ -1110,6 +1125,8 @@ export class OrchestrationEngine {
         });
       }
 
+      this.assertThreadOpen(thread.id);
+
       const systemPrompt = rebuilt.systemPrompt;
       const retryPrompt = hookResult.context.prompt;
 
@@ -1173,7 +1190,7 @@ export class OrchestrationEngine {
         }
       })();
 
-      this.trackBackgroundTask(task);
+      this.trackBackgroundTask(task, { threadId: thread.id, controller });
       scheduled = true;
       return newMsg;
     } finally {
@@ -1223,6 +1240,8 @@ export class OrchestrationEngine {
           actionHint: getActionHint(usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agentId),
         });
       }
+
+      this.assertThreadOpen(thread.id);
 
       const existingMsgs = this.repo.listMessagesByRun(runId);
       const alreadyCompleted = existingMsgs.some(
@@ -1280,7 +1299,7 @@ export class OrchestrationEngine {
         }
       })();
 
-      this.trackBackgroundTask(task);
+      this.trackBackgroundTask(task, { threadId: thread.id, controller });
       scheduled = true;
       return newMsg;
     } finally {
@@ -1846,6 +1865,74 @@ export class OrchestrationEngine {
   }
 
   /**
+   * Deletes a thread. Its active run and background work (card retry, added agent, title,
+   * compaction) are stopped first, for at most `THREAD_DELETE_SETTLE_MS`. Work that outlasts that
+   * wait ends on its own; whatever it still publishes or saves no longer has a thread and is dropped.
+   *
+   * Resolves to false when the thread does not exist. Overlapping calls share one result.
+   */
+  deleteThread(threadId: string): Promise<boolean> {
+    const inFlight = this.threadDeletions.get(threadId);
+    if (inFlight) return inFlight;
+
+    const deletion = (async () => {
+      await this.stopThreadWork(threadId);
+      return this.repo.deleteThread(threadId);
+    })().finally(() => {
+      this.threadDeletions.delete(threadId);
+    });
+    this.threadDeletions.set(threadId, deletion);
+    return deletion;
+  }
+
+  private async stopThreadWork(threadId: string): Promise<void> {
+    // During shutdown everything has already been told to stop and the database closes soon.
+    const deadline = Date.now() + (this.shuttingDown ? 0 : THREAD_DELETE_SETTLE_MS);
+    const awaited = new Set<Promise<void>>();
+
+    // Repeats because a run that is just finishing can still schedule a title or compaction.
+    while (true) {
+      const pending: Promise<void>[] = [];
+      for (const handle of this.activeRuns.values()) {
+        if (handle.threadId !== threadId) continue;
+        handle.stoppedByUser = true;
+        handle.stopReason = 'thread_deleted';
+        handle.abortController.abort();
+        pending.push(handle.completion);
+      }
+      for (const [task, work] of this.backgroundTasks) {
+        if (work.threadId !== threadId) continue;
+        work.controller.abort();
+        pending.push(task);
+      }
+
+      const fresh = pending.filter((p) => !awaited.has(p));
+      const remainingMs = deadline - Date.now();
+      if (fresh.length === 0 || remainingMs <= 0) return;
+      for (const p of fresh) awaited.add(p);
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, remainingMs);
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+  }
+
+  /** Guards writes that follow an `await`, during which the thread may have been deleted. */
+  private assertThreadOpen(threadId: string): void {
+    if (!this.threadDeletions.has(threadId) && this.repo.threadExists(threadId)) return;
+    throw new AppError({
+      code: ERROR_CODES.NOT_FOUND,
+      message: `Thread "${threadId}" not found.`,
+      status: 404,
+    });
+  }
+
+  /**
    * Graceful shutdown: aborts all active runs and background tasks, waits briefly for
    * clean teardown, and flushes/disposes the event bus.
    */
@@ -1864,7 +1951,8 @@ export class OrchestrationEngine {
 
     const pending = [
       ...Array.from(this.activeRuns.values()).map((h) => h.completion),
-      ...Array.from(this.backgroundTasks),
+      ...Array.from(this.backgroundTasks.keys()),
+      ...Array.from(this.threadDeletions.values()),
     ];
 
     if (pending.length > 0) {
@@ -1932,22 +2020,41 @@ export class OrchestrationEngine {
     return handle;
   }
 
+  /** Never rejects: nothing awaits `handle.completion` while a run is simply left to finish. */
   private async runWithLifecycle(
     handle: ActiveRunHandle,
     body: () => Promise<void>,
   ): Promise<void> {
-    handle.tracer.emit('run.start', {
-      attributes: {
-        mode: handle.mode,
-        quality: handle.quality,
-        agents: handle.selectedAgents.join(','),
-        promptBundleVersion: PROMPT_BUNDLE_VERSION,
-      },
-    });
-
     try {
+      handle.tracer.emit('run.start', {
+        attributes: {
+          mode: handle.mode,
+          quality: handle.quality,
+          agents: handle.selectedAgents.join(','),
+          promptBundleVersion: PROMPT_BUNDLE_VERSION,
+        },
+      });
       await body();
     } catch (err) {
+      await this.failRun(handle, err);
+    } finally {
+      this.persistHandleNextRoundSteers(handle);
+      handle.phase = 'done';
+      this.activeRuns.delete(handle.runId);
+      this.eventBus.flush();
+    }
+  }
+
+  private async failRun(handle: ActiveRunHandle, err: unknown): Promise<void> {
+    try {
+      if (this.isThreadGone(handle.threadId)) {
+        this.logger.debug('run_ended_after_thread_deleted', {
+          runId: handle.runId,
+          threadId: handle.threadId,
+        });
+        return;
+      }
+
       const errorCode = err instanceof AppError ? err.code : ERROR_CODES.INTERNAL_ERROR;
       const errorMessage = err instanceof Error ? err.message : String(err);
 
@@ -1967,11 +2074,21 @@ export class OrchestrationEngine {
         cause: err,
         timestamp: Date.now(),
       });
-    } finally {
-      this.persistHandleNextRoundSteers(handle);
-      handle.phase = 'done';
-      this.activeRuns.delete(handle.runId);
-      this.eventBus.flush();
+    } catch (finalizeErr) {
+      this.logger.error('Failed to record a failed orchestration run', {
+        runId: handle.runId,
+        threadId: handle.threadId,
+        error: finalizeErr instanceof Error ? finalizeErr.message : String(finalizeErr),
+      });
+    }
+  }
+
+  /** Tells expected errors of leftover work apart from real ones; false if the database cannot say. */
+  private isThreadGone(threadId: string): boolean {
+    try {
+      return this.repo.db.isClosed || !this.repo.threadExists(threadId);
+    } catch {
+      return false;
     }
   }
 
@@ -4897,7 +5014,7 @@ export class OrchestrationEngine {
       }
     })();
 
-    this.trackBackgroundTask(task);
+    this.trackBackgroundTask(task, { threadId: handle.threadId, controller });
   }
 
   private maybeTriggerCompaction(handle: ActiveRunHandle): void {
@@ -4949,7 +5066,9 @@ export class OrchestrationEngine {
         }
 
         const trimmed = summaryText.trim();
-        if (!trimmed || this.shuttingDown || this.repo.db.isClosed) return;
+        if (!trimmed || controller.signal.aborted || this.shuttingDown || this.repo.db.isClosed) {
+          return;
+        }
 
         this.repo.createThreadSummary({
           threadId: handle.threadId,
@@ -4967,13 +5086,21 @@ export class OrchestrationEngine {
       }
     })();
 
-    this.trackBackgroundTask(task);
+    this.trackBackgroundTask(task, { threadId: handle.threadId, controller });
   }
 
-  private trackBackgroundTask(task: Promise<void>): void {
-    this.backgroundTasks.add(task);
-    void task.finally(() => {
-      this.backgroundTasks.delete(task);
-    });
+  private trackBackgroundTask(task: Promise<void>, work: BackgroundWork): void {
+    this.backgroundTasks.set(task, work);
+    void task
+      .catch((err: unknown) => {
+        const level = this.isThreadGone(work.threadId) ? 'debug' : 'error';
+        this.logger[level]('Background task failed', {
+          threadId: work.threadId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        this.backgroundTasks.delete(task);
+      });
   }
 }

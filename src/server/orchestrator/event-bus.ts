@@ -64,6 +64,7 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  * - Bounded per-subscriber queues isolating slow consumers via eviction without blocking
  *   the orchestrator or healthy subscribers.
  * - Unsubscribing an SSE client NEVER cancels an active run.
+ * - Threads are isolated: a failed write or a deleted thread never affects another thread's events.
  */
 export class ThreadEventBus {
   private readonly repo: Repository;
@@ -86,7 +87,7 @@ export class ThreadEventBus {
 
   /**
    * Buffers a streaming `message.delta` or `message.thinking` chunk in memory.
-   * Flushed automatically in a single `BEGIN IMMEDIATE` transaction every `flushIntervalMs`
+   * Flushed automatically in one `BEGIN IMMEDIATE` transaction per thread every `flushIntervalMs`
    * (60ms default), or immediately before any structural lifecycle event.
    */
   bufferDelta(input: BufferDeltaInput): void {
@@ -115,13 +116,7 @@ export class ThreadEventBus {
     if (!this.flushTimer) {
       this.flushTimer = setTimeout(() => {
         this.flushTimer = null;
-        try {
-          this.flush();
-        } catch (err) {
-          this.logger?.error('Failed to flush buffered streaming deltas', {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+        this.flush();
       }, this.flushIntervalMs);
       if (typeof this.flushTimer.unref === 'function') {
         this.flushTimer.unref();
@@ -131,8 +126,11 @@ export class ThreadEventBus {
 
   /**
    * Synchronously flushes all buffered `message.delta` / `message.thinking` updates
-   * to SQLite in a single `BEGIN IMMEDIATE` transaction and fans out persisted events
+   * to SQLite in one `BEGIN IMMEDIATE` transaction per thread and fans out persisted events
    * to thread subscribers.
+   *
+   * Never throws: a thread whose write fails is logged and skipped (`message.done` carries the
+   * full text), and text buffered for a deleted thread is dropped.
    */
   flush(): ThreadSSEEvent[] {
     if (this.flushTimer) {
@@ -144,9 +142,38 @@ export class ThreadEventBus {
       return [];
     }
 
-    const entries = Array.from(this.pendingDeltas.values());
+    const entriesByThread = new Map<string, PendingDeltaEntry[]>();
+    for (const entry of this.pendingDeltas.values()) {
+      const entries = entriesByThread.get(entry.threadId);
+      if (entries) entries.push(entry);
+      else entriesByThread.set(entry.threadId, [entry]);
+    }
     this.pendingDeltas.clear();
 
+    const persistedEvents: ThreadSSEEvent[] = [];
+    for (const [threadId, entries] of entriesByThread) {
+      try {
+        if (!this.repo.threadExists(threadId)) {
+          this.logger?.debug('late_deltas_dropped', { threadId });
+          continue;
+        }
+        persistedEvents.push(...this.persistDeltas(entries));
+      } catch (err) {
+        this.logger?.error('Failed to flush buffered streaming deltas', {
+          threadId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    for (const event of persistedEvents) {
+      this.dispatchLive(event);
+    }
+
+    return persistedEvents;
+  }
+
+  private persistDeltas(entries: readonly PendingDeltaEntry[]): ThreadSSEEvent[] {
     const deltaUpdates: MessageDeltaUpdate[] = [];
     const eventInputs: AppendEventInput[] = [];
     const now = Date.now();
@@ -195,26 +222,35 @@ export class ThreadEventBus {
       return [];
     }
 
-    const persistedEvents = this.repo.db.transaction(() => {
+    return this.repo.db.transaction(() => {
       this.repo.appendDeltaBatch(deltaUpdates);
       return this.repo.appendEventsBatch(eventInputs);
     });
-
-    for (const event of persistedEvents) {
-      this.dispatchLive(event);
-    }
-
-    return persistedEvents;
   }
 
   /**
    * Publishes a structural/lifecycle event immediately.
    * Always flushes any buffered streaming deltas FIRST so ordering is strictly preserved
    * (e.g., all `message.delta` events are persisted and delivered before `message.done`).
+   *
+   * An event for a deleted thread, or one published after the database closed, is dropped: it is
+   * neither stored nor delivered, and comes back with `seq: 0`.
    */
   publish(input: AppendEventInput): ThreadSSEEvent {
     // Flush pending deltas before persisting any structural lifecycle event
     this.flush();
+
+    if (this.repo.db.isClosed || !this.repo.threadExists(input.threadId)) {
+      this.logger?.debug('late_event_dropped', { threadId: input.threadId, type: input.type });
+      return {
+        seq: 0,
+        threadId: input.threadId,
+        ...(input.runId ? { runId: input.runId } : {}),
+        type: input.type,
+        payload: input.payload,
+        createdAt: input.createdAt ?? Date.now(),
+      };
+    }
 
     const event = this.repo.appendEvent(input);
     this.dispatchLive(event);

@@ -1108,10 +1108,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ thread });
   });
 
-  app.delete('/api/threads/:id', authed, (c) => {
+  app.delete('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
+    const deleted = await engine.deleteThread(id);
     eventBus.disconnectThread(id);
-    const deleted = repo.deleteThread(id);
     if (!deleted) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
