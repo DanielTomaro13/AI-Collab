@@ -13,6 +13,7 @@ import type {
   TeamPlan,
 } from '../src/shared/types.js';
 
+const UNCLEAR_PROMPT = "Let's work together on my wedding, USER_PROMPT and so on";
 const PROVIDERS: ProviderId[] = ['antigravity', 'claude', 'grok'];
 const NONCE = '[a-f0-9]{32}';
 /** Linux refuses to start a process when one argument is this long. */
@@ -28,6 +29,7 @@ type Phase =
   | 'critique'
   | 'synthesis'
   | 'relay'
+  | 'route'
   | 'direct';
 
 interface Captured {
@@ -48,6 +50,7 @@ afterEach(async () => {
 
 function phaseOf(req: AdapterTurnRequest): Phase {
   const system = req.systemPrompt;
+  if (/routing classifier/i.test(system)) return 'route';
   if (/lead coordinator of a collaborative/i.test(system)) return 'plan';
   if (/specialist on a collaborative team/i.test(system)) {
     return /revision round/i.test(`${system}\n${req.prompt}`) ? 'revision' : 'subtask';
@@ -84,6 +87,15 @@ function defaultReply(call: Captured): string {
       return 'SYNTHESIS_TEXT\n\n```ai-collab-verdict\n{"consensus":"majority","confidence":0.7}\n```';
     case 'relay':
       return `RELAY_${call.provider}`;
+    case 'route':
+      return JSON.stringify({
+        outcome: 'team',
+        resolvedMode: 'collaborate',
+        agents: PROVIDERS,
+        taskClass: 'other',
+        confidence: 0.8,
+        reason: 'Several deliverables',
+      });
     default:
       return `DIRECT_${call.provider}`;
   }
@@ -184,6 +196,8 @@ async function boot(script: Script = () => undefined, env: Record<string, string
     threadId: thread.id,
     async run(opts: {
       mode: RunRecord['mode'];
+      /** 'auto' sends an unclear prompt, so the classifier decides that a team is needed. */
+      routing?: 'auto' | 'manual';
       content?: string;
       agents?: ProviderId[];
       relay?: Array<{ agentId: ProviderId; role: string }>;
@@ -191,9 +205,11 @@ async function boot(script: Script = () => undefined, env: Record<string, string
     }): Promise<RunRecord> {
       const { run } = await server.engine.startRun({
         threadId: thread.id,
-        content: opts.content ?? 'USER_PROMPT design a login service',
+        content:
+          opts.content ??
+          (opts.routing === 'auto' ? UNCLEAR_PROMPT : 'USER_PROMPT design a login service'),
         mode: opts.mode,
-        routing: 'manual',
+        routing: opts.routing ?? 'manual',
         selectedAgents: opts.agents ?? PROVIDERS,
         ...(opts.relay ? { relayConfig: opts.relay } : {}),
         ...(opts.council ? { councilConfig: opts.council } : {}),
@@ -898,7 +914,7 @@ describe('steering notes', () => {
         : undefined,
     );
     t.steerDuring('team_plan', NOTE);
-    await t.run({ mode: 'collaborate' });
+    await t.run({ mode: 'parallel', routing: 'auto' });
     const solo = t.of('direct')[0];
     expect(solo?.provider).toBe('grok');
     expectSteered(solo);
@@ -1334,18 +1350,54 @@ describe('council and relay draft size', () => {
   });
 });
 
+describe('direct answers', () => {
+  it('tells each agent which earlier replies are its own', async () => {
+    const t = await boot();
+    await t.run({ mode: 'parallel', content: 'Write a register each' });
+    await t.run({ mode: 'parallel', content: 'What is line 3 of your register?' });
+    for (const provider of PROVIDERS) {
+      const followUp = t.of('direct', provider)[1]!;
+      for (const author of PROVIDERS) {
+        expect(followUp.prompt).toContain(`${author}: DIRECT_${author}`);
+      }
+      expect(followUp.system).toMatch(new RegExp(`labell?ed "${provider}"[^.]*\\byours\\b`));
+      for (const other of PROVIDERS.filter((p) => p !== provider)) {
+        expect(followUp.system).not.toContain(`"${other}"`);
+      }
+    }
+  });
+});
+
 describe('planner prompt', () => {
-  it('offers a solo answer and explains that independent subtasks cannot see each other', async () => {
+  it('explains that independent subtasks cannot see each other', async () => {
     const t = await boot();
     await t.run({ mode: 'collaborate' });
+    const { system } = t.of('plan')[0]!;
+    expect(system).toContain('"execution":"team"');
+    expect(system).toMatch(/at the same time/i);
+    expect(system).toMatch(/cannot see each other/i);
+    expect(system).toMatch(/dependsOn/);
+  });
+
+  it('offers a solo answer when the classifier guessed that a team is needed', async () => {
+    const t = await boot();
+    const run = await t.run({ mode: 'parallel', routing: 'auto' });
+    expect(run.mode).toBe('collaborate');
     const { system } = t.of('plan')[0]!;
     expect(system).toContain('"execution":"solo"');
     expect(system).toContain('"soloAgent"');
     expect(system).toContain('"execution":"team"');
     expect(system).toMatch(/one (model|agent) can answer/i);
-    expect(system).toMatch(/at the same time/i);
-    expect(system).toMatch(/cannot see each other/i);
-    expect(system).toMatch(/dependsOn/);
+  });
+
+  it.each([
+    { name: 'the user picked Work Together', routing: 'manual' as const, content: 'Plan a party' },
+    { name: 'the user asked Auto for the group', routing: 'auto' as const, content: 'Work together on a party plan' },
+  ])('does not offer a solo answer when $name', async ({ routing, content }) => {
+    const t = await boot();
+    const run = await t.run({ mode: 'collaborate', routing, content });
+    expect(run.mode).toBe('collaborate');
+    expect(t.of('plan')[0]!.system).not.toContain('"solo"');
   });
 
   it('does not offer a solo answer when the user asked to turn one into a team', async () => {

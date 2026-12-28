@@ -3225,7 +3225,7 @@ export class OrchestrationEngine {
         lead,
         participants,
         nonce: planNonce,
-        allowSolo: !handle.priorAnswerContext,
+        allowSolo: handle.routeDecision?.source === 'llm',
       }),
       prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
       attachments: handle.attachments,

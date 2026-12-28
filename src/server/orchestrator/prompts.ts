@@ -507,7 +507,11 @@ export function buildDirectSystemPrompt(opts?: {
     opts?.quality === 'deep'
       ? 'Think thoroughly and cover key nuances before concluding.'
       : 'Prioritize clarity and brevity.';
-  return `${BASE_DIRECT_PROMPT} ${depthNote}`;
+  // Carried turns label each reply with its author's id, which a model may not know as its own.
+  const identityNote = opts?.agentId
+    ? ` In this workspace you are ${PROVIDER_DISPLAY_NAMES[opts.agentId]}. Earlier replies labelled "${opts.agentId}" are yours, and replies with another name come from other assistants.`
+    : '';
+  return `${BASE_DIRECT_PROMPT}${identityNote} ${depthNote}`;
 }
 
 export function buildCouncilRound1SystemPrompt(opts?: {
@@ -632,10 +636,10 @@ export function buildTeamPlanSystemPrompt(opts: {
   lead: ProviderId;
   participants: readonly ProviderId[];
   nonce: string;
-  /** False when the user escalated an existing single-model answer and asked for a team. */
+  /** True when the team was only a guess. A user who asked for a team gets one. */
   allowSolo?: boolean;
 }): string {
-  const allowSolo = opts.allowSolo !== false;
+  const allowSolo = opts.allowSolo === true;
   return (
     `${BASE_TEAM_PLAN_PROMPT} Lead: ${PROVIDER_DISPLAY_NAMES[opts.lead]}. ` +
     `Participants: [${opts.participants.join(', ')}]. ` +

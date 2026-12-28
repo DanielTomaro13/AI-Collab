@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Auto routing:** a team starts only when you ask the agents as a group (for example "as a council", "work together on", "ask the others") or set a build task with several distinct parts. Topic words, lists, length, and pasted code, logs or quotes no longer start one. When routing is uncertain and the classifier is off, slow or fails, one model answers.
-- **Collaborate:** a reviser receives its own draft and each reviewer's comments on it; the lead receives every review in full with the goal and success criteria; subtasks run in dependency order and receive their inputs' output; the planner may choose a single model.
+- **Collaborate:** a reviser receives its own draft and each reviewer's comments on it; the lead receives every review in full with the goal and success criteria; subtasks run in dependency order and receive their inputs' output; the planner may answer with a single model only when Auto's classifier guessed that a team was needed, not when you asked for one.
 - **Council:** a +1 Round works from the original answers, all critiques and the previous synthesis. Critiques reach the moderator word for word.
 - **Steering:** a note sent during a Council, Collaborate or Relay run reaches every later phase and takes precedence over the original request.
 - **Memory:** recent turns, and text passed between agents, are carried word for word while they fit in `CONTEXT_BUDGET_TOKENS`, instead of being cut at a fixed length. Long threads and team runs use more input tokens than before; lower that value to limit it.
@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Grok replies and reasoning from the current Grok CLI are shown again.
 - A turn that ends without any answer text is reported as an error with a Retry, not saved as a completed empty reply. It does not pause the provider when the model reached its output limit or declined.
+- In a follow-up to side-by-side answers, each agent is told which earlier replies are its own.
 - After logging in to a provider again, Retry or a prompt sent only to that provider brings it back. Login instructions name working commands (`claude auth login`, `npm run grok:login`).
 - Deleting a conversation that is still answering stops its work first and leaves other conversations alone.
 - Plans, reviews and verdicts with null, over-long, mis-cased or aliased fields, trailing commas, comments, or one invalid list item are used instead of being discarded. A run is marked degraded when part of its plan was unusable.
