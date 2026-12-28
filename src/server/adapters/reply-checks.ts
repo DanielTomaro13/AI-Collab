@@ -12,6 +12,16 @@ export function mentionsHttp401(text: string): boolean {
   return HTTP_401_RE.test(text);
 }
 
+/** What the Gemini and xAI APIs add to their total besides the prompt and the answer: thinking. */
+export function thinkingTokensIn(tokens: {
+  input?: number;
+  output?: number;
+  total?: number;
+}): number | undefined {
+  const { input, output = 0, total } = tokens;
+  return input === undefined || total === undefined ? undefined : Math.max(0, total - input - output);
+}
+
 /** Counts output lines the parser produced nothing from, by event type (never by content). */
 export class UnreadEventTally {
   readonly counts: Record<string, number> = {};

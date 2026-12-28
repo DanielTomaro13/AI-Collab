@@ -22,7 +22,8 @@ function apiCostUsd(provider: ProviderId, model: string, usage: TokenUsage): num
   if (!prices) return 0;
   const listed = prices.models.find(([name]) => name.test(model.toLowerCase()));
   const [input, output] = listed ? [listed[1], listed[2]] : prices.other;
-  return ((usage.inputTokens ?? 0) * input + (usage.outputTokens ?? 0) * output) / 1e6;
+  const written = (usage.outputTokens ?? 0) + (usage.thinkingTokens ?? 0);
+  return ((usage.inputTokens ?? 0) * input + written * output) / 1e6;
 }
 
 /**
