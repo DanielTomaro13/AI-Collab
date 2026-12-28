@@ -8,14 +8,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Prompt benchmark:** `npm run bench` compares providers and modes with drawings, a generated exam and teamwork checks on a temporary server, and writes a readable report. `--server-dir <checkout>` and `--compare` give a before/after comparison of two versions of the app. See `docs/benchmark.md`.
+- An **"I've logged in, try again"** button in Settings → Agent Status, and above the message box when no provider is ready.
+- Collaborate shows the team's assembled work with a short notice when the final merge fails, is stopped, or comes back without an answer.
+- Error codes `MODEL_NO_ANSWER` and `CLI_MODEL_UNAVAILABLE`, and the optional `AI_COLLAB_GROK_HOME_DIR` setting for a Grok login folder outside the data folder.
 - Ongoing v0.1.0 implementation across Core Harness Server, Parallel/Council/Relay Orchestrator, Mobile-First PWA, macOS `launchd` hosting, and documentation.
 - **Wave 1 — Auto Router + Collaborate Engine:** Health-aware Auto prompt router (`routing: "auto" | "manual"`) with heuristic + optional Fast-LLM classifier (`ROUTER_TIMEOUT_MS`, `ROUTER_LLM_ENABLED`); 4-phase `collaborate` mode (plan → specialists → review → optional revision → converge); SQLite migration `003_collaborate.sql` (`work_items`, `runs.plan_json`, `runs.artifact_md`); `POST /api/runs/:id/escalate` for completed single-model answers; SSE events `run.routed`, `team.plan`, `team.subtask.started`, `team.subtask.done`, `team.subtask.reassigned`, `team.review`, and `team.converged`; mock-adapter and router/collaborate test coverage.
 - **Wave 2 — Phone-First Auto UX:** Default **`Auto ▾`** one-box composer that routes focused prompts to the best healthy model or starts Collaborate / Work Together; **`Escalate to Team →`** on single-model answers; live **Team progress** during Collaborate; post-run **`Teamwork (N agents · M steps)`** drawer; mode sheet cards **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, and **Relay**.
 
 ### Changed
+- **Auto routing:** a team starts only when you ask the agents as a group (for example "as a council", "work together on", "ask the others") or set a build task with several distinct parts. Topic words, lists, length, and pasted code, logs or quotes no longer start one. When routing is uncertain and the classifier is off, slow or fails, one model answers.
+- **Collaborate:** a reviser receives its own draft and each reviewer's comments on it; the lead receives every review in full with the goal and success criteria; subtasks run in dependency order and receive their inputs' output; the planner may choose a single model.
+- **Council:** a +1 Round works from the original answers, all critiques and the previous synthesis. Critiques reach the moderator word for word.
+- **Steering:** a note sent during a Council, Collaborate or Relay run reaches every later phase and takes precedence over the original request.
+- **Memory:** recent turns, and text passed between agents, are carried word for word while they fit in `CONTEXT_BUDGET_TOKENS`, instead of being cut at a fixed length. Long threads and team runs use more input tokens than before; lower that value to limit it.
+- Default Grok models are now `grok-4.5` (fast) and `grok-4.6` (deep). If the Grok CLI does not know the configured model, the turn runs once on the CLI's default, and Settings names the setting to change.
+- The isolated Grok config follows the format and flags of the current CLI. Generated configs are upgraded in place; an edited one that lacks the deny-all rule is saved as `config.toml.bak` and replaced.
+- Starting a run, retrying a card or adding an agent in a conversation that is being deleted returns `404`.
 - Wave 3C documentation audit: aligned `README.md`, `docs/phone-tailscale-setup.md`, `docs/architecture.md`, `docs/api-reference.md`, and `docs/troubleshooting.md` with the merged Wave 2A UI. Live Collaborate progress is the **Team progress** card; the **Teamwork** drawer appears after the run finishes. `.env.example` and `docs/adapters.md` already matched `ROUTER_TIMEOUT_MS` / `ROUTER_LLM_ENABLED` and the Auto health/capability contract.
 
 ### Fixed
+- Grok replies and reasoning from the current Grok CLI are shown again.
+- A turn that ends without any answer text is reported as an error with a Retry, not saved as a completed empty reply. It does not pause the provider when the model reached its output limit or declined.
+- After logging in to a provider again, Retry or a prompt sent only to that provider brings it back. Login instructions name working commands (`claude auth login`, `npm run grok:login`).
+- Deleting a conversation that is still answering stops its work first and leaves other conversations alone.
+- Plans, reviews and verdicts with null, over-long, mis-cased or aliased fields, trailing commas, comments, or one invalid list item are used instead of being discarded. A run is marked degraded when part of its plan was unusable.
+- Machine-readable trailer blocks no longer appear in finished messages, and answers that quote code mentioning a trailer tag are stored unchanged.
+- Rolling summaries are written from the full text of older turns. A summary or automatic title that failed, was cut off, or came back empty is not saved.
+- Text passed from other agents is trimmed when needed so an Antigravity CLI prompt fits in one command-line argument.
 - Antigravity CLI adapter now matches `agy` 1.6.4: `--print-timeout <N>s`, prompt via `--print=<prompt>` (safe for leading `-`), stdin closed immediately, and NDJSON parsing of `event`-keyed `init` / `step_update` (`text_delta`, `usage`) / `result` (`status`, `response`, `usage`) frames without duplicating streamed text.
 
 ## [0.1.0] - 2026-12-25
