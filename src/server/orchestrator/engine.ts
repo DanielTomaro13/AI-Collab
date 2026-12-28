@@ -105,6 +105,7 @@ import {
   runInDependencyOrder,
   sectionsNamedIn,
   unknownSubtaskIds,
+  unavailableInputs,
   withUniqueIds,
   type AttributedPatch,
   type DependencyPlan,
@@ -432,6 +433,8 @@ interface MergeInputs extends TeamWork {
 
 /** A finished team run as the database holds it. */
 interface TeamHistory extends TeamWork {
+  /** By subtask id: inputs that could not come, because of the plan or of how the user changed it. */
+  unavailable: (subtaskId: string) => string[];
   /** Everyone who was available when the run started. */
   participants: ProviderId[];
   /** The work item that each message was written for. */
@@ -659,6 +662,14 @@ function parseTeamReviewSafe(json: string | null): TeamReview | null {
   try {
     const parsed = TeamReviewSchema.safeParse(JSON.parse(json ?? 'null'));
     return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseTeamPlanSafe(json: string | null | undefined): TeamPlan | null {
+  try {
+    return TeamPlanSchema.parse(JSON.parse(json ?? 'null'));
   } catch {
     return null;
   }
@@ -6148,7 +6159,7 @@ export class OrchestrationEngine {
           'This part cannot be written again, because the plan it belongs to was not saved. Send your message again to start over.',
         );
       }
-      const inputs: SubtaskInputs = { inputs: [], missingInputs: [] };
+      const inputs: SubtaskInputs = { inputs: [], missingInputs: team.unavailable(item.subtaskId) };
       const planned = team.plan.subtasks.find((st) => st.id === item.subtaskId);
       for (const other of team.items) {
         if (!planned?.dependsOn.includes(other.subtaskId)) continue;
@@ -6291,11 +6302,21 @@ export class OrchestrationEngine {
         if (review || text) reviews.set(agentId, { agentId, review, prose: m.content, citations });
       }
     }
+    const removed = all.filter((item) => item.status === 'skipped');
+    const written = parseTeamPlanSafe(messages.find((m) => m.kind === 'team_plan')?.parsedVerdictJson);
     const reviewed = items.flatMap((item) => (drafts.get(item.id) ?? sections.get(item.id))?.item ?? []);
     return {
       plan,
       items,
-      leftOut: all.filter((item) => item.status === 'skipped').map((item) => item.title),
+      leftOut: removed.map((item) => item.title),
+      unavailable: (subtaskId) =>
+        written
+          ? unavailableInputs(
+              { ...written, subtasks: written.subtasks.slice(0, MAX_COLLAB_WORK_ITEMS) },
+              removed.map((item) => item.subtaskId),
+              subtaskId,
+            )
+          : [],
       participants,
       itemOf,
       drafts,

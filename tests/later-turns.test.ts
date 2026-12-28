@@ -55,6 +55,27 @@ describe('retries in a run whose events are no longer stored', () => {
   });
 });
 
+describe('retry of a part after the user changed the plan', () => {
+  it('sends the very prompt again, with the part that was taken out and the note', async () => {
+    const t = await bootEngine();
+    const run = await t.start(t.thread({ planCheck: 'always' }).id, 'collaborate');
+    await t.waitFor(() => t.events(run.id, 'team.plan.waiting').length > 0, 'the plan');
+    await t.server.engine.decidePlan(run.id, {
+      action: 'approve',
+      owners: { s2: 'grok' },
+      remove: ['s1'],
+      note: 'NOTE_FROM_USER',
+    });
+    await t.finish(run.id);
+    const plain = (text: string) => text.replace(/[a-f0-9]{32}/g, 'NONCE');
+    const original = t.of('subtask').find((c) => c.prompt.includes('took this subtask out of the plan'))!;
+    await t.retry(t.messages(run.id, 'subtask').find((m) => m.stepRoleLabel === 'Role s2')!.id);
+    const again = t.of('subtask').at(-1)!;
+    expect(plain(again.prompt)).toBe(plain(original.prompt));
+    expect(plain(again.system)).toBe(plain(original.system));
+  });
+});
+
 describe('retries in a council', () => {
   const long = (tag: string) => `${tag} ${'word '.repeat(8000)}${tag}_END`;
 

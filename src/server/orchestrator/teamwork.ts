@@ -177,6 +177,19 @@ export function editPlan(
   };
 }
 
+/** Why inputs of a subtask will not come, worked out again from the plan as the lead wrote it. */
+export function unavailableInputs(
+  written: TeamPlan,
+  removed: string[],
+  subtaskId: string,
+): string[] {
+  const resolved = resolveDependencies(withUniqueIds(written.subtasks));
+  const { plan, dependencies } = editPlan({ ...written, subtasks: resolved.subtasks }, resolved, {
+    remove: removed,
+  });
+  return dependencies.unavailable[plan.subtasks.findIndex((s) => s.id === subtaskId)] ?? [];
+}
+
 /**
  * Runs one job per index, each as soon as its inputs have settled, so independent jobs
  * overlap. A job stops waiting `waitLimitMs` after the call and then runs without whatever
