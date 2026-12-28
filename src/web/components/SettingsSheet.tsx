@@ -1,24 +1,51 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
+import { getLoginCommand } from '../../shared/errors.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import type { UsageOverview } from '../../shared/usage.js';
 import {
   api,
   type AutomationTokenItem,
   type PairingOfferResponse,
   type SessionItem,
 } from '../lib/api.js';
-import { AGENT_META, formatRelativeTime, getProviderChipBadge } from '../lib/format.js';
+import {
+  AGENT_META,
+  formatRelativeTime,
+  getProviderChipBadge,
+  isSetUp,
+  listAvailableAgents,
+} from '../lib/format.js';
+import { useSheet } from '../lib/hooks.js';
+import { AccessSettings } from './AccessSettings.js';
+import { AgentMark } from './AgentMark.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
+import { UsageCard } from './UsageCard.js';
 
 export type ThemePref = 'system' | 'dark' | 'light';
+export type SettingsTab = 'general' | 'access' | 'devices' | 'tokens';
+
+const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
+  { id: 'general', label: 'General' },
+  { id: 'access', label: 'Access' },
+  { id: 'devices', label: 'Phone & Devices' },
+  { id: 'tokens', label: 'Shortcuts' },
+];
 
 interface SettingsSheetProps {
   open: boolean;
-  initialTab: 'general' | 'devices' | 'tokens';
+  initialTab: SettingsTab;
   activeThreadId: string | null;
   providers: ProviderHealth[];
+  access?: AccessOverview | null;
+  accessFailed?: boolean;
+  usage?: UsageOverview | null;
   themePref: ThemePref;
+  onChangeAccessLimit?: (provider: ProviderId, patch: AccessLimitPatch) => Promise<void>;
+  onReloadAccess?: () => void;
+  onRefreshUsage?: () => Promise<void>;
   onChangeTheme: (pref: ThemePref) => void;
   onRefreshHealth: () => Promise<void>;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
@@ -44,7 +71,13 @@ export function SettingsSheet({
   initialTab,
   activeThreadId,
   providers,
+  access = null,
+  accessFailed = false,
+  usage = null,
   themePref,
+  onChangeAccessLimit = async () => {},
+  onReloadAccess = () => {},
+  onRefreshUsage = async () => {},
   onChangeTheme,
   onRefreshHealth,
   onReconnectProvider,
@@ -52,8 +85,8 @@ export function SettingsSheet({
   onClose,
   onToast,
 }: SettingsSheetProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [tab, setTab] = useState<'general' | 'devices' | 'tokens'>(initialTab);
+  const dialogRef = useSheet(open);
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
 
   // Devices & QR Pairing
   const [sessions, setSessions] = useState<SessionItem[]>([]);
@@ -74,16 +107,6 @@ export function SettingsSheet({
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, open]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
 
   const loadDevices = useCallback(async () => {
     try {
@@ -225,6 +248,10 @@ export function SettingsSheet({
     }
   };
 
+  const available = listAvailableAgents(providers);
+  const setUp = providers.filter(isSetUp);
+  const notSetUp = providers.filter((h) => !isSetUp(h));
+
   return (
     <dialog
       ref={dialogRef}
@@ -248,35 +275,34 @@ export function SettingsSheet({
       </div>
 
       <div className="sheet-body">
-        <div className="segmented-control" role="tablist" aria-label="Settings sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'general'}
-            className={tab === 'general' ? 'segmented-btn active' : 'segmented-btn'}
-            onClick={() => setTab('general')}
-          >
-            General
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'devices'}
-            className={tab === 'devices' ? 'segmented-btn active' : 'segmented-btn'}
-            onClick={() => setTab('devices')}
-          >
-            Phone &amp; Devices
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'tokens'}
-            className={tab === 'tokens' ? 'segmented-btn active' : 'segmented-btn'}
-            onClick={() => setTab('tokens')}
-          >
-            Shortcuts
-          </button>
+        <div
+          className="segmented-control settings-tabs"
+          role="tablist"
+          aria-label="Settings sections"
+        >
+          {TABS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? 'segmented-btn active' : 'segmented-btn'}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
+
+        {tab === 'access' && (
+          <AccessSettings
+            overview={access}
+            loadFailed={accessFailed}
+            agents={available}
+            onChangeLimit={onChangeAccessLimit}
+            onRetry={onReloadAccess}
+          />
+        )}
 
         {tab === 'general' && (
           <>
@@ -347,12 +373,14 @@ export function SettingsSheet({
                   Refresh
                 </button>
               </div>
-              {providers.map((h) => {
+              {setUp.map((h) => {
                 const badge = getProviderChipBadge(h);
                 return (
                   <div key={h.provider} className="settings-row">
-                    <span>
-                      <strong>{AGENT_META[h.provider].name}</strong> ({h.transport})
+                    <span className="agent-status-name">
+                      <AgentMark agentId={h.provider} />
+                      <strong>{AGENT_META[h.provider].name}</strong>
+                      <span className="option-card-desc">{h.transport}</span>
                     </span>
                     <span className="role-pill">
                       {badge.badgeText ?? (h.ready ? 'Ready' : 'Offline')}
@@ -364,7 +392,24 @@ export function SettingsSheet({
                 );
               })}
               <ProviderReconnect providers={providers} onReconnect={onReconnectProvider} />
+
+              {notSetUp.length > 0 && (
+                <div className="not-set-up">
+                  <h4>Not set up</h4>
+                  {notSetUp.map((h) => (
+                    <div key={h.provider} className="not-set-up-row">
+                      <span>{AGENT_META[h.provider].name}</span>
+                      <span className="option-card-desc">
+                        To add it, install <code>{AGENT_META[h.provider].cliName}</code> on the Mac
+                        and run <code>{getLoginCommand(h.provider)}</code>.
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {usage && <UsageCard usage={usage} agents={available} onRefresh={onRefreshUsage} />}
 
             {/* Export & Logout */}
             <div className="turn-followups">

@@ -1,0 +1,204 @@
+import type {
+  AccessOverview,
+  AgentAccess,
+  Citation,
+  ProjectSummary,
+  RunAccessSnapshot,
+  ToolActivity,
+} from '../../shared/access.js';
+import type { MessageRecord, PlanCheck, ProviderId, RunRecord, ThreadRecord } from '../../shared/types.js';
+
+/** What one conversation has switched on. */
+export interface ConversationChoices {
+  webAccess: boolean;
+  workspaceId: string | null;
+  planCheck: PlanCheck;
+}
+
+export const NEW_CONVERSATION: Readonly<ConversationChoices> = Object.freeze({
+  webAccess: false,
+  workspaceId: null,
+  planCheck: 'deep',
+});
+
+/** Conversations cached before these settings existed do not carry them. */
+export function readChoices(thread: ThreadRecord | null): ConversationChoices {
+  if (!thread) return { ...NEW_CONVERSATION };
+  return {
+    webAccess: thread.webAccess ?? false,
+    workspaceId: thread.workspaceId ?? null,
+    planCheck: thread.planCheck ?? 'deep',
+  };
+}
+
+export function findProject(
+  overview: AccessOverview | null,
+  projectId: string | null,
+): ProjectSummary | null {
+  if (!projectId) return null;
+  return (
+    overview?.projects.find((p) => p.id === projectId) ?? {
+      id: projectId,
+      name: 'Project folder',
+      // Until the list has loaded nothing is known to be wrong with it.
+      available: overview === null,
+    }
+  );
+}
+
+/** The state of a conversation in a few words, such as `Web` or `Reads: shop`. */
+export function describeChoices(choices: ConversationChoices, project: ProjectSummary | null): string {
+  if (choices.webAccess && project) return `Web + ${project.name}`;
+  if (choices.webAccess) return 'Web';
+  if (project) return `Reads: ${project.name}`;
+  return 'Chat only';
+}
+
+/** `null` when the agent can use it, otherwise why it cannot. */
+export type AccessBlock = 'not_chosen' | 'settings' | 'connection' | 'folder' | null;
+
+export interface AgentAccessState {
+  agentId: ProviderId;
+  web: AccessBlock;
+  files: AccessBlock;
+}
+
+function firstBlock(chosen: boolean, limit: boolean, supported: boolean): AccessBlock {
+  if (!chosen) return 'not_chosen';
+  if (!supported) return 'connection';
+  return limit ? null : 'settings';
+}
+
+export function describeAgentAccess(
+  overview: AccessOverview,
+  agents: ProviderId[],
+  choices: ConversationChoices,
+): AgentAccessState[] {
+  const none: AgentAccess = { web: false, files: false };
+  const project = findProject(overview, choices.workspaceId);
+  return agents.map((agentId) => {
+    const entry = overview.agents.find((a) => a.provider === agentId);
+    const limit = entry?.limit ?? none;
+    const supported = entry?.supported ?? none;
+    const files = firstBlock(project !== null, limit.files, supported.files);
+    return {
+      agentId,
+      web: firstBlock(choices.webAccess, limit.web, supported.web),
+      files: files === null && !project?.available ? 'folder' : files,
+    };
+  });
+}
+
+export const BLOCK_REASONS: Record<Exclude<AccessBlock, null>, string> = {
+  not_chosen: 'Off',
+  settings: 'Off in Settings',
+  connection: 'Not possible with this connection',
+  folder: 'Folder not found on the Mac',
+};
+
+/** What a run was allowed to use, stored with it when it started. */
+export function readRunAccess(run: RunRecord): string | null {
+  const snapshot = run.configSnapshot?.access as Partial<RunAccessSnapshot> | undefined;
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const name = typeof snapshot.projectName === 'string' ? snapshot.projectName : null;
+  if (!snapshot.web && !name) return null;
+  return describeChoices(
+    { ...NEW_CONVERSATION, webAccess: Boolean(snapshot.web) },
+    name ? { id: '', name, available: true } : null,
+  );
+}
+
+export interface SafeLink {
+  href: string;
+  host: string;
+  title: string;
+}
+
+/** Only web links, without a user name or password in them. Everything else is left out. */
+export function toSafeLinks(citations: readonly Citation[] | undefined): SafeLink[] {
+  const seen = new Set<string>();
+  const links: SafeLink[] = [];
+  for (const citation of citations ?? []) {
+    let url: URL;
+    try {
+      url = new URL(citation.url);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
+    url.username = '';
+    url.password = '';
+    if (seen.has(url.href)) continue;
+    seen.add(url.href);
+    const host = url.hostname.replace(/^www\./, '');
+    links.push({ href: url.href, host, title: citation.title?.trim() || host });
+  }
+  return links;
+}
+
+/** Every source in a list of messages, without repeats. */
+export function collectCitations(messages: readonly MessageRecord[]): Citation[] {
+  const byUrl = new Map<string, Citation>();
+  for (const citation of messages.flatMap((m) => m.citations ?? [])) {
+    const known = byUrl.get(citation.url);
+    if (!known || (!known.title && citation.title)) byUrl.set(citation.url, citation);
+  }
+  return [...byUrl.values()];
+}
+
+export interface ActivitySummary {
+  searches: string[];
+  files: string[];
+  /** Folders or patterns the agent looked through. */
+  lookups: string[];
+  other: string[];
+  problems: Array<{ text: string; outcome: 'refused' | 'failed' }>;
+}
+
+const TRIED: Record<ToolActivity['kind'], string> = {
+  web_search: 'search the web',
+  read_file: 'read a file',
+  search_files: 'search the files',
+  list_files: 'list the files',
+  other: 'use a tool',
+};
+
+const unique = (items: Array<string | undefined>): string[] => [
+  ...new Set(items.flatMap((item) => (item?.trim() ? [item.trim()] : []))),
+];
+
+export function summarizeActivity(activity: readonly ToolActivity[] | undefined): ActivitySummary {
+  const list = activity ?? [];
+  const used = (...kinds: Array<ToolActivity['kind']>) =>
+    list.filter((a) => a.outcome === 'used' && kinds.includes(a.kind));
+  return {
+    searches: unique(used('web_search').map((a) => a.detail ?? 'the web')),
+    files: unique(used('read_file').map((a) => a.detail ?? 'a file')),
+    lookups: unique(used('list_files', 'search_files').map((a) => a.detail ?? 'the project folder')),
+    other: unique(used('other').map((a) => a.detail ?? 'another tool')),
+    problems: list.flatMap((a) =>
+      a.outcome === 'used'
+        ? []
+        : [{ outcome: a.outcome, text: a.detail ? `${TRIED[a.kind]}: ${a.detail}` : TRIED[a.kind] }],
+    ),
+  };
+}
+
+/** The newest thing an agent is doing, in words, while it answers. */
+export function describeLatestActivity(message: MessageRecord | null): string | null {
+  const latest = message?.activity?.[message.activity.length - 1];
+  if (!latest || latest.outcome !== 'used') return null;
+  const detail = latest.detail?.trim();
+  switch (latest.kind) {
+    case 'web_search':
+      return detail ? `Searching: ${detail}` : 'Searching the web';
+    case 'read_file':
+      return detail ? `Reading ${detail}` : 'Reading a file';
+    case 'search_files':
+      return detail ? `Looking in the files for ${detail}` : 'Searching the files';
+    case 'list_files':
+      return detail ? `Looking through ${detail}` : 'Looking through the files';
+    default:
+      return detail ? `Using ${detail}` : null;
+  }
+}

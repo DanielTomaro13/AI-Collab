@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import type {
   MessageRecord,
+  PlanDecision,
   ProviderHealth,
-  ProviderId,
   RunRecord,
   RunRoundRecord,
   WorkItemRecord,
@@ -10,15 +10,22 @@ import type {
 import {
   AGENT_META,
   isRunActive,
+  listReadyProviders,
   parseSynthesisVerdict,
   parseTeamPlan,
-  teamworkStepCount,
 } from '../lib/format.js';
+import { collectCitations } from '../lib/access.js';
+import { visibleText } from '../lib/readable.js';
+import { buildTeamReviews, buildTeamSections, summarizeTeamwork } from '../lib/team.js';
+import { SourceList } from './AnswerExtras.js';
 import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MarkdownView } from './MarkdownView.js';
+import { ChevronIcon } from './Icons.js';
 import { MessageCard } from './MessageCard.js';
+import { PlanCard, type PlanWait } from './PlanCard.js';
 import { TeamProgressCard } from './TeamProgressCard.js';
+import { TeamworkDetails } from './TeamworkDetails.js';
 import { VerdictBanner } from './VerdictBanner.js';
 
 interface CollaborateTurnViewProps {
@@ -27,9 +34,11 @@ interface CollaborateTurnViewProps {
   messages: MessageRecord[];
   workItems: WorkItemRecord[];
   providers: ProviderHealth[];
+  planWait?: PlanWait | null;
+  onDecidePlan?: (runId: string, decision: PlanDecision) => Promise<void>;
+  onStopRun?: () => void;
   onExpand: (item: FullscreenContent) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
-  onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
   onResolveDecision: (messageId: string, optionId: string) => Promise<void>;
   onApplyBrief: (briefPatch: string) => void;
@@ -42,9 +51,11 @@ export function CollaborateTurnView({
   messages,
   workItems,
   providers,
+  planWait,
+  onDecidePlan,
+  onStopRun,
   onExpand,
   onRetryMessage,
-  onCancelAgent,
   onToggleStar,
   onResolveDecision,
   onApplyBrief,
@@ -89,17 +100,36 @@ export function CollaborateTurnView({
     [convergeMessage?.parsedVerdictJson]
   );
 
+  const { sections, otherDrafts } = useMemo(
+    () => buildTeamSections(runWorkItems, messages),
+    [runWorkItems, messages]
+  );
+  const reviews = useMemo(() => buildTeamReviews(messages, plan), [messages, plan]);
+  const citations = useMemo(() => collectCitations(messages), [messages]);
   const planMessages = messages.filter((m) => m.kind === 'team_plan');
-  const subtaskMessages = messages.filter((m) => m.kind === 'subtask' || m.kind === 'team_revision');
-  const reviewMessages = messages.filter((m) => m.kind === 'team_review');
-  const agentCount = Math.max(run.selectedAgents?.length ?? 0, runWorkItems.length, 1);
-  const stepCount = teamworkStepCount(rounds, messages);
+  const hasDetails =
+    sections.length + otherDrafts.length + reviews.length > 0 ||
+    planMessages.some((m) => m.status === 'error');
+  const hasAnswer = Boolean(convergeMessage || run.artifactMd);
 
   const moderatorLabel = convergeMessage?.agentId
     ? AGENT_META[convergeMessage.agentId]?.name ?? 'Lead'
     : run.moderatorAgent
       ? AGENT_META[run.moderatorAgent]?.name ?? 'Lead'
       : 'Lead';
+
+  if (run.status === 'waiting_steer' && plan && onDecidePlan && onStopRun) {
+    return (
+      <PlanCard
+        run={run}
+        plan={plan}
+        agents={planWait?.participants ?? listReadyProviders(providers)}
+        deadlineMs={planWait?.deadlineMs ?? null}
+        onDecide={onDecidePlan}
+        onStop={onStopRun}
+      />
+    );
+  }
 
   if (active) {
     return (
@@ -122,12 +152,35 @@ export function CollaborateTurnView({
         </div>
       )}
 
+      {!hasAnswer && (
+        <div className="attachment-warning" role="status">
+          {run.status === 'aborted'
+            ? 'Stopped before there was an answer.'
+            : `The team could not finish.${run.errorMessage ? ` ${run.errorMessage}` : ''}`}
+        </div>
+      )}
+
       {convergeMessage && (
         <div className="cards-stack">
+          <MessageCard
+            message={convergeMessage}
+            providerHealth={
+              convergeMessage.agentId ? healthMap.get(convergeMessage.agentId) : undefined
+            }
+            isSynthesis
+            title={convergeMessage.kind === 'reply' ? 'Answer' : 'Team answer'}
+            roleOverride={`by ${moderatorLabel}`}
+            citations={citations}
+            onExpand={onExpand}
+            onRetry={onRetryMessage}
+            onToggleStar={onToggleStar}
+            onToast={onToast}
+          />
+
           {synthesisVerdict && (
             <VerdictBanner
               verdict={synthesisVerdict}
-              synthesisContent={convergeMessage.content}
+              synthesisContent={visibleText(convergeMessage)}
               moderatorLabel={moderatorLabel}
               onApplyBrief={onApplyBrief}
               onToast={onToast}
@@ -142,19 +195,6 @@ export function CollaborateTurnView({
               onResolve={onResolveDecision}
             />
           )}
-
-          <MessageCard
-            message={convergeMessage}
-            providerHealth={
-              convergeMessage.agentId ? healthMap.get(convergeMessage.agentId) : undefined
-            }
-            isSynthesis
-            roleOverride="Team answer"
-            onExpand={onExpand}
-            onRetry={onRetryMessage}
-            onToggleStar={onToggleStar}
-            onToast={onToast}
-          />
         </div>
       )}
 
@@ -166,7 +206,7 @@ export function CollaborateTurnView({
             : unfinishedMerge.status === 'error'
               ? 'failed, so this'
               : 'was stopped, so this'}{' '}
-          is the team&apos;s work before it was merged. Details are under Teamwork.
+          is the team&apos;s work before it was merged. Details are under “How the team did it”.
         </div>
       )}
 
@@ -177,111 +217,58 @@ export function CollaborateTurnView({
           </header>
           <div className="message-card-body">
             <MarkdownView content={run.artifactMd} onExpand={onExpand} onToast={onToast} />
+            <SourceList citations={citations} />
           </div>
         </article>
       )}
 
-      <button
-        type="button"
-        className="debate-strip-btn teamwork-drawer-btn"
-        aria-expanded={teamworkOpen}
-        onClick={() => setTeamworkOpen((v) => !v)}
-      >
-        <span>
-          Teamwork ({agentCount} agents · {stepCount} steps)
-        </span>
-        <span>{teamworkOpen ? '▾ Hide' : '▸'}</span>
-      </button>
+      {(hasDetails || unfinishedMerge) && (
+        <button
+          type="button"
+          className="debate-strip-btn teamwork-drawer-btn"
+          aria-expanded={teamworkOpen}
+          onClick={() => setTeamworkOpen((v) => !v)}
+        >
+          <span className="teamwork-drawer-text">
+            <span className="option-card-title">How the team did it</span>
+            <span className="option-card-desc">{summarizeTeamwork(sections, reviews, hasAnswer)}</span>
+          </span>
+          <ChevronIcon size={18} className="chevron" />
+        </button>
+      )}
 
-      {teamworkOpen && (
-        <div className="cards-stack teamwork-drawer">
-          {plan && (
-            <section className="teamwork-plan" aria-label="Work plan">
-              <h3 className="teamwork-section-title">Work plan</h3>
-              <p className="option-card-desc">{plan.goal}</p>
-              <ul className="teamwork-plan-list">
-                {plan.subtasks.map((st) => (
-                  <li key={st.id}>
-                    <span
-                      className={`agent-dot ${AGENT_META[st.owner]?.colorClass ?? ''}`}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {AGENT_META[st.owner]?.name ?? st.owner} · {st.role} — {st.title}
-                      {st.dependsOn.length > 0 &&
-                        ` (after ${st.dependsOn
-                          .map((id) => plan.subtasks.find((s) => s.id === id)?.title ?? id)
-                          .join(', ')})`}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+      {teamworkOpen && hasDetails && (
+        <TeamworkDetails
+          plan={plan}
+          planMessages={planMessages}
+          sections={sections}
+          otherDrafts={otherDrafts}
+          reviews={reviews}
+          mergedBy={convergeMessage?.kind === 'team_converge' ? moderatorLabel : null}
+          unmergedText={
+            convergeMessage && run.artifactMd && run.artifactMd.trim() !== convergeMessage.content.trim()
+              ? run.artifactMd
+              : null
+          }
+          onExpand={onExpand}
+          onRetryMessage={onRetryMessage}
+          onToast={onToast}
+        />
+      )}
 
-          {planMessages.map((msg) => (
-            <MessageCard
-              key={msg.id}
-              message={msg}
-              roleOverride="Plan"
-              providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
-              onExpand={onExpand}
-              onRetry={onRetryMessage}
-              onCancelAgent={onCancelAgent}
-              onToggleStar={onToggleStar}
-              onToast={onToast}
-            />
-          ))}
-
-          {subtaskMessages.map((msg) => (
-            <MessageCard
-              key={msg.id}
-              message={msg}
-              roleOverride={msg.kind === 'team_revision' ? 'Revision' : msg.stepRoleLabel ?? 'Subtask'}
-              providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
-              onExpand={onExpand}
-              onRetry={onRetryMessage}
-              onCancelAgent={onCancelAgent}
-              onToggleStar={onToggleStar}
-              onToast={onToast}
-            />
-          ))}
-
-          {reviewMessages.map((msg) => (
-            <MessageCard
-              key={msg.id}
-              message={msg}
-              roleOverride="Cross-review"
-              providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
-              onExpand={onExpand}
-              onRetry={onRetryMessage}
-              onCancelAgent={onCancelAgent}
-              onToggleStar={onToggleStar}
-              onToast={onToast}
-            />
-          ))}
-
-          {unfinishedMerge && (
-            <MessageCard
-              message={unfinishedMerge}
-              roleOverride="Final merge"
-              providerHealth={
-                unfinishedMerge.agentId ? healthMap.get(unfinishedMerge.agentId) : undefined
-              }
-              onExpand={onExpand}
-              onRetry={onRetryMessage}
-              onToggleStar={onToggleStar}
-              onToast={onToast}
-            />
-          )}
-
-          {convergeMessage && run.artifactMd && (
-            <section className="teamwork-artifact" aria-label="Assembled artifact">
-              <h3 className="teamwork-section-title">Assembled artifact</h3>
-              <MarkdownView content={run.artifactMd} onExpand={onExpand} onToast={onToast} />
-            </section>
-          )}
-        </div>
+      {unfinishedMerge && teamworkOpen && (
+        <MessageCard
+          message={unfinishedMerge}
+          title="Final merge"
+          roleOverride={`by ${unfinishedMerge.agentId ? AGENT_META[unfinishedMerge.agentId].name : 'Lead'}`}
+          providerHealth={
+            unfinishedMerge.agentId ? healthMap.get(unfinishedMerge.agentId) : undefined
+          }
+          onExpand={onExpand}
+          onRetry={onRetryMessage}
+          onToggleStar={onToggleStar}
+          onToast={onToast}
+        />
       )}
     </div>
   );

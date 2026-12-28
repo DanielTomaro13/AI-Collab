@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react';
-import {
-  PROVIDER_IDS,
-  type MessageRecord,
-  type ProviderHealth,
-  type ProviderId,
-  type RunRecord,
+import type {
+  MessageRecord,
+  ProviderHealth,
+  ProviderId,
+  RunRecord,
 } from '../../shared/types.js';
-import { AGENT_META, isRunActive } from '../lib/format.js';
+import { AGENT_META, isRunActive, listAvailableAgents } from '../lib/format.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { RoutingBadge } from './RoutingBadge.js';
@@ -59,8 +58,8 @@ export function ParallelTurnView({
   }, [run.selectedAgents, messages]);
 
   const missingAgents = useMemo(
-    () => PROVIDER_IDS.filter((id) => !participatingAgents.includes(id)),
-    [participatingAgents]
+    () => listAvailableAgents(providers).filter((id) => !participatingAgents.includes(id)),
+    [participatingAgents, providers]
   );
 
   const completedCount = messages.filter((m) => m.status === 'completed').length;
@@ -106,7 +105,7 @@ export function ParallelTurnView({
         </div>
       )}
 
-      <div className="cards-stack">
+      <div className={visibleMessages.length > 1 ? 'cards-stack answers-grid' : 'cards-stack'}>
         {visibleMessages.map((msg) => (
           <MessageCard
             key={msg.id}

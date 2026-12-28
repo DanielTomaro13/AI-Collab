@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
 import { api } from '../lib/api.js';
+import { useSheet } from '../lib/hooks.js';
 import { CloseIcon, TrashIcon } from './Icons.js';
 
 interface ProfileSheetProps {
@@ -24,22 +25,12 @@ export function ProfileSheet({
   onUpdateThreadProfile,
   onToast,
 }: ProfileSheetProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const dialogRef = useSheet(open);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'user_default' | 'project'>('project');
   const [contentMd, setContentMd] = useState('');
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
 
   const maxChars = kind === 'user_default' ? 2000 : 4000;
 
@@ -123,7 +114,7 @@ export function ProfileSheet({
       <div className="sheet-body">
         <p className="option-card-desc">
           Stored strictly inside your local AI-Collab SQLite DB—zero leakage into standalone Claude,
-          Grok, or Antigravity apps.
+          Grok, Antigravity or ChatGPT apps.
         </p>
 
         {/* Active Thread Binding */}

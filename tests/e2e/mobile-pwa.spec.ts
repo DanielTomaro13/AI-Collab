@@ -274,7 +274,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expect(escalateBtn).toBeEnabled();
   });
 
-  test('Team collaborate shows live TeamProgressCard then a unified answer and Teamwork drawer', async ({
+  test('Team collaborate shows live TeamProgressCard then a unified answer and how the team did it', async ({
     page,
   }) => {
     await page.goto('/');
@@ -297,12 +297,12 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     });
     await expect(feed.locator('section[aria-label="Council Verdict"]')).toBeVisible();
 
-    const teamwork = feed.getByRole('button', { name: /Teamwork \(\d+ agents · \d+ steps\)/i });
+    const teamwork = feed.getByRole('button', { name: /How the team did it/i });
     await expect(teamwork).toBeVisible();
     await expect(teamwork).toHaveAttribute('aria-expanded', 'false');
     await teamwork.click();
     await expect(teamwork).toHaveAttribute('aria-expanded', 'true');
-    await expect(feed.getByRole('heading', { name: 'Work plan' })).toBeVisible();
+    await expect(feed.getByRole('heading', { name: 'Who wrote what' })).toBeVisible();
     await expect(feed.getByText(/Claude · Architect/i)).toBeVisible();
   });
 
@@ -388,9 +388,9 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     });
     await expect(feed.getByRole('button', { name: /Escalate to Team/i })).toHaveCount(0);
 
-    const teamwork = feed.getByRole('button', { name: /Teamwork \(\d+ agents · \d+ steps\)/i });
+    const teamwork = feed.getByRole('button', { name: /How the team did it/i });
     await teamwork.click();
-    await expect(feed.getByRole('heading', { name: 'Work plan' })).toBeVisible();
+    await expect(feed.getByRole('heading', { name: 'Who wrote what' })).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
 
@@ -427,7 +427,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.reload();
     await expect(feed.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible();
     await expect(feed.locator('.team-status-pill.streaming')).toHaveCount(0);
-    const teamwork = feed.getByRole('button', { name: /Teamwork \(\d+ agents · \d+ steps\)/i });
+    const teamwork = feed.getByRole('button', { name: /How the team did it/i });
     await teamwork.click();
     await expect(feed.locator('.teamwork-drawer')).toBeVisible();
     await expectNoHorizontalOverflow(page);

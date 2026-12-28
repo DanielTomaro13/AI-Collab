@@ -8,6 +8,7 @@ import {
   type MessageRecord,
   type ProviderHealth,
   type ProviderId,
+  type RelayStepConfig,
   type RouteDecision,
   type RunMode,
   type RunRecord,
@@ -18,6 +19,9 @@ import {
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { ERROR_CODES } from '../../shared/errors.js';
+import { describeLatestActivity } from './access.js';
+import { countWords, visibleText } from './readable.js';
 
 export interface AgentMeta {
   id: ProviderId;
@@ -58,6 +62,42 @@ export const AGENT_META: Record<ProviderId, AgentMeta> = {
   },
 };
 
+/** Who everybody starts with. ChatGPT only appears once it is set up. */
+const USUAL_AGENTS: readonly ProviderId[] = PROVIDER_IDS.filter((id) => id !== 'codex');
+
+export function isSetUp(health: ProviderHealth | undefined): boolean {
+  if (!health?.enabled) return false;
+  if (health.ready) return true;
+  return health.authStatus !== 'missing' && health.lastErrorCode !== ERROR_CODES.CLI_NOT_FOUND;
+}
+
+/** Agents to offer in pickers. Before the first health check these are the usual ones. */
+export function listAvailableAgents(providers: ProviderHealth[]): ProviderId[] {
+  if (providers.length === 0) return [...USUAL_AGENTS];
+  return PROVIDER_IDS.filter((id) => isSetUp(providers.find((p) => p.provider === id)));
+}
+
+/** The chosen agents that can still be asked, or every ready one when none of them can. */
+export function usableAgents(chosen: ProviderId[], providers: ProviderHealth[]): ProviderId[] {
+  const available = listAvailableAgents(providers);
+  const kept = chosen.filter((id) => available.includes(id));
+  return kept.length > 0 ? kept : selectDefaultAgentsFromHealth(providers);
+}
+
+const RELAY_ROLES = ['Draft', 'Critique', 'Refine'] as const;
+export const MAX_RELAY_STEPS = 6;
+
+/** The first three agents, each with one of the usual roles. More steps can be added by hand. */
+export function defaultRelaySteps(agents: ProviderId[]): RelayStepConfig[] {
+  return RELAY_ROLES.flatMap((role, i) => (agents[i] ? [{ agentId: agents[i], role }] : []));
+}
+
+/** `Claude, Grok or ChatGPT` */
+export function joinNames(names: string[], word: 'and' | 'or' = 'and'): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`;
+}
+
 export const COMPOSER_INTENTS = [
   'auto',
   'team',
@@ -72,17 +112,17 @@ export const MODE_LABELS: Record<RunMode, { label: string; short: string; desc: 
   parallel: {
     label: 'Ask Selected',
     short: 'Parallel',
-    desc: 'All toggled agents answer simultaneously',
+    desc: 'All selected agents answer at the same time',
   },
   council: {
     label: 'Work It Out',
     short: 'Council',
-    desc: 'Isolated drafts → cross-critique → synthesized verdict',
+    desc: 'Separate drafts → critique → one verdict',
   },
   relay: {
     label: 'Relay',
     short: 'Relay',
-    desc: 'Sequential 1 → 2 → 3 handoff with custom roles',
+    desc: 'One agent after another, each with its own role',
   },
   collaborate: {
     label: 'Collaborate',
@@ -112,13 +152,14 @@ export const COLLABORATE_PHASES = [
 ] as const;
 export type CollaborateUiPhase = (typeof COLLABORATE_PHASES)[number];
 
+/** Finishes the sentence `Step 2 of 4: …`. */
 export const COLLABORATE_PHASE_LABELS: Record<CollaborateUiPhase, string> = {
-  plan: 'Planning',
-  specialists: 'Specialists working',
-  review: 'Cross-review & patching',
-  revision: 'Targeted revision',
-  converge: 'Converging final answer',
-  done: 'Team answer ready',
+  plan: 'making a plan',
+  specialists: 'writing',
+  review: "checking each other's work",
+  revision: 'fixing what was found',
+  converge: 'writing the final answer',
+  done: 'finished',
 };
 
 export const LENS_LABELS: Record<CouncilLens, { label: string; desc: string }> = {
@@ -160,6 +201,17 @@ export function formatDurationMs(ms: number | null | undefined): string {
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
   return `${m}m ${s}s`;
+}
+
+/** Running time that changes once a second: `0:08`, `2:41`, `1:02:09`. */
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, '0');
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours > 0
+    ? `${hours}:${two(minutes)}:${two(total % 60)}`
+    : `${minutes}:${two(total % 60)}`;
 }
 
 export function formatTokens(input?: number | null, output?: number | null): string {
@@ -311,16 +363,14 @@ export function runModeToIntent(mode: RunMode): ComposerIntent {
 }
 
 export function showsAgentPicker(intent: ComposerIntent): boolean {
-  return intent !== 'auto' && intent !== 'team';
+  return intent === 'single' || intent === 'parallel' || intent === 'council';
 }
 
 export function listReadyProviders(providers: ProviderHealth[]): ProviderId[] {
-  if (providers.length === 0) return [...PROVIDER_IDS];
-  const mockMode = providers.some((p) => p.transport === 'mock');
+  if (providers.length === 0) return [...USUAL_AGENTS];
   return PROVIDER_IDS.filter((id) => {
     const health = providers.find((p) => p.provider === id);
-    if (!health) return mockMode;
-    return Boolean(health.enabled && health.ready);
+    return Boolean(health?.enabled && health.ready);
   });
 }
 
@@ -469,7 +519,17 @@ export interface TeamAgentRowModel {
   roleLabel: string;
   title: string;
   status: TeamAgentLiveStatus;
+  /** What the agent is doing or has done, as a short sentence. */
+  step: string;
+  /** What a waiting agent waits for, otherwise the first line it wrote. */
   snippet: string;
+  /** The last thing it searched or read, while it works. */
+  activity: string | null;
+  /** When the work that is running now began. */
+  startedAt: number | null;
+  /** How long the finished work took. */
+  tookMs: number | null;
+  wordCount: number;
   message: MessageRecord | null;
 }
 
@@ -514,6 +574,65 @@ function unfinishedInputs(
     .map((other) => other.title);
 }
 
+/** The agent that failed at a subtask before its present owner took it over. */
+export function takenOverFrom(item: WorkItemRecord, messages: MessageRecord[]): ProviderId | null {
+  const failed = messages.find(
+    (m) =>
+      m.kind === 'subtask' &&
+      m.status === 'error' &&
+      m.stepRoleLabel === item.role &&
+      m.agentId !== item.owner,
+  );
+  return failed?.agentId ?? null;
+}
+
+function describeRowStep(opts: {
+  status: TeamAgentLiveStatus;
+  item: WorkItemRecord | undefined;
+  latest: MessageRecord | null;
+  waitsFor: string[];
+  runItems: WorkItemRecord[];
+  messages: MessageRecord[];
+}): string {
+  const { status, item, latest, waitsFor, runItems, messages } = opts;
+  if (status === 'waiting') return `Waiting for ${waitsFor.join(', ')}`;
+  const section = item ? `“${item.title}”` : 'its part';
+
+  if (status === 'streaming') {
+    const from = item ? takenOverFrom(item, messages) : null;
+    switch (latest?.status === 'streaming' ? latest.kind : 'subtask') {
+      case 'team_plan':
+        return 'Making the plan';
+      case 'team_review':
+        return "Checking the others' work";
+      case 'team_revision':
+        return `Fixing ${section}`;
+      case 'team_converge':
+      case 'reply':
+        return 'Writing the final answer';
+      default:
+        return `Writing ${section}${from ? `, taken over from ${AGENT_META[from].name}` : ''}`;
+    }
+  }
+  if (status === 'reassigned') return `Taking over ${section}`;
+  if (status === 'done') {
+    if (latest?.kind === 'team_plan' && !item) return 'Made the plan';
+    if (latest?.kind === 'team_review') return "Checked the others' work";
+    if (latest?.kind === 'team_converge' || latest?.kind === 'reply') return 'Wrote the final answer';
+    return `Finished ${section}`;
+  }
+  if (status === 'error') {
+    if (latest?.status === 'aborted') return 'Stopped';
+    if (latest?.kind === 'team_review') return 'Could not check the work';
+    if (latest?.kind === 'team_converge') return 'Could not write the final answer';
+    const heir = runItems.find((i) => i.role === latest?.stepRoleLabel && i.owner !== latest?.agentId);
+    return heir
+      ? `Could not finish “${heir.title}”. ${AGENT_META[heir.owner].name} took it over.`
+      : `Could not finish ${section}`;
+  }
+  return item ? `Next: ${section}` : 'Waiting for the next step';
+}
+
 export function buildTeamAgentRows(opts: {
   run: RunRecord;
   messages: MessageRecord[];
@@ -522,98 +641,65 @@ export function buildTeamAgentRows(opts: {
 }): TeamAgentRowModel[] {
   const { run, messages, workItems, phase } = opts;
   const plan = parseTeamPlan(run.planJson);
-  const runItems = workItems.filter((item) => item.runId === run.id);
-  const agentIds = new Set<ProviderId>(run.selectedAgents);
-  for (const item of runItems) agentIds.add(item.owner);
-  for (const msg of messages) {
-    if (msg.agentId) agentIds.add(msg.agentId);
-  }
-  if (phase === 'plan' && runItems.length === 0) {
-    const lead = run.moderatorAgent ?? run.selectedAgents[0];
-    if (lead) {
-      agentIds.clear();
-      agentIds.add(lead);
-    }
+  // Skipped parts were left out of the plan: nobody works on them.
+  const runItems = workItems.filter((item) => item.runId === run.id && item.status !== 'skipped');
+  const lead = run.moderatorAgent ?? run.selectedAgents[0];
+  const planning = phase === 'plan' && runItems.length === 0;
+  const solo = plan?.execution === 'solo' ? (plan.soloAgent ?? lead) : null;
+  const alone = planning ? lead : solo;
+  const agentIds = new Set<ProviderId>(alone ? [alone] : run.selectedAgents);
+  if (!planning) {
+    for (const item of runItems) agentIds.add(item.owner);
+    for (const msg of messages) if (msg.agentId) agentIds.add(msg.agentId);
   }
 
-  const rows: TeamAgentRowModel[] = [];
-  for (const agentId of PROVIDER_IDS) {
-    if (!agentIds.has(agentId)) continue;
+  return PROVIDER_IDS.filter((id) => agentIds.has(id)).map((agentId) => {
     const owned = runItems.filter((w) => w.owner === agentId).reverse();
     const item =
       owned.find((w) => w.status === 'running') ??
       owned.find((w) => w.status === 'pending') ??
       owned[0];
     const waitsFor = item ? unfinishedInputs(item, plan, runItems) : [];
-    const agentMessages = messages.filter((m) => m.agentId === agentId);
-    const latest = agentMessages[agentMessages.length - 1] ?? null;
-    const planSubtask = plan?.subtasks.find((st) => st.owner === agentId);
+    const latest = messages.filter((m) => m.agentId === agentId).at(-1) ?? null;
+    const live = latest?.status === 'streaming' ? latest : null;
 
     let status: TeamAgentLiveStatus = 'queued';
-    if (item) {
-      status = waitsFor.length > 0 ? 'waiting' : workItemStatusToLive(item.status);
-    } else if (latest) {
-      status = messageStatusToLive(latest.status);
-    } else if (phase === 'plan' && (run.moderatorAgent === agentId || agentId === run.selectedAgents[0])) {
-      status = messages.some((m) => m.kind === 'team_plan' && m.status === 'streaming')
-        ? 'streaming'
-        : 'queued';
-    }
+    if (live) status = 'streaming';
+    else if (waitsFor.length > 0) status = 'waiting';
+    else if (item && (phase === 'plan' || phase === 'specialists')) status = workItemStatusToLive(item.status);
+    else if (latest) status = messageStatusToLive(latest.status);
+    else if (item) status = workItemStatusToLive(item.status);
 
-    if (phase === 'review' && latest?.kind === 'team_review') {
-      status = messageStatusToLive(latest.status);
-    }
-    if (phase === 'converge' && latest?.kind === 'team_converge') {
-      status = messageStatusToLive(latest.status);
-    }
-    if (phase === 'revision' && latest?.kind === 'team_revision') {
-      status = messageStatusToLive(latest.status);
-    }
-
+    const kind = latest?.kind;
     const roleLabel =
-      item?.role ||
-      planSubtask?.role ||
-      latest?.stepRoleLabel ||
-      (phase === 'plan' && (run.moderatorAgent === agentId || latest?.kind === 'team_plan')
+      kind === 'team_converge' || (planning && agentId === lead)
         ? 'Lead'
-        : phase === 'review'
-          ? 'Reviewer'
-          : phase === 'converge' && latest?.kind === 'team_converge'
-            ? 'Converging'
-            : 'Specialist');
+        : item?.role || latest?.stepRoleLabel || (kind === 'team_review' ? 'Reviewer' : agentId === lead ? 'Lead' : 'Teammate');
+    const message = status === 'waiting' ? null : latest;
+    const text = message ? visibleText(message) : '';
 
-    const title =
-      item?.title ||
-      planSubtask?.title ||
-      (latest?.kind === 'team_plan'
-        ? 'Work plan'
-        : latest?.kind === 'team_review'
-          ? 'Cross-review'
-          : latest?.kind === 'team_converge'
-            ? 'Final answer'
-            : AGENT_META[agentId].name);
-
-    rows.push({
+    return {
       agentId,
       roleLabel,
-      title,
+      title:
+        item?.title ??
+        (kind === 'team_plan'
+          ? 'Work plan'
+          : kind === 'team_review'
+            ? 'Review'
+            : kind === 'team_converge'
+              ? 'Final answer'
+              : AGENT_META[agentId].name),
       status,
-      snippet:
-        status === 'waiting'
-          ? `Waiting for ${waitsFor.join(', ')}`
-          : latest?.content
-            ? firstLineSnippet(latest.content)
-            : '',
-      message: status === 'waiting' ? null : latest,
-    });
-  }
-  return rows;
-}
-
-export function teamworkStepCount(rounds: RunRoundRecord[], messages: MessageRecord[]): number {
-  if (rounds.length > 0) return rounds.length;
-  const kinds = new Set(messages.map((m) => m.kind));
-  return kinds.size;
+      step: describeRowStep({ status, item, latest, waitsFor, runItems, messages }),
+      snippet: status === 'waiting' ? `Waiting for ${waitsFor.join(', ')}` : firstLineSnippet(text),
+      activity: live ? describeLatestActivity(live) : null,
+      startedAt: live?.createdAt ?? (status === 'streaming' ? (item?.updatedAt ?? null) : null),
+      tookMs: status === 'done' ? (latest?.latencyMs ?? null) : null,
+      wordCount: live ? countWords(text) : 0,
+      message,
+    };
+  });
 }
 
 export interface TurnGroup {
@@ -731,18 +817,10 @@ export function isMessageFinalized(status: MessageRecord['status'] | null | unde
   return status === 'completed' || status === 'error' || status === 'aborted' || status === 'interrupted';
 }
 
-/**
- * Day-1 default agent chips: prefer providers that report ready.
- * Mock mode and "none ready" keep all three so demos and empty health still work.
- */
+/** Agents for a new conversation: every ready one, or the ones that are set up when none is ready. */
 export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): ProviderId[] {
-  const mockMode = providers.some((p) => p.transport === 'mock');
-  if (mockMode || providers.length === 0) {
-    return [...PROVIDER_IDS];
-  }
-  const ready = PROVIDER_IDS.filter((id) => {
-    const health = providers.find((p) => p.provider === id);
-    return Boolean(health?.enabled && health.ready);
-  });
-  return ready.length > 0 ? ready : [...PROVIDER_IDS];
+  const ready = listReadyProviders(providers);
+  if (ready.length > 0) return ready;
+  const available = listAvailableAgents(providers);
+  return available.length > 0 ? available : [...USUAL_AGENTS];
 }

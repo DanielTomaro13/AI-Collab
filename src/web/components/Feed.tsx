@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  PROVIDER_IDS,
-  type MessageRecord,
-  type ProviderHealth,
-  type ProviderId,
-  type RunRecord,
-  type RunRoundRecord,
-  type WorkItemRecord,
+import type {
+  MessageRecord,
+  PlanDecision,
+  ProviderHealth,
+  ProviderId,
+  RunRecord,
+  RunRoundRecord,
+  WorkItemRecord,
 } from '../../shared/types.js';
+import { readRunAccess } from '../lib/access.js';
 import {
   AGENT_META,
   MODE_LABELS,
   getProviderChipBadge,
   groupThreadTurns,
   isRunActive,
+  listAvailableAgents,
   readRunRouteDecision,
+  selectDefaultAgentsFromHealth,
   type ComposerIntent,
 } from '../lib/format.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
@@ -22,6 +25,7 @@ import { CouncilTurnView } from './CouncilTurnView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
+import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 
 interface FeedProps {
@@ -31,6 +35,7 @@ interface FeedProps {
   workItems: WorkItemRecord[];
   providers: ProviderHealth[];
   escalatingRunId?: string | null;
+  planWait?: PlanWait | null;
   onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
   onExpand: (item: FullscreenContent) => void;
   onProceedRun: (runId: string) => void;
@@ -39,6 +44,8 @@ interface FeedProps {
   onPromoteToCouncil: (runId: string) => void;
   onAddAgentToRun: (runId: string, agentId: ProviderId) => void;
   onResumeRelay: (runId: string, action: 'retry' | 'skip') => void;
+  onDecidePlan: (runId: string, decision: PlanDecision) => Promise<void>;
+  onStopRun: () => void;
   onEscalateToTeam: (runId: string) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
@@ -48,6 +55,13 @@ interface FeedProps {
   onToast: (msg: string) => void;
 }
 
+/** What is read out when a run ends, if not that the answer is ready. */
+const FINISHED_WORDS: Partial<Record<RunRecord['status'], string>> = {
+  aborted: 'Stopped.',
+  failed: 'It did not work.',
+  interrupted: 'Interrupted.',
+};
+
 export function Feed({
   runs,
   rounds,
@@ -55,6 +69,7 @@ export function Feed({
   workItems,
   providers,
   escalatingRunId,
+  planWait,
   onApplyPreset,
   onExpand,
   onProceedRun,
@@ -63,6 +78,8 @@ export function Feed({
   onPromoteToCouncil,
   onAddAgentToRun,
   onResumeRelay,
+  onDecidePlan,
+  onStopRun,
   onEscalateToTeam,
   onRetryMessage,
   onCancelAgent,
@@ -73,6 +90,7 @@ export function Feed({
 }: FeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
+  const lastTopRef = useRef(0);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
   const turns = useMemo(
@@ -85,11 +103,11 @@ export function Feed({
     [providers]
   );
 
-  const latestRunId =
-    runs.reduce<(typeof runs)[number] | null>(
-      (latest, run) => (!latest || run.startedAt >= latest.startedAt ? run : latest),
-      null
-    )?.id ?? null;
+  const latestRun = runs.reduce<RunRecord | null>(
+    (latest, run) => (!latest || run.startedAt >= latest.startedAt ? run : latest),
+    null
+  );
+  const latestRunId = latestRun?.id ?? null;
   const hasActiveRun = runs.some((run) => isRunActive(run.status));
 
   const contentSignature = useMemo(() => {
@@ -97,8 +115,9 @@ export function Feed({
     for (const m of messages) {
       totalLen += m.content.length + m.thinking.length;
     }
-    return `${turns.length}:${messages.length}:${totalLen}`;
-  }, [turns.length, messages]);
+    const waiting = runs.filter((run) => run.status === 'waiting_steer').length;
+    return `${turns.length}:${messages.length}:${totalLen}:${waiting}`;
+  }, [turns.length, messages, runs]);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
@@ -111,26 +130,73 @@ export function Feed({
     });
   }, []);
 
-  const handleScroll = () => {
+  /**
+   * Whether the owner is reading the newest text. New text can arrive before the browser reports a
+   * scroll, so being far from the end only counts together with a move up.
+   */
+  const readPosition = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const isNearBottom = distanceFromBottom <= 72;
-    pinnedRef.current = isNearBottom;
-    if (isNearBottom && hasUnseenBelow) {
-      setHasUnseenBelow(false);
-    }
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 72;
+    if (nearEnd) pinnedRef.current = true;
+    else if (el.scrollTop < lastTopRef.current) pinnedRef.current = false;
+    lastTopRef.current = el.scrollTop;
+  }, []);
+
+  /** Shows the newest text, unless the owner is reading further up. */
+  const followEnd = useCallback(() => {
+    readPosition();
+    const el = scrollRef.current;
+    if (!el || !pinnedRef.current) return;
+    el.scrollTop = el.scrollHeight;
+    lastTopRef.current = el.scrollTop;
+  }, [readPosition]);
+
+  const handleScroll = () => {
+    readPosition();
+    if (pinnedRef.current && hasUnseenBelow) setHasUnseenBelow(false);
   };
 
+  const [announcement, setAnnouncement] = useState('');
+  const workingRunRef = useRef<string | null>(null);
+  const latestStatus = latestRun?.status;
+  useEffect(() => {
+    if (isRunActive(latestStatus)) {
+      workingRunRef.current = latestRunId;
+      setAnnouncement('');
+      return;
+    }
+    // Only for a run that finished while the owner was here, not for one that was opened.
+    if (!latestStatus || workingRunRef.current !== latestRunId) return;
+    workingRunRef.current = null;
+    setAnnouncement(FINISHED_WORDS[latestStatus] ?? 'The answer is ready.');
+
+    // A team's answer appears all at once: start reading at its top instead of its end.
+    const el = scrollRef.current;
+    const answer = el?.querySelector('.turn-block:last-of-type .synthesis-card');
+    if (!el || !answer || !pinnedRef.current || latestRun?.mode !== 'collaborate') return;
+    const top = answer.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
+    if (el.scrollHeight - (el.scrollTop + top) <= el.clientHeight) return;
+    pinnedRef.current = false;
+    el.scrollTop += top;
+  }, [latestRunId, latestStatus, latestRun?.mode]);
+
+  useEffect(() => {
+    followEnd();
+    if (!pinnedRef.current && turns.length > 0) setHasUnseenBelow(true);
+  }, [contentSignature, turns.length, followEnd]);
+
+  // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    if (pinnedRef.current) {
-      el.scrollTop = el.scrollHeight;
-    } else if (turns.length > 0) {
-      setHasUnseenBelow(true);
-    }
-  }, [contentSignature, turns.length]);
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(followEnd);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [followEnd]);
+
+  const agents = listAvailableAgents(providers);
+  const defaultAgents = selectDefaultAgentsFromHealth(providers);
 
   return (
     <main
@@ -139,6 +205,9 @@ export function Feed({
       onScroll={handleScroll}
       aria-label="Conversation feed"
     >
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
       <div className="feed-inner">
         {turns.length === 0 ? (
           <section className="empty-state">
@@ -153,7 +222,7 @@ export function Feed({
             <p>Just ask — Auto picks the best model or coordinates the team.</p>
 
             <div className="readiness-strip" aria-label="Agent readiness">
-              {PROVIDER_IDS.map((id) => {
+              {agents.map((id) => {
                 const h = healthMap.get(id);
                 const badge = getProviderChipBadge(h);
                 return (
@@ -170,23 +239,23 @@ export function Feed({
               <button
                 type="button"
                 className="preset-card"
-                onClick={() => onApplyPreset('council', ['antigravity', 'claude', 'grok'])}
+                onClick={() => onApplyPreset('council', defaultAgents)}
               >
                 <span className="preset-card-title">Work It Out (Council)</span>
-                <span className="preset-card-sub">3 drafts → cross-critique → verdict</span>
+                <span className="preset-card-sub">Drafts → critique → verdict</span>
               </button>
               <button
                 type="button"
                 className="preset-card"
-                onClick={() => onApplyPreset('parallel', ['antigravity', 'claude', 'grok'])}
+                onClick={() => onApplyPreset('parallel', defaultAgents)}
               >
-                <span className="preset-card-title">Ask All 3 (Parallel)</span>
-                <span className="preset-card-sub">Compare answers side-by-side</span>
+                <span className="preset-card-title">Ask Everyone (Parallel)</span>
+                <span className="preset-card-sub">Compare the answers yourself</span>
               </button>
               <button
                 type="button"
                 className="preset-card"
-                onClick={() => onApplyPreset('relay', ['antigravity', 'claude', 'grok'])}
+                onClick={() => onApplyPreset('relay', defaultAgents)}
               >
                 <span className="preset-card-title">Relay Handoff</span>
                 <span className="preset-card-sub">Draft → Critique → Refine</span>
@@ -215,6 +284,12 @@ export function Feed({
                             .map((a) => AGENT_META[a]?.shortName ?? a)
                             .join(', ')}
                         </span>
+                        {readRunAccess(turn.run) && (
+                          <>
+                            <span>·</span>
+                            <span>{readRunAccess(turn.run)}</span>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -235,9 +310,11 @@ export function Feed({
                   messages={turn.messages}
                   workItems={workItems}
                   providers={providers}
+                  planWait={planWait?.runId === turn.run.id ? planWait : null}
+                  onDecidePlan={onDecidePlan}
+                  onStopRun={onStopRun}
                   onExpand={onExpand}
                   onRetryMessage={onRetryMessage}
-                  onCancelAgent={onCancelAgent}
                   onToggleStar={onToggleStar}
                   onResolveDecision={onResolveDecision}
                   onApplyBrief={onApplyBrief}
