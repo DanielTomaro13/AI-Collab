@@ -10,8 +10,10 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import { endedEarly } from '../../shared/again.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
+import type { OtherAgents } from '../lib/again.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import {
   AGENT_META,
@@ -30,10 +32,12 @@ import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
+import { OwnMessageMenu } from './OwnMessageMenu.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 import { SentPictures } from './SentPictures.js';
+import { TryAgain } from './TryAgain.js';
 
 /** What the owner can do inside of one turn. */
 interface TurnActions {
@@ -47,6 +51,10 @@ interface TurnActions {
   onDecidePlan: (runId: string, decision: PlanDecision) => Promise<void>;
   onStopRun: () => void;
   onEscalateToTeam: (runId: string) => void;
+  /** Tries a run again that ended early. */
+  onTryAgain: (runId: string) => Promise<void>;
+  onChangeMessage: (message: MessageRecord, run: RunRecord | null) => void;
+  onAskOther: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
@@ -110,6 +118,8 @@ interface TurnBlockProps extends TurnActions {
   planWait: PlanWait | null;
   escalating: boolean;
   escalateAvailable: boolean;
+  /** An answer is being written somewhere in this conversation. */
+  busy: boolean;
 }
 
 /** One question with everything that was answered to it. */
@@ -122,6 +132,7 @@ const TurnBlock = memo(function TurnBlock({
   planWait,
   escalating,
   escalateAvailable,
+  busy,
   onExpand,
   onProceedRun,
   onAddCouncilRound,
@@ -132,6 +143,9 @@ const TurnBlock = memo(function TurnBlock({
   onDecidePlan,
   onStopRun,
   onEscalateToTeam,
+  onTryAgain,
+  onChangeMessage,
+  onAskOther,
   onRetryMessage,
   onCancelAgent,
   onToggleStar,
@@ -143,6 +157,16 @@ const TurnBlock = memo(function TurnBlock({
     <section className="turn-block">
       {turn.promptMessage && (
         <div className="user-bubble-wrap">
+          <OwnMessageMenu
+            message={turn.promptMessage}
+            run={turn.run ?? null}
+            answers={turn.messages}
+            providers={providers}
+            busy={busy}
+            onChange={onChangeMessage}
+            onAsk={onAskOther}
+            onToast={onToast}
+          />
           <div className="user-bubble">
             {pictures && <SentPictures pictures={pictures} onExpand={onExpand} />}
             <div>{turn.promptMessage.content}</div>
@@ -254,6 +278,10 @@ const TurnBlock = memo(function TurnBlock({
             onToast={onToast}
           />
         ))
+      )}
+
+      {turn.run && turn.run.mode !== 'parallel' && escalateAvailable && endedEarly(turn.run.status) && (
+        <TryAgain run={turn.run} messages={turn.messages} onTryAgain={onTryAgain} />
       )}
     </section>
   );
@@ -576,6 +604,7 @@ const FeedView = memo(function FeedView({
               planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
               escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
               escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
+              busy={hasActiveRun}
               {...actions}
             />
           ))

@@ -33,6 +33,7 @@ import {
   readChoices,
   type ConversationChoices,
 } from './lib/access.js';
+import { choicesOfRun, loadSentPictures, type BoxChoices, type BoxPicture } from './lib/again.js';
 import {
   ApiClientError,
   ThreadEventStream,
@@ -42,6 +43,7 @@ import {
   type AccessEnded,
   type AuthStatusResponse,
   type ConnectionState,
+  type StartRunInput,
 } from './lib/api.js';
 import {
   AGENT_META,
@@ -83,7 +85,7 @@ import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
 import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
-import { Composer } from './components/Composer.js';
+import { Composer, type PutBack } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
 import type { PlanWait } from './components/PlanCard.js';
 import { FullscreenSheet } from './components/FullscreenSheet.js';
@@ -294,6 +296,7 @@ export function App() {
   /** For a conversation that does not exist yet. Every new one starts with chat only. */
   const [newChoices, setNewChoices] = useState<ConversationChoices>({ ...NEW_CONVERSATION });
   const [draft, setDraft] = useState<string>(() => readDraft(activeThreadId));
+  const [putBack, setPutBack] = useState<PutBack | null>(null);
   const [sending, setSending] = useState(false);
   const [createdThreadId, setCreatedThreadId] = useState<string | null>(null);
 
@@ -1814,6 +1817,115 @@ export function App() {
     if (activeThreadIdRef.current === threadId) setDraft(next);
   };
 
+  /** The message with everything that is chosen for it in the message box. */
+  const startInputFor = (prompt: string, pictures: AttachmentInput[]): StartRunInput => {
+    const attachments = pictures.length > 0 ? pictures : undefined;
+    if (intent === 'auto') return { prompt, routing: 'auto', quality, attachments };
+    if (intent === 'team') {
+      const readyAgents = listReadyProviders(providers);
+      return {
+        prompt,
+        routing: 'manual',
+        mode: 'collaborate',
+        selectedAgents: readyAgents.length > 0 ? readyAgents : selectedAgents,
+        quality,
+        attachments,
+      };
+    }
+    if (intent === 'single') {
+      return {
+        prompt,
+        routing: 'manual',
+        mode: 'parallel',
+        selectedAgents: chosenAgents.slice(0, 1),
+        quality,
+        attachments,
+      };
+    }
+    return {
+      prompt,
+      routing: 'manual',
+      selectedAgents: nextAgents,
+      mode,
+      quality,
+      councilConfig: mode === 'council' ? councilConfig : undefined,
+      relayConfig:
+        mode === 'relay'
+          ? relayConfig.map((step, i) => ({ ...step, role: step.role.trim() || `Step ${i + 1}` }))
+          : undefined,
+      attachments,
+    };
+  };
+
+  /** Fills the message box with a text and what was chosen for it, to be changed and sent. */
+  const putIntoBox = (text: string, chosen: BoxChoices | null, boxPictures: BoxPicture[]) => {
+    if (chosen) {
+      agentSelectionLockedRef.current = true;
+      setIntent(chosen.intent);
+      writeStoredIntent(activeThreadId, chosen.intent);
+      setQuality(chosen.quality);
+      if (showsAgentPicker(chosen.intent)) setSelectedAgents(chosen.agents);
+      if (chosen.councilConfig) setCouncilConfig(chosen.councilConfig);
+      if (chosen.relayConfig) setCustomRelay(chosen.relayConfig);
+      void persistThreadDefaults({
+        defaultMode: intentToRunMode(chosen.intent),
+        defaultQuality: chosen.quality,
+        ...(showsAgentPicker(chosen.intent) ? { defaultAgents: chosen.agents } : {}),
+        ...(chosen.councilConfig ? { councilConfig: chosen.councilConfig } : {}),
+        ...(chosen.relayConfig ? { relayConfig: chosen.relayConfig } : {}),
+      });
+      const { webAccess } = chosen;
+      const folderGone = access !== null && !access.projects.some((p) => p.id === chosen.workspaceId);
+      const workspaceId = folderGone ? null : chosen.workspaceId;
+      if (webAccess !== choices.webAccess || workspaceId !== choices.workspaceId) {
+        changeChoices({ webAccess, workspaceId });
+      }
+    }
+    setPutBack({ threadId: activeThreadId, text, pictures: boxPictures });
+  };
+
+  const handleChangeMessage = async (message: MessageRecord, run: RunRecord | null) => {
+    const sent = pictures.filter((p) => p.messageId === message.id);
+    const loaded = await loadSentPictures(sent).catch(() => {
+      pushToast('The pictures could not be loaded. Add them again before you send it.');
+      return [];
+    });
+    if (activeThreadIdRef.current !== message.threadId) return;
+    putIntoBox(message.content, run && choicesOfRun(run), loaded);
+  };
+
+  /** One more agent answers the question of a run, next to the others. */
+  const askBeside = (runId: string, agentId: ProviderId) =>
+    void api
+      .addAgentToRun(runId, agentId)
+      .then(() => pushToast(`Asking ${AGENT_META[agentId].name}…`))
+      .catch((err) =>
+        pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
+      );
+
+  /** Tries a run again, or asks its question of one other agent. */
+  const handleAskAgain = async (runId: string, agentId?: ProviderId) => {
+    try {
+      const run = normalizeRunRecord((await api.askAgain(runId, agentId)).run);
+      if (activeThreadIdRef.current !== run.threadId) return;
+      setRuns((prev) =>
+        prev.some((r) => r.id === run.id)
+          ? prev.map((r) => (r.id === run.id ? { ...r, ...run } : r))
+          : [...prev, run]
+      );
+      pushToast(agentId ? `Asking ${AGENT_META[agentId].name}…` : 'Trying again…');
+    } catch (err) {
+      pushToast(
+        err instanceof ApiClientError && err.actionHint
+          ? `${err.message} — ${err.actionHint}`
+          : err instanceof Error
+            ? err.message
+            : 'Could not ask again. Try once more.',
+        { durationMs: 6000 }
+      );
+    }
+  };
+
   const handleSend = async (prompt: string, attachments: AttachmentInput[]): Promise<boolean> => {
     if (readOnly) {
       pushToast('You are offline. You can read, but not send.');
@@ -1861,49 +1973,7 @@ export function App() {
         void refreshThreads();
       }
 
-      const readyAgents = listReadyProviders(providers);
-      const startInput =
-        intent === 'auto'
-          ? {
-              prompt,
-              routing: 'auto' as const,
-              quality,
-              attachments: attachments.length > 0 ? attachments : undefined,
-            }
-          : intent === 'team'
-            ? {
-                prompt,
-                routing: 'manual' as const,
-                mode: 'collaborate' as const,
-                selectedAgents: readyAgents.length > 0 ? readyAgents : selectedAgents,
-                quality,
-                attachments: attachments.length > 0 ? attachments : undefined,
-              }
-            : intent === 'single'
-              ? {
-                  prompt,
-                  routing: 'manual' as const,
-                  mode: 'parallel' as const,
-                  selectedAgents: chosenAgents.slice(0, 1),
-                  quality,
-                  attachments: attachments.length > 0 ? attachments : undefined,
-                }
-              : {
-                  prompt,
-                  routing: 'manual' as const,
-                  selectedAgents: nextAgents,
-                  mode,
-                  quality,
-                  councilConfig: mode === 'council' ? councilConfig : undefined,
-                  relayConfig:
-                    mode === 'relay'
-                      ? relayConfig.map((step, i) => ({
-                          ...step,
-                          role: step.role.trim() || `Step ${i + 1}`,
-                        }))
-                      : undefined,
-                  attachments: attachments.length > 0 ? attachments : undefined,
-                };
+      const startInput = startInputFor(prompt, attachments);
 
       // The same message tried again keeps its key, so the Mac never answers it twice.
       const signature = JSON.stringify([targetThreadId, startInput]);
@@ -2424,15 +2494,13 @@ export function App() {
                 pushToast(err instanceof Error ? err.message : 'Could not start that. Try again.')
               )
           }
-          onAddAgentToRun={(runId, agentId) =>
-            void api
-              .addAgentToRun(runId, agentId)
-              .then(() => pushToast(`Asking ${AGENT_META[agentId].name}…`))
-              .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
-              )
-          }
+          onAddAgentToRun={askBeside}
           onEscalateToTeam={(runId) => void handleEscalateToTeam(runId)}
+          onTryAgain={(runId) => handleAskAgain(runId)}
+          onChangeMessage={(message, run) => void handleChangeMessage(message, run)}
+          onAskOther={(runId, agentId, how) =>
+            how === 'beside' ? askBeside(runId, agentId) : void handleAskAgain(runId, agentId)
+          }
           onResumeRelay={(runId, action) =>
             void api
               .resumeRelay(runId, action)
@@ -2492,6 +2560,8 @@ export function App() {
               threadId={activeThreadId}
               createdThreadId={createdThreadId}
               draft={draft}
+              putBack={putBack}
+              onPutBackDone={() => setPutBack(null)}
               intent={intent}
               quality={quality}
               selectedAgents={nextAgents}
@@ -2514,7 +2584,7 @@ export function App() {
               onSteer={handleSteer}
               onStopRun={() => void handleStopRun()}
               onReconnectProvider={handleReconnectProvider}
-              onToast={(msg) => pushToast(msg)}
+              onToast={pushToast}
             />
           </div>
         </section>

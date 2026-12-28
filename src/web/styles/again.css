@@ -1,0 +1,73 @@
+/* Asking again: the menu of a message that was sent, and the button below a run that ended early */
+
+.user-bubble-wrap {
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.user-bubble-wrap .user-bubble {
+  max-width: min(100% - 46px, 620px);
+}
+
+.own-message-btn {
+  color: var(--text-muted);
+}
+
+.sheet-body.own-message-menu {
+  gap: 8px;
+}
+
+.own-message-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.own-message-row:hover:not(:disabled) {
+  background: var(--bg-surface-2);
+}
+
+.own-message-row svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.own-message-row-title {
+  display: block;
+  font-size: calc(15 * var(--px));
+  font-weight: 600;
+}
+
+.own-message-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 12px 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.own-message-agent-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.try-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.try-again-hint {
+  flex: 1 1 200px;
+  font-size: calc(12.5 * var(--px));
+  color: var(--text-secondary);
+}

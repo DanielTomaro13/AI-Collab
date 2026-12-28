@@ -549,6 +549,14 @@ export const api = {
     });
   },
 
+  /** Tries a run again that ended early, or asks its question only of `agentId`. */
+  askAgain(runId: string, agentId?: ProviderId): Promise<{ run: RunRecord }> {
+    return apiFetch(`/api/runs/${encodeURIComponent(runId)}/again`, {
+      method: 'POST',
+      body: JSON.stringify({ agentId }),
+    });
+  },
+
   escalateToTeam(runId: string): Promise<{ ok: boolean; run: RunRecord }> {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/escalate`, {
       method: 'POST',

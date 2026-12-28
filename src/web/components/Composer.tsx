@@ -6,6 +6,7 @@ import type {
   QualityTier,
   RunRecord,
 } from '../../shared/types.js';
+import type { BoxPicture } from '../lib/again.js';
 import {
   AGENT_META,
   composerPillLabel,
@@ -20,10 +21,15 @@ import { pictureNote } from '../lib/pictures.js';
 import { CloseIcon, PhotoIcon, SendIcon, StopIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 
-interface PendingAttachment {
+interface PendingAttachment extends BoxPicture {
   id: string;
-  attachment: AttachmentInput;
-  previewUrl: string;
+}
+
+/** A message that goes into the box again, in place of what is there. */
+export interface PutBack {
+  threadId: string | null;
+  text: string;
+  pictures: BoxPicture[];
 }
 
 /** What was added to a conversation but not sent yet. */
@@ -40,6 +46,8 @@ interface ComposerProps {
   /** The conversation that the last message from an empty screen created. */
   createdThreadId: string | null;
   draft: string;
+  putBack?: PutBack | null;
+  onPutBackDone?: () => void;
   intent: ComposerIntent;
   quality: QualityTier;
   /** The agents that may answer the next message. */
@@ -57,8 +65,10 @@ interface ComposerProps {
   onSteer: (text: string) => Promise<boolean>;
   onStopRun: () => void;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, opts?: { actionLabel?: string; onAction?: () => void }) => void;
 }
+
+const newPictureId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 function isCoarsePointer(): boolean {
   if (typeof window === 'undefined') return false;
@@ -82,6 +92,8 @@ export function Composer({
   threadId,
   createdThreadId,
   draft,
+  putBack,
+  onPutBackDone,
   intent,
   quality,
   selectedAgents,
@@ -150,6 +162,29 @@ export function Composer({
     setSteerText('');
   }, [running, steerText, draft, onDraftChange, setSteerText]);
 
+  useEffect(() => {
+    if (!putBack || putBack.threadId !== threadId) return;
+    const fill = (text: string, pictures: PendingAttachment[]) => {
+      if (running) setSteerText(text);
+      else onDraftChange(text);
+      change(place, () => ({ attachments: pictures }));
+    };
+    fill(
+      putBack.text,
+      putBack.pictures.map((picture) => ({ ...picture, id: newPictureId() }))
+    );
+    const wasThere = currentValue.trim() && currentValue.trim() !== putBack.text.trim();
+    if (wasThere || attachments.length > 0) {
+      onToast('What you had written was replaced.', {
+        actionLabel: 'Undo',
+        onAction: () => fill(currentValue, attachments),
+      });
+    }
+    textareaRef.current?.focus();
+    onPutBackDone?.();
+    // Only for something new to put back: what is in the box changes with every letter.
+  }, [putBack]);
+
   // As tall as its text. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
     const fit = () => {
@@ -177,7 +212,7 @@ export function Composer({
       try {
         const resized = await resizeImageFile(file);
         const added = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: newPictureId(),
           attachment: resized.attachment,
           previewUrl: resized.previewUrl,
         };

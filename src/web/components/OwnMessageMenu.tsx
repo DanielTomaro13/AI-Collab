@@ -1,0 +1,143 @@
+import { useState } from 'react';
+import type { MessageRecord, ProviderHealth, ProviderId, RunRecord } from '../../shared/types.js';
+import { otherAgents, type OtherAgents } from '../lib/again.js';
+import { AGENT_META } from '../lib/format.js';
+import { useSheet } from '../lib/hooks.js';
+import { AgentMark } from './AgentMark.js';
+import { CloseIcon, CopyIcon, EditIcon, MoreIcon } from './Icons.js';
+
+interface OwnMessageMenuProps {
+  message: MessageRecord;
+  run: RunRecord | null;
+  answers: MessageRecord[];
+  providers: ProviderHealth[];
+  /** An answer is being written in this conversation, so nothing else can be asked. */
+  busy: boolean;
+  onChange: (message: MessageRecord, run: RunRecord | null) => void;
+  onAsk: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
+  onToast: (msg: string) => void;
+}
+
+/** What the owner can do with a message they sent. */
+export function OwnMessageMenu({
+  message,
+  run,
+  answers,
+  providers,
+  busy,
+  onChange,
+  onAsk,
+  onToast,
+}: OwnMessageMenuProps) {
+  const [open, setOpen] = useState(false);
+  const dialogRef = useSheet(open);
+  const others = run && open ? otherAgents(run, answers, providers) : null;
+  const choose = (act: () => void) => {
+    setOpen(false);
+    act();
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-btn own-message-btn"
+        aria-haspopup="dialog"
+        aria-label="More for this message"
+        onClick={() => setOpen(true)}
+      >
+        <MoreIcon />
+      </button>
+      <dialog
+        ref={dialogRef}
+        className="sheet-dialog"
+        aria-label="Your message"
+        onCancel={(e) => {
+          e.preventDefault();
+          setOpen(false);
+        }}
+        onClick={(e) => {
+          if (e.target === dialogRef.current) setOpen(false);
+        }}
+      >
+        {open && (
+          <>
+            <div className="sheet-header">
+              <h2 className="sheet-title">Your message</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setOpen(false)}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <div className="sheet-body own-message-menu">
+              <button
+                type="button"
+                className="own-message-row"
+                onClick={() =>
+                  choose(
+                    () =>
+                      void navigator.clipboard
+                        ?.writeText(message.content)
+                        .then(() => onToast('Copied')),
+                  )
+                }
+              >
+                <CopyIcon size={20} />
+                <span className="own-message-row-title">Copy</span>
+              </button>
+              <button
+                type="button"
+                className="own-message-row"
+                disabled={busy}
+                onClick={() => choose(() => onChange(message, run))}
+              >
+                <EditIcon size={20} />
+                <span>
+                  <span className="own-message-row-title">Change and ask again</span>
+                  <span className="option-card-desc">
+                    Puts it back in the message box. This one stays as it is.
+                  </span>
+                </span>
+              </button>
+              {run && others && others.agents.length > 0 && (
+                <div className="own-message-agents" role="group" aria-label="Ask another agent">
+                  <span className="own-message-row-title">
+                    {others.how === 'beside' ? 'Ask another agent' : 'Ask one agent alone'}
+                  </span>
+                  <span className="option-card-desc">
+                    {others.how === 'beside'
+                      ? 'It answers the same question, next to the others.'
+                      : 'It answers the same question on its own.'}
+                  </span>
+                  <div className="own-message-agent-row">
+                    {others.agents.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="btn-secondary"
+                        disabled={busy}
+                        onClick={() => choose(() => onAsk(run.id, id, others.how))}
+                      >
+                        <AgentMark agentId={id} size={18} />
+                        {AGENT_META[id].name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {busy && (
+                <p className="option-card-desc" role="status">
+                  An answer is being written. You can ask again when it is done.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </dialog>
+    </>
+  );
+}
