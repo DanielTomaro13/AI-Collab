@@ -236,6 +236,20 @@ describe('a question that is asked again', () => {
     expect(access(closed)).toMatchObject({ changes: false, agents: { claude: { changes: false } } });
     await t.finish(closed.id);
   });
+
+  it('waits until changes to another folder are decided', async () => {
+    const t = await boot();
+    const thread = t.thread();
+    const first = await failed(t, thread);
+    t.repo.updateThread(thread.id, { workspaceId: t.blog.id });
+    addWaiting(t, thread.id, t.blog);
+    expect(await again(t, first)).toMatchObject({ status: 409, body: { error: { code: 'CHANGES_WAITING' } } });
+    const [answer] = t.messages(first.id, 'reply');
+    expect(await t.retry(answer!.id)).toMatchObject({ status: 409 });
+    expect(t.repo.listRuns(thread.id)).toHaveLength(1);
+    t.repo.db.run('DELETE FROM change_sets');
+    expect((await t.retry(answer!.id)).message?.status).toBe('completed');
+  });
 });
 
 describe('a message that waits', () => {

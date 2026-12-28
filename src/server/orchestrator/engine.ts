@@ -875,6 +875,7 @@ export class OrchestrationEngine {
     if (activeBeforeRoute) {
       throw new RunConflictError(activeBeforeRoute.id);
     }
+    this.assertFolderFree(thread.id, this.snapshotAccess(thread.id, [], opts.access));
 
     this.titles.nameAfterQuestion(thread, rawContent);
 
@@ -1527,6 +1528,7 @@ export class OrchestrationEngine {
       throw new RunConflictError(active.id);
     }
     this.assertDailyBudget([existing.agentId], this.attachmentsOf(run) !== undefined, opts?.forceApiFallback);
+    this.assertFolderFree(run.threadId, run.configSnapshot.access as RunAccessSnapshot | undefined);
 
     const rebuilt = this.buildRetryTurn(existing, run, thread);
     const releaseLock = this.holdBackgroundTurnLock(run);
@@ -6143,6 +6145,12 @@ export class OrchestrationEngine {
         agents,
       })
     );
+  }
+
+  /** A conversation holds suggested changes to one folder at a time. */
+  private assertFolderFree(threadId: string, access: RunAccessSnapshot | undefined): void {
+    const folder = access?.changes && access.projectId ? this.repo.getProject(access.projectId) : undefined;
+    if (folder?.changes) this.changes.assertMayUse(threadId, folder);
   }
 
   private mixesWebAndFiles(run: RunRecord): boolean {
