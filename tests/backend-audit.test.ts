@@ -14,6 +14,7 @@ import type {
 import { AntigravityApiAdapter } from '../src/server/adapters/antigravity.js';
 import { ClaudeApiAdapter } from '../src/server/adapters/claude.js';
 import { GrokApiAdapter } from '../src/server/adapters/grok.js';
+import { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { loadConfig } from '../src/server/config.js';
 import { DbClient } from '../src/server/db/client.js';
@@ -210,5 +211,38 @@ describe('Backend audit regressions', () => {
       .join('');
     expect(text).toContain('Fallback API reply');
     expect(events.some((ev) => ev.type === 'error')).toBe(false);
+  });
+
+  it('hands the paid API a turn without the tools the subscription had', async () => {
+    const config = loadConfig(
+      { AI_COLLAB_DEFAULT_TRANSPORT: 'cli', AUTO_API_FALLBACK: 'true' },
+      { envFilePath: null, baseEnv: {} },
+    );
+    const seen: AdapterTurnRequest[] = [];
+    const api = new MockProviderAdapter({ id: 'claude', delayMs: 0, customResponse: 'from the API' });
+    const stream = api.streamTurn.bind(api);
+    api.streamTurn = (req) => {
+      seen.push(req);
+      return stream(req);
+    };
+    const circuits = new Map<string, unknown>();
+    const registry = new AdapterRegistry({
+      config,
+      circuitStore: {
+        getCircuitState: (id: string) => circuits.get(id),
+        upsertCircuitState: (record: { provider: string }) => {
+          circuits.set(record.provider, { updatedAt: Date.now(), ...record });
+          return circuits.get(record.provider);
+        },
+      } as never,
+      primaryOverrides: { claude: new CapCliAdapter('claude') },
+      apiFallbackOverrides: { claude: api },
+    });
+
+    const request = { ...turnRequest('claude'), access: { web: true, projectDir: '/srv/shop' } };
+    for await (const _ of registry.streamTurn({ request })) void _;
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.access).toBeUndefined();
+    expect(seen[0]!.systemPrompt).toContain('web search and project files are not available');
   });
 });

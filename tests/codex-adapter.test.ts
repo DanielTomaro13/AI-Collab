@@ -173,7 +173,7 @@ function setup(
   const deps = {
     config,
     adapters: registry,
-    repo: { listRuns: () => [] } as unknown as Repository,
+    repo: { listRuns: () => [], listUsageWindows: () => [] } as unknown as Repository,
   };
   const turn = async (req: Partial<AdapterTurnRequest> = {}): Promise<AdapterEvent[]> => {
     const events: AdapterEvent[] = [];

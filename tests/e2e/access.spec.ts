@@ -72,13 +72,15 @@ test.describe('What agents may use', () => {
     await expect(chip(page)).toBeFocused();
 
     const created = page.waitForRequest((r) => r.url().endsWith('/api/threads') && r.method() === 'POST');
+    const started = page.waitForResponse((r) => r.url().endsWith('/runs') && r.request().method() === 'POST');
     await send(page, 'What is new in shop software?');
     expect((await created).postDataJSON()).toMatchObject({
       webAccess: true,
       workspaceId: null,
       planCheck: 'deep',
     });
-    await expect(page.getByRole('button', { name: 'Send prompt' })).toBeVisible();
+    await started;
+    await expect(page.locator('.message-card-footer')).toBeVisible();
     await expect(chip(page)).toHaveText('Web');
     await page.reload();
     await expect(chip(page)).toHaveText('Web');

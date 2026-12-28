@@ -552,7 +552,7 @@ function buildDirectResponse(provider: ProviderId, req: AdapterTurnRequest): str
   }
 
   return [
-    `### Grok Pragmatic Stress-Test`,
+    `### ${PROVIDER_DISPLAY_NAMES[provider]} Pragmatic Stress-Test`,
     ``,
     `Let's pressure-test **${topic}** against real-world failure modes:`,
     ``,
@@ -608,7 +608,7 @@ function buildCritiqueResponse(provider: ProviderId, req: AdapterTurnRequest): s
       top_risk: 'Adding layers that increase latency without measurable reliability gains.',
     };
     prose = [
-      `### Cross-Critique (Grok)`,
+      `### Cross-Critique (${PROVIDER_DISPLAY_NAMES[provider]})`,
       ``,
       `- **Pushback on ${firstPeer}:** Solid engineering rigor, though some abstractions can wait until usage proves the need.`,
       `- **Maintained stance:** Keeping the execution path lean with hard timeouts and idempotent retries gives the best reliability-to-complexity ratio.`,

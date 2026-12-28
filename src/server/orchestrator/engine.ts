@@ -6398,10 +6398,7 @@ export class OrchestrationEngine {
     if (councilConfig.moderator !== 'auto') {
       return councilConfig.moderator;
     }
-    if (participants.includes('claude')) {
-      return 'claude';
-    }
-    return participants[0] ?? 'claude';
+    return pickLead(participants, this.repo);
   }
 
   private async runAfterRoundHook(

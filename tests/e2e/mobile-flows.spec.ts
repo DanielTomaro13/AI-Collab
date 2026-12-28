@@ -70,10 +70,6 @@ function collectConsoleProblems(page: Page): string[] {
 }
 
 test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.route('**/api/usage**', (route) => route.fulfill({ json: { providers: [] } }));
-  });
-
   test('service worker contract uses versioned cache, network-first HTML, and SKIP_WAITING', async ({
     request,
   }) => {

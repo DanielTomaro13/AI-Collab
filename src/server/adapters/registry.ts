@@ -71,6 +71,14 @@ type RuntimeAwareAdapter = ProviderAdapter & {
   ): AsyncGenerator<AdapterEvent, void, void>;
 };
 
+/** The paid API has no tools, so a turn that moves there part-way must not be told that it has some. */
+function withoutAccess(request: AdapterTurnRequest): AdapterTurnRequest {
+  if (!request.access) return request;
+  const { access: _access, ...rest } = request;
+  const note = 'Correction: web search and project files are not available for this answer. Say so where it matters.';
+  return { ...rest, systemPrompt: [request.systemPrompt, note].filter(Boolean).join('\n\n') };
+}
+
 export class AdapterRegistry implements AdapterRegistryLike {
   private readonly config: AppConfig;
   private readonly logger?: Logger;
@@ -485,7 +493,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
                 runId: request.runId,
                 resetsAtMs: ev.resetsAtMs,
               });
-              for await (const fallbackEv of apiFallback.streamTurn(request)) {
+              for await (const fallbackEv of apiFallback.streamTurn(withoutAccess(request))) {
                 yield fallbackEv;
               }
               return;
@@ -524,7 +532,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
               circuitState: this.circuitBreaker.getState(provider).state,
               runId: request.runId,
             });
-            yield* apiFallback.streamTurn(request);
+            yield* apiFallback.streamTurn(withoutAccess(request));
             return;
           }
 
