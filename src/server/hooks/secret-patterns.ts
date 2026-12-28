@@ -33,6 +33,9 @@ export function isSample(secret: string): boolean {
   return SAMPLE_RE.test(secret);
 }
 
+/** The public address of a coin or contract, which people do call a token. */
+const PUBLIC_ADDRESS_RE = /^0x[0-9a-f]{40}$/i;
+
 const START = '(?<![A-Za-z0-9_-])';
 const key = (pattern: string): RegExp => new RegExp(START + pattern, 'g');
 
@@ -116,7 +119,7 @@ export const SECRET_FORMATS = [
     label: 'password or token',
     regex:
       /(?:passw(?:or[dt]|d)|secret|token|(?:api|access|secret|private|auth)[_-]?key)["']?\s{0,3}[:=]\s{0,3}["']?(?<secret>[A-Za-z0-9][A-Za-z0-9+/_~=-]{19,2000})(?!\.\w|[A-Za-z0-9([])/gi,
-    looksReal: mixesLettersAndDigits,
+    looksReal: (secret) => mixesLettersAndDigits(secret) && !PUBLIC_ADDRESS_RE.test(secret),
   },
   {
     type: 'bearer_token',

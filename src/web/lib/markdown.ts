@@ -81,6 +81,8 @@ const FORBID_TAGS = [
   'select',
   'option',
   'button',
+  // The app looks for an open one to find out whether a sheet is on the screen
+  'dialog',
   'script',
   'video',
   'audio',
@@ -132,9 +134,18 @@ function ensurePurifyHook(): void {
   hookRegistered = true;
 }
 
+function toHtml(md: string): string {
+  try {
+    return markedInstance.parse(md, { async: false });
+  } catch {
+    // Quotes or lists inside each other, thousands deep: the text alone is better than an empty screen
+    return `<pre>${escapeHtml(md)}</pre>`;
+  }
+}
+
 /**
  * Renders untrusted Markdown into strictly sanitized HTML:
- * - Zero <img>, <svg>, <math>, <iframe>, <object>, <embed>, <style>, <form>, <input>, <script>
+ * - Zero <img>, <svg>, <math>, <iframe>, <object>, <embed>, <style>, <form>, <input>, <dialog>, <script>
  * - Zero data-* or inline style/event attributes
  * - Markdown images converted to plain clickable links
  * - Only the class names written here, so an answer cannot dress up as a part of the app
@@ -144,10 +155,7 @@ export function renderSafeMarkdown(md: string): string {
   if (!md) return '';
   ensurePurifyHook();
 
-  const rawHtml = markedInstance.parse(md, { async: false });
-  const htmlStr = typeof rawHtml === 'string' ? rawHtml : '';
-
-  return DOMPurify.sanitize(htmlStr, {
+  return DOMPurify.sanitize(toHtml(md), {
     FORBID_TAGS,
     FORBID_ATTR,
     ALLOWED_ATTR,

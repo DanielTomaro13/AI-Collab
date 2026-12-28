@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getLoginCommand, ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type AdapterEvent, type ProviderId } from '../src/shared/types.js';
-import { answerLines, answerOf, hasEnded, only, prints, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
+import { answerLines, answerOf, hasEnded, makeTempDir, only, prints, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -373,6 +373,18 @@ ${after}`;
       expect(sessions(home)).toEqual([]);
       expect(fs.existsSync(path.join(home, 'config.toml'))).toBe(true);
     }
+  });
+
+  it("leaves the owner's own Grok chats alone when the setting names that folder", async () => {
+    const own = fs.realpathSync(makeTempDir());
+    vi.stubEnv('HOME', own);
+    const chats = path.join(own, '.grok', 'sessions');
+    fs.mkdirSync(chats, { recursive: true });
+    const { turn } = setupCli('grok', fine('grok'), {
+      env: { AI_COLLAB_GROK_HOME_DIR: path.join(own, '.grok') },
+    });
+    await turn();
+    expect(fs.existsSync(chats)).toBe(true);
   });
 
   it('keeps the folder while another answer still uses it', async () => {
