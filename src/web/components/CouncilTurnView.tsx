@@ -278,7 +278,7 @@ export function CouncilTurnView({
       {showTier3 && (r1Messages.length > 0 || critiqueMessages.length > 0) && (
         <div className={debateExpanded ? 'cards-stack' : 'cards-stack collapsed-tier'}>
           {participantAgents.length > 1 && (
-            <div className="agent-tabs" role="tablist" aria-label="Filter council agents">
+            <div className="agent-tabs" role="tablist" aria-label="Whose texts to show">
               <button
                 type="button"
                 role="tab"

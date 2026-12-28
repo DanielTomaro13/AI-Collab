@@ -548,7 +548,8 @@ button:disabled {
 }
 
 .drawer-new-row .btn-primary {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
+  white-space: nowrap;
 }
 
 .profile-select-inline {
@@ -2768,6 +2769,11 @@ dialog.sheet-dialog.fullscreen-dialog {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* A sheet that is full scrolls; its rows keep the height their text needs */
+.sheet-body > * {
+  flex-shrink: 0;
 }
 
 .sheet-footer {

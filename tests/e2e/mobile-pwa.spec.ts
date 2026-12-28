@@ -103,7 +103,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expect(askGrokBtn).toBeVisible();
 
     // 3. Segmented `All / Agent` tabs on Parallel turn
-    const parallelTabs = feed.getByRole('tablist', { name: 'Filter parallel responses' });
+    const parallelTabs = feed.getByRole('tablist', { name: 'Whose answers to show' });
     await expect(parallelTabs.getByRole('tab', { name: /^All/i })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -143,7 +143,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await debateStrip.click();
     await expect(debateStrip).toHaveAttribute('aria-expanded', 'true');
 
-    const councilTabs = feed.getByRole('tablist', { name: 'Filter council agents' });
+    const councilTabs = feed.getByRole('tablist', { name: 'Whose texts to show' });
     await expect(councilTabs).toBeVisible();
     await councilTabs.getByRole('tab', { name: /Grok/i }).click();
     await expect(councilTabs.getByRole('tab', { name: /Grok/i })).toHaveAttribute(

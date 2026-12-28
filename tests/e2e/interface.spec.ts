@@ -263,6 +263,25 @@ test.describe('On a small phone', () => {
     await expect(page.locator('.empty-state-logo')).toBeInViewport({ ratio: 1 });
   });
 
+  test('a row in a full sheet is as high as its text', async ({ page }) => {
+    await page.route('**/api/access', (route) =>
+      route.fulfill({
+        json: {
+          agents: [],
+          projects: ['shop', 'blog', 'garden', 'taxes', 'music'].map((name) => ({ id: name, name, available: true })),
+        },
+      }),
+    );
+    await page.goto('/');
+    await page.locator('button.access-chip').click();
+    await expect(page.getByRole('radio', { name: 'music' })).toBeAttached();
+    const row = page.getByRole('switch', { name: 'Web search' });
+    expect(await row.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+    const text = (await row.locator('.switch-row-text').boundingBox())!;
+    const box = (await row.boundingBox())!;
+    expect(text.y - box.y).toBeGreaterThanOrEqual(8);
+  });
+
   test('every settings tab and the access choice are readable in full', async ({ page }) => {
     await page.goto('/');
     await page.locator('button.mode-pill-btn').click();

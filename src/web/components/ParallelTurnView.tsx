@@ -84,7 +84,7 @@ export function ParallelTurnView({
       />
 
       {participatingAgents.length > 1 && (
-        <div className="agent-tabs" role="tablist" aria-label="Filter parallel responses">
+        <div className="agent-tabs" role="tablist" aria-label="Whose answers to show">
           <button
             type="button"
             role="tab"
