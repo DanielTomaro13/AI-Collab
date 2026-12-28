@@ -1,0 +1,260 @@
+import crypto from 'node:crypto';
+import type {
+  ChangedFile,
+  ChangeSet,
+  ChangeSetStatus,
+  FileReason,
+  NotCopied,
+} from '../../shared/changes.js';
+import type { ProviderId } from '../../shared/types.js';
+import type { DbClient } from '../db/client.js';
+
+/** One row of `change_sets`. */
+export interface StoredSet {
+  number: number;
+  id: string;
+  /** Null once the conversation is deleted. */
+  threadId: string | null;
+  runId: string;
+  folderPath: string;
+  folderName: string;
+  status: ChangeSetStatus;
+  notCopied: NotCopied;
+  madeFolders: string[];
+  plainDisk: boolean;
+  note: ChangeSet['note'];
+  createdAt: number;
+  decidedAt: number | null;
+  textsRemovedAt: number | null;
+}
+
+/** What is known about a changed file without its texts. */
+export interface StoredFileInfo {
+  path: string;
+  kind: ChangedFile['kind'];
+  mode: number | null;
+  digest: string;
+  /** The version the owner looked at. */
+  seenDigest: string | null;
+  leftOut: boolean;
+  state: ChangedFile['state'];
+  problem: FileReason | null;
+  added: number;
+  removed: number;
+  marks: ChangedFile['marks'];
+  by: ChangedFile['by'];
+  checks: Array<{ agent: ProviderId; digest: string }>;
+  findings: Array<{ agent: ProviderId; problem: string; digest: string; solvedBy: ProviderId | null }>;
+}
+
+/** One row of `changed_files`. */
+export interface StoredFile extends StoredFileInfo {
+  before: string | null;
+  after: string | null;
+}
+
+interface SetRow {
+  number: number;
+  id: string;
+  thread_id: string | null;
+  run_id: string;
+  folder_path: string;
+  folder_name: string;
+  status: ChangeSetStatus;
+  not_copied_json: string;
+  made_folders_json: string;
+  plain_disk: number;
+  note_json: string | null;
+  created_at: number;
+  decided_at: number | null;
+  texts_removed_at: number | null;
+}
+
+interface FileInfoRow {
+  path: string;
+  kind: ChangedFile['kind'];
+  mode: number | null;
+  digest: string;
+  seen_digest: string | null;
+  left_out: number;
+  state: ChangedFile['state'];
+  problem: FileReason | null;
+  added: number;
+  removed: number;
+  marks_json: string;
+  by_json: string;
+  checks_json: string;
+  findings_json: string;
+}
+type FileRow = FileInfoRow & { before_text: string | null; after_text: string | null };
+
+const INFO =
+  'path, kind, mode, digest, seen_digest, left_out, state, problem, added, removed, marks_json, by_json, checks_json, findings_json';
+
+const toSet = (row: SetRow): StoredSet => ({
+  number: row.number,
+  id: row.id,
+  threadId: row.thread_id,
+  runId: row.run_id,
+  folderPath: row.folder_path,
+  folderName: row.folder_name,
+  status: row.status,
+  notCopied: JSON.parse(row.not_copied_json) as NotCopied,
+  madeFolders: JSON.parse(row.made_folders_json) as string[],
+  plainDisk: row.plain_disk === 1,
+  note: row.note_json === null ? null : (JSON.parse(row.note_json) as ChangeSet['note']),
+  createdAt: row.created_at,
+  decidedAt: row.decided_at,
+  textsRemovedAt: row.texts_removed_at,
+});
+
+const toInfo = (row: FileInfoRow): StoredFileInfo => ({
+  path: row.path,
+  kind: row.kind,
+  mode: row.mode,
+  digest: row.digest,
+  seenDigest: row.seen_digest,
+  leftOut: row.left_out === 1,
+  state: row.state,
+  problem: row.problem,
+  added: row.added,
+  removed: row.removed,
+  marks: JSON.parse(row.marks_json) as StoredFile['marks'],
+  by: JSON.parse(row.by_json) as StoredFile['by'],
+  checks: JSON.parse(row.checks_json) as StoredFile['checks'],
+  findings: JSON.parse(row.findings_json) as StoredFile['findings'],
+});
+const toFile = (row: FileRow): StoredFile => ({ ...toInfo(row), before: row.before_text, after: row.after_text });
+
+/** The tables of suggested changes. Decides nothing; several calls that belong together need a transaction. */
+export class ChangeStore {
+  constructor(private readonly db: DbClient) {}
+
+  set(id: string): StoredSet | null {
+    const row = this.db.get<SetRow>('SELECT * FROM change_sets WHERE id = ?', id);
+    return row ? toSet(row) : null;
+  }
+
+  openSet(threadId: string): StoredSet | null {
+    const row = this.db.get<SetRow>("SELECT * FROM change_sets WHERE thread_id = ? AND status = 'open'", threadId);
+    return row ? toSet(row) : null;
+  }
+
+  setsOf(threadId: string): StoredSet[] {
+    return this.db.all<SetRow>('SELECT * FROM change_sets WHERE thread_id = ? ORDER BY number', threadId).map(toSet);
+  }
+
+  /** Sets that are being written right now, or whose writing was interrupted. */
+  unfinished(): StoredSet[] {
+    return this.db
+      .all<SetRow>("SELECT * FROM change_sets WHERE status IN ('applying', 'undoing') ORDER BY number")
+      .map(toSet);
+  }
+
+  /** What is in a real folder, or partly, newest first, with the name of the conversation. */
+  written(): Array<StoredSet & { conversation: string | null; files: number }> {
+    return this.db
+      .all<SetRow & { title: string | null; files: number }>(
+        `SELECT s.*, t.title, (SELECT COUNT(*) FROM changed_files f WHERE f.set_id = s.id) AS files
+         FROM change_sets s LEFT JOIN threads t ON t.id = s.thread_id
+         WHERE s.status IN ('applying', 'applied', 'undoing') ORDER BY s.decided_at DESC, s.number DESC`,
+      )
+      .map((row) => ({ ...toSet(row), conversation: row.title, files: Number(row.files) }));
+  }
+
+  createSet(o: Pick<StoredSet, 'threadId' | 'runId' | 'folderPath' | 'folderName' | 'notCopied'> & { now: number }): string {
+    const id = crypto.randomUUID();
+    this.db.run(
+      `INSERT INTO change_sets (id, thread_id, run_id, folder_path, folder_name, status, not_copied_json, created_at)
+       VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`,
+      id, o.threadId, o.runId, o.folderPath, o.folderName, JSON.stringify(o.notCopied), o.now,
+    );
+    return id;
+  }
+
+  saveSet(set: StoredSet): void {
+    this.db.run(
+      `UPDATE change_sets SET run_id = ?, status = ?, not_copied_json = ?, made_folders_json = ?, plain_disk = ?,
+         note_json = ?, decided_at = ? WHERE id = ?`,
+      set.runId, set.status, JSON.stringify(set.notCopied), JSON.stringify(set.madeFolders), set.plainDisk ? 1 : 0,
+      set.note && JSON.stringify(set.note), set.decidedAt, set.id,
+    );
+  }
+
+  dropSet(id: string): void {
+    this.db.run('DELETE FROM change_sets WHERE id = ?', id);
+  }
+
+  infos(setId: string): StoredFileInfo[] {
+    return this.db.all<FileInfoRow>(`SELECT ${INFO} FROM changed_files WHERE set_id = ? ORDER BY path`, setId).map(toInfo);
+  }
+
+  files(setId: string): StoredFile[] {
+    return this.db.all<FileRow>('SELECT * FROM changed_files WHERE set_id = ? ORDER BY path', setId).map(toFile);
+  }
+
+  file(setId: string, path: string): StoredFile | null {
+    const row = this.db.get<FileRow>('SELECT * FROM changed_files WHERE set_id = ? AND path = ?', setId, path);
+    return row ? toFile(row) : null;
+  }
+
+  saveFile(setId: string, file: StoredFile): void {
+    this.db.run(
+      `INSERT OR REPLACE INTO changed_files (set_id, before_text, after_text, ${INFO})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      setId, file.before, file.after, file.path, file.kind, file.mode, file.digest, file.seenDigest, file.leftOut ? 1 : 0,
+      file.state, file.problem, file.added, file.removed, JSON.stringify(file.marks), JSON.stringify(file.by),
+      JSON.stringify(file.checks), JSON.stringify(file.findings),
+    );
+  }
+
+  dropFile(setId: string, path: string): void {
+    this.db.run('DELETE FROM changed_files WHERE set_id = ? AND path = ?', setId, path);
+  }
+
+  moveFile(from: string, to: string, path: string): void {
+    this.db.run('UPDATE changed_files SET set_id = ? WHERE set_id = ? AND path = ?', to, from, path);
+  }
+
+  moveAll(from: string, to: string): void {
+    this.db.run('UPDATE changed_files SET set_id = ? WHERE set_id = ?', to, from);
+  }
+
+  /** How many files of a set wait for the owner. */
+  waiting(setId: string): number {
+    return Number(
+      this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM changed_files WHERE set_id = ? AND left_out = 0', setId)!.n,
+    );
+  }
+
+  /** Deleted and new files of a set with the same text. */
+  moves(setId: string): Array<{ from: string; to: string }> {
+    const pairs = this.db.all<{ from: string; to: string }>(
+      `SELECT d.path AS "from", n.path AS "to" FROM changed_files d JOIN changed_files n
+         ON n.set_id = d.set_id AND n.kind = 'new' AND n.after_text = d.before_text AND n.left_out = d.left_out
+       WHERE d.set_id = ? AND d.kind = 'deleted' AND d.before_text <> '' ORDER BY d.path, n.path`,
+      setId,
+    );
+    const taken = new Set<string>();
+    return pairs.filter(({ from, to }) => {
+      if (taken.has(`-${from}`) || taken.has(`+${to}`)) return false;
+      taken.add(`-${from}`).add(`+${to}`);
+      return true;
+    });
+  }
+
+  /** The list of files stays, their texts go. */
+  removeTexts(decidedBefore: number, now: number): void {
+    this.db.transaction(() => {
+      const old = this.db.all<{ id: string }>(
+        `SELECT id FROM change_sets
+         WHERE status IN ('applied', 'undone') AND decided_at < ? AND texts_removed_at IS NULL`,
+        decidedBefore,
+      );
+      for (const { id } of old) {
+        this.db.run('UPDATE changed_files SET before_text = NULL, after_text = NULL WHERE set_id = ?', id);
+        this.db.run('UPDATE change_sets SET texts_removed_at = ? WHERE id = ?', now, id);
+      }
+    });
+  }
+}

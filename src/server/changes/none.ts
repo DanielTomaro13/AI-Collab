@@ -5,7 +5,8 @@ function notFound(): never {
   throw new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'These changes no longer exist.', status: 404 });
 }
 
-const NO_COPY: ChangeRun = {
+/** For a run that has no copy: its agents read the folder itself and change nothing. */
+export const NO_COPY: ChangeRun = {
   dir: null,
   problem: null,
   changed: () => [],
