@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { renderSafeMarkdown } from '../lib/markdown.js';
+import type { StepRef } from '../lib/work.js';
 
 export interface FullscreenContent {
   kind: 'code' | 'table' | 'markdown';
@@ -8,6 +9,8 @@ export interface FullscreenContent {
   tableHtml?: string;
   markdown?: string;
   messageId?: string;
+  /** Shown with its facts and controls instead of the text alone. */
+  step?: StepRef;
 }
 
 interface MarkdownViewProps {

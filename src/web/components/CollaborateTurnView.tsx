@@ -27,6 +27,7 @@ import { PlanCard, type PlanWait } from './PlanCard.js';
 import { TeamProgressCard } from './TeamProgressCard.js';
 import { TeamworkDetails } from './TeamworkDetails.js';
 import { VerdictBanner } from './VerdictBanner.js';
+import { RunWorkSection, WorkStrip } from './WorkView.js';
 
 interface CollaborateTurnViewProps {
   run: RunRecord;
@@ -234,6 +235,14 @@ export function CollaborateTurnView({
           </span>
           <ChevronIcon size={18} className="chevron" />
         </button>
+      )}
+
+      {!hasDetails && !unfinishedMerge && (
+        <WorkStrip run={run} messages={messages} onExpand={onExpand} />
+      )}
+
+      {teamworkOpen && (
+        <RunWorkSection run={run} messages={messages} workItems={workItems} onExpand={onExpand} />
       )}
 
       {teamworkOpen && hasDetails && (

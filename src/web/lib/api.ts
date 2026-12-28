@@ -22,6 +22,7 @@ import type {
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import type { WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 
 export class ApiClientError extends Error {
   readonly code: string;
@@ -245,6 +246,29 @@ export const api = {
     return { providers: res.providers ?? [] };
   },
 
+  // Who does what
+  getWorkload(scope: { days: WorkloadDays } | { threadId: string }): Promise<WorkloadOverview> {
+    const query =
+      'days' in scope ? `days=${scope.days}` : `threadId=${encodeURIComponent(scope.threadId)}`;
+    return apiFetch(`/api/workload?${query}`);
+  },
+
+  async setWorkShare(provider: ProviderId, share: WorkShare): Promise<WorkloadOverview['shares']> {
+    const res = await apiFetch<Pick<WorkloadOverview, 'shares'>>(`/api/workload/share/${provider}`, {
+      method: 'PUT',
+      body: JSON.stringify({ share }),
+    });
+    return res.shares;
+  },
+
+  /** Hands a part of a team plan to another agent. The events of the run show what happens then. */
+  assignWork(runId: string, workItemId: string, owner: ProviderId): Promise<{ ok: boolean }> {
+    return apiFetch(
+      `/api/runs/${encodeURIComponent(runId)}/work-items/${encodeURIComponent(workItemId)}/assign`,
+      { method: 'POST', body: JSON.stringify({ owner }) }
+    );
+  },
+
   // Auth & Pairing
   getAuthStatus(): Promise<AuthStatusResponse> {
     return apiFetch('/api/auth/status');
@@ -391,7 +415,7 @@ export const api = {
     });
   },
 
-  stopRun(runId: string, agentId?: ProviderId): Promise<{ ok: boolean }> {
+  stopRun(runId: string, agentId?: ProviderId): Promise<{ ok: boolean; cancelled?: boolean }> {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/stop`, {
       method: 'POST',
       body: JSON.stringify(agentId ? { agentId } : {}),

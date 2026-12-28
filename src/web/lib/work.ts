@@ -1,0 +1,599 @@
+import type { CSSProperties } from 'react';
+import {
+  PROVIDER_IDS,
+  type MessageRecord,
+  type ProviderId,
+  type RelayStepConfig,
+  type RunMode,
+  type RunRecord,
+  type WorkItemRecord,
+} from '../../shared/types.js';
+import type { UsageOverview } from '../../shared/usage.js';
+import {
+  measureWork,
+  workKindOf,
+  type ActiveRun,
+  type ActiveStep,
+  type WorkKind,
+  type WorkloadOverview,
+} from '../../shared/workload.js';
+import { describeLatestActivity } from './access.js';
+import { ApiClientError } from './api.js';
+import {
+  AGENT_META,
+  formatClock,
+  isRunActive,
+  joinNames,
+  type TeamAgentLiveStatus,
+} from './format.js';
+import { countWords, visibleText } from './readable.js';
+import { buildTeamSections } from './team.js';
+import { highestWarning, toPercent } from './usage.js';
+
+/** One thing an agent did in a run. */
+export interface WorkStep {
+  /** The message it wrote. */
+  id: string;
+  agentId: ProviderId;
+  kind: WorkKind;
+  /** Title of the part or the role in a relay, when there is one. */
+  title: string | null;
+  workItemId: string | null;
+  start: number;
+  /** Null while it goes on, and when a restart cut it off at an unknown moment. */
+  end: number | null;
+  state: 'working' | 'done' | 'failed' | 'stopped';
+  words: number;
+  message: MessageRecord;
+}
+
+/** Points at what an agent did in a run. Without a message: at what it does now or does next. */
+export interface StepRef {
+  runId: string;
+  agentId: ProviderId;
+  messageId: string | null;
+}
+
+/**
+ * Sizes for work.css. React sets them through the style object of the element, which the page's
+ * content policy allows; a `style` attribute in the markup would be blocked.
+ */
+export function cssVars(values: Record<string, number>): CSSProperties {
+  return Object.fromEntries(
+    Object.entries(values).map(([name, value]) => [`--${name}`, Number(value.toFixed(4))]),
+  ) as CSSProperties;
+}
+
+/** Finished messages keep their identity, so their words are counted once. */
+const wordCache = new WeakMap<MessageRecord, number>();
+
+function wordsOf(message: MessageRecord): number {
+  let words = wordCache.get(message);
+  if (words === undefined) {
+    words = countWords(visibleText(message));
+    wordCache.set(message, words);
+  }
+  return words;
+}
+
+/** The steps of a run in the order they started. */
+export function buildRunSteps(
+  run: RunRecord,
+  messages: MessageRecord[],
+  workItems: WorkItemRecord[] = [],
+): WorkStep[] {
+  const runItems = workItems.filter((item) => item.runId === run.id);
+  const partOf = new Map(
+    buildTeamSections(runItems, messages).sections.flatMap((section) =>
+      section.drafts.map((draft) => [draft.id, section] as const),
+    ),
+  );
+  return messages
+    .flatMap((message): WorkStep[] => {
+      const kind = workKindOf(message.kind);
+      if (!message.agentId || !AGENT_META[message.agentId] || !kind) return [];
+      // An answer that was copied from an earlier run took no time here.
+      if (message.status === 'completed' && message.latencyMs === null) return [];
+      const working = message.status === 'streaming';
+      const part = partOf.get(message.id);
+      return [
+        {
+          id: message.id,
+          agentId: message.agentId,
+          kind,
+          title: part?.title ?? (run.mode === 'relay' ? message.stepRoleLabel : null),
+          workItemId: part?.id ?? null,
+          start: message.createdAt,
+          end: working || message.latencyMs === null ? null : message.createdAt + message.latencyMs,
+          state: working
+            ? 'working'
+            : message.status === 'completed'
+              ? 'done'
+              : message.status === 'error'
+                ? 'failed'
+                : 'stopped',
+          words: wordsOf(message),
+          message,
+        },
+      ];
+    })
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Until when a step reaches on the time line. */
+export function endOf(step: WorkStep, now: number): number {
+  return step.state === 'working' ? Math.max(step.start, now) : (step.end ?? step.start);
+}
+
+// ---------------------------------------------------------------------------
+// Words
+// ---------------------------------------------------------------------------
+
+interface KindWords {
+  /** Fits on a bar. */
+  short: string;
+  /** While it goes on. */
+  doing: string;
+  /** When it is done, as part of a sentence. */
+  did: string;
+  /** What kind of work it is, for a list of times. */
+  name: string;
+}
+
+const KIND_WORDS: Record<WorkKind, KindWords> = {
+  answer: { short: 'Answer', doing: 'Answering', did: 'answered', name: 'answering' },
+  plan: { short: 'Plan', doing: 'Making the plan', did: 'made the plan', name: 'planning' },
+  part: { short: 'Write', doing: 'Writing', did: 'wrote', name: 'writing' },
+  question: {
+    short: 'Help',
+    doing: 'Answering a teammate',
+    did: 'answered a teammate',
+    name: 'helping teammates',
+  },
+  review: {
+    short: 'Check',
+    doing: "Checking the others' work",
+    did: "checked the others' work",
+    name: 'checking',
+  },
+  revision: { short: 'Fix', doing: 'Fixing', did: 'fixed', name: 'fixing' },
+  merge: {
+    short: 'Final',
+    doing: 'Writing the final answer',
+    did: 'wrote the final answer',
+    name: 'final answers',
+  },
+};
+
+const DRAFT_WORDS: KindWords = {
+  short: 'Draft',
+  doing: 'Writing a draft',
+  did: 'wrote a draft',
+  name: 'writing drafts',
+};
+
+export function kindWords(kind: WorkKind, mode?: RunMode): KindWords {
+  return kind === 'answer' && mode === 'council' ? DRAFT_WORDS : KIND_WORDS[kind];
+}
+
+type Described = { kind: WorkKind; title: string | null };
+
+const withTitle = (words: string, step: Described) =>
+  step.title ? `${words} “${step.title}”` : step.kind === 'part' ? `${words} its part` : words;
+
+/** `Writing “Budget”` */
+export function describeDoing(step: Described, mode?: RunMode): string {
+  return withTitle(kindWords(step.kind, mode).doing, step);
+}
+
+const NEXT_WORDS: Partial<Record<WorkKind, string>> = {
+  merge: 'the final answer',
+  review: "checking the others' work",
+};
+
+/** `Next: “Marketing”. Waits for Claude (“Budget”)` */
+export function describeNext(step: Pick<ActiveStep, 'kind' | 'title' | 'waitsFor'>): string {
+  const what = step.title ? `“${step.title}”` : (NEXT_WORDS[step.kind] ?? 'its part');
+  if (step.waitsFor.length === 0) return `Next: ${what}`;
+  const whom = step.waitsFor.map(
+    ({ agentId, title }) => AGENT_META[agentId].name + (title ? ` (“${title}”)` : ''),
+  );
+  return `Next: ${what}. Waits for ${joinNames(whom)}`;
+}
+
+/** Label of a bar: what the agent did, in one short word. In a relay the owner chose the words. */
+export function barLabel(step: Described, mode: RunMode): string {
+  return mode === 'relay' && step.title ? step.title : kindWords(step.kind, mode).short;
+}
+
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** One sentence on what an agent did in a run: `Made the plan and wrote “Budget”`. */
+export function describeWork(steps: readonly WorkStep[], mode: RunMode): string {
+  const did = steps
+    .filter((s) => s.state === 'done')
+    .map((s) => withTitle(kindWords(s.kind, mode).did, s));
+  const parts = [...new Set(did)];
+  const unfinished = steps.filter((s) => s.state === 'failed' || s.state === 'stopped');
+  const worked = (step: WorkStep) =>
+    steps.some((s) => s.state === 'done' && s.kind === step.kind && s.title === step.title);
+  const given = [
+    ...new Set(
+      unfinished.filter((s) => !worked(s)).map((s) => withTitle(kindWords(s.kind, mode).name, s)),
+    ),
+  ];
+  if (given.length > 0) parts.push(`did not finish ${joinNames(given)}`);
+  const tries = unfinished.filter(worked).length;
+  const after =
+    tries === 0 ? '' : ` after ${tries === 1 ? 'a try' : `${tries} tries`} that did not work`;
+  return parts.length === 0 ? 'Did nothing here' : capital(joinNames(parts)) + after;
+}
+
+/** `42 s`, `3 min 5 s`, `12 min`, `2 h 14 min` */
+export function formatSpan(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 1) return ms > 0 ? 'under 1 s' : '0 s';
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 600) {
+    const rest = seconds % 60;
+    return `${Math.floor(seconds / 60)} min${rest > 0 ? ` ${rest} s` : ''}`;
+  }
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} h${rest > 0 ? ` ${rest} min` : ''}`;
+}
+
+/** How long a step took. After a restart in the middle of it nobody knows. */
+export function describeLength(step: WorkStep, now: number): string {
+  if (step.end === null && step.state !== 'working') return 'Not known';
+  return formatSpan(endOf(step, now) - step.start);
+}
+
+export function formatCount(count: number, one: string, many = `${one}s`): string {
+  return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
+}
+
+// ---------------------------------------------------------------------------
+// The time line
+// ---------------------------------------------------------------------------
+
+export interface TimeScale {
+  /** Where a moment is, from 0 to 1. */
+  at: (ms: number) => number;
+  ticks: Array<{ at: number; ms: number }>;
+  /** Long stretches in which nobody worked. They are drawn short. */
+  pauses: Array<{ at: number; ms: number }>;
+  /** How long the run took so far, without those pauses. */
+  lengthMs: number;
+}
+
+const NICE_SECONDS = [
+  5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 2700, 3600, 5400,
+  7200, 10_800, 14_400, 21_600, 43_200, 86_400,
+];
+
+const TICK_SECONDS = [
+  5, 10, 15, 30, 60, 120, 180, 300, 600, 900, 1800, 3600, 7200, 14_400, 28_800,
+];
+
+const PAUSE_WIDTH = 0.05;
+const SHORTEST_PAUSE_MS = 20_000;
+
+function mergeSpans(spans: ReadonlyArray<[number, number]>): Array<[number, number]> {
+  const merged: Array<[number, number]> = [];
+  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  return merged;
+}
+
+/**
+ * Fits a run into the width of a time line. While it goes on, the line ends at a round time a bit
+ * later, so the bars grow and do not all shrink every second. When nobody worked for long, such as
+ * between a run and a retry on the next day, that pause is cut out.
+ */
+export function buildTimeScale(
+  steps: readonly WorkStep[],
+  opts: { start: number; now: number; live: boolean },
+): TimeScale {
+  const spans = steps.map((s): [number, number] => [s.start, endOf(s, opts.now)]);
+  const start = Math.min(opts.start, ...spans.map(([from]) => from));
+  const edges = [start, ...(opts.live ? [opts.now] : [])].map((ms): [number, number] => [ms, ms]);
+  const busy = mergeSpans([...edges, ...spans]);
+  const worked = busy.reduce((ms, [from, to]) => ms + to - from, 0);
+  const longest = Math.max(SHORTEST_PAUSE_MS, worked * 0.3);
+
+  const cuts = busy.slice(1).flatMap(([from], i) => {
+    const before = busy[i]![1];
+    return from - before > longest ? [{ from: before, to: from }] : [];
+  });
+  const end = busy.at(-1)![1];
+  const kept = end - start - cuts.reduce((ms, cut) => ms + cut.to - cut.from, 0);
+  const total = Math.max(1000, opts.live ? niceLength(kept) : kept);
+  const scale = (1 - PAUSE_WIDTH * cuts.length) / total;
+
+  const at = (ms: number): number => {
+    let position = 0;
+    let from = start;
+    for (const cut of cuts) {
+      if (ms <= cut.from) break;
+      position += (cut.from - from) * scale;
+      position += PAUSE_WIDTH * Math.min(1, (ms - cut.from) / (cut.to - cut.from));
+      from = cut.to;
+      if (ms < cut.to) return position;
+    }
+    return Math.min(1, Math.max(0, position + (ms - from) * scale));
+  };
+
+  const firstCut = cuts[0]?.from ?? Infinity;
+  const step = (TICK_SECONDS.find((s) => total / (s * 1000) <= 4.5) ?? 86_400) * 1000;
+  const ticks: TimeScale['ticks'] = [];
+  for (let ms = 0; ms <= total && start + ms <= firstCut; ms += step) {
+    ticks.push({ at: at(start + ms), ms });
+  }
+  return {
+    at,
+    ticks,
+    pauses: cuts.map((cut) => ({ at: at(cut.from) + PAUSE_WIDTH / 2, ms: cut.to - cut.from })),
+    lengthMs: kept,
+  };
+}
+
+function niceLength(ms: number): number {
+  const seconds = ms / 1000;
+  const nice = NICE_SECONDS.find((s) => s >= seconds * 1.02);
+  return nice ? nice * 1000 : Math.ceil(seconds / 86_400) * 86_400_000;
+}
+
+/** Steps of one agent that ran at the same time go on lines of their own. */
+export function stackSteps(steps: readonly WorkStep[], now: number): WorkStep[][] {
+  const lines: WorkStep[][] = [];
+  for (const step of steps) {
+    const line = lines.find((l) => endOf(l.at(-1)!, now) <= step.start);
+    if (line) line.push(step);
+    else lines.push([step]);
+  }
+  return lines;
+}
+
+// ---------------------------------------------------------------------------
+// How much
+// ---------------------------------------------------------------------------
+
+export const MEASURES = ['time', 'text', 'steps'] as const;
+export type Measure = (typeof MEASURES)[number];
+
+export interface AgentAmount {
+  agentId: ProviderId;
+  workingMs: number;
+  words: number;
+  steps: number;
+}
+
+export function valueOf(amount: AgentAmount, measure: Measure): number {
+  if (measure === 'time') return amount.workingMs;
+  return measure === 'text' ? amount.words : amount.steps;
+}
+
+export function formatAmount(value: number, measure: Measure): string {
+  if (measure === 'time') return formatSpan(value);
+  return formatCount(value, measure === 'text' ? 'word' : 'step');
+}
+
+export function measureRun(
+  steps: readonly WorkStep[],
+  agents: readonly ProviderId[],
+  now: number,
+): AgentAmount[] {
+  return agents.map((agentId) => {
+    const own = steps.filter((s) => s.agentId === agentId);
+    const spans = own.map((s) => ({ kind: s.kind, start: s.start, end: endOf(s, now) }));
+    return {
+      agentId,
+      workingMs: measureWork(spans).workingMs,
+      words: own.reduce((n, s) => n + s.words, 0),
+      steps: own.filter((s) => s.state !== 'working').length,
+    };
+  });
+}
+
+const ONLY_ONE: Record<Measure, string> = {
+  time: 'worked here',
+  text: 'wrote something',
+  steps: 'finished a step',
+};
+
+const OF_WHAT: Record<Measure, string> = {
+  time: 'of the working time',
+  text: 'of the text',
+  steps: 'of the steps',
+};
+
+/** The picture in one sentence. */
+export function describeAmounts(amounts: readonly AgentAmount[], measure: Measure): string | null {
+  const active = amounts.filter((a) => valueOf(a, measure) > 0);
+  const total = active.reduce((n, a) => n + valueOf(a, measure), 0);
+  if (total === 0) return null;
+  const ranked = [...active].sort((a, b) => valueOf(b, measure) - valueOf(a, measure));
+  const top = ranked[0]!;
+  const name = AGENT_META[top.agentId].name;
+  if (ranked.length === 1) return `Only ${name} ${ONLY_ONE[measure]}.`;
+  if (valueOf(ranked.at(-1)!, measure) >= valueOf(top, measure) * 0.9) {
+    return ranked.length === 2 ? 'Both did about the same.' : 'All did about the same.';
+  }
+  const share = Math.round((valueOf(top, measure) / total) * 100);
+  return `${name} did the most: ${share}% ${OF_WHAT[measure]}.`;
+}
+
+export interface WorkRow {
+  agentId: ProviderId;
+  role: string | null;
+  status: TeamAgentLiveStatus | null;
+  /** What the agent does or did, as a sentence. */
+  text: string;
+  detail: string | null;
+  time: string | null;
+}
+
+const STATUS_OF_STEP: Record<WorkStep['state'], TeamAgentLiveStatus> = {
+  working: 'streaming',
+  done: 'done',
+  failed: 'error',
+  stopped: 'error',
+};
+
+/** What each agent of a run does or did, for every kind of run. */
+export function describeRows(
+  run: RunRecord,
+  steps: readonly WorkStep[],
+  opts: { live: boolean; now: number },
+): WorkRow[] {
+  const planned = run.mode === 'relay' ? readRelay(run).slice(steps.length) : [];
+  return agentsOfRun(run, steps).map((agentId) => {
+    const own = steps.filter((s) => s.agentId === agentId);
+    const base = { agentId, role: null, detail: null, time: null };
+    if (!opts.live) return { ...base, status: null, text: describeWork(own, run.mode) };
+    const working = own.find((s) => s.state === 'working');
+    if (working) {
+      return {
+        ...base,
+        status: 'streaming',
+        text: describeDoing(working, run.mode),
+        detail:
+          describeLatestActivity(working.message) ??
+          (working.words > 0 ? formatCount(working.words, 'word') : 'Thinking'),
+        time: formatClock(opts.now - working.start),
+      };
+    }
+    const next = planned.find((s) => s.agentId === agentId);
+    if (next) return { ...base, status: 'waiting', text: `Next: “${next.role}”` };
+    const latest = own.at(-1);
+    if (!latest) return { ...base, status: 'waiting', text: 'Waits for its turn' };
+    return { ...base, status: STATUS_OF_STEP[latest.state], text: describeWork(own, run.mode) };
+  });
+}
+
+export function describeProgress(words: number): string {
+  return words > 0 ? `${formatCount(words, 'word')} so far` : 'Thinking';
+}
+
+function readRelay(run: RunRecord): RelayStepConfig[] {
+  const steps = run.configSnapshot?.relayConfig;
+  return Array.isArray(steps) ? (steps as RelayStepConfig[]) : [];
+}
+
+/** Agents in their usual order that belong in a run's picture. */
+export function agentsOfRun(run: RunRecord, steps: readonly WorkStep[]): ProviderId[] {
+  const ids = new Set<ProviderId>(steps.map((s) => s.agentId));
+  if (isRunActive(run.status)) for (const id of run.selectedAgents) ids.add(id);
+  return PROVIDER_IDS.filter((id) => ids.has(id));
+}
+
+// ---------------------------------------------------------------------------
+// The work screen
+// ---------------------------------------------------------------------------
+
+/** Agents that are answering in the open conversation. */
+export function countWorking(messages: readonly MessageRecord[]): number {
+  return new Set(messages.flatMap((m) => (m.status === 'streaming' && m.agentId ? [m.agentId] : [])))
+    .size;
+}
+
+/** Changes when a step starts or ends or a part gets another owner, not with every word. */
+export function describeChange(
+  messages: readonly MessageRecord[],
+  workItems: readonly WorkItemRecord[],
+): string {
+  return [
+    ...messages.flatMap((m) => (m.agentId ? [`${m.id}:${m.status}`] : [])),
+    ...workItems.map((w) => `${w.id}:${w.owner}:${w.status}`),
+  ].join();
+}
+
+const RUN_NAMES: Record<RunMode, string> = {
+  parallel: 'Side by side',
+  council: 'Council',
+  relay: 'Relay',
+  collaborate: 'Team',
+};
+
+/** `Team`, or what the run waits for when it needs the owner. */
+export function describeRun(run: ActiveRun): { mode: string; needsYou: string | null } {
+  const alone = run.mode === 'parallel' && run.steps.length <= 1;
+  return {
+    mode: alone ? 'One agent' : RUN_NAMES[run.mode],
+    needsYou:
+      run.status === 'waiting_steer'
+        ? 'Waits for you to check the plan'
+        : run.status === 'paused_on_error'
+          ? 'Waits for you: a step did not work'
+          : null,
+  };
+}
+
+/** The kinds of work an agent did, the longest first: `writing 12 min, checking 4 min`. */
+export function describeKinds(work: WorkloadOverview['agents'][number]): string {
+  return (Object.entries(work.byKind) as Array<[WorkKind, { workingMs: number }]>)
+    .filter(([, { workingMs }]) => workingMs >= 500)
+    .sort(([, a], [, b]) => b.workingMs - a.workingMs)
+    .map(([kind, { workingMs }]) => `${KIND_WORDS[kind].name} ${formatSpan(workingMs)}`)
+    .join(', ');
+}
+
+const DAY_STEPS_MIN = [1, 2, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720];
+
+/** Lines of the chart per day: zero, one in the middle and one above the longest day. */
+export function dayAxis(longestMs: number): number[] {
+  const minutes = longestMs / 60_000;
+  const step = DAY_STEPS_MIN.find((s) => s * 2 >= minutes) ?? Math.ceil(minutes / 2 / 60) * 60;
+  return [0, step * 60_000, step * 120_000];
+}
+
+/** `Tue 22 Dec` in the phone's own words. The name of the day comes from the Mac's calendar. */
+export function formatDay(day: string, style: 'short' | 'date' | 'long' = 'long'): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    ...(style === 'date' ? {} : { weekday: 'short' }),
+    ...(style === 'short' ? {} : { day: 'numeric', month: 'short' }),
+  });
+}
+
+/** Who else could do a part, and what each of them is busy with. */
+export interface Helper {
+  agentId: ProviderId;
+  note: string;
+}
+
+export function listHelpers(opts: {
+  ready: readonly ProviderId[];
+  except: ProviderId;
+  active: ReadonlyArray<Described & { agentId: ProviderId; state: string }>;
+  usage: UsageOverview | null;
+}): Helper[] {
+  return opts.ready
+    .filter((id) => id !== opts.except)
+    .map((agentId) => {
+      const busy = opts.active.find((s) => s.agentId === agentId && s.state === 'working');
+      const full = highestWarning(opts.usage, agentId);
+      const notes = [busy ? describeDoing(busy) : 'Free now'];
+      if (full?.utilization) notes.push(`${toPercent(full.utilization)}% of its limit used`);
+      return { agentId, note: notes.join(' · ') };
+    });
+}
+
+/** What went wrong when a part was handed over, in words that help. */
+export function describeAssignError(err: unknown): string {
+  if (err instanceof ApiClientError) {
+    if (err.status === 404) return 'This part is not there any more. Nothing was changed.';
+    if (err.status === 409) {
+      return err.code.startsWith('HTTP_')
+        ? 'This part cannot be handed over any more. Nothing was changed.'
+        : err.message;
+    }
+    if (err.status === 0) return err.message;
+  }
+  return 'Could not hand this over. Try again.';
+}

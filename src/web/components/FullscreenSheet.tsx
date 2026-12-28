@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useSheet } from '../lib/hooks.js';
 import { sanitizeTableHtml } from '../lib/markdown.js';
 import { CloseIcon, CopyIcon } from './Icons.js';
@@ -8,9 +8,11 @@ interface FullscreenSheetProps {
   item: FullscreenContent | null;
   onClose: () => void;
   onToast: (msg: string) => void;
+  /** What to show for a step of an agent. */
+  children?: ReactNode;
 }
 
-export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps) {
+export function FullscreenSheet({ item, onClose, onToast, children }: FullscreenSheetProps) {
   const dialogRef = useSheet(item !== null);
   const [wrapLines, setWrapLines] = useState(false);
 
@@ -80,7 +82,8 @@ export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps
             dangerouslySetInnerHTML={{ __html: sanitizedTableHtml }}
           />
         )}
-        {item?.kind === 'markdown' && (
+        {item?.step && children}
+        {item?.kind === 'markdown' && !item.step && (
           <div className="fullscreen-markdown">
             {item.markdown?.trim() ? (
               <MarkdownView content={item.markdown} onToast={onToast} />
