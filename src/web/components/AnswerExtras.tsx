@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Citation, ToolActivity } from '../../shared/access.js';
 import { summarizeActivity, toSafeLinks } from '../lib/access.js';
-import { BlockedIcon, ChevronIcon, FileIcon, GlobeIcon } from './Icons.js';
+import { BlockedIcon, ChevronIcon, EditIcon, FileIcon, GlobeIcon } from './Icons.js';
 
 const SHOWN_SEARCHES = 3;
 const SHOWN_SOURCES = 4;
@@ -10,8 +10,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** What an agent searched, read or was refused while it answered. */
 export function UsedList({ activity }: { activity: readonly ToolActivity[] | undefined }) {
-  const { searches, files, lookups, other, problems } = summarizeActivity(activity);
-  if (searches.length + files.length + lookups.length + other.length + problems.length === 0) {
+  const { searches, files, changed, lookups, other, problems } = summarizeActivity(activity);
+  if (searches.length + files.length + changed.length + lookups.length + other.length + problems.length === 0) {
     return null;
   }
 
@@ -38,6 +38,13 @@ export function UsedList({ activity }: { activity: readonly ToolActivity[] | und
           items={files}
         />
       )}
+      {changed.length > 0 && (
+        <UsedDetails
+          icon={<EditIcon size={14} />}
+          summary={`Changed ${plural(changed.length, 'file')} in the copy`}
+          items={changed}
+        />
+      )}
       {lookups.length > 0 && (
         <UsedDetails
           icon={<FileIcon size={14} />}
@@ -50,11 +57,11 @@ export function UsedList({ activity }: { activity: readonly ToolActivity[] | und
           <span>Used: {other.join(', ')}</span>
         </p>
       )}
-      {problems.map(({ text, outcome }, i) => (
+      {problems.map(({ text, outcome, note }, i) => (
         <p key={`${text}-${i}`} className="used-line refused">
           <BlockedIcon size={14} />
           <span>
-            Tried to {text}. {outcome === 'refused' ? 'This was not allowed.' : 'It did not work.'}
+            Tried to {text}. {note ?? (outcome === 'refused' ? 'This was not allowed.' : 'It did not work.')}
           </span>
         </p>
       ))}
