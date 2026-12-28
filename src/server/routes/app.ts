@@ -1383,6 +1383,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ ok: true, run });
   });
 
+  app.post('/api/runs/:id/plan/hold', authed, (c) => {
+    engine.holdPlan(c.req.param('id'));
+    return c.json({ ok: true });
+  });
+
   app.post('/api/runs/:id/work-items/:itemId/assign', authed, async (c) => {
     const { owner } = await parseJsonBody(c, AssignWorkSchema);
     const workItem = await engine.assignWorkItem(c.req.param('id'), c.req.param('itemId'), owner);

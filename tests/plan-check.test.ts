@@ -10,7 +10,7 @@ type Engine = Awaited<ReturnType<typeof bootEngine>>;
 interface ThreadDetail {
   runs: RunRecord[];
   workItems: WorkItemRecord[];
-  planWaiting: { runId: string; deadlineMs: number; participants: string[] } | null;
+  planWaiting: { runId: string; deadlineMs: number | null; participants: string[] } | null;
 }
 
 /** Starts a team run and returns once its plan waits for an answer. */
@@ -105,6 +105,40 @@ describe('when a team plan waits', () => {
     expect((await t.finish(run.id)).status).toBe('completed');
     expect(approvals(t, run.id)).toMatchObject([{ by: 'user', solo: false }]);
     expect(t.of('subtask')).toHaveLength(3);
+  });
+});
+
+describe('while the user is busy with the plan', () => {
+  const hold = (t: Engine, runId: string) =>
+    t.api<{ ok?: boolean; error?: { message: string } }>(`/api/runs/${runId}/plan/hold`, 'POST', {});
+
+  it('the team waits for as long as it takes, on every device', async () => {
+    const t = await bootEngine({ planTimeoutMs: 80 });
+    const run = await startWaiting(t);
+    expect((await hold(t, run.id)).status).toBe(200);
+    expect((await hold(t, run.id)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(approvals(t, run.id)).toEqual([]);
+
+    expect(await detail(t, run.threadId)).toMatchObject({
+      planWaiting: { runId: run.id, deadlineMs: null, participants: AGENTS },
+      runs: [{ status: 'waiting_steer' }],
+    });
+    const told = t.events(run.id, 'team.plan.waiting').map((e) => e.payload);
+    expect(told).toHaveLength(2);
+    expect(told[1]).toEqual({ ...told[0], deadlineMs: null });
+
+    expect((await answer(t, run.id, { action: 'approve' })).status).toBe(200);
+    expect((await t.finish(run.id)).status).toBe('completed');
+  });
+
+  it('says so when the team has already started', async () => {
+    const t = await bootEngine({ planTimeoutMs: 30 });
+    const run = await startWaiting(t);
+    await t.finish(run.id);
+    const late = await hold(t, run.id);
+    expect(late.status).toBe(409);
+    expect(late.body.error!.message).toMatch(/^The time to answer was up/);
   });
 });
 
@@ -259,7 +293,7 @@ describe('two things at the same moment', () => {
     const outcomes = new Set<string>();
     for (const timerFirst of [false, true, false, true]) {
       const run = await startWaiting(t);
-      const { deadlineMs } = t.server.engine.getPlanWaiting(run.threadId) ?? { deadlineMs: Date.now() };
+      const deadlineMs = t.server.engine.getPlanWaiting(run.threadId)?.deadlineMs ?? Date.now();
       // Blocks the event loop, so timer and answer are both due when it is free again.
       while (Date.now() <= deadlineMs);
       if (timerFirst) await new Promise((r) => setTimeout(r, 0));

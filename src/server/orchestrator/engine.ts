@@ -532,12 +532,15 @@ type PlanWaitOutcome =
 
 /** A team plan that waits for the user's answer. */
 interface PlanWait {
-  readonly deadlineMs: number;
+  /** When the team starts by itself. Null when it waits for as long as the user needs. */
+  deadlineMs: number | null;
   readonly plan: TeamPlan;
   /** The agents that may own a subtask. */
   readonly participants: ProviderId[];
   /** An answer is being checked. The deadline waits for it, because the user was in time. */
   answering: boolean;
+  /** Takes the deadline away. */
+  readonly hold: () => void;
   /** Ends the wait. Only the first call counts. */
   readonly settle: (outcome: PlanWaitOutcome) => void;
 }
@@ -3694,7 +3697,10 @@ export class OrchestrationEngine {
     return planCheck === 'always' || handle.quality === 'deep' || Boolean(plan.questions?.length);
   }
 
-  /** Waits until the user answers, the deadline passes or the run is stopped, whichever is first. */
+  /**
+   * Waits until the user answers, the deadline passes or the run is stopped, whichever is first.
+   * Once the user has begun to answer there is no deadline.
+   */
   private waitForPlanAnswer(
     handle: ActiveRunHandle,
     plan: TeamPlan,
@@ -3714,6 +3720,10 @@ export class OrchestrationEngine {
         plan,
         participants,
         answering: false,
+        hold: () => {
+          clearTimeout(timer);
+          wait.deadlineMs = null;
+        },
         settle: (outcome) => {
           if (handle.planWait !== wait) return;
           handle.planWait = null;
@@ -3751,12 +3761,32 @@ export class OrchestrationEngine {
   /** The plan of this conversation that waits for an answer, for a page that was just loaded. */
   getPlanWaiting(
     threadId: string,
-  ): { runId: string; deadlineMs: number; participants: ProviderId[] } | null {
+  ): { runId: string; deadlineMs: number | null; participants: ProviderId[] } | null {
     for (const { runId, threadId: owner, planWait } of this.activeRuns.values()) {
       if (owner !== threadId || !planWait) continue;
       return { runId, deadlineMs: planWait.deadlineMs, participants: [...planWait.participants] };
     }
     return null;
+  }
+
+  /** The user is busy with the plan, so the team does not start before the answer. */
+  holdPlan(runId: string): void {
+    const handle = this.activeRuns.get(runId);
+    const wait = handle?.planWait;
+    if (!handle || !wait) throw this.planNotWaiting(runId, handle);
+    if (wait.deadlineMs === null) return;
+    wait.hold();
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId,
+      type: 'team.plan.waiting',
+      payload: {
+        plan: wait.plan,
+        workItems: this.repo.listWorkItemsByRun(runId),
+        deadlineMs: null,
+        participants: wait.participants,
+      },
+    });
   }
 
   /** The user's answer to a waiting team plan. */
@@ -3812,7 +3842,7 @@ export class OrchestrationEngine {
         note = await this.guardNote(run, answers, { planDecision: decision.action });
       } catch (err) {
         wait.answering = false;
-        if (Date.now() >= wait.deadlineMs) wait.settle({ by: 'timeout' });
+        if (wait.deadlineMs !== null && Date.now() >= wait.deadlineMs) wait.settle({ by: 'timeout' });
         throw err;
       }
       // Stop does not wait for the check above.
