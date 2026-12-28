@@ -19,15 +19,16 @@
 (allow default)
 
 ;; 1. Block all filesystem writes globally, then allow only narrow targets.
-;;    The project folder stays closed for writing even when it is in the
-;;    folder for temporary files.
+;;    The project folder and the copies of project folders stay closed for
+;;    writing even when they are in the folder for temporary files.
 (deny file-write*)
 (allow file-write*
   (subpath (param "TMP_DIR"))
   (literal "/dev/null")
   (literal "/dev/tty"))
 (deny file-write*
-  (subpath (param "PROJECT_DIR")))
+  (subpath (param "PROJECT_DIR"))
+  (subpath (param "COPIES_DIR")))
 (allow file-write*
   (subpath (param "SANDBOX_DIR"))
   (subpath (param "PROVIDER_WRITE_DIR"))
@@ -108,9 +109,15 @@
 (deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "REPO_DIR")))
 
-;; 3. Open the project folder of this turn. The CLIs look up every folder on
-;;    the way to it, so stat() works there. Its neighbours are closed, except
-;;    hidden folders and Library when it is directly in the home folder.
+;;    Copies of project folders belong to other runs. Section 3 opens the one
+;;    of this turn. stat() keeps working on the way to it.
+(deny file-read-data file-read-xattr
+  (subpath (param "COPIES_DIR")))
+
+;; 3. Open the project folder of this turn, or the copy of it. The CLIs look up
+;;    every folder on the way to it, so stat() works there. Its neighbours are
+;;    closed, except hidden folders and Library when it is directly in the home
+;;    folder.
 (allow file-read-metadata
   (subpath (param "PROJECT_TOP_DIR")))
 (deny file-read-data
