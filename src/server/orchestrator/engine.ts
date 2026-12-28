@@ -39,6 +39,7 @@ import {
   type ThreadRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import type { RunTeam } from '../../shared/saved-teams.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
@@ -106,6 +107,7 @@ import {
   resolveRoutingPolicy,
   routePrompt,
 } from './router.js';
+import { coverMissingSteps, describeJobs, describeMissing, teamForRun } from './saved-team.js';
 import { TurnBill } from './spend.js';
 import {
   collectQuestions,
@@ -929,6 +931,18 @@ export class OrchestrationEngine {
       }
     }
 
+    const team = routingPolicy === 'manual' ? thread.team : null;
+    let teamNotices: string[] = [];
+    if (team && routeDecision.source === 'manual') {
+      const asked = opts.selectedAgents ?? thread.defaultAgents;
+      ({ selectedAgents, relayConfig, notices: teamNotices } = await this.coverMissingAgents(
+        asked,
+        selectedAgents,
+        relayConfig,
+      ));
+      if (opts.attachments?.length) this.assertStarterSeesPictures(relayConfig[0]);
+    }
+
     if (selectedAgents.length === 0) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
@@ -1000,7 +1014,7 @@ export class OrchestrationEngine {
     }
 
     const sanitizedPrompt = hookResult.context.prompt;
-    const notices = [...hookResult.notices];
+    const notices = [...hookResult.notices, ...teamNotices];
 
     const [only] = selectedAgents;
     if (routeDecision.source === 'mention' && only && opts.mode && opts.mode !== 'parallel' && mode === 'parallel') {
@@ -1071,6 +1085,7 @@ export class OrchestrationEngine {
           promptBundleHash: PROMPT_BUNDLE_HASH,
           access: this.snapshotAccess(opts.threadId, selectedAgents),
           routing: routeDecision,
+          ...(team ? { team: teamForRun(team, mode) } : {}),
           ...(opts.escalateFromRunId ? { escalateFromRunId: opts.escalateFromRunId } : {}),
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
           ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
@@ -1830,6 +1845,7 @@ export class OrchestrationEngine {
         promotedFromRunId: sourceRun.id,
         promptBundleHash: PROMPT_BUNDLE_HASH,
         access: this.snapshotAccess(thread.id, selectedAgents),
+        ...(sourceRun.configSnapshot.team ? { team: sourceRun.configSnapshot.team } : {}),
       },
       promptBundleVersion: PROMPT_BUNDLE_VERSION,
       status: 'running',
@@ -5404,6 +5420,7 @@ export class OrchestrationEngine {
     });
     const systemPrompt = buildRelaySystemPrompt({
       role: step.role,
+      job: step.job,
       stepIndex: index + 1,
       totalSteps: steps.length,
       nonce,
@@ -5588,7 +5605,7 @@ export class OrchestrationEngine {
           runId: opts.runId,
           threadId: opts.threadId,
           provider: opts.agentId,
-          systemPrompt: prependTurnFacts(opts.systemPrompt, {
+          systemPrompt: prependTurnFacts(this.withJobs(opts), {
             now: new Date(),
             web: access?.web ?? false,
             projectName,
@@ -5998,6 +6015,43 @@ export class OrchestrationEngine {
           agent,
         });
     return { access, projectName: access?.projectDir ? (snapshot?.projectName ?? '') : null };
+  }
+
+  /** Puts what the owner's saved team says about jobs before the prompt of the turn. */
+  private withJobs(turn: {
+    runId: string;
+    agentId: ProviderId;
+    message: MessageRecord;
+    systemPrompt: string;
+  }): string {
+    const run = this.repo.getRun(turn.runId);
+    const jobs = describeJobs(run?.configSnapshot.team as RunTeam | undefined, {
+      agentId: turn.agentId,
+      kind: turn.message.kind,
+      mode: run?.mode ?? 'parallel',
+      participants: run?.selectedAgents ?? [],
+    });
+    return jobs ? `${jobs}\n\n${turn.systemPrompt}` : turn.systemPrompt;
+  }
+
+  /** A saved team works without the agents that are not ready, and the user is told who is missing. */
+  private async coverMissingAgents(
+    asked: readonly ProviderId[],
+    working: ProviderId[],
+    relayConfig: RelayStepConfig[],
+  ): Promise<{ selectedAgents: ProviderId[]; relayConfig: RelayStepConfig[]; notices: string[] }> {
+    const ready = (await listRoutableProviders(this.adapters)).map((p) => p.id);
+    const wanted = dedupeProviders([...asked, ...relayConfig.map((step) => step.agentId)]);
+    const { steps, standIns } = coverMissingSteps(relayConfig, ready);
+    const selectedAgents =
+      relayConfig.length > 0 ? dedupeProviders(steps.map((step) => step.agentId)) : working;
+    const missing = wanted.filter((id) => !ready.includes(id) && !selectedAgents.includes(id));
+    const health = missing.length > 0 ? await this.adapters.getAllHealth() : [];
+    return {
+      selectedAgents,
+      relayConfig: steps,
+      notices: describeMissing({ missing, working: selectedAgents, health, standIns }),
+    };
   }
 
   /** What each of these agents can use in the run, for the teammates who plan and judge its work. */

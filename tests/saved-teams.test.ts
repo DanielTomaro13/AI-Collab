@@ -71,7 +71,7 @@ describe('what a team holds', () => {
     expect(problem({ name: '   ' })).toBe('Give the team a name.');
     expect(problem({ agents: ['claude'] })).toMatch(/^Pick at least two agents/);
     expect(problem({ mode: 'parallel', agents: [] })).toBe('Pick at least one agent.');
-    expect(problem({ mode: 'relay' })).toBe('Add at least one step.');
+    expect(problem({ mode: 'relay' })).toBe('Give the steps to at least two agents.');
     expect(problem({ mode: 'parallel', agents: ['claude'] })).toBeUndefined();
     expect(problem({ jobs: { claude: 'x'.repeat(201) } })).toBeDefined();
   });

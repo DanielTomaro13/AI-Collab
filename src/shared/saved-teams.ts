@@ -22,10 +22,13 @@ export function teamProblem(team: {
   name: string;
   mode: string;
   agents: readonly ProviderId[];
-  steps: readonly unknown[];
+  steps: readonly { agentId: ProviderId }[];
 }): string | null {
   if (!team.name.trim()) return 'Give the team a name.';
-  if (team.mode === 'relay') return team.steps.length === 0 ? 'Add at least one step.' : null;
+  if (team.mode === 'relay') {
+    const agents = new Set(team.steps.map((step) => step.agentId));
+    return agents.size < 2 ? 'Give the steps to at least two agents.' : null;
+  }
   if (team.agents.length === 0) return 'Pick at least one agent.';
   if (team.mode !== 'parallel' && team.agents.length < 2) {
     return 'Pick at least two agents, so that they can work together.';
