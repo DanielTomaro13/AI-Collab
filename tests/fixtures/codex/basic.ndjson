@@ -1,0 +1,5 @@
+{"deltaMs":74,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":10,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":50,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"reasoning\",\"text\":\"**Thinking it over**\\n\\nA short summary.\"}}"}
+{"deltaMs":1,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"Hello from the stand-in.\",\"phase\":\"final_answer\"}}"}
+{"deltaMs":1,"rawLine":"{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1200,\"cached_input_tokens\":800,\"cache_write_input_tokens\":0,\"output_tokens\":40,\"reasoning_output_tokens\":12}}"}

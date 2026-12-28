@@ -1,0 +1,4 @@
+{"deltaMs":65,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":11,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":41,"rawLine":"{\"type\":\"error\",\"message\":\"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 6:34 AM.\"}"}
+{"deltaMs":1,"rawLine":"{\"type\":\"turn.failed\",\"error\":{\"message\":\"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 6:34 AM.\"}}"}

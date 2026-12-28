@@ -76,7 +76,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8787
 
 ## 3. macOS `launchd` `Aqua` Keychain OAuth Failures & Minimal `PATH`
 
-**Symptoms:** `claude`, `agy`, or `grok` work in your interactive terminal, but fail under `launchd` with `CLI_NOT_FOUND` or `CLI_AUTH_EXPIRED` / Keychain access errors.
+**Symptoms:** `claude`, `agy`, `grok`, or `codex` work in your interactive terminal, but fail under `launchd` with `CLI_NOT_FOUND` or `CLI_AUTH_EXPIRED` / Keychain access errors.
 
 **Root causes:**
 1. **`launchd` runs with a minimal `PATH` (`/usr/bin:/bin`)** that excludes Homebrew (`/opt/homebrew/bin`) and `/usr/local/bin`.
@@ -93,7 +93,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8787
    launchctl print "gui/$(id -u)/com.ai-collab.server" | head -n 40
    ```
 3. Check the LaunchAgent logs in `data/logs/` and verify resolved binary paths with `npm run doctor`.
-4. If a CLI is installed in a custom directory (e.g., `~/.local/bin`), either set an explicit path in `.env` (`CLAUDE_BIN=...`, `ANTIGRAVITY_BIN=...`, `GROK_BIN=...`) or reinstall with `./scripts/install-launchd.sh`, which now includes `$HOME/.local/bin` in the plist `PATH`.
+4. If a CLI is installed in a custom directory (e.g., `~/.local/bin`), either set an explicit path in `.env` (`CLAUDE_BIN=...`, `ANTIGRAVITY_BIN=...`, `GROK_BIN=...`, `CODEX_BIN=...`) or reinstall with `./scripts/install-launchd.sh`, which includes `$HOME/.local/bin` in the plist `PATH` and names every CLI that the service would not find.
 5. If `launchd` fails after an `fnm` install, re-run `./scripts/install-launchd.sh` from a shell whose `node` is **not** an ephemeral fnm multishell path. The installer resolves a stable Node binary with `realpath` and refuses those temporary paths.
 
 ---
@@ -116,7 +116,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8787
 
 ---
 
-## 5. CLI OAuth Token Expiration (`claude`, `agy`, `grok` + Isolated `GROK_HOME`)
+## 5. CLI OAuth Token Expiration (`claude`, `agy`, `grok`, `codex`)
 
 **Symptoms:** A provider chip shows an `Auth` badge, its reply failed with `CLI_AUTH_EXPIRED`, and Auto and team runs skip it. It stays that way after a health refresh or a restart, until a turn on that provider succeeds or you tell the app you have logged in.
 
@@ -138,15 +138,30 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8787
   ```
   *(This helper sets isolated `GROK_HOME` to `AI_COLLAB_GROK_HOME_DIR` when that is set, otherwise `<AI_COLLAB_DATA_DIR>/grok-home`, default `data/grok-home`.)*
 
+- **ChatGPT (optional, own `CODEX_HOME`):**
+  ```bash
+  npm run codex:login
+  ```
+  *(Signs in to `<AI_COLLAB_DATA_DIR>/codex-home`; a sign-in in `~/.codex` does not count. `npm run codex:login -- status` shows whether it worked, and `npm run codex:login -- --device-auth` signs in with a code when the browser is on another device.)*
+
 After logging in, do any one of these in the app:
 
 - Tap **Retry** on the failed card.
 - Send a new prompt to that provider only (pick it as the single model, or `@mention` it).
 - Open **Settings → Agent Status** and tap **I've logged in, try again**. When no provider is ready, the same button is above the message box.
 
-Retry and the new prompt start the CLI once to check the login: if it works, the provider is back in use everywhere, and if it does not, the provider stays paused. The button puts the provider back in use straight away, so an expired login shows up again on its next message. `npm run doctor` checks that the CLI is installed, not that it is logged in.
+Retry and the new prompt start the CLI once to check the login: if it works, the provider is back in use everywhere, and if it does not, the provider stays paused. The button puts the provider back in use straight away, so an expired login shows up again on its next message. `npm run doctor` checks that the CLI is installed, not that it is logged in (for ChatGPT it checks both).
 
 **Grok does not know the configured model:** model names change between CLI versions. Grok then answers with the CLI's default model, and **Settings → Agent Status** names the setting to change. Run `grok models` for the current names, set `GROK_MODEL_FAST` and `GROK_MODEL_DEEP` in `.env`, and restart AI-Collab.
+
+### ChatGPT
+
+- **"ChatGPT is not set up on this Mac":** it is optional, and everything else works without it. To use it, install the Codex CLI and run `npm run codex:login`.
+- **"Your ChatGPT plan's limit is used up":** wait for the reset time shown, or ask another agent. AI-Collab never switches ChatGPT to a paid API.
+- **"Your ChatGPT plan does not include Codex":** the account that is signed in cannot use the Codex CLI. Sign in with another account, or change the plan at OpenAI.
+- **A model name is refused:** set `CODEX_MODEL_FAST` and `CODEX_MODEL_DEEP` to `default` in `.env` and restart AI-Collab.
+- **"This version of the Codex CLI does not accept AI-Collab's safety settings":** the CLI is older or newer than AI-Collab expects. Update both. AI-Collab does not start it with fewer settings, because it could then reach your files.
+- **It cannot read a project folder:** that is on purpose, see [ChatGPT in the adapters guide](adapters.md#chatgpt-the-codex-cli). Ask another agent instead.
 
 ---
 

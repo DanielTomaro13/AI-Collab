@@ -45,6 +45,8 @@ function parseAgentsList(raw: string): ProviderId[] {
     antigravity: 'antigravity',
     claude: 'claude',
     grok: 'grok',
+    codex: 'codex',
+    chatgpt: 'codex',
   };
   const parts = raw
     .split(',')
@@ -57,7 +59,7 @@ function parseAgentsList(raw: string): ProviderId[] {
   for (const part of parts) {
     const mapped = aliasMap[part];
     if (!mapped || !PROVIDER_IDS.includes(mapped)) {
-      throw new Error(`Unknown agent "${part}". Valid agents: ${PROVIDER_IDS.join(', ')} (or agy).`);
+      throw new Error(`Unknown agent "${part}". Valid agents: ${PROVIDER_IDS.join(', ')} (or agy, chatgpt).`);
     }
     if (!resolved.includes(mapped)) {
       resolved.push(mapped);

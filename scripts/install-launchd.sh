@@ -242,6 +242,16 @@ case ":${LAUNCHD_PATH}:" in
   *) LAUNCHD_PATH="${NODE_DIR}:${LAUNCHD_PATH}" ;;
 esac
 
+# A CLI that only your terminal can find would look "not installed" to the service
+for entry in claude:CLAUDE_BIN agy:ANTIGRAVITY_BIN grok:GROK_BIN codex:CODEX_BIN; do
+  cli="${entry%%:*}"
+  cli_path="$(command -v "${cli}" || true)"
+  if [ -n "${cli_path}" ] && ! (PATH="${LAUNCHD_PATH}"; hash -r; command -v "${cli}") >/dev/null 2>&1 \
+    && ! grep -q "^${entry##*:}=/" "${REPO_DIR}/.env" 2>/dev/null; then
+    echo "[warn] The service cannot find '${cli}'. Set ${entry##*:}=${cli_path} in .env, then restart AI-Collab." >&2
+  fi
+done
+
 echo "==> Writing LaunchAgent plist (${PLIST_PATH})..."
 umask 077
 cat > "${PLIST_PATH}" <<EOF

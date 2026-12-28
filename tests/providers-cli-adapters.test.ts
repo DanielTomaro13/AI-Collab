@@ -471,7 +471,7 @@ describe('model that ends its reply without an answer', () => {
   }
 
   it('keeps an API provider routable when the routing classifier runs out of room', async () => {
-    const { config, registry } = setup('antigravity', '', API_KEYS);
+    const { config, registry } = setup('claude', '', API_KEYS);
     const deps = {
       config,
       adapters: registry,
@@ -479,9 +479,9 @@ describe('model that ends its reply without an answer', () => {
     };
     let classifierCalls = 0;
     vi.stubGlobal('fetch', async (url: string) => {
-      expect(url).toContain('generativelanguage');
+      expect(url).toContain('anthropic');
       classifierCalls += 1;
-      return new Response(`data: ${JSON.stringify(OUT_OF_ROOM.antigravity)}\n\n`, { status: 200 });
+      return new Response(`data: ${JSON.stringify(OUT_OF_ROOM.claude)}\n\n`, { status: 200 });
     });
     for (let i = 0; i < 4; i += 1) {
       const decision = await routePrompt(deps, {
@@ -493,11 +493,11 @@ describe('model that ends its reply without an answer', () => {
       expect(decision.source).toBe('heuristic_fallback');
     }
     expect(classifierCalls).toBe(4);
-    expect(registry.getCircuitBreaker().getState('antigravity')).toMatchObject({
+    expect(registry.getCircuitBreaker().getState('claude')).toMatchObject({
       state: 'closed',
       consecutiveFailures: 0,
     });
-    expect((await registry.getHealth('antigravity')).ready).toBe(true);
+    expect((await registry.getHealth('claude')).ready).toBe(true);
   });
 
   it('frees the recovery slot, so the next turn can close the circuit', async () => {

@@ -1,0 +1,4 @@
+{"deltaMs":84,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":43,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":11,"rawLine":"{\"type\":\"error\",\"message\":\"{\\\"detail\\\":\\\"The 'gpt-example' model is not supported when using Codex with a ChatGPT account.\\\"}\"}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"turn.failed\",\"error\":{\"message\":\"{\\\"detail\\\":\\\"The 'gpt-example' model is not supported when using Codex with a ChatGPT account.\\\"}\"}}"}

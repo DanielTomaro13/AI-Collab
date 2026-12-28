@@ -52,6 +52,7 @@ body:
         - label: Antigravity (`agy`)
         - label: Claude (`claude`)
         - label: Grok (`grok`)
+        - label: ChatGPT (`codex`)
         - label: Mock Adapter / Core Harness / PWA
 
   - type: input

@@ -1,0 +1,4 @@
+{"deltaMs":70,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":14,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":21,"rawLine":"{\"type\":\"error\",\"message\":\"To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.\"}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"turn.failed\",\"error\":{\"message\":\"To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.\"}}"}

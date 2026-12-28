@@ -1,0 +1,9 @@
+{"deltaMs":70,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":11,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":3244,"rawLine":"{\"type\":\"error\",\"message\":\"Reconnecting... 1/5 (stream disconnected before completion: error sending request)\"}"}
+{"deltaMs":3102,"rawLine":"{\"type\":\"error\",\"message\":\"Reconnecting... 2/5 (stream disconnected before completion: error sending request)\"}"}
+{"deltaMs":3474,"rawLine":"{\"type\":\"error\",\"message\":\"Reconnecting... 3/5 (stream disconnected before completion: error sending request)\"}"}
+{"deltaMs":3977,"rawLine":"{\"type\":\"error\",\"message\":\"Reconnecting... 4/5 (stream disconnected before completion: error sending request)\"}"}
+{"deltaMs":4588,"rawLine":"{\"type\":\"error\",\"message\":\"Reconnecting... 5/5 (stream disconnected before completion: error sending request)\"}"}
+{"deltaMs":6168,"rawLine":"{\"type\":\"error\",\"message\":\"stream disconnected before completion: error sending request\"}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"turn.failed\",\"error\":{\"message\":\"stream disconnected before completion: error sending request\"}}"}

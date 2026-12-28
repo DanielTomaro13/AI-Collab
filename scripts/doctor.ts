@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
+import { CodexCliAdapter } from '../src/server/adapters/codex.js';
 import {
   buildScrubbedEnv,
   probeCliBinary,
@@ -14,6 +15,7 @@ import { redactSecrets } from '../src/server/hooks/secret-guard.js';
 import { redactString } from '../src/server/logger.js';
 import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { canonicalizePath, probeSeatbelt } from '../src/server/sandbox/seatbelt.js';
+import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
 import { checkAccess } from './check-access.js';
 
@@ -230,6 +232,28 @@ async function checkProviderCli(config: AppConfig, providerId: ProviderId): Prom
         : `not installed (transport=${cfg.transport})`,
     detail: probe.error,
   };
+}
+
+/** ChatGPT is optional: not having it is never a warning. */
+async function checkChatGpt(config: AppConfig): Promise<DoctorCheck> {
+  const { bin, transport } = config.providers.codex;
+  const name = `CLI: chatgpt (${bin}, optional)`;
+  if (transport !== 'cli') return { name, status: 'pass', summary: `not checked (transport=${transport})` };
+
+  const health = await new CodexCliAdapter(config).healthCheck();
+  if (health.lastErrorCode === ERROR_CODES.CLI_NOT_FOUND) {
+    return {
+      name,
+      status: 'pass',
+      summary: 'not set up (to use ChatGPT, install the Codex CLI and run: npm run codex:login)',
+    };
+  }
+  const found = `${health.cliVersion ?? 'found'} @ ${health.cliBinary}`;
+  if (health.ready) return { name, status: 'pass', summary: `${found}, signed in`, detail: health.detail };
+  if (health.authStatus === 'missing') {
+    return { name, status: 'pass', summary: `${found}, not signed in (to use ChatGPT, run: npm run codex:login)` };
+  }
+  return { name, status: 'warn', summary: found, detail: health.detail };
 }
 
 async function checkSeatbelt(config: AppConfig): Promise<DoctorCheck> {
@@ -780,6 +804,7 @@ async function main(): Promise<void> {
   checks.push(await checkProviderCli(config, 'claude'));
   checks.push(await checkProviderCli(config, 'antigravity'));
   checks.push(await checkProviderCli(config, 'grok'));
+  checks.push(await checkChatGpt(config));
   checks.push(await checkSeatbelt(config));
   checks.push(checkApiKeysAndTransports(config));
   checks.push(await checkPortAvailability(config));
