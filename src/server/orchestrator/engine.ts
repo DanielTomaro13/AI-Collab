@@ -7509,7 +7509,9 @@ export class OrchestrationEngine {
     const latestSummary = this.repo.getLatestThreadSummary(thread.id);
     const current = this.repo.getRun(currentRunId);
     const runs = current ? this.runsUpTo(current) : this.repo.listRuns(thread.id, 100);
-    const messages = this.repo.listMessages(thread.id);
+    // Answers that are worked out come as drafts of this run already, and there without names.
+    const promoted = current?.configSnapshot.promotedFromRunId ?? null;
+    const messages = this.repo.listMessages(thread.id).filter((m) => !promoted || m.runId !== promoted);
 
     return assembleThreadContext({
       thread,

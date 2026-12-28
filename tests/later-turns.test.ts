@@ -173,6 +173,24 @@ describe('a team whose lead sent no usable plan', () => {
   });
 });
 
+it('works separate answers out with each of them once, and with no names where they are hidden', async () => {
+  const t = await bootEngine();
+  t.h.script = ({ phase, agent }) => (phase === 'direct' ? `ANSWER_OF_${agent}` : undefined);
+  const threadId = t.thread().id;
+  await t.finish((await t.start(threadId, 'parallel', { selectedAgents: ['claude'], content: 'EARLIER' })).id);
+  const separate = await t.finish((await t.start(threadId, 'parallel', { selectedAgents: ['claude', 'grok'] })).id);
+  const before = t.calls.length;
+  const council = await t.server.engine.promoteParallelToCouncil(separate.id);
+  expect((await t.finish(council.id)).status).toBe('completed');
+  const calls = t.calls.slice(before);
+  expect(new Set(calls.map(({ phase }) => phase))).toEqual(new Set(['critique', 'synthesis']));
+  for (const { prompt, phase } of calls) {
+    expect(prompt.split('ANSWER_OF_grok'), phase).toHaveLength(2);
+    expect(prompt).toContain('EARLIER');
+    expect(prompt).not.toMatch(/^grok: /m);
+  }
+});
+
 describe('adding an agent', () => {
   it('leaves the run as it was when it is stopped while the agent is checked', async () => {
     const t = await bootEngine();
