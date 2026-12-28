@@ -158,6 +158,8 @@ describe('words for changed files', () => {
     expect(describeChangeError(outdated(undefined, 'RUN_CONFLICT'), 'undo')).toBe(
       'Agents are still working. Nothing was put back.',
     );
+    const trouble = new ApiClientError({ message: 'The disk may be full.', status: 500, code: 'INTERNAL_ERROR' });
+    expect(describeChangeError(trouble, 'apply')).toBe('The disk may be full.');
     // Without an answer nobody knows, so nothing is promised.
     const silent = new ApiClientError({ message: 'No answer', status: 0, code: 'NETWORK_ERROR' });
     expect(describeChangeError(silent, 'apply')).toContain('it is not known whether this worked');

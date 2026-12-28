@@ -59,7 +59,7 @@ export function ChangesSheet(props: ChangesSheetProps) {
   return (
     <dialog
       ref={dialogRef}
-      className="sheet-dialog fullscreen-dialog changes-dialog"
+      className="sheet-dialog changes-dialog"
       aria-label={set ? `Changes to “${set.folder}”` : 'Changes'}
       onCancel={(e) => {
         e.preventDefault();
@@ -151,6 +151,12 @@ function ChangeList({
   const askedAbout = good.map((file) => file.digest).join();
   useEffect(() => setAsking(null), [askedAbout, set.blocked]);
 
+  /** The buttons of the question are gone, so whoever uses the keyboard goes on from the count. */
+  const notNow = () => {
+    setAsking(null);
+    openedRef.current?.focus({ preventScroll: true });
+  };
+
   const act = (what: 'apply' | 'throw_away', ask: () => Promise<string | null>) => {
     setAsking(null);
     setBusy(what);
@@ -221,7 +227,7 @@ function ChangeList({
             <SecondTap
               question={`Apply ${files} to “${set.folder}” on your Mac?`}
               yes={`Yes, apply ${files}`}
-              onNo={() => setAsking(null)}
+              onNo={notNow}
               onYes={() => act('apply', () => onApply(good.map(({ path, digest }) => ({ path, digest }))))}
             >
               Programs that watch this folder use the new files at once. You can undo it afterwards.
@@ -232,7 +238,7 @@ function ChangeList({
               question={`Throw away ${total === 1 ? 'this change' : `the changes to all ${total} files`}?`}
               yes="Yes, throw away"
               danger
-              onNo={() => setAsking(null)}
+              onNo={notNow}
               onYes={() => act('throw_away', onThrowAway)}
             >
               They cannot be brought back. Your folder “{set.folder}” stays as it is.

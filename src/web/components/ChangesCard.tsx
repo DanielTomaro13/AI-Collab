@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ChangeSet } from '../../shared/changes.js';
 import { formatMoment } from '../../shared/wording.js';
 import { describeBlocked, filesPerAgent, isGood, isWaiting, openFolderCommand } from '../lib/changes.js';
@@ -53,7 +53,9 @@ export function ChangesNote({ set }: { set: ChangeSet }) {
         {what === 'stuck'
           ? 'The Mac stopped in the middle and the folder cannot be reached.'
           : what === 'put_back'
-            ? 'The Mac stopped in the middle. Everything was put back.'
+            ? set.status === 'applied'
+              ? 'The Mac stopped in the middle of the undo. The changes are still in your folder.'
+              : 'The Mac stopped in the middle. Everything was put back.'
             : 'This was ended on the Mac.'}
       </span>
       {files.length > 0 && (
@@ -87,6 +89,7 @@ export function ChangesCard({
   onUndoChanges,
   onRecoverChanges,
 }: ChangesCardProps) {
+  const cardRef = useRef<HTMLElement | null>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -106,7 +109,12 @@ export function ChangesCard({
   };
 
   return (
-    <section className={open ? 'changes-card waiting' : 'changes-card'} aria-label={titleOf(set, isRest)}>
+    <section
+      ref={cardRef}
+      tabIndex={-1}
+      className={open ? 'changes-card waiting' : 'changes-card'}
+      aria-label={titleOf(set, isRest)}
+    >
       <h3 className="changes-card-title">
         {set.status === 'applied' ? <CheckIcon size={18} /> : stuck ? <WarningIcon size={18} /> : <EditIcon size={18} />}
         <span>{titleOf(set, isRest)}</span>
@@ -148,11 +156,14 @@ export function ChangesCard({
 
       {!online ? (
         open && <p className="option-card-desc">You can look at them when your Mac can be reached.</p>
-      ) : asking ? (
+      ) : asking && set.canUndo ? (
         <SecondTap
           question={`Put ${files} back as ${set.files.length === 1 ? 'it was' : 'they were'} before?`}
           yes="Yes, undo"
-          onNo={() => setAsking(false)}
+          onNo={() => {
+            setAsking(false);
+            cardRef.current?.focus({ preventScroll: true });
+          }}
           onYes={() => run(onUndoChanges)}
         >
           Your folder “{set.folder}” changes at once.

@@ -233,6 +233,8 @@ export function describeChangeError(err: unknown, what: 'apply' | 'undo' | 'look
   }
   if (err.code === 'RUN_CONFLICT') return `Agents are still working. ${nothing || 'Try again when they are done.'}`;
   if (err.status === 404) return 'These changes are not there any more.';
+  // The Mac had trouble itself, so what became of the files is not promised. The card shows it.
+  if (err.status >= 500) return err.message;
   const files = err.files ?? [];
   if (files.length === 0) return `${err.message} ${nothing}`.trim();
   const were = files.length === 1 ? 'was' : 'were';

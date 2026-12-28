@@ -12,6 +12,10 @@
   background: var(--bg-surface);
 }
 
+.changes-card:focus {
+  outline: none;
+}
+
 .changes-card.waiting {
   border: 2px solid var(--accent);
 }
@@ -128,11 +132,23 @@
 
 /* The sheet ------------------------------------------------------------------------------------ */
 
+dialog.sheet-dialog.changes-dialog {
+  width: 100vw;
+  height: var(--app-height, 100dvh);
+  max-height: 100dvh;
+  margin: 0;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  border: none;
+  border-radius: 0;
+}
+
 @media (min-width: 900px) {
   dialog.sheet-dialog.changes-dialog {
     width: min(920px, 94vw);
     height: min(900px, 92dvh);
     margin: auto;
+    padding: 0;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
   }
