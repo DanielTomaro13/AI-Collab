@@ -126,6 +126,7 @@ export const STEER_TARGETS = [
   'specialists',
   'review',
   'converge',
+  'next_step',
 ] as const;
 export type SteerTarget = (typeof STEER_TARGETS)[number];
 

@@ -1,0 +1,332 @@
+import type {
+  ProviderId,
+  TeamPlan,
+  TeamPlanSubtask,
+  TeamReview,
+  WorkItemRecord,
+} from '../../shared/types.js';
+import { truncateHeadTail } from './context-budget.js';
+import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
+
+/** No shared text is trimmed below this, even when the budget is tiny. */
+const MIN_SHARED_TEXT_CHARS = 1000;
+
+/**
+ * Fits texts that share one prompt into `maxTotalChars`. Everything stays whole while it
+ * fits; past that, only the longest texts are trimmed, all to the same length.
+ */
+export function fitTexts(texts: readonly string[], maxTotalChars: number): string[] {
+  const total = texts.reduce((sum, t) => sum + t.length, 0);
+  if (total <= maxTotalChars) return [...texts];
+
+  const lengths = texts.map((t) => t.length).sort((a, b) => a - b);
+  let left = Math.max(0, maxTotalChars);
+  let cap = 0;
+  for (let i = 0; i < lengths.length; i++) {
+    cap = Math.floor(left / (lengths.length - i));
+    if (lengths[i]! > cap) break;
+    left -= lengths[i]!;
+  }
+  return texts.map((t) => truncateHeadTail(t, Math.max(cap, MIN_SHARED_TEXT_CHARS)));
+}
+
+// =============================================================================
+// Subtask dependencies
+// =============================================================================
+
+export interface DependencyPlan {
+  /** The subtasks with `dependsOn` reduced to the links that will be honoured. */
+  subtasks: TeamPlanSubtask[];
+  /** For each subtask, the indexes of the subtasks it waits for. Always acyclic. */
+  inputs: number[][];
+  /** For each subtask, a line per planned input that it can never receive. */
+  unavailable: string[][];
+  /** Short descriptions of every link that was dropped, for the user. */
+  dropped: string[];
+}
+
+function normalizeRef(ref: string): string {
+  return ref.trim().toLowerCase();
+}
+
+/**
+ * Turns a plan's `dependsOn` lists into an acyclic graph. Unknown ids and self-references
+ * are dropped, and each cycle is opened at its earliest subtask so the rest keep their order.
+ */
+export function resolveDependencies(subtasks: readonly TeamPlanSubtask[]): DependencyPlan {
+  const unavailable: string[][] = subtasks.map(() => []);
+  const dropped: string[] = [];
+
+  const inputs = subtasks.map((subtask, self) => {
+    const found = new Set<number>();
+    for (const ref of subtask.dependsOn) {
+      const key = normalizeRef(ref);
+      const target = subtasks.findIndex(
+        (other, i) =>
+          i !== self && (normalizeRef(other.id) === key || normalizeRef(other.title) === key),
+      );
+      if (target >= 0) {
+        found.add(target);
+      } else if (key === normalizeRef(subtask.id)) {
+        dropped.push(`${subtask.id} depends on itself`);
+      } else {
+        unavailable[self]!.push(`${ref}: no subtask with this id is part of the run.`);
+        dropped.push(`${subtask.id} depends on unknown ${ref}`);
+      }
+    }
+    return [...found];
+  });
+
+  const settled = new Set<number>();
+  while (settled.size < subtasks.length) {
+    const ready = inputs.flatMap((deps, i) =>
+      !settled.has(i) && deps.every((d) => settled.has(d)) ? [i] : [],
+    );
+    if (ready.length > 0) {
+      ready.forEach((i) => settled.add(i));
+      continue;
+    }
+    // Every remaining subtask waits for another one, so following the links must loop.
+    const path: number[] = [];
+    let at = subtasks.findIndex((_, i) => !settled.has(i));
+    while (!path.includes(at)) {
+      path.push(at);
+      at = inputs[at]!.find((d) => !settled.has(d))!;
+    }
+    const cycle = path.slice(path.indexOf(at));
+    const first = Math.min(...cycle);
+    const waitsFor = cycle[(cycle.indexOf(first) + 1) % cycle.length]!;
+    inputs[first] = inputs[first]!.filter((d) => d !== waitsFor);
+    const other = subtasks[waitsFor]!;
+    unavailable[first]!.push(
+      `${other.id} "${other.title}": it also waits for your subtask, so yours runs first.`,
+    );
+    dropped.push(`${subtasks[first]!.id} and ${other.id} depend on each other`);
+  }
+
+  return {
+    subtasks: subtasks.map((subtask, i) => ({
+      ...subtask,
+      dependsOn: inputs[i]!.map((d) => subtasks[d]!.id),
+    })),
+    inputs,
+    unavailable,
+    dropped,
+  };
+}
+
+/**
+ * Runs one job per index, each as soon as its inputs have settled, so independent jobs
+ * overlap. A job stops waiting `waitLimitMs` after the call and then runs without whatever
+ * is still missing; `run` decides how to cope with that.
+ */
+export async function runInDependencyOrder<T>(opts: {
+  inputs: readonly (readonly number[])[];
+  waitLimitMs: number;
+  run: (index: number) => Promise<T>;
+}): Promise<T[]> {
+  const deadline = Date.now() + opts.waitLimitMs;
+  const jobs = new Map<number, Promise<T>>();
+
+  const start = (index: number): Promise<T> => {
+    const existing = jobs.get(index);
+    if (existing) return existing;
+    const job = (async () => {
+      const waitsFor = opts.inputs[index] ?? [];
+      if (waitsFor.length > 0) {
+        let timer: NodeJS.Timeout | undefined;
+        const limit = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+        });
+        try {
+          await Promise.race([Promise.all(waitsFor.map(start)), limit]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      return opts.run(index);
+    })();
+    jobs.set(index, job);
+    return job;
+  };
+
+  return Promise.all(opts.inputs.map((_, index) => start(index)));
+}
+
+// =============================================================================
+// Reviews and patches
+// =============================================================================
+
+export interface TeamSection {
+  item: WorkItemRecord;
+  text: string;
+  /** True once the owner rewrote the section in answer to the reviews. */
+  revised?: boolean;
+}
+
+export interface TeamReviewEntry {
+  agentId: ProviderId;
+  /** Null when the structured trailer could not be read; `prose` still counts. */
+  review: TeamReview | null;
+  prose: string;
+}
+
+export interface AttributedPatch {
+  reviewer: ProviderId;
+  /** The section name exactly as the reviewer wrote it. */
+  section: string;
+  patch: string;
+  /** The work item the patch belongs to, or null when the name matches none. */
+  itemId: string | null;
+}
+
+function mentions(text: string, name: string): boolean {
+  const needle = normalizeRef(name);
+  if (needle.length < 2) return false;
+  const haystack = text.toLowerCase();
+  if (/[^\x00-\x7f]/.test(needle)) return haystack.includes(needle);
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`).test(haystack);
+}
+
+/** Sections a piece of review text names by subtask id or title, or failing that by owner. */
+export function sectionsNamedIn(text: string, items: readonly WorkItemRecord[]): WorkItemRecord[] {
+  const byName = items.filter(
+    (item) =>
+      (/[a-z]/i.test(item.subtaskId) && mentions(text, item.subtaskId)) ||
+      mentions(text, item.title),
+  );
+  if (byName.length > 0) return byName;
+  return items.filter((item) => mentions(text, PROVIDER_DISPLAY_NAMES[item.owner]));
+}
+
+/** The one section a patch is meant for, or null when its name fits none or several. */
+export function matchPatchSection(
+  section: string,
+  items: readonly WorkItemRecord[],
+): WorkItemRecord | null {
+  const key = normalizeRef(section);
+  const exact = items.filter(
+    (item) => normalizeRef(item.subtaskId) === key || normalizeRef(item.title) === key,
+  );
+  if (exact.length === 1) return exact[0]!;
+  const named = sectionsNamedIn(section, items);
+  if (named.length === 1) return named[0]!;
+  if (named.length > 1) return null;
+  const partial = items.filter((item) => key.length >= 4 && mentions(item.title, section));
+  return partial.length === 1 ? partial[0]! : null;
+}
+
+export function attributePatches(
+  reviews: readonly TeamReviewEntry[],
+  items: readonly WorkItemRecord[],
+): AttributedPatch[] {
+  return reviews.flatMap(({ agentId, review }) =>
+    (review?.patchedSections ?? []).map((p) => ({
+      reviewer: agentId,
+      section: p.section,
+      patch: p.patch,
+      itemId: matchPatchSection(p.section, items)?.id ?? null,
+    })),
+  );
+}
+
+export function formatTeamGoal(plan: TeamPlan): string {
+  const list = (title: string, entries: readonly string[]) =>
+    entries.length > 0 ? [`${title}:\n${entries.map((e) => `- ${e}`).join('\n')}`] : [];
+  return [
+    `Goal: ${plan.goal}`,
+    ...list('Success criteria', plan.successCriteria),
+    ...list('Planned outline', plan.sharedArtifactOutline),
+  ].join('\n\n');
+}
+
+/**
+ * Renders one review for another agent, structured findings first. With `about`, it keeps
+ * only what concerns that section: gaps that name just other sections are left out, and the
+ * section's own patches are included.
+ */
+export function formatReview(
+  entry: TeamReviewEntry,
+  about?: {
+    item: WorkItemRecord;
+    items: readonly WorkItemRecord[];
+    patches: readonly AttributedPatch[];
+  },
+): string {
+  const { review } = entry;
+  const parts = [`Reviewer: ${PROVIDER_DISPLAY_NAMES[entry.agentId]}`];
+  if (review) {
+    const gaps = about
+      ? review.gaps.filter((gap) => {
+          const named = sectionsNamedIn(gap, about.items);
+          return named.length === 0 || named.some((item) => item.id === about.item.id);
+        })
+      : review.gaps;
+    if (review.confidence !== undefined) parts.push(`Confidence: ${review.confidence}`);
+    const elsewhere = about && gaps.length === 0 && review.gaps.length > 0;
+    parts.push(
+      `Critical gap: ${
+        !review.criticalGap ? 'no' : elsewhere ? 'yes, in another section' : 'YES, this must be closed'
+      }`,
+    );
+    if (gaps.length > 0) parts.push(`Gaps:\n${gaps.map((gap) => `- ${gap}`).join('\n')}`);
+    const patches = about
+      ? about.patches.filter((p) => p.reviewer === entry.agentId && p.itemId === about.item.id)
+      : [];
+    for (const p of patches) parts.push(`Proposed patch for your section:\n${p.patch}`);
+  }
+  const prose = entry.prose.trim();
+  if (prose) parts.push(`Comments:\n${prose}`);
+  return parts.join('\n\n');
+}
+
+function patchHeading(section: TeamSection, withIds: boolean): string {
+  const id = withIds ? ` [${section.item.subtaskId}]` : '';
+  return `${section.item.title} (${PROVIDER_DISPLAY_NAMES[section.item.owner]})${id}`;
+}
+
+/**
+ * Builds the shared artifact: one heading per section, then the review patches grouped by
+ * section, each under its reviewer's name.
+ */
+export function assembleArtifact(
+  sections: readonly TeamSection[],
+  patches: readonly AttributedPatch[],
+  opts: { forPrompt?: boolean } = {},
+): string {
+  const forPrompt = opts.forPrompt === true;
+  const parts = sections
+    .filter((s) => s.text.trim().length > 0)
+    .map((s) => {
+      const note = forPrompt && s.revised ? ' (revised after the reviews)' : '';
+      return `## ${patchHeading(s, forPrompt)}${note}\n\n${s.text.trim()}`;
+    });
+
+  const groups: string[] = [];
+  for (const section of sections) {
+    const own = patches.filter((p) => p.itemId === section.item.id);
+    if (own.length === 0) continue;
+    const reviewers = new Set(own.map((p) => p.reviewer)).size;
+    const conflict = reviewers > 1 ? ` - CONFLICT: ${reviewers} reviewers changed this section` : '';
+    groups.push(
+      [
+        `### ${patchHeading(section, forPrompt)}${conflict}`,
+        ...own.map((p) => `**${PROVIDER_DISPLAY_NAMES[p.reviewer]}:**\n\n${p.patch}`),
+      ].join('\n\n'),
+    );
+  }
+  const unmatched = patches.filter((p) => p.itemId === null);
+  if (unmatched.length > 0) {
+    groups.push(
+      [
+        '### Patches that match no section',
+        ...unmatched.map(
+          (p) => `**${PROVIDER_DISPLAY_NAMES[p.reviewer]}, for "${p.section}":**\n\n${p.patch}`,
+        ),
+      ].join('\n\n'),
+    );
+  }
+  if (groups.length > 0) parts.push(`## Review patches\n\n${groups.join('\n\n')}`);
+  return parts.join('\n\n').trim();
+}
