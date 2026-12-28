@@ -212,8 +212,11 @@ export function parseClaudeNdjsonLine(
     case 'system': {
       const attempt = asFiniteNumber(obj.attempt);
       if (obj.subtype === 'api_retry') {
-        // The first retry is usually over before anyone has read about it.
-        if (attempt !== undefined && attempt > 1) {
+        if (attempt !== undefined && attempt > 2 && obj.error === 'authentication_failed') {
+          // The CLI would go on for minutes, but only a new login helps.
+          events.push({ type: 'error', ...classifyClaudeCliError('Claude did not accept the login.', undefined, obj.error) });
+        } else if (attempt !== undefined && attempt > 1) {
+          // The first retry is usually over before anyone has read about it.
           const of = asFiniteNumber(obj.max_retries);
           events.push({
             type: 'thinking_delta',
@@ -820,6 +823,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
                 ? { ...pe, resetsAtMs: limitedResetsAtMs }
                 : pe;
             yield withReset;
+            if (ev.line.includes('"api_retry"')) return;
           }
         }
         for (const event of steps.flatMap((step) => tools.apply(step))) {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getLoginCommand, ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type AdapterEvent, type ProviderId } from '../src/shared/types.js';
-import { answerLines, answerOf, only, prints, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
+import { answerLines, answerOf, hasEnded, only, prints, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -270,6 +270,24 @@ describe('Claude', () => {
     expect(thoughtsOf(events)).toContain('2 of 10');
     expect(thoughtsOf(events)).toContain('claude-sonnet-5-6 answers instead');
     expect(answerOf(events)).toBe('Fine.');
+  });
+
+  it('does not wait for more tries when the login was refused', async () => {
+    const retry = (attempt: number) => ({
+      type: 'system', subtype: 'api_retry', attempt, max_retries: 10, retry_delay_ms: 500, error_status: 401, error: 'authentication_failed',
+    });
+    const { turn, rows, root } = setupCli(
+      'claude',
+      `fs.writeFileSync(__dirname + '/pid', String(process.pid));
+       ${prints([init, retry(1), retry(2), retry(3), retry(4)])}
+       setTimeout(() => {}, 60_000);`,
+    );
+    const events = await turn();
+    expect(only(events, 'error')).toEqual([
+      { type: 'error', code: ERROR_CODES.CLI_AUTH_EXPIRED, message: expect.stringMatching(/login/), retryable: false },
+    ]);
+    expect(rows.get('claude')?.state).toBe('open_auth');
+    expect(await hasEnded(Number(fs.readFileSync(path.join(root, 'pid'), 'utf8')))).toBe(true);
   });
 
   it('answers with the structured output alone when a format was asked for', async () => {
