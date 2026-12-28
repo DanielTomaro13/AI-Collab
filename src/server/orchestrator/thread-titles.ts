@@ -41,7 +41,7 @@ export function readGeneratedTitle(raw: string): string | null {
  * their place after the first answer. A title the owner chose is never changed.
  */
 export class ThreadTitles {
-  /** Titles given here, for questions that were not stored because nobody could answer them. */
+  /** Titles from a question that wait for a better one. After a restart they stay as they are. */
   private readonly given = new Map<string, string>();
 
   constructor(
@@ -50,32 +50,25 @@ export class ThreadTitles {
   ) {}
 
   nameAfterQuestion(thread: ThreadRecord, question: string): void {
-    const open = thread.title === UNTITLED || this.given.get(thread.id) === thread.title;
-    if (!open || (thread.title !== UNTITLED && this.repo.listRuns(thread.id, 1).length > 0)) return;
+    if (!this.wantsBetterTitle(thread)) return;
+    // The first question stays the title. One that was refused left no run, so the next one is the first.
+    if (thread.title !== UNTITLED && this.repo.listRuns(thread.id, 1).length > 0) return;
     const title = titleFromQuestion(question);
     if (!title || title === thread.title) return;
     this.given.set(thread.id, title);
     this.rename(thread.id, title);
   }
 
-  /** Whether the first answer is there and the title is still the one from the question. */
   wantsBetterTitle(thread: ThreadRecord): boolean {
-    if (thread.title !== UNTITLED && this.given.get(thread.id) !== thread.title) {
-      const first = this.repo.listMessages(thread.id).find((m) => m.kind === 'prompt');
-      if (!first || titleFromQuestion(first.content) !== thread.title) return false;
-    }
-    const answered = this.repo
-      .listRuns(thread.id, 200)
-      .filter((run) => run.status === 'completed' || run.status === 'completed_degraded');
-    return thread.title === UNTITLED || answered.length === 1;
+    return thread.title === UNTITLED || this.given.get(thread.id) === thread.title;
   }
 
   /** Replaces a title that was not changed since. Without a better one, only a missing title is replaced. */
   improve(before: ThreadRecord, better: string | null, question: string, runId: string): void {
+    this.given.delete(before.id);
     const now = this.repo.getThread(before.id);
     const title = better ?? (before.title === UNTITLED ? (titleFromQuestion(question) ?? 'Conversation') : before.title);
     if (!now || now.title !== before.title || title === now.title) return;
-    this.given.delete(before.id);
     this.rename(before.id, title, runId);
   }
 

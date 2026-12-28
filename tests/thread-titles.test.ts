@@ -69,13 +69,15 @@ describe('the title of a conversation', () => {
     const t = await bootEngine();
     const asked = titles(t, 'Street party plan');
     const own = t.thread({ title: 'My party' }).id;
-    await t.finish((await ask(t, own)).id);
+    const same = t.thread({ title: NAMED }).id;
+    for (const id of [own, same]) await t.finish((await ask(t, id)).id);
     const renamed = untitled(t);
     const run = await ask(t, renamed);
     t.server.repo.renameThread(renamed, 'Twenty guests');
     await t.finish(run.id);
     await t.server.engine.waitForIdle();
-    expect([titleOf(t, own), titleOf(t, renamed), asked()]).toEqual(['My party', 'Twenty guests', 0]);
+    expect([own, same, renamed].map((id) => titleOf(t, id))).toEqual(['My party', NAMED, 'Twenty guests']);
+    expect(asked()).toBe(0);
   });
 });
 
