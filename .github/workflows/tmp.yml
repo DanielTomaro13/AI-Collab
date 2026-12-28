@@ -1,0 +1,31 @@
+name: Measure (temporary)
+
+on:
+  push:
+    branches: ["claude/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, ubuntu-latest]
+        load: ["0", "4"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16.0"
+          cache: "npm"
+      - run: npm ci && npm run build
+      - run: npx playwright install ${{ matrix.os == 'ubuntu-latest' && '--with-deps' || '' }} webkit
+      - run: |
+          for i in $(seq ${{ matrix.load }}); do (while :; do :; done) & done
+          npx playwright test zz-measure --project "iPhone 15 (WebKit)" --retries 0 | grep -vE "^ +(✓|✘)"
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
