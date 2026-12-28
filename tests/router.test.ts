@@ -337,6 +337,41 @@ describe('auto router integration', () => {
     }
   });
 
+  it.each(['answers', 'fails', 'is too slow'])(
+    'counts what the classifier costs on a paid API when it %s',
+    async (outcome) => {
+      const { server, adapters } = await boot({ routerTimeoutMs: '300' });
+      const original = adapters.claude.streamTurn.bind(adapters.claude);
+      adapters.claude.streamTurn = async function* (req) {
+        if (!/routing classifier/i.test(req.systemPrompt)) return yield* original(req);
+        yield { type: 'init', provider: 'claude', model: 'claude-haiku-5', transport: 'api' };
+        yield { type: 'usage', usage: { inputTokens: 1_000_000, outputTokens: 200_000 } };
+        if (outcome === 'is too slow') {
+          await new Promise((resolve) => req.signal.addEventListener('abort', resolve));
+        } else if (outcome === 'fails') {
+          yield { type: 'error', code: 'INTERNAL_ERROR', message: 'Overloaded', retryable: true };
+          return;
+        }
+        const fullText = '{"outcome":"single","taskClass":"other","confidence":0.9,"reason":"x"}';
+        yield { type: 'done', fullText, thinking: '', durationMs: 5 };
+      };
+      try {
+        const thread = await createThread(server);
+        const run = await startAuto(
+          server,
+          thread.id,
+          'Consider several competing constraints in this proposal carefully before choosing a path.',
+        );
+        expect(run.status).toBe(202);
+        await server.engine.waitForIdle();
+        // Everything after the classifier ran on a transport that costs nothing.
+        expect(server.repo.getDailySpend().costUsd).toBeCloseTo(1);
+      } finally {
+        await server.shutdown();
+      }
+    },
+  );
+
   it('keeps short follow-ups with the previous healthy specialist', async () => {
     const { server } = await boot();
     try {

@@ -20,6 +20,7 @@ import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-gu
 import { steerByUsage } from './lead.js';
 import { PROVIDER_DISPLAY_NAMES, extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
+import { TurnBill } from './spend.js';
 
 const UNROUTABLE_CIRCUITS = new Set(['open_auth', 'open_quota', 'open_infra']);
 
@@ -394,7 +395,7 @@ function decisionFromAgents(opts: {
 }
 
 async function collectAdapterText(
-  adapters: AdapterRegistryLike,
+  { adapters, repo }: RouterDeps,
   req: {
     runId: string;
     threadId: string;
@@ -407,7 +408,8 @@ async function collectAdapterText(
 ): Promise<string> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const collect = (async () => {
+  const bill = new TurnBill(req.provider);
+  const read = async () => {
     let text = '';
     for await (const ev of adapters.streamTurn({
       request: {
@@ -424,6 +426,7 @@ async function collectAdapterText(
         ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
       },
     })) {
+      bill.add(ev);
       if (controller.signal.aborted) {
         throw new Error('Router classifier timed out.');
       }
@@ -434,7 +437,11 @@ async function collectAdapterText(
       }
     }
     return text;
-  })();
+  };
+  // A call that failed or came too late is billed as well.
+  const collect = read().finally(() => {
+    if (bill.paidUsd && !repo.db.isClosed) repo.addSpend(bill.paidUsd);
+  });
 
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -564,7 +571,7 @@ async function classifyWithLlm(opts: {
   ].join('\n\n');
 
   try {
-    const raw = await collectAdapterText(deps.adapters, {
+    const raw = await collectAdapterText(deps, {
       runId: `router-${threadId}`,
       threadId,
       provider: classifier.id,
