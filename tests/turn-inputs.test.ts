@@ -3,6 +3,7 @@ import { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import type { AdapterRegistryLike } from '../src/server/adapters/types.js';
 import { USAGE_REFRESH_INTERVAL_MS, UsageService } from '../src/server/adapters/usage.js';
+import { currentWindows } from '../src/server/adapters/usage-readings.js';
 import { loadConfig } from '../src/server/config.js';
 import type { ProviderCircuitRecord, Repository } from '../src/server/db/repo.js';
 import { TurnRecorder, withSources } from '../src/server/orchestrator/turn-sources.js';
@@ -76,6 +77,20 @@ describe('links that a model reports', () => {
     expect(withSources('Text', recorder.citations).split('\n').at(-1)).toBe(
       '- One line: https://example.org/a?b=(c)#d',
     );
+  });
+});
+
+describe('a plan limit that came without a reset time', () => {
+  it('counts no longer than its own period', () => {
+    const now = Date.now();
+    const known = (key: string, hoursAgo: number) =>
+      currentWindows(
+        [{ key, label: key, utilization: 1, resetsAtMs: null, updatedAt: now - hoursAgo * 3_600_000 }],
+        now,
+      ).length === 1;
+    expect([known('five_hour', 4), known('five_hour', 6)]).toEqual([true, false]);
+    expect([known('one_day', 23), known('one_day', 25)]).toEqual([true, false]);
+    expect([known('seven_day_opus', 160), known('seven_day_opus', 170)]).toEqual([true, false]);
   });
 });
 

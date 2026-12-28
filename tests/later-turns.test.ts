@@ -3,7 +3,7 @@ import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import type { AdapterTurnRequest } from '../src/shared/types.js';
 import { bootEngine, closeAll, fenced, review, teamPlan } from './engine-harness.js';
 
-/** Turns that are added to a run after it has ended: retries, added agents, further rounds. */
+/** Turns that are added to a run after it has ended, and what a run falls back to. */
 
 afterEach(closeAll);
 
@@ -137,6 +137,18 @@ describe('the daily limit for paid API use', () => {
     await expect(engine.resumeRelay(relay.id, 'retry')).rejects.toEqual(refused);
     expect(repo.getRun(relay.id)!.status).toBe('paused_on_error');
     expect(repo.getRun(council.id)!.status).toBe('completed');
+  });
+});
+
+describe('a team whose lead sent no usable plan', () => {
+  it('names only the agents that get a part', async () => {
+    const t = await bootEngine();
+    t.h.script = ({ phase }) => (phase === 'plan' ? 'No plan today.' : undefined);
+    const selectedAgents = ['claude', 'grok', 'antigravity', 'codex'] as const;
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: [...selectedAgents] })).id);
+    const plan = JSON.parse(run.planJson!) as ReturnType<typeof teamPlan>;
+    expect(plan.subtasks).toHaveLength(3);
+    expect(plan.sharedArtifactOutline).toHaveLength(3);
   });
 });
 

@@ -3351,7 +3351,8 @@ export class OrchestrationEngine {
     }
   }
 
-  private fallbackTeamPlan(agents: readonly ProviderId[], prompt: string): TeamPlan {
+  private fallbackTeamPlan(participants: readonly ProviderId[], prompt: string): TeamPlan {
+    const agents = participants.slice(0, MAX_COLLAB_WORK_ITEMS);
     return {
       goal: prompt.slice(0, 240) || 'Collaborative answer',
       execution: agents.length <= 1 ? 'solo' : 'team',

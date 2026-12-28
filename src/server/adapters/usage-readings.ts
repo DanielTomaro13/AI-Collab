@@ -83,6 +83,12 @@ function isPlanPeriod(key: string): boolean {
   return PERIOD_LABELS.some(([prefix]) => key === prefix || key.startsWith(`${prefix}_`));
 }
 
+/** How long a reading without a reset time still says something: no longer than its own period. */
+function meaningfulForMs(key: string): number {
+  if (key.startsWith('five_hour')) return 5 * 60 * 60 * 1000;
+  return key.startsWith('one_day') ? DAY_MS : 7 * DAY_MS;
+}
+
 function periodForMinutes(minutes: number | null): { key: string; label: string } {
   if (minutes === null || minutes <= 0) return { key: 'plan', label: 'Plan' };
   const known: Record<number, string> = { 300: 'five_hour', 1440: 'one_day', 10080: 'seven_day', 43200: 'one_month' };
@@ -245,7 +251,7 @@ export function currentWindows(stored: readonly UsageWindow[], now: number = Dat
   return stored.flatMap((window) => {
     if (window.resetsAtMs !== null && window.resetsAtMs > now) return [window];
     const age = now - window.updatedAt;
-    if (window.resetsAtMs === null) return age > 7 * DAY_MS ? [] : [window];
+    if (window.resetsAtMs === null) return age > meaningfulForMs(window.key) ? [] : [window];
     return age > 30 * DAY_MS ? [] : [{ ...window, utilization: 0, resetsAtMs: null }];
   });
 }
