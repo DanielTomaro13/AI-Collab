@@ -1,4 +1,5 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { fork, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -386,6 +387,32 @@ describe('the lock that allows one server per data folder', () => {
     fs.writeFileSync(lock, `${await startProcess(true, 'scripts/projects.js')}\n`);
     await expect(acquirePidLock(lock)).rejects.toThrow('already running');
   });
+
+  it('goes to one of two programs that start at the same moment', async () => {
+    const entry = path.join(dir, 'scripts/projects.ts');
+    fs.mkdirSync(path.dirname(entry));
+    fs.writeFileSync(entry, `
+      import { acquirePidLock } from ${JSON.stringify(path.resolve('src/server/boot.ts'))};
+      process.once('message', async (start: number) => {
+        const got: number[] = [];
+        for (let i = 0; i < 150; i += 1) {
+          while (Date.now() < start + i * 10) if (start + i * 10 - Date.now() > 3) await new Promise((r) => setTimeout(r, 1));
+          await acquirePidLock(${JSON.stringify(dir)} + '/' + i + '.pid').then(() => got.push(i), () => {});
+        }
+        process.send!(got);
+      });
+      process.send!('ready');`);
+    // Every second lock was left behind by a server that is gone.
+    for (let i = 0; i < 150; i += 2) fs.writeFileSync(path.join(dir, `${i}.pid`), '999999\n');
+    const both = [1, 2].map(() => fork(entry, { execArgv: ['--import', 'tsx'] }));
+    children.push(...both);
+    const said = () => Promise.all(both.map((child) => once(child, 'message').then(([value]) => value as number[])));
+    await said();
+    const got = said();
+    for (const child of both) child.send(Date.now() + 200);
+    expect((await got).flat().sort((a, b) => a - b)).toEqual(Array.from({ length: 150 }, (_, i) => i));
+    expect(fs.readdirSync(dir).filter((name) => name.includes('.pid.'))).toEqual([]);
+  }, 60_000);
 
   it('starts when the PID in a leftover lock now belongs to another program', async () => {
     const lock = path.join(dir, 'server.pid');
