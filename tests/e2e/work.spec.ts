@@ -351,7 +351,7 @@ test.describe('after the work', () => {
         messages: [...teamConversation().messages, fakeMessage({ id: 'only', latencyMs: 4000, content: 'Yes.' })],
       }),
     );
-    await expect(page.getByText('Yes.')).toBeVisible();
+    await expect(page.getByText('Yes.', { exact: true })).toBeVisible();
     await expect(page.locator('.work-strip')).toHaveCount(0);
   });
 });
