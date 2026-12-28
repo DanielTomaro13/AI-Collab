@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AntigravityApiAdapter } from '../src/server/adapters/antigravity.js';
+import { GrokApiAdapter } from '../src/server/adapters/grok.js';
 import { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import type { AdapterRegistryLike } from '../src/server/adapters/types.js';
@@ -6,6 +8,7 @@ import { USAGE_REFRESH_INTERVAL_MS, UsageService } from '../src/server/adapters/
 import { currentWindows } from '../src/server/adapters/usage-readings.js';
 import { loadConfig } from '../src/server/config.js';
 import type { ProviderCircuitRecord, Repository } from '../src/server/db/repo.js';
+import { TurnBill } from '../src/server/orchestrator/spend.js';
 import { TurnRecorder, withSources } from '../src/server/orchestrator/turn-sources.js';
 import type { AdapterTurnRequest } from '../src/shared/types.js';
 
@@ -57,6 +60,58 @@ describe('a turn that goes to the paid API because the subscription is used up',
     expect(events.at(-1)).toMatchObject({ type: 'done', fullText: 'from the API' });
     expect(received[0]).not.toHaveProperty('access');
     expect(received[0]!.systemPrompt).toContain('web search and project files are not available');
+  });
+});
+
+describe('the price of a paid API answer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const config = loadConfig(
+    { GEMINI_API_KEY: 'test-gemini-key', XAI_API_KEY: 'test-xai-key' },
+    { envFilePath: null, baseEnv: {} },
+  );
+
+  it.each([
+    [
+      'Gemini',
+      new AntigravityApiAdapter(config),
+      {
+        candidates: [{ content: { parts: [{ text: 'Hello' }] }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: 900, totalTokenCount: 1020 },
+      },
+    ],
+    [
+      'xAI',
+      new GrokApiAdapter(config),
+      {
+        choices: [{ delta: { content: 'Hello' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 1020, completion_tokens_details: { reasoning_tokens: 900 } },
+      },
+    ],
+  ])('includes what %s spent on thinking', async (_name, adapter, frame) => {
+    vi.stubGlobal('fetch', async () => new Response(`data: ${JSON.stringify(frame)}\n\n`));
+    const bill = new TurnBill(adapter.id);
+    for await (const ev of adapter.streamTurn({
+      runId: 'r',
+      threadId: 't',
+      provider: adapter.id,
+      systemPrompt: '',
+      prompt: 'hi',
+      quality: 'fast',
+      wallTimeoutMs: 5000,
+      stallTimeoutMs: 5000,
+      signal: new AbortController().signal,
+    })) {
+      bill.add(ev);
+    }
+    const priced = (outputTokens: number) => {
+      const same = new TurnBill(adapter.id);
+      same.add({ type: 'init', provider: adapter.id, transport: 'api', model: adapter.capabilities.models.fast });
+      same.add({ type: 'usage', usage: { inputTokens: 100, outputTokens } });
+      return same.paidUsd!;
+    };
+    expect(bill.paidUsd).toBeCloseTo(priced(920), 8);
+    expect(bill.paidUsd).toBeGreaterThan(priced(20) * 5);
   });
 });
 

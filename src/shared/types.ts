@@ -468,6 +468,8 @@ export interface ProviderHealth {
 export interface TokenUsage {
   inputTokens?: number;
   outputTokens?: number;
+  /** Thinking that an API bills like output but does not count as output. */
+  thinkingTokens?: number;
   cachedTokens?: number;
   costUsd?: number;
 }

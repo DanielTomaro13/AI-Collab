@@ -18,7 +18,13 @@ import {
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
 import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
-import { blankApiReply, blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
+import {
+  blankApiReply,
+  blankCliReply,
+  mentionsHttp401,
+  thinkingTokensIn,
+  UnreadEventTally,
+} from './reply-checks.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -93,6 +99,11 @@ function extractAgyUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
         u.output_tokens ?? u.outputTokens ?? u.candidatesTokenCount ?? u.completion_tokens,
       )
     : undefined;
+  const thinkingTokens = thinkingTokensIn({
+    input: asFiniteNumber(u?.promptTokenCount),
+    output: outputTokens,
+    total: asFiniteNumber(u?.totalTokenCount),
+  });
   const cachedTokens = u
     ? asFiniteNumber(
         u.cached_tokens ??
@@ -116,6 +127,7 @@ function extractAgyUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
   return {
     ...(inputTokens !== undefined ? { inputTokens } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(thinkingTokens !== undefined ? { thinkingTokens } : {}),
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(cost !== undefined ? { costUsd: cost } : {}),
   };

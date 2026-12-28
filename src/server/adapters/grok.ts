@@ -27,6 +27,7 @@ import {
   blankCliReply,
   mentionsHttp401,
   modelNoAnswer,
+  thinkingTokensIn,
   UnreadEventTally,
 } from './reply-checks.js';
 import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
@@ -110,6 +111,11 @@ function extractGrokUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
   const outputTokens = u
     ? asFiniteNumber(u.output_tokens ?? u.outputTokens ?? u.completion_tokens)
     : undefined;
+  const thinkingTokens = thinkingTokensIn({
+    input: asFiniteNumber(u?.prompt_tokens),
+    output: outputTokens,
+    total: asFiniteNumber(u?.total_tokens),
+  });
   const cachedTokens = u
     ? asFiniteNumber(
         u.cached_tokens ??
@@ -132,6 +138,7 @@ function extractGrokUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
   return {
     ...(inputTokens !== undefined ? { inputTokens } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(thinkingTokens !== undefined ? { thinkingTokens } : {}),
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(cost !== undefined ? { costUsd: cost } : {}),
   };
