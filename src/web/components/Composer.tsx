@@ -6,6 +6,8 @@ import type {
   QualityTier,
   RunRecord,
 } from '../../shared/types.js';
+import type { WaitsFor } from '../../shared/waiting.js';
+import type { BoxFile } from '../lib/again.js';
 import {
   isTextFile,
   isTextFileName,
@@ -25,14 +27,19 @@ import { describeNoneReady } from '../../shared/readiness.js';
 import { resizeImageFile } from '../lib/image-resize.js';
 import { pictureNote } from '../lib/pictures.js';
 import { readTextFile } from '../lib/text-files.js';
-import { CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
+import { describeReturn } from '../lib/waiting.js';
+import { ClockIcon, CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 
-interface PendingAttachment {
+interface PendingAttachment extends BoxFile {
   id: string;
-  attachment: AttachmentInput;
-  /** Only a picture has one. */
-  previewUrl?: string;
+}
+
+/** A message that goes into the box again, in place of what is there. */
+export interface PutBack {
+  threadId: string | null;
+  text: string;
+  files: BoxFile[];
 }
 
 /** What was added to a conversation but not sent yet. */
@@ -51,6 +58,8 @@ interface ComposerProps {
   /** A conversation that was deleted. What waits in it goes into the next one that is created. */
   goneThreadId?: string | null;
   draft: string;
+  putBack?: PutBack | null;
+  onPutBackDone?: () => void;
   intent: ComposerIntent;
   quality: QualityTier;
   /** The agents that may answer the next message. */
@@ -66,10 +75,20 @@ interface ComposerProps {
   onOpenModeSheet: () => void;
   onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<boolean>;
   onSteer: (text: string) => Promise<boolean>;
+  /** The agents that this message could wait for, because they are at their limit. */
+  agentsAtLimit?: ProviderId[];
+  /** Leaves the message for later. Absent while one waits already. */
+  onSendLater?: (
+    text: string,
+    attachments: AttachmentInput[],
+    waitsFor: WaitsFor
+  ) => Promise<boolean>;
   onStopRun: () => void;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, opts?: { actionLabel?: string; onAction?: () => void }) => void;
 }
+
+const newFileId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 function isCoarsePointer(): boolean {
   if (typeof window === 'undefined') return false;
@@ -94,6 +113,8 @@ export function Composer({
   goneThreadId = null,
   createdThreadId,
   draft,
+  putBack,
+  onPutBackDone,
   intent,
   quality,
   selectedAgents,
@@ -106,6 +127,8 @@ export function Composer({
   onOpenModeSheet,
   onSend,
   onSteer,
+  agentsAtLimit = [],
+  onSendLater,
   onStopRun,
   onReconnectProvider,
   onToast,
@@ -127,6 +150,7 @@ export function Composer({
     [change, place]
   );
   const [submittingSteer, setSubmittingSteer] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const running = isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
@@ -160,6 +184,29 @@ export function Composer({
     setSteerText('');
   }, [running, steerText, draft, onDraftChange, setSteerText]);
 
+  useEffect(() => {
+    if (!putBack || putBack.threadId !== threadId) return;
+    const fill = (text: string, files: PendingAttachment[]) => {
+      if (running) setSteerText(text);
+      else onDraftChange(text);
+      change(place, () => ({ attachments: files }));
+    };
+    fill(
+      putBack.text,
+      putBack.files.map((file) => ({ ...file, id: newFileId() }))
+    );
+    const wasThere = currentValue.trim() && currentValue.trim() !== putBack.text.trim();
+    if (wasThere || attachments.length > 0) {
+      onToast('What you had written was replaced.', {
+        actionLabel: 'Undo',
+        onAction: () => fill(currentValue, attachments),
+      });
+    }
+    textareaRef.current?.focus();
+    onPutBackDone?.();
+    // Only for something new to put back: what is in the box changes with every letter.
+  }, [putBack]);
+
   // As tall as its text. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
     const fit = () => {
@@ -192,7 +239,7 @@ export function Composer({
     for (const file of [...pictures, ...texts]) {
       try {
         const added = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: newFileId(),
           ...(isPicture(file)
             ? await resizeImageFile(file)
             : { attachment: await readTextFile(file) }),
@@ -235,15 +282,34 @@ export function Composer({
       cleaned,
       attachments.map((a) => a.attachment)
     );
-    if (!sent) return;
+    if (sent) dropPictures(attachments);
+  };
+
+  const dropPictures = (gone: PendingAttachment[]) =>
     setUnsent((prev) =>
       Object.fromEntries(
         Object.entries(prev).map(([at, was]) => [
           at,
-          { ...was, attachments: was.attachments.filter((a) => !attachments.includes(a)) },
+          { ...was, attachments: was.attachments.filter((a) => !gone.includes(a)) },
         ])
       )
     );
+
+  const handleSendLater = async () => {
+    if (!onSendLater) return;
+    setLeaving(true);
+    try {
+      const left = await onSendLater(
+        currentValue.trim(),
+        attachments.map((a) => a.attachment),
+        running ? 'answer' : 'agents'
+      );
+      if (!left) return;
+      if (running) setSteerText('');
+      dropPictures(attachments);
+    } finally {
+      setLeaving(false);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -254,6 +320,27 @@ export function Composer({
       void handleSubmit();
     }
   };
+
+  const canSendLater =
+    onSendLater &&
+    Boolean(currentValue.trim()) &&
+    !readOnly &&
+    !sending &&
+    (running ? !pausedOnError : agentsAtLimit.length > 0);
+
+  const modePill = (
+    <button
+      type="button"
+      className="mode-pill-btn"
+      onClick={onOpenModeSheet}
+      aria-haspopup="dialog"
+      aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
+    >
+      <span className="mode-pill-label">{pillLabel}</span>
+      {quality === 'deep' && <span className="role-pill">Deep</span>}
+      <span aria-hidden="true">▾</span>
+    </button>
+  );
 
   const idlePlaceholder = sending
     ? 'Sending your message…'
@@ -270,7 +357,7 @@ export function Composer({
           : undefined
       }
     >
-      {!running && attachments.length > 0 && (
+      {attachments.length > 0 && (
         <div className={attachments.length > 2 ? 'composer-attachments many' : 'composer-attachments'}>
           {attachments.map((att) => (
             <div key={att.id} className="attachment-chip">
@@ -300,9 +387,9 @@ export function Composer({
               </button>
             </div>
           ))}
-          {picturesNote && (
+          {(running || picturesNote) && (
             <div className="attachment-warning" role="status">
-              {picturesNote}
+              {running ? 'Pictures and files go with your next message, not with a note.' : picturesNote}
             </div>
           )}
           {longFiles && (
@@ -321,6 +408,23 @@ export function Composer({
         </div>
       )}
 
+      {canSendLater && (
+        <div className="send-later">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={leaving}
+            onClick={() => void handleSendLater()}
+          >
+            <ClockIcon />
+            {running
+              ? 'Send when this answer is done'
+              : `Send when ${describeReturn(agentsAtLimit, providers)}`}
+          </button>
+          {running && modePill}
+        </div>
+      )}
+
       <div className="composer-box">
         <textarea
           ref={textareaRef}
@@ -336,19 +440,7 @@ export function Composer({
 
         <div className="composer-toolbar">
           <div className="composer-choices">
-            {!running && (
-              <button
-                type="button"
-                className="mode-pill-btn"
-                onClick={onOpenModeSheet}
-                aria-haspopup="dialog"
-                aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
-              >
-                <span className="mode-pill-label">{pillLabel}</span>
-                {quality === 'deep' && <span className="role-pill">Deep</span>}
-                <span aria-hidden="true">▾</span>
-              </button>
-            )}
+            {!running && modePill}
             {accessControl}
           </div>
 

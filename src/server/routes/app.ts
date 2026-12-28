@@ -6,9 +6,8 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
-import { isTextFile, MAX_TEXT_FILES, TEXT_FILE_MIME } from '../../shared/text-files.js';
+import { isTextFile, MessageAttachmentsSchema, TEXT_FILE_MIME } from '../../shared/text-files.js';
 import {
-  AttachmentInputSchema,
   CouncilConfigSchema,
   MAX_AGENTS_PER_RUN,
   PlanCheckSchema,
@@ -54,6 +53,7 @@ import {
   type AuthContext,
   type AuthDeps,
 } from '../security/auth.js';
+import { WaitingMessages } from '../waiting-messages.js';
 import {
   apiBodyLimitMiddleware,
   applySecurityHeaders,
@@ -63,16 +63,17 @@ import {
   privateByDefault,
   securityHeadersMiddleware,
 } from '../security/middleware.js';
+import { registerAgainRoutes } from './again.js';
 import { compressJson } from './compress.js';
 import { registerExportRoutes } from './export.js';
 import { registerSearchRoutes } from './search.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
+import { registerWaitingRoutes } from './waiting.js';
 import { registerWorkloadRoutes } from './workload.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
 const DEV_LOCAL_SESSION_ID = 'dev-local-session';
-const MAX_PICTURES = 4;
 
 type AppVariables = {
   auth: AuthContext;
@@ -100,6 +101,7 @@ export interface CreateAppResult {
   app: Hono<{ Variables: AppVariables }>;
   closeAllStreams: () => number;
   streamRegistry: SessionStreamRegistry;
+  waiting: WaitingMessages;
 }
 
 // =============================================================================
@@ -192,11 +194,7 @@ const StartRunSchema = z
     relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
     routing: RoutingPolicySchema.optional(),
     idempotencyKey: z.string().trim().min(1).max(128).optional(),
-    attachments: z
-      .array(AttachmentInputSchema)
-      .max(MAX_PICTURES + MAX_TEXT_FILES)
-      .refine((list) => list.filter((a) => !isTextFile(a)).length <= MAX_PICTURES)
-      .optional(),
+    attachments: MessageAttachmentsSchema.optional(),
     parentTurnId: z.string().min(1).max(128).nullable().optional(),
     forkedFromRunId: z.string().min(1).max(128).nullable().optional(),
   })
@@ -388,6 +386,15 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   const streamRegistry = deps.streamRegistry ?? new SessionStreamRegistry();
   const heartbeatIntervalMs = deps.sseHeartbeatIntervalMs ?? SSE_HEARTBEAT_INTERVAL_MS;
   const publicDir = deps.publicDir ?? path.resolve(process.cwd(), 'dist', 'public');
+  const waiting = new WaitingMessages({
+    config,
+    repo,
+    engine,
+    adapters,
+    eventBus,
+    logger,
+    notifyNotSent: (threadId) => pushService.notifyNotSent(threadId),
+  });
 
   const authDeps: AuthDeps = {
     config,
@@ -849,6 +856,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo });
   registerSearchRoutes(app, authed, { db: repo.db });
+  registerAgainRoutes(app, authed, { config, repo, engine });
+  registerWaitingRoutes(app, authed, waiting);
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
@@ -979,6 +988,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       changeSets: changes.list(id),
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
+      waiting: waiting.view(id),
     });
   });
 
@@ -1555,5 +1565,6 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     app,
     closeAllStreams: () => streamRegistry.closeAll(),
     streamRegistry,
+    waiting,
   };
 }

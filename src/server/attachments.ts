@@ -20,7 +20,7 @@ const EXTENSIONS: Record<AttachmentInput['mimeType'], string> = {
 const SHORTENED_EXTENSION = '.short.txt';
 
 /** Files are named after the id of their row. Anything else in the folder is not ours to remove. */
-const STORED_FILE_RE = /^([0-9a-f-]{36})\.(?:png|jpg|webp|gif|(?:short\.)?txt)$/;
+const STORED_FILE_RE = /^([0-9a-f-]{36})\.(png|jpg|webp|gif|(?:short\.)?txt)$/;
 
 /** How long a file without a row is kept: long enough to undo a restore of an older backup. */
 const UNREFERENCED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -86,6 +86,33 @@ export function saveAttachments(
     throw err;
   }
   return { attachments: saved, notices };
+}
+
+/** Copies pictures and files for a message that asks the same again. A shortened text stays what it was. */
+export function copyAttachments(
+  attachmentsDir: string,
+  stored: readonly AttachmentRecord[],
+): AttachmentRecord[] {
+  const copies: AttachmentRecord[] = [];
+  try {
+    for (const original of stored) {
+      const id = crypto.randomUUID();
+      const extension = STORED_FILE_RE.exec(path.basename(original.storagePath))?.[2];
+      if (!extension) throw new Error('Not a stored attachment.');
+      const storagePath = path.join(fs.realpathSync(attachmentsDir), `${id}.${extension}`);
+      copies.push({ ...original, id, messageId: '', storagePath, createdAt: Date.now() });
+      fs.copyFileSync(original.storagePath, storagePath, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(storagePath, 0o600);
+    }
+  } catch {
+    removeAttachmentFiles(copies.map((a) => a.storagePath));
+    throw new AppError({
+      code: ERROR_CODES.NOT_FOUND,
+      message: 'A picture or file of this question is no longer there. Write the question again without it.',
+      status: 409,
+    });
+  }
+  return copies;
 }
 
 /** Best effort: a file that is still there is found by the next sweep. */

@@ -282,7 +282,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
 
     // 12. Build Hono app
     let boundPort: number | undefined = config.port > 0 ? config.port : undefined;
-    const { app, closeAllStreams } = createApp({
+    const { app, closeAllStreams, waiting } = createApp({
       config,
       repo,
       adapters,
@@ -324,6 +324,8 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         reject(err);
       });
     });
+
+    waiting.start();
 
     const hostLabel = config.host === '::1' ? '[::1]' : config.host;
     const baseUrl = `http://${hostLabel}:${actualPort}`;
@@ -403,6 +405,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       shutdownPromise = (async () => {
         logger.info('server_shutdown_started', { bootId });
 
+        waiting.stop();
         for (const remove of removeSignalListeners) {
           remove();
         }

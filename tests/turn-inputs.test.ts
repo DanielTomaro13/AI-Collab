@@ -60,6 +60,25 @@ describe('a turn that goes to the paid API because the subscription is used up',
     expect(events.at(-1)).toMatchObject({ type: 'done', fullText: 'from the API' });
     expect(received[0]).not.toHaveProperty('access');
     expect(received[0]!.systemPrompt).toContain('web search and project files are not available');
+
+    // A message that waited for the limit was meant to cost nothing.
+    const free = [];
+    for await (const ev of registry.streamTurn({
+      noAutoApi: true,
+      request: {
+        runId: 'r',
+        threadId: 't',
+        provider: 'claude',
+        systemPrompt: '',
+        prompt: 'hi',
+        quality: 'fast',
+        signal: new AbortController().signal,
+      },
+    })) {
+      free.push(ev);
+    }
+    expect(free).toEqual([expect.objectContaining({ type: 'error', code: 'CLI_SUBSCRIPTION_CAP' })]);
+    expect(received).toHaveLength(1);
   });
 });
 

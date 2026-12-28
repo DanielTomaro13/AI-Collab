@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
 import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import { endedEarly } from '../../shared/again.js';
 import { briefHas } from '../../shared/brief.js';
 import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
@@ -48,6 +49,7 @@ import { NO_CHANGES } from '../changes/none.js';
 import type { ChangeService } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
+import { withoutAutoApi } from '../adapters/without-auto-api.js';
 import { attachmentInfo, picturesAmong } from '../attachments.js';
 import { fenceFiles, fileTextLimit, hasAttachedFiles, pickFiles, type ConversationFiles } from './attached-files.js';
 import type { AppConfig } from '../config.js';
@@ -270,6 +272,12 @@ export interface StartRunOptions {
   routing?: RoutingPolicy;
   priorAnswerContext?: string | null;
   escalateFromRunId?: string | null;
+  /** The agents are chosen already, so a name in the text does not choose others. */
+  fixedAgents?: boolean;
+  /** What the question may use, when that is not what the conversation has switched on now. */
+  access?: Pick<RunAccessSnapshot, 'web' | 'projectId' | 'changes'>;
+  /** Stays off the paid API also when `AUTO_API_FALLBACK` would use it at a limit. */
+  noAutoApi?: boolean;
 }
 
 export interface StartRunResult {
@@ -360,6 +368,7 @@ interface ActiveRunHandle {
   routeDecision: RouteDecision | null;
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
   userInitiatedAgent: ProviderId | null;
+  noAutoApi: boolean;
   completion: Promise<void>;
 }
 
@@ -872,7 +881,7 @@ export class OrchestrationEngine {
     // 2. Secret-guard BEFORE any router LLM call, then resolve routing.
     const earlyGuard = applySecretGuardToStoredText(rawContent, this.config.secretGuardMode);
     const routingPrompt = earlyGuard.text;
-    const parsedMentions = parseMentions(routingPrompt);
+    const parsedMentions = parseMentions(opts.fixedAgents ? '' : routingPrompt);
     const qualityHint: QualityTier = opts.quality ?? thread.defaultQuality;
     const routingPolicy = resolveRoutingPolicy({
       routing: opts.routing,
@@ -887,9 +896,13 @@ export class OrchestrationEngine {
     }
 
     const routeDecision = await routePrompt(
-      { config: this.config, repo: this.repo, adapters: this.adapters },
       {
-        prompt: routingPrompt,
+        config: this.config,
+        repo: this.repo,
+        adapters: opts.noAutoApi ? withoutAutoApi(this.adapters) : this.adapters,
+      },
+      {
+        prompt: opts.fixedAgents ? routingPrompt.replaceAll('@', '') : routingPrompt,
         threadId: opts.threadId,
         quality: qualityHint,
         routing: routingPolicy,
@@ -1073,7 +1086,7 @@ export class OrchestrationEngine {
           councilConfig,
           relayConfig,
           promptBundleHash: PROMPT_BUNDLE_HASH,
-          access: this.snapshotAccess(opts.threadId, selectedAgents),
+          access: this.snapshotAccess(opts.threadId, selectedAgents, opts.access),
           routing: routeDecision,
           ...(opts.escalateFromRunId ? { escalateFromRunId: opts.escalateFromRunId } : {}),
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
@@ -1166,6 +1179,7 @@ export class OrchestrationEngine {
         (routeDecision.source === 'manual' || routeDecision.source === 'mention')
           ? routeDecision.agents[0]!
           : null,
+      noAutoApi: opts.noAutoApi,
     });
 
     handle.completion = this.executeRun(handle);
@@ -2088,7 +2102,8 @@ export class OrchestrationEngine {
 
   /**
    * Resumes a Relay run in `paused_on_error` state by either retrying the failed step
-   * or skipping it (noting the skipped step in subsequent handoff prompts).
+   * or skipping it (noting the skipped step in subsequent handoff prompts). A Relay that ended
+   * early goes on after its last finished step.
    */
   async resumeRelay(runId: string, action: 'retry' | 'skip'): Promise<RunRecord> {
     const run = this.repo.getRun(runId);
@@ -2100,7 +2115,8 @@ export class OrchestrationEngine {
       });
     }
 
-    if (run.mode !== 'relay' || run.status !== 'paused_on_error') {
+    const paused = run.mode === 'relay' && run.status === 'paused_on_error';
+    if (!paused && !(action === 'retry' && this.canGoOn(run))) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
         message:
@@ -2126,7 +2142,7 @@ export class OrchestrationEngine {
       });
     }
 
-    const pausedState = this.reconstructPausedRelayState(run);
+    const pausedState = paused ? this.reconstructPausedRelayState(run) : this.endedRelayState(run);
     this.pausedRelays.delete(runId);
 
     const updated = this.repo.updateRunStatus(run.id, 'running', {
@@ -2450,6 +2466,7 @@ export class OrchestrationEngine {
     priorAnswerContext?: string | null;
     routeDecision?: RouteDecision | null;
     userInitiatedAgent?: ProviderId | null;
+    noAutoApi?: boolean;
   }): ActiveRunHandle {
     const tracer = this.traceStore.createRunTracer(opts.run.id, {
       threadId: opts.run.threadId,
@@ -2494,6 +2511,7 @@ export class OrchestrationEngine {
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
+      noAutoApi: opts.noAutoApi ?? false,
       completion: Promise.resolve(),
     };
 
@@ -5530,6 +5548,34 @@ export class OrchestrationEngine {
     };
   }
 
+  /** Whether a relay ended early and has finished steps that need not be written again. */
+  canGoOn(run: RunRecord): boolean {
+    return (
+      run.mode === 'relay' &&
+      endedEarly(run.status) &&
+      this.loadRelaySteps(run).completedSteps.length > 0
+    );
+  }
+
+  /** Where a relay that ended early goes on. Steps that the user left out stay left out. */
+  private endedRelayState(run: RunRecord): RelayPausedState {
+    const { steps, completedSteps } = this.loadRelaySteps(run);
+    const next = Math.min(
+      steps.length,
+      Math.max(run.currentRound, (completedSteps.at(-1)?.stepIndex ?? 0) + 1),
+    );
+    const before = completedSteps.filter((step) => step.stepIndex < next);
+    return {
+      ...this.reconstructPausedRelayState(run),
+      failedStepIndex: next - 1,
+      completedSteps: before,
+      skippedSteps: steps
+        .slice(0, next - 1)
+        .map(({ role, agentId }, i) => ({ stepIndex: i + 1, role, agentId }))
+        .filter((step) => !before.some((done) => done.stepIndex === step.stepIndex)),
+    };
+  }
+
   private reconstructPausedRelayState(run: RunRecord): RelayPausedState {
     const cached = this.pausedRelays.get(run.id);
     if (cached) return cached;
@@ -5750,6 +5796,7 @@ export class OrchestrationEngine {
             forceApiFallback: overApi,
             neverPaid: opts.neverPaid,
             userInitiated,
+            noAutoApi: opts.handle?.noAutoApi,
             onQueue,
           })) {
             bill.add(ev);
@@ -6079,6 +6126,7 @@ export class OrchestrationEngine {
   private snapshotAccess(
     threadId: string,
     agents: readonly ProviderId[],
+    choice?: StartRunOptions['access'],
   ): RunAccessSnapshot | undefined {
     const thread = this.repo.getThread(threadId);
     return (
@@ -6087,7 +6135,9 @@ export class OrchestrationEngine {
         repo: this.repo,
         adapters: this.adapters,
         config: this.config,
-        thread,
+        thread: choice
+          ? { webAccess: choice.web, workspaceId: choice.projectId, changeFiles: choice.changes === true }
+          : thread,
         agents,
       })
     );
@@ -7205,7 +7255,7 @@ export class OrchestrationEngine {
 
         if (usable.ok && !controller.signal.aborted) {
           try {
-            const generated = await this.collectFinishedText({
+            const generated = await this.collectFinishedText(handle, {
               runId: handle.runId,
               threadId: handle.threadId,
               provider,
@@ -7216,7 +7266,7 @@ export class OrchestrationEngine {
               wallTimeoutMs: 10_000,
               stallTimeoutMs: 8_000,
               signal: controller.signal,
-            }, Boolean(handle.routeDecision?.insteadOf));
+            });
             title = generated && readGeneratedTitle(generated);
           } catch {
             // The words of the question stay the title.
@@ -7273,7 +7323,7 @@ export class OrchestrationEngine {
         let summaryText = latestSummary?.summaryText ?? '';
         for (let from = 0; from < transcript.length; from += COMPACTION_INPUT_MAX_CHARS) {
           const part = transcript.slice(from, from + COMPACTION_INPUT_MAX_CHARS);
-          const updated = await this.collectFinishedText({
+          const updated = await this.collectFinishedText(handle, {
             runId: handle.runId,
             threadId: handle.threadId,
             provider,
@@ -7284,7 +7334,7 @@ export class OrchestrationEngine {
             wallTimeoutMs: 60_000,
             stallTimeoutMs: 30_000,
             signal: controller.signal,
-          }, Boolean(handle.routeDecision?.insteadOf));
+          });
           if (!updated) {
             if (!controller.signal.aborted) {
               this.logger.warn('Rolling summary was incomplete and was not saved', {
@@ -7322,14 +7372,18 @@ export class OrchestrationEngine {
    * finished it: an error, an abort, an API output limit, or a stream that just ends all
    * leave text that must not be stored as if it were complete.
    */
-  private async collectFinishedText(request: AdapterTurnRequest, neverPaid = false): Promise<string | null> {
+  private async collectFinishedText(
+    { noAutoApi, routeDecision }: ActiveRunHandle,
+    request: AdapterTurnRequest,
+  ): Promise<string | null> {
     const bill = new TurnBill(request.provider);
     let text = '';
     let finished = false;
     let failed = false;
     let overApi = false;
     let outputTokens = 0;
-    for await (const ev of this.adapters.streamTurn({ request, neverPaid })) {
+    const neverPaid = Boolean(routeDecision?.insteadOf);
+    for await (const ev of this.adapters.streamTurn({ request, neverPaid, noAutoApi })) {
       bill.add(ev);
       if (ev.type === 'init') {
         overApi = ev.transport === 'api';

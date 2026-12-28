@@ -604,6 +604,7 @@ export interface ThreadSSEEvent {
     | 'thread.updated'
     | 'provider.status'
     | 'usage.updated'
+    | 'waiting.updated'
     | 'run.paused'
     | 'run.completed'
     | 'run.interrupted'

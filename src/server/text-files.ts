@@ -1,5 +1,11 @@
 import { AppError, ERROR_CODES } from '../shared/errors.js';
-import { isTextFileName, MAX_TEXT_FILE_BYTES, MAX_TEXT_FILES } from '../shared/text-files.js';
+import {
+  isTextFile,
+  isTextFileName,
+  MAX_TEXT_FILE_BYTES,
+  MAX_TEXT_FILES,
+  TEXT_FILE_MIME,
+} from '../shared/text-files.js';
 import type { AttachmentInput } from '../shared/types.js';
 import { applySecretGuardToStoredText, type SecretGuardMode } from './hooks/secret-guard.js';
 import { isSecretPath } from './sandbox/secret-files.js';
@@ -120,4 +126,24 @@ export function prepareTextFiles(
     );
   }
   return { files, notices };
+}
+
+/**
+ * The files of a message that is stored before it is sent: refused for the same reasons, and without
+ * what the check for secrets takes out. They are shortened when the message is sent.
+ */
+export function withCheckedFiles(
+  inputs: readonly AttachmentInput[],
+  secretGuardMode: SecretGuardMode,
+): AttachmentInput[] {
+  const { files } = prepareTextFiles(inputs.filter(isTextFile), { secretGuardMode, maxTextBytes: Infinity });
+  return [
+    ...inputs.filter((input) => !isTextFile(input)),
+    ...files.map(({ filename, text, sizeBytes }) => ({
+      filename,
+      mimeType: TEXT_FILE_MIME,
+      sizeBytes,
+      dataBase64: Buffer.from(text).toString('base64'),
+    } as const)),
+  ];
 }

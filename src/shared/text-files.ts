@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { AttachmentInputSchema } from './types.js';
+
 /** Text files that can be added to a message. PDF and Office files are not text. */
 export const TEXT_FILE_MIME = 'text/plain';
 export const MAX_TEXT_FILES = 3;
@@ -26,3 +29,11 @@ export function isTextFileName(name: string): boolean {
 }
 
 export const isTextFile = (file: { mimeType: string }): boolean => file.mimeType === TEXT_FILE_MIME;
+
+export const MAX_PICTURES_PER_MESSAGE = 4;
+
+/** What can go with one message, whether it is sent now or later. */
+export const MessageAttachmentsSchema = z
+  .array(AttachmentInputSchema)
+  .max(MAX_PICTURES_PER_MESSAGE + MAX_TEXT_FILES)
+  .refine((list) => list.filter((a) => !isTextFile(a)).length <= MAX_PICTURES_PER_MESSAGE);

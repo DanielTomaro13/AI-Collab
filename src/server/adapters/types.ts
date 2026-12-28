@@ -30,6 +30,8 @@ export interface StreamWithControlOptions {
   neverPaid?: boolean;
   /** The user asked for this provider's turn (Retry, or a prompt sent only to it). */
   userInitiated?: boolean;
+  /** Ends the turn at a limit, also when `AUTO_API_FALLBACK` would go on over the paid API. */
+  noAutoApi?: boolean;
   /** Called with true when the turn has to wait for a free place, and with false when it got one. */
   onQueue?: (waiting: boolean) => void;
 }
@@ -41,8 +43,8 @@ export interface AdapterRegistryLike {
   getHealth(provider: ProviderId, forceRefresh?: boolean): Promise<ProviderHealth>;
   getAllHealth(forceRefresh?: boolean): Promise<ProviderHealth[]>;
   isUsable(provider: ProviderId, forceApiFallback?: boolean): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }>;
-  /** Whether the provider rests, why, and until when if that is known. */
-  peekCircuit?(provider: ProviderId): { allowed: boolean; state: string; untilMs?: number };
+  /** Whether the provider rests, why, and until when if that is known. `resetsAtMs` is only set at a limit. */
+  peekCircuit?(provider: ProviderId): { allowed: boolean; state: string; untilMs?: number; resetsAtMs?: number };
   streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void>;
   /** Whether this provider can be asked how much of its plan is left. */
   canAskUsage?(provider: ProviderId): boolean;

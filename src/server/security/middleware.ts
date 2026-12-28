@@ -334,12 +334,12 @@ export function csrfAndOriginMiddleware(
   };
 }
 
-const ATTACHMENT_UPLOAD_ROUTE_RE = /^\/api\/threads\/[^/]+\/runs$/;
+const ATTACHMENT_UPLOAD_ROUTE_RE = /^\/api\/threads\/[^/]+\/(?:runs|waiting)$/;
 
 /**
  * Enforces Hono `bodyLimit` across `/api/*`:
  * - 256 KB default for all standard API endpoints
- * - 8 MB strictly on attachment-capable run creation (`POST /api/threads/:id/runs`)
+ * - 8 MB strictly where a message is sent or left for later (`POST /api/threads/:id/runs`, `.../waiting`)
  */
 export function apiBodyLimitMiddleware(): MiddlewareHandler {
   const onBodyLimitError = (c: Context) => {
