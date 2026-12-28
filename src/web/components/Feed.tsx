@@ -93,10 +93,13 @@ export function Feed({
   onToast,
 }: FeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
   const lastTopRef = useRef(0);
   /** The run whose finished answer was put at its top: the rest below it is not news. */
   const placedRunRef = useRef<string | null>(null);
+  /** True from then on until the owner scrolls or taps, because cards above it still change height. */
+  const holdAnswerRef = useRef(false);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
   const turns = useMemo(
@@ -128,6 +131,7 @@ export function Feed({
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
     if (!el) return;
+    holdAnswerRef.current = false;
     pinnedRef.current = true;
     setHasUnseenBelow(false);
     el.scrollTo({
@@ -149,14 +153,31 @@ export function Feed({
     lastTopRef.current = el.scrollTop;
   }, []);
 
+  /** Puts the top of the newest team answer at the top of the feed. False when it all fits below. */
+  const showAnswerTop = useCallback((): boolean => {
+    const el = scrollRef.current;
+    const answer = el?.querySelector('.turn-block:last-of-type .synthesis-card');
+    if (!el || !answer) return false;
+    const top = answer.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
+    if (el.scrollHeight - (el.scrollTop + top) <= el.clientHeight) return false;
+    if (Math.abs(top) >= 1) el.scrollTop += top;
+    lastTopRef.current = el.scrollTop;
+    return true;
+  }, []);
+
   /** Shows the newest text, unless the owner is reading further up. */
   const followEnd = useCallback(() => {
+    if (holdAnswerRef.current && showAnswerTop()) return;
     readPosition();
     const el = scrollRef.current;
     if (!el || !pinnedRef.current) return;
     el.scrollTop = el.scrollHeight;
     lastTopRef.current = el.scrollTop;
-  }, [readPosition]);
+  }, [readPosition, showAnswerTop]);
+
+  const releaseAnswer = () => {
+    holdAnswerRef.current = false;
+  };
 
   const handleScroll = () => {
     readPosition();
@@ -168,6 +189,7 @@ export function Feed({
   const latestStatus = latestRun?.status;
   useEffect(() => {
     if (isRunActive(latestStatus)) {
+      holdAnswerRef.current = false;
       workingRunRef.current = latestRunId;
       setAnnouncement('');
       return;
@@ -178,15 +200,11 @@ export function Feed({
     setAnnouncement(FINISHED_WORDS[latestStatus] ?? 'The answer is ready.');
 
     // A team's answer appears all at once: start reading at its top instead of its end.
-    const el = scrollRef.current;
-    const answer = el?.querySelector('.turn-block:last-of-type .synthesis-card');
-    if (!el || !answer || !pinnedRef.current || latestRun?.mode !== 'collaborate') return;
-    const top = answer.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
-    if (el.scrollHeight - (el.scrollTop + top) <= el.clientHeight) return;
+    if (!pinnedRef.current || latestRun?.mode !== 'collaborate' || !showAnswerTop()) return;
     pinnedRef.current = false;
     placedRunRef.current = latestRunId;
-    el.scrollTop += top;
-  }, [latestRunId, latestStatus, latestRun?.mode]);
+    holdAnswerRef.current = true;
+  }, [latestRunId, latestStatus, latestRun?.mode, showAnswerTop]);
 
   const empty = turns.length === 0;
   useEffect(() => {
@@ -206,8 +224,15 @@ export function Feed({
     if (!el || empty || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(followEnd);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [empty, followEnd]);
+    const content = new ResizeObserver(() => {
+      if (holdAnswerRef.current) showAnswerTop();
+    });
+    if (contentRef.current) content.observe(contentRef.current);
+    return () => {
+      observer.disconnect();
+      content.disconnect();
+    };
+  }, [empty, followEnd, showAnswerTop]);
 
   const agents = listAvailableAgents(providers);
   const defaultAgents = selectDefaultAgentsFromHealth(providers);
@@ -217,12 +242,15 @@ export function Feed({
       ref={scrollRef}
       className="feed-container"
       onScroll={handleScroll}
+      onPointerDown={releaseAnswer}
+      onWheel={releaseAnswer}
+      onKeyDown={releaseAnswer}
       aria-label="Conversation feed"
     >
       <span className="sr-only" role="status">
         {announcement}
       </span>
-      <div className="feed-inner">
+      <div className="feed-inner" ref={contentRef}>
         {empty && load === 'loading' ? (
           <p className="feed-loading" role="status">
             Loading the conversation…
