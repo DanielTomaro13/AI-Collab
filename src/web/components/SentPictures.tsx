@@ -10,22 +10,35 @@ interface TileProps {
   onExpand: (item: FullscreenContent) => void;
 }
 
+interface Tile {
+  state: 'ok' | 'failed' | 'gone';
+  /** A picture that failed is only loaded again by a new element. */
+  attempt: number;
+}
+
+const tryAgain = (now: Tile): Tile =>
+  now.state === 'failed' ? { state: 'ok', attempt: now.attempt + 1 } : now;
+
 function PictureTile({ picture, name, onExpand }: TileProps) {
-  const [state, setState] = useState<'ok' | 'failed' | 'gone'>('ok');
+  const [{ state, attempt }, setTile] = useState<Tile>({ state: 'ok', attempt: 0 });
+  const [shown, setShown] = useState(picture);
   const url = urlOf(picture);
 
   // Tries again by itself: with every fresh copy of the conversation, and when the phone is back online.
+  if (shown !== picture) {
+    setShown(picture);
+    setTile(tryAgain);
+  }
   useEffect(() => {
-    const retry = () => setState((now) => (now === 'failed' ? 'ok' : now));
-    retry();
+    const retry = () => setTile(tryAgain);
     window.addEventListener('online', retry);
     return () => window.removeEventListener('online', retry);
-  }, [picture]);
+  }, []);
 
   const handleError = () => {
-    setState('failed');
+    setTile((now) => ({ ...now, state: 'failed' }));
     fetch(url, { method: 'HEAD' })
-      .then((res) => res.status === 404 && setState('gone'))
+      .then((res) => res.status === 404 && setTile((now) => ({ ...now, state: 'gone' })))
       .catch(() => {
         // No connection, so it may still be there
       });
@@ -46,14 +59,14 @@ function PictureTile({ picture, name, onExpand }: TileProps) {
       aria-label={state === 'failed' ? `${name}, not loaded. Try again` : name}
       onClick={() =>
         state === 'failed'
-          ? setState('ok')
+          ? setTile(tryAgain)
           : onExpand({ kind: 'image', title: picture.filename, imageUrl: url })
       }
     >
       {state === 'failed' ? (
         'Not loaded. Tap to try again'
       ) : (
-        <img src={url} alt="" loading="lazy" decoding="async" onError={handleError} />
+        <img key={attempt} src={url} alt="" loading="lazy" decoding="async" onError={handleError} />
       )}
     </button>
   );
