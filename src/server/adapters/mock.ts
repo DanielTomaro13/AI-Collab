@@ -395,6 +395,8 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
     return [`### Collaborative Plan`, ``, `This request can be handled by one specialist.`, ``, '```ai-collab-plan', JSON.stringify(plan, null, 2), '```'].join('\n');
   }
 
+  // A team with ChatGPT gets one part for each member, any other team the first three.
+  const team = /Participants: \[([^\]]*)\]/.exec(req.systemPrompt)?.[1]?.split(', ') ?? [];
   const plan = {
     goal: `Produce a unified answer for ${topic}.`,
     execution: 'team',
@@ -425,19 +427,15 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
         instructions: 'Identify failure modes and operational risks.',
         dependsOn: [],
       },
-      ...(/Participants: \[[^\]]*\bcodex\b/.test(req.systemPrompt)
-        ? [
-            {
-              id: 's4',
-              title: 'Test plan',
-              owner: 'codex',
-              role: 'Tester',
-              instructions: 'List the checks that show that the result works.',
-              dependsOn: [],
-            },
-          ]
-        : []),
-    ],
+      {
+        id: 's4',
+        title: 'Test plan',
+        owner: 'codex',
+        role: 'Tester',
+        instructions: 'List the checks that show that the result works.',
+        dependsOn: [],
+      },
+    ].filter((part) => (team.includes('codex') ? team.includes(part.owner) : part.owner !== 'codex')),
     sharedArtifactOutline: ['Architecture', 'Implementation sketch', 'Risk review'],
     // "Ask me if something is unclear" tries out a plan that waits for answers.
     ...(req.systemPrompt.includes('"questions"') && requestSays(req, /\bask me\b/i)

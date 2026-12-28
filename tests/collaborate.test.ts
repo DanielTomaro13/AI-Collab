@@ -149,6 +149,29 @@ describe('collaborate engine', () => {
     }
   });
 
+  it('gives each agent of any made-up team a part of its own, also when ChatGPT is one of three', async () => {
+    const { server, adapters } = await boot();
+    try {
+      adapters.codex.setFaultOptions({ ready: true });
+      for (const selectedAgents of [
+        ['claude', 'grok', 'codex'],
+        ['antigravity', 'claude', 'grok', 'codex'],
+      ] satisfies ProviderId[][]) {
+        const thread = await createThread(server);
+        const started = await api<{ run: RunRecord }>(server, `/api/threads/${thread.id}/runs`, {
+          method: 'POST',
+          body: JSON.stringify({ content: 'Plan a street party.', mode: 'collaborate', selectedAgents }),
+        });
+        await server.engine.waitForRun(started.body.run.id);
+        const owners = server.repo.listWorkItemsByRun(started.body.run.id).map((item) => item.owner);
+        expect(owners.sort()).toEqual([...selectedAgents].sort());
+        expect(server.repo.getRun(started.body.run.id)!.status).toBe('completed');
+      }
+    } finally {
+      await server.shutdown();
+    }
+  });
+
   it('runs a solo answer when the plan trailer requests execution solo', async () => {
     const { server } = await boot();
     try {
