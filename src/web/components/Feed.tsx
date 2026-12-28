@@ -25,7 +25,10 @@ import {
   type ComposerIntent,
   type TurnGroup,
 } from '../lib/format.js';
+import { describeWriter, type FoundMessage } from '../lib/find.js';
+import { useFoundMessage } from '../lib/found-message.js';
 import { useStableCallbacks } from '../lib/hooks.js';
+import { visibleText } from '../lib/readable.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -68,6 +71,8 @@ interface FeedProps extends TurnActions {
   providers: ProviderHealth[];
   escalatingRunId?: string | null;
   planWait?: PlanWait | null;
+  /** The message to show, after a tap on it in the search. */
+  found?: FoundMessage | null;
   onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
 }
 
@@ -140,10 +145,10 @@ const TurnBlock = memo(function TurnBlock({
   onToast,
 }: TurnBlockProps) {
   return (
-    <section className="turn-block">
+    <section className="turn-block" data-turn-id={turn.run?.id}>
       {turn.promptMessage && (
         <div className="user-bubble-wrap">
-          <div className="user-bubble">
+          <div className="user-bubble" data-message-id={turn.promptMessage.id}>
             {pictures && <SentPictures pictures={pictures} onExpand={onExpand} />}
             <div>{turn.promptMessage.content}</div>
             {turn.run && (
@@ -174,7 +179,7 @@ const TurnBlock = memo(function TurnBlock({
       )}
 
       {turn.interjections.map((inj) => (
-        <div key={inj.id} className="interjection-pill">
+        <div key={inj.id} className="interjection-pill" data-message-id={inj.id}>
           <span className="interjection-label">Your note</span>
           <span>{inj.content}</span>
         </div>
@@ -303,6 +308,7 @@ const FeedView = memo(function FeedView({
   providers,
   escalatingRunId,
   planWait,
+  found = null,
   onApplyPreset,
   ...actions
 }: FeedProps) {
@@ -318,6 +324,20 @@ const FeedView = memo(function FeedView({
   /** True from then on until the owner scrolls or taps, because cards above it still change height. */
   const holdAnswerRef = useRef(false);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
+
+  const { keepFound, releaseFound } = useFoundMessage({
+    feedRef: scrollRef,
+    found,
+    messages,
+    onOpenText: (message, terms) =>
+      actions.onExpand({
+        kind: 'markdown',
+        title: describeWriter(message),
+        markdown: visibleText(message),
+        messageId: message.id,
+        terms,
+      }),
+  });
 
   const turns = useTurns(runs, rounds, messages);
   const picturesOf = useMemo(() => {
@@ -350,10 +370,15 @@ const FeedView = memo(function FeedView({
     return `${turns.length}:${messages.length}:${totalLen}:${statuses}`;
   }, [turns.length, messages, runs]);
 
+  const releaseAnswer = useCallback(() => {
+    holdAnswerRef.current = false;
+    releaseFound();
+  }, [releaseFound]);
+
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
     if (!el) return;
-    holdAnswerRef.current = false;
+    releaseAnswer();
     pinnedRef.current = true;
     toTheEndRef.current = true;
     setHasUnseenBelow(false);
@@ -361,7 +386,7 @@ const FeedView = memo(function FeedView({
       top: el.scrollHeight,
       behavior: smooth ? 'smooth' : 'auto',
     });
-  }, []);
+  }, [releaseAnswer]);
 
   /**
    * Whether the owner is reading the newest text. New text can arrive before the browser reports a
@@ -404,6 +429,12 @@ const FeedView = memo(function FeedView({
    * down at their own pace, unless they went to the end themselves.
    */
   const follow = useCallback(() => {
+    if (keepFound()) {
+      pinnedRef.current = false;
+      toTheEndRef.current = false;
+      lastTopRef.current = scrollRef.current?.scrollTop ?? 0;
+      return;
+    }
     if (holdAnswerRef.current && showAnswerTop()) return;
     readPosition();
     const el = scrollRef.current;
@@ -416,11 +447,7 @@ const FeedView = memo(function FeedView({
     }
     if (target > el.scrollTop) el.scrollTop = target;
     lastTopRef.current = el.scrollTop;
-  }, [readPosition, showAnswerTop, needsOwner]);
-
-  const releaseAnswer = () => {
-    holdAnswerRef.current = false;
-  };
+  }, [readPosition, showAnswerTop, needsOwner, keepFound]);
 
   const handleScroll = () => {
     readPosition();
@@ -475,9 +502,10 @@ const FeedView = memo(function FeedView({
     }
     follow();
     const below = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const news = working || (!pinnedRef.current && placedRunRef.current !== latestRunId);
+    const placed = keepFound() || placedRunRef.current === latestRunId;
+    const news = working || (!pinnedRef.current && !placed);
     if (news && below > NEAR_END_PX) setHasUnseenBelow(true);
-  }, [contentSignature, empty, lastTurnKey, latestRunId, working, follow]);
+  }, [contentSignature, empty, lastTurnKey, latestRunId, working, follow, keepFound, found]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
@@ -486,14 +514,14 @@ const FeedView = memo(function FeedView({
     const observer = new ResizeObserver(follow);
     observer.observe(el);
     const content = new ResizeObserver(() => {
-      if (holdAnswerRef.current) showAnswerTop();
+      if (!keepFound() && holdAnswerRef.current) showAnswerTop();
     });
     if (contentRef.current) content.observe(contentRef.current);
     return () => {
       observer.disconnect();
       content.disconnect();
     };
-  }, [empty, follow, showAnswerTop]);
+  }, [empty, follow, showAnswerTop, keepFound]);
 
   const agents = listAvailableAgents(providers);
   const defaultAgents = selectDefaultAgentsFromHealth(providers);

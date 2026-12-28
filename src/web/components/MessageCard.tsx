@@ -87,7 +87,7 @@ export function MessageCard({
     .join(' ');
 
   return (
-    <article className={cardClasses}>
+    <article className={cardClasses} data-message-id={message.id}>
       <header className="message-card-header">
         <div className="message-card-identity">
           {message.agentId && <AgentMark agentId={message.agentId} size={24} />}

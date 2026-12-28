@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { markWords, unmarkWords } from '../lib/find.js';
 import { useSheet } from '../lib/hooks.js';
 import { sanitizeTableHtml } from '../lib/markdown.js';
 import { CloseIcon, CopyIcon } from './Icons.js';
@@ -18,6 +19,12 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
   const [wrapLines, setWrapLines] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   useEffect(() => setZoomed(false), [item]);
+  const textRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!item?.terms || !textRef.current) return;
+    markWords(textRef.current, item.terms)?.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+    return unmarkWords;
+  }, [item]);
 
   const sanitizedTableHtml = useMemo(
     () => (item?.kind === 'table' && item.tableHtml ? sanitizeTableHtml(item.tableHtml) : ''),
@@ -100,7 +107,7 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
         )}
         {item?.step && children}
         {item?.kind === 'markdown' && !item.step && (
-          <div className="fullscreen-markdown">
+          <div className="fullscreen-markdown" ref={textRef}>
             {item.markdown?.trim() ? (
               <MarkdownView content={item.markdown} onToast={onToast} />
             ) : (
