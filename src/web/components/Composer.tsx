@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   AttachmentInput,
   ProviderHealth,
@@ -10,6 +10,8 @@ import {
   AGENT_META,
   composerPillLabel,
   isRunActive,
+  joinNames,
+  listAvailableAgents,
   listReadyProviders,
   noReadyProviders,
   type ComposerIntent,
@@ -33,6 +35,8 @@ interface ComposerProps {
   providers: ProviderHealth[];
   activeRun: RunRecord | null;
   sending: boolean;
+  /** Shows and changes what agents may use in this conversation. */
+  accessControl?: ReactNode;
   onDraftChange: (value: string) => void;
   onOpenModeSheet: () => void;
   onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<boolean>;
@@ -62,6 +66,7 @@ export function Composer({
   providers,
   activeRun,
   sending,
+  accessControl,
   onDraftChange,
   onOpenModeSheet,
   onSend,
@@ -82,13 +87,25 @@ export function Composer({
   const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
   const readyAgents = listReadyProviders(providers);
   const noneReady = noReadyProviders(providers);
+  const agentNames = joinNames(
+    listAvailableAgents(providers).map((id) => AGENT_META[id].name),
+    'or'
+  );
+  const noneReadyText = agentNames
+    ? `No providers are ready. Reconnect ${agentNames}, then try again.`
+    : 'No providers are ready. Set one up on your Mac, then try again.';
 
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.rows = 1;
-    const lineCount = Math.min(6, Math.max(1, currentValue.split('\n').length));
-    el.rows = lineCount;
+  // As tall as its text. The stylesheet stops it at a share of the visible height.
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
   }, [currentValue]);
 
   const imageCheckAgents = useMemo(() => {
@@ -159,7 +176,7 @@ export function Composer({
     const cleaned = draft.trim();
     if (!cleaned || sending) return;
     if (noneReady) {
-      onToast('No providers are ready. Reconnect Claude, Grok, or Antigravity, then try again.');
+      onToast(noneReadyText);
       return;
     }
     const attPayload = attachments.map((a) => a.attachment);
@@ -212,106 +229,112 @@ export function Composer({
 
       {!running && noneReady && (
         <div className="attachment-warning composer-provider-warning" role="status">
-          No providers are ready. Reconnect Claude, Grok, or Antigravity, then try again.
+          {noneReadyText}
           <ProviderReconnect providers={providers} onReconnect={onReconnectProvider} />
         </div>
       )}
 
-      <div className="composer-row">
-        {!running && (
-          <>
-            <button
-              type="button"
-              className="mode-pill-btn"
-              onClick={onOpenModeSheet}
-              aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
-            >
-              <span>{pillLabel}</span>
-              <span aria-hidden="true">▾</span>
-              {quality === 'deep' && <span className="role-pill">Deep</span>}
-            </button>
+      <div className="composer-box">
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          className="composer-textarea"
+          aria-label={running ? 'Steer active run' : 'Message prompt'}
+          placeholder={running ? steerPlaceholder(activeRun, pausedOnError) : idlePlaceholder}
+          value={currentValue}
+          disabled={pausedOnError}
+          onChange={(e) => (running ? setSteerText(e.target.value) : onDraftChange(e.target.value))}
+          onKeyDown={handleKeyDown}
+        />
 
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="Attach photo or screenshot"
-              title="Attach photo or screenshot"
-              disabled={attachments.length >= 3}
-            >
-              <PhotoIcon />
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden-file-input"
-              onChange={handleFileChange}
-            />
-          </>
-        )}
+        <div className="composer-toolbar">
+          <div className="composer-choices">
+            {!running && (
+              <button
+                type="button"
+                className="mode-pill-btn"
+                onClick={onOpenModeSheet}
+                aria-haspopup="dialog"
+                aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
+              >
+                <span className="mode-pill-label">{pillLabel}</span>
+                {quality === 'deep' && <span className="role-pill">Deep</span>}
+                <span aria-hidden="true">▾</span>
+              </button>
+            )}
+            {accessControl}
+          </div>
 
-        <div className="composer-input-wrap">
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            className="composer-textarea"
-            aria-label={running ? 'Steer active run' : 'Message prompt'}
-            placeholder={running ? steerPlaceholder(activeRun, pausedOnError) : idlePlaceholder}
-            value={currentValue}
-            disabled={pausedOnError}
-            onChange={(e) =>
-              running ? setSteerText(e.target.value) : onDraftChange(e.target.value)
-            }
-            onKeyDown={handleKeyDown}
-          />
-          {currentValue.length > 0 && (
-            <button
-              type="button"
-              className="composer-clear-btn"
-              aria-label="Clear text"
-              onClick={() => (running ? setSteerText('') : onDraftChange(''))}
-            >
-              <CloseIcon size={16} />
-            </button>
-          )}
+          <div className="composer-buttons">
+            {currentValue.length > 0 && (
+              <button
+                type="button"
+                className="composer-clear-btn"
+                aria-label="Clear text"
+                onClick={() => (running ? setSteerText('') : onDraftChange(''))}
+              >
+                <CloseIcon size={16} />
+              </button>
+            )}
+
+            {running ? (
+              <>
+                <button
+                  type="button"
+                  className="composer-send-btn composer-steer-btn"
+                  disabled={pausedOnError || !steerText.trim() || submittingSteer}
+                  onClick={() => void handleSubmit()}
+                  aria-label="Queue steer"
+                >
+                  <SendIcon size={16} />
+                  <span className="desktop-only">Queue Steer</span>
+                </button>
+                <button
+                  type="button"
+                  className="composer-stop-btn"
+                  onClick={onStopRun}
+                  aria-label="Stop run"
+                >
+                  <StopIcon size={14} />
+                  <span className="desktop-only">Stop</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="icon-btn composer-photo-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Attach photo or screenshot"
+                  title="Attach photo or screenshot"
+                  disabled={attachments.length >= 3}
+                >
+                  <PhotoIcon />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden-file-input"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={handleFileChange}
+                />
+                <button
+                  type="button"
+                  className="composer-send-btn"
+                  disabled={!canSend}
+                  onClick={() => void handleSubmit()}
+                  aria-label="Send prompt"
+                >
+                  <SendIcon size={16} />
+                  <span className="desktop-only">Send</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
-
-        {running ? (
-          <>
-            <button
-              type="button"
-              className="composer-send-btn composer-steer-btn"
-              disabled={pausedOnError || !steerText.trim() || submittingSteer}
-              onClick={() => void handleSubmit()}
-              aria-label="Queue steer"
-            >
-              <SendIcon size={16} />
-              <span className="desktop-only">Queue Steer</span>
-            </button>
-            <button
-              type="button"
-              className="composer-stop-btn"
-              onClick={onStopRun}
-              aria-label="Stop run"
-            >
-              <StopIcon size={14} />
-              <span className="desktop-only">Stop</span>
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="composer-send-btn"
-            disabled={!canSend}
-            onClick={() => void handleSubmit()}
-            aria-label="Send prompt"
-          >
-            <SendIcon size={16} />
-            <span className="desktop-only">Send</span>
-          </button>
-        )}
       </div>
     </div>
   );

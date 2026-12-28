@@ -1,5 +1,7 @@
 import type { MessageRecord, ProviderHealth, ProviderId } from '../../shared/types.js';
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
+import type { Citation } from '../../shared/access.js';
+import { describeLatestActivity } from '../lib/access.js';
 import {
   AGENT_META,
   formatCostUsd,
@@ -8,6 +10,8 @@ import {
   getTransportLabel,
   parseCritiqueVerdict,
 } from '../lib/format.js';
+import { visibleText } from '../lib/readable.js';
+import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
 
@@ -16,6 +20,10 @@ interface MessageCardProps {
   providerHealth?: ProviderHealth;
   roleOverride?: string;
   isSynthesis?: boolean;
+  /** Replaces the agent's name in the header. */
+  title?: string;
+  /** Sources to list instead of the ones of this message alone. */
+  citations?: Citation[];
   onExpand?: (item: FullscreenContent) => void;
   onRetry?: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent?: (runId: string, agentId: ProviderId) => void;
@@ -28,6 +36,8 @@ export function MessageCard({
   providerHealth,
   roleOverride,
   isSynthesis,
+  title,
+  citations,
   onExpand,
   onRetry,
   onCancelAgent,
@@ -36,6 +46,8 @@ export function MessageCard({
 }: MessageCardProps) {
   const agentMeta = message.agentId ? AGENT_META[message.agentId] : null;
   const critique = message.kind === 'critique' ? parseCritiqueVerdict(message.parsedVerdictJson) : null;
+  const text = visibleText(message);
+  const activityNow = message.status === 'streaming' ? describeLatestActivity(message) : null;
   const transportTag = getTransportLabel(message.transportMode);
   const latencyStr = formatDurationMs(message.latencyMs);
   const tokensStr = formatTokens(message.inputTokens, message.outputTokens);
@@ -49,7 +61,7 @@ export function MessageCard({
     Boolean(providerHealth?.hasApiFallback);
 
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(message.content).then(() => onToast('Response copied'));
+    void navigator.clipboard?.writeText(text).then(() => onToast('Response copied'));
   };
 
   const cardClasses = [
@@ -66,9 +78,10 @@ export function MessageCard({
         <div className="message-card-identity">
           {agentMeta && <span className={`agent-dot ${agentMeta.colorClass}`} aria-hidden="true" />}
           <span className="agent-name-tag">
-            {isSynthesis
-              ? `Synthesis · ${agentMeta?.name ?? 'Moderator'}`
-              : agentMeta?.name ?? 'Assistant'}
+            {title ??
+              (isSynthesis
+                ? `Synthesis · ${agentMeta?.name ?? 'Moderator'}`
+                : agentMeta?.name ?? 'Assistant')}
           </span>
           {(roleOverride || message.stepRoleLabel) && (
             <span className="role-pill">{roleOverride || message.stepRoleLabel}</span>
@@ -95,7 +108,7 @@ export function MessageCard({
               Stop
             </button>
           )}
-          {message.content && onExpand && (
+          {text && onExpand && (
             <button
               type="button"
               className="card-action-btn"
@@ -107,7 +120,7 @@ export function MessageCard({
                       ? ` · ${roleOverride || message.stepRoleLabel}`
                       : ''
                   }`,
-                  markdown: message.content,
+                  markdown: text,
                   messageId: message.id,
                 })
               }
@@ -116,7 +129,7 @@ export function MessageCard({
               Inspect
             </button>
           )}
-          {message.content && (
+          {text && (
             <button
               type="button"
               className="card-action-btn"
@@ -124,7 +137,7 @@ export function MessageCard({
               aria-label="Copy response"
             >
               <CopyIcon />
-              Copy
+              <span className="desktop-only">Copy</span>
             </button>
           )}
           {onToggleStar && (
@@ -162,14 +175,7 @@ export function MessageCard({
       )}
 
       <div className="message-card-body">
-        {message.content ? (
-          <MarkdownView content={message.content} onExpand={onExpand} onToast={onToast} />
-        ) : message.status === 'streaming' ? (
-          <div className="streaming-indicator">
-            <span className="streaming-dot" />
-            <span>Thinking &amp; streaming…</span>
-          </div>
-        ) : null}
+        {text && <MarkdownView content={text} onExpand={onExpand} onToast={onToast} />}
 
         {critique?.top_risk && (
           <div className="vs-callout">
@@ -178,10 +184,10 @@ export function MessageCard({
           </div>
         )}
 
-        {message.status === 'streaming' && message.content && (
+        {message.status === 'streaming' && (
           <div className="streaming-indicator">
             <span className="streaming-dot" />
-            <span>Streaming…</span>
+            <span>{activityNow ?? (text ? 'Writing…' : 'Thinking…')}</span>
           </div>
         )}
 
@@ -220,6 +226,9 @@ export function MessageCard({
             )}
           </div>
         )}
+
+        <UsedList activity={message.activity} />
+        <SourceList citations={citations ?? message.citations} />
       </div>
 
       {(transportTag || message.modelId || latencyStr || tokensStr || costStr) && (

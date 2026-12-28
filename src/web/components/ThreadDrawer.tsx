@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'react';
-import {
-  PROVIDER_IDS,
-  type ProfileRecord,
-  type ProviderHealth,
-  type ThreadSummary,
+import type {
+  ProfileRecord,
+  ProviderHealth,
+  ThreadSummary,
 } from '../../shared/types.js';
 import {
   AGENT_META,
   formatRelativeTime,
   getProviderChipBadge,
   isRunActive,
+  joinNames,
+  listAvailableAgents,
 } from '../lib/format.js';
 import {
   CloseIcon,
@@ -112,6 +113,7 @@ export function ThreadDrawer({
     return map;
   }, [providers]);
 
+  const agents = listAvailableAgents(providers);
   const showA2hs = isIosNonStandalone() && !a2hsDismissed;
 
   const commitRename = (threadId: string) => {
@@ -217,11 +219,14 @@ export function ThreadDrawer({
               <div className="option-card-desc">
                 {filter === 'active'
                   ? 'No unread, running, or pending-decision threads.'
-                  : 'Start a new thread to collaborate with Antigravity, Claude, and Grok.'}
+                  : `Start a new thread to ask ${joinNames(
+                      agents.map((id) => AGENT_META[id].name),
+                      'or'
+                    )}.`}
               </div>
               {threads.length === 0 && (
                 <div className="readiness-strip">
-                  {PROVIDER_IDS.map((id) => {
+                  {agents.map((id) => {
                     const badge = getProviderChipBadge(healthByProvider.get(id));
                     return (
                       <span key={id} className="readiness-pill">
@@ -319,8 +324,12 @@ export function ThreadDrawer({
 
                   <div className="thread-item-meta">
                     <span>{formatRelativeTime(thread.updatedAt)}</span>
-                    {isRunActive(thread.activeRunStatus) && (
-                      <span className="status-chip running">Running</span>
+                    {thread.activeRunStatus === 'waiting_steer' ? (
+                      <span className="status-chip decision">Check the plan</span>
+                    ) : (
+                      isRunActive(thread.activeRunStatus) && (
+                        <span className="status-chip running">Running</span>
+                      )
                     )}
                     {thread.hasPendingDecision && (
                       <span className="status-chip decision">Needs Decision</span>

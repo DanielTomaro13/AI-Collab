@@ -1,23 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  PROVIDER_IDS,
-  type AttachmentInput,
-  type CouncilConfig,
-  type MessageRecord,
-  type ProfileRecord,
-  type ProviderHealth,
-  type ProviderId,
-  type QualityTier,
-  type RelayStepConfig,
-  type RunMode,
-  type RunRecord,
-  type RunRoundRecord,
-  type ThreadRecord,
-  type ThreadSSEEvent,
-  type ThreadSummary,
-  type WorkItemRecord,
+import type {
+  AttachmentInput,
+  CouncilConfig,
+  MessageRecord,
+  PlanCheck,
+  PlanDecision,
+  ProfileRecord,
+  ProviderHealth,
+  ProviderId,
+  QualityTier,
+  RelayStepConfig,
+  RunMode,
+  RunRecord,
+  RunRoundRecord,
+  ThreadRecord,
+  ThreadSSEEvent,
+  ThreadSummary,
+  WorkItemRecord,
 } from '../shared/types.js';
+import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
 import { parseMentions } from '../shared/mentions.js';
+import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import {
+  NEW_CONVERSATION,
+  describeAgentAccess,
+  findProject,
+  readChoices,
+  type ConversationChoices,
+} from './lib/access.js';
 import {
   ApiClientError,
   ThreadEventStream,
@@ -28,6 +38,7 @@ import {
 } from './lib/api.js';
 import {
   AGENT_META,
+  defaultRelaySteps,
   intentToRunMode,
   isComposerIntent,
   isMessageFinalized,
@@ -40,9 +51,12 @@ import {
   runModeToIntent,
   selectDefaultAgentsFromHealth,
   showsAgentPicker,
+  usableAgents,
   type ComposerIntent,
 } from './lib/format.js';
 import { deployedShellIsNewer } from './lib/pwa-update.js';
+import { visibleText } from './lib/readable.js';
+import { mergeUsageWindows } from './lib/usage.js';
 import {
   clearOfflineCache,
   consumePendingThreadId,
@@ -51,16 +65,19 @@ import {
   saveCachedThreadSnapshot,
   saveCachedThreadsList,
 } from './lib/offline-cache.js';
+import { AccessChip } from './components/AccessChip.js';
+import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
 import { BriefSheet } from './components/BriefSheet.js';
 import { Composer } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
+import type { PlanWait } from './components/PlanCard.js';
 import { FullscreenSheet } from './components/FullscreenSheet.js';
 import type { FullscreenContent } from './components/MarkdownView.js';
 import { ModeSheet } from './components/ModeSheet.js';
 import { PairingView } from './components/PairingView.js';
 import { ProfileSheet } from './components/ProfileSheet.js';
-import { SettingsSheet, type ThemePref } from './components/SettingsSheet.js';
+import { SettingsSheet, type SettingsTab, type ThemePref } from './components/SettingsSheet.js';
 import { ThreadDrawer } from './components/ThreadDrawer.js';
 import { TopBar } from './components/TopBar.js';
 
@@ -74,12 +91,6 @@ const DEFAULT_COUNCIL_CONFIG: CouncilConfig = {
   lens: 'balanced',
   moderator: 'auto',
 };
-
-const DEFAULT_RELAY_CONFIG: RelayStepConfig[] = [
-  { agentId: 'antigravity', role: 'Draft' },
-  { agentId: 'claude', role: 'Critique' },
-  { agentId: 'grok', role: 'Refine' },
-];
 
 interface ToastItem {
   id: string;
@@ -206,6 +217,19 @@ function buildQueuedSteerMessage(
   };
 }
 
+/** Adds what an agent just used, or a page it relied on, to its message. */
+function addActivity(message: MessageRecord, activity?: ToolActivity, citation?: Citation): MessageRecord {
+  const citations = message.citations ?? [];
+  return {
+    ...message,
+    activity: activity ? [...(message.activity ?? []), activity] : message.activity,
+    citations:
+      citation && !citations.some((c) => c.url === citation.url)
+        ? [...citations, citation]
+        : citations,
+  };
+}
+
 const TAILSCALE_HTTPS_ACCESS_HINT =
   'Open the Tailscale HTTPS URL for this Mac (https://<your-mac>.<your-tailnet>.ts.net) instead of http://127.0.0.1:8787. This origin is missing Tailscale-User-Login, so pairing cannot succeed here.';
 
@@ -243,17 +267,29 @@ export function App() {
   const [providers, setProviders] = useState<ProviderHealth[]>([]);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [servingOfflineCache, setServingOfflineCache] = useState(false);
+  const [access, setAccess] = useState<AccessOverview | null>(null);
+  const [accessFailed, setAccessFailed] = useState(false);
+  const [usage, setUsage] = useState<UsageOverview | null>(null);
+  const [planWait, setPlanWait] = useState<PlanWait | null>(null);
 
   // Composer & Controls
-  const [selectedAgents, setSelectedAgents] = useState<ProviderId[]>([
-    'antigravity',
-    'claude',
-    'grok',
-  ]);
+  const [selectedAgents, setSelectedAgents] = useState<ProviderId[]>(() =>
+    selectDefaultAgentsFromHealth([])
+  );
   const [intent, setIntent] = useState<ComposerIntent>(() => readStoredIntent(activeThreadId));
   const [quality, setQuality] = useState<QualityTier>('fast');
   const [councilConfig, setCouncilConfig] = useState<CouncilConfig>(DEFAULT_COUNCIL_CONFIG);
-  const [relayConfig, setRelayConfig] = useState<RelayStepConfig[]>(DEFAULT_RELAY_CONFIG);
+  /** Empty until the owner changes the steps; until then they follow the agents that are ready. */
+  const [customRelay, setCustomRelay] = useState<RelayStepConfig[]>([]);
+  const relayConfig = useMemo(
+    () =>
+      customRelay.length > 0
+        ? customRelay
+        : defaultRelaySteps(selectDefaultAgentsFromHealth(providers)),
+    [customRelay, providers]
+  );
+  /** For a conversation that does not exist yet. Every new one starts with chat only. */
+  const [newChoices, setNewChoices] = useState<ConversationChoices>({ ...NEW_CONVERSATION });
   const [draft, setDraft] = useState<string>(() => readDraft(activeThreadId));
   const [sending, setSending] = useState(false);
 
@@ -261,12 +297,13 @@ export function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
+  const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
   const [briefSaving, setBriefSaving] = useState(false);
   const [previousBriefMd, setPreviousBriefMd] = useState<string | null>(null);
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'devices' | 'tokens'>('general');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [fullscreenItem, setFullscreenItem] = useState<FullscreenContent | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
@@ -281,6 +318,10 @@ export function App() {
   const activeRunRef = useRef<RunRecord | null>(null);
   const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const shellReloadLockRef = useRef(false);
+  /** Resolves to false when the latest change to a conversation's choices could not be saved. */
+  const savingChoicesRef = useRef<Promise<boolean> | null>(null);
+  const providersRef = useRef<ProviderHealth[]>([]);
+  providersRef.current = providers;
   activeThreadIdRef.current = activeThreadId;
   const mode = intentToRunMode(intent);
 
@@ -452,13 +493,9 @@ export function App() {
     if (preset === 'council') {
       setIntent('council');
       writeStoredIntent(activeThreadId, 'council');
-      setSelectedAgents(['antigravity', 'claude', 'grok']);
-      agentSelectionLockedRef.current = true;
     } else if (preset === 'all3') {
       setIntent('parallel');
       writeStoredIntent(activeThreadId, 'parallel');
-      setSelectedAgents(['antigravity', 'claude', 'grok']);
-      agentSelectionLockedRef.current = true;
     }
 
     // Check iOS cold-start IndexedDB pendingThreadId
@@ -605,6 +642,43 @@ export function App() {
     }
   }, []);
 
+  const refreshAccess = useCallback(async () => {
+    try {
+      setAccess(await api.getAccess());
+      setAccessFailed(false);
+    } catch {
+      // Keep the last known settings
+      setAccessFailed(true);
+    }
+  }, []);
+
+  const handleChangeAccessLimit = useCallback(
+    async (provider: ProviderId, patch: AccessLimitPatch) => {
+      try {
+        setAccess(await api.setAccessLimit(provider, patch));
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not save that. Nothing was changed.');
+      }
+    },
+    [pushToast]
+  );
+
+  const refreshUsage = useCallback(async () => {
+    try {
+      setUsage(await api.getUsage());
+    } catch {
+      // Without figures the rest of the app works the same
+    }
+  }, []);
+
+  const handleRefreshUsage = useCallback(async () => {
+    try {
+      setUsage(await api.getUsage(true));
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not get the latest figures.');
+    }
+  }, [pushToast]);
+
   const handleReconnectProvider = useCallback(
     async (provider: ProviderId) => {
       const name = AGENT_META[provider].name;
@@ -640,7 +714,23 @@ export function App() {
     void refreshThreads();
     void refreshHealth();
     void refreshProfiles();
-  }, [canUseLiveSession, refreshThreads, refreshHealth, refreshProfiles]);
+    void refreshAccess();
+    void refreshUsage();
+  }, [
+    canUseLiveSession,
+    refreshThreads,
+    refreshHealth,
+    refreshProfiles,
+    refreshAccess,
+    refreshUsage,
+  ]);
+
+  // Folders are added on the Mac, so look again whenever the choices are about to be shown.
+  useEffect(() => {
+    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen)) return;
+    void refreshAccess();
+    if (settingsOpen) void refreshUsage();
+  }, [canUseLiveSession, accessSheetOpen, settingsOpen, refreshAccess, refreshUsage]);
 
   // Load active thread snapshot
   const loadThreadSnapshot = useCallback(
@@ -657,7 +747,7 @@ export function App() {
         setSelectedAgents(
           data.thread.defaultAgents.length > 0
             ? data.thread.defaultAgents
-            : ['antigravity', 'claude', 'grok']
+            : selectDefaultAgentsFromHealth(providersRef.current)
         );
         setQuality(data.thread.defaultQuality);
         if (!hasStoredIntent(threadId)) {
@@ -668,9 +758,8 @@ export function App() {
           }
         }
         setCouncilConfig(data.thread.councilConfig);
-        if (data.thread.relayConfig.length > 0) {
-          setRelayConfig(data.thread.relayConfig);
-        }
+        setCustomRelay(data.thread.relayConfig);
+        setPlanWait(data.planWaiting ?? null);
         setServingOfflineCache(false);
 
         void saveCachedThreadSnapshot({
@@ -906,6 +995,18 @@ export function App() {
           break;
         }
 
+        case 'message.activity': {
+          const messageId = p.messageId as string | undefined;
+          const activity = p.activity as ToolActivity | undefined;
+          const citation = p.citation as Citation | undefined;
+          if (messageId) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === messageId ? addActivity(m, activity, citation) : m))
+            );
+          }
+          break;
+        }
+
         case 'message.done': {
           const msg = p.message as MessageRecord | undefined;
           if (msg) {
@@ -1018,6 +1119,15 @@ export function App() {
           break;
         }
 
+        case 'usage.updated': {
+          const provider = p.provider as ProviderId | undefined;
+          const windows = p.windows as UsageWindow[] | undefined;
+          if (provider && Array.isArray(windows)) {
+            setUsage((prev) => mergeUsageWindows(prev, provider, windows));
+          }
+          break;
+        }
+
         case 'run.notice': {
           if (typeof p.message === 'string') {
             pushToast(p.message);
@@ -1038,6 +1148,42 @@ export function App() {
           }
           if (items.length > 0) {
             setWorkItems((prev) => mergeWorkItems(prev, items));
+          }
+          break;
+        }
+
+        case 'team.plan.waiting':
+        case 'team.plan.approved': {
+          const waiting = ev.type === 'team.plan.waiting';
+          const runId = ev.runId ?? (typeof p.runId === 'string' ? p.runId : undefined);
+          if (!runId) break;
+          setRuns((prev) =>
+            prev.map((r) =>
+              r.id === runId
+                ? {
+                    ...r,
+                    status: waiting ? 'waiting_steer' : 'running',
+                    planJson: p.plan ? JSON.stringify(p.plan) : r.planJson,
+                  }
+                : r
+            )
+          );
+          if (Array.isArray(p.workItems)) {
+            // The owner may have dropped parts or changed who does them.
+            const items = p.workItems as WorkItemRecord[];
+            setWorkItems((prev) => [...prev.filter((item) => item.runId !== runId), ...items]);
+          }
+          setPlanWait(
+            waiting && typeof p.deadlineMs === 'number'
+              ? {
+                  runId,
+                  deadlineMs: p.deadlineMs,
+                  participants: p.participants as ProviderId[] | undefined,
+                }
+              : null
+          );
+          if (!waiting && p.by === 'timeout') {
+            pushToast('Nobody changed the plan, so the team started.');
           }
           break;
         }
@@ -1134,6 +1280,7 @@ export function App() {
       setMessages([]);
       setWorkItems([]);
       setLatestSeq(0);
+      setCustomRelay([]);
       return;
     }
 
@@ -1174,8 +1321,8 @@ export function App() {
     setFullscreenItem((prev) => {
       if (!prev || prev.kind !== 'markdown' || !prev.messageId) return prev;
       const live = messages.find((m) => m.id === prev.messageId);
-      if (!live || live.content === prev.markdown) return prev;
-      return { ...prev, markdown: live.content };
+      const text = live ? visibleText(live) : prev.markdown;
+      return text === prev.markdown ? prev : { ...prev, markdown: text };
     });
   }, [messages]);
 
@@ -1206,6 +1353,18 @@ export function App() {
     }
   }, [activeRun, waitingSw, shellUpdateAvailable]);
 
+  // Messages at the bottom of the screen float above the prompt box, however tall that is.
+  const dockRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--dock-height', `${dock.offsetHeight}px`);
+    });
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [canViewApp, authLoading]);
+
   const mentionOverride = useMemo(() => {
     const parsed = parseMentions(draft);
     return parsed.mentionedAgents;
@@ -1231,6 +1390,63 @@ export function App() {
     [activeThreadId]
   );
 
+  const currentThread =
+    activeThread?.id === activeThreadId
+      ? activeThread
+      : (threads.find((t) => t.id === activeThreadId) ?? null);
+  const choices = activeThreadId ? readChoices(currentThread) : newChoices;
+  const choicesLoading = Boolean(activeThreadId) && !currentThread;
+
+  const changeChoices = (patch: Partial<ConversationChoices>) => {
+    if (!activeThreadId) {
+      setNewChoices((prev) => ({ ...prev, ...patch }));
+      return;
+    }
+    const threadId = activeThreadId;
+    const before = Object.fromEntries(
+      Object.keys(patch).map((key) => [key, choices[key as keyof ConversationChoices]])
+    ) as Partial<ConversationChoices>;
+    const show = (values: Partial<ConversationChoices>) =>
+      setActiveThread((prev) => (prev?.id === threadId ? { ...prev, ...values } : prev));
+
+    show(patch);
+    const earlier = savingChoicesRef.current ?? Promise.resolve(true);
+    const saving = earlier.then(async () => {
+      try {
+        await api.updateThread(threadId, patch);
+        return true;
+      } catch {
+        show(before);
+        pushToast('Could not save that. Nothing was changed.');
+        return false;
+      }
+    });
+    savingChoicesRef.current = saving;
+    void saving.finally(() => {
+      if (savingChoicesRef.current === saving) savingChoicesRef.current = null;
+    });
+  };
+
+  const chosenAgents = usableAgents(selectedAgents, providers);
+  /** The agents that may answer the next message. */
+  const nextAgents: ProviderId[] =
+    mentionOverride ??
+    (intent === 'auto' || intent === 'team'
+      ? listReadyProviders(providers)
+      : intent === 'relay'
+        ? [...new Set(relayConfig.map((step) => step.agentId))]
+        : intent === 'single'
+          ? chosenAgents.slice(0, 1)
+          : chosenAgents);
+  const chosenProject = findProject(access, choices.workspaceId);
+  const accessIneffective =
+    access !== null &&
+    (choices.webAccess || chosenProject !== null) &&
+    nextAgents.length > 0 &&
+    describeAgentAccess(access, nextAgents, choices).every(
+      (state) => state.web !== null && state.files !== null
+    );
+
   const applyIntent = useCallback(
     (next: ComposerIntent) => {
       setIntent(next);
@@ -1238,7 +1454,7 @@ export function App() {
       const nextMode = intentToRunMode(next);
       if (next === 'single') {
         setSelectedAgents((prev) => {
-          const picked = prev[0] ?? listReadyProviders(providers)[0] ?? 'claude';
+          const picked = usableAgents(prev, providers)[0] ?? 'claude';
           const only = [picked];
           void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: only });
           return only;
@@ -1272,16 +1488,14 @@ export function App() {
       void persistThreadDefaults({ defaultAgents: [id], defaultMode: 'parallel' });
       return;
     }
-    setSelectedAgents((prev) => {
-      const exists = prev.includes(id);
-      if (exists && prev.length === 1) {
-        pushToast('At least 1 agent must remain selected');
-        return prev;
-      }
-      const next = exists ? prev.filter((a) => a !== id) : [...prev, id];
-      void persistThreadDefaults({ defaultAgents: next });
-      return next;
-    });
+    const exists = chosenAgents.includes(id);
+    if (exists && chosenAgents.length === 1) {
+      pushToast('At least 1 agent must remain selected');
+      return;
+    }
+    const next = exists ? chosenAgents.filter((a) => a !== id) : [...chosenAgents, id];
+    setSelectedAgents(next);
+    void persistThreadDefaults({ defaultAgents: next });
   };
 
   const handleCreateThread = async (profileId: string | null) => {
@@ -1291,9 +1505,12 @@ export function App() {
         defaultMode: mode,
         defaultQuality: quality,
         councilConfig,
-        relayConfig,
+        relayConfig: customRelay,
         profileId,
+        ...(activeThreadId ? NEW_CONVERSATION : newChoices),
       });
+      setNewChoices({ ...NEW_CONVERSATION });
+      setActiveThread(thread);
       writeStoredIntent(thread.id, intent);
       navigateToThread(thread.id);
       await refreshThreads();
@@ -1309,6 +1526,9 @@ export function App() {
     }
     setSending(true);
     try {
+      // What was just switched off must be off before the message goes out.
+      if (savingChoicesRef.current && !(await savingChoicesRef.current)) return false;
+
       let targetThreadId = activeThreadId;
       if (!targetThreadId) {
         const created = await api.createThread({
@@ -1316,9 +1536,12 @@ export function App() {
           defaultMode: mode,
           defaultQuality: quality,
           councilConfig,
-          relayConfig,
+          relayConfig: customRelay,
+          ...newChoices,
         });
         targetThreadId = created.id;
+        setNewChoices({ ...NEW_CONVERSATION });
+        setActiveThread(created);
         writeStoredIntent(created.id, intent);
         navigateToThread(created.id);
         void refreshThreads();
@@ -1347,18 +1570,24 @@ export function App() {
                   prompt,
                   routing: 'manual' as const,
                   mode: 'parallel' as const,
-                  selectedAgents: [selectedAgents[0] ?? readyAgents[0] ?? 'claude'],
+                  selectedAgents: chosenAgents.slice(0, 1),
                   quality,
                   attachments: attachments.length > 0 ? attachments : undefined,
                 }
               : {
                   prompt,
                   routing: 'manual' as const,
-                  selectedAgents: mentionOverride ?? selectedAgents,
+                  selectedAgents: mentionOverride ?? chosenAgents,
                   mode,
                   quality,
                   councilConfig: mode === 'council' ? councilConfig : undefined,
-                  relayConfig: mode === 'relay' ? relayConfig : undefined,
+                  relayConfig:
+                    mode === 'relay'
+                      ? relayConfig.map((step, i) => ({
+                          ...step,
+                          role: step.role.trim() || `Step ${i + 1}`,
+                        }))
+                      : undefined,
                   attachments: attachments.length > 0 ? attachments : undefined,
                 };
 
@@ -1407,6 +1636,18 @@ export function App() {
       pushToast('Stopping active run…');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to stop run');
+    }
+  };
+
+  const handleDecidePlan = async (runId: string, decision: PlanDecision) => {
+    try {
+      await api.decidePlan(runId, decision);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not send your answer. Try again.');
+      // The plan may have been answered elsewhere, or the time was up.
+      if (err instanceof ApiClientError && err.status === 409 && activeThreadId) {
+        void loadThreadSnapshot(activeThreadId);
+      }
     }
   };
 
@@ -1524,6 +1765,9 @@ export function App() {
     setRounds([]);
     setMessages([]);
     setWorkItems([]);
+    setAccess(null);
+    setUsage(null);
+    setNewChoices({ ...NEW_CONVERSATION });
     pushToast('Signed out and wiped local cache');
   };
 
@@ -1655,6 +1899,9 @@ export function App() {
           workItems={workItems}
           providers={providers}
           escalatingRunId={escalatingRunId}
+          planWait={planWait}
+          onDecidePlan={handleDecidePlan}
+          onStopRun={() => void handleStopRun()}
           onApplyPreset={(nextIntent, nextAgents) => {
             agentSelectionLockedRef.current = true;
             applyIntent(nextIntent);
@@ -1700,7 +1947,7 @@ export function App() {
           onAddAgentToRun={(runId, agentId) =>
             void api
               .addAgentToRun(runId, agentId)
-              .then(() => pushToast(`Asking ${agentId}…`))
+              .then(() => pushToast(`Asking ${AGENT_META[agentId].name}…`))
               .catch((err) =>
                 pushToast(err instanceof Error ? err.message : 'Could not add agent')
               )
@@ -1727,7 +1974,7 @@ export function App() {
           onCancelAgent={(runId, agentId) =>
             void api
               .stopRun(runId, agentId)
-              .then(() => pushToast(`Stopped ${agentId}`))
+              .then(() => pushToast(`Stopped ${AGENT_META[agentId].name}`))
               .catch((err) =>
                 pushToast(err instanceof Error ? err.message : 'Could not stop agent')
               )
@@ -1755,13 +2002,14 @@ export function App() {
         />
 
         {/* Thumb-Zone Bottom Dock */}
-        <section className="bottom-dock" aria-label="Agent controls and composer">
+        <section ref={dockRef} className="bottom-dock" aria-label="Agent controls and composer">
           <div className="dock-inner">
             {showsAgentPicker(intent) && (
               <AgentPickerBar
-                selectedAgents={selectedAgents}
+                selectedAgents={chosenAgents}
                 providers={providers}
                 mentionOverride={mentionOverride}
+                usage={usage}
                 disabled={Boolean(activeRun)}
                 singleSelect={intent === 'single'}
                 onToggleAgent={handleToggleAgent}
@@ -1773,10 +2021,19 @@ export function App() {
               draft={draft}
               intent={intent}
               quality={quality}
-              selectedAgents={mentionOverride ?? selectedAgents}
+              selectedAgents={mentionOverride ?? chosenAgents}
               providers={providers}
               activeRun={activeRun}
               sending={sending || Boolean(authStatus?.offlineCache && !authStatus.authenticated)}
+              accessControl={
+                <AccessChip
+                  choices={choices}
+                  project={chosenProject}
+                  ineffective={accessIneffective}
+                  loading={choicesLoading}
+                  onOpen={() => setAccessSheetOpen(true)}
+                />
+              }
               onDraftChange={handleDraftChange}
               onOpenModeSheet={() => setModeSheetOpen(true)}
               onSend={handleSend}
@@ -1794,10 +2051,13 @@ export function App() {
         open={modeSheetOpen}
         intent={intent}
         quality={quality}
-        selectedAgents={selectedAgents}
+        selectedAgents={chosenAgents}
         providers={providers}
         councilConfig={councilConfig}
         relayConfig={relayConfig}
+        planCheck={choices.planCheck}
+        usage={usage}
+        onChangePlanCheck={(planCheck: PlanCheck) => changeChoices({ planCheck })}
         onClose={() => setModeSheetOpen(false)}
         onChangeIntent={applyIntent}
         onChangeSingleAgent={(agentId) => {
@@ -1813,9 +2073,27 @@ export function App() {
           void persistThreadDefaults({ councilConfig: next });
         }}
         onChangeRelayConfig={(next) => {
-          setRelayConfig(next);
+          setCustomRelay(next);
           void persistThreadDefaults({ relayConfig: next });
         }}
+      />
+
+      <AccessSheet
+        open={accessSheetOpen}
+        choices={choices}
+        overview={access}
+        loadFailed={accessFailed}
+        agents={nextAgents}
+        autoPicks={intent === 'auto'}
+        answering={Boolean(activeRun)}
+        onChange={changeChoices}
+        onOpenSettings={() => {
+          setAccessSheetOpen(false);
+          setSettingsTab('access');
+          setSettingsOpen(true);
+        }}
+        onRetry={() => void refreshAccess()}
+        onClose={() => setAccessSheetOpen(false)}
       />
 
       <BriefSheet
@@ -1856,6 +2134,12 @@ export function App() {
         initialTab={settingsTab}
         activeThreadId={activeThreadId}
         providers={providers}
+        access={access}
+        accessFailed={accessFailed}
+        usage={usage}
+        onChangeAccessLimit={handleChangeAccessLimit}
+        onReloadAccess={() => void refreshAccess()}
+        onRefreshUsage={handleRefreshUsage}
         themePref={themePref}
         onChangeTheme={setThemePref}
         onRefreshHealth={refreshHealth}
@@ -1913,5 +2197,3 @@ export function App() {
   );
 }
 
-// Keep unused PROVIDER_IDS import clean if needed
-export { PROVIDER_IDS };

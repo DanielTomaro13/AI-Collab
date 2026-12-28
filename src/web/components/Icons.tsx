@@ -167,3 +167,79 @@ export function SlidersIcon({ size = 16, className }: IconProps) {
     </svg>
   );
 }
+
+function LineIcon({ size, className, children }: IconProps & { children: React.ReactNode }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      {children}
+    </svg>
+  );
+}
+
+export function ChatIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z" />
+    </LineIcon>
+  );
+}
+
+export function GlobeIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" />
+    </LineIcon>
+  );
+}
+
+export function FolderIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </LineIcon>
+  );
+}
+
+export function FileIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+    </LineIcon>
+  );
+}
+
+export function CheckIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <polyline points="5 12.5 10 17.5 19 7" />
+    </LineIcon>
+  );
+}
+
+export function BlockedIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <circle cx="12" cy="12" r="9" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </LineIcon>
+  );
+}
+
+export function WarningIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M12 4 2.8 20h18.4z" />
+      <path d="M12 10v4M12 17v.01" />
+    </LineIcon>
+  );
+}
+
+export function ChevronIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <polyline points="6 9 12 15 18 9" />
+    </LineIcon>
+  );
+}

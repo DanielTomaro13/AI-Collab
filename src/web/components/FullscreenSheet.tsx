@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useSheet } from '../lib/hooks.js';
 import { sanitizeTableHtml } from '../lib/markdown.js';
 import { CloseIcon, CopyIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
@@ -10,23 +11,13 @@ interface FullscreenSheetProps {
 }
 
 export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const dialogRef = useSheet(item !== null);
   const [wrapLines, setWrapLines] = useState(false);
 
   const sanitizedTableHtml = useMemo(
     () => (item?.kind === 'table' && item.tableHtml ? sanitizeTableHtml(item.tableHtml) : ''),
     [item]
   );
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (item && !dialog.open) {
-      dialog.showModal();
-    } else if (!item && dialog.open) {
-      dialog.close();
-    }
-  }, [item]);
 
   const handleCopy = () => {
     const text = item?.codeText ?? '';
@@ -93,7 +84,7 @@ export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps
             {item.markdown?.trim() ? (
               <MarkdownView content={item.markdown} onToast={onToast} />
             ) : (
-              <p className="option-card-desc">Waiting for this agent to stream output…</p>
+              <p className="option-card-desc">Nothing written yet. The text appears here as soon as there is some.</p>
             )}
           </div>
         )}

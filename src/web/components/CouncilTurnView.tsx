@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   MessageRecord,
   ProviderHealth,
@@ -8,11 +8,14 @@ import type {
 } from '../../shared/types.js';
 import {
   AGENT_META,
-  formatDurationMs,
+  formatClock,
   isRunActive,
   parseCritiqueVerdict,
   parseSynthesisVerdict,
 } from '../lib/format.js';
+import { collectCitations } from '../lib/access.js';
+import { useNow } from '../lib/hooks.js';
+import { visibleText } from '../lib/readable.js';
 import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
@@ -54,20 +57,7 @@ export function CouncilTurnView({
   const active = isRunActive(run.status);
   const [debateExpanded, setDebateExpanded] = useState(false);
   const [selectedAgentTab, setSelectedAgentTab] = useState<'all' | ProviderId>('all');
-  const [elapsedMs, setElapsedMs] = useState(() =>
-    (run.finishedAt ?? Date.now()) - run.startedAt
-  );
-
-  useEffect(() => {
-    if (!active) {
-      setElapsedMs((run.finishedAt ?? Date.now()) - run.startedAt);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setElapsedMs(Date.now() - run.startedAt);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [active, run.startedAt, run.finishedAt]);
+  const now = useNow(active);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -151,7 +141,14 @@ export function CouncilTurnView({
     <div className="cards-stack">
       {/* Active Council Sticky Stepper */}
       {active && (
-        <div className="council-stepper" role="status" aria-live="polite">
+        <div className="council-stepper">
+          <span className="sr-only" role="status">
+            {synthRound
+              ? 'Writing the final answer'
+              : critiqueRound
+                ? "Checking each other's drafts"
+                : `Drafts: ${r1CompletedCount} of ${totalAgents} done`}
+          </span>
           <div className="council-stepper-top">
             <div className="stepper-steps">
               <span
@@ -179,7 +176,9 @@ export function CouncilTurnView({
               <span className={synthRound ? 'stepper-step active' : 'stepper-step'}>
                 Synthesis
               </span>
-              <span className="option-card-desc">· {formatDurationMs(elapsedMs)}</span>
+              <span className="option-card-desc" aria-hidden="true">
+                · {formatClock(now - run.startedAt)}
+              </span>
             </div>
 
             {canProceedWithSubset && (
@@ -208,7 +207,7 @@ export function CouncilTurnView({
           {synthesisVerdict && (
             <VerdictBanner
               verdict={synthesisVerdict}
-              synthesisContent={synthesisMessage.content}
+              synthesisContent={visibleText(synthesisMessage)}
               moderatorLabel={moderatorLabel}
               onApplyBrief={onApplyBrief}
               onToast={onToast}
@@ -230,6 +229,7 @@ export function CouncilTurnView({
               synthesisMessage.agentId ? healthMap.get(synthesisMessage.agentId) : undefined
             }
             isSynthesis
+            citations={collectCitations(messages)}
             onExpand={onExpand}
             onRetry={onRetryMessage}
             onToggleStar={onToggleStar}

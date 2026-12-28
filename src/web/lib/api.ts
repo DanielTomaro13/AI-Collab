@@ -2,6 +2,8 @@ import type {
   AttachmentInput,
   CouncilConfig,
   MessageRecord,
+  PlanCheck,
+  PlanDecision,
   ProfileRecord,
   ProviderHealth,
   ProviderId,
@@ -17,7 +19,9 @@ import type {
   TransportMode,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
+import type { UsageOverview } from '../../shared/usage.js';
 
 export class ApiClientError extends Error {
   readonly code: string;
@@ -158,6 +162,8 @@ export interface ThreadDetailResponse {
   messages: MessageRecord[];
   workItems?: WorkItemRecord[];
   latestSeq: number;
+  /** A team plan that waits for the owner's answer. */
+  planWaiting?: { runId: string; deadlineMs: number; participants?: ProviderId[] } | null;
 }
 
 export interface StartRunInput {
@@ -183,6 +189,17 @@ export interface InterjectResponse {
   message?: MessageRecord;
 }
 
+/** What a conversation may use and whether the owner checks a team's plan first. */
+interface ThreadChoiceInput {
+  webAccess?: boolean;
+  workspaceId?: string | null;
+  planCheck?: PlanCheck;
+}
+
+function toAccessOverview(res: Partial<AccessOverview>): AccessOverview {
+  return { agents: res.agents ?? [], projects: res.projects ?? [] };
+}
+
 // ============================================================================
 // REST API Helpers
 // ============================================================================
@@ -206,6 +223,26 @@ export const api = {
       body: JSON.stringify({}),
     });
     return res.health;
+  },
+
+  // Access and usage
+  async getAccess(): Promise<AccessOverview> {
+    return toAccessOverview(await apiFetch<Partial<AccessOverview>>('/api/access'));
+  },
+
+  async setAccessLimit(provider: ProviderId, patch: AccessLimitPatch): Promise<AccessOverview> {
+    return toAccessOverview(
+      await apiFetch<Partial<AccessOverview>>(`/api/access/${provider}`, {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      })
+    );
+  },
+
+  /** `refresh` asks the providers' own programs, which can take a few seconds. */
+  async getUsage(refresh = false): Promise<UsageOverview> {
+    const res = await apiFetch<Partial<UsageOverview>>(`/api/usage${refresh ? '?refresh=1' : ''}`);
+    return { providers: res.providers ?? [] };
   },
 
   // Auth & Pairing
@@ -266,7 +303,7 @@ export const api = {
     relayConfig?: RelayStepConfig[];
     profileId?: string | null;
     useUserProfile?: boolean;
-  }): Promise<ThreadRecord> {
+  } & ThreadChoiceInput): Promise<ThreadRecord> {
     const res = await apiFetch<{ thread: ThreadRecord } | ThreadRecord>('/api/threads', {
       method: 'POST',
       body: JSON.stringify(input),
@@ -291,7 +328,7 @@ export const api = {
       useUserProfile?: boolean;
       pinned?: boolean;
       archived?: boolean;
-    }
+    } & ThreadChoiceInput
   ): Promise<ThreadRecord> {
     const res = await apiFetch<{ thread: ThreadRecord } | ThreadRecord>(
       `/api/threads/${encodeURIComponent(threadId)}`,
@@ -365,6 +402,13 @@ export const api = {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/interject`, {
       method: 'POST',
       body: JSON.stringify({ content }),
+    });
+  },
+
+  decidePlan(runId: string, decision: PlanDecision): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/runs/${encodeURIComponent(runId)}/plan`, {
+      method: 'POST',
+      body: JSON.stringify(decision),
     });
   },
 
@@ -665,6 +709,7 @@ export class ThreadEventStream {
       'message.started',
       'message.thinking',
       'message.delta',
+      'message.activity',
       'message.done',
       'steer.queued',
       'steer.applied',
@@ -672,10 +717,13 @@ export class ThreadEventStream {
       'brief.updated',
       'thread.updated',
       'provider.status',
+      'usage.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',
       'team.plan',
+      'team.plan.waiting',
+      'team.plan.approved',
       'team.subtask.started',
       'team.subtask.done',
       'team.subtask.reassigned',

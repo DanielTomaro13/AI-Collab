@@ -1,0 +1,122 @@
+import { useState } from 'react';
+import type { Citation, ToolActivity } from '../../shared/access.js';
+import { summarizeActivity, toSafeLinks } from '../lib/access.js';
+import { BlockedIcon, ChevronIcon, FileIcon, GlobeIcon } from './Icons.js';
+
+const SHOWN_SEARCHES = 3;
+const SHOWN_SOURCES = 4;
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What an agent searched, read or was refused while it answered. */
+export function UsedList({ activity }: { activity: readonly ToolActivity[] | undefined }) {
+  const { searches, files, lookups, other, problems } = summarizeActivity(activity);
+  if (searches.length + files.length + lookups.length + other.length + problems.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="used-list" role="group" aria-label="What this agent used">
+      {searches.length > SHOWN_SEARCHES ? (
+        <UsedDetails
+          icon={<GlobeIcon size={14} />}
+          summary={`Searched ${searches.length} times`}
+          items={searches}
+        />
+      ) : (
+        searches.length > 0 && (
+          <p className="used-line">
+            <GlobeIcon size={14} />
+            <span>Searched: {searches.join(' · ')}</span>
+          </p>
+        )
+      )}
+      {files.length > 0 && (
+        <UsedDetails
+          icon={<FileIcon size={14} />}
+          summary={`Read ${plural(files.length, 'file')}`}
+          items={files}
+        />
+      )}
+      {lookups.length > 0 && (
+        <UsedDetails
+          icon={<FileIcon size={14} />}
+          summary={`Looked through the folder ${plural(lookups.length, 'time')}`}
+          items={lookups}
+        />
+      )}
+      {other.length > 0 && (
+        <p className="used-line">
+          <span>Used: {other.join(', ')}</span>
+        </p>
+      )}
+      {problems.map(({ text, outcome }, i) => (
+        <p key={`${text}-${i}`} className="used-line refused">
+          <BlockedIcon size={14} />
+          <span>
+            Tried to {text}. {outcome === 'refused' ? 'This was not allowed.' : 'It did not work.'}
+          </span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function UsedDetails({
+  icon,
+  summary,
+  items,
+}: {
+  icon: React.ReactNode;
+  summary: string;
+  items: string[];
+}) {
+  return (
+    <details className="used-details">
+      <summary>
+        {icon}
+        <span>{summary}</span>
+        <ChevronIcon size={14} className="chevron" />
+      </summary>
+      <ul>
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Web pages an answer relied on. Nothing is loaded from them until one is tapped. */
+export function SourceList({ citations }: { citations: readonly Citation[] | undefined }) {
+  const [showAll, setShowAll] = useState(false);
+  const links = toSafeLinks(citations);
+  if (links.length === 0) return null;
+  const shown = showAll ? links : links.slice(0, SHOWN_SOURCES);
+
+  return (
+    <section className="source-list" aria-label="Sources">
+      <h4>Sources ({links.length})</h4>
+      <ol>
+        {shown.map((link) => (
+          <li key={link.href}>
+            <a href={link.href} target="_blank" rel="noopener noreferrer">
+              <span className="source-title">{link.title}</span>
+              {link.title !== link.host && <span className="source-host">{link.host}</span>}
+            </a>
+          </li>
+        ))}
+      </ol>
+      {links.length > SHOWN_SOURCES && (
+        <button
+          type="button"
+          className="btn-ghost"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll ? 'Show fewer' : `Show all ${links.length}`}
+        </button>
+      )}
+    </section>
+  );
+}

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSheet } from '../lib/hooks.js';
 import { CloseIcon } from './Icons.js';
 
 const BRIEF_TEMPLATE = `## Goal & Constraints
@@ -35,22 +36,12 @@ export function BriefSheet({
   onSave,
   onUndoLastPatch,
 }: BriefSheetProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const dialogRef = useSheet(open);
   const [draft, setDraft] = useState(briefMd);
 
   useEffect(() => {
     setDraft(briefMd);
   }, [briefMd, open]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
 
   const handleSave = async () => {
     await onSave(draft.slice(0, MAX_BRIEF_CHARS));

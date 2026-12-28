@@ -70,6 +70,10 @@ function collectConsoleProblems(page: Page): string[] {
 }
 
 test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/usage**', (route) => route.fulfill({ json: { providers: [] } }));
+  });
+
   test('service worker contract uses versioned cache, network-first HTML, and SKIP_WAITING', async ({
     request,
   }) => {
@@ -184,7 +188,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     expect(problems).toEqual([]);
   });
 
-  test('FullscreenSheet opens from live TeamProgressCard and Teamwork Inspect without overflow', async ({
+  test('FullscreenSheet opens from live TeamProgressCard and a team draft without overflow', async ({
     page,
   }) => {
     const problems = collectConsoleProblems(page);
@@ -213,11 +217,11 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await expect(feed.getByRole('heading', { name: /Converged Deliverable/i })).toBeVisible({
       timeout: 30_000,
     });
-    const teamwork = feed.getByRole('button', { name: /Teamwork \(\d+ agents · \d+ steps\)/i });
+    const teamwork = feed.getByRole('button', { name: /How the team did it/i });
     await teamwork.click();
     await expect(feed.locator('.teamwork-drawer')).toBeVisible();
 
-    const inspect = feed.getByRole('button', { name: /Inspect /i }).first();
+    const inspect = feed.getByRole('button', { name: /Read draft of/i }).first();
     await expect(inspect).toBeVisible();
     await inspect.click();
     await expect(sheet).toBeVisible();
@@ -300,8 +304,8 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
       sheet.getByRole('button', { name: /Work Together \(Team\)/i }),
       sheet.getByRole('button', { name: 'Done' }),
       sheet.getByRole('button', { name: 'Close mode sheet' }),
-      sheet.getByRole('radio', { name: 'Fast' }),
-      sheet.getByRole('radio', { name: 'Deep' }),
+      sheet.getByRole('radio', { name: 'Fast', exact: true }),
+      sheet.getByRole('radio', { name: 'Deep', exact: true }),
     ];
     for (const locator of targets) {
       await expect(locator).toBeVisible();

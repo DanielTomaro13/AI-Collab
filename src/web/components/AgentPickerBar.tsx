@@ -1,10 +1,13 @@
-import { PROVIDER_IDS, type ProviderHealth, type ProviderId } from '../../shared/types.js';
-import { AGENT_META, getProviderChipBadge } from '../lib/format.js';
+import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import type { UsageOverview } from '../../shared/usage.js';
+import { AGENT_META, getProviderChipBadge, listAvailableAgents } from '../lib/format.js';
+import { highestWarning, toPercent } from '../lib/usage.js';
 
 interface AgentPickerBarProps {
   selectedAgents: ProviderId[];
   providers: ProviderHealth[];
   mentionOverride: ProviderId[] | null;
+  usage?: UsageOverview | null;
   disabled?: boolean;
   singleSelect?: boolean;
   onToggleAgent: (id: ProviderId) => void;
@@ -14,6 +17,7 @@ export function AgentPickerBar({
   selectedAgents,
   providers,
   mentionOverride,
+  usage = null,
   disabled,
   singleSelect,
   onToggleAgent,
@@ -27,10 +31,11 @@ export function AgentPickerBar({
         role="group"
         aria-label={singleSelect ? 'Select one AI agent' : 'Select AI agents'}
       >
-        {PROVIDER_IDS.map((id) => {
+        {listAvailableAgents(providers).map((id) => {
           const meta = AGENT_META[id];
           const health = healthMap.get(id);
           const { statusClass, badgeText } = getProviderChipBadge(health);
+          const high = badgeText ? null : highestWarning(usage, id);
           const isPressed = mentionOverride
             ? mentionOverride.includes(id)
             : selectedAgents.includes(id);
@@ -55,6 +60,12 @@ export function AgentPickerBar({
                   className={statusClass === 'auth' ? 'chip-badge auth' : 'chip-badge'}
                 >
                   {badgeText}
+                </span>
+              )}
+              {high && (
+                <span className="chip-badge">
+                  <span className="sr-only">{high.label} </span>
+                  {toPercent(high.utilization ?? 0)}%<span className="sr-only"> used</span>
                 </span>
               )}
             </button>
