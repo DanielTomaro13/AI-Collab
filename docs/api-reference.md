@@ -16,7 +16,9 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 ### Universal HTTP Guards
 - **Funnel Fail-Safe:** Any request with `Tailscale-Funnel-Request` is rejected with `403` (`TAILSCALE_FUNNEL_BLOCKED`).
 - **Host / Origin / CSRF Checks:** Validates `Host` against `ALLOWED_HOSTS` (plus `127.0.0.1:<PORT>` / `localhost:<PORT>`) and checks `Origin` / `Sec-Fetch-Site` on mutating requests (`FORBIDDEN_HOST`, `CSRF_REJECTED`).
-- **Body Size Cap:** `256 KB` default limit via Hono `bodyLimit`. `POST /api/threads/:id/runs` allows up to `6 MB` so resized image attachments can be validated via `AttachmentInputSchema`.
+- **JSON only:** `POST`, `PUT`, and `PATCH` need the header `Content-Type: application/json`, also when the body is empty. So does a `DELETE` that has a body. Otherwise the answer is `415` (`CSRF_REJECTED`). `/api/shortcuts/*` is exempt.
+- **Body Size Cap:** `256 KB` default limit via Hono `bodyLimit`, and `6 MB` for `POST /api/threads/:id/runs`, which carries images. A larger body gets `413` (`VALIDATION_ERROR`).
+- **Caching & compression:** API answers carry `Cache-Control: no-store`. JSON from 2 KB on and the files of the app are sent with gzip to clients that accept it. Event streams are never compressed.
 
 ---
 
@@ -37,13 +39,13 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/auth/status` | Returns current authentication state and Tailscale identity info. | `200` `{ authenticated, pairingRequired, devNoAuth, tailscaleLogin, tailscaleUser, sessionId, deviceLabel, publicUrl?, tailscaleOrigin? }` |
-| `POST` | `/api/auth/pair/create` | Creates a short-TTL (2–5 min) single-use QR fragment offer + manual PIN. | `201` `{ qrUrl, pin, expiresAt }` |
+| `GET` | `/api/auth/status` | Returns current authentication state and Tailscale identity info. `accessEnded` is present when `authenticated` is `false`: `"revoked"` when the owner removed this device (the answer then also asks the browser to clear what the app stored), `"expired"` after 30 days, otherwise `null`. | `200` `{ authenticated, pairingRequired, devNoAuth, tailscaleLogin, tailscaleUser, sessionId, deviceLabel, accessEnded?, publicUrl?, tailscaleOrigin? }` |
+| `POST` | `/api/auth/pair/create` | Creates a single-use QR fragment offer + manual PIN, valid for 5 minutes. An earlier offer stops working. | `201` `{ qrUrl, pin, expiresAt }` |
 | `POST` | `/api/auth/pair-code` | Alias of `POST /api/auth/pair/create`. | `201` `{ qrUrl, pin, expiresAt }` |
-| `POST` | `/api/auth/pair` | Exchanges a single-use QR `token` or manual `pin` for a `__Host-ai_collab_session` cookie. Locks after 5 failed PIN attempts (`AUTH_PIN_LOCKED`). | Body: `{ token?, pin?, deviceLabel? }` → `200` `{ ok: true, sessionId, deviceLabel, expiresAt }` + `Set-Cookie` |
+| `POST` | `/api/auth/pair` | Exchanges a single-use QR `token` or manual `pin` for a `__Host-ai_collab_session` cookie. Locks after 5 failed attempts, and refuses more than 15 attempts from one address or 40 in total within 5 minutes (`429 AUTH_PIN_LOCKED`). | Body: `{ token?, pin?, deviceLabel? }` → `200` `{ ok: true, sessionId, deviceLabel, expiresAt }` + `Set-Cookie` |
 | `GET` | `/api/auth/sessions` | Lists active paired devices/sessions. | `200` `{ "sessions": SessionItem[] }` |
-| `DELETE` | `/api/auth/sessions/:id` | Revokes a single session and immediately tears down its active SSE streams. | `200` `{ ok: true, revoked }` |
-| `DELETE` | `/api/auth/sessions` | Revokes **all** sessions and tears down all SSE streams. | `200` `{ ok: true, revokedCount }` |
+| `DELETE` | `/api/auth/sessions/:id` | Revokes a single session, immediately tears down its active SSE streams, and ends its notifications. | `200` `{ ok: true, revoked }` |
+| `DELETE` | `/api/auth/sessions` | Revokes **all** sessions, tears down all SSE streams, and ends all notifications. | `200` `{ ok: true, revokedCount }` |
 | `POST` | `/api/auth/sessions/revoke-all` | Alias of `DELETE /api/auth/sessions`. | `200` `{ ok: true, revokedCount }` |
 | `POST` | `/api/auth/logout` | Logs out the current session and clears the session cookie (PWA also wipes IndexedDB cache). | `200` `{ ok: true }` |
 
@@ -69,29 +71,30 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=active\|unread` and optional `?includeArchived=1`. | `200` `{ "threads": ThreadSummary[] }` |
-| `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId? }` → `201` `{ thread }` |
-| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `latestSeq`). Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. See Section 2.1. | `200` `ThreadDetailResponse` |
-| `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }` |
-| `DELETE` | `/api/threads/:id` | Stops the thread's active run and background work (retry, added agent, title, compaction), then deletes the thread and cascades runs, rounds, messages, attachments, and events. Waits at most 4 seconds for a provider that is slow to stop; its late output is discarded. Overlapping deletes share one result. | `200` `{ ok: true }`, or `404` if the thread does not exist |
+| `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId?, webAccess?, planCheck? }` → `201` `{ thread }`, or `400` if the profile or project folder does not exist |
+| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `attachments`, `teamQuestions`, `planWaiting`, `latestSeq`), always complete. Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. See Section 2.1. | `200` `ThreadDetailResponse` |
+| `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }`, or `400` if the profile or project folder does not exist |
+| `DELETE` | `/api/threads/:id` | Stops the thread's active run and background work (retry, added agent, title, compaction), then deletes the thread and cascades runs, rounds, messages, attachments with their image files, and events. Waits at most 4 seconds for a provider that is slow to stop; its late output is discarded. Overlapping deletes share one result. | `200` `{ ok: true }`, or `404` if the thread does not exist |
 | `POST` | `/api/threads/:id/read` | Advances `last_read_seq` for cross-device unread count & app badge sync. If both fields are omitted, marks through `latestSeq`. | Body: `{ lastReadSeq?: number, seq?: number }` → `200` `{ ok: true, thread }` |
 | `PUT` | `/api/threads/:id/brief` | Replaces the thread's pinned Room Brief (`brief_md`, max 6,000 chars) and emits `brief.updated`. | Body: `{ briefMd: string }` → `200` `{ thread }` |
 | `PATCH` | `/api/threads/:id/brief` | Alias of `PUT /api/threads/:id/brief`. | Body: `{ briefMd: string }` → `200` `{ thread }` |
 | `GET` | `/api/threads/:id/export` | Exports the thread (brief, turns, critiques, syntheses, decisions) as a Markdown attachment. No query parameters; the response body is raw Markdown, not JSON. | `200` `text/markdown; charset=utf-8` with `Content-Disposition: attachment; filename="ai-collab-<slug>.md"` |
+| `GET` | `/api/attachments/:id` | Returns an image that was sent with a message. Ids are in `attachments` of the thread snapshot. | `200` with the image's own `Content-Type`, or `404` if the image is gone |
 | `GET` | `/api/threads/:id/events` | Thread-scoped SSE stream (see Section 3 below). | `200` `text/event-stream` |
 
 ### Runs & Orchestration Controls
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/threads/:id/runs` | Starts an Auto, Parallel, Council, Relay, or Collaborate run. `routing` is `"auto"` \| `"manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. Omitting `routing`, `mode`, and `selectedAgents` defaults to Auto. Supports `Idempotency-Key` header for safe mobile retries; returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Image attachments require API or mock transport (`supportsImages: true`); CLI adapters declare `supportsImages: false`. See Section 2.1. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content?, prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId?, idempotencyKey? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
+| `POST` | `/api/threads/:id/runs` | Starts an Auto, Parallel, Council, Relay, or Collaborate run. `routing` is `"auto"` \| `"manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. Omitting `routing`, `mode`, and `selectedAgents` defaults to Auto. Supports the `Idempotency-Key` header or `idempotencyKey` in the body for safe mobile retries: the same key in the same thread returns the first run with `deduplicated: true`. Returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Takes up to 4 images. ChatGPT receives them through its CLI; the CLIs of Claude, Antigravity, and Grok cannot take images (`supportsImages: false`), so those need the API transport. See Section 2.1. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content?, prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId?, idempotencyKey? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
 | `POST` | `/api/runs/:id/stop` | Stops an active run—or cancels a single agent card when `agentId` is specified. | Body: `{ agentId?, reason? }` → `200` `{ ok: true, run }` or `{ ok: true, cancelled, messageId? }` |
 | `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during a Council, Collaborate, or Relay run without killing drafts. Late steers automatically promote (`synthesis` / `next_round`, Collaborate `specialists` / `review` / `converge`, or Relay `next_step`). `appliedTo` is the next planned phase; later phases of the run see the note as well, and so does a Collaborate revision or re-run subtask that comes first. A note for a paused last Relay step that is then skipped goes to the next turn. | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt" \| "specialists" \| "review" \| "converge" \| "next_step", message }` |
 | `POST` | `/api/runs/:id/proceed` | **Go on with 2:** Advances Council R1 to R2 early once `>=2` drafts are complete, aborting stragglers. | `200` `{ ok: true, completedAgents, skippedAgents }` |
 | `POST` | `/api/runs/:id/round` | Appends one more round (additional critique/rebuttal + fresh synthesis) to a completed Council run. The round works from the original answers, all earlier critiques, and the previous synthesis. | Body: `{ steerPrompt? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/synthesize` | Triggers or retries Moderator Synthesis on preserved R1+R2 drafts (optional explicit `moderator`). | Body: `{ moderator? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `202` `{ ok: true, run }` |
-| `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No request body is required (`{}` is accepted). See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
-| `POST` | `/api/runs/:id/plan` | Answers a team plan that is waiting. Edits must fit the plan and its participants. | Body: `{ action: 'approve' \| 'solo', owners?: { [subtaskId]: agent }, remove?: subtaskId[], note? }` → `200` `{ ok: true, run }`; `400` for an edit that does not fit, `404` for an unknown run, `409` when no plan is waiting any more |
+| `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No JSON fields are read, but the `Content-Type: application/json` header is needed. See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
+| `POST` | `/api/runs/:id/plan` | Answers a team plan that is waiting. Edits must fit the plan and its participants. | Body: `{ action: 'approve' \| 'solo', owners?: { [subtaskId]: agent }, remove?: subtaskId[], answers?: { [questionId]: string }, note? }` → `200` `{ ok: true, run }`; `400` for an edit that does not fit, `404` for an unknown run, `409` when no plan is waiting any more |
 | `POST` | `/api/runs/:id/add-agent` | **`+ Ask Missing`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
 | `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `202` `{ ok: true, run }` |
 | `GET` | `/api/runs/:id/trace` | Returns the metadata-only JSONL trace spans for a run (`data/traces/<runId>.jsonl`). | `200` `{ runId, spans: TraceSpan[] }` |
@@ -127,9 +130,13 @@ Successful `202` body:
 - `configSnapshot.routing`: `RouteDecision`
 - `configSnapshot.escalateFromRunId` / `priorAnswerContext`: present on runs started by escalate
 - `forkedFromRunId`: source run id when escalated
-- `planWaiting`: `{ runId, deadlineMs, participants }` while a team plan waits for an answer, otherwise `null`
 - Threads carry `webAccess`, `workspaceId` (a registered project folder), and `planCheck` (`never` \| `deep` \| `always`); all three can be set on create and with `PATCH`
 - Messages carry `activity` (searches, files read, refusals) and `citations` (sources)
+
+**Beside the records:**
+- `planWaiting`: `{ runId, deadlineMs, participants }` while a team plan waits for an answer, otherwise `null`
+- `attachments`: `{ id, messageId, filename, mimeType, sizeBytes }[]`, the images of all messages; `GET /api/attachments/:id` returns one
+- `teamQuestions`: `{ id, runId, from, to, question, answer, answerMessageId, createdAt }[]`, what teammates asked each other
 
 **`RouteDecision` (`configSnapshot.routing`, also on `run.routed`):**
 
@@ -171,8 +178,9 @@ Promotes a finished single-model answer into a **new** Collaborate run on the sa
 **Request**
 ```http
 POST /api/runs/:id/escalate
+Content-Type: application/json
 ```
-No JSON fields are read. An empty body or `{}` is accepted.
+No JSON fields are read. An empty body or `{}` is accepted, but without the header the answer is `415`.
 
 **Success `202`**
 ```json
@@ -198,7 +206,7 @@ No JSON fields are read. An empty body or `{}` is accepted.
 | `POST` | `/api/messages/:id/cancel` | Cancels a single streaming agent card. | `200` `{ ok: true, cancelled }` |
 | `POST` | `/api/messages/:id/star` | Stars/unstars a Parallel reply (starred replies are prioritized in Tier 2 context carryover). | Body: `{ starred: boolean }` → `200` `{ ok: true, message }` |
 | `PATCH` | `/api/messages/:id/star` | Alias of `POST /api/messages/:id/star`. | Body: `{ starred: boolean }` → `200` `{ ok: true, message }` |
-| `POST` | `/api/decisions/:msgId/resolve` | Resolves a synthesis `<decision_card>` chip, broadcasts `decision.resolved` over SSE, and triggers its follow-up action (`followup`, `another_round`, or `apply_brief`). | Body: `{ optionId: string }` → `200` `{ ok: true, resolvedOptionId, action, message, decisionCard, run?, briefMd? }` |
+| `POST` | `/api/decisions/:msgId/resolve` | Resolves a synthesis `<decision_card>` chip, broadcasts `decision.resolved` over SSE, and triggers its follow-up action (`followup`, `another_round`, or `apply_brief`). The choice is recorded only when the action could be carried out, and only once per card. With `apply_brief`, `previousBriefMd` holds the brief from before, for an undo. | Body: `{ optionId: string }` → `200` `{ ok: true, resolvedOptionId, action, message, decisionCard, run?, briefMd?, previousBriefMd? }`; `400` for an unknown option, `409` when it was already decided or another run is active, `422` when the text does not fit into the brief |
 
 ### Web Push Notifications
 
@@ -208,13 +216,13 @@ No JSON fields are read. An empty body or `{}` is accepted.
 | `POST` | `/api/push/subscribe` | Registers a validated `https://` push subscription (blocks private/loopback/link-local IPs). | Body: `{ subscription: PushSubscriptionJSON }` (or flat `{ endpoint, keys }` / `{ endpoint, p256dh, auth }`) → `201` `{ ok: true, id }` |
 | `POST` | `/api/push/unsubscribe` | Removes a push subscription by endpoint URL. | Body: `{ endpoint: string }` → `200` `{ ok: true, deleted }` |
 | `DELETE` | `/api/push/subscribe` | Alias of `POST /api/push/unsubscribe`. | Body: `{ endpoint: string }` → `200` `{ ok: true, deleted }` |
-| `POST` | `/api/push/test` | Sends a lock-screen-safe test push notification to the current session's subscription(s). | `200` `{ ok: true, sent, removed }` |
+| `POST` | `/api/push/test` | Sends a lock-screen-safe test push notification to every device that has notifications on. | `200` `{ ok: true, sent, removed }` |
 
 ### iOS Shortcuts / Action Button Webhook
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/shortcuts/ask` | Fire-and-forget mobile capture returning in **`<200ms`** (avoids iOS Shortcuts' ~30s timeout) while launching the run asynchronously and sending a Web Push notification on completion. Always creates a **new** thread. This body has **no** `routing` field: omitting both `mode` and `agents` starts `routing: "auto"`; sending either field starts `routing: "manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. | Auth: Tailscale + `Authorization: Bearer <token>` (`shortcuts:ask`)<br>Body: `{ prompt, mode?: "parallel" \| "council" \| "relay" \| "collaborate", agents?: ProviderId[], quality?: "fast" \| "deep", title? }`<br>`202` `{ threadId, runId, url }` |
+| `POST` | `/api/shortcuts/ask` | Fire-and-forget mobile capture returning right away (avoids iOS Shortcuts' ~30s timeout) while launching the run asynchronously and sending a Web Push notification on completion. Always creates a **new** thread. This body has **no** `routing` field: omitting both `mode` and `agents` starts `routing: "auto"`; sending either field starts `routing: "manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. | Auth: Tailscale + `Authorization: Bearer <token>` (`shortcuts:ask`)<br>Body: `{ prompt, mode?: "parallel" \| "council" \| "relay" \| "collaborate", agents?: ProviderId[], quality?: "fast" \| "deep", title? }`<br>`202` `{ threadId, runId, url }` |
 
 ---
 
@@ -232,7 +240,7 @@ Last-Event-ID: <seq>
 - If neither is a valid integer, replay starts at `0`.
 - **Subscribe-Before-Query (Zero-Gap / Zero-Duplicate):** `ThreadEventBus.subscribe()` registers the live subscriber queue *before* reading missed events from `run_events`, buffers live events arriving during replay, deduplicates by strictly monotonic `seq`, and then drains live events in order.
 - **Retention Floor (`sync_required`):** Each thread tracks `min_retained_seq` in `thread_event_floor`. If a client reconnects with `afterSeq > 0 && afterSeq < min_retained_seq`, the server emits a `sync_required` event instructing the client to re-hydrate via `GET /api/threads/:id`.
-- **Heartbeats:** Every **15 seconds**, the server writes a keepalive comment (`: heartbeat\n\n`) so mobile carrier NATs and Tailscale proxies do not silently drop idle SSE connections.
+- **Heartbeats:** Every **15 seconds**, the server writes a keepalive comment and an empty `heartbeat` event, without an `id`, so mobile carrier NATs and Tailscale proxies do not silently drop idle SSE connections.
 - **Disconnect ≠ Cancel:** Closing the browser tab, locking the phone, or dropping 5G unsubscribes the listener via `stream.onAbort()` **without** canceling the running orchestration. Explicit cancellation requires `POST /api/runs/:id/stop`.
 - **Slow-Consumer Protection:** Each subscriber has a bounded in-memory queue (default `500` events). If a stalled mobile socket falls behind, that subscriber is evicted cleanly without blocking the orchestrator or other connected devices; upon reconnect it replays from SQLite.
 
@@ -244,13 +252,16 @@ data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","p
 
 : heartbeat
 
+event: heartbeat
+data: {}
+
 ```
 
 ### Event Types (`ThreadSSEEvent['type']`)
 
 | Event Type | Purpose |
 | :--- | :--- |
-| `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, and `routeDecision`. |
+| `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, `routeDecision`, and `attachments` when images were sent. |
 | `run.routed` | Emitted **before** `run.started`. Payload: `{ routeDecision: RouteDecision, run }`. |
 | `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer stayed unusable after normalisation and the server substituted `fallbackTeamPlan`. |
 | `team.plan.waiting` | The plan waits for the owner. Payload: `{ plan, workItems, deadlineMs, participants }`. |
@@ -327,11 +338,11 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `PROVIDER_UNAVAILABLE` | `422` / `503` | No | Requested agent (e.g., via `@mention`) is disabled or unconfigured; Auto found zero healthy providers; mentioned agents are all unhealthy; or escalate found fewer than two healthy providers. |
 | `CONTEXT_BUDGET_EXCEEDED` | `400` | No | Prompt + pinned context exceeded hard ceiling even after compaction/truncation. |
 | `AUTH_UNPAIRED` | `401` | No | Missing, expired, or revoked `__Host-ai_collab_session` cookie (or invalid `X-AI-Collab-CLI-Token`). |
-| `AUTH_PIN_LOCKED` | `429` | No | Pairing PIN exceeded 5 failed attempts and was hard-invalidated; generate a fresh code via `npm run auth:pair`. |
+| `AUTH_PIN_LOCKED` | `429` | No | The pairing code had 5 failed attempts and no longer works: create a new one with `npm run auth:pair`. Or there were too many attempts in 5 minutes: wait. |
 | `TAILSCALE_USER_DENIED` | `403` | No | `Tailscale-User-Login` is missing, multi-valued, or not in `TAILSCALE_ALLOWED_LOGINS`. |
 | `TAILSCALE_FUNNEL_BLOCKED` | `403` | No | Request carried `Tailscale-Funnel-Request`; Funnel is permanently forbidden. |
 | `FORBIDDEN_HOST` | `403` | No | `Host` header not in `ALLOWED_HOSTS` / loopback allowlist. |
-| `CSRF_REJECTED` | `403` | No | Cross-site `Origin` or `Sec-Fetch-Site` rejected on mutating endpoint. |
-| `VALIDATION_ERROR` | `400` / `409` / `422` | No | Request body, query parameter, or model ID failed Zod validation. Escalate also returns `409` when the source run is not `completed` or `completed_degraded`. |
-| `NOT_FOUND` | `404` | No | Thread, run, message, profile, session, or token not found. |
+| `CSRF_REJECTED` | `403` / `415` | No | Cross-site `Origin` or `Sec-Fetch-Site` on a mutating endpoint (`403`), or no `Content-Type: application/json` (`415`). |
+| `VALIDATION_ERROR` | `400` / `409` / `413` / `422` | No | Request body, query parameter, or model ID failed Zod validation, or the body is too large (`413`). `409` means that the run or decision is no longer in the state the request needs, such as escalating a run that is not `completed` or `completed_degraded`. |
+| `NOT_FOUND` | `404` | No | Thread, run, message, profile, or image not found. |
 | `INTERNAL_ERROR` | `500` | No | Unexpected server error (sanitized; stack traces are never returned to clients). |

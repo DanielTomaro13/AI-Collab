@@ -91,7 +91,7 @@ An unrelated Funnel on a different port can stay in place; AI-Collab itself must
 
 ## 4. Pair Your Phone (QR Code or Manual PIN)
 
-Start the server (`npm start` or via `launchd` in Section 7), then generate a short-lived (2–5 min), single-use pairing code on your Mac:
+Start the server (`npm start` or via `launchd` in Section 7), then create a pairing code on your Mac. It works once and for 5 minutes:
 
 ```bash
 npm run auth:pair
@@ -184,7 +184,7 @@ To remove the LaunchAgent later (preserving `data/` unless `--purge-data` is pas
 
 ## 8. "Ask While Walking" — 4-Step iPhone Action Button / Siri Shortcut
 
-AI-Collab's `POST /api/shortcuts/ask` endpoint returns `{ threadId, runId, url }` in **`<200ms`** so it never hits iOS Shortcuts' ~30-second execution timeout. Omit `mode` and `agents` to use Auto routing (the same one-box policy as the PWA). The run finishes in the background on your Mac and sends a Web Push notification when ready.
+AI-Collab's `POST /api/shortcuts/ask` endpoint returns `{ threadId, runId, url }` right away, without waiting for the answer, so it never hits iOS Shortcuts' ~30-second execution timeout. Omit `mode` and `agents` to use Auto routing (the same one-box policy as the PWA). The run finishes in the background on your Mac and sends a Web Push notification when ready.
 
 ### Step 1 — Mint a Scoped Automation Token
 1. In the AI-Collab web app, open **Settings → Shortcuts** (or run `npm run auth:shortcut-token`, or call `POST /api/tokens`).
