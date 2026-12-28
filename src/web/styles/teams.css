@@ -1,0 +1,120 @@
+/* Saved teams */
+.my-teams {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.my-teams-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.team-card {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.team-card > svg {
+  flex-shrink: 0;
+  color: var(--accent-ink);
+}
+
+.team-card-who {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.empty-state .my-teams {
+  max-width: 440px;
+}
+
+.team-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.team-status p {
+  margin: 0;
+}
+
+/* The owner's own name can be long: two lines, and the rest is in the panel behind it */
+.mode-pill-label.team-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* Two by two in the same width for every team, so the names stand below each other */
+.team-marks {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  justify-content: center;
+  gap: 3px;
+  width: 47px;
+}
+
+.team-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.team-row .team-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.team-member {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.job-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  line-height: 1.35;
+  resize: none;
+  /* Grows with the text where the browser can */
+  field-sizing: content;
+}
+
+.relay-config-row .job-input {
+  grid-column: 2;
+  grid-row: 2;
+  background: var(--bg-surface);
+}
+
+.team-problem {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.team-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: calc(12.5 * var(--px-bar));
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.team-note .btn-ghost {
+  flex-shrink: 0;
+}

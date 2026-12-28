@@ -10,6 +10,8 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { AccessOverview } from '../../shared/access.js';
+import type { SavedTeam } from '../../shared/saved-teams.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
 import type { DecisionProblem } from '../lib/decisions.js';
@@ -26,10 +28,12 @@ import {
   type TurnGroup,
 } from '../lib/format.js';
 import { useStableCallbacks } from '../lib/hooks.js';
+import { readRunTeam } from '../lib/saved-teams.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
+import { MyTeams } from './MyTeams.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
@@ -68,6 +72,11 @@ interface FeedProps extends TurnActions {
   providers: ProviderHealth[];
   escalatingRunId?: string | null;
   planWait?: PlanWait | null;
+  teams?: SavedTeam[];
+  chosenTeamId?: string | null;
+  access?: AccessOverview | null;
+  onChooseTeam: (team: SavedTeam) => void;
+  onOpenTeams: () => void;
   onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
 }
 
@@ -148,6 +157,12 @@ const TurnBlock = memo(function TurnBlock({
             <div>{turn.promptMessage.content}</div>
             {turn.run && (
               <div className="user-bubble-meta">
+                {readRunTeam(turn.run) && (
+                  <>
+                    <span>{readRunTeam(turn.run)?.name}</span>
+                    <span>·</span>
+                  </>
+                )}
                 <span>
                   {readRunRouteDecision(turn.run)?.policy === 'auto'
                     ? 'Auto'
@@ -288,6 +303,7 @@ function useTurns(
   }, [runs, rounds, messages]);
 }
 
+const NO_TEAMS: SavedTeam[] = [];
 /** Closer to the end than this counts as being there. */
 const NEAR_END_PX = 72;
 
@@ -303,6 +319,11 @@ const FeedView = memo(function FeedView({
   providers,
   escalatingRunId,
   planWait,
+  teams = NO_TEAMS,
+  chosenTeamId = null,
+  access = null,
+  onChooseTeam,
+  onOpenTeams,
   onApplyPreset,
   ...actions
 }: FeedProps) {
@@ -549,6 +570,15 @@ const FeedView = memo(function FeedView({
                 );
               })}
             </div>
+
+            <MyTeams
+              teams={teams}
+              chosenId={chosenTeamId}
+              access={access}
+              limit={3}
+              onChoose={onChooseTeam}
+              onOpenAll={onOpenTeams}
+            />
 
             <div className="preset-grid">
               {PRESETS.map(({ intent, title, text }) => (

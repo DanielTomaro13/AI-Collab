@@ -41,6 +41,8 @@ interface ComposerProps {
   createdThreadId: string | null;
   draft: string;
   intent: ComposerIntent;
+  /** The saved team that is chosen here. */
+  teamName?: string;
   quality: QualityTier;
   /** The agents that may answer the next message. */
   selectedAgents: ProviderId[];
@@ -83,6 +85,7 @@ export function Composer({
   createdThreadId,
   draft,
   intent,
+  teamName,
   quality,
   selectedAgents,
   providers,
@@ -121,7 +124,7 @@ export function Composer({
   const currentValue = running ? steerText : draft;
   const picturesNote =
     attachments.length > 0 ? pictureNote(intent, selectedAgents, providers) : null;
-  const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
+  const pillLabel = teamName ?? composerPillLabel({ intent, providers, selectedAgents });
   const noneReady = noReadyProviders(providers);
   const agentNames = joinNames(
     listAvailableAgents(providers).map((id) => AGENT_META[id].name),
@@ -312,7 +315,9 @@ export function Composer({
                 aria-haspopup="dialog"
                 aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
               >
-                <span className="mode-pill-label">{pillLabel}</span>
+                <span className={teamName ? 'mode-pill-label team-name' : 'mode-pill-label'}>
+                  {pillLabel}
+                </span>
                 {quality === 'deep' && <span className="role-pill">Deep</span>}
                 <span aria-hidden="true">▾</span>
               </button>

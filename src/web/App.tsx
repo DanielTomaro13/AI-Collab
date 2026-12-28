@@ -23,6 +23,7 @@ import type {
   WorkItemRecord,
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
+import type { SavedTeam, TeamSettings, ThreadTeam } from '../shared/saved-teams.js';
 import { parseMentions } from '../shared/mentions.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
 import type { TeamQuestion } from '../shared/workload.js';
@@ -49,6 +50,7 @@ import {
   intentToRunMode,
   isComposerIntent,
   isRunActive,
+  listAvailableAgents,
   listReadyProviders,
   mergeWorkItems,
   normalizeRunRecord,
@@ -67,6 +69,17 @@ import { LiveText } from './lib/live-text.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
+import {
+  describeAbsent,
+  intentOf,
+  isChanged,
+  patchForTeam,
+  sameChoice,
+  teamFromSetup,
+  type TeamPatch,
+  type TeamSetup,
+} from './lib/saved-teams.js';
+import { useSavedTeams } from './lib/use-saved-teams.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
@@ -89,10 +102,13 @@ import type { PlanWait } from './components/PlanCard.js';
 import { FullscreenSheet } from './components/FullscreenSheet.js';
 import type { FullscreenContent } from './components/MarkdownView.js';
 import { ModeSheet } from './components/ModeSheet.js';
+import { MyTeams, TeamStatus } from './components/MyTeams.js';
 import { NoConnectionView } from './components/NoConnectionView.js';
 import { PairingView } from './components/PairingView.js';
 import { ProfileSheet } from './components/ProfileSheet.js';
 import { SettingsSheet, type SettingsTab, type ThemePref } from './components/SettingsSheet.js';
+import { TeamNote } from './components/TeamNote.js';
+import { TeamsSheet } from './components/TeamsSheet.js';
 import { ThreadDrawer } from './components/ThreadDrawer.js';
 import { TopBar } from './components/TopBar.js';
 import { WorkSheet } from './components/WorkSheet.js';
@@ -227,6 +243,10 @@ interface SentMessage {
   started: boolean;
 }
 
+/** What can be changed in a conversation and is kept on the Mac. */
+type ChoicePatch = Partial<ConversationChoices> &
+  Partial<Omit<TeamPatch, 'team'>> & { team?: ThreadTeam | null };
+
 const TAILSCALE_HTTPS_ACCESS_HINT =
   'Open the Tailscale address of your Mac instead: https://<your-mac>.<your-tailnet>.ts.net.';
 
@@ -293,6 +313,7 @@ export function App() {
   );
   /** For a conversation that does not exist yet. Every new one starts with chat only. */
   const [newChoices, setNewChoices] = useState<ConversationChoices>({ ...NEW_CONVERSATION });
+  const [newTeam, setNewTeam] = useState<ThreadTeam | null>(null);
   const [draft, setDraft] = useState<string>(() => readDraft(activeThreadId));
   const [sending, setSending] = useState(false);
   const [createdThreadId, setCreatedThreadId] = useState<string | null>(null);
@@ -303,6 +324,8 @@ export function App() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
+  /** Open with the combination to save, or null for the list. */
+  const [teamsSheet, setTeamsSheet] = useState<{ from: TeamSettings | null } | null>(null);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
   const [briefSaving, setBriefSaving] = useState(false);
   const [previousBrief, setPreviousBrief] = useState<{ threadId: string; briefMd: string } | null>(
@@ -344,6 +367,9 @@ export function App() {
   const readOnlyRef = useRef(false);
   /** Resolves to false when the latest change to a conversation's choices could not be saved. */
   const savingChoicesRef = useRef<Promise<boolean> | null>(null);
+  /** A team chosen while the Mac could not be reached. It is told before anything else. */
+  const untoldTeamRef = useRef<{ threadId: string; patch: ChoicePatch } | null>(null);
+  const teamNowRef = useRef<ThreadTeam | null>(null);
   const providersRef = useRef<ProviderHealth[]>([]);
   providersRef.current = providers;
   activeThreadIdRef.current = activeThreadId;
@@ -848,6 +874,45 @@ export function App() {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
   }, [canUseLiveSession, settingsOpen, workOpen, refreshUsage]);
 
+  /** Shows the way of working that a conversation is stored with. */
+  const showSetup = useCallback((thread: ThreadRecord) => {
+    agentSelectionLockedRef.current = true;
+    const { team, defaultAgents } = thread;
+    setSelectedAgents(
+      defaultAgents.length > 0 ? defaultAgents : selectDefaultAgentsFromHealth(providersRef.current)
+    );
+    setQuality(thread.defaultQuality);
+    // With a team the Mac knows the way of working, whatever was chosen on this device before.
+    if (team || !hasStoredIntent(thread.id)) {
+      const hydrated = team
+        ? intentOf(thread.defaultMode, defaultAgents)
+        : runModeToIntent(thread.defaultMode);
+      if (team || hydrated === 'team' || hydrated === 'council' || hydrated === 'relay') {
+        setIntent(hydrated);
+        writeStoredIntent(thread.id, hydrated);
+      }
+    }
+    setCouncilConfig(thread.councilConfig);
+    setCustomRelay(thread.relayConfig);
+  }, []);
+
+  /** Resolves to false when the Mac refused the team that was chosen without it. */
+  const tellTeam = useCallback(
+    async (threadId: string): Promise<boolean> => {
+      const untold = untoldTeamRef.current;
+      if (untold?.threadId !== threadId) return true;
+      let accepted = true;
+      await api.updateThread(threadId, untold.patch).catch((err: unknown) => {
+        if (err instanceof ApiClientError && err.status === 0) throw err;
+        accepted = false;
+        pushToast('This team could not be used here. Choose it again.');
+      });
+      if (untoldTeamRef.current === untold) untoldTeamRef.current = null;
+      return accepted;
+    },
+    [pushToast]
+  );
+
   // Load active thread snapshot
   const loadThreadSnapshot = useCallback(
     async (threadId: string, stillWanted: () => boolean): Promise<number> => {
@@ -860,7 +925,11 @@ export function App() {
         latestSeqRef.current = cached.latestSeq;
         setPlanWait(null);
         setThreadLoad('ready');
-        setActiveThread(cached.thread);
+        const untold = untoldTeamRef.current;
+        const thread =
+          untold?.threadId === threadId ? { ...cached.thread, ...untold.patch } : cached.thread;
+        if (thread.team) showSetup(thread);
+        setActiveThread(thread);
         setRuns(cached.runs.map(normalizeRunRecord));
         setRounds(cached.rounds);
         setMessages(cached.messages);
@@ -878,6 +947,7 @@ export function App() {
         readOnlyRef.current ? 0 : SHOW_SAVED_AFTER_MS
       );
       try {
+        await tellTeam(threadId);
         const data = await api.getThread(threadId);
         answered = true;
         // The owner may have moved on to another conversation meanwhile.
@@ -893,22 +963,7 @@ export function App() {
         setWorkItems(Array.isArray(data.workItems) ? data.workItems : []);
         setTeamQuestions(data.teamQuestions ?? []);
         setLatestSeq(data.latestSeq);
-        agentSelectionLockedRef.current = true;
-        setSelectedAgents(
-          data.thread.defaultAgents.length > 0
-            ? data.thread.defaultAgents
-            : selectDefaultAgentsFromHealth(providersRef.current)
-        );
-        setQuality(data.thread.defaultQuality);
-        if (!hasStoredIntent(threadId)) {
-          const hydrated = runModeToIntent(data.thread.defaultMode);
-          if (hydrated === 'team' || hydrated === 'council' || hydrated === 'relay') {
-            setIntent(hydrated);
-            writeStoredIntent(threadId, hydrated);
-          }
-        }
-        setCouncilConfig(data.thread.councilConfig);
-        setCustomRelay(data.thread.relayConfig);
+        showSetup(data.thread);
         setPlanWait(data.planWaiting ?? null);
         setServingOfflineCache(false);
 
@@ -940,7 +995,7 @@ export function App() {
         window.clearTimeout(early);
       }
     },
-    [navigateToThread]
+    [navigateToThread, showSetup, tellTeam]
   );
 
   /** The message is out, so its text no longer waits in the prompt box. */
@@ -1255,6 +1310,10 @@ export function App() {
         case 'thread.updated': {
           const thread = p.thread as ThreadRecord | undefined;
           if (thread) {
+            // Another device chose a team here, or went on without one.
+            const news = !sameChoice(thread.team ?? null, teamNowRef.current);
+            const ownNews = savingChoicesRef.current || untoldTeamRef.current?.threadId === thread.id;
+            if (news && !ownNews) showSetup(thread);
             setActiveThread(thread);
           } else if (typeof p.title === 'string') {
             const title = p.title;
@@ -1392,7 +1451,7 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread]
+    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread, showSetup]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle
@@ -1635,6 +1694,20 @@ export function App() {
     return parsed.mentionedAgents;
   }, [draft]);
 
+  const savedTeams = useSavedTeams({
+    live: canUseLiveSession,
+    allowed: canViewApp,
+    shown: modeSheetOpen || teamsSheet !== null || !activeThreadId,
+    onToast: pushToast,
+  });
+
+  // A team chosen on the start screen waits there no longer when another conversation is opened.
+  useEffect(() => {
+    if (!activeThreadId || !newTeam) return;
+    setNewTeam(null);
+    setNewChoices({ ...NEW_CONVERSATION });
+  }, [activeThreadId, newTeam]);
+
   // Actions
 
   /** An answer about a conversation only counts while that conversation is open. */
@@ -1652,13 +1725,14 @@ export function App() {
     }) => {
       if (!activeThreadId) return;
       try {
+        await tellTeam(activeThreadId);
         const updated = await api.updateThread(activeThreadId, patch);
         showThread(updated);
       } catch {
         // Non-fatal
       }
     },
-    [activeThreadId, showThread]
+    [activeThreadId, showThread, tellTeam]
   );
 
   const currentThread =
@@ -1667,17 +1741,21 @@ export function App() {
       : (threads.find((t) => t.id === activeThreadId) ?? null);
   const choices = activeThreadId ? readChoices(currentThread) : newChoices;
   const choicesLoading = Boolean(activeThreadId) && !currentThread;
+  const teamNow = activeThreadId ? (currentThread?.team ?? null) : newTeam;
+  teamNowRef.current = teamNow;
 
-  const changeChoices = (patch: Partial<ConversationChoices>) => {
+  const changeChoices = (patch: ChoicePatch, onFail?: () => void) => {
     if (!activeThreadId) {
-      setNewChoices((prev) => ({ ...prev, ...patch }));
+      setNewChoices((prev) => readChoices({ ...prev, ...patch }));
+      if (patch.team !== undefined) setNewTeam(patch.team);
       return;
     }
     const threadId = activeThreadId;
+    const now = { team: null, ...currentThread, ...choices } as ThreadRecord;
     const before = Object.fromEntries(
-      Object.keys(patch).map((key) => [key, choices[key as keyof ConversationChoices]])
-    ) as Partial<ConversationChoices>;
-    const show = (values: Partial<ConversationChoices>) => {
+      Object.keys(patch).map((key) => [key, now[key as keyof ChoicePatch]])
+    ) as ChoicePatch;
+    const show = (values: ChoicePatch) => {
       setActiveThread((prev) => (prev?.id === threadId ? { ...prev, ...values } : prev));
       setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, ...values } : t)));
     };
@@ -1686,12 +1764,19 @@ export function App() {
     const earlier = savingChoicesRef.current ?? Promise.resolve(true);
     const saving: Promise<boolean> = earlier.then(async () => {
       try {
+        if (patch.team) untoldTeamRef.current = null;
+        else await tellTeam(threadId);
         await api.updateThread(threadId, patch);
         // The conversation may have been loaded again meanwhile, from before this change.
         if (savingChoicesRef.current === saving) show(patch);
         return true;
-      } catch {
+      } catch (err) {
+        if (patch.team && err instanceof ApiClientError && err.status === 0) {
+          untoldTeamRef.current = { threadId, patch };
+          return true;
+        }
         show(before);
+        onFail?.();
         pushToast('Could not save that. Nothing was changed.');
         return false;
       }
@@ -1702,17 +1787,75 @@ export function App() {
     });
   };
 
-  const chosenAgents = usableAgents(selectedAgents, providers);
+  const showLocal = (setup: Omit<TeamSetup, 'webAccess' | 'workspaceId'>) => {
+    setIntent(setup.intent);
+    if (activeThreadId) writeStoredIntent(activeThreadId, setup.intent);
+    setSelectedAgents(setup.agents);
+    setQuality(setup.quality);
+    setCouncilConfig(setup.councilConfig);
+    setCustomRelay(setup.relayConfig);
+  };
+
+  /** Sets everything the team decides, as if the owner had tapped it. */
+  const applyTeam = (team: ThreadTeam) => {
+    const patch = patchForTeam(team, councilConfig, access);
+    const before = { intent, agents: selectedAgents, quality, councilConfig, relayConfig: customRelay };
+    const chosen = {
+      intent: intentOf(team.mode, team.agents),
+      agents: patch.defaultAgents,
+      quality: patch.defaultQuality,
+      councilConfig: patch.councilConfig,
+      relayConfig: patch.relayConfig,
+    };
+    agentSelectionLockedRef.current = true;
+    showLocal(chosen);
+    const threadId = activeThreadId;
+    changeChoices(patch, () => {
+      if (activeThreadIdRef.current === threadId) showLocal(before);
+    });
+    if (team.workspaceId !== patch.workspaceId) {
+      pushToast('The project folder of this team is not there any more, so it starts without it.', {
+        durationMs: 6000,
+      });
+    }
+  };
+
+  /** Tapping the chosen team once more takes it out again. */
+  const toggleTeam = (team: SavedTeam) => {
+    if (team.id !== teamNow?.id || teamChanged) {
+      applyTeam(team);
+      return;
+    }
+    changeChoices({ ...NEW_CONVERSATION, team: null });
+    setQuality('fast');
+    void persistThreadDefaults({ defaultQuality: 'fast' });
+    applyIntent('auto');
+  };
+
+  // A team keeps the agents it was given; whoever is missing is named above the prompt box.
+  const chosenAgents = teamNow
+    ? selectedAgents.filter((id) => listAvailableAgents(providers).includes(id))
+    : usableAgents(selectedAgents, providers);
   /** The agents that may answer the next message. */
   const nextAgents: ProviderId[] =
     mentionOverride ??
-    (intent === 'auto' || intent === 'team'
+    (intent === 'auto' || (intent === 'team' && !teamNow)
       ? listReadyProviders(providers)
       : intent === 'relay'
         ? [...new Set(relayConfig.map((step) => step.agentId))]
         : intent === 'single'
           ? chosenAgents.slice(0, 1)
           : chosenAgents);
+  const setup: TeamSetup = {
+    intent,
+    agents: teamNow ? selectedAgents : intent === 'team' ? listReadyProviders(providers) : chosenAgents,
+    quality,
+    councilConfig,
+    relayConfig,
+    webAccess: choices.webAccess,
+    workspaceId: choices.workspaceId,
+  };
+  const teamChanged = teamNow !== null && isChanged(teamNow, setup);
   const chosenProject = findProject(access, choices.workspaceId);
   const accessIneffective =
     access !== null &&
@@ -1736,7 +1879,8 @@ export function App() {
         });
         return;
       }
-      if (next === 'team') {
+      const members = teamNowRef.current?.agents ?? [];
+      if (next === 'team' && members.length < 2) {
         const ready = listReadyProviders(providers);
         const agents = ready.length > 0 ? ready : selectedAgents;
         setSelectedAgents(agents);
@@ -1744,7 +1888,7 @@ export function App() {
         return;
       }
       if (selectedAgents.length < 2) {
-        const ready = listReadyProviders(providers);
+        const ready = members.length > 1 ? members : listReadyProviders(providers);
         if (ready.length > 1) {
           setSelectedAgents(ready);
           void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: ready });
@@ -1763,14 +1907,31 @@ export function App() {
       void persistThreadDefaults({ defaultAgents: [id], defaultMode: 'parallel' });
       return;
     }
-    const exists = chosenAgents.includes(id);
-    if (exists && chosenAgents.length === 1) {
+    const chosen = teamNow ? selectedAgents : chosenAgents;
+    const exists = chosen.includes(id);
+    if (exists && chosen.length === 1) {
       pushToast('At least one agent has to stay on.');
       return;
     }
-    const next = exists ? chosenAgents.filter((a) => a !== id) : [...chosenAgents, id];
+    const next = exists ? chosen.filter((a) => a !== id) : [...chosen, id];
     setSelectedAgents(next);
     void persistThreadDefaults({ defaultAgents: next });
+  };
+
+  const handleTeamSaved = (team: SavedTeam, isNew: boolean) => {
+    const usesIt = teamNow?.id === team.id;
+    if (teamsSheet?.from || (usesIt && !teamChanged)) applyTeam(team);
+    pushToast(
+      teamsSheet?.from
+        ? `Saved. This conversation uses “${team.name}”.`
+        : usesIt
+          ? teamChanged
+            ? 'Saved. This conversation keeps what you changed here.'
+            : 'Saved. This conversation uses the new version.'
+          : isNew
+            ? 'Saved. Tap the team to start with it.'
+            : 'Saved'
+    );
   };
 
   const showCreatedThread = (thread: ThreadRecord) => {
@@ -1786,19 +1947,26 @@ export function App() {
   };
 
   const handleCreateThread = async (profileId: string | null) => {
+    // A team belongs to its conversation. The next one starts plain, or with a team of its own.
+    const plain = Boolean(activeThreadId && teamNow);
     try {
       const thread = await api.createThread({
-        defaultAgents: selectedAgents,
-        defaultMode: mode,
-        defaultQuality: quality,
-        councilConfig,
-        relayConfig: customRelay,
+        ...(plain
+          ? { defaultAgents: selectDefaultAgentsFromHealth(providers) }
+          : {
+              defaultAgents: selectedAgents,
+              defaultMode: mode,
+              defaultQuality: quality,
+              councilConfig,
+              relayConfig: customRelay,
+            }),
         profileId,
-        ...(activeThreadId ? NEW_CONVERSATION : newChoices),
+        ...(activeThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam }),
       });
       setNewChoices({ ...NEW_CONVERSATION });
+      setNewTeam(null);
       showCreatedThread(thread);
-      writeStoredIntent(thread.id, intent);
+      writeStoredIntent(thread.id, plain ? 'auto' : intent);
       navigateToThread(thread.id);
       await refreshThreads();
     } catch (err) {
@@ -1841,9 +2009,11 @@ export function App() {
           councilConfig,
           relayConfig: customRelay,
           ...newChoices,
+          team: newTeam,
         });
         targetThreadId = created.id;
         setNewChoices({ ...NEW_CONVERSATION });
+        setNewTeam(null);
         showCreatedThread(created);
         writeStoredIntent(created.id, intent);
         // The text moves along, so it is still there if the message cannot be sent.
@@ -1861,6 +2031,11 @@ export function App() {
         void refreshThreads();
       }
 
+      if (!(await tellTeam(targetThreadId))) {
+        keepUnsentText(targetThreadId, text);
+        reloadThread();
+        return false;
+      }
       const readyAgents = listReadyProviders(providers);
       const startInput =
         intent === 'auto'
@@ -1875,7 +2050,7 @@ export function App() {
                 prompt,
                 routing: 'manual' as const,
                 mode: 'collaborate' as const,
-                selectedAgents: readyAgents.length > 0 ? readyAgents : selectedAgents,
+                selectedAgents: teamNow || readyAgents.length === 0 ? selectedAgents : readyAgents,
                 quality,
                 attachments: attachments.length > 0 ? attachments : undefined,
               }
@@ -1884,14 +2059,15 @@ export function App() {
                   prompt,
                   routing: 'manual' as const,
                   mode: 'parallel' as const,
-                  selectedAgents: chosenAgents.slice(0, 1),
+                  selectedAgents: (teamNow ? selectedAgents : chosenAgents).slice(0, 1),
                   quality,
                   attachments: attachments.length > 0 ? attachments : undefined,
                 }
               : {
                   prompt,
                   routing: 'manual' as const,
-                  selectedAgents: nextAgents,
+                  // With a team the Mac says who of it is missing.
+                  selectedAgents: teamNow && !mentionOverride && mode !== 'relay' ? selectedAgents : nextAgents,
                   mode,
                   quality,
                   councilConfig: mode === 'council' ? councilConfig : undefined,
@@ -2181,6 +2357,7 @@ export function App() {
     setAccess(null);
     setUsage(null);
     setNewChoices({ ...NEW_CONVERSATION });
+    setNewTeam(null);
     pushToast('Signed out. Your conversations were removed from this device.');
   };
 
@@ -2382,7 +2559,13 @@ export function App() {
           planWait={planWait}
           onDecidePlan={handleDecidePlan}
           onStopRun={() => void handleStopRun()}
+          teams={savedTeams.teams}
+          chosenTeamId={teamNow?.id ?? null}
+          access={access}
+          onChooseTeam={toggleTeam}
+          onOpenTeams={() => setTeamsSheet({ from: null })}
           onApplyPreset={(nextIntent, nextAgents) => {
+            if (teamNow) changeChoices({ team: null });
             agentSelectionLockedRef.current = true;
             applyIntent(nextIntent);
             setSelectedAgents(nextAgents);
@@ -2477,7 +2660,18 @@ export function App() {
         {/* Thumb-Zone Bottom Dock */}
         <section ref={dockRef} className="bottom-dock" aria-label="Write a message">
           <div className="dock-inner">
-            {showsAgentPicker(intent) && !activeRun && (
+            {teamNow && !activeRun && (
+              <TeamNote
+                name={teamNow.name}
+                changed={teamChanged}
+                absent={describeAbsent(
+                  intent === 'relay' ? relayConfig.map((step) => step.agentId) : selectedAgents,
+                  providers
+                )}
+                onChangeBack={() => applyTeam(teamNow)}
+              />
+            )}
+            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !activeRun && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
                 providers={providers}
@@ -2493,6 +2687,7 @@ export function App() {
               createdThreadId={createdThreadId}
               draft={draft}
               intent={intent}
+              teamName={teamNow?.name}
               quality={quality}
               selectedAgents={nextAgents}
               providers={providers}
@@ -2532,8 +2727,51 @@ export function App() {
         planCheck={choices.planCheck}
         usage={usage}
         onChangePlanCheck={(planCheck: PlanCheck) => changeChoices({ planCheck })}
+        teams={
+          <MyTeams
+            teams={savedTeams.teams}
+            chosenId={teamNow?.id ?? null}
+            access={access}
+            limit={3}
+            onChoose={(team) => {
+              applyTeam(team);
+              setModeSheetOpen(false);
+            }}
+            onOpenAll={() => {
+              setModeSheetOpen(false);
+              setTeamsSheet({ from: null });
+            }}
+          >
+            {teamNow && (
+              <TeamStatus
+                team={teamNow}
+                saved={savedTeams.teams.find((team) => team.id === teamNow.id) ?? null}
+                changed={teamChanged}
+                onChoose={applyTeam}
+                onLeave={() => changeChoices({ team: null })}
+              />
+            )}
+          </MyTeams>
+        }
+        saveTeam={
+          intent !== 'auto' && !savedTeams.teams.some((team) => !isChanged(team, setup)) ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setModeSheetOpen(false);
+                setTeamsSheet({ from: teamFromSetup(setup, '', teamNow?.jobs) });
+              }}
+            >
+              Save as my team
+            </button>
+          ) : null
+        }
         onClose={() => setModeSheetOpen(false)}
-        onChangeIntent={applyIntent}
+        onChangeIntent={(next) => {
+          if (next === 'auto' && teamNow) changeChoices({ team: null });
+          applyIntent(next);
+        }}
         onChangeSingleAgent={(agentId) => {
           setSelectedAgents([agentId]);
           void persistThreadDefaults({ defaultAgents: [agentId], defaultMode: 'parallel' });
@@ -2550,6 +2788,21 @@ export function App() {
           setCustomRelay(next);
           void persistThreadDefaults({ relayConfig: next });
         }}
+      />
+
+      <TeamsSheet
+        {...savedTeams}
+        open={teamsSheet !== null}
+        from={teamsSheet?.from ?? null}
+        chosenId={teamNow?.id ?? null}
+        providers={providers}
+        access={access}
+        onChoose={(team) => {
+          applyTeam(team);
+          setTeamsSheet(null);
+        }}
+        onSaved={handleTeamSaved}
+        onClose={() => setTeamsSheet(null)}
       />
 
       <AccessSheet

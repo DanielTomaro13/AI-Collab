@@ -6,7 +6,7 @@ import type {
   RunAccessSnapshot,
   ToolActivity,
 } from '../../shared/access.js';
-import type { MessageRecord, PlanCheck, ProviderId, RunRecord, ThreadRecord } from '../../shared/types.js';
+import type { MessageRecord, PlanCheck, ProviderId, RunRecord } from '../../shared/types.js';
 
 /** What one conversation has switched on. */
 export interface ConversationChoices {
@@ -22,7 +22,7 @@ export const NEW_CONVERSATION: Readonly<ConversationChoices> = Object.freeze({
 });
 
 /** Conversations cached before these settings existed do not carry them. */
-export function readChoices(thread: ThreadRecord | null): ConversationChoices {
+export function readChoices(thread: Partial<ConversationChoices> | null): ConversationChoices {
   if (!thread) return { ...NEW_CONVERSATION };
   return {
     webAccess: thread.webAccess ?? false,

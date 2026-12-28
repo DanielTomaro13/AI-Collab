@@ -7,6 +7,7 @@ import type {
   ThreadSummary,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { SavedTeam } from '../../shared/saved-teams.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 
 const CACHE_DB_NAME = 'ai-collab-cache';
@@ -109,6 +110,39 @@ export async function loadCachedThreadsList(): Promise<ThreadSummary[] | null> {
     return Array.isArray(record?.threads) ? record.threads : null;
   } catch {
     return null;
+  }
+}
+
+export async function saveCachedTeams(teams: SavedTeam[]): Promise<void> {
+  if (!hasIndexedDb()) return;
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({ key: 'savedTeams', teams });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+/** They go together with the saved conversations, so they need no time limit of their own. */
+export async function loadCachedTeams(): Promise<SavedTeam[]> {
+  if (!hasIndexedDb()) return [];
+  try {
+    const db = await openCacheDb();
+    const record = await new Promise<{ teams?: SavedTeam[] } | undefined>((resolve, reject) => {
+      const req = db.transaction(STORE_META, 'readonly').objectStore(STORE_META).get('savedTeams');
+      req.onsuccess = () => resolve(req.result as { teams?: SavedTeam[] } | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return Array.isArray(record?.teams) ? record.teams : [];
+  } catch {
+    return [];
   }
 }
 
