@@ -609,7 +609,6 @@ describe('Antigravity access', () => {
     for (const file of ['README.md', 'src/app.ts', 'inner-link.md', '.git/HEAD']) {
       expect(read(path.join(project, file)), file).toBe('allow');
     }
-    expect(read(`file://${project}/README.md`)).toBe('allow');
     expect(ask('list_dir', { DirectoryPath: project })).toBe('allow');
     expect(ask('grep_search', { SearchPath: `${project}/src`, Query: '/etc/passwd', Includes: ['*.ts'] })).toBe('allow');
     for (const file of ['.env', '.env.local', 'server.pem', '.git/config', 'plain-name.txt', 'linkfile.txt', 'linkdir/notes.txt', '../sibling/notes.txt', 'missing.txt']) {
@@ -623,6 +622,10 @@ describe('Antigravity access', () => {
     }
     expect(ask('grep_search', { SearchPath: project, Query: 'x', Includes: ['*.ts', '../sibling/*'] })).toBe('deny');
     expect(ask('view_file', {})).toBe('deny');
+    for (const scheme of ['file://', 'file:', 'FILE://', 'File://localhost', ' file://']) {
+      expect(read(`${scheme}${project}/README.md`), scheme).toBe('deny');
+      expect(ask('find_by_name', { SearchDirectory: project, Pattern: `${scheme}${project}/*` }), scheme).toBe('deny');
+    }
     expect(ask('read_file', { file_paths: [`${project}/README.md`, `${sibling}/notes.txt`] })).toBe('deny');
     expect(ask('search_web', { query: 'x' })).toBe('deny');
     expect(ask('run_command', { CommandLine: 'ls', Cwd: project })).toBe('deny');
