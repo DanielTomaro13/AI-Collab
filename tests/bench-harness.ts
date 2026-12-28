@@ -15,18 +15,20 @@ export const E2E_TIMEOUT_MS = 90_000;
 const STAND_IN_CLI = `#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-const isGrok = path.basename(process.argv[1]) === 'grok';
+const name = path.basename(process.argv[1]);
+const isGrok = name === 'grok';
 const here = path.dirname(process.argv[1]);
 if (process.argv.includes('--version')) { console.log('2.1.0'); process.exit(0); }
 // The question whether somebody is signed in, which is not a model call.
-if (['auth', 'models'].includes(process.argv[2])) { console.log('{"loggedIn":true}'); process.exit(0); }
+if (['auth', 'models', 'login'].includes(process.argv[2])) { console.log('{"loggedIn":true}'); process.exit(0); }
 if (isGrok) fs.writeFileSync(path.join(here, 'grok-home.txt'), process.env.GROK_HOME ?? '');
+if (name === 'codex') fs.writeFileSync(path.join(here, 'codex-home.txt'), process.env.CODEX_HOME ?? '');
 let text = '';
 for await (const chunk of process.stdin) text += chunk;
 const options = JSON.parse(fs.readFileSync(path.join(here, 'options.json'), 'utf8'));
-const log = path.join(here, (isGrok ? 'grok' : 'claude') + '-calls.txt');
+const log = path.join(here, name + '-calls.txt');
 fs.appendFileSync(log, '.');
-if (fs.statSync(log).size <= (options.failFirst?.[isGrok ? 'grok' : 'claude'] ?? 0)) {
+if (fs.statSync(log).size <= (options.failFirst?.[name] ?? 0)) {
   console.error('temporary failure');
   process.exit(1);
 }
@@ -62,6 +64,11 @@ await new Promise((resolve) => setTimeout(resolve, options.delayMs ?? 400));
 const send = (event) => console.log(JSON.stringify(event));
 if (reply === 'LIMIT') send({ type: 'result', is_error: true, result: 'You have hit your limit, resets at 5pm' });
 else if (isGrok) send({ type: 'end', text: reply, usage: { input_tokens: 10, output_tokens: 5 } });
+else if (name === 'codex') {
+  send({ type: 'thread.started', thread_id: 'stand-in' });
+  send({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: reply } });
+  send({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } });
+}
 else {
   send({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } });
   send({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: options.costUsd ?? 0.002, usage: { input_tokens: 10, output_tokens: 5 } });
@@ -130,8 +137,8 @@ export function benchHarness() {
     fs.writeFileSync(inside('bin', 'package.json'), '{"type":"module"}');
     fs.writeFileSync(inside('bin', 'answers.json'), JSON.stringify(answers));
     fs.writeFileSync(inside('bin', 'options.json'), JSON.stringify(options));
-    for (const name of ['claude', 'grok']) fs.writeFileSync(inside('bin', name), STAND_IN_CLI, { mode: 0o755 });
-    return { CLAUDE_BIN: inside('bin', 'claude'), GROK_BIN: inside('bin', 'grok'), SANDBOX_MODE: 'off' };
+    for (const name of ['claude', 'grok', 'codex']) fs.writeFileSync(inside('bin', name), STAND_IN_CLI, { mode: 0o755 });
+    return { CLAUDE_BIN: inside('bin', 'claude'), GROK_BIN: inside('bin', 'grok'), CODEX_BIN: inside('bin', 'codex'), SANDBOX_MODE: 'off' };
   }
 
   /** Times the stand-in was asked something. */
