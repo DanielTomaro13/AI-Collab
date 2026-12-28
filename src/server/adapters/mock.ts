@@ -784,7 +784,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: opts.supportsImages ?? true,
       supportsJsonSchema: opts.supportsJsonSchema ?? true,
-      access: { web: true, files: true },
+      access: { web: true, files: true, changes: false },
       models: {
         fast: models.fast,
         deep: models.deep,

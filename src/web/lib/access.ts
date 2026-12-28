@@ -42,6 +42,7 @@ export function findProject(
       name: 'Project folder',
       // Until the list has loaded nothing is known to be wrong with it.
       available: overview === null,
+      changes: false,
     }
   );
 }
@@ -74,7 +75,7 @@ export function describeAgentAccess(
   agents: ProviderId[],
   choices: ConversationChoices,
 ): AgentAccessState[] {
-  const none: AgentAccess = { web: false, files: false };
+  const none: AgentAccess = { web: false, files: false, changes: false };
   const project = findProject(overview, choices.workspaceId);
   return agents.map((agentId) => {
     const entry = overview.agents.find((a) => a.provider === agentId);
@@ -104,7 +105,7 @@ export function readRunAccess(run: RunRecord): string | null {
   if (!snapshot.web && !name) return null;
   return describeChoices(
     { ...NEW_CONVERSATION, webAccess: Boolean(snapshot.web) },
-    name ? { id: '', name, available: true } : null,
+    name ? { id: '', name, available: true, changes: false } : null,
   );
 }
 
@@ -160,6 +161,7 @@ const TRIED: Record<ToolActivity['kind'], string> = {
   read_file: 'read a file',
   search_files: 'search the files',
   list_files: 'list the files',
+  change_file: 'change a file',
   other: 'use a tool',
 };
 

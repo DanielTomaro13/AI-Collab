@@ -6005,7 +6005,10 @@ export class OrchestrationEngine {
     return Object.fromEntries(
       agents.map((id) => {
         const { access } = this.turnAccess(runId, id, false);
-        return [id, { web: access?.web ?? false, files: Boolean(access?.projectDir) }];
+        return [
+          id,
+          { web: access?.web ?? false, files: Boolean(access?.projectDir), changes: access?.changes ?? false },
+        ];
       }),
     );
   }

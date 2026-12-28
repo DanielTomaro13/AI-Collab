@@ -138,13 +138,13 @@ describe('text without the JSON for the app', () => {
 describe('what agents may use', () => {
   const overview: AccessOverview = {
     agents: [
-      { provider: 'claude', limit: { web: true, files: true }, supported: { web: true, files: true } },
-      { provider: 'grok', limit: { web: false, files: true }, supported: { web: true, files: true } },
-      { provider: 'codex', limit: { web: true, files: true }, supported: { web: true, files: false } },
+      { provider: 'claude', limit: { web: true, files: true, changes: false }, supported: { web: true, files: true, changes: false } },
+      { provider: 'grok', limit: { web: false, files: true, changes: false }, supported: { web: true, files: true, changes: false } },
+      { provider: 'codex', limit: { web: true, files: true, changes: false }, supported: { web: true, files: false, changes: false } },
     ],
     projects: [
-      { id: 'p1', name: 'shop', available: true },
-      { id: 'p2', name: 'old', available: false },
+      { id: 'p1', name: 'shop', available: true, changes: false },
+      { id: 'p2', name: 'old', available: false, changes: false },
     ],
   };
   const both = { ...NEW_CONVERSATION, webAccess: true, workspaceId: 'p1' };

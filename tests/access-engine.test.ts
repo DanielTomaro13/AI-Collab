@@ -36,7 +36,7 @@ describe('what each turn may use', () => {
     'passes the choices of the conversation and the limits on in %s mode',
     async (mode) => {
       const t = await bootEngine();
-      t.server.repo.setAccessLimit('grok', { web: false, files: true });
+      t.server.repo.setAccessLimit('grok', { web: false, files: true, changes: false });
       const thread = t.openThread();
       const run = await t.start(thread.id, mode, {
         relayConfig: AGENTS.map((agentId) => ({ agentId, role: `Role of ${agentId}` })),
@@ -51,7 +51,7 @@ describe('what each turn may use', () => {
       for (const { agent, req } of turns) {
         const { web, files } = ACCESS[agent as keyof typeof ACCESS];
         expect(req.access, agent).toEqual(
-          web || files ? { web, projectDir: files ? t.projectDir : null } : undefined,
+          web || files ? { web, projectDir: files ? t.projectDir : null, changes: false } : undefined,
         );
       }
     },
@@ -77,12 +77,12 @@ describe('what each turn may use', () => {
     const thread = t.openThread();
     t.h.before = ({ phase }) => {
       if (phase === 'plan') {
-        t.server.repo.setAccessLimit('claude', { web: false, files: false });
+        t.server.repo.setAccessLimit('claude', { web: false, files: false, changes: false });
       }
     };
     const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
     expect(run.status).toBe('completed');
-    expect(t.of('plan', 'claude')[0]!.req.access).toEqual({ web: true, projectDir: t.projectDir });
+    expect(t.of('plan', 'claude')[0]!.req.access).toEqual({ web: true, projectDir: t.projectDir, changes: false });
     for (const phase of ['subtask', 'review', 'converge'] as const) {
       expect(t.of(phase, 'claude')[0]!.req.access, phase).toBeUndefined();
     }
@@ -100,18 +100,18 @@ describe('what each turn may use', () => {
     expect(failed.status).toBe('error');
 
     expect((await t.retry(failed.id)).message?.status).toBe('completed');
-    expect(t.calls.at(-1)).toMatchObject({ agent: 'grok', req: { access: { web: true, projectDir: t.projectDir } } });
+    expect(t.calls.at(-1)).toMatchObject({ agent: 'grok', req: { access: { web: true, projectDir: t.projectDir, changes: false } } });
 
     await t.server.engine.addMissingAgent(run.id, 'codex');
     const added = await t.waitFor(
       () => t.calls.find((c) => c.agent === 'codex' && c.phase !== 'service'),
       'the added agent',
     );
-    expect(added.req.access).toEqual({ web: true, projectDir: t.projectDir });
+    expect(added.req.access).toEqual({ web: true, projectDir: t.projectDir, changes: false });
 
     await t.waitFor(() => t.server.repo.getRun(run.id)!.status !== 'running', 'the added answer');
     // Switching the conversation off counts for new messages; the owner's limit counts at once.
-    t.server.repo.setAccessLimit('grok', { web: false, files: false });
+    t.server.repo.setAccessLimit('grok', { web: false, files: false, changes: false });
     const latest = t.messages(run.id, 'reply').filter((m) => m.agentId === 'grok').at(-1)!;
     await t.retry(latest.id);
     expect(t.calls.filter((c) => c.agent === 'grok').at(-1)!.req.access).toBeUndefined();
@@ -124,8 +124,8 @@ describe('what each turn may use', () => {
     const run = await t.server.engine.promoteParallelToCouncil(parallel.id);
     const council = await t.finish(run.id);
     expect(council.status).toBe('completed');
-    expect((council.configSnapshot.access as RunAccessSnapshot).agents.claude).toEqual({ web: true, files: true });
-    expect(t.of('critique', 'claude')[0]!.req.access).toEqual({ web: true, projectDir: t.projectDir });
+    expect((council.configSnapshot.access as RunAccessSnapshot).agents.claude).toEqual({ web: true, files: true, changes: false });
+    expect(t.of('critique', 'claude')[0]!.req.access).toEqual({ web: true, projectDir: t.projectDir, changes: false });
     expect(t.events(run.id, 'run.notice').filter((e) => NOTICE.test(String(e.payload.message)))).toHaveLength(1);
   });
 
@@ -134,16 +134,16 @@ describe('what each turn may use', () => {
     const thread = t.openThread();
     fs.rmSync(t.projectDir, { recursive: true });
     const run = await t.finish((await t.start(thread.id, 'parallel', { selectedAgents: ['claude'] })).id);
-    expect(t.of('direct')[0]!.req.access).toEqual({ web: true, projectDir: null });
+    expect(t.of('direct')[0]!.req.access).toEqual({ web: true, projectDir: null, changes: false });
     expect(t.of('direct')[0]!.system).not.toContain('Corner shop');
     expect(run.status).toBe('completed');
   });
 });
 
 const ACCESS = {
-  claude: { web: true, files: true },
-  grok: { web: false, files: true },
-  antigravity: { web: false, files: false },
+  claude: { web: true, files: true, changes: false },
+  grok: { web: false, files: true, changes: false },
+  antigravity: { web: false, files: false, changes: false },
 };
 
 describe('what the agents are told', () => {
@@ -163,7 +163,7 @@ describe('what the agents are told', () => {
 
   it('tells each agent the truth about its own turn', async () => {
     const t = await bootEngine();
-    t.server.repo.setAccessLimit('grok', { web: false, files: true });
+    t.server.repo.setAccessLimit('grok', { web: false, files: true, changes: false });
     const run = await t.start(t.openThread().id, 'parallel');
     await t.finish(run.id);
     const system = (agent: ProviderId) => t.of('direct', agent)[0]!.system;
@@ -182,9 +182,9 @@ describe('what the agents are told', () => {
 
 describe('the notice about files and searches', () => {
   it.each([
-    ['web and files', { web: true, files: true }, 1],
-    ['web only', { web: true, files: false }, 0],
-    ['files only', { web: false, files: true }, 0],
+    ['web and files', { web: true, files: true, changes: false }, 1],
+    ['web only', { web: true, files: false, changes: false }, 0],
+    ['files only', { web: false, files: true, changes: false }, 0],
   ])('is shown for %s: %s -> %i', async (_name, limit, expected) => {
     const t = await bootEngine();
     t.server.repo.setAccessLimit('claude', limit);
@@ -196,8 +196,8 @@ describe('the notice about files and searches', () => {
 
   it('is also shown when one agent reads files and another one searches', async () => {
     const t = await bootEngine();
-    t.server.repo.setAccessLimit('claude', { web: true, files: false });
-    t.server.repo.setAccessLimit('grok', { web: false, files: true });
+    t.server.repo.setAccessLimit('claude', { web: true, files: false, changes: false });
+    t.server.repo.setAccessLimit('grok', { web: false, files: true, changes: false });
     const run = await t.start(t.openThread().id, 'collaborate');
     await t.finish(run.id);
     expect(t.events(run.id, 'run.notice').some((e) => NOTICE.test(String(e.payload.message)))).toBe(true);

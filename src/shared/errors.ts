@@ -1,3 +1,4 @@
+import type { FileProblem } from './changes.js';
 import type { ProviderId } from './types.js';
 
 export const ERROR_CODES = {
@@ -29,6 +30,12 @@ export const ERROR_CODES = {
   TAILSCALE_FUNNEL_BLOCKED: 'TAILSCALE_FUNNEL_BLOCKED',
   FORBIDDEN_HOST: 'FORBIDDEN_HOST',
   CSRF_REJECTED: 'CSRF_REJECTED',
+  /** A change was not looked at, or it is not the version that was looked at. */
+  CHANGES_OUTDATED: 'CHANGES_OUTDATED',
+  /** The folder is not open for changes, or it cannot be found. */
+  CHANGES_CLOSED: 'CHANGES_CLOSED',
+  /** Other changes have to be decided or finished first. */
+  CHANGES_WAITING: 'CHANGES_WAITING',
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   NOT_FOUND: 'NOT_FOUND',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
@@ -44,6 +51,8 @@ export interface ApiErrorEnvelope {
     retryable: boolean;
     actionHint?: string;
     resetsAtMs?: number;
+    /** The files that are in the way. */
+    files?: FileProblem[];
   };
 }
 
@@ -54,6 +63,7 @@ export class AppError extends Error {
   readonly retryable: boolean;
   readonly actionHint?: string;
   readonly resetsAtMs?: number;
+  readonly files?: FileProblem[];
 
   constructor(opts: {
     code: ErrorCode;
@@ -63,6 +73,7 @@ export class AppError extends Error {
     retryable?: boolean;
     actionHint?: string;
     resetsAtMs?: number;
+    files?: FileProblem[];
   }) {
     super(opts.message);
     this.name = 'AppError';
@@ -72,6 +83,7 @@ export class AppError extends Error {
     this.retryable = opts.retryable ?? false;
     this.actionHint = opts.actionHint;
     this.resetsAtMs = opts.resetsAtMs;
+    this.files = opts.files;
   }
 
   toEnvelope(): ApiErrorEnvelope {
@@ -83,6 +95,7 @@ export class AppError extends Error {
         retryable: this.retryable,
         ...(this.actionHint ? { actionHint: this.actionHint } : {}),
         ...(this.resetsAtMs ? { resetsAtMs: this.resetsAtMs } : {}),
+        ...(this.files ? { files: this.files } : {}),
       },
     };
   }

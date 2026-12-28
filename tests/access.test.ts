@@ -53,8 +53,8 @@ async function call<T>(route: string, method = 'GET', body?: unknown): Promise<{
 
 describe('access rules', () => {
   it('needs the limit, the conversation and the transport to agree', () => {
-    const yes = { web: true, files: true };
-    const no = { web: false, files: false };
+    const yes = { web: true, files: true, changes: false };
+    const no = { web: false, files: false, changes: false };
     const on = { web: true, hasProject: true };
     expect(effectiveAccess(yes, on, yes)).toEqual(yes);
     expect(effectiveAccess(no, on, yes)).toEqual(no);
@@ -66,7 +66,7 @@ describe('access rules', () => {
     const thread = server.repo.createThread();
     const snapshot = snapshotRunAccess({ ...server, thread, agents: PROVIDER_IDS });
     for (const agent of PROVIDER_IDS) {
-      expect(snapshot.agents[agent]).toEqual({ web: false, files: false });
+      expect(snapshot.agents[agent]).toEqual({ web: false, files: false, changes: false });
       expect(resolveTurnAccess({ ...server, snapshot, agent })).toBeUndefined();
     }
   });
@@ -125,14 +125,14 @@ describe('access rules', () => {
     const snapshot = snapshotRunAccess({ ...server, thread, agents: ['claude', 'antigravity'] });
     const turn = (agent: 'claude' | 'antigravity') => resolveTurnAccess({ ...server, snapshot, agent });
 
-    expect(turn('claude')).toEqual({ web: true, projectDir: project.path });
+    expect(turn('claude')).toEqual({ web: true, projectDir: project.path, changes: false });
     expect(turn('antigravity')).toBeUndefined();
 
-    repo.setAccessLimit('antigravity', { web: true, files: true });
+    repo.setAccessLimit('antigravity', { web: true, files: true, changes: false });
     expect(turn('antigravity')).toBeUndefined();
 
-    repo.setAccessLimit('claude', { web: false, files: true });
-    expect(turn('claude')).toEqual({ web: false, projectDir: project.path });
+    repo.setAccessLimit('claude', { web: false, files: true, changes: false });
+    expect(turn('claude')).toEqual({ web: false, projectDir: project.path, changes: false });
     repo.deleteProject(project.id);
     expect(turn('claude')).toBeUndefined();
     expect(repo.getThread(thread.id)!.workspaceId).toBeNull();
@@ -143,14 +143,14 @@ describe('access API', () => {
   it('lists limits and folder names without paths, and changes one switch at a time', async () => {
     server.repo.createProject({ name: 'shop', path: path.join(home, 'code/shop') });
     const before = await call<AccessOverview>('/api/access');
-    expect(before.body.projects).toEqual([{ id: expect.any(String), name: 'shop', available: true }]);
+    expect(before.body.projects).toEqual([{ id: expect.any(String), name: 'shop', available: true, changes: false }]);
     expect(JSON.stringify(before.body)).not.toContain(root);
     expect(before.body.agents.map((a) => [a.provider, a.limit])).toEqual(
       PROVIDER_IDS.map((id) => [id, DEFAULT_ACCESS_LIMITS[id]]),
     );
 
     const after = await call<AccessOverview>('/api/access/grok', 'PUT', { web: false });
-    expect(after.body.agents.find((a) => a.provider === 'grok')!.limit).toEqual({ web: false, files: true });
+    expect(after.body.agents.find((a) => a.provider === 'grok')!.limit).toEqual({ web: false, files: true, changes: false });
     expect((await call('/api/access/grok', 'PUT', {})).status).toBe(400);
     expect((await call('/api/access/nobody', 'PUT', { web: true })).status).toBe(400);
   });

@@ -19,9 +19,9 @@ describe('the lead knows what its team can use', () => {
 
   it('names what each participant can and cannot do', () => {
     const text = plan({
-      claude: { web: true, files: true },
-      grok: { web: true, files: false },
-      antigravity: { web: false, files: false },
+      claude: { web: true, files: true, changes: false },
+      grok: { web: true, files: false, changes: false },
+      antigravity: { web: false, files: false, changes: false },
     });
     expect(text).toContain("- claude: can search the web and read the project's files");
     expect(text).toContain('- grok: can search the web\n');
@@ -33,14 +33,14 @@ describe('the lead knows what its team can use', () => {
   });
 
   it('leaves this out when everyone can only chat', () => {
-    const none = { web: false, files: false };
+    const none = { web: false, files: false, changes: false };
     expect(plan({ claude: none, grok: none, antigravity: none })).toBe(plan());
     expect(plan()).not.toMatch(/can use in this run/i);
   });
 
   it('gets the real limits of the run', async () => {
     const t = await bootEngine();
-    t.server.repo.setAccessLimit('grok', { web: true, files: false });
+    t.server.repo.setAccessLimit('grok', { web: true, files: false, changes: false });
     const run = await t.start(t.openThread().id, 'collaborate');
     await t.finish(run.id);
     const { system } = t.of('plan')[0]!;
@@ -53,7 +53,7 @@ describe('the lead knows what its team can use', () => {
 describe('teammates who judge the work know what its author could use', () => {
   it('and are told not to call a missing tool an error', async () => {
     const t = await bootEngine();
-    t.server.repo.setAccessLimit('grok', { web: false, files: false });
+    t.server.repo.setAccessLimit('grok', { web: false, files: false, changes: false });
     const run = await t.finish((await t.start(t.openThread().id, 'collaborate')).id);
     expect(run.status).toBe('completed');
     for (const phase of ['review', 'converge'] as const) {
@@ -67,7 +67,7 @@ describe('teammates who judge the work know what its author could use', () => {
   });
 
   it('and read nothing about it when everyone can only chat', () => {
-    const none = { web: false, files: false };
+    const none = { web: false, files: false, changes: false };
     const access = { claude: none, grok: none, antigravity: none };
     expect(buildTeamReviewSystemPrompt({ nonce: 'n1', agentId: 'grok', authors: PARTICIPANTS, access })).toBe(
       buildTeamReviewSystemPrompt({ nonce: 'n1', agentId: 'grok' }),
@@ -115,7 +115,7 @@ describe('the full path of the project folder', () => {
   });
 
   it('is only for the tools, and closed files do not count as missing', () => {
-    const note = withFolderNote('BASE', { web: false, projectDir: '/work/shop' });
+    const note = withFolderNote('BASE', { web: false, projectDir: '/work/shop', changes: false });
     expect(note).toContain('The project folder is /work/shop.');
     expect(note).toMatch(/in everything you write use paths inside the folder/i);
     expect(note).toMatch(/nothing else.*can be opened.*under Access/i);
@@ -132,7 +132,7 @@ describe('the sources of an answer', () => {
     expect(namesLink(text, 'https://example.org/node')).toBe(false);
     expect(namesLink(text, 'https://example.org')).toBe(false);
 
-    const log = new ToolLog('Grok', { web: true, projectDir: null });
+    const log = new ToolLog('Grok', { web: true, projectDir: null, changes: false });
     for (const page of ['node', 'nodejs', 'other']) log.apply({ type: 'source', url: `https://example.org/${page}` });
     expect(log.citations(text)).toEqual([{ type: 'citation', citation: { url: 'https://example.org/nodejs' } }]);
   });

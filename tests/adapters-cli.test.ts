@@ -369,7 +369,7 @@ ${after}`;
       const home = config.paths.grokHomeDir;
       await turn();
       expect(sessions(home)).toEqual([]);
-      await turn({ access: { web: true, projectDir: null } });
+      await turn({ access: { web: true, projectDir: null, changes: false } });
       expect(sessions(home)).toEqual([]);
       expect(fs.existsSync(path.join(home, 'config.toml'))).toBe(true);
     }

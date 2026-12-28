@@ -70,6 +70,7 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     lastReadSeq: 0,
     workspaceId: null,
     webAccess: false,
+    changeFiles: false,
     planCheck: 'deep',
     createdAt: now,
     updatedAt: now,

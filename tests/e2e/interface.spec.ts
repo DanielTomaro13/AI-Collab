@@ -291,7 +291,7 @@ test.describe('On a small phone', () => {
       route.fulfill({
         json: {
           agents: [],
-          projects: ['shop', 'blog', 'garden', 'taxes', 'music'].map((name) => ({ id: name, name, available: true })),
+          projects: ['shop', 'blog', 'garden', 'taxes', 'music'].map((name) => ({ id: name, name, available: true, changes: false })),
         },
       }),
     );

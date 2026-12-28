@@ -51,7 +51,7 @@ describe('a turn that goes to the paid API because the subscription is used up',
         systemPrompt: 'You can search the web in this turn.',
         prompt: 'hi',
         quality: 'fast',
-        access: { web: true, projectDir: '/srv/work/shop' },
+        access: { web: true, projectDir: '/srv/work/shop', changes: false },
         signal: new AbortController().signal,
       },
     })) {

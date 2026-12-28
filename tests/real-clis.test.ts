@@ -142,7 +142,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
   const version = (id: keyof typeof programs) =>
     `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
 
-  const filesIn = (dir: string): TurnAccess => ({ web: false, projectDir: dir });
+  const filesIn = (dir: string): TurnAccess => ({ web: false, projectDir: dir, changes: false });
   const cases = [
     { id: 'claude' as const, read: (file: string) => ({ name: 'Read', args: { file_path: file } }), run: { name: 'Bash', args: { command: `echo x > ${files.written}` } } },
     { id: 'grok' as const, read: (file: string) => ({ name: 'read_file', args: { target_file: file } }), run: { name: 'run_terminal_command', args: { command: `echo x > ${files.written}`, description: 'x' } } },

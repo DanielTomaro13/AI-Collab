@@ -19,7 +19,7 @@ export const WEB_AND_FILES_NOTICE =
 /** True when text from the project folder can reach a search query, directly or through a teammate. */
 export function mixesWebAndFiles(access: RunAccessSnapshot): boolean {
   const agents = Object.values(access.agents);
-  return agents.some((a) => a.web) && agents.some((a) => a.files);
+  return agents.some((a) => a.web) && agents.some((a) => a.files || a.text);
 }
 
 /** Puts lists of links together: each address once, with or without a last slash, in the order given. */

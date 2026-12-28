@@ -225,6 +225,8 @@ export interface ThreadRecord {
   workspaceId: string | null;
   /** Web search is switched on in this conversation. */
   webAccess: boolean;
+  /** Agents may suggest changes to the files of that folder. */
+  changeFiles: boolean;
   planCheck: PlanCheck;
   createdAt: number;
   updatedAt: number;
@@ -237,6 +239,8 @@ export interface ThreadSummary extends ThreadRecord {
   latestSeq: number;
   unreadCount: number;
   hasPendingDecision: boolean;
+  /** Files that wait for the owner's yes. */
+  changedFiles: number;
   messageCount: number;
 }
 
@@ -311,6 +315,8 @@ export const TeamPlanSubtaskSchema = z.object({
   role: z.string().min(1).max(80),
   instructions: z.string().min(1).max(4000),
   dependsOn: z.array(z.string().min(1).max(64)).max(8).default([]),
+  /** Files this part will change, relative to the project folder. Missing in older plans. */
+  files: z.array(z.string().min(1).max(300)).max(40).optional(),
 });
 export type TeamPlanSubtask = z.infer<typeof TeamPlanSubtaskSchema>;
 
@@ -348,6 +354,13 @@ export const TeamReviewSchema = z.object({
     )
     .max(8)
     .default([]),
+  /** Problems in single files that a teammate changed. Missing in older reviews. */
+  files: z
+    .array(z.object({ path: z.string().min(1).max(300), problem: z.string().min(1).max(400) }))
+    .max(40)
+    .optional(),
+  /** Files whose earlier problems are solved in the version this reviewer was sent. */
+  solvedFiles: z.array(z.string().min(1).max(300)).max(40).optional(),
   confidence: z.number().min(0).max(1).optional(),
 });
 export type TeamReview = z.infer<typeof TeamReviewSchema>;
@@ -522,6 +535,15 @@ export interface AdapterTurnRequest {
   attachments?: AttachmentRecord[];
   /** What the agent may use on this turn. Absent means chat only. */
   access?: TurnAccess;
+  /**
+   * Texts and differences from the project folder, and the rules for suggesting changes to it. They
+   * are not part of `prompt` and `systemPrompt`, because only the plan's own CLI may get them: the
+   * registry joins them in there and drops them from every turn that goes to the paid API.
+   */
+  projectText?: string;
+  changeRules?: string;
+  /** Never moved to the paid API: when the plan cannot answer, the turn fails. */
+  planOnly?: boolean;
   maxOutputTokens?: number;
   maxBudgetUsd?: number;
   wallTimeoutMs?: number;
@@ -576,6 +598,8 @@ export interface ThreadSSEEvent {
     | 'team.question'
     | 'team.review'
     | 'team.converged'
+    /** `{files}`: how many wait for the owner. The page then loads the sets; no text is in an event. */
+    | 'changes.updated'
     | 'sync_required';
   payload: Record<string, unknown>;
   createdAt: number;

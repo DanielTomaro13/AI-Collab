@@ -76,6 +76,8 @@ export interface ProjectRecord {
   id: string;
   name: string;
   path: string;
+  /** Opened on the Mac for suggested changes. */
+  changes: boolean;
   createdAt: number;
 }
 
@@ -168,6 +170,7 @@ export interface CreateThreadInput {
   useUserProfile?: boolean;
   workspaceId?: string | null;
   webAccess?: boolean;
+  changeFiles?: boolean;
   planCheck?: PlanCheck;
 }
 
@@ -184,6 +187,7 @@ export interface UpdateThreadInput {
   archived?: boolean;
   workspaceId?: string | null;
   webAccess?: boolean;
+  changeFiles?: boolean;
   planCheck?: PlanCheck;
 }
 
@@ -341,6 +345,8 @@ interface ProfileRow {
   updated_at: number;
 }
 
+type ProjectRow = Omit<ProjectRecord, 'changes'> & { changes: number };
+
 interface ThreadRow {
   id: string;
   title: string;
@@ -358,6 +364,7 @@ interface ThreadRow {
   last_read_seq: number;
   workspace_id: string | null;
   web_access: number;
+  change_files: number;
   plan_check: string;
   created_at: number;
   updated_at: number;
@@ -369,6 +376,7 @@ interface ThreadSummaryQueryRow extends ThreadRow {
   latest_seq: number;
   unread_count: number;
   message_count: number;
+  changed_files: number;
   latest_synthesis_verdict: string | null;
 }
 
@@ -605,6 +613,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     lastReadSeq: row.last_read_seq,
     workspaceId: row.workspace_id,
     webAccess: row.web_access === 1,
+    changeFiles: row.change_files === 1,
     planCheck: PlanCheckSchema.catch('deep').parse(row.plan_check),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -914,6 +923,7 @@ export class Repository {
     const useUserProfile = input.useUserProfile ?? true;
     const workspaceId = input.workspaceId ?? null;
     const webAccess = input.webAccess ?? false;
+    const changeFiles = input.changeFiles ?? false;
     const planCheck = input.planCheck ?? 'deep';
 
     this.db.run(
@@ -921,8 +931,8 @@ export class Repository {
          id, title, default_agents, default_mode, default_quality,
          council_config, relay_config, brief_md, brief_updated_at,
          profile_id, use_user_profile, pinned, archived, last_read_seq,
-         workspace_id, web_access, plan_check, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`,
+         workspace_id, web_access, change_files, plan_check, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?)`,
       id,
       title,
       JSON.stringify(defaultAgents),
@@ -936,6 +946,7 @@ export class Repository {
       useUserProfile ? 1 : 0,
       workspaceId,
       webAccess ? 1 : 0,
+      changeFiles ? 1 : 0,
       planCheck,
       now,
       now,
@@ -958,6 +969,7 @@ export class Repository {
       lastReadSeq: 0,
       workspaceId,
       webAccess,
+      changeFiles,
       planCheck,
       createdAt: now,
       updatedAt: now,
@@ -1030,6 +1042,10 @@ export class Repository {
            SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id
          ) AS message_count,
          (
+           SELECT COUNT(*) FROM changed_files f JOIN change_sets s ON s.id = f.set_id
+           WHERE s.thread_id = t.id AND s.status = 'open' AND f.left_out = 0
+         ) AS changed_files,
+         (
            SELECT m.parsed_verdict_json FROM messages m
            WHERE m.thread_id = t.id
              AND m.kind = 'synthesis'
@@ -1049,12 +1065,13 @@ export class Repository {
       latestSeq: Number(row.latest_seq ?? 0),
       unreadCount: Number(row.unread_count ?? 0),
       hasPendingDecision: hasUnresolvedDecisionCard(row.latest_synthesis_verdict),
+      changedFiles: Number(row.changed_files ?? 0),
       messageCount: Number(row.message_count ?? 0),
     }));
 
     if (opts?.onlyActiveOrUnread) {
       return summaries.filter(
-        (s) => s.activeRunId !== null || s.unreadCount > 0 || s.hasPendingDecision,
+        (s) => s.activeRunId !== null || s.unreadCount > 0 || s.hasPendingDecision || s.changedFiles > 0,
       );
     }
 
@@ -1085,6 +1102,7 @@ export class Repository {
       archived: patch.archived !== undefined ? patch.archived : existing.archived,
       workspaceId: patch.workspaceId !== undefined ? patch.workspaceId : existing.workspaceId,
       webAccess: patch.webAccess ?? existing.webAccess,
+      changeFiles: patch.changeFiles ?? existing.changeFiles,
       planCheck: patch.planCheck ?? existing.planCheck,
       updatedAt: now,
     };
@@ -1093,7 +1111,8 @@ export class Repository {
       `UPDATE threads SET
          title = ?, default_agents = ?, default_mode = ?, default_quality = ?,
          council_config = ?, relay_config = ?, profile_id = ?, use_user_profile = ?,
-         pinned = ?, archived = ?, workspace_id = ?, web_access = ?, plan_check = ?, updated_at = ?
+         pinned = ?, archived = ?, workspace_id = ?, web_access = ?, change_files = ?,
+         plan_check = ?, updated_at = ?
        WHERE id = ?`,
       next.title,
       JSON.stringify(next.defaultAgents),
@@ -1107,6 +1126,7 @@ export class Repository {
       next.archived ? 1 : 0,
       next.workspaceId,
       next.webAccess ? 1 : 0,
+      next.changeFiles ? 1 : 0,
       next.planCheck,
       now,
       id,
@@ -1926,23 +1946,24 @@ export class Repository {
   // ---------------------------------------------------------------------------
 
   getAccessLimit(provider: ProviderId): AgentAccess {
-    const row = this.db.get<{ web: number; files: number }>(
-      'SELECT web, files FROM provider_access WHERE provider = ?',
+    const row = this.db.get<{ web: number; files: number; changes: number }>(
+      'SELECT web, files, changes FROM provider_access WHERE provider = ?',
       provider,
     );
     return row
-      ? { web: row.web === 1, files: row.files === 1 }
+      ? { web: row.web === 1, files: row.files === 1, changes: row.changes === 1 }
       : { ...DEFAULT_ACCESS_LIMITS[provider] };
   }
 
   setAccessLimit(provider: ProviderId, limit: AgentAccess): void {
     this.db.run(
-      `INSERT INTO provider_access (provider, web, files, updated_at) VALUES (?, ?, ?, ?)
+      `INSERT INTO provider_access (provider, web, files, changes, updated_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(provider) DO UPDATE SET web = excluded.web, files = excluded.files,
-         updated_at = excluded.updated_at`,
+         changes = excluded.changes, updated_at = excluded.updated_at`,
       provider,
       limit.web ? 1 : 0,
       limit.files ? 1 : 0,
+      limit.changes ? 1 : 0,
       Date.now(),
     );
   }
@@ -1998,7 +2019,7 @@ export class Repository {
   }
 
   createProject(input: { name: string; path: string }): ProjectRecord {
-    const project = { id: crypto.randomUUID(), ...input, createdAt: Date.now() };
+    const project = { id: crypto.randomUUID(), ...input, changes: false, createdAt: Date.now() };
     this.db.run(
       'INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)',
       project.id,
@@ -2010,16 +2031,24 @@ export class Repository {
   }
 
   getProject(id: string): ProjectRecord | undefined {
-    return this.db.get<ProjectRecord>(
-      'SELECT id, name, path, created_at AS createdAt FROM projects WHERE id = ?',
+    const row = this.db.get<ProjectRow>(
+      'SELECT id, name, path, changes, created_at AS createdAt FROM projects WHERE id = ?',
       id,
     );
+    return row && { ...row, changes: row.changes === 1 };
   }
 
   listProjects(): ProjectRecord[] {
-    return this.db.all<ProjectRecord>(
-      'SELECT id, name, path, created_at AS createdAt FROM projects ORDER BY name COLLATE NOCASE, id',
-    );
+    return this.db
+      .all<ProjectRow>(
+        'SELECT id, name, path, changes, created_at AS createdAt FROM projects ORDER BY name COLLATE NOCASE, id',
+      )
+      .map((row) => ({ ...row, changes: row.changes === 1 }));
+  }
+
+  /** Opens a folder for suggested changes or closes it. Only the command on the Mac does this. */
+  setProjectChanges(id: string, changes: boolean): void {
+    this.db.run('UPDATE projects SET changes = ? WHERE id = ?', changes ? 1 : 0, id);
   }
 
   /** Conversations that used the folder keep working, without file access. */

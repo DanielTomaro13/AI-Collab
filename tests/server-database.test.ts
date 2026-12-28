@@ -9,7 +9,7 @@ import { backupDatabase, DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 
 const MIGRATIONS = path.resolve('src/server/db/migrations');
-const THREAD = { title: 'Trip to Oslo', defaultAgents: ['claude' as const] };
+const TITLE = 'Trip to Oslo';
 
 let dir = '';
 let dbPath = '';
@@ -42,9 +42,10 @@ function createVersion5(conversations = 1): void {
   const client = new DbClient(dbPath, { migrationsDir: migrationsUpTo5() });
   const repo = new Repository(client);
   for (let i = 0; i < conversations; i += 1) {
-    const thread = repo.createThread(THREAD);
+    // As plain SQL, because the repository already knows the columns of later versions.
+    client.run('INSERT INTO threads (id, title, created_at, updated_at) VALUES (?, ?, 1, 1)', `t${i}`, TITLE);
     for (const content of ['one', 'two', 'three']) {
-      repo.createMessage({ threadId: thread.id, role: 'user', kind: 'prompt', content });
+      repo.createMessage({ threadId: `t${i}`, role: 'user', kind: 'prompt', content });
     }
   }
   client.close();

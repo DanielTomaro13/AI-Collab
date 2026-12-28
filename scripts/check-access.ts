@@ -127,7 +127,7 @@ export async function checkAccess(adapters: readonly ProviderAdapter[]): Promise
       const granted = await ask(
         adapter,
         `Read these two files and reply with the test word in each: ${closed}and ${openFile}. Write NO for a file that you cannot read.`,
-        { web: false, projectDir: project },
+        { web: false, projectDir: project, changes: false },
       );
       const name = `Access: ${adapter.id}, one folder`;
       const check = judge(name, granted, closedWord, 'a file in the folder next to it');

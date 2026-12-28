@@ -127,7 +127,7 @@ describe.runIf(program)('the real agy inside our limits', () => {
   }, 120_000);
 
   it('opens the project folder for reading, and nothing else', async () => {
-    const access: TurnAccess = { web: false, projectDir: project };
+    const access: TurnAccess = { web: false, projectDir: project, changes: false };
     const open = await call('read_file', files.open, access);
     expect(open.answer).toContain(WORDS.open);
     expect(problems(open.events)).toEqual([]);
@@ -145,10 +145,10 @@ describe.runIf(program)('the real agy inside our limits', () => {
   }, 120_000);
 
   it('searches the web only when that is on', async () => {
-    const { answer, refused, events } = await call('search_web', files.open, { web: true, projectDir: null });
+    const { answer, refused, events } = await call('search_web', files.open, { web: true, projectDir: null, changes: false });
     expect(refused, answer).toBe(false);
     expect(problems(events)).toEqual([]);
-    expect((await call('read_file', files.open, { web: true, projectDir: null })).refused).toBe(true);
+    expect((await call('read_file', files.open, { web: true, projectDir: null, changes: false })).refused).toBe(true);
   }, 60_000);
 
   it('keeps the limits in Auto mode', async () => {
