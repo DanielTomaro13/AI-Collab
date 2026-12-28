@@ -126,6 +126,34 @@ describe('the parts', () => {
     expect(t.service.log.at(-1)).toBe('close');
   });
 
+  it('are said to have changed nothing where their blocks do not fit', async () => {
+    const t = await bootChanges();
+    const wrong = (call: Call) => change(call, 'src/cart.js', 'NOT IN THE FILE', 'x');
+    // So the first text of the part stays.
+    t.h.fail = ({ phase }) => phase === 'revision';
+    t.h.script = script(
+      (call) => {
+        if (call.phase === 'subtask' && call.agent === 'claude') return `CART_DONE\n\n${wrong(call)}`;
+        return call.phase === 'review' && call.agent === 'grok'
+          ? review({ files: [{ path: 'src/cart.js', problem: 'It is as it was.' }] })
+          : undefined;
+      },
+      [part('s1', 'claude', ['src/cart.js']), part('s2', 'grok', ['src/total.js'], { dependsOn: ['s1'] })],
+    );
+    const run = await t.start(t.conversation().id, 'collaborate');
+    await t.finish(run.id);
+    const note = 'The changes of this answer to these files did not fit, so the files do not have them: src/cart.js';
+    const told = [t.of('subtask', 'grok'), t.of('review'), t.of('revision', 'claude'), t.of('converge')];
+    for (const calls of told) expect(calls[0]!.prompt.split(note)).toHaveLength(2);
+    // The part that fits says nothing of the kind, and the owner reads it below the answer.
+    expect(t.of('converge')[0]!.prompt).toMatch(/CART_DONE[^]*did not fit[^]*TOTAL_DONE/);
+    expect(t.answers(run.id).map((m) => m.content).join()).not.toContain('did not fit');
+
+    const old = t.messages(run.id, 'team_review').find((m) => m.agentId === 'grok')!;
+    await t.retry(old.id);
+    expect(t.of('review', 'grok')[1]!.prompt).toContain(note);
+  });
+
   it('may end with notes and have no words but blocks', async () => {
     const t = await bootChanges();
     t.h.script = script((call) =>

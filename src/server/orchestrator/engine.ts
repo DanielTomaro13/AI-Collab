@@ -182,6 +182,7 @@ import {
   mixesWebAndFiles,
   uniteCitations,
   withoutFolderPath,
+  withFacts,
   withSources,
 } from './turn-sources.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
@@ -4269,7 +4270,7 @@ export class OrchestrationEngine {
     const peers = [
       ...inputs.map((s) => ({
         label: `${s.item.owner}_${s.item.subtaskId}`,
-        text: withSources(s.text, s.citations),
+        text: withFacts(s),
       })),
       ...(revision?.reviews ?? []).map((r) => ({
         label: `${r.agentId}_review`,
@@ -4284,7 +4285,7 @@ export class OrchestrationEngine {
           ]
         : []),
     ];
-    const draft = revision ? [withSources(revision.draft.text, revision.draft.citations)] : [];
+    const draft = revision ? [withFacts(revision.draft)] : [];
     const roles = work.items.map((w) => `- ${w.owner}: ${w.role} (${w.title})`);
     const teamNotes = revision
       ? formatTeamNotes(revision.sections, work.questions)
@@ -4363,7 +4364,7 @@ export class OrchestrationEngine {
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [agentId],
       before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut))],
-      texts: own.map((s) => withSources(s.text, s.citations)),
+      texts: own.map(withFacts),
       fence: (texts) => {
         const draft = assembleArtifact(
           own.map((s, i) => ({ ...s, text: texts[i]! })),
@@ -4400,7 +4401,7 @@ export class OrchestrationEngine {
         fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut)),
         ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
       ],
-      texts: sections.map((s) => withSources(s.text, s.citations)),
+      texts: sections.map(withFacts),
       fence: (texts) => {
         const shown = sections.map((s, i) =>
           s.item.owner === reviewer
@@ -4449,7 +4450,7 @@ export class OrchestrationEngine {
         ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
       ],
       texts: [
-        ...sections.map((s) => withSources(s.text, s.citations)),
+        ...sections.map(withFacts),
         ...openPatches.map((p) => p.patch),
         ...reviews.map((r) => withSources(formatReview(r, undefined, notes.copy.isOn), r.citations)),
       ],
@@ -5007,6 +5008,7 @@ export class OrchestrationEngine {
         text: outcome.cleanText,
         latencyMs,
         citations: outcome.message.citations,
+        activity: outcome.message.activity,
         notes: parseTeamNotes(outcome.message.parsedVerdictJson),
       };
     };
@@ -7357,7 +7359,7 @@ export class OrchestrationEngine {
     for (const m of messages) {
       if (!m.agentId || !TEAM_STEP_KINDS.has(m.kind)) continue;
       if (m.status !== 'completed') continue;
-      const { agentId, citations } = m;
+      const { agentId, citations, activity } = m;
       const item = itemOf.get(m.id);
       const text = m.content.trim() ? m.content : null;
       if (m.kind === 'subtask' && item && text) {
@@ -7365,6 +7367,7 @@ export class OrchestrationEngine {
           item: { ...item, owner: agentId },
           text,
           citations,
+          activity,
           notes: parseTeamNotes(m.parsedVerdictJson),
         };
         drafts.set(item.id, section);
@@ -7375,6 +7378,7 @@ export class OrchestrationEngine {
           text,
           revised: true,
           citations: uniteCitations(sections.get(item.id)?.citations, citations),
+          activity,
           notes: sections.get(item.id)?.notes ?? null,
         });
       } else if (m.kind === 'team_review') {

@@ -1,4 +1,4 @@
-import type { Citation } from '../../shared/access.js';
+import type { Citation, ToolActivity } from '../../shared/access.js';
 import {
   MAX_AGENTS_PER_RUN,
   type PlanDecision,
@@ -356,6 +356,8 @@ export interface TeamSection {
   revised?: boolean;
   /** Links the section's author found. */
   citations?: readonly Citation[];
+  /** What the author used, and what became of its file changes. */
+  activity?: readonly ToolActivity[];
   /** What the author wants teammates to know. */
   notes?: TeamNotes | null;
 }

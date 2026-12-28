@@ -72,6 +72,20 @@ export function withSources(text: string, citations: readonly Citation[] | undef
   return `${text}\n\nSources its author found on the web:\n${lines.join('\n')}`;
 }
 
+/**
+ * The same for a part of a team's work, whose author may have suggested changes that did not fit. The
+ * text says what they were meant to do, and nobody else can see that the file does not have them.
+ */
+export function withFacts({ text, citations, activity = [] }: {
+  text: string;
+  citations?: readonly Citation[];
+  activity?: readonly ToolActivity[];
+}): string {
+  const misfits = activity.flatMap((a) => (a.kind === 'change_file' && a.outcome === 'failed' ? [a.detail ?? 'a file'] : []));
+  const note = `The changes of this answer to these files did not fit, so the files do not have them: ${misfits.join(', ')}`;
+  return withSources(misfits.length > 0 ? `${text}\n\n${note}` : text, citations);
+}
+
 /** Collects what one turn used. Everything in it comes from a model or a web page, so it is checked. */
 export class TurnRecorder {
   readonly citations: Citation[] = [];
