@@ -1,0 +1,208 @@
+// @ts-expect-error -- @types/jsdom is not installed; jsdom is used directly in Node tests
+import { JSDOM } from 'jsdom';
+import { createElement, type ComponentType } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type {
+  MessageRecord,
+  ProviderId,
+  RunRecord,
+  TeamPlanSubtask,
+  WorkItemRecord,
+} from '../src/shared/types.js';
+import { buildTeamAgentRows } from '../src/web/lib/format.js';
+
+const PLAN_SUBTASKS: TeamPlanSubtask[] = [
+  subtask('s1', 'Schema design', 'claude'),
+  subtask('s2', 'Session store', 'antigravity', ['s1']),
+  subtask('s3', 'Threat list', 'grok'),
+];
+
+function subtask(
+  id: string,
+  title: string,
+  owner: ProviderId,
+  dependsOn: string[] = [],
+): TeamPlanSubtask {
+  return { id, title, owner, role: 'Specialist', instructions: 'Do it.', dependsOn };
+}
+
+function run(overrides: Partial<RunRecord> = {}): RunRecord {
+  return {
+    id: 'run-1',
+    threadId: 'thread-1',
+    mode: 'collaborate',
+    status: 'completed_degraded',
+    selectedAgents: ['antigravity', 'claude', 'grok'],
+    moderatorAgent: 'claude',
+    errorMessage: null,
+    artifactMd: '## Schema design (Claude)\n\nUNMERGED_SECTION',
+    planJson: JSON.stringify({
+      goal: 'Ship login',
+      execution: 'team',
+      needsRevisionRound: false,
+      successCriteria: [],
+      subtasks: PLAN_SUBTASKS,
+      sharedArtifactOutline: [],
+    }),
+    ...overrides,
+  } as RunRecord;
+}
+
+function message(overrides: Partial<MessageRecord>): MessageRecord {
+  return {
+    id: `msg-${overrides.kind}-${overrides.status}`,
+    threadId: 'thread-1',
+    runId: 'run-1',
+    role: 'assistant',
+    agentId: 'claude',
+    content: '',
+    status: 'completed',
+    starred: false,
+    ...overrides,
+  } as MessageRecord;
+}
+
+function item(
+  subtaskId: string,
+  status: WorkItemRecord['status'],
+  owner = PLAN_SUBTASKS.find((s) => s.id === subtaskId)!.owner,
+): WorkItemRecord {
+  const planned = PLAN_SUBTASKS.find((s) => s.id === subtaskId)!;
+  return {
+    id: `item-${subtaskId}`,
+    runId: 'run-1',
+    subtaskId,
+    title: planned.title,
+    owner,
+    role: planned.role,
+    instructions: planned.instructions,
+    status,
+  } as WorkItemRecord;
+}
+
+const failedMerge = message({
+  kind: 'team_converge',
+  status: 'error',
+  errorCode: 'CLI_EXIT_NONZERO',
+  errorDetail: 'MERGE_ERROR_DETAIL',
+});
+
+describe('team answer', () => {
+  const originals = { window: globalThis.window, document: globalThis.document };
+  let View: ComponentType<Record<string, unknown>>;
+
+  beforeAll(async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    (globalThis as Record<string, unknown>).window = dom.window;
+    (globalThis as Record<string, unknown>).document = dom.window.document;
+    const mod = await import('../src/web/components/CollaborateTurnView.js');
+    View = mod.CollaborateTurnView as unknown as ComponentType<Record<string, unknown>>;
+  });
+
+  afterAll(() => {
+    (globalThis as Record<string, unknown>).window = originals.window;
+    (globalThis as Record<string, unknown>).document = originals.document;
+  });
+
+  const render = (runRecord: RunRecord, messages: MessageRecord[]) => {
+    const noop = () => {};
+    const html = renderToStaticMarkup(
+      createElement(View, {
+        run: runRecord,
+        rounds: [],
+        messages,
+        workItems: [],
+        providers: [],
+        onExpand: noop,
+        onRetryMessage: noop,
+        onCancelAgent: noop,
+        onToggleStar: noop,
+        onResolveDecision: async () => {},
+        onApplyBrief: noop,
+        onToast: noop,
+      }),
+    );
+    return new JSDOM(html).window.document;
+  };
+
+  it('shows the assembled sections with a notice when the final step failed', () => {
+    const doc = render(run(), [failedMerge]);
+    expect(doc.body.textContent).toContain('Team answer');
+    expect(doc.body.textContent).toContain('UNMERGED_SECTION');
+    const notices = [...doc.querySelectorAll('[role="status"]')];
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.textContent).toMatch(/final merge failed/i);
+    expect(doc.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('says the final step was stopped when the user stopped it', () => {
+    const doc = render(run({ status: 'aborted' }), [
+      message({ kind: 'team_converge', status: 'aborted', content: 'HALF_AN_ANSWER' }),
+    ]);
+    expect(doc.body.textContent).toContain('UNMERGED_SECTION');
+    expect(doc.body.textContent).not.toContain('HALF_AN_ANSWER');
+    expect(doc.querySelector('[role="status"]')!.textContent).toMatch(/final merge was stopped/i);
+  });
+
+  it('says the final step is running again during a retry', () => {
+    const doc = render(run(), [
+      failedMerge,
+      message({ kind: 'team_converge', status: 'streaming', content: 'PARTIAL' }),
+    ]);
+    expect(doc.body.textContent).toContain('UNMERGED_SECTION');
+    expect(doc.querySelector('[role="status"]')!.textContent).toMatch(/final merge is running/i);
+  });
+
+  it('shows the merged answer, not the notice, once a later attempt succeeds', () => {
+    const doc = render(run({ artifactMd: 'MERGED' }), [
+      failedMerge,
+      message({ kind: 'team_converge', status: 'completed', content: 'MERGED_ANSWER' }),
+    ]);
+    expect(doc.body.textContent).toContain('MERGED_ANSWER');
+    expect(doc.body.textContent).not.toMatch(/final merge/i);
+  });
+
+  it('still shows the error card when there is no team work to show', () => {
+    const doc = render(run({ artifactMd: null, status: 'failed' }), [failedMerge]);
+    expect(doc.querySelector('[role="alert"]')!.textContent).toContain('MERGE_ERROR_DETAIL');
+  });
+});
+
+describe('team progress rows', () => {
+  const rowsFor = (workItems: WorkItemRecord[], messages: MessageRecord[] = []) =>
+    Object.fromEntries(
+      buildTeamAgentRows({
+        run: run({ status: 'running' }),
+        messages,
+        workItems,
+        phase: 'specialists',
+      }).map((row) => [row.agentId, row]),
+    );
+
+  it('shows a subtask as waiting, and for what, until its inputs are finished', () => {
+    const before = rowsFor([item('s1', 'running'), item('s2', 'pending'), item('s3', 'running')]);
+    expect(before.antigravity!.status).toBe('waiting');
+    expect(before.antigravity!.snippet).toBe('Waiting for Schema design');
+    expect(before.claude!.status).toBe('streaming');
+
+    const after = rowsFor([item('s1', 'completed'), item('s2', 'pending'), item('s3', 'running')]);
+    expect(after.antigravity!.status).toBe('queued');
+  });
+
+  it('does not show an earlier message of an agent as the text of its waiting subtask', () => {
+    const rows = rowsFor(
+      [item('s1', 'running', 'grok'), item('s2', 'pending', 'claude')],
+      [message({ kind: 'team_plan', content: 'EARLIER_PLAN' })],
+    );
+    expect(rows.claude!.status).toBe('waiting');
+    expect(rows.claude!.snippet).toBe('Waiting for Schema design');
+    expect(rows.claude!.message).toBeNull();
+  });
+
+  it('shows the running subtask of an agent that also has one waiting', () => {
+    const rows = rowsFor([item('s1', 'running'), item('s2', 'pending', 'claude')]);
+    expect(rows.claude!.title).toBe('Schema design');
+    expect(rows.claude!.status).toBe('streaming');
+  });
+});

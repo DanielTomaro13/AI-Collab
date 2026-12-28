@@ -1133,7 +1133,7 @@ describe('Layer 4: API, SSE, Shortcuts & Concurrency Integration', () => {
       expect(steerApplied).toBeDefined();
 
       const synthCapture = capturedSynthesisPrompts.find((c) => c.runId === runId);
-      expect(synthCapture?.prompt).toContain('<user_steer>');
+      expect(synthCapture?.prompt).toMatch(/<user_steer nonce="[a-f0-9]{32}">/);
       expect(synthCapture?.prompt).toContain('Prioritize zero-downtime backward compatibility.');
 
       // A steer sent even after completion promotes cleanly to `next_round`

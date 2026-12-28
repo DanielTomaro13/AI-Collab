@@ -87,7 +87,9 @@ function extractTopicSnippet(prompt: string): string {
 
 function extractPeerIds(prompt: string): string[] {
   const matches = [...prompt.matchAll(/<peer_output\b[^>]*\bid="([^"]+)"/g)];
-  const ids = matches.map((m) => m[1]).filter((v): v is string => Boolean(v));
+  const ids = matches
+    .map((m) => m[1] ?? '')
+    .filter((id) => id && !/_critique_round\d+$/.test(id));
   return ids.length > 0 ? ids : ['proposal_A', 'proposal_B'];
 }
 
