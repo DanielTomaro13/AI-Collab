@@ -11,6 +11,8 @@ import type { Block, ChangeRulesFor, CreateBlockFilter, NewMark, ParseBlocks } f
 
 const MARK_LETTERS = 'bcdfghjkmnpqrstvwxz23456789';
 const MAX_ABOUT_CHARS = 300;
+/** A path has at most 1024. Longer lines and longer lists would only take time to look through. */
+const MAX_ASKED_CHARS = 1100;
 
 export const newMark: NewMark = () =>
   `@@${Array.from({ length: 6 }, () => MARK_LETTERS[crypto.randomInt(MARK_LETTERS.length)]).join('')}`;
@@ -292,7 +294,7 @@ class AnswerReader {
         this.add({ kind: 'delete', path, about: this.takeAbout(path) });
         return;
       case 'OPEN':
-        if (path && !this.opens.includes(path)) this.opens.push(path);
+        this.ask(path.slice(0, MAX_ASKED_CHARS));
         return;
       case 'ABOUT': {
         const [, of = rest, text = ''] = /^(.*?):\s+(.*)$/s.exec(rest) ?? [];
@@ -326,6 +328,10 @@ class AnswerReader {
     if (!block.path) this.broken.push({ path: '', why: 'bad_name' });
     else if (block.path.endsWith('/')) this.broken.push({ path: block.path, why: 'not_a_file' });
     else this.blocks.push(block);
+  }
+
+  private ask(file: string): void {
+    if (file && this.opens.length < CHANGE_LIMITS.blocks && !this.opens.includes(file)) this.opens.push(file);
   }
 
   private break(path: string): void {
