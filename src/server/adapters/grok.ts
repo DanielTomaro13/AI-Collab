@@ -559,6 +559,7 @@ export class GrokCliAdapter implements ProviderAdapter {
         provider: 'grok',
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
+        grokHomeDir: this.config.paths.grokHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: grokHomeDir,
       });

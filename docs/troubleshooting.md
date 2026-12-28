@@ -136,7 +136,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8787
   ```bash
   npm run grok:login
   ```
-  *(This helper sets isolated `GROK_HOME` to `<AI_COLLAB_DATA_DIR>/grok-home`, default `data/grok-home`.)*
+  *(This helper sets isolated `GROK_HOME` to `AI_COLLAB_GROK_HOME_DIR` when that is set, otherwise `<AI_COLLAB_DATA_DIR>/grok-home`, default `data/grok-home`.)*
 
 After re-logging in, verify with `npm run doctor` and refresh provider health in the app (or tap **Retry** on the card) to close the `open_auth` circuit breaker.
 

@@ -23,6 +23,8 @@ export interface WrapWithSeatbeltOptions {
   provider: ProviderId;
   sandboxDir: string;
   appDataDir: string;
+  /** Grok's isolated home when it lives outside `appDataDir`. */
+  grokHomeDir?: string;
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
@@ -306,9 +308,9 @@ export async function probeSeatbelt(): Promise<SeatbeltProbeResult> {
 function resolveSiblingDenyDirs(
   provider: ProviderId,
   realAppDataDir: string,
+  grokDir: string,
 ): [string, string] {
   const claudeDir = canonicalizePath(path.join(realAppDataDir, 'claude-home'));
-  const grokDir = canonicalizePath(path.join(realAppDataDir, 'grok-home'));
   const antigravityDir = canonicalizePath(path.join(realAppDataDir, 'antigravity-home'));
 
   switch (provider) {
@@ -321,14 +323,14 @@ function resolveSiblingDenyDirs(
   }
 }
 
-function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, realAppDataDir: string): string {
+function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, grokDir: string): string {
   switch (provider) {
     case 'claude':
       return canonicalizePath(path.join(realHomeDir, '.claude'));
     case 'antigravity':
       return canonicalizePath(path.join(realHomeDir, '.antigravity'));
     case 'grok':
-      return canonicalizePath(path.join(realAppDataDir, 'grok-home'));
+      return grokDir;
   }
 }
 
@@ -384,6 +386,7 @@ export function buildSeatbeltParams(opts: {
   provider: ProviderId;
   sandboxDir: string;
   appDataDir: string;
+  grokHomeDir?: string;
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
@@ -402,6 +405,7 @@ export function buildSeatbeltParams(opts: {
   );
   const realAppDataDir = assertSafeParamValue('APP_DATA_DIR', canonicalizePath(opts.appDataDir));
   const realRepoDir = assertSafeParamValue('REPO_DIR', canonicalizePath(opts.repoDir));
+  const realGrokHomeDir = canonicalizePath(opts.grokHomeDir ?? path.join(realAppDataDir, 'grok-home'));
 
   if (
     isEqualOrParentDir(realProviderWriteDir, realAppDataDir) ||
@@ -420,11 +424,11 @@ export function buildSeatbeltParams(opts: {
   const realProviderAuthDir = assertSafeParamValue(
     'PROVIDER_AUTH_DIR',
     canonicalizePath(
-      opts.providerAuthDir ?? defaultProviderAuthDir(opts.provider, realHomeDir, realAppDataDir),
+      opts.providerAuthDir ?? defaultProviderAuthDir(opts.provider, realHomeDir, realGrokHomeDir),
     ),
   );
 
-  const [sibling1, sibling2] = resolveSiblingDenyDirs(opts.provider, realAppDataDir);
+  const [sibling1, sibling2] = resolveSiblingDenyDirs(opts.provider, realAppDataDir, realGrokHomeDir);
 
   return {
     HOME_DIR: realHomeDir,
@@ -505,6 +509,7 @@ export async function wrapWithSeatbelt(
     provider: opts.provider,
     sandboxDir: opts.sandboxDir,
     appDataDir: opts.appDataDir,
+    grokHomeDir: opts.grokHomeDir,
     repoDir: opts.repoDir,
     providerWriteDir: opts.providerWriteDir,
     providerAuthDir: opts.providerAuthDir,
