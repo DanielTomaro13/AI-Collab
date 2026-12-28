@@ -2773,6 +2773,8 @@ dialog.sheet-dialog.fullscreen-dialog {
 }
 
 .sheet-body {
+  /* Hidden controls belong to what scrolls; otherwise the focus moves the whole sheet away */
+  position: relative;
   flex: 1 1 auto;
   overflow-y: auto;
   padding: 14px 16px 18px;

@@ -269,6 +269,9 @@ export function formatSpan(ms: number): string {
   return `${Math.floor(minutes / 60)} h${rest > 0 ? ` ${rest} min` : ''}`;
 }
 
+/** Keeps a number and its unit on one line, for narrow places. */
+export const keepUnits = (text: string) => text.replaceAll(/(\d) /g, '$1\u00a0');
+
 /** How long a step took. After a restart in the middle of it nobody knows. */
 export function describeLength(step: WorkStep, now: number): string {
   if (step.end === null && step.state !== 'working') return 'Not known';

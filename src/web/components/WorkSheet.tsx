@@ -26,6 +26,7 @@ import {
   describeRun,
   formatAmount,
   formatCount,
+  keepUnits,
   listHelpers,
   MEASURES,
   sortRuns,
@@ -486,7 +487,7 @@ function describeWorkOf(work: AgentWork, measure: Measure): string | null {
   if (work.steps === 0 && work.workingMs === 0) return null;
   const others = MEASURES.filter((m) => m !== measure).map((m) => formatAmount(valueOf(work, m), m));
   if (work.failed > 0) others.push(`${work.failed} did not finish`);
-  const kinds = describeKinds(work);
+  const kinds = keepUnits(describeKinds(work));
   return others.join(' · ') + (kinds ? `\n${capital(kinds)}` : '');
 }
 

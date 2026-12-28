@@ -71,14 +71,16 @@
 
 .team-agent-row-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   min-width: 0;
 }
 
 .team-agent-row-title {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  /* With large text the state moves below the name instead of over it */
+  min-width: min-content;
 }
 
 .work-row-open {
@@ -355,6 +357,7 @@
 
 .work-amount-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   font-size: calc(13.5 * var(--px));
@@ -368,6 +371,7 @@
 }
 
 .work-amount-value {
+  white-space: nowrap;
   font-weight: 700;
 }
 
@@ -385,6 +389,10 @@
   border-radius: 0 4px 4px 0;
   background: var(--work-fill);
   transition: width 0.3s ease;
+}
+
+.fold-body:has(> .work-table) {
+  overflow-x: auto;
 }
 
 .work-table {
@@ -612,6 +620,7 @@
 .work-part-title {
   margin: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: calc(15 * var(--px));
@@ -714,6 +723,15 @@
   flex-basis: 100%;
 }
 
+/* With large text the clock or `Waiting` goes below, before a name breaks in the middle */
+.work-run-steps .work-run-text {
+  flex-basis: calc(100 * var(--px));
+}
+
+.work-run-steps .work-run-text + * {
+  margin-left: auto;
+}
+
 /* In line with the text beside the mark */
 .work-run-steps .work-actions {
   padding-left: 33px;
@@ -775,10 +793,16 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 8px;
-  font-size: calc(11 * var(--px));
+  /* Seven names have to fit side by side. The table below them grows with the text. */
+  font-size: calc(11 * var(--px-bar));
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   border-radius: var(--radius-sm);
+}
+
+/* Brings the chart along when the focus scrolls here */
+.work-day-input {
+  scroll-margin-bottom: 200px;
 }
 
 .work-day-input:focus-visible + .work-days-chart {
@@ -865,6 +889,11 @@
 
 .work-days-names > span:last-child:nth-child(n + 20) {
   justify-content: flex-end;
+}
+
+/* “Today” in large text is wider than its column */
+.work-days-names > span:last-child:nth-child(-n + 7) {
+  min-width: max-content;
 }
 
 .work-legend {

@@ -11,6 +11,7 @@ import {
   describeWork,
   formatCount,
   formatSpan,
+  keepUnits,
   measureRun,
   type AgentAmount,
   type Measure,
@@ -152,7 +153,7 @@ function StepTable({
                   </span>
                 </td>
                 <td>{formatClock(step.start - start)}</td>
-                <td>{describeLength(step, now)}</td>
+                <td>{keepUnits(describeLength(step, now))}</td>
               </tr>
             ))}
           </tbody>

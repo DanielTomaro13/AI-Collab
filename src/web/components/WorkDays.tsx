@@ -2,7 +2,7 @@ import { useState, type PointerEvent } from 'react';
 import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
 import type { WorkloadOverview } from '../../shared/workload.js';
 import { AGENT_META } from '../lib/format.js';
-import { cssVars, dayAxis, formatDay, formatSpan } from '../lib/work.js';
+import { cssVars, dayAxis, formatDay, formatSpan, keepUnits } from '../lib/work.js';
 import { ChevronIcon } from './Icons.js';
 
 type Day = WorkloadOverview['days'][number];
@@ -40,7 +40,7 @@ export function WorkDays({ days }: { days: Day[] }) {
         <strong>
           {at === days.length - 1 ? 'Today' : formatDay(day.day)}: {formatSpan(totalOf(day))}
         </strong>
-        <span>{describeDay(day)}</span>
+        <span>{keepUnits(describeDay(day))}</span>
       </p>
       <input
         type="range"
@@ -147,9 +147,9 @@ function DayTable({ days, agents }: { days: Day[]; agents: ProviderId[] }) {
           .map((d) => (
             <tr key={d.day}>
               <th scope="row">{formatDay(d.day)}</th>
-              <td>{formatSpan(totalOf(d))}</td>
+              <td>{keepUnits(formatSpan(totalOf(d)))}</td>
               {agents.map((id) => (
-                <td key={id}>{d.workingMs[id] ? formatSpan(d.workingMs[id]) : '–'}</td>
+                <td key={id}>{d.workingMs[id] ? keepUnits(formatSpan(d.workingMs[id])) : '–'}</td>
               ))}
             </tr>
           ))}
