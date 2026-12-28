@@ -121,8 +121,10 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
         const until = resetsAtMs ? `until ${new Date(resetsAtMs).toLocaleString()}` : 'for the limit to reset';
         return `Wait ${until}, or ask another agent. Your ChatGPT account page shows what your plan includes.`;
       }
-      const when = resetsAtMs ? ` at ${new Date(resetsAtMs).toLocaleTimeString()}` : '';
-      return `${name} can answer again when its limit resets${when}. Until then, ask another agent, or tap "Retry via API ($)" if you added a key.`;
+      const when = resetsAtMs
+        ? ` (${new Date(resetsAtMs).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })})`
+        : '';
+      return `${name} can answer again when its limit resets${when}. Until then, ask another agent.`;
     }
     case ERROR_CODES.API_KEY_MISSING:
       return `There is no API key for ${name}. Add it to .env on your Mac, or use your subscription.`;

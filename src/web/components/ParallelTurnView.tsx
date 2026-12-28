@@ -64,10 +64,14 @@ export function ParallelTurnView({
   );
 
   const completedCount = messages.filter((m) => m.status === 'completed').length;
+  // A retry writes a new answer, so the attempt before it that did not work is not shown any more.
+  const answers = messages.filter(
+    (m, i) =>
+      (m.status !== 'error' && m.status !== 'aborted') ||
+      !messages.slice(i + 1).some((later) => later.agentId === m.agentId)
+  );
   const visibleMessages =
-    selectedTab === 'all'
-      ? messages
-      : messages.filter((m) => m.agentId === selectedTab);
+    selectedTab === 'all' ? answers : answers.filter((m) => m.agentId === selectedTab);
 
   return (
     <div className="cards-stack">
@@ -88,7 +92,7 @@ export function ParallelTurnView({
             className={selectedTab === 'all' ? 'agent-tab-btn active' : 'agent-tab-btn'}
             onClick={() => setSelectedTab('all')}
           >
-            All ({messages.length})
+            All ({answers.length})
           </button>
           {participatingAgents.map((id) => (
             <button

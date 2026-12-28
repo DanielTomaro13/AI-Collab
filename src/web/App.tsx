@@ -298,6 +298,7 @@ export function App() {
   // Connection & UI Sheets
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
@@ -1997,7 +1998,7 @@ export function App() {
         activeThreadId={activeThreadId}
         profiles={profiles}
         providers={providers}
-        onClose={() => setDrawerOpen(false)}
+        onClose={closeDrawer}
         onSelectThread={(id) => navigateToThread(id)}
         onCreateThread={(profileId) => void handleCreateThread(profileId)}
         onPinThread={(t) =>

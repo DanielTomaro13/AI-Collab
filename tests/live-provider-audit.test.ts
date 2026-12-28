@@ -257,7 +257,7 @@ describe('live provider routing and collaborate edge cases', () => {
       );
       expect(escalated.status).toBe(422);
       expect(escalated.body.error.code).toBe(ERROR_CODES.PROVIDER_UNAVAILABLE);
-      expect(escalated.body.error.message).toMatch(/at least two healthy providers/i);
+      expect(escalated.body.error.message).toMatch(/at least two agents that are ready/i);
     } finally {
       await server.shutdown();
     }

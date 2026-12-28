@@ -348,7 +348,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await stubProviderHealth(page, []);
     await page.goto('/');
     await expect(page.locator('button.mode-pill-btn')).toBeEnabled();
-    await expect(page.getByRole('status').filter({ hasText: /No providers are ready/i })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /No agent is ready/ })).toBeVisible();
     await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
     await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
     await expectNoHorizontalOverflow(page);

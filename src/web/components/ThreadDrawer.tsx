@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ProfileRecord,
   ProviderHealth,
@@ -73,6 +73,26 @@ export function ThreadDrawer({
     }
   });
 
+  // Over the conversation the list behaves like a sheet: it takes the focus and gives it back.
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const drawer = drawerRef.current;
+    const opener = document.activeElement;
+    closeButtonRef.current?.focus();
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape);
+      const now = document.activeElement;
+      const movedOn = now && now !== document.body && !drawer?.contains(now);
+      if (!movedOn && opener instanceof HTMLElement) opener.focus();
+    };
+  }, [open, onClose]);
+
   const projectProfiles = useMemo(
     () => profiles.filter((p) => p.kind === 'project'),
     [profiles]
@@ -112,8 +132,13 @@ export function ThreadDrawer({
         aria-hidden="true"
       />
       <aside
+        ref={drawerRef}
         className={open ? 'thread-drawer open' : 'thread-drawer'}
         aria-label="Conversations"
+        onBlur={(e) => {
+          const next = e.relatedTarget;
+          if (open && next && !e.currentTarget.contains(next)) onClose();
+        }}
       >
         <div className="drawer-header">
           <div className="brand-lockup">
@@ -127,6 +152,7 @@ export function ThreadDrawer({
             <span>AI-Collab</span>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             className="icon-btn mobile-only"
             onClick={onClose}
@@ -243,6 +269,11 @@ export function ThreadDrawer({
                           value={editingTitle}
                           onChange={(e) => setEditingTitle(e.target.value)}
                           onBlur={() => commitRename(thread.id)}
+                          onKeyDown={(e) => {
+                            if (e.key !== 'Escape') return;
+                            e.stopPropagation();
+                            setEditingId(null);
+                          }}
                           autoFocus
                           maxLength={120}
                           aria-label="Rename conversation"

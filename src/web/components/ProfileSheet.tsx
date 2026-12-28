@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
 import { api } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';
+import { SwitchRow } from './Choices.js';
 import { CloseIcon, TrashIcon } from './Icons.js';
 
 interface ProfileSheetProps {
@@ -121,17 +122,12 @@ export function ProfileSheet({
 
         {hasConversation && (
           <div className="settings-card">
-            <div className="field-label">In this conversation</div>
-            <label className="settings-row">
-              <span>Use the notes about me</span>
-              <input
-                type="checkbox"
-                checked={activeThreadUseUserProfile}
-                onChange={(e) =>
-                  void onUpdateThreadProfile(activeThreadProfileId, e.target.checked)
-                }
-              />
-            </label>
+            <h3 className="card-heading">In this conversation</h3>
+            <SwitchRow
+              title="Use the notes about me"
+              checked={activeThreadUseUserProfile}
+              onChange={(on) => void onUpdateThreadProfile(activeThreadProfileId, on)}
+            />
             <select
               aria-label="Project notes for this conversation"
               className="field-input"

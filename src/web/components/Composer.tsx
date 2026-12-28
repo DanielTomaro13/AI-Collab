@@ -94,8 +94,8 @@ export function Composer({
     'or'
   );
   const noneReadyText = agentNames
-    ? `No providers are ready. Reconnect ${agentNames}, then try again.`
-    : 'No providers are ready. Set one up on your Mac, then try again.';
+    ? `No agent is ready. Check ${agentNames} on your Mac, then try again.`
+    : 'No agent is ready. Set one up on your Mac, then try again.';
 
   // Pictures and notes belong to the conversation they were written in. While the first message of
   // a new one is on its way the conversation only gets its name.

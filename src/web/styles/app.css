@@ -21,7 +21,7 @@
 
   /* Brand Accent (Deep Indigo/Slate) */
   --accent: light-dark(#4f46e5, #5f62ee);
-  --accent-hover: light-dark(#4338ca, #818cf8);
+  --accent-hover: light-dark(#4338ca, #5053e0);
   --accent-soft: light-dark(rgba(79, 70, 229, 0.11), rgba(99, 102, 241, 0.18));
   --accent-text: #ffffff;
   /* Accent as text: readable on every surface, soft fills included */
@@ -296,7 +296,7 @@ button:disabled {
   padding: 0 6px;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (pointer: coarse) {
   .icon-btn-sm {
     min-width: 44px;
     min-height: 44px;
@@ -565,6 +565,7 @@ button:disabled {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   gap: 3px;
+  flex-wrap: wrap;
 }
 
 .segmented-btn {
@@ -933,7 +934,6 @@ button:disabled {
   gap: 6px;
   margin-top: 6px;
   font-size: 11px;
-  opacity: 0.85;
 }
 
 .interjection-pill {
@@ -1737,7 +1737,7 @@ button:disabled {
 }
 
 .code-action-btn {
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 9px;
   border-radius: 6px;
   font-size: 12px;
@@ -3078,10 +3078,6 @@ dialog.sheet-dialog.fullscreen-dialog {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex-wrap: wrap;
-}
-
-.settings-tabs {
   flex-wrap: wrap;
 }
 

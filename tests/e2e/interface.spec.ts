@@ -216,6 +216,24 @@ test('a failed answer says in words what happened, without codes or JSON', async
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(1);
 });
 
+test('the answer of a retry takes the place of the one that failed', async ({ page }) => {
+  await openFake(
+    page,
+    teamConversation({
+      runs: [fakeRun({ mode: 'parallel', status: 'failed', selectedAgents: ['claude'], finishedAt: Date.now() })],
+      messages: [
+        fakeMessage({ id: 'failed', status: 'error', content: '', errorCode: 'CLI_TIMEOUT_STALL' }),
+      ],
+    }),
+  );
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await emit(page, 'message.done', {
+    message: fakeMessage({ id: 'again', content: 'This time it worked.', createdAt: Date.now() + 1000 }),
+  });
+  await expect(page.getByText('This time it worked.')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('a finished team answer is shown from its top, without a hint that there is more', async ({ page }) => {
   const done = finishedTeamConversation();
   const final = done.messages[done.messages.length - 1]!;
@@ -270,4 +288,13 @@ test('the closed list of conversations cannot take the keyboard focus', async ({
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeHidden();
   await openDrawer(page);
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeVisible();
+});
+
+test('the open list takes the focus, closes with Escape and gives the focus back', async ({ page }) => {
+  await page.goto('/');
+  await openDrawer(page);
+  await expect(page.getByRole('button', { name: 'Close conversations' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Open conversations' })).toBeFocused();
 });
