@@ -670,7 +670,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       expiresAt,
     });
 
-    setSessionCookie(c, rawSessionToken, config, Math.floor(SESSION_TTL_MS / 1000));
+    setSessionCookie(c, rawSessionToken, config);
 
     logger.info('device_paired', {
       sessionId: session.id,
