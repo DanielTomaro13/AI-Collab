@@ -41,6 +41,7 @@ export function PlanCard({ run, plan, agents, deadlineMs, onDecide, onStop }: Pl
   const now = useNow(deadlineMs !== null);
   const [owners, setOwners] = useState<Record<string, ProviderId>>({});
   const [removed, setRemoved] = useState<string[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -56,8 +57,10 @@ export function PlanCard({ run, plan, agents, deadlineMs, onDecide, onStop }: Pl
         return owner && owner !== s.owner ? [[s.id, owner]] : [];
       }),
     );
+    const given = Object.entries(answers).filter(([, answer]) => answer.trim());
     void onDecide(run.id, {
       action,
+      ...(given.length > 0 ? { answers: Object.fromEntries(given) } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
       ...(action === 'approve' && Object.keys(changedOwners).length > 0
         ? { owners: changedOwners }
@@ -87,6 +90,26 @@ export function PlanCard({ run, plan, agents, deadlineMs, onDecide, onStop }: Pl
       </header>
 
       <p className="plan-card-goal">{plan.goal}</p>
+
+      {plan.questions?.map((question) => (
+        <label key={question.id} className="field-group">
+          <span className="field-label">{question.question}</span>
+          <textarea
+            className="plan-card-note"
+            rows={1}
+            maxLength={1000}
+            value={answers[question.id] ?? ''}
+            disabled={sending}
+            placeholder="Your answer"
+            onChange={(e) => setAnswers((prev) => ({ ...prev, [question.id]: e.target.value }))}
+          />
+          <span className="option-card-desc">
+            {question.assumption
+              ? `Without an answer the team goes by this: ${question.assumption}`
+              : 'Without an answer the team decides.'}
+          </span>
+        </label>
+      ))}
 
       <ol className="plan-card-list">
         {plan.subtasks.map((subtask, i) => {

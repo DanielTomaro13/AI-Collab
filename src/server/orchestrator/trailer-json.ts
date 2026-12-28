@@ -8,6 +8,8 @@ import {
   type ProviderId,
 } from '../../shared/types.js';
 
+const PlanQuestionSchema = TeamPlanSchema.shape.questions.unwrap().element;
+
 // =============================================================================
 // Reading: string-aware object scanner with JSON repair
 // =============================================================================
@@ -197,7 +199,7 @@ const CLOSING_FENCE_WINDOW = 300;
 const MAX_BLOCK_PREFIX = 200;
 const LABEL_WINDOW = 40;
 
-const TRAILER_TAG = /ai-collab-(?:verdict|plan|review)(?![A-Za-z0-9_-])/gi;
+const TRAILER_TAG = /ai-collab-(?:verdict|plan|review|notes)(?![A-Za-z0-9_-])/gi;
 const LINE_START_TRAILER = /(?<![^\n])[ \t]*(?:```+|~~~+)[ \t]*(?:json[ \t]+)?ai-collab-/gi;
 /** A fence after nothing but quote and list markers: lead, fence run, rest of the line. */
 const LINE_START_FENCE = /(?<![^\n])([ \t>]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?)(```+|~~~+)([^\n]*)/g;
@@ -638,6 +640,8 @@ function fillDerivable(schema: unknown, result: Record<string, unknown>, index: 
     result.role ??= 'Specialist';
   } else if (schema === DecisionOptionSchema) {
     result.id ??= `option-${index + 1}`;
+  } else if (schema === PlanQuestionSchema) {
+    result.id ??= `q${index + 1}`;
   } else if (schema === TeamPlanSchema) {
     const subtasks = (result.subtasks ?? []) as Array<{ title: string }>;
     if (subtasks.length === 0) return;

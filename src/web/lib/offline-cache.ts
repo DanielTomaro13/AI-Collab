@@ -6,6 +6,7 @@ import type {
   ThreadSummary,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 
 const CACHE_DB_NAME = 'ai-collab-cache';
 const CACHE_DB_VERSION = 1;
@@ -24,6 +25,7 @@ export interface CachedThreadSnapshot {
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
   workItems?: WorkItemRecord[];
+  teamQuestions?: TeamQuestion[];
   latestSeq: number;
   cachedAt: number;
 }
@@ -153,6 +155,7 @@ export async function loadCachedThreadSnapshot(
       rounds: Array.isArray(result.rounds) ? result.rounds : [],
       messages: Array.isArray(result.messages) ? result.messages : [],
       workItems: Array.isArray(result.workItems) ? result.workItems : [],
+      teamQuestions: Array.isArray(result.teamQuestions) ? result.teamQuestions : [],
       latestSeq: typeof result.latestSeq === 'number' ? result.latestSeq : 0,
     };
   } catch {

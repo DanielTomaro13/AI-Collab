@@ -8,6 +8,7 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
 import {
   AGENT_META,
@@ -35,6 +36,7 @@ interface FeedProps {
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
   workItems: WorkItemRecord[];
+  teamQuestions?: TeamQuestion[];
   providers: ProviderHealth[];
   escalatingRunId?: string | null;
   planWait?: PlanWait | null;
@@ -71,6 +73,7 @@ export function Feed({
   rounds,
   messages,
   workItems,
+  teamQuestions,
   providers,
   escalatingRunId,
   planWait,
@@ -363,6 +366,7 @@ export function Feed({
                   rounds={turn.rounds}
                   messages={turn.messages}
                   workItems={workItems}
+                  questions={teamQuestions}
                   providers={providers}
                   planWait={planWait?.runId === turn.run.id ? planWait : null}
                   onDecidePlan={onDecidePlan}

@@ -14,6 +14,7 @@ import type {
   RunMode,
   RunRecord,
   RunRoundRecord,
+  TeamPlan,
   ThreadRecord,
   ThreadSSEEvent,
   ThreadSummary,
@@ -22,6 +23,7 @@ import type {
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
 import { parseMentions } from '../shared/mentions.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import type { TeamQuestion } from '../shared/workload.js';
 import {
   NEW_CONVERSATION,
   describeAgentAccess,
@@ -59,6 +61,7 @@ import { deployedShellIsNewer } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { countWorking, describeChange } from './lib/work.js';
+import { withTeamQuestion } from './lib/team.js';
 import {
   clearOfflineCache,
   consumePendingThreadId,
@@ -266,6 +269,7 @@ export function App() {
   const [rounds, setRounds] = useState<RunRoundRecord[]>([]);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [workItems, setWorkItems] = useState<WorkItemRecord[]>([]);
+  const [teamQuestions, setTeamQuestions] = useState<TeamQuestion[]>([]);
   const [latestSeq, setLatestSeq] = useState(0);
   const [escalatingRunId, setEscalatingRunId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderHealth[]>([]);
@@ -798,6 +802,7 @@ export function App() {
         setRounds(data.rounds ?? []);
         setMessages(data.messages ?? []);
         setWorkItems(Array.isArray(data.workItems) ? data.workItems : []);
+        setTeamQuestions(data.teamQuestions ?? []);
         setLatestSeq(data.latestSeq);
         agentSelectionLockedRef.current = true;
         setSelectedAgents(
@@ -825,6 +830,7 @@ export function App() {
           rounds: data.rounds ?? [],
           messages: data.messages ?? [],
           workItems: Array.isArray(data.workItems) ? data.workItems : [],
+          teamQuestions: data.teamQuestions ?? [],
           latestSeq: data.latestSeq,
         });
 
@@ -858,6 +864,7 @@ export function App() {
           setRounds(cached.rounds ?? []);
           setMessages(cached.messages ?? []);
           setWorkItems(Array.isArray(cached.workItems) ? cached.workItems : []);
+          setTeamQuestions(cached.teamQuestions ?? []);
           setLatestSeq(cached.latestSeq ?? 0);
           setServingOfflineCache(true);
           return cached.latestSeq;
@@ -1248,7 +1255,12 @@ export function App() {
               : null
           );
           if (!waiting && p.by === 'timeout') {
-            pushToast('Nobody changed the plan, so the team started.');
+            const { questions } = (p.plan ?? {}) as Partial<TeamPlan>;
+            pushToast(
+              questions?.length
+                ? 'Nobody answered, so the team started with its own assumptions.'
+                : 'Nobody changed the plan, so the team started.',
+            );
           }
           break;
         }
@@ -1296,11 +1308,23 @@ export function App() {
             setWorkItems((prev) =>
               prev.map((item) =>
                 item.id === workItemId
-                  ? { ...item, status: 'reassigned', owner: to ?? item.owner, updatedAt: Date.now() }
+                  ? {
+                      ...item,
+                      // A part that nobody had started yet just waits for somebody else now.
+                      status: p.status === 'pending' ? 'pending' : 'reassigned',
+                      owner: to ?? item.owner,
+                      updatedAt: Date.now(),
+                    }
                   : item
               )
             );
           }
+          break;
+        }
+
+        case 'team.question': {
+          const question = p.question as TeamQuestion | undefined;
+          if (question?.id) setTeamQuestions((prev) => withTeamQuestion(prev, question));
           break;
         }
 
@@ -1346,6 +1370,7 @@ export function App() {
       setRounds([]);
       setMessages([]);
       setWorkItems([]);
+      setTeamQuestions([]);
       setLatestSeq(0);
       setCustomRelay([]);
       setPlanWait(null);
@@ -1646,6 +1671,7 @@ export function App() {
     setRounds([]);
     setMessages([]);
     setWorkItems([]);
+    setTeamQuestions([]);
     setLatestSeq(0);
   };
 
@@ -1926,6 +1952,7 @@ export function App() {
     setRounds([]);
     setMessages([]);
     setWorkItems([]);
+    setTeamQuestions([]);
     setAccess(null);
     setUsage(null);
     setNewChoices({ ...NEW_CONVERSATION });
@@ -2110,6 +2137,7 @@ export function App() {
           rounds={rounds}
           messages={messages}
           workItems={workItems}
+          teamQuestions={teamQuestions}
           providers={providers}
           escalatingRunId={escalatingRunId}
           planWait={planWait}

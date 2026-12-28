@@ -1,4 +1,5 @@
 import type { MessageRecord, TeamPlan } from '../../shared/types.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 import { AGENT_META } from '../lib/format.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
 import type { ReviewFinding, TeamReviewView, TeamSectionView } from '../lib/team.js';
@@ -12,6 +13,10 @@ interface TeamworkDetailsProps {
   planMessages: MessageRecord[];
   sections: TeamSectionView[];
   otherDrafts: MessageRecord[];
+  /** What the agents asked each other after their parts were done. */
+  questions?: TeamQuestion[];
+  /** Answers that failed and can be tried again. */
+  failedAnswers?: MessageRecord[];
   reviews: TeamReviewView[];
   mergedBy: string | null;
   /** The sections as they were before the final answer was written, when that differs from it. */
@@ -33,6 +38,8 @@ export function TeamworkDetails({
   planMessages,
   sections,
   otherDrafts,
+  questions = [],
+  failedAnswers = [],
   reviews,
   mergedBy,
   unmergedText,
@@ -109,6 +116,41 @@ export function TeamworkDetails({
               </li>
             ))}
           </ol>
+        </section>
+      )}
+
+      {questions.length > 0 && (
+        <section className="teamwork-block" aria-label="What they asked each other">
+          <h3 className="teamwork-heading">What they asked each other</h3>
+          <ol className="teamwork-list">
+            {questions.map((q) => (
+              <li key={q.id}>
+                <div className="teamwork-row">
+                  <AgentMark agentId={q.from} />
+                  <span className="teamwork-row-text">
+                    <span className="option-card-title">
+                      {AGENT_META[q.from].name} asked {AGENT_META[q.to].name}
+                    </span>
+                    <span className="option-card-desc">{q.question}</span>
+                  </span>
+                </div>
+                <div className="teamwork-row">
+                  <AgentMark agentId={q.to} />
+                  <span className="teamwork-row-text">
+                    <span className="option-card-title">{AGENT_META[q.to].name}</span>
+                    {q.answer ? (
+                      <MarkdownView content={q.answer} onExpand={onExpand} onToast={onToast} />
+                    ) : (
+                      <span className="option-card-desc">Did not answer</span>
+                    )}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {failedAnswers.map((m) => (
+            <DraftProblem key={m.id} message={m} onRetryMessage={onRetryMessage} />
+          ))}
         </section>
       )}
 

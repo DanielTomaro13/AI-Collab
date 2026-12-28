@@ -7,6 +7,7 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 import {
   AGENT_META,
   isRunActive,
@@ -34,6 +35,7 @@ interface CollaborateTurnViewProps {
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
   workItems: WorkItemRecord[];
+  questions?: TeamQuestion[];
   providers: ProviderHealth[];
   planWait?: PlanWait | null;
   onDecidePlan?: (runId: string, decision: PlanDecision) => Promise<void>;
@@ -51,6 +53,7 @@ export function CollaborateTurnView({
   rounds,
   messages,
   workItems,
+  questions = [],
   providers,
   planWait,
   onDecidePlan,
@@ -108,6 +111,12 @@ export function CollaborateTurnView({
   const reviews = useMemo(() => buildTeamReviews(messages, plan), [messages, plan]);
   const citations = useMemo(() => collectCitations(messages), [messages]);
   const planMessages = messages.filter((m) => m.kind === 'team_plan');
+  const runQuestions = questions.filter((q) => q.runId === run.id);
+  const silent = new Set(runQuestions.filter((q) => q.answer === null).map((q) => q.to));
+  const failedAnswers = [...silent].flatMap((id) => {
+    const last = messages.filter((m) => m.kind === 'team_answer' && m.agentId === id).at(-1);
+    return last?.status === 'error' ? [last] : [];
+  });
   const hasDetails =
     sections.length + otherDrafts.length + reviews.length > 0 ||
     planMessages.some((m) => m.status === 'error');
@@ -139,6 +148,7 @@ export function CollaborateTurnView({
         rounds={rounds}
         messages={messages}
         workItems={workItems}
+        questions={questions}
         onExpand={onExpand}
       />
     );
@@ -251,6 +261,8 @@ export function CollaborateTurnView({
           planMessages={planMessages}
           sections={sections}
           otherDrafts={otherDrafts}
+          questions={runQuestions}
+          failedAnswers={failedAnswers}
           reviews={reviews}
           mergedBy={convergeMessage?.kind === 'team_converge' ? moderatorLabel : null}
           unmergedText={

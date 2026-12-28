@@ -533,7 +533,8 @@ describe('options, planning and call estimate', () => {
     expect(turnCalls('single', 1)).toEqual({ usual: 1, max: 1 });
     expect(turnCalls('parallel', 3)).toEqual({ usual: 3, max: 3 });
     expect(turnCalls('council', 3)).toEqual({ usual: 7, max: 10 });
-    expect(turnCalls('collaborate', 3).usual).toBe(8);
+    expect(turnCalls('collaborate', 3)).toEqual({ usual: 8, max: 21 });
+    expect(turnCalls('collaborate', 4).usual).toBe(10);
     expect(turnCalls('auto', 3).max).toBe(turnCalls('collaborate', 3).max + 1);
   });
 

@@ -1,12 +1,20 @@
 import type { ProviderId, RouteDecision } from '../../shared/types.js';
 import { HIGH_USAGE, type UsageWindow } from '../../shared/usage.js';
+import type { WorkShare } from '../../shared/workload.js';
 import { currentWindows, type UsageReadings } from '../adapters/usage-readings.js';
 import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
 
 const MAX_REASON_CHARS = 240;
 
+/** What decides who gets work: how much of each plan is left, and how much the owner wants each agent to do. */
+export interface AgentReadings extends UsageReadings {
+  getWorkShare?(provider: ProviderId): WorkShare;
+}
+
+const SHARE_ORDER: Record<WorkShare, number> = { more: 0, normal: 1, less: 2 };
+
 /** The provider's fullest limit, when it is nearly used up. */
-function highWindow(provider: ProviderId, readings: UsageReadings): UsageWindow | null {
+function highWindow(provider: ProviderId, readings: AgentReadings): UsageWindow | null {
   let fullest: UsageWindow | null = null;
   for (const window of currentWindows(readings.listUsageWindows(provider))) {
     if ((window.utilization ?? 0) > Math.max(HIGH_USAGE, fullest?.utilization ?? 0)) fullest = window;
@@ -24,53 +32,131 @@ function describeHigh(provider: ProviderId, window: UsageWindow): string {
     : `${PROVIDER_DISPLAY_NAMES[provider]} is at ${Math.floor(used * 100)}% of its ${limit}`;
 }
 
+function chosenShare(provider: ProviderId, readings: AgentReadings): WorkShare {
+  return readings.getWorkShare?.(provider) ?? 'normal';
+}
+
+/** The share an agent can take now. A plan that is nearly used up weighs more than what the owner chose. */
+export function shareOf(provider: ProviderId, readings: AgentReadings): WorkShare {
+  return highWindow(provider, readings) ? 'less' : chosenShare(provider, readings);
+}
+
+/** Why an agent gets less than the others, for a sentence that goes on with what happens instead. */
+export function whyLess(provider: ProviderId, readings: AgentReadings): string {
+  const high = highWindow(provider, readings);
+  return high ? describeHigh(provider, high) : `${PROVIDER_DISPLAY_NAMES[provider]} is set to do less`;
+}
+
 function usualLead(participants: readonly ProviderId[]): ProviderId {
   return participants.includes('claude') ? 'claude' : (participants[0] ?? 'claude');
 }
 
-/** Who plans and writes up a team answer: the usual lead, unless its plan is nearly used up and another's is not. */
-export function pickLead(participants: readonly ProviderId[], readings: UsageReadings): ProviderId {
-  const fresh = participants.filter((id) => highWindow(id, readings) === null);
-  return usualLead(fresh.length > 0 ? fresh : participants);
+/** Lower comes first: agents with room on their plan, then by the owner's choice. */
+function rank(provider: ProviderId, readings: AgentReadings): number {
+  return (highWindow(provider, readings) ? 10 : 0) + SHARE_ORDER[chosenShare(provider, readings)];
+}
+
+/** The agents that should be asked first, in the given order. */
+export function firstInLine(agents: readonly ProviderId[], readings: AgentReadings): ProviderId[] {
+  const best = Math.min(...agents.map((id) => rank(id, readings)));
+  return agents.filter((id) => rank(id, readings) === best);
+}
+
+/** Who plans and writes up a team answer: the usual lead among the agents that are first in line. */
+export function pickLead(participants: readonly ProviderId[], readings: AgentReadings): ProviderId {
+  return usualLead(firstInLine(participants, readings));
+}
+
+/** Why `ahead` gets something that `behind` would usually get, followed by what it gets. */
+function explainChange(
+  ahead: ProviderId,
+  behind: ProviderId,
+  readings: AgentReadings,
+  gets: string,
+): string {
+  const name = PROVIDER_DISPLAY_NAMES[ahead];
+  const hasMoreRoom = !highWindow(ahead, readings) && highWindow(behind, readings);
+  const isSpared = chosenShare(behind, readings) === 'less' && chosenShare(ahead, readings) !== 'less';
+  return hasMoreRoom || isSpared
+    ? `${whyLess(behind, readings)}, so ${name} ${gets}`
+    : `${name} is set to do more, so it ${gets}`;
+}
+
+function isNamed(provider: ProviderId, prompt: string): boolean {
+  return new RegExp(`\\b${PROVIDER_DISPLAY_NAMES[provider]}\\b`, 'i').test(prompt);
+}
+
+/** Gives a place in Auto's own team to an agent that is further ahead in line than one that has it. */
+function swapMembers(
+  route: RouteDecision,
+  opts: { prompt: string; healthy: readonly ProviderId[]; readings: AgentReadings },
+): { agents: ProviderId[]; why: string | null } {
+  const { healthy, readings } = opts;
+  const order = (id: ProviderId) => rank(id, readings);
+  const kept = { agents: route.agents, why: null };
+  if (route.policy !== 'auto' || route.source === 'mention') return kept;
+  const [joins] = healthy
+    .filter((id) => !route.agents.includes(id))
+    .sort((a, b) => order(a) - order(b));
+  const [leaves] = route.agents
+    .filter((id) => !isNamed(id, opts.prompt))
+    .sort((a, b) => order(b) - order(a));
+  if (!joins || !leaves || order(joins) >= order(leaves)) return kept;
+
+  const members = [...route.agents.filter((id) => id !== leaves), joins];
+  const gets = `joins in place of ${PROVIDER_DISPLAY_NAMES[leaves]}`;
+  return {
+    agents: healthy.filter((id) => members.includes(id)),
+    why: explainChange(joins, leaves, readings, gets),
+  };
 }
 
 /**
- * Adjusts a route to how much of each plan is left, and says so in its reason. Only Auto's own
- * choice of who answers alone is changed; an agent the user selected or named stays.
+ * Adjusts a route to how much of each plan is left and to how much the owner wants each agent to
+ * do, and says so in its reason. Only Auto's own choice of who answers is changed; an agent the
+ * user selected or named stays.
  */
 export function steerByUsage(
   route: RouteDecision,
   opts: {
     prompt: string;
     healthy: readonly ProviderId[];
-    readings: UsageReadings;
-    /** Picks among the agents that still have room. */
+    readings: AgentReadings;
+    /** Picks among the agents that can take the work. */
     pick: (candidates: readonly ProviderId[]) => ProviderId;
   },
 ): RouteDecision {
   const { readings } = opts;
 
   if (route.outcome === 'team') {
-    if (route.resolvedMode !== 'collaborate') return route;
-    const usual = usualLead(route.agents);
-    const lead = pickLead(route.agents, readings);
-    const high = lead === usual ? null : highWindow(usual, readings);
-    if (!high) return route;
-    const why = `. ${describeHigh(usual, high)}, so ${PROVIDER_DISPLAY_NAMES[lead]} leads`;
-    return { ...route, reason: route.reason.replace(/\.$/, '').slice(0, MAX_REASON_CHARS - why.length) + why };
+    const { agents, why } = swapMembers(route, opts);
+    const reasons = why ? [why] : [];
+    if (route.resolvedMode === 'collaborate') {
+      const usual = usualLead(agents);
+      const lead = pickLead(agents, readings);
+      if (lead !== usual) reasons.push(explainChange(lead, usual, readings, 'leads'));
+    }
+    if (reasons.length === 0) return route;
+    const added = `. ${reasons.join('. ')}`;
+    const reason = route.reason.replace(/\.$/, '').slice(0, MAX_REASON_CHARS - added.length) + added;
+    return { ...route, agents, reason };
   }
 
   const chosen = route.agents[0];
   if (route.policy !== 'auto' || route.source === 'mention' || !chosen) return route;
-  const high = highWindow(chosen, readings);
-  if (!high || new RegExp(`\\b${PROVIDER_DISPLAY_NAMES[chosen]}\\b`, 'i').test(opts.prompt)) return route;
-  const candidates = opts.healthy.filter((id) => id !== chosen && highWindow(id, readings) === null);
+  if (shareOf(chosen, readings) !== 'less' || isNamed(chosen, opts.prompt)) return route;
+  const others = opts.healthy.filter((id) => id !== chosen);
+  const willing = others.filter((id) => shareOf(id, readings) !== 'less');
+  // Someone who should do less is still better than someone who is about to run out.
+  const isHigh = highWindow(chosen, readings) !== null;
+  const spare = isHigh ? others.filter((id) => highWindow(id, readings) === null) : [];
+  const candidates = willing.length > 0 ? willing : spare;
   if (candidates.length === 0) return route;
   const provider = opts.pick(candidates);
   return {
     ...route,
     provider,
     agents: [provider],
-    reason: `${describeHigh(chosen, high)}, so ${PROVIDER_DISPLAY_NAMES[provider]} answers`,
+    reason: `${whyLess(chosen, readings)}, so ${PROVIDER_DISPLAY_NAMES[provider]} answers`,
   };
 }

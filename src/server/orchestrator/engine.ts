@@ -18,6 +18,7 @@ import {
   type DecisionOption,
   type MessageKind,
   type MessageRecord,
+  type PlanCheck,
   type PlanDecision,
   type ProviderId,
   type QualityTier,
@@ -32,10 +33,12 @@ import {
   type SteerTarget,
   type SynthesisVerdict,
   type TeamPlan,
+  type TeamPlanSubtask,
   type TeamReview,
   type ThreadRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -58,7 +61,7 @@ import {
   truncateHeadTail,
 } from './context-budget.js';
 import type { ThreadEventBus } from './event-bus.js';
-import { pickLead } from './lead.js';
+import { firstInLine, pickLead, shareOf, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
   PROMPT_BUNDLE_VERSION,
@@ -73,6 +76,7 @@ import {
   buildRelaySystemPrompt,
   buildSummarySystemPrompt,
   buildSummaryUserPrompt,
+  buildTeamAnswerSystemPrompt,
   buildTeamConvergeSystemPrompt,
   buildTeamPlanSystemPrompt,
   buildTeamReviewSystemPrompt,
@@ -95,8 +99,26 @@ import {
   type PeerDraftInput,
   type SkippedRelayStepInfo,
 } from './prompts.js';
-import { listRoutableProviders, resolveRoutingPolicy, routePrompt } from './router.js';
+import {
+  listRoutableProviders,
+  providerCanReceiveImages,
+  resolveRoutingPolicy,
+  routePrompt,
+} from './router.js';
 import { TurnBill } from './spend.js';
+import {
+  collectQuestions,
+  extractTeamNotes,
+  formatPlanAnswers,
+  formatTeamNotes,
+  listQuestions,
+  parseTeamNotes,
+  splitAnswers,
+  unknownQuestionId,
+  withTidyQuestions,
+  withoutAnswered,
+  type AskedQuestion,
+} from './team-notes.js';
 import {
   assembleArtifact,
   attributePatches,
@@ -104,6 +126,8 @@ import {
   fitTexts,
   formatReview,
   formatTeamGoal,
+  maxTeamParts,
+  moveExtraParts,
   resolveDependencies,
   runInDependencyOrder,
   sectionsNamedIn,
@@ -134,7 +158,6 @@ const UNCONFIGURED_ERROR_CODES = new Set<string>([
 ]);
 
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
-const MAX_COLLAB_WORK_ITEMS = 3;
 /** Subtasks stop waiting for their inputs after this many wall-clock timeouts. */
 const MAX_DEPENDENCY_WAIT_TURNS = 2;
 /** Share of the context budget that earlier turns keep when drafts would otherwise fill it. */
@@ -159,7 +182,10 @@ const TRAILER_MESSAGE_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'critique',
   'synthesis',
   'team_plan',
+  'subtask',
+  'team_answer',
   'team_review',
+  'team_revision',
   'team_converge',
 ]);
 
@@ -173,6 +199,7 @@ const FINAL_ANSWER_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
 const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_plan',
   'subtask',
+  'team_answer',
   'team_revision',
   'team_review',
   'team_converge',
@@ -180,6 +207,11 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
   return `${item.subtaskId} "${item.title}" (${PROVIDER_DISPLAY_NAMES[item.owner]}): ${why}`;
+}
+
+function joinNames(agents: readonly ProviderId[]): string {
+  const names = agents.map((id) => PROVIDER_DISPLAY_NAMES[id]);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
 }
 
 /** Subtasks the planner wrote, including any that were unusable and left out of the plan. */
@@ -303,6 +335,8 @@ interface ActiveRunHandle {
   planOutcome: PlanWaitOutcome['by'] | null;
   /** The result is saved. Only notifications are left, and another turn may already use the run. */
   settled: boolean;
+  /** Set once the team starts on its parts. */
+  team: LiveTeam | null;
   priorAnswerContext: string | null;
   routeDecision: RouteDecision | null;
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
@@ -413,7 +447,36 @@ interface SubtaskInputs {
   inputs: TeamSection[];
   /** One line per planned input that is not available. */
   missingInputs: string[];
-  revision?: { draft: TeamSection; reviews: TeamReviewEntry[]; patches: AttributedPatch[] };
+  revision?: {
+    draft: TeamSection;
+    /** Every section as the reviewers saw it. */
+    sections: readonly TeamSection[];
+    reviews: TeamReviewEntry[];
+    patches: AttributedPatch[];
+  };
+  /** What a teammate had written when the user gave this subtask to someone else. */
+  unfinished?: UnfinishedDraft;
+}
+
+interface UnfinishedDraft {
+  author: ProviderId;
+  text: string;
+  citations: readonly Citation[];
+}
+
+/** A part that is not finished, so the user can still give it to another agent. */
+interface OpenPart {
+  /** The message that is being written; null while the part waits for its turn. */
+  messageId: string | null;
+  /** Who goes on with the part once the turn that is running has stopped. */
+  next: ProviderId | null;
+}
+
+interface LiveTeam {
+  readonly work: TeamWork;
+  readonly participants: ProviderId[];
+  /** By work item id. */
+  readonly open: Map<string, OpenPart>;
 }
 
 interface WorkItemTurn extends SubtaskInputs {
@@ -428,6 +491,8 @@ interface TeamWork {
   items: WorkItemRecord[];
   /** Titles of the subtasks that the user took out. */
   leftOut: string[];
+  /** What teammates asked each other after their parts were done, with the answers. */
+  questions: TeamQuestion[];
 }
 
 /** Everything the final answer is written from. */
@@ -447,6 +512,8 @@ interface TeamHistory extends TeamWork {
   participants: ProviderId[];
   /** The work item that each message was written for. */
   itemOf: Map<string, WorkItemRecord>;
+  /** What a teammate had written of a part before the user gave it to the author of this message. */
+  unfinishedBefore: (message: MessageRecord) => UnfinishedDraft | undefined;
   /** By work item: the newest version from before a revision, which is what reviewers read. */
   drafts: Map<string, TeamSection>;
   /** By work item: the newest version, revised or not. */
@@ -927,6 +994,12 @@ export class OrchestrationEngine {
 
     const sanitizedPrompt = hookResult.context.prompt;
     const notices = [...hookResult.notices];
+
+    const [only] = selectedAgents;
+    if (routeDecision.source === 'mention' && only && opts.mode && opts.mode !== 'parallel' && mode === 'parallel') {
+      const name = PROVIDER_DISPLAY_NAMES[only];
+      notices.push(`You named only ${name}, so ${name} answers alone this time.`);
+    }
 
     if (mode === 'collaborate' && selectedAgents.length === 1) {
       notices.push(
@@ -1510,7 +1583,7 @@ export class OrchestrationEngine {
           });
 
           if (outcome.ok && (run.status === 'completed_degraded' || run.status === 'failed')) {
-            // Check if all selected agents in this parallel run now have a completed reply
+            // One answer is enough for a run that had none; a whole run needs one from every agent
             if (run.mode === 'parallel') {
               const msgs = this.repo.listMessagesByRun(run.id);
               const completedAgents = new Set(
@@ -1519,8 +1592,8 @@ export class OrchestrationEngine {
                   .map((m) => m.agentId!),
               );
               const allDone = run.selectedAgents.every((a) => completedAgents.has(a));
-              if (allDone) {
-                this.repo.updateRunStatus(run.id, 'completed', {
+              if (allDone || run.status === 'failed') {
+                this.repo.updateRunStatus(run.id, allDone ? 'completed' : 'completed_degraded', {
                   errorCode: null,
                   errorMessage: null,
                 });
@@ -2383,6 +2456,7 @@ export class OrchestrationEngine {
       planWait: null,
       planOutcome: null,
       settled: false,
+      team: null,
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
@@ -3398,7 +3472,7 @@ export class OrchestrationEngine {
   }
 
   private fallbackTeamPlan(participants: readonly ProviderId[], prompt: string): TeamPlan {
-    const agents = participants.slice(0, MAX_COLLAB_WORK_ITEMS);
+    const agents = participants.slice(0, maxTeamParts(participants.length));
     return {
       goal: prompt.slice(0, 240) || 'Collaborative answer',
       execution: agents.length <= 1 ? 'solo' : 'team',
@@ -3417,6 +3491,181 @@ export class OrchestrationEngine {
     };
   }
 
+  private publishNotice(run: RunRef, message: string): void {
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'run.notice',
+      payload: { message },
+    });
+  }
+
+  private openTeamRound(
+    handle: ActiveRunHandle,
+    roundIndex: number,
+    roundKind: RoundKind,
+    facts: Record<string, unknown> = {},
+  ): RunRoundRecord {
+    const { runId, threadId } = handle;
+    const round = this.repo.createRound({ runId, roundIndex, roundKind, status: 'running' });
+    this.repo.updateRunStatus(runId, 'running', { currentRound: roundIndex });
+    this.eventBus.publish({ threadId, runId, type: 'round.started', payload: { round, ...facts } });
+    return round;
+  }
+
+  private closeTeamRound(
+    handle: ActiveRunHandle,
+    round: RunRoundRecord,
+    status: 'completed' | 'failed' | 'aborted',
+  ): void {
+    const { id: roundId, roundIndex, roundKind } = round;
+    this.repo.updateRoundStatus(roundId, status);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: { roundId, roundIndex, roundKind, status },
+    });
+  }
+
+  private async finishStoppedTeam(handle: ActiveRunHandle, round?: RunRoundRecord): Promise<void> {
+    if (round) this.closeTeamRound(handle, round, 'aborted');
+    await this.finalizeRunAndPostProcess(handle, 'aborted', {
+      errorCode: ERROR_CODES.RUN_ABORTED,
+      errorMessage: handle.stopReason ?? 'Run aborted by user',
+    });
+  }
+
+  /**
+   * Has the plan written. When the lead cannot do it one other agent is asked, who then leads the
+   * team, so a single unavailable agent does not cost the run its plan.
+   */
+  private async writeTeamPlan(
+    handle: ActiveRunHandle,
+    thread: ThreadRecord,
+    round: RunRoundRecord,
+    participants: readonly ProviderId[],
+  ): Promise<{ lead: ProviderId; outcome: AgentStreamOutcome; failed: ProviderId[] }> {
+    const nonce = generateNonce();
+    const assembled = this.buildContextForThread(
+      thread,
+      handle.triggerPrompt,
+      handle.runId,
+      undefined,
+      nonce,
+    );
+    handle.needsCompaction = assembled.needsCompaction;
+    const guardedPrior = handle.priorAnswerContext
+      ? applySecretGuardToStoredText(handle.priorAnswerContext, this.config.secretGuardMode).text
+      : '';
+    const priorBlock = guardedPrior ? fenceWithNonce('shared_artifact', nonce, guardedPrior) : '';
+    const { signal } = handle.abortController;
+
+    const attempt = (lead: ProviderId): Promise<AgentStreamOutcome> => {
+      const message = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'team_plan',
+        agentId: lead,
+        transportMode: this.adapters.getConfiguredTransport(lead),
+        modelId: this.adapters.getCapabilities(lead).models[handle.quality],
+        status: 'streaming',
+      });
+      return this.streamMessageWithAdapter({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId: round.id,
+        roundIndex: round.roundIndex,
+        roundKind: 'team_plan',
+        message,
+        agentId: lead,
+        quality: handle.quality,
+        systemPrompt: buildTeamPlanSystemPrompt({
+          lead,
+          participants,
+          nonce,
+          access: this.teamAccess(handle.runId, participants),
+          allowSolo: handle.routeDecision?.source === 'llm',
+          maxParts: maxTeamParts(participants.length),
+          shares: Object.fromEntries(participants.map((id) => [id, shareOf(id, this.repo)])),
+          mayAskUser: this.planCheckOf(thread) !== 'never',
+        }),
+        prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
+        attachments: handle.attachments,
+        signal,
+        tracer: handle.tracer,
+      });
+    };
+
+    const lead = pickLead(participants, this.repo);
+    const outcome = await attempt(lead);
+    const isFinal = outcome.ok || outcome.aborted || signal.aborted;
+    if (isFinal || outcome.errorCode === ERROR_CODES.BUDGET_EXCEEDED) return { lead, outcome, failed: [] };
+    const others = await this.usableAgents(participants.filter((id) => id !== lead));
+    if (others.length === 0 || signal.aborted) return { lead, outcome, failed: [] };
+
+    const standIn = pickLead(others, this.repo);
+    handle.degraded = true;
+    this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: standIn });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'run.degraded',
+      payload: {
+        reason: 'plan_fallback',
+        failedAgent: lead,
+        fallbackAgent: standIn,
+        message: `${PROVIDER_DISPLAY_NAMES[lead]} could not make the plan, so ${PROVIDER_DISPLAY_NAMES[standIn]} leads the team.`,
+      },
+    });
+    return { lead: standIn, outcome: await attempt(standIn), failed: [lead] };
+  }
+
+  /** Keeps agents that should do less at one part, and tells the user which parts moved. */
+  private spreadParts(
+    run: RunRef,
+    subtasks: TeamPlanSubtask[],
+    participants: readonly ProviderId[],
+  ): TeamPlanSubtask[] {
+    const withShare = (share: WorkShare) => participants.filter((id) => shareOf(id, this.repo) === share);
+    const access = this.teamAccess(run.runId, participants);
+    const { subtasks: next, moved } = moveExtraParts(subtasks, {
+      spared: withShare('less'),
+      takers: [...withShare('more'), ...withShare('normal')],
+      canReplace: (taker, owner) =>
+        (!access[owner]?.web || Boolean(access[taker]?.web)) &&
+        (!access[owner]?.files || Boolean(access[taker]?.files)),
+    });
+    for (const from of new Set(moved.map((m) => m.from))) {
+      const changes = moved
+        .filter((m) => m.from === from)
+        .map((m) => `${PROVIDER_DISPLAY_NAMES[m.to]} does "${m.title}"`);
+      this.publishNotice(run, `${whyLess(from, this.repo)}, so ${changes.join(' and ')} instead.`);
+    }
+    return next;
+  }
+
+  /** The lead writes the plan and the final answer, so only the others can be without work. */
+  private announceIdleAgents(
+    run: RunRef,
+    participants: readonly ProviderId[],
+    lead: ProviderId,
+    items: readonly WorkItemRecord[],
+  ): void {
+    const owners = new Set(items.map((item) => item.owner));
+    const idle = participants.filter((id) => id !== lead && !owners.has(id));
+    if (idle.length === 0) return;
+    this.publishNotice(
+      run,
+      owners.size === 1
+        ? `This plan has no part for ${joinNames(idle)}, who will check the work instead.`
+        : `This plan has no part for ${joinNames(idle)}. The others share the work.`,
+    );
+  }
+
   /** The agents that can take a turn now, in the given order. */
   private async usableAgents(agents: readonly ProviderId[]): Promise<ProviderId[]> {
     const unique = dedupeProviders(agents);
@@ -3426,9 +3675,16 @@ export class OrchestrationEngine {
 
   // --- Checking the plan -----------------------------------------------------
 
-  private shouldCheckPlan(handle: ActiveRunHandle, thread: ThreadRecord): boolean {
-    const { planCheck } = this.repo.getThread(thread.id) ?? thread;
-    return planCheck === 'always' || (planCheck === 'deep' && handle.quality === 'deep');
+  /** Read anew each time, because the user can change it while the plan is written. */
+  private planCheckOf(thread: ThreadRecord): PlanCheck {
+    return (this.repo.getThread(thread.id) ?? thread).planCheck;
+  }
+
+  /** A plan that asks the user something waits as well, unless plans are never to wait. */
+  private shouldCheckPlan(handle: ActiveRunHandle, thread: ThreadRecord, plan: TeamPlan): boolean {
+    const planCheck = this.planCheckOf(thread);
+    if (planCheck === 'never') return false;
+    return planCheck === 'always' || handle.quality === 'deep' || Boolean(plan.questions?.length);
   }
 
   /** Waits until the user answers, the deadline passes or the run is stopped, whichever is first. */
@@ -3510,6 +3766,14 @@ export class OrchestrationEngine {
     const wait = handle?.planWait;
     if (!handle || !wait || wait.answering) throw this.planNotWaiting(runId, handle);
 
+    const unknownQuestion = unknownQuestionId(wait.plan, decision);
+    if (unknownQuestion !== undefined) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: `The plan has no question "${unknownQuestion}".`,
+        status: 400,
+      });
+    }
     if (decision.action === 'approve') {
       const [unknown] = unknownSubtaskIds(wait.plan, decision);
       if (unknown !== undefined) {
@@ -3533,11 +3797,12 @@ export class OrchestrationEngine {
       }
     }
 
-    if (decision.note) {
+    const answers = formatPlanAnswers(wait.plan, decision);
+    if (answers) {
       wait.answering = true;
       let note: string;
       try {
-        note = await this.guardNote(run, decision.note, { planDecision: decision.action });
+        note = await this.guardNote(run, answers, { planDecision: decision.action });
       } catch (err) {
         wait.answering = false;
         if (Date.now() >= wait.deadlineMs) wait.settle({ by: 'timeout' });
@@ -3585,6 +3850,122 @@ export class OrchestrationEngine {
     return new AppError({ code: ERROR_CODES.RUN_CONFLICT, message, status: 409 });
   }
 
+  // --- Giving a part to another agent ------------------------------------------------
+
+  /**
+   * Gives an unfinished part of a live team run to another agent. A turn that is running is
+   * stopped, and the new agent gets what was written as a draft. An accepted hand-over is always
+   * carried out, also when the old agent finishes at that very moment.
+   */
+  async assignWorkItem(runId: string, itemId: string, owner: ProviderId): Promise<WorkItemRecord> {
+    const asked = this.findOpenPart(runId, itemId);
+    if (asked.item.owner === owner) return asked.item;
+    await this.assertCanTakeOver(asked.handle, owner);
+
+    // Looked up again: the part may have been finished, moved or stopped during the check.
+    const { handle, team, part, item } = this.findOpenPart(runId, itemId);
+    if (item.owner === owner) return item;
+    const from = item.owner;
+    const stoppedMessageId = part.messageId;
+    const status = stoppedMessageId ? 'reassigned' : 'pending';
+    const updated = this.repo.updateWorkItem(itemId, { owner, status })!;
+    const { work, participants } = team;
+    work.items[work.items.findIndex((i) => i.id === itemId)] = updated;
+    work.plan = {
+      ...work.plan,
+      subtasks: work.plan.subtasks.map((s) => (s.id === item.subtaskId ? { ...s, owner } : s)),
+    };
+    this.repo.updateRunPlan(runId, JSON.stringify(work.plan));
+    if (!participants.includes(owner)) participants.push(owner);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId,
+      type: 'team.subtask.reassigned',
+      payload: {
+        ...this.describeSubtask(updated, owner),
+        status,
+        from,
+        to: owner,
+        by: 'user',
+        stoppedMessageId,
+      },
+    });
+    if (stoppedMessageId) {
+      part.next = owner;
+      handle.messageAbortControllers.get(stoppedMessageId)?.abort();
+    }
+    return updated;
+  }
+
+  private findOpenPart(
+    runId: string,
+    itemId: string,
+  ): { handle: ActiveRunHandle; team: LiveTeam; part: OpenPart; item: WorkItemRecord } {
+    const item = this.repo.getWorkItem(itemId);
+    if (!item || item.runId !== runId) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'This run has no such part.',
+        status: 404,
+      });
+    }
+    const refuse = (message: string) =>
+      new AppError({ code: ERROR_CODES.RUN_CONFLICT, message, status: 409 });
+    const handle = this.activeRuns.get(runId);
+    if (!handle || handle.abortController.signal.aborted) {
+      throw refuse('This run is over, so its parts cannot be given to someone else any more.');
+    }
+    if (handle.planWait) {
+      throw refuse('The plan still waits for your answer. Choose there who does this part.');
+    }
+    const part = handle.team?.open.get(itemId);
+    if (!handle.team || !part) {
+      throw refuse(
+        item.status === 'completed'
+          ? 'This part is already finished.'
+          : 'Nobody is working on this part right now, so it cannot be given to someone else.',
+      );
+    }
+    return { handle, team: handle.team, part, item };
+  }
+
+  private async assertCanTakeOver(handle: ActiveRunHandle, agent: ProviderId): Promise<void> {
+    const name = PROVIDER_DISPLAY_NAMES[agent];
+    const [health, usable] = await Promise.all([
+      this.adapters.getHealth(agent),
+      this.adapters.isUsable(agent),
+    ]);
+    const unavailable = (message: string, code?: string) =>
+      new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message,
+        status: 409,
+        provider: agent,
+        actionHint: getActionHint(code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agent),
+      });
+    if (!health.enabled || !health.ready || !usable.ok) {
+      throw unavailable(`${name} is not available right now.`, usable.code);
+    }
+    const hasImages = Boolean(handle.attachments?.length);
+    if (hasImages && !providerCanReceiveImages(health, this.adapters)) {
+      throw unavailable(`${name} cannot look at the images in your message.`);
+    }
+    this.assertDailyBudget([agent], hasImages);
+    this.assertRunBudget(handle, agent, hasImages);
+  }
+
+  /** The limit that also ends a turn before it starts, so that a part is not handed over for nothing. */
+  private assertRunBudget(handle: ActiveRunHandle, agent: ProviderId, hasImages: boolean): void {
+    const limit = this.config.maxRunCostUsd;
+    if (limit <= 0 || handle.runCostUsd < limit || !this.mayUsePaidApi(agent, hasImages)) return;
+    throw new AppError({
+      code: ERROR_CODES.BUDGET_EXCEEDED,
+      message: `The spend limit for one run ($${limit.toFixed(2)}) is reached, and ${PROVIDER_DISPLAY_NAMES[agent]} uses a paid API.`,
+      status: 402,
+      actionHint: getActionHint(ERROR_CODES.BUDGET_EXCEEDED),
+    });
+  }
+
   // --- Prompts of the team's steps ---------------------------------------------
 
   /** The prompt when one agent answers alone after all. */
@@ -3612,7 +3993,7 @@ export class OrchestrationEngine {
     work: TeamWork,
     item: WorkItemRecord,
     owner: ProviderId,
-    { inputs, missingInputs, revision }: SubtaskInputs,
+    { inputs, missingInputs, revision, unfinished }: SubtaskInputs,
   ): AgentTurn {
     // Fresh for every turn, because teammates may be given what this one writes.
     const nonce = generateNonce();
@@ -3626,9 +4007,24 @@ export class OrchestrationEngine {
         label: `${r.agentId}_review`,
         text: withSources(formatReview(r, about), r.citations),
       })),
+      ...(unfinished
+        ? [
+            {
+              label: `${unfinished.author}_unfinished`,
+              text: withSources(unfinished.text, unfinished.citations),
+            },
+          ]
+        : []),
     ];
     const draft = revision ? [withSources(revision.draft.text, revision.draft.citations)] : [];
     const roles = work.items.map((w) => `- ${w.owner}: ${w.role} (${w.title})`);
+    const teamNotes = revision
+      ? formatTeamNotes(revision.sections, work.questions)
+      : // Nobody has been asked anything yet.
+        formatTeamNotes(
+          inputs.map((s) => ({ ...s, notes: s.notes && { ...s.notes, question: undefined } })),
+          [],
+        );
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [owner],
       before: [
@@ -3648,6 +4044,7 @@ export class OrchestrationEngine {
               ),
             ]
           : []),
+        ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
       ],
       texts: [...peers.map((p) => p.text), ...draft],
       fence: (texts) =>
@@ -3663,6 +4060,14 @@ export class OrchestrationEngine {
       nonce,
       hasInputs: inputs.length + missingInputs.length > 0,
       revision: Boolean(revision),
+      hasUnfinished: Boolean(unfinished),
+      hasOthersDraft: Boolean(revision && revision.draft.item.owner !== owner),
+      hasOpenQuestions: Boolean(work.plan.questions?.length),
+      hasNotes: teamNotes !== '',
+      // After the reviews there is no time left for questions.
+      ...(revision
+        ? {}
+        : { teammates: dedupeProviders(work.items.map((w) => w.owner)).filter((id) => id !== owner) }),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
@@ -3671,7 +4076,40 @@ export class OrchestrationEngine {
         ...inputs.map((s) => s.citations),
         revision?.draft.citations,
         ...(revision?.reviews ?? []).map((r) => r.citations),
+        unfinished?.citations,
       ),
+    };
+  }
+
+  private buildAnswerTurn(
+    notes: RunNotes,
+    thread: ThreadRecord,
+    work: TeamWork,
+    sections: readonly TeamSection[],
+    questions: readonly TeamQuestion[],
+    agentId: ProviderId,
+  ): AgentTurn {
+    const nonce = generateNonce();
+    const own = sections.filter((s) => s.item.owner === agentId);
+    const prompt = this.buildSharedPrompt(notes, thread, nonce, {
+      readers: [agentId],
+      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut))],
+      texts: own.map((s) => withSources(s.text, s.citations)),
+      fence: (texts) => {
+        const draft = assembleArtifact(
+          own.map((s, i) => ({ ...s, text: texts[i]! })),
+          [],
+          { forPrompt: true },
+        );
+        return draft ? [fenceWithNonce('your_draft', nonce, draft)] : [];
+      },
+      after: [fenceWithNonce('team_questions', nonce, listQuestions(questions, sections))],
+    });
+    const systemPrompt = buildTeamAnswerSystemPrompt({ agentId, nonce, hasOwnPart: own.length > 0 });
+    return {
+      systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
+      prompt,
+      sources: uniteCitations(...own.map((s) => s.citations)),
     };
   }
 
@@ -3685,9 +4123,13 @@ export class OrchestrationEngine {
     const nonce = generateNonce();
     const authors = [...new Set(sections.map((s) => s.item.owner))];
     const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
+    const teamNotes = formatTeamNotes(sections, work.questions);
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [reviewer],
-      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut))],
+      before: [
+        fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut)),
+        ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
+      ],
       texts: sections.map((s) => withSources(s.text, s.citations)),
       fence: (texts) => {
         const shown = sections.map((s, i) =>
@@ -3711,6 +4153,7 @@ export class OrchestrationEngine {
           agentId: reviewer,
           authors,
           access: this.teamAccess(notes.runId, authors),
+          hasNotes: teamNotes !== '',
         }),
         nonce,
       ),
@@ -3727,9 +4170,13 @@ export class OrchestrationEngine {
   ): AgentTurn {
     const { sections, openPatches, reviews } = inputs;
     const nonce = generateNonce();
+    const teamNotes = formatTeamNotes(sections, inputs.questions);
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [writer],
-      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(inputs.plan, inputs.leftOut))],
+      before: [
+        fenceWithNonce('team_goal', nonce, formatTeamGoal(inputs.plan, inputs.leftOut)),
+        ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
+      ],
       texts: [
         ...sections.map((s) => withSources(s.text, s.citations)),
         ...openPatches.map((p) => p.patch),
@@ -3756,6 +4203,8 @@ export class OrchestrationEngine {
       nonce,
       participants: inputs.participants,
       access: this.teamAccess(notes.runId, inputs.participants),
+      hasNotes: teamNotes !== '',
+      hasOpenQuestions: Boolean(inputs.plan.questions?.length),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
@@ -3821,6 +4270,84 @@ export class OrchestrationEngine {
       },
     });
     return updated;
+  }
+
+  /** Has each agent answer what its teammates asked, all its questions in one call. A failed answer stays open. */
+  private async runAnswerRound(
+    handle: ActiveRunHandle,
+    thread: ThreadRecord,
+    work: TeamWork,
+    sections: readonly TeamSection[],
+    asked: readonly AskedQuestion[],
+    roundIndex: number,
+  ): Promise<void> {
+    const round = this.openTeamRound(handle, roundIndex, 'team_answer');
+    work.questions = asked.map((q) => this.repo.createTeamQuestion({ runId: handle.runId, ...q }));
+    for (const question of work.questions) this.announceQuestion(handle, question);
+
+    const answers = await Promise.all(
+      dedupeProviders(asked.map((q) => q.to)).map(async (agentId) => {
+        const questions = work.questions.filter((q) => q.to === agentId);
+        const message = this.repo.createMessage({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          roundId: round.id,
+          role: 'assistant',
+          kind: 'team_answer',
+          agentId,
+          transportMode: this.adapters.getConfiguredTransport(agentId),
+          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+          status: 'streaming',
+        });
+        const outcome = await this.streamMessageWithAdapter({
+          handle,
+          runId: handle.runId,
+          threadId: handle.threadId,
+          roundId: round.id,
+          roundIndex,
+          roundKind: 'team_answer',
+          message,
+          agentId,
+          quality: handle.quality,
+          ...this.buildAnswerTurn(handle, thread, work, sections, questions, agentId),
+          signal: handle.abortController.signal,
+          tracer: handle.tracer,
+        });
+        return this.recordAnswers(handle, questions, outcome);
+      }),
+    );
+    const updated = new Map(answers.flat().map((q) => [q.id, q]));
+    work.questions = work.questions.map((q) => updated.get(q.id) ?? q);
+    const { aborted } = handle.abortController.signal;
+    const isAnswered = work.questions.some((q) => q.answer !== null);
+    this.closeTeamRound(handle, round, aborted ? 'aborted' : isAnswered ? 'completed' : 'failed');
+  }
+
+  private announceQuestion(run: RunRef, question: TeamQuestion): void {
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'team.question',
+      payload: { question },
+    });
+  }
+
+  /** Stores the answers in one reply with the questions they belong to. */
+  private recordAnswers(
+    run: RunRef,
+    questions: readonly TeamQuestion[],
+    outcome: AgentStreamOutcome,
+  ): TeamQuestion[] {
+    if (!outcome.ok) return [];
+    const answers = splitAnswers(outcome.cleanText, questions.length);
+    return questions.flatMap((question, i) => {
+      const answer = answers[i];
+      if (!answer) return [];
+      this.repo.answerTeamQuestion(question.id, answer, outcome.message.id);
+      const answered = { ...question, answer, answerMessageId: outcome.message.id };
+      this.announceQuestion(run, answered);
+      return [answered];
+    });
   }
 
   /**
@@ -3934,79 +4461,16 @@ export class OrchestrationEngine {
       return;
     }
 
-    const lead = pickLead(participants, this.repo);
-    this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: lead, currentRound: 1 });
-
-    const planRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: 1,
-      roundKind: 'team_plan',
-      status: 'running',
+    this.repo.updateRunStatus(handle.runId, 'running', {
+      moderatorAgent: pickLead(participants, this.repo),
     });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      payload: { round: planRound },
-    });
-
-    const planNonce = generateNonce();
-    const assembled = this.buildContextForThread(
-      thread,
-      handle.triggerPrompt,
-      handle.runId,
-      undefined,
-      planNonce,
-    );
-    handle.needsCompaction = assembled.needsCompaction;
-    const guardedPrior = handle.priorAnswerContext
-      ? applySecretGuardToStoredText(handle.priorAnswerContext, this.config.secretGuardMode).text
-      : '';
-    const priorBlock = guardedPrior ? fenceWithNonce('shared_artifact', planNonce, guardedPrior) : '';
-
-    const planMsg = this.repo.createMessage({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      roundId: planRound.id,
-      role: 'assistant',
-      kind: 'team_plan',
-      agentId: lead,
-      transportMode: this.adapters.getConfiguredTransport(lead),
-      modelId: this.adapters.getCapabilities(lead).models[handle.quality],
-      status: 'streaming',
-    });
-
-    const planOutcome = await this.streamMessageWithAdapter({
-      handle,
-      runId: handle.runId,
-      threadId: handle.threadId,
-      roundId: planRound.id,
-      roundIndex: 1,
-      roundKind: 'team_plan',
-      message: planMsg,
-      agentId: lead,
-      quality: handle.quality,
-      systemPrompt: buildTeamPlanSystemPrompt({
-        lead,
-        participants,
-        nonce: planNonce,
-        access: this.teamAccess(handle.runId, participants),
-        allowSolo: handle.routeDecision?.source === 'llm',
-      }),
-      prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
-      attachments: handle.attachments,
-      signal: handle.abortController.signal,
-      tracer: handle.tracer,
-    });
-
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(planRound.id, 'aborted');
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    const planRound = this.openTeamRound(handle, 1, 'team_plan');
+    const {
+      lead,
+      outcome: planOutcome,
+      failed: failedPlanners,
+    } = await this.writeTeamPlan(handle, thread, planRound, participants);
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, planRound);
 
     const extractedPlan = extractFencedTrailer(planOutcome.rawText, 'ai-collab-plan', TeamPlanSchema);
     let plan: TeamPlan =
@@ -4023,26 +4487,23 @@ export class OrchestrationEngine {
         owner: allowed.has(st.owner) ? st.owner : lead,
       })),
     };
-    if (plan.subtasks.length > MAX_COLLAB_WORK_ITEMS) {
-      plan = { ...plan, subtasks: plan.subtasks.slice(0, MAX_COLLAB_WORK_ITEMS) };
+    const maxParts = maxTeamParts(participants.length);
+    if (plan.subtasks.length > maxParts) {
+      plan = { ...plan, subtasks: plan.subtasks.slice(0, maxParts) };
       handle.degraded = true;
     }
     if (plan.execution === 'team' && plan.subtasks.length === 0) {
       const { subtasks } = this.fallbackTeamPlan(participants, handle.triggerPrompt);
       plan = { ...plan, subtasks };
     }
+    if (plan.execution === 'team' && participants.length > 1) {
+      plan = { ...plan, subtasks: this.spreadParts(handle, plan.subtasks, participants) };
+    }
     let dependencies = resolveDependencies(withUniqueIds(plan.subtasks));
-    plan = { ...plan, subtasks: dependencies.subtasks };
+    plan = withTidyQuestions({ ...plan, subtasks: dependencies.subtasks });
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
-    const planRoundStatus = planOutcome.ok ? 'completed' : 'failed';
-    this.repo.updateRoundStatus(planRound.id, planRoundStatus);
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: { roundId: planRound.id, roundIndex: 1, roundKind: 'team_plan', status: planRoundStatus },
-    });
+    this.closeTeamRound(handle, planRound, planOutcome.ok ? 'completed' : 'failed');
 
     let workItems: WorkItemRecord[] = [];
     let leftOut: string[] = [];
@@ -4072,30 +4533,22 @@ export class OrchestrationEngine {
 
     const isTeam = () => plan.execution === 'team' && participants.length > 1 && workItems.length > 0;
     if (isTeam() && dependencies.dropped.length > 0) {
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'run.notice',
-        payload: {
-          message: `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
-        },
-      });
+      this.publishNotice(
+        handle,
+        `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
+      );
     }
-    if (isTeam() && this.shouldCheckPlan(handle, thread)) {
+    if (isTeam() && this.shouldCheckPlan(handle, thread, plan)) {
       const outcome = await this.waitForPlanAnswer(handle, plan, workItems, participants);
       if (outcome.by === 'stopped' || handle.abortController.signal.aborted) {
         for (const item of workItems) this.repo.updateWorkItem(item.id, { status: 'skipped' });
-        await this.finalizeRunAndPostProcess(handle, 'aborted', {
-          errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
-        });
-        return;
+        return this.finishStoppedTeam(handle);
       }
       if (outcome.by === 'user') {
         const edited = this.applyPlanEdits({ plan, dependencies, workItems }, outcome.decision);
         ({ dependencies, workItems, leftOut } = edited);
-        plan =
-          workItems.length > 0 ? edited.plan : { ...edited.plan, execution: 'solo', soloAgent: lead };
+        plan = withoutAnswered(edited.plan, outcome.decision);
+        if (workItems.length === 0) plan = { ...plan, execution: 'solo', soloAgent: lead };
         this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
       }
       this.repo.updateRunStatus(handle.runId, 'running');
@@ -4150,12 +4603,7 @@ export class OrchestrationEngine {
         tracer: handle.tracer,
       });
       if (handle.abortController.signal.aborted || soloOutcome.aborted) {
-        this.repo.updateRoundStatus(soloRound.id, 'aborted');
-        await this.finalizeRunAndPostProcess(handle, 'aborted', {
-          errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
-        });
-        return;
+        return this.finishStoppedTeam(handle, soloRound);
       }
       this.repo.updateRoundStatus(soloRound.id, soloOutcome.ok ? 'completed' : 'failed');
       if (!soloOutcome.ok) {
@@ -4172,31 +4620,30 @@ export class OrchestrationEngine {
       return;
     }
 
+    this.announceIdleAgents(handle, participants, lead, workItems);
+
     // Phase 2 — specialists: independent subtasks overlap, dependent ones wait for their inputs
     handle.phase = 'specialists';
     handle.waitingSubtasks = workItems.length;
-    const specRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: 2,
-      roundKind: 'subtask',
-      status: 'running',
-    });
-    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 2 });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      payload: { round: specRound },
-    });
+    const specRound = this.openTeamRound(handle, 2, 'subtask');
+    // Later rounds are counted as they come, because not every run has all of them.
+    let nextRound = 3;
 
-    const work: TeamWork = { plan, items: workItems, leftOut };
+    const work: TeamWork = { plan, items: workItems, leftOut, questions: [] };
     const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs;
+    const open = new Map<string, OpenPart>(
+      workItems.map((item) => [item.id, { messageId: null, next: null }]),
+    );
+    handle.team = { work, participants, open };
+    /** By work item: the text that the user took away from its writer in this round. */
+    const unfinished = new Map<string, UnfinishedDraft>();
 
-    const runWorkItem = async (
+    const writePart = async (
       item: WorkItemRecord,
       owner: ProviderId,
       turn: WorkItemTurn,
-    ): Promise<SpecialistResult> => {
+      part: OpenPart,
+    ): Promise<AgentStreamOutcome> => {
       const revision = Boolean(turn.revision);
       this.announceCollaborateSteers(handle, revision ? 'revision' : 'specialists');
       const msg = this.repo.createMessage({
@@ -4211,10 +4658,10 @@ export class OrchestrationEngine {
         stepRoleLabel: item.role,
         status: 'streaming',
       });
+      part.messageId = msg.id;
       this.startSubtask(handle, item, msg);
-
-      const started = Date.now();
-      const outcome = await this.streamMessageWithAdapter({
+      const draft = unfinished.get(item.id);
+      return this.streamMessageWithAdapter({
         handle,
         runId: handle.runId,
         threadId: handle.threadId,
@@ -4224,20 +4671,45 @@ export class OrchestrationEngine {
         message: msg,
         agentId: owner,
         quality: handle.quality,
-        ...this.buildSubtaskTurn(handle, thread, work, item, owner, turn),
+        ...this.buildSubtaskTurn(handle, thread, work, item, owner, {
+          ...turn,
+          ...(draft ? { unfinished: draft } : {}),
+        }),
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
       });
+    };
+
+    const runWorkItem = async (
+      item: WorkItemRecord,
+      firstOwner: ProviderId,
+      turn: WorkItemTurn,
+    ): Promise<SpecialistResult> => {
+      const part: OpenPart = open.get(item.id) ?? { messageId: null, next: null };
+      open.set(item.id, part);
+      let owner = firstOwner;
+      let started = Date.now();
+      let outcome = await writePart(item, owner, turn, part);
+      while (part.next && !handle.abortController.signal.aborted) {
+        const { cleanText: text, message } = outcome;
+        if (text.trim()) unfinished.set(item.id, { author: owner, text, citations: message.citations });
+        owner = part.next;
+        part.next = null;
+        started = Date.now();
+        outcome = await writePart(item, owner, turn, part);
+      }
+      open.delete(item.id);
       const latencyMs = Date.now() - started;
       const ok = outcome.ok && outcome.cleanText.trim().length > 0;
-      const finished = this.finishSubtask(handle, item, msg, ok);
+      const finished = this.finishSubtask(handle, item, outcome.message, ok);
       return {
         item: finished,
         ok,
         text: outcome.cleanText,
         latencyMs,
         citations: outcome.message.citations,
+        notes: parseTeamNotes(outcome.message.parsedVerdictJson),
       };
     };
 
@@ -4263,7 +4735,7 @@ export class OrchestrationEngine {
     const runSubtask = async (index: number, owner: ProviderId): Promise<SpecialistResult> => {
       const result = await runWorkItem(workItems[index]!, owner, {
         roundId: specRound.id,
-        roundIndex: 2,
+        roundIndex: specRound.roundIndex,
         ...inputsFor(index),
       });
       results[index] = result;
@@ -4271,7 +4743,12 @@ export class OrchestrationEngine {
     };
 
     const reassigned = new Set<number>();
-    const failedAgents = new Set<ProviderId>();
+    const failedAgents = new Set<ProviderId>(failedPlanners);
+    /** The lead takes a failed part over, unless others are to do more of the work. */
+    const pickReplacement = (able: readonly ProviderId[]): ProviderId | undefined => {
+      const willing = firstInLine(able, this.repo);
+      return willing.includes(lead) ? lead : willing[0];
+    };
     const reassign = (
       index: number,
       from: ProviderId,
@@ -4317,56 +4794,31 @@ export class OrchestrationEngine {
         const failedOwners = new Set(
           results.flatMap((r) => (r && !r.ok ? [r.item.owner] : [])),
         );
-        const candidates = participants.filter((p) => !failedOwners.has(p));
-        const target = candidates.includes(lead) ? lead : candidates[0];
-        if (target) await reassign(index, item.owner, target);
+        const target = pickReplacement(participants.filter((p) => !failedOwners.has(p)));
+        if (target) await reassign(index, result.item.owner, target);
       },
     });
 
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(specRound.id, 'aborted');
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
 
     const deliverable = () => results.filter((r): r is SpecialistResult => r !== null && r.ok);
     const survivors = deliverable();
     if (survivors.length > 0 && survivors.length < results.length) {
       handle.degraded = true;
-      const fastest = [...survivors].sort((a, b) => a.latencyMs - b.latencyMs)[0]!;
-      const leadSurvived = survivors.some((s) => s.item.owner === lead);
+      const fastestFirst = [...survivors].sort((a, b) => a.latencyMs - b.latencyMs);
+      const able = dedupeProviders(fastestFirst.map((s) => s.item.owner));
       for (const [index, failed] of results.entries()) {
         if (!failed || failed.ok || reassigned.has(index)) continue;
         const from = failed.item.owner;
-        await reassign(index, from, leadSurvived && from !== lead ? lead : fastest.item.owner);
+        const others = able.filter((id) => id !== from);
+        await reassign(index, from, pickReplacement(others) ?? from);
       }
     }
 
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(specRound.id, 'aborted');
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
 
     const completedSpecialists = deliverable();
-    this.repo.updateRoundStatus(specRound.id, completedSpecialists.length > 0 ? 'completed' : 'failed');
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: {
-        roundId: specRound.id,
-        roundIndex: 2,
-        roundKind: 'subtask',
-        status: completedSpecialists.length > 0 ? 'completed' : 'failed',
-      },
-    });
+    this.closeTeamRound(handle, specRound, completedSpecialists.length > 0 ? 'completed' : 'failed');
 
     if (completedSpecialists.length === 0) {
       await this.finalizeRunAndPostProcess(handle, 'failed', {
@@ -4376,25 +4828,23 @@ export class OrchestrationEngine {
       return;
     }
 
+    // The phase stays as it is: a note that comes in now is first read by the reviewers.
+    const asked = collectQuestions(
+      completedSpecialists,
+      participants.filter((id) => !failedAgents.has(id)),
+    );
+    if (asked.length > 0) {
+      await this.runAnswerRound(handle, thread, work, completedSpecialists, asked, nextRound++);
+      if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle);
+    }
+
     // Phase 3 — cross review
     handle.phase = 'review';
     this.announceCollaborateSteers(handle, 'review');
     let artifact = assembleArtifact(completedSpecialists, []);
     this.repo.updateRunArtifact(handle.runId, artifact);
 
-    const reviewRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: 3,
-      roundKind: 'team_review',
-      status: 'running',
-    });
-    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 3 });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      payload: { round: reviewRound },
-    });
+    const reviewRound = this.openTeamRound(handle, nextRound++, 'team_review');
 
     const authors = [...new Set(completedSpecialists.map((r) => r.item.owner))];
     const teammates = participants.filter((id) => !authors.includes(id) && !failedAgents.has(id));
@@ -4418,7 +4868,7 @@ export class OrchestrationEngine {
           runId: handle.runId,
           threadId: handle.threadId,
           roundId: reviewRound.id,
-          roundIndex: 3,
+          roundIndex: reviewRound.roundIndex,
           roundKind: 'team_review',
           message: msg,
           agentId,
@@ -4441,25 +4891,7 @@ export class OrchestrationEngine {
       }),
     );
 
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(reviewRound.id, 'aborted');
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.completed',
-        payload: {
-          roundId: reviewRound.id,
-          roundIndex: 3,
-          roundKind: 'team_review',
-          status: 'aborted',
-        },
-      });
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, reviewRound);
 
     const parsedReviews = reviewOutcomes
       .map((r) => r.review)
@@ -4479,14 +4911,7 @@ export class OrchestrationEngine {
     if (reviewFailed || reviewOutcomes.some((r) => !r.ok || r.review === null)) {
       handle.degraded = true;
     }
-    const reviewRoundStatus = reviewFailed ? 'failed' : 'completed';
-    this.repo.updateRoundStatus(reviewRound.id, reviewRoundStatus);
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: { roundId: reviewRound.id, roundIndex: 3, roundKind: 'team_review', status: reviewRoundStatus },
-    });
+    this.closeTeamRound(handle, reviewRound, reviewFailed ? 'failed' : 'completed');
     this.eventBus.publish({
       threadId: handle.threadId,
       runId: handle.runId,
@@ -4518,19 +4943,8 @@ export class OrchestrationEngine {
       const targets = results.flatMap((r, index) =>
         r?.ok && (wanted.size === 0 || wanted.has(r.item.id)) ? [index] : [],
       );
-      const revisionRound = this.repo.createRound({
-        runId: handle.runId,
-        roundIndex: 4,
-        roundKind: 'team_revision',
-        status: 'running',
-      });
-      this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 4 });
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.started',
-        payload: { round: revisionRound },
-      });
+      const revisionRound = this.openTeamRound(handle, nextRound++, 'team_revision');
+      unfinished.clear();
       // A revised section may be the input of another one, so the order still holds here.
       await runInDependencyOrder({
         inputs: targets.map((index) =>
@@ -4543,13 +4957,13 @@ export class OrchestrationEngine {
           const current = results[index]!;
           const revised = await runWorkItem(current.item, current.item.owner, {
             roundId: revisionRound.id,
-            roundIndex: 4,
+            roundIndex: revisionRound.roundIndex,
             ...inputsFor(index),
-            revision: { draft: current, reviews, patches },
+            revision: { draft: current, sections: completedSpecialists, reviews, patches },
           });
           if (revised.ok) {
             const citations = uniteCitations(current.citations, revised.citations);
-            results[index] = { ...revised, revised: true, citations };
+            results[index] = { ...revised, revised: true, citations, notes: current.notes };
           }
         },
       });
@@ -4557,46 +4971,18 @@ export class OrchestrationEngine {
       openPatches = patches.filter((p) => p.itemId === null || !rewritten.has(p.itemId));
       artifact = assembleArtifact(deliverable(), openPatches);
       this.repo.updateRunArtifact(handle.runId, artifact);
-      const revisionStatus = handle.abortController.signal.aborted ? 'aborted' : 'completed';
-      this.repo.updateRoundStatus(revisionRound.id, revisionStatus);
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.completed',
-        payload: {
-          roundId: revisionRound.id,
-          roundIndex: 4,
-          roundKind: 'team_revision',
-          status: revisionStatus,
-        },
-      });
+      const { aborted } = handle.abortController.signal;
+      this.closeTeamRound(handle, revisionRound, aborted ? 'aborted' : 'completed');
     }
 
-    if (handle.abortController.signal.aborted) {
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle);
 
     // Phase 4 — converge
     handle.phase = 'converge';
     this.announceCollaborateSteers(handle, 'converge');
-    const convergeRoundIndex = revise ? 5 : 4;
-    const convergeRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: convergeRoundIndex,
-      roundKind: 'team_converge',
-      status: 'running',
-    });
-    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: convergeRoundIndex });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      // A later retry of the final answer reads from here whether the rest of the team's work was whole.
-      payload: { round: convergeRound, degraded: handle.degraded },
+    // A later retry of the final answer reads `degraded` to see whether the rest of the work was whole.
+    const convergeRound = this.openTeamRound(handle, nextRound++, 'team_converge', {
+      degraded: handle.degraded,
     });
 
     // Agents that failed earlier in the run are asked last.
@@ -4621,37 +5007,10 @@ export class OrchestrationEngine {
     if (convergeOutcome.agentId !== lead) handle.degraded = true;
 
     if (handle.abortController.signal.aborted || convergeOutcome.aborted) {
-      this.repo.updateRoundStatus(convergeRound.id, 'aborted');
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.completed',
-        payload: {
-          roundId: convergeRound.id,
-          roundIndex: convergeRoundIndex,
-          roundKind: 'team_converge',
-          status: 'aborted',
-        },
-      });
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
+      return this.finishStoppedTeam(handle, convergeRound);
     }
 
-    this.repo.updateRoundStatus(convergeRound.id, convergeOutcome.ok ? 'completed' : 'failed');
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: {
-        roundId: convergeRound.id,
-        roundIndex: convergeRoundIndex,
-        roundKind: 'team_converge',
-        status: convergeOutcome.ok ? 'completed' : 'failed',
-      },
-    });
+    this.closeTeamRound(handle, convergeRound, convergeOutcome.ok ? 'completed' : 'failed');
 
     if (!convergeOutcome.ok) {
       handle.degraded = true;
@@ -5450,6 +5809,8 @@ export class OrchestrationEngine {
             ? opts.transformVerdict(extracted.verdict)
             : extracted.verdict;
         trailer = parsedVerdict;
+      } else if (opts.message.kind === 'subtask') {
+        ({ cleanText, notes: trailer } = extractTeamNotes(content));
       } else if (opts.message.kind === 'team_plan') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(
           content,
@@ -6223,6 +6584,8 @@ export class OrchestrationEngine {
         );
       }
       const inputs: SubtaskInputs = { inputs: [], missingInputs: team.unavailable(item.subtaskId) };
+      const unfinished = team.unfinishedBefore(existing);
+      if (unfinished) inputs.unfinished = unfinished;
       const planned = team.plan.subtasks.find((st) => st.id === item.subtaskId);
       for (const other of team.items) {
         if (!planned?.dependsOn.includes(other.subtaskId)) continue;
@@ -6231,7 +6594,8 @@ export class OrchestrationEngine {
         else inputs.missingInputs.push(describeMissingInput(other, 'it failed.'));
       }
       if (existing.kind === 'team_revision' && draft) {
-        inputs.revision = { draft, reviews: team.reviews, patches: team.patches };
+        const drafts = team.items.flatMap((i) => team.drafts.get(i.id) ?? []);
+        inputs.revision = { draft, sections: drafts, reviews: team.reviews, patches: team.patches };
       }
       return {
         ...this.buildSubtaskTurn(notes, thread, team, item, agentId, inputs),
@@ -6240,6 +6604,18 @@ export class OrchestrationEngine {
           const ok = outcome.ok && outcome.cleanText.trim().length > 0;
           this.finishSubtask(ref, item, outcome.message, ok);
           if (ok) this.suggestNewFinalAnswer(ref);
+        },
+      };
+    }
+
+    if (existing.kind === 'team_answer') {
+      const drafts = team.items.flatMap((item) => team.drafts.get(item.id) ?? []);
+      const questions = team.questions.filter((q) => q.to === agentId);
+      if (questions.length === 0) throw this.retryRefused('These questions were not saved.');
+      return {
+        ...this.buildAnswerTurn(notes, thread, team, drafts, questions, agentId),
+        finished: (outcome) => {
+          if (this.recordAnswers(ref, questions, outcome).length > 0) this.suggestNewFinalAnswer(ref);
         },
       };
     }
@@ -6323,9 +6699,14 @@ export class OrchestrationEngine {
       if (item && typeof messageId === 'string') itemOf.set(messageId, item);
     };
     let participants = run.selectedAgents;
+    const takenAway = new Set<unknown>();
     for (const { type, payload } of this.repo.listEventsForRun(run.id)) {
       if (type === 'team.plan' && Array.isArray(payload.participants)) {
         participants = payload.participants as ProviderId[];
+      }
+      if (type === 'team.subtask.reassigned' && payload.by === 'user') {
+        takenAway.add(payload.stoppedMessageId);
+        participants = dedupeProviders([...participants, payload.to as ProviderId]);
       }
       if (type === 'team.subtask.started' || type === 'team.subtask.done') {
         link(payload.messageId, payload.workItemId);
@@ -6350,7 +6731,12 @@ export class OrchestrationEngine {
       const item = itemOf.get(m.id);
       const text = m.content.trim() ? m.content : null;
       if (m.kind === 'subtask' && item && text) {
-        const section: TeamSection = { item: { ...item, owner: agentId }, text, citations };
+        const section: TeamSection = {
+          item: { ...item, owner: agentId },
+          text,
+          citations,
+          notes: parseTeamNotes(m.parsedVerdictJson),
+        };
         drafts.set(item.id, section);
         sections.set(item.id, section);
       } else if (m.kind === 'team_revision' && item && text) {
@@ -6359,6 +6745,7 @@ export class OrchestrationEngine {
           text,
           revised: true,
           citations: uniteCitations(sections.get(item.id)?.citations, citations),
+          notes: sections.get(item.id)?.notes ?? null,
         });
       } else if (m.kind === 'team_review') {
         const review = parseTeamReviewSafe(m.parsedVerdictJson);
@@ -6366,22 +6753,38 @@ export class OrchestrationEngine {
       }
     }
     const removed = all.filter((item) => item.status === 'skipped');
-    const written = parseTeamPlanSafe(messages.find((m) => m.kind === 'team_plan')?.parsedVerdictJson);
+    const written = parseTeamPlanSafe(
+      messages.find((m) => m.kind === 'team_plan' && m.status === 'completed')?.parsedVerdictJson,
+    );
     const reviewed = items.flatMap((item) => (drafts.get(item.id) ?? sections.get(item.id))?.item ?? []);
     return {
       plan,
       items,
       leftOut: removed.map((item) => item.title),
+      questions: this.repo.listTeamQuestions(run.threadId).filter((q) => q.runId === run.id),
       unavailable: (subtaskId) =>
         written
           ? unavailableInputs(
-              { ...written, subtasks: written.subtasks.slice(0, MAX_COLLAB_WORK_ITEMS) },
+              { ...written, subtasks: written.subtasks.slice(0, maxTeamParts(participants.length)) },
               removed.map((item) => item.subtaskId),
               subtaskId,
             )
           : [],
       participants,
       itemOf,
+      unfinishedBefore: (message) => {
+        const earlier = messages.slice(0, messages.findIndex((m) => m.id === message.id));
+        const draft = earlier.findLast(
+          (m) =>
+            takenAway.has(m.id) &&
+            m.kind === message.kind &&
+            itemOf.get(m.id)?.id === itemOf.get(message.id)?.id &&
+            m.content.trim().length > 0,
+        );
+        return draft?.agentId
+          ? { author: draft.agentId, text: draft.content, citations: draft.citations }
+          : undefined;
+      },
       drafts,
       sections,
       reviews: [...reviews.values()],

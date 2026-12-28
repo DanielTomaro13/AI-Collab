@@ -20,6 +20,7 @@ import {
   type WorkItemRecord,
 } from '../../shared/types.js';
 import { ERROR_CODES } from '../../shared/errors.js';
+import type { TeamQuestion } from '../../shared/workload.js';
 import { describeLatestActivity } from './access.js';
 import { countWords, visibleText } from './readable.js';
 
@@ -145,6 +146,7 @@ export const TASK_CLASS_LABELS: Record<TaskClass, string> = {
 export const COLLABORATE_PHASES = [
   'plan',
   'specialists',
+  'answers',
   'review',
   'revision',
   'converge',
@@ -156,6 +158,7 @@ export type CollaborateUiPhase = (typeof COLLABORATE_PHASES)[number];
 export const COLLABORATE_PHASE_LABELS: Record<CollaborateUiPhase, string> = {
   plan: 'making a plan',
   specialists: 'writing',
+  answers: "answering each other's questions",
   review: "checking each other's work",
   revision: 'fixing what was found',
   converge: 'writing the final answer',
@@ -486,6 +489,7 @@ export function deriveCollaboratePhase(
   if (streaming?.kind === 'team_converge' || streaming?.kind === 'reply') return 'converge';
   if (streaming?.kind === 'team_revision') return 'revision';
   if (streaming?.kind === 'team_review') return 'review';
+  if (streaming?.kind === 'team_answer') return 'answers';
   if (streaming?.kind === 'subtask') return 'specialists';
   if (workItems.some((item) => item.runId === run.id && item.status === 'running')) {
     return 'specialists';
@@ -498,6 +502,7 @@ export function deriveCollaboratePhase(
   if (kind === 'team_revision') return 'revision';
   if (kind === 'team_converge') return 'converge';
   if (kind === 'team_review') return 'review';
+  if (kind === 'team_answer') return 'answers';
   if (kind === 'subtask') return 'specialists';
   if (kind === 'team_plan' || kind === 'direct') return kind === 'direct' ? 'converge' : 'plan';
   if (messages.some((m) => m.kind === 'team_converge')) return 'converge';
@@ -574,19 +579,36 @@ function unfinishedInputs(
     .map((other) => other.title);
 }
 
-/** The agent that failed at a subtask before its present owner took it over. */
+/** The agent that failed at a subtask, or had to give it away, before its present owner took it over. */
 export function takenOverFrom(item: WorkItemRecord, messages: MessageRecord[]): ProviderId | null {
   const failed = messages.find(
     (m) =>
       m.kind === 'subtask' &&
-      m.status === 'error' &&
+      (m.status === 'error' || m.status === 'aborted') &&
       m.stepRoleLabel === item.role &&
       m.agentId !== item.owner,
   );
   return failed?.agentId ?? null;
 }
 
+/** The part an agent was writing when the user gave it to somebody else. */
+function handedOver(message: MessageRecord | null, runItems: WorkItemRecord[]): WorkItemRecord | null {
+  if (message?.kind !== 'subtask' || message.status !== 'aborted') return null;
+  return (
+    runItems.find((i) => i.role === message.stepRoleLabel && i.owner !== message.agentId) ?? null
+  );
+}
+
+/** What an agent answers its teammates: `Answering Claude: “Which permit?”`. */
+function describeAnswering(verb: string, agentId: ProviderId, questions: TeamQuestion[]): string {
+  const asked = questions.filter((q) => q.to === agentId);
+  if (asked.length === 0) return `${verb} a question from a teammate`;
+  return `${verb} ${asked.map((q) => `${AGENT_META[q.from].name}: “${q.question}”`).join(' ')}`;
+}
+
 function describeRowStep(opts: {
+  agentId: ProviderId;
+  questions: TeamQuestion[];
   status: TeamAgentLiveStatus;
   item: WorkItemRecord | undefined;
   latest: MessageRecord | null;
@@ -594,7 +616,7 @@ function describeRowStep(opts: {
   runItems: WorkItemRecord[];
   messages: MessageRecord[];
 }): string {
-  const { status, item, latest, waitsFor, runItems, messages } = opts;
+  const { agentId, questions, status, item, latest, waitsFor, runItems, messages } = opts;
   if (status === 'waiting') return `Waiting for ${waitsFor.join(', ')}`;
   const section = item ? `“${item.title}”` : 'its part';
 
@@ -605,6 +627,8 @@ function describeRowStep(opts: {
         return 'Making the plan';
       case 'team_review':
         return "Checking the others' work";
+      case 'team_answer':
+        return describeAnswering('Answering', agentId, questions);
       case 'team_revision':
         return `Fixing ${section}`;
       case 'team_converge':
@@ -618,18 +642,24 @@ function describeRowStep(opts: {
   if (status === 'done') {
     if (latest?.kind === 'team_plan' && !item) return 'Made the plan';
     if (latest?.kind === 'team_review') return "Checked the others' work";
+    if (latest?.kind === 'team_answer') return describeAnswering('Answered', agentId, questions);
+    const open = questions.find((q) => q.from === agentId && q.answer === null);
+    if (open) return `Asked ${AGENT_META[open.to].name}: “${open.question}”`;
     if (latest?.kind === 'team_converge' || latest?.kind === 'reply') return 'Wrote the final answer';
     return `Finished ${section}`;
   }
   if (status === 'error') {
     if (latest?.status === 'aborted') return 'Stopped';
     if (latest?.kind === 'team_review') return 'Could not check the work';
+    if (latest?.kind === 'team_answer') return 'Could not answer a teammate';
     if (latest?.kind === 'team_converge') return 'Could not write the final answer';
     const heir = runItems.find((i) => i.role === latest?.stepRoleLabel && i.owner !== latest?.agentId);
     return heir
       ? `Could not finish “${heir.title}”. ${AGENT_META[heir.owner].name} took it over.`
       : `Could not finish ${section}`;
   }
+  const given = handedOver(latest, runItems);
+  if (given && item?.status !== 'pending') return `Gave “${given.title}” to ${AGENT_META[given.owner].name}`;
   return item ? `Next: ${section}` : 'Waiting for the next step';
 }
 
@@ -638,8 +668,10 @@ export function buildTeamAgentRows(opts: {
   messages: MessageRecord[];
   workItems: WorkItemRecord[];
   phase: CollaborateUiPhase;
+  questions?: TeamQuestion[];
 }): TeamAgentRowModel[] {
   const { run, messages, workItems, phase } = opts;
+  const questions = (opts.questions ?? []).filter((q) => q.runId === run.id);
   const plan = parseTeamPlan(run.planJson);
   // Skipped parts were left out of the plan: nobody works on them.
   const runItems = workItems.filter((item) => item.runId === run.id && item.status !== 'skipped');
@@ -667,6 +699,7 @@ export function buildTeamAgentRows(opts: {
     if (live) status = 'streaming';
     else if (waitsFor.length > 0) status = 'waiting';
     else if (item && (phase === 'plan' || phase === 'specialists')) status = workItemStatusToLive(item.status);
+    else if (handedOver(latest, runItems)) status = 'queued';
     else if (latest) status = messageStatusToLive(latest.status);
     else if (item) status = workItemStatusToLive(item.status);
 
@@ -691,7 +724,7 @@ export function buildTeamAgentRows(opts: {
               ? 'Final answer'
               : AGENT_META[agentId].name),
       status,
-      step: describeRowStep({ status, item, latest, waitsFor, runItems, messages }),
+      step: describeRowStep({ agentId, questions, status, item, latest, waitsFor, runItems, messages }),
       snippet: status === 'waiting' ? `Waiting for ${waitsFor.join(', ')}` : firstLineSnippet(text),
       activity: live ? describeLatestActivity(live) : null,
       startedAt: live?.createdAt ?? (status === 'streaming' ? (item?.updatedAt ?? null) : null),
