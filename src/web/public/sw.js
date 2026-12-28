@@ -99,6 +99,10 @@ async function cachedShell() {
   return (await savedShell()) || new Response('Offline', { status: 503, statusText: 'Offline' });
 }
 
+// A Mac that sleeps never answers. Safari opens only six connections to one address, so requests
+// that wait for ever would keep the app from reaching the Mac once it is awake.
+const giveUpAfter = (ms) => AbortSignal.timeout(ms);
+
 async function openShell(fromNetwork) {
   const late = new Promise((resolve) => setTimeout(resolve, NAVIGATION_WAIT_MS));
   try {
@@ -145,7 +149,7 @@ self.addEventListener('fetch', (event) => {
   // The update checker asks for the page itself and must see what the server has now.
   if (req.mode !== 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
     event.respondWith(
-      fetch(req, { cache: 'no-store' })
+      fetch(req, { cache: 'no-store', signal: giveUpAfter(30_000) })
         .then((res) => {
           event.waitUntil(storeShell(res.clone()));
           return res;
@@ -157,7 +161,7 @@ self.addEventListener('fetch', (event) => {
 
   // Opening the app: the server's page when it answers soon, the saved one when it does not.
   if (req.mode === 'navigate') {
-    const fromNetwork = fetch(req, { cache: 'no-store' });
+    const fromNetwork = fetch(req, { cache: 'no-store', signal: giveUpAfter(30_000) });
     event.waitUntil(
       fromNetwork.then((res) => storeShell(res.clone())).catch(() => undefined)
     );
@@ -179,8 +183,12 @@ self.addEventListener('fetch', (event) => {
       // A previous SPA fallback could cache index.html under a hashed .js URL.
       // Never reuse that HTML as a script/style/asset response.
       const usableCached = cached && !cachedType.startsWith('text/html') ? cached : undefined;
+      // Hashed Vite assets never change under the same name, so the saved one needs no request.
+      if (usableCached && url.pathname.startsWith('/assets/')) return usableCached;
 
-      const networkFetch = fetch(req)
+      // The icons and the manifest keep their names when they change: the network goes first.
+      // A script that is not saved yet may take its time on a slow connection.
+      return fetch(req, usableCached ? { signal: giveUpAfter(5_000) } : {})
         .then((res) => {
           const contentType = (res.headers.get('content-type') || '').toLowerCase();
           const isHtml = contentType.startsWith('text/html');
@@ -191,10 +199,6 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => usableCached || new Response('', { status: 504 }));
-
-      // Hashed Vite assets are immutable; cache-first is safe when index.html is fresh. The icons and
-      // the manifest keep their names when they change, so they come from the network first.
-      return (url.pathname.startsWith('/assets/') && usableCached) || networkFetch;
     })
   );
 });
