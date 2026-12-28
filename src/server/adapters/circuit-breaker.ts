@@ -1,5 +1,6 @@
 import { ERROR_CODES } from '../../shared/errors.js';
-import type { CircuitState, ProviderId } from '../../shared/types.js';
+import { describeNotReady } from '../../shared/readiness.js';
+import type { CircuitState, LeftOut, ProviderId } from '../../shared/types.js';
 import type { ProviderCircuitRecord } from '../db/repo.js';
 
 export interface CircuitStateStore {
@@ -8,6 +9,9 @@ export interface CircuitStateStore {
     record: Omit<ProviderCircuitRecord, 'updatedAt'> & { updatedAt?: number },
   ): ProviderCircuitRecord;
 }
+
+const say = (agent: ProviderId, why: LeftOut['why'], untilMs?: number | null) =>
+  `${describeNotReady({ agent, why, untilMs: untilMs ?? undefined })}.`;
 
 export interface CircuitBreakerOptions {
   /** Number of consecutive infra/timeout failures before opening `open_infra` (default: 3). */
@@ -164,7 +168,7 @@ export class ProviderCircuitBreaker {
             allowed: false,
             state: 'half_open',
             code: ERROR_CODES.CIRCUIT_OPEN,
-            message: `Provider ${provider} is currently running a half-open health probe.`,
+            message: say(provider, 'rest'),
             resetsAtMs: current.resetsAtMs,
             cooldownUntilMs: current.cooldownUntilMs,
           };
@@ -181,9 +185,7 @@ export class ProviderCircuitBreaker {
           allowed: false,
           state: 'open_quota',
           code: current.lastErrorCode ?? ERROR_CODES.CLI_SUBSCRIPTION_CAP,
-          message: current.resetsAtMs
-            ? `Provider ${provider} reached its subscription quota window until ${new Date(current.resetsAtMs).toISOString()}.`
-            : `Provider ${provider} reached its subscription quota window.`,
+          message: say(provider, 'limit', current.resetsAtMs),
           resetsAtMs: current.resetsAtMs,
           cooldownUntilMs: current.cooldownUntilMs,
         };
@@ -193,7 +195,7 @@ export class ProviderCircuitBreaker {
           allowed: false,
           state: 'open_auth',
           code: current.lastErrorCode ?? ERROR_CODES.CLI_AUTH_EXPIRED,
-          message: `Provider ${provider} authentication is expired or invalid and requires re-login.`,
+          message: say(provider, 'login'),
           resetsAtMs: null,
           cooldownUntilMs: null,
         };
@@ -203,9 +205,7 @@ export class ProviderCircuitBreaker {
           allowed: false,
           state: 'open_infra',
           code: ERROR_CODES.CIRCUIT_OPEN,
-          message: current.cooldownUntilMs
-            ? `Provider ${provider} circuit is open after repeated failures until ${new Date(current.cooldownUntilMs).toISOString()}.`
-            : `Provider ${provider} circuit is open after repeated failures.`,
+          message: say(provider, 'rest', current.cooldownUntilMs),
           resetsAtMs: null,
           cooldownUntilMs: current.cooldownUntilMs,
         };
@@ -261,9 +261,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'open_quota',
         code: stored.lastErrorCode ?? ERROR_CODES.CLI_SUBSCRIPTION_CAP,
-        message: deadline
-          ? `Provider ${provider} reached its subscription quota window until ${new Date(deadline).toISOString()}.`
-          : `Provider ${provider} reached its subscription quota window.`,
+        message: say(provider, 'limit', deadline),
         resetsAtMs: stored.resetsAtMs,
         cooldownUntilMs: stored.cooldownUntilMs,
       };
@@ -283,7 +281,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'open_auth',
         code: stored.lastErrorCode ?? ERROR_CODES.CLI_AUTH_EXPIRED,
-        message: `Provider ${provider} authentication is expired or invalid and requires re-login.`,
+        message: say(provider, 'login'),
         resetsAtMs: null,
         cooldownUntilMs: null,
       };
@@ -296,7 +294,7 @@ export class ProviderCircuitBreaker {
             allowed: false,
             state: 'half_open',
             code: ERROR_CODES.CIRCUIT_OPEN,
-            message: `Provider ${provider} is already running a half-open recovery probe.`,
+            message: say(provider, 'rest'),
             resetsAtMs: null,
             cooldownUntilMs: stored.cooldownUntilMs,
           };
@@ -323,9 +321,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'open_infra',
         code: ERROR_CODES.CIRCUIT_OPEN,
-        message: stored.cooldownUntilMs
-          ? `Provider ${provider} circuit is open after repeated failures until ${new Date(stored.cooldownUntilMs).toISOString()}.`
-          : `Provider ${provider} circuit is open after repeated failures.`,
+        message: say(provider, 'rest', stored.cooldownUntilMs),
         resetsAtMs: null,
         cooldownUntilMs: stored.cooldownUntilMs,
       };
@@ -337,7 +333,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'half_open',
         code: ERROR_CODES.CIRCUIT_OPEN,
-        message: `Provider ${provider} is already running a half-open recovery probe.`,
+        message: say(provider, 'rest'),
         resetsAtMs: null,
         cooldownUntilMs: null,
       };

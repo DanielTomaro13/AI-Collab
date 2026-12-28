@@ -360,6 +360,16 @@ export const RouteDecisionTeamPlanItemSchema = z.object({
 });
 export type RouteDecisionTeamPlanItem = z.infer<typeof RouteDecisionTeamPlanItemSchema>;
 
+export const NOT_READY_REASONS = ['limit', 'login', 'rest', 'missing', 'broken', 'pictures'] as const;
+
+/** An agent that was asked for or chosen but does not answer, and why. */
+export const LeftOutSchema = z.object({
+  agent: ProviderIdSchema,
+  why: z.enum(NOT_READY_REASONS),
+  untilMs: z.number().optional(),
+});
+export type LeftOut = z.infer<typeof LeftOutSchema>;
+
 export const RouteDecisionSchema = z.object({
   policy: RoutingPolicySchema,
   outcome: z.enum(ROUTE_OUTCOMES),
@@ -372,6 +382,10 @@ export const RouteDecisionSchema = z.object({
   source: RouteSourceSchema,
   reason: z.string().min(1).max(240),
   teamPlan: z.array(RouteDecisionTeamPlanItemSchema).max(8).optional(),
+  /** Agents the owner asked for that cannot take part. */
+  leftOut: z.array(LeftOutSchema).max(MAX_AGENTS_PER_RUN).optional(),
+  /** The agent Auto chose first, when another one answers in its place. */
+  insteadOf: LeftOutSchema.optional(),
 });
 export type RouteDecision = z.infer<typeof RouteDecisionSchema>;
 

@@ -1,4 +1,5 @@
 import type { ProviderId } from './types.js';
+import { PROVIDER_DISPLAY_NAMES, formatMoment } from './wording.js';
 
 export const ERROR_CODES = {
   CLI_NOT_FOUND: 'CLI_NOT_FOUND',
@@ -97,16 +98,7 @@ export function getLoginCommand(provider?: ProviderId): string {
 }
 
 export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: number): string {
-  const name =
-    provider === 'antigravity'
-      ? 'Antigravity'
-      : provider === 'claude'
-        ? 'Claude'
-        : provider === 'grok'
-          ? 'Grok'
-          : provider === 'codex'
-            ? 'ChatGPT'
-            : 'The agent';
+  const name = provider ? PROVIDER_DISPLAY_NAMES[provider] : 'The agent';
 
   switch (code) {
     case ERROR_CODES.CLI_NOT_FOUND:
@@ -118,12 +110,10 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
       return `Run \`${getLoginCommand(provider)}\` on your Mac to log in, then tap Retry.`;
     case ERROR_CODES.CLI_SUBSCRIPTION_CAP: {
       if (provider === 'codex') {
-        const until = resetsAtMs ? `until ${new Date(resetsAtMs).toLocaleString()}` : 'for the limit to reset';
+        const until = resetsAtMs ? `until ${formatMoment(resetsAtMs)}` : 'for the limit to reset';
         return `Wait ${until}, or ask another agent. Your ChatGPT account page shows what your plan includes.`;
       }
-      const when = resetsAtMs
-        ? ` (${new Date(resetsAtMs).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })})`
-        : '';
+      const when = resetsAtMs ? ` (${formatMoment(resetsAtMs)})` : '';
       return `${name} can answer again when its limit resets${when}. Until then, ask another agent.`;
     }
     case ERROR_CODES.API_KEY_MISSING:
@@ -136,6 +126,14 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
       return `${name} did not accept this message. If it is very long, shorten it or start a new conversation.`;
     case ERROR_CODES.API_RATE_LIMITED:
       return `${name} is getting too many requests. Wait a moment, then tap Retry.`;
+    case ERROR_CODES.CIRCUIT_OPEN: {
+      const until = resetsAtMs && resetsAtMs > Date.now() ? formatMoment(resetsAtMs) : '';
+      return until
+        ? `${name} failed several times and takes a short break. Tap Retry after ${until}, or ask another agent.`
+        : `${name} failed several times and took a short break. Tap Retry, or ask another agent.`;
+    }
+    case ERROR_CODES.PROVIDER_UNAVAILABLE:
+      return 'Ask another agent instead.';
     case ERROR_CODES.CLI_PARSE_ERROR:
       return `${name} replied in a way AI-Collab could not read. Tap Retry. If it keeps happening, update the CLI on your Mac.`;
     case ERROR_CODES.CLI_MODEL_UNAVAILABLE:

@@ -9,6 +9,7 @@ import {
   type ProviderId,
   type TransportMode,
 } from '../../shared/types.js';
+import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { probeSeatbelt } from '../sandbox/seatbelt.js';
@@ -327,7 +328,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `API fallback key is not configured for ${provider}.`,
+        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
       };
     }
 
@@ -336,7 +337,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `API key is not configured for ${provider}.`,
+        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
       };
     }
 
@@ -352,7 +353,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: status.code ?? ERROR_CODES.CIRCUIT_OPEN,
-        message: status.message ?? `Provider ${provider} is temporarily unavailable.`,
+        message: status.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
         ...(status.resetsAtMs !== null ? { resetsAtMs: status.resetsAtMs } : {}),
       };
     }
@@ -362,7 +363,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.CLI_NOT_FOUND,
-        message: 'ChatGPT is not set up on this Mac.',
+        message: 'ChatGPT is not set up on your Mac.',
       };
     }
 
@@ -391,7 +392,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.API_KEY_MISSING,
-          message: `API key is not configured for ${provider}.`,
+          message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
           retryable: false,
         };
         return;
@@ -418,7 +419,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
           yield {
             type: 'error',
             code: check.code ?? ERROR_CODES.CIRCUIT_OPEN,
-            message: check.message ?? `Provider ${provider} circuit is open.`,
+            message: check.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
             retryable: false,
             ...(check.resetsAtMs !== null ? { resetsAtMs: check.resetsAtMs } : {}),
           };
@@ -444,7 +445,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-          message: `${provider} cannot receive image attachments on the ${activeAdapter.transport} transport.`,
+          message: `${PROVIDER_DISPLAY_NAMES[provider]} cannot look at pictures.`,
           retryable: false,
         };
         return;
@@ -465,7 +466,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       yield {
         type: 'error',
         code: ERROR_CODES.RUN_ABORTED,
-        message: err instanceof Error ? err.message : `Aborted while queued for ${provider}.`,
+        message: err instanceof Error ? err.message : `Stopped while waiting for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
         retryable: false,
       };
       return;

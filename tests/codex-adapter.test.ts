@@ -601,7 +601,7 @@ describe('ChatGPT that is not set up', () => {
     const { deps } = setup(null);
     await expect(routePrompt(deps, { ...ask, ...input })).rejects.toMatchObject({
       status: 422,
-      message: 'ChatGPT is not set up on this Mac.',
+      message: 'ChatGPT is not set up on your Mac.',
       actionHint: expect.stringContaining('npm run codex:login'),
     });
   });

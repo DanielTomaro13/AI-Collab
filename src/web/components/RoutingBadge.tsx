@@ -22,7 +22,6 @@ export function RoutingBadge({
 }: RoutingBadgeProps) {
   if (!shouldShowRoutingBadge(run)) return null;
   const label = formatRoutingBadgeLabel(run);
-  if (!label) return null;
 
   const completed = run.status === 'completed' || run.status === 'completed_degraded';
   const healthyCount = countHealthyProviders(providers);
@@ -33,10 +32,11 @@ export function RoutingBadge({
     Boolean(onEscalate);
   const showEscalateHint =
     completed && escalateAvailable && healthyCount < 2 && Boolean(onEscalate);
+  if (!label && !canEscalate && !showEscalateHint) return null;
 
   return (
     <div className="routing-badge" role="status">
-      <span className="routing-badge-label">{label}</span>
+      {label && <span className="routing-badge-label">{label}</span>}
       {canEscalate && (
         <button
           type="button"

@@ -553,7 +553,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'Antigravity CLI chat-only transport cannot receive image attachments.',
+        message: 'Antigravity cannot look at pictures.',
         retryable: false,
       };
       return;

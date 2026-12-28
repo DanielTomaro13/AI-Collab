@@ -2315,6 +2315,14 @@ button:disabled {
   }
 }
 
+/* Who was asked for but does not answer */
+.stand-in-line {
+  margin: 0;
+  font-size: calc(13 * var(--px));
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
 /* Auto routing badge + escalate */
 .routing-badge {
   display: flex;
@@ -2335,9 +2343,6 @@ button:disabled {
   font-weight: 650;
   color: var(--text-primary);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .routing-escalate-btn {
