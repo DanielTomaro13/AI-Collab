@@ -881,6 +881,11 @@ export class OrchestrationEngine {
       selectedAgents: opts.selectedAgents,
     });
 
+    const wantsRelay = routingPolicy === 'manual' && (opts.mode ?? thread.defaultMode) === 'relay';
+    if (wantsRelay && opts.attachments?.length && !parsedMentions.mentionedAgents) {
+      this.assertStarterSeesPictures(opts.relayConfig?.[0] ?? thread.relayConfig[0]);
+    }
+
     const routeDecision = await routePrompt(
       { config: this.config, repo: this.repo, adapters: this.adapters },
       {
@@ -7202,6 +7207,19 @@ export class OrchestrationEngine {
     const hitLimit = overApi && outputTokens >= (request.maxOutputTokens ?? Infinity);
     if (!finished || failed || hitLimit || request.signal.aborted) return null;
     return text.trim() || null;
+  }
+
+  /** Only the first step of a relay gets the pictures; the others get what was written before them. */
+  private assertStarterSeesPictures(starter: RelayStepConfig | undefined): void {
+    const id = starter?.agentId;
+    if (!id || this.adapters.getCapabilities(id).supportsImages || this.adapters.hasApiFallback(id)) return;
+    throw new AppError({
+      code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+      message: `${PROVIDER_DISPLAY_NAMES[id]} starts but cannot look at pictures. Let another agent start.`,
+      status: 422,
+      provider: id,
+      retryable: false,
+    });
   }
 
   /** Paid API use only: the daily limit never stops work that stays on subscriptions. */

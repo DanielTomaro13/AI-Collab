@@ -477,7 +477,11 @@ describe('model that ends its reply without an answer', () => {
     const deps = {
       config,
       adapters: registry,
-      repo: { listRuns: () => [], listUsageWindows: () => [] } as unknown as Repository,
+      repo: {
+        listRuns: () => [],
+        listUsageWindows: () => [],
+        getDailySpend: () => ({ costUsd: 0 }),
+      } as unknown as Repository,
     };
     let classifierCalls = 0;
     vi.stubGlobal('fetch', async (url: string) => {

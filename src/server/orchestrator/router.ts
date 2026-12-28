@@ -511,6 +511,14 @@ function excerptForClassifier(prompt: string): string {
   return `${prompt.slice(0, CLASSIFIER_HEAD_CHARS)}\n[... middle omitted ...]\n${prompt.slice(-CLASSIFIER_TAIL_CHARS)}`;
 }
 
+/** Whether the daily limit is used up and a call to this agent may go through its paid API. */
+function overDailyLimit({ config, repo, adapters }: RouterDeps, id: ProviderId): boolean {
+  if (config.maxDailyCostUsd <= 0 || repo.getDailySpend().costUsd < config.maxDailyCostUsd) return false;
+  return (
+    adapters.getConfiguredTransport(id) === 'api' || (config.autoApiFallback && adapters.hasApiFallback(id))
+  );
+}
+
 async function classifyWithLlm(opts: {
   deps: RouterDeps;
   prompt: string;
@@ -525,7 +533,7 @@ async function classifyWithLlm(opts: {
   const classifier = FALLBACK_ORDER.map((id) => healthy.find((h) => h.id === id)).find(
     (h) => h?.health.capabilities.supportsJsonSchema,
   );
-  if (!classifier || !deps.config.routerLlmEnabled) {
+  if (!classifier || !deps.config.routerLlmEnabled || overDailyLimit(deps, classifier.id)) {
     return RouteDecisionSchema.parse({
       ...heuristic.decision,
       policy: 'auto',
