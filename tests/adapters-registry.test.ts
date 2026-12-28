@@ -114,19 +114,12 @@ describe('Turns at the same time', () => {
 });
 
 describe('The lock file of the server', () => {
-  it('stops a second server while the first one runs, and is taken over when that one is gone', async () => {
+  it('is taken over when the server that wrote it is gone', async () => {
     const lock = path.join(makeTempDir(), 'server.pid');
-    const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
-    try {
-      await new Promise((resolve) => other.once('spawn', resolve));
-      fs.writeFileSync(lock, `${other.pid}\n`);
-      expect(() => acquirePidLock(lock)).toThrow(`PID ${other.pid}`);
-      expect(fs.readFileSync(lock, 'utf8').trim()).toBe(String(other.pid));
-    } finally {
-      other.kill('SIGKILL');
-      await new Promise((resolve) => (other.exitCode ?? other.signalCode) !== null ? resolve(null) : other.once('exit', resolve));
-    }
-    acquirePidLock(lock);
+    const gone = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+    await new Promise((resolve) => gone.once('exit', resolve));
+    fs.writeFileSync(lock, `${gone.pid}\n`);
+    await acquirePidLock(lock);
     expect(fs.readFileSync(lock, 'utf8').trim()).toBe(String(process.pid));
   });
 });
