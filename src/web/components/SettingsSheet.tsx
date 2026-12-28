@@ -20,6 +20,7 @@ import {
 import { useSheet } from '../lib/hooks.js';
 import { AccessSettings } from './AccessSettings.js';
 import { AgentMark } from './AgentMark.js';
+import { TabStrip } from './Choices.js';
 import { ConfirmButton } from './ConfirmButton.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
@@ -34,11 +35,11 @@ const THEME_LABELS: Record<ThemePref, string> = {
   light: 'Light',
 };
 
-const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
-  { id: 'general', label: 'General' },
-  { id: 'access', label: 'Access' },
-  { id: 'devices', label: 'Phone & Devices' },
-  { id: 'tokens', label: 'Shortcuts' },
+const TABS: ReadonlyArray<{ value: SettingsTab; label: string }> = [
+  { value: 'general', label: 'General' },
+  { value: 'access', label: 'Access' },
+  { value: 'devices', label: 'Phone & Devices' },
+  { value: 'tokens', label: 'Shortcuts' },
 ];
 
 const NOT_CHANGED = 'Could not save that. Nothing was changed.';
@@ -291,24 +292,13 @@ export function SettingsSheet({
       </div>
 
       <div className="sheet-body">
-        <div
-          className="segmented-control settings-tabs"
-          role="tablist"
-          aria-label="Settings sections"
-        >
-          {TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={tab === id ? 'segmented-btn active' : 'segmented-btn'}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <TabStrip
+          label="Settings sections"
+          className="settings-tabs"
+          tabs={TABS}
+          value={tab}
+          onChange={setTab}
+        />
 
         {tab === 'access' && (
           <AccessSettings

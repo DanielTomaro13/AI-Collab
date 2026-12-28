@@ -1,5 +1,67 @@
 import { useId, type KeyboardEvent, type ReactNode } from 'react';
 
+const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
+/** Where the arrow keys, Home and End lead from here, or nothing for every other key. */
+function nextIndex(key: string, at: number, count: number): number | null {
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  const step = STEPS[key];
+  return step ? (at + step + count) % count : null;
+}
+
+interface TabStripProps<T extends string> {
+  label: string;
+  tabs: ReadonlyArray<{ value: T; label: ReactNode }>;
+  value: T;
+  onChange: (value: T) => void;
+  /** `agents` is a row of pills that scrolls, for names next to each other. */
+  look?: 'segmented' | 'agents';
+  className?: string;
+}
+
+/** Tabs that are one stop for the Tab key and moved through with the arrow keys. */
+export function TabStrip<T extends string>({
+  label,
+  tabs,
+  value,
+  onChange,
+  look = 'segmented',
+  className = '',
+}: TabStripProps<T>) {
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const next = nextIndex(e.key, tabs.findIndex((t) => t.value === value), tabs.length);
+    if (next === null) return;
+    e.preventDefault();
+    onChange(tabs[next]!.value);
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+  };
+
+  const tabClass = look === 'agents' ? 'agent-tab-btn' : 'segmented-btn';
+  return (
+    <div
+      className={`${look === 'agents' ? 'agent-tabs' : 'segmented-control'} ${className}`.trim()}
+      role="tablist"
+      aria-label={label}
+      onKeyDown={handleKeyDown}
+    >
+      {tabs.map((tab) => (
+        <button
+          key={tab.value}
+          type="button"
+          role="tab"
+          aria-selected={tab.value === value}
+          tabIndex={tab.value === value ? 0 : -1}
+          className={tab.value === value ? `${tabClass} active` : tabClass}
+          onClick={() => onChange(tab.value)}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 interface SegmentedChoiceProps<T extends string> {
   label: string;
   options: ReadonlyArray<{ value: T; label: string }>;
@@ -15,11 +77,9 @@ export function SegmentedChoice<T extends string>({
   onChange,
 }: SegmentedChoiceProps<T>) {
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (!step) return;
+    const next = nextIndex(e.key, options.findIndex((o) => o.value === value), options.length);
+    if (next === null) return;
     e.preventDefault();
-    const at = options.findIndex((o) => o.value === value);
-    const next = (at + step + options.length) % options.length;
     onChange(options[next]!.value);
     e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
   };
