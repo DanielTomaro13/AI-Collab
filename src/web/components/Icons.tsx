@@ -236,6 +236,14 @@ export function WarningIcon({ size = 16, className }: IconProps) {
   );
 }
 
+export function ExpandIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
+    </LineIcon>
+  );
+}
+
 export function ChevronIcon({ size = 16, className }: IconProps) {
   return (
     <LineIcon size={size} className={className}>

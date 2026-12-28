@@ -6,6 +6,7 @@ import type {
   RunRecord,
 } from '../../shared/types.js';
 import { AGENT_META, isRunActive, listAvailableAgents } from '../lib/format.js';
+import { AgentMark } from './AgentMark.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { RoutingBadge } from './RoutingBadge.js';
@@ -98,7 +99,7 @@ export function ParallelTurnView({
               className={selectedTab === id ? 'agent-tab-btn active' : 'agent-tab-btn'}
               onClick={() => setSelectedTab(id)}
             >
-              <span className={`agent-dot ${AGENT_META[id].colorClass}`} aria-hidden="true" />
+              <AgentMark agentId={id} size={20} />
               <span>{AGENT_META[id].name}</span>
             </button>
           ))}
@@ -130,7 +131,7 @@ export function ParallelTurnView({
               className="pill-btn"
               onClick={() => onAddAgent(run.id, agentId)}
             >
-              <span className={`agent-dot ${AGENT_META[agentId].colorClass}`} aria-hidden="true" />
+              <AgentMark agentId={agentId} size={20} />
               + Ask {AGENT_META[agentId].name}
             </button>
           ))}

@@ -4,15 +4,17 @@ import type { Citation } from '../../shared/access.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
   AGENT_META,
+  describeFailure,
   formatCostUsd,
   formatDurationMs,
   formatTokens,
   getTransportLabel,
   parseCritiqueVerdict,
 } from '../lib/format.js';
-import { visibleText } from '../lib/readable.js';
+import { plainDetail, visibleText } from '../lib/readable.js';
+import { AgentMark } from './AgentMark.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
-import { CopyIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
+import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
 
 interface MessageCardProps {
@@ -30,6 +32,12 @@ interface MessageCardProps {
   onToggleStar?: (messageId: string, nextStarred: boolean) => void;
   onToast: (msg: string) => void;
 }
+
+const STANCE_WORDS = {
+  kept: 'Kept its view',
+  revised: 'Changed its view',
+  merged: 'Combined both views',
+} as const;
 
 export function MessageCard({
   message,
@@ -61,7 +69,7 @@ export function MessageCard({
     Boolean(providerHealth?.hasApiFallback);
 
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(text).then(() => onToast('Response copied'));
+    void navigator.clipboard?.writeText(text).then(() => onToast('Copied'));
   };
 
   const cardClasses = [
@@ -76,11 +84,11 @@ export function MessageCard({
     <article className={cardClasses}>
       <header className="message-card-header">
         <div className="message-card-identity">
-          {agentMeta && <span className={`agent-dot ${agentMeta.colorClass}`} aria-hidden="true" />}
+          {message.agentId && <AgentMark agentId={message.agentId} size={24} />}
           <span className="agent-name-tag">
             {title ??
               (isSynthesis
-                ? `Synthesis · ${agentMeta?.name ?? 'Moderator'}`
+                ? 'Final answer'
                 : agentMeta?.name ?? 'Assistant')}
           </span>
           {(roleOverride || message.stepRoleLabel) && (
@@ -88,8 +96,10 @@ export function MessageCard({
           )}
           {critique && (
             <span className={`stance-pill ${critique.stance}`}>
-              {critique.stance}
-              {critique.confidence != null ? ` ${Math.round(critique.confidence * 100)}%` : ''}
+              {STANCE_WORDS[critique.stance]}
+              {critique.confidence != null
+                ? ` · ${Math.round(critique.confidence * 100)}% sure`
+                : ''}
             </span>
           )}
           {message.status === 'aborted' && <span className="role-pill">Stopped</span>}
@@ -124,9 +134,10 @@ export function MessageCard({
                   messageId: message.id,
                 })
               }
-              aria-label={`Inspect ${agentMeta?.name ?? 'response'}`}
+              aria-label={`Open ${agentMeta ? `${agentMeta.name}'s answer` : 'the answer'} full size`}
+              title="Open full size"
             >
-              Inspect
+              <ExpandIcon />
             </button>
           )}
           {text && (
@@ -134,10 +145,10 @@ export function MessageCard({
               type="button"
               className="card-action-btn"
               onClick={handleCopy}
-              aria-label="Copy response"
+              aria-label="Copy the answer"
+              title="Copy"
             >
               <CopyIcon />
-              <span className="desktop-only">Copy</span>
             </button>
           )}
           {onToggleStar && (
@@ -145,20 +156,19 @@ export function MessageCard({
               type="button"
               className={message.starred ? 'card-action-btn starred' : 'card-action-btn'}
               onClick={() => onToggleStar(message.id, !message.starred)}
-              aria-label={message.starred ? 'Unstar message' : 'Star message'}
+              aria-label={message.starred ? 'Remove the star' : 'Mark with a star'}
+              title={message.starred ? 'Remove the star' : 'Mark with a star'}
             >
               <StarIcon filled={message.starred} />
             </button>
           )}
           {onRetry &&
-            (message.status === 'error' ||
-              message.status === 'aborted' ||
-              message.status === 'interrupted') && (
+            (message.status === 'aborted' || message.status === 'interrupted') && (
               <button
                 type="button"
                 className="card-action-btn"
                 onClick={() => onRetry(message.id, false)}
-                aria-label="Retry response"
+                aria-label="Retry this answer"
               >
                 <RetryIcon />
                 Retry
@@ -169,7 +179,7 @@ export function MessageCard({
 
       {message.thinking && (
         <details className="thinking-details">
-          <summary>Reasoning / Thinking</summary>
+          <summary>What it was thinking</summary>
           <div className="thinking-body">{message.thinking}</div>
         </details>
       )}
@@ -179,7 +189,7 @@ export function MessageCard({
 
         {critique?.top_risk && (
           <div className="vs-callout">
-            <span className="vs-callout-head">Top Risk Flagged</span>
+            <span className="vs-callout-head">Biggest risk</span>
             <span>{critique.top_risk}</span>
           </div>
         )}
@@ -194,8 +204,9 @@ export function MessageCard({
         {message.status === 'error' && (
           <div className="error-box" role="alert">
             <span className="error-box-title">
-              {message.errorCode ?? 'Error'}: {message.errorDetail ?? 'Agent failed to complete.'}
+              {describeFailure(message.errorCode, agentMeta?.name)}
             </span>
+            {plainDetail(message.errorDetail) && <span>{plainDetail(message.errorDetail)}</span>}
             <span className="error-box-hint">
               {getActionHint(
                 message.errorCode ?? 'INTERNAL_ERROR',

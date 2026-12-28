@@ -22,10 +22,10 @@ export function VerdictBanner({
 
   const heading =
     verdict.consensus === 'unanimous'
-      ? 'Consensus Reached'
+      ? 'Consensus reached'
       : verdict.consensus === 'majority'
-        ? 'Majority Verdict'
-        : 'Split Verdict';
+        ? 'Majority verdict'
+        : 'Split verdict';
 
   const filledCount =
     verdict.consensus === 'unanimous' ? 3 : verdict.consensus === 'majority' ? 2 : 1;
@@ -42,7 +42,7 @@ export function VerdictBanner({
 
   const handleCopy = () => {
     const text = [
-      `${heading}${confidencePct ? ` (${confidencePct})` : ''}`,
+      `${heading}${confidencePct ? ` (${confidencePct} sure)` : ''}`,
       verdict.recommended_action ? `Recommendation: ${verdict.recommended_action}` : '',
       synthesisContent,
     ]
@@ -71,19 +71,10 @@ export function VerdictBanner({
       <div className={`verdict-header ${verdict.consensus}`}>
         <div className="verdict-title-row">
           <div className="verdict-badge">
-            <span>
-              {verdict.consensus === 'unanimous'
-                ? '●'
-                : verdict.consensus === 'majority'
-                  ? '◐'
-                  : '⚡'}
-            </span>
-            <span>
-              {heading}
-              {confidencePct ? ` · ${confidencePct}` : ''}
-            </span>
+            {heading}
+            {confidencePct ? ` · ${confidencePct} sure` : ''}
           </div>
-          <div className="verdict-meter" aria-label={`Consensus level: ${verdict.consensus}`}>
+          <div className="verdict-meter" aria-hidden="true">
             {[0, 1, 2].map((i) => (
               <span
                 key={i}
@@ -98,23 +89,23 @@ export function VerdictBanner({
         {verdict.recommended_action && (
           <p className="verdict-recommendation">{verdict.recommended_action}</p>
         )}
-        <span className="option-card-desc">Synthesized by {moderatorLabel}</span>
+        <span className="option-card-desc">Summed up by {moderatorLabel}</span>
       </div>
 
       {(dissentAgents || verdict.dissent_note) && (
         <div className="vs-callout">
           <span className="vs-callout-head">
-            VS · Dissent{dissentAgents ? ` (${dissentAgents})` : ''}
+            {dissentAgents ? `${dissentAgents} sees it differently` : 'Not everyone agrees'}
           </span>
           <span>
-            {verdict.dissent_note || `${dissentAgents} raised an alternative perspective.`}
+            {verdict.dissent_note || 'There was no further explanation.'}
           </span>
         </div>
       )}
 
       {verdict.open_questions && verdict.open_questions.length > 0 && (
         <details className="verdict-open-questions">
-          <summary>Open Questions ({verdict.open_questions.length})</summary>
+          <summary>Open questions ({verdict.open_questions.length})</summary>
           <ul>
             {verdict.open_questions.map((q, idx) => (
               <li key={idx}>{q}</li>

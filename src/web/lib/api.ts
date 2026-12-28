@@ -75,10 +75,10 @@ async function apiFetch<T>(
       headers,
       credentials: 'same-origin',
     });
-  } catch (err) {
+  } catch {
     throw new ApiClientError({
       code: 'NETWORK_ERROR',
-      message: err instanceof Error ? err.message : 'Network request failed',
+      message: 'Could not reach your Mac. Check the connection, then try again.',
       status: 0,
       retryable: true,
     });

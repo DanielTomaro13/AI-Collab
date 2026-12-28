@@ -99,35 +99,35 @@ export function getLoginCommand(provider?: ProviderId): string {
 export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: number): string {
   const name =
     provider === 'antigravity'
-      ? 'Antigravity (agy)'
+      ? 'Antigravity'
       : provider === 'claude'
-        ? 'Claude (claude)'
+        ? 'Claude'
         : provider === 'grok'
-          ? 'Grok (grok)'
+          ? 'Grok'
           : provider === 'codex'
-            ? 'ChatGPT (codex)'
-            : 'Provider';
+            ? 'ChatGPT'
+            : 'The agent';
 
   switch (code) {
     case ERROR_CODES.CLI_NOT_FOUND:
       if (provider === 'codex') {
         return 'ChatGPT is optional. To use it, install the Codex CLI on your Mac and run `npm run codex:login`.';
       }
-      return `${name} CLI was not found on PATH. Run \`npm run doctor\` on your Mac to verify installation.`;
+      return `The program for ${name} was not found. Run \`npm run doctor\` on your Mac to see what is missing.`;
     case ERROR_CODES.CLI_AUTH_EXPIRED:
-      return `${name} login expired. Run \`${getLoginCommand(provider)}\` on your Mac, then tap Retry.`;
+      return `Run \`${getLoginCommand(provider)}\` on your Mac to log in, then tap Retry.`;
     case ERROR_CODES.CLI_SUBSCRIPTION_CAP: {
       if (provider === 'codex') {
         const until = resetsAtMs ? `until ${new Date(resetsAtMs).toLocaleString()}` : 'for the limit to reset';
         return `Wait ${until}, or ask another agent. Your ChatGPT account page shows what your plan includes.`;
       }
-      const when = resetsAtMs ? ` (resets at ${new Date(resetsAtMs).toLocaleTimeString()})` : '';
-      return `${name} reached its rolling subscription window${when}. Wait for reset or tap "Retry via API ($)" if configured.`;
+      const when = resetsAtMs ? ` at ${new Date(resetsAtMs).toLocaleTimeString()}` : '';
+      return `${name} can answer again when its limit resets${when}. Until then, ask another agent, or tap "Retry via API ($)" if you added a key.`;
     }
     case ERROR_CODES.API_KEY_MISSING:
-      return `API key not configured in .env for ${name}. Switch to CLI transport or configure the key on your Mac.`;
+      return `There is no API key for ${name}. Add it to .env on your Mac, or use your subscription.`;
     case ERROR_CODES.API_RATE_LIMITED:
-      return `${name} API rate-limited this request. Wait a moment and tap Retry.`;
+      return `${name} is getting too many requests. Wait a moment, then tap Retry.`;
     case ERROR_CODES.CLI_PARSE_ERROR:
       return `${name} replied in a way AI-Collab could not read. Tap Retry. If it keeps happening, update the CLI on your Mac.`;
     case ERROR_CODES.CLI_MODEL_UNAVAILABLE:
@@ -138,14 +138,14 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
     case ERROR_CODES.MODEL_NO_ANSWER:
       return `${name} stopped before writing an answer. Tap Retry or reword the message. If an API reply ran out of room, raise MAX_OUTPUT_TOKENS in .env, then restart AI-Collab.`;
     case ERROR_CODES.CLI_TIMEOUT_STALL:
-      return `${name} stopped producing output before finishing. Tap Retry or switch to Fast mode.`;
+      return `${name} went quiet before it was finished. Tap Retry, or choose Fast.`;
     case ERROR_CODES.CLI_TIMEOUT_WALL:
-      return `${name} exceeded the run time limit. Tap Retry or try a shorter prompt.`;
+      return `${name} needed more time than allowed. Tap Retry, or ask for less at once.`;
     case ERROR_CODES.BUDGET_EXCEEDED:
-      return 'Configured spend/token safety cap reached. Adjust MAX_RUN_COST_USD or MAX_DAILY_COST_USD in .env if intended.';
+      return 'Your spending limit is reached. To allow more, raise MAX_RUN_COST_USD or MAX_DAILY_COST_USD in .env on your Mac.';
     case ERROR_CODES.SECRET_DETECTED:
       return 'Your message looked like it contained an API key or private key and was blocked before leaving your Mac.';
     default:
-      return 'Check server status with `npm run doctor` or tap Retry.';
+      return 'Tap Retry. If it keeps happening, run `npm run doctor` on your Mac.';
   }
 }

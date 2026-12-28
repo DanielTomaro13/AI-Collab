@@ -22,14 +22,14 @@ export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps
   const handleCopy = () => {
     const text = item?.codeText ?? '';
     if (!text) return;
-    void navigator.clipboard?.writeText(text).then(() => onToast('Copied to clipboard'));
+    void navigator.clipboard?.writeText(text).then(() => onToast('Copied'));
   };
 
   return (
     <dialog
       ref={dialogRef}
       className="sheet-dialog fullscreen-dialog"
-      aria-label={item?.title ?? 'Expanded view'}
+      aria-label={item?.title ?? 'Full size'}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -39,16 +39,17 @@ export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps
       }}
     >
       <div className="sheet-header">
-        <h2 className="sheet-title">{item?.title ?? 'Expanded View'}</h2>
+        <h2 className="sheet-title">{item?.title ?? 'Full size'}</h2>
         <div className="top-bar-actions">
           {item?.kind === 'code' && (
             <>
               <button
                 type="button"
                 className={wrapLines ? 'pill-btn active' : 'pill-btn'}
+                aria-pressed={wrapLines}
                 onClick={() => setWrapLines((w) => !w)}
               >
-                {wrapLines ? 'Wrap: On' : 'Wrap: Off'}
+                Wrap lines
               </button>
               <button type="button" className="pill-btn" onClick={handleCopy}>
                 <CopyIcon />
@@ -60,7 +61,7 @@ export function FullscreenSheet({ item, onClose, onToast }: FullscreenSheetProps
             type="button"
             className="icon-btn"
             onClick={onClose}
-            aria-label="Close fullscreen view"
+            aria-label="Close"
           >
             <CloseIcon />
           </button>

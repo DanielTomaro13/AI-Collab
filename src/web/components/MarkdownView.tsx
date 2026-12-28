@@ -66,11 +66,11 @@ export function MarkdownView({ content, onExpand, onToast }: MarkdownViewProps) 
         const expandBtn = document.createElement('button');
         expandBtn.type = 'button';
         expandBtn.className = 'code-action-btn';
-        expandBtn.textContent = 'Expand';
+        expandBtn.textContent = 'Full size';
         expandBtn.addEventListener('click', () => {
           onExpand({
             kind: 'code',
-            title: lang === 'code' ? 'Code Block' : `Code (${lang})`,
+            title: lang === 'code' ? 'Code' : `Code (${lang})`,
             codeText: code.textContent ?? '',
           });
         });
@@ -96,11 +96,12 @@ export function MarkdownView({ content, onExpand, onToast }: MarkdownViewProps) 
         const expandBtn = document.createElement('button');
         expandBtn.type = 'button';
         expandBtn.className = 'card-action-btn';
-        expandBtn.textContent = 'Expand Table';
+        expandBtn.textContent = 'Full size';
+        expandBtn.setAttribute('aria-label', 'Open the table full size');
         expandBtn.addEventListener('click', () => {
           onExpand({
             kind: 'table',
-            title: 'Table View',
+            title: 'Table',
             tableHtml: table.outerHTML,
           });
         });

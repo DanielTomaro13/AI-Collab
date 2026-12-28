@@ -160,7 +160,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.getByRole('button', { name: 'Open Room Brief' }).click();
     const briefDialog = page.locator('dialog[aria-labelledby="brief-sheet-title"]');
     await expect(briefDialog).toBeVisible();
-    const briefTextarea = briefDialog.getByRole('textbox', { name: 'Room Brief Markdown' });
+    const briefTextarea = briefDialog.getByRole('textbox', { name: 'Room Brief' });
     await expect(briefTextarea).toHaveValue(/Locked Decisions/i);
     await briefDialog.getByRole('button', { name: 'Save Brief' }).click();
     await expect(briefDialog).toBeHidden();
@@ -204,7 +204,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
       page.getByRole('button', { name: 'Send prompt' }),
       page.getByRole('button', { name: 'Open Room Brief' }),
       page.getByRole('button', { name: 'Open Settings' }),
-      page.getByRole('button', { name: 'Open threads drawer' }),
+      page.getByRole('button', { name: 'Open conversations' }),
     ];
 
     for (const locator of tapTargets) {
@@ -251,7 +251,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.goto('/');
 
     await expect(page.getByRole('heading', { name: 'Just ask' })).toBeVisible();
-    await expect(page.getByText('Just ask — Auto picks the best model or coordinates the team.')).toBeVisible();
+    await expect(page.getByText('Auto picks the best agent for your question, or puts the whole team on it.')).toBeVisible();
     await expect(page.locator('button.mode-pill-btn')).toContainText('Auto');
     await expect(page.getByRole('group', { name: 'Select AI agents' })).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveAttribute(

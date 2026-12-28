@@ -125,9 +125,9 @@ export const MODE_LABELS: Record<RunMode, { label: string; short: string; desc: 
     desc: 'One agent after another, each with its own role',
   },
   collaborate: {
-    label: 'Collaborate',
+    label: 'Work Together',
     short: 'Team',
-    desc: 'Plan, specialist work, cross-review, and a converged answer',
+    desc: 'They plan, share the work, check each other and give one answer',
   },
 };
 
@@ -164,26 +164,26 @@ export const COLLABORATE_PHASE_LABELS: Record<CollaborateUiPhase, string> = {
 
 export const LENS_LABELS: Record<CouncilLens, { label: string; desc: string }> = {
   balanced: {
-    label: 'Balanced Council',
-    desc: 'Independent drafts, rigorous cross-critique, and balanced synthesis',
+    label: 'Balanced',
+    desc: 'Separate drafts, honest criticism, one fair answer',
   },
   'red-team': {
-    label: 'Red Team / Skeptic',
-    desc: 'Stress-test assumptions, failure modes, and blind spots',
+    label: 'Critical',
+    desc: 'Looks for weak points and what could go wrong',
   },
   'architect-pragmatist': {
-    label: 'Architect vs Pragmatist',
-    desc: 'Balance long-term clean design against shipping pragmatism',
+    label: 'Ideal or practical',
+    desc: 'Weighs the best design against what is quick to do',
   },
   'fact-check': {
-    label: 'Strict Fact-Check',
-    desc: 'Challenge unsupported claims and flag uncertainty explicitly',
+    label: 'Fact check',
+    desc: 'Questions every claim that has no proof',
   },
 };
 
 export function formatRelativeTime(tsMs: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
-  if (diffSec < 45) return 'now';
+  if (diffSec < 60) return 'now';
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return `${diffMin}m`;
   const diffHr = Math.floor(diffMin / 60);
@@ -264,20 +264,20 @@ export function getProviderChipBadge(health?: ProviderHealth): {
     return { statusClass: 'offline', badgeText: 'Off' };
   }
   if (isLoginExpired(health)) {
-    return { statusClass: 'auth', badgeText: 'Auth' };
+    return { statusClass: 'auth', badgeText: 'Log in' };
   }
   if (health.circuitState === 'open_quota') {
     const until = health.resetsAtMs ?? health.cooldownUntilMs;
     return {
       statusClass: 'cooldown',
-      badgeText: until ? `Resets ${formatResetTime(until)}` : 'Capped',
+      badgeText: until ? `Resets ${formatResetTime(until)}` : 'Limit reached',
     };
   }
   if (health.circuitState === 'open_infra') {
-    return { statusClass: 'cooldown', badgeText: 'Cooldown' };
+    return { statusClass: 'cooldown', badgeText: 'Short break' };
   }
   if (!health.ready) {
-    return { statusClass: 'offline', badgeText: 'Unready' };
+    return { statusClass: 'offline', badgeText: 'Not ready' };
   }
   return { statusClass: 'ready', badgeText: null };
 }
@@ -823,4 +823,36 @@ export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): Prov
   if (ready.length > 0) return ready;
   const available = listAvailableAgents(providers);
   return available.length > 0 ? available : [...USUAL_AGENTS];
+}
+
+/** What went wrong, in a sentence for people. The details follow it. */
+export function describeFailure(code: string | null | undefined, name = 'The agent'): string {
+  switch (code) {
+    case 'CLI_NOT_FOUND':
+      return `${name} was not found on your Mac.`;
+    case 'CLI_AUTH_EXPIRED':
+      return `${name} needs you to log in again.`;
+    case 'API_KEY_MISSING':
+    case 'API_AUTH_INVALID':
+      return `The API key for ${name} is missing or was refused.`;
+    case 'CLI_SUBSCRIPTION_CAP':
+    case 'API_QUOTA_EXCEEDED':
+      return `${name} has reached its usage limit.`;
+    case 'API_RATE_LIMITED':
+      return `${name} is getting too many requests right now.`;
+    case 'CLI_TIMEOUT_WALL':
+    case 'CLI_TIMEOUT_STALL':
+      return `${name} took too long.`;
+    case 'CLI_MODEL_UNAVAILABLE':
+      return `${name} does not know the chosen model.`;
+    case 'MODEL_NO_ANSWER':
+      return `${name} stopped without an answer.`;
+    case 'CIRCUIT_OPEN':
+    case 'PROVIDER_UNAVAILABLE':
+      return `${name} is not ready right now.`;
+    case 'BUDGET_EXCEEDED':
+      return 'Your spending limit is reached.';
+    default:
+      return `${name} could not answer.`;
+  }
 }

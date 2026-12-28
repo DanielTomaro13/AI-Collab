@@ -10,12 +10,15 @@ import {
   AGENT_META,
   formatClock,
   isRunActive,
+  joinNames,
   parseCritiqueVerdict,
   parseSynthesisVerdict,
 } from '../lib/format.js';
+import { AgentMark } from './AgentMark.js';
+import { ChevronIcon } from './Icons.js';
 import { collectCitations } from '../lib/access.js';
 import { useNow } from '../lib/hooks.js';
-import { visibleText } from '../lib/readable.js';
+import { plainDetail, visibleText } from '../lib/readable.js';
 import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
@@ -36,6 +39,10 @@ interface CouncilTurnViewProps {
   onResolveDecision: (messageId: string, optionId: string) => Promise<void>;
   onApplyBrief: (briefPatch: string) => void;
   onToast: (msg: string) => void;
+}
+
+function countOf(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
 export function CouncilTurnView({
@@ -102,18 +109,18 @@ export function CouncilTurnView({
   // Build Tier 2 concise debate summary text
   const debateSummaryText = useMemo(() => {
     const parts: string[] = [];
-    if (r1Messages.length > 0) parts.push(`${r1Messages.length} Drafts`);
-    if (critiqueMessages.length > 0) parts.push(`${critiqueMessages.length} Critiques`);
+    if (r1Messages.length > 0) parts.push(countOf(r1Messages.length, 'draft'));
+    if (critiqueMessages.length > 0) parts.push(countOf(critiqueMessages.length, 'critique'));
     const revisers = critiqueMessages
       .filter((m) => {
         const v = parseCritiqueVerdict(m.parsedVerdictJson);
         return v && (v.stance === 'revised' || v.stance === 'merged');
       })
-      .map((m) => (m.agentId ? AGENT_META[m.agentId].shortName : 'Agent'));
+      .map((m) => (m.agentId ? AGENT_META[m.agentId].name : 'An agent'));
     if (revisers.length > 0) {
-      parts.push(`${revisers.join(', ')} revised in R2`);
+      parts.push(`${joinNames([...new Set(revisers)])} changed their view`);
     }
-    return parts.join(' · ') || 'View Debate Rounds';
+    return parts.join(' · ');
   }, [r1Messages, critiqueMessages]);
 
   const participantAgents = useMemo(() => {
@@ -158,7 +165,7 @@ export function CouncilTurnView({
                     : 'stepper-step active'
                 }
               >
-                R1 Drafts {r1CompletedCount}/{totalAgents}
+                Drafts {r1CompletedCount}/{totalAgents}
               </span>
               <span className="stepper-arrow">→</span>
               <span
@@ -170,11 +177,11 @@ export function CouncilTurnView({
                       : 'stepper-step'
                 }
               >
-                R2 Critique
+                Critique
               </span>
               <span className="stepper-arrow">→</span>
               <span className={synthRound ? 'stepper-step active' : 'stepper-step'}>
-                Synthesis
+                Final answer
               </span>
               <span className="option-card-desc" aria-hidden="true">
                 · {formatClock(now - run.startedAt)}
@@ -187,7 +194,7 @@ export function CouncilTurnView({
                 className="pill-btn active"
                 onClick={() => onProceed(run.id)}
               >
-                Proceed with {r1CompletedCount}
+                Go on with {r1CompletedCount}
               </button>
             )}
           </div>
@@ -197,7 +204,7 @@ export function CouncilTurnView({
       {/* Degraded Warning if partial failure */}
       {run.status === 'completed_degraded' && (
         <div className="attachment-warning" role="status">
-          Council completed with partial agent availability ({run.errorMessage ?? 'some agents degraded'}).
+          Not every agent could take part. {plainDetail(run.errorMessage)}
         </div>
       )}
 
@@ -246,7 +253,7 @@ export function CouncilTurnView({
             className="btn-primary"
             onClick={() => onSynthesize(run.id)}
           >
-            Run Synthesis Now
+            Write the final answer
           </button>
         </div>
       )}
@@ -255,12 +262,15 @@ export function CouncilTurnView({
       {!active && synthesisMessage && (r1Messages.length > 0 || critiqueMessages.length > 0) && (
         <button
           type="button"
-          className="debate-strip-btn"
+          className="debate-strip-btn teamwork-drawer-btn"
           aria-expanded={debateExpanded}
           onClick={() => setDebateExpanded((v) => !v)}
         >
-          <span>{debateSummaryText}</span>
-          <span>{debateExpanded ? '▾ Hide' : '▸ Inspect'}</span>
+          <span className="teamwork-drawer-text">
+            <span className="option-card-title">How they got there</span>
+            <span className="option-card-desc">{debateSummaryText}</span>
+          </span>
+          <ChevronIcon size={18} className="chevron" />
         </button>
       )}
 
@@ -287,7 +297,7 @@ export function CouncilTurnView({
                   className={selectedAgentTab === id ? 'agent-tab-btn active' : 'agent-tab-btn'}
                   onClick={() => setSelectedAgentTab(id)}
                 >
-                  <span className={`agent-dot ${AGENT_META[id].colorClass}`} aria-hidden="true" />
+                  <AgentMark agentId={id} size={20} />
                   <span>{AGENT_META[id].name}</span>
                 </button>
               ))}
@@ -300,7 +310,7 @@ export function CouncilTurnView({
                 <MessageCard
                   key={msg.id}
                   message={msg}
-                  roleOverride="R2 Critique"
+                  roleOverride="Critique"
                   providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
                   onExpand={onExpand}
                   onRetry={onRetryMessage}
@@ -318,7 +328,7 @@ export function CouncilTurnView({
                 <MessageCard
                   key={msg.id}
                   message={msg}
-                  roleOverride="R1 Draft"
+                  roleOverride="Draft"
                   providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
                   onExpand={onExpand}
                   onRetry={onRetryMessage}
@@ -340,14 +350,14 @@ export function CouncilTurnView({
             className="pill-btn"
             onClick={() => onAddRound(run.id)}
           >
-            +1 Round
+            One more round
           </button>
           <button
             type="button"
             className="pill-btn"
             onClick={() => onSynthesize(run.id)}
           >
-            Re-synthesize
+            Write the final answer again
           </button>
         </div>
       )}

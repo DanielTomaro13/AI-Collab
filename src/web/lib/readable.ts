@@ -97,3 +97,20 @@ export function visibleText(message: Pick<MessageRecord, 'kind' | 'content' | 's
 export function countWords(text: string): number {
   return text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
+
+/** An error message without the JSON some programs put into it; the sentence inside is kept. */
+export function plainDetail(detail: string | null | undefined): string | null {
+  if (!detail) return null;
+  const start = detail.search(/[[{]\s*["[{]/);
+  if (start === -1) return detail.trim() || null;
+  const lead = detail.slice(0, start).replace(/[\s:,(–—-]+$/, '').trim();
+  const inner = /"message"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(detail)?.[1];
+  let message = '';
+  try {
+    message = inner ? (JSON.parse(`"${inner}"`) as string) : '';
+  } catch {
+    // Not a readable sentence
+  }
+  if (message.includes('{')) message = '';
+  return [lead, message].filter(Boolean).join(': ') || null;
+}

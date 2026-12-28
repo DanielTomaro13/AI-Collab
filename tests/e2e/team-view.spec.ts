@@ -239,7 +239,7 @@ test('the newest text stays in view while several agents write at once', async (
   await feed.evaluate((el) => el.scrollBy(0, -600));
   await expect.poll(leftBelow).toBeGreaterThan(500);
   await emit(page, 'message.delta', { messageId: 'claude', text: 'One more line.' });
-  await expect(page.getByRole('button', { name: /Live updates/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /New text/ })).toBeVisible();
   expect(await leftBelow()).toBeGreaterThan(500);
 });
 

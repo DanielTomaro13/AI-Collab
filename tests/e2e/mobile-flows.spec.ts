@@ -149,7 +149,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
 
     await page.getByRole('textbox', { name: 'Message prompt' }).fill('Keep this photo if send fails');
     await page.getByRole('button', { name: 'Send prompt' }).click();
-    await expect(page.getByText(/Simulated send failure|Failed to send prompt/i)).toBeVisible();
+    await expect(page.getByText(/Simulated send failure/i)).toBeVisible();
     await expect(page.locator('.attachment-chip')).toHaveCount(1);
   });
 
@@ -166,14 +166,14 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     const feed = page.getByRole('main', { name: 'Conversation feed' });
     await expect(feed.locator('section[aria-label="Team progress"]')).toBeVisible();
 
-    const steer = page.getByRole('textbox', { name: 'Steer active run' });
+    const steer = page.getByRole('textbox', { name: 'Note for the agents' });
     await expect(steer).toBeVisible();
     await steer.fill('Focus the specialists on the rollback path.');
-    await page.getByRole('button', { name: 'Queue steer' }).click();
-    await expect(page.getByText(/Steer queued/i)).toBeVisible();
+    await page.getByRole('button', { name: 'Send note' }).click();
+    await expect(page.getByText(/Note added/i)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Stop run' }).click();
-    await expect(page.getByText(/Stopping active run/i)).toBeVisible();
+    await page.getByRole('button', { name: 'Stop the answer' }).click();
+    await expect(page.getByText(/Stopping…/)).toBeVisible();
 
     await expect(page.getByRole('textbox', { name: 'Message prompt' })).toBeVisible({
       timeout: 20_000,
@@ -207,7 +207,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     const sheet = page.locator('dialog.fullscreen-dialog');
     await expect(sheet).toBeVisible();
     await expect(sheet.locator('.sheet-title')).not.toHaveText('');
-    await sheet.getByRole('button', { name: 'Close fullscreen view' }).click();
+    await sheet.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(sheet).toBeHidden();
     await expectNoHorizontalOverflow(page);
 
@@ -222,7 +222,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await expect(inspect).toBeVisible();
     await inspect.click();
     await expect(sheet).toBeVisible();
-    await sheet.getByRole('button', { name: 'Close fullscreen view' }).click();
+    await sheet.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(sheet).toBeHidden();
     await expect(page.getByRole('textbox', { name: 'Message prompt' })).toBeVisible();
     await expectNoHorizontalOverflow(page);
@@ -258,7 +258,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test('Claude-only Auto hides Escalate with a hint and Team explains the 2-provider need', async ({
+  test('Claude-only Auto hides Escalate with a hint and Team explains that it needs two agents', async ({
     page,
   }) => {
     const problems = collectConsoleProblems(page);
@@ -267,9 +267,9 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await expect(page.locator('button.mode-pill-btn')).toContainText('Auto (Claude)');
 
     const sheet = await openModeSheet(page);
-    await expect(sheet.getByText(/Needs 2\+ ready providers/i)).toBeVisible();
+    await expect(sheet.getByText(/Needs two agents that are ready/)).toBeVisible();
     await sheet.getByRole('button', { name: /Work Together \(Team\)/i }).click();
-    await expect(sheet.getByRole('status').filter({ hasText: /needs 2\+ ready providers/i })).toBeVisible();
+    await expect(sheet.getByRole('status').filter({ hasText: /Only one agent is ready/ })).toBeVisible();
     await sheet.getByRole('button', { name: 'Done' }).click();
 
     await chooseComposerIntent(page, /^Auto/);
@@ -280,7 +280,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
 
     const feed = page.getByRole('main', { name: 'Conversation feed' });
     await expect(feed.getByRole('button', { name: /Escalate to Team/i })).toHaveCount(0);
-    await expect(feed.getByText(/Team needs 2\+ ready providers/i)).toBeVisible();
+    await expect(feed.getByText(/The team needs two agents that are ready/)).toBeVisible();
     await expectNoHorizontalOverflow(page);
     expect(problems).toEqual([]);
   });
@@ -300,7 +300,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
       sheet.getByRole('button', { name: /Auto/i }).first(),
       sheet.getByRole('button', { name: /Work Together \(Team\)/i }),
       sheet.getByRole('button', { name: 'Done' }),
-      sheet.getByRole('button', { name: 'Close mode sheet' }),
+      sheet.getByRole('button', { name: 'Close', exact: true }),
       sheet.getByRole('radio', { name: 'Fast', exact: true }),
       sheet.getByRole('radio', { name: 'Deep', exact: true }),
     ];

@@ -205,12 +205,16 @@ button:disabled {
   padding-bottom: var(--safe-bottom);
   padding-left: var(--safe-left);
   transform: translateX(-100%);
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Off screen it must not take the keyboard focus either */
+  visibility: hidden;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.22s;
   overflow: hidden;
 }
 
 .thread-drawer.open {
   transform: translateX(0);
+  visibility: visible;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   box-shadow: var(--shadow-lg);
 }
 
@@ -235,6 +239,7 @@ button:disabled {
     width: 296px;
     flex: 0 0 296px;
     transform: none;
+    visibility: visible;
     box-shadow: none;
   }
 
@@ -635,6 +640,14 @@ button:disabled {
   padding: 0;
 }
 
+/* The whole row opens the conversation, except for its own buttons */
+.thread-item-title-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
 .thread-item-title {
   font-weight: 600;
   font-size: 14px;
@@ -646,8 +659,9 @@ button:disabled {
 .thread-item-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
   flex-shrink: 0;
+  margin: -4px -6px -6px auto;
+  position: relative;
 }
 
 .thread-item-meta {
@@ -763,6 +777,21 @@ button:disabled {
   gap: 16px;
 }
 
+.feed-loading {
+  margin: 32px 0;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 14px;
+  /* Most conversations are there at once; only a slow one says that it is loading */
+  animation: appear 0.2s 0.4s both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
 .empty-state-logo {
   width: 64px;
   height: 64px;
@@ -810,6 +839,14 @@ button:disabled {
   gap: 8px;
   width: 100%;
   max-width: 520px;
+}
+
+@media (max-width: 519px) {
+  /* Two next to each other, and the third below them over the full width */
+  .preset-card:last-child {
+    grid-column: 1 / -1;
+    min-height: 0;
+  }
 }
 
 .preset-card {
@@ -911,10 +948,8 @@ button:disabled {
 }
 
 .interjection-label {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  font-weight: 650;
   color: var(--accent-ink);
   display: block;
   margin-bottom: 2px;
@@ -926,7 +961,8 @@ button:disabled {
 
 .council-stepper {
   position: sticky;
-  top: 0;
+  /* Covers the space above the conversation, or lines of text would show there */
+  top: -12px;
   z-index: 12;
   background: var(--bg-glass);
   backdrop-filter: blur(12px);
@@ -1070,20 +1106,22 @@ button:disabled {
   font-size: 13.5px;
 }
 
+.message-card-body .vs-callout {
+  margin: 10px 0 0;
+}
+
 .vs-callout-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  font-weight: 750;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 13px;
+  font-weight: 700;
   color: var(--warning-ink);
 }
 
 .verdict-open-questions {
-  margin: 10px 14px 0;
-  padding: 8px 12px;
+  margin: 10px 14px;
+  padding: 0 12px;
   border-radius: var(--radius-md);
   background: var(--bg-surface-2);
   font-size: 13px;
@@ -1092,13 +1130,13 @@ button:disabled {
 .verdict-open-questions summary {
   font-weight: 600;
   cursor: pointer;
-  min-height: 32px;
+  min-height: 44px;
   display: flex;
   align-items: center;
 }
 
 .verdict-open-questions ul {
-  margin: 6px 0 2px;
+  margin: 0 0 10px;
   padding-left: 18px;
 }
 
@@ -1356,6 +1394,8 @@ button:disabled {
 }
 
 .message-card-identity {
+  /* The buttons stay beside the name as long as that much room is left for it */
+  flex: 1 1 110px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1381,9 +1421,7 @@ button:disabled {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-weight: 650;
 }
 
 .stance-pill.kept {
@@ -1405,6 +1443,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
 }
 
 .card-action-btn {
@@ -2434,6 +2473,14 @@ button:disabled {
 }
 
 /* How the team did it */
+.teamwork-drawer-btn .option-card-title {
+  color: var(--text-primary);
+}
+
+.teamwork-drawer-btn .option-card-desc {
+  font-weight: 400;
+}
+
 .teamwork-drawer-btn .chevron,
 .fold .chevron,
 .used-details .chevron {
@@ -3034,6 +3081,10 @@ dialog.sheet-dialog.fullscreen-dialog {
   flex-wrap: wrap;
 }
 
+.settings-tabs {
+  flex-wrap: wrap;
+}
+
 .settings-tabs .segmented-btn {
   flex: 1 1 auto;
   padding: 4px 6px;
@@ -3182,18 +3233,30 @@ dialog.sheet-dialog.fullscreen-dialog {
 }
 
 @media (max-width: 359px) {
-  .access-chip.on svg {
+  .access-chip svg {
     display: none;
+  }
+
+  .access-chip,
+  .mode-pill-btn {
+    padding: 0 9px;
+  }
+
+  .settings-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
 }
 
-@media (max-width: 899px) {
+@media (max-width: 599px) {
   /* Four agents: two and two instead of three and one */
   .agent-picker-row:has(.agent-chip:nth-child(4)) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
+@media (max-width: 899px) {
   .message-card-header {
     gap: 4px;
   }

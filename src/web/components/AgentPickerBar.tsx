@@ -8,7 +8,6 @@ interface AgentPickerBarProps {
   providers: ProviderHealth[];
   mentionOverride: ProviderId[] | null;
   usage?: UsageOverview | null;
-  disabled?: boolean;
   singleSelect?: boolean;
   onToggleAgent: (id: ProviderId) => void;
 }
@@ -18,7 +17,6 @@ export function AgentPickerBar({
   providers,
   mentionOverride,
   usage = null,
-  disabled,
   singleSelect,
   onToggleAgent,
 }: AgentPickerBarProps) {
@@ -45,7 +43,6 @@ export function AgentPickerBar({
               key={id}
               type="button"
               aria-pressed={isPressed}
-              disabled={disabled}
               className={`agent-chip ${meta.colorClass}`}
               onClick={() => onToggleAgent(id)}
               title={
@@ -74,7 +71,7 @@ export function AgentPickerBar({
       </div>
       {mentionOverride && mentionOverride.length > 0 && (
         <div className="mention-hint" role="status">
-          @mention override for this turn:{' '}
+          This message goes to{' '}
           {mentionOverride.map((id) => AGENT_META[id].name).join(', ')}
         </div>
       )}

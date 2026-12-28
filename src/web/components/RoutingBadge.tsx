@@ -44,11 +44,11 @@ export function RoutingBadge({
           disabled={escalating}
           onClick={() => onEscalate?.(run.id)}
         >
-          {escalating ? 'Escalating…' : 'Escalate to Team →'}
+          {escalating ? 'Asking the team…' : 'Escalate to Team →'}
         </button>
       )}
       {showEscalateHint && (
-        <span className="routing-escalate-hint">Team needs 2+ ready providers</span>
+        <span className="routing-escalate-hint">The team needs two agents that are ready</span>
       )}
     </div>
   );

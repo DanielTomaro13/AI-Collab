@@ -1,6 +1,6 @@
 import type { MessageRecord, TeamPlan } from '../../shared/types.js';
 import { AGENT_META } from '../lib/format.js';
-import { visibleText } from '../lib/readable.js';
+import { plainDetail, visibleText } from '../lib/readable.js';
 import type { ReviewFinding, TeamReviewView, TeamSectionView } from '../lib/team.js';
 import { AgentMark } from './AgentMark.js';
 import { UsedList } from './AnswerExtras.js';
@@ -219,7 +219,7 @@ function DraftProblem({
 }) {
   return (
     <div className="teamwork-problem">
-      <span>{message.errorDetail ?? 'This agent could not finish.'}</span>
+      <span>{plainDetail(message.errorDetail) ?? 'This agent could not finish.'}</span>
       <button type="button" className="pill-btn" onClick={() => onRetryMessage(message.id)}>
         <RetryIcon />
         Try again

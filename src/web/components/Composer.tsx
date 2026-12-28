@@ -31,6 +31,7 @@ interface ComposerProps {
   draft: string;
   intent: ComposerIntent;
   quality: QualityTier;
+  /** The agents that may answer the next message. */
   selectedAgents: ProviderId[];
   providers: ProviderHealth[];
   activeRun: RunRecord | null;
@@ -40,7 +41,7 @@ interface ComposerProps {
   onDraftChange: (value: string) => void;
   onOpenModeSheet: () => void;
   onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<boolean>;
-  onSteer: (text: string) => Promise<void>;
+  onSteer: (text: string) => Promise<boolean>;
   onStopRun: () => void;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
   onToast: (msg: string) => void;
@@ -52,13 +53,14 @@ function isCoarsePointer(): boolean {
 }
 
 function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string {
-  if (pausedOnError) return 'Run paused — Retry, Skip, or Stop';
-  if (run?.mode === 'collaborate') return 'Steer the team…';
-  if (run?.mode === 'council') return 'Steer Round 2 (optional)...';
-  return 'Queue steer note...';
+  if (pausedOnError) return 'Paused. Choose what to do above.';
+  if (run?.mode === 'collaborate') return 'Add a note for the team…';
+  if (run?.mode === 'council' || run?.mode === 'relay') return 'Add a note for the next step…';
+  return 'Add a note for next time…';
 }
 
 export function Composer({
+  threadId,
   draft,
   intent,
   quality,
@@ -95,6 +97,23 @@ export function Composer({
     ? `No providers are ready. Reconnect ${agentNames}, then try again.`
     : 'No providers are ready. Set one up on your Mac, then try again.';
 
+  // Pictures and notes belong to the conversation they were written in. While the first message of
+  // a new one is on its way the conversation only gets its name.
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
+  useEffect(() => {
+    if (sendingRef.current) return;
+    setAttachments([]);
+    setSteerText('');
+  }, [threadId]);
+
+  // A note that was not sent before the answer was ready becomes the next message.
+  useEffect(() => {
+    if (running || !steerText.trim() || draft.trim()) return;
+    onDraftChange(steerText);
+    setSteerText('');
+  }, [running, steerText, draft, onDraftChange]);
+
   // As tall as its text. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
     const fit = () => {
@@ -108,24 +127,14 @@ export function Composer({
     return () => window.removeEventListener('resize', fit);
   }, [currentValue]);
 
-  const imageCheckAgents = useMemo(() => {
-    if (intent === 'auto' || intent === 'team') {
-      return readyAgents.length > 0 ? readyAgents : selectedAgents;
-    }
-    if (intent === 'single') {
-      return selectedAgents.slice(0, 1);
-    }
-    return selectedAgents;
-  }, [intent, readyAgents, selectedAgents]);
-
   const textOnlyAgents = useMemo(() => {
     if (attachments.length === 0) return [];
     const healthMap = new Map(providers.map((p) => [p.provider, p]));
-    return imageCheckAgents.filter((id) => {
+    return selectedAgents.filter((id) => {
       const h = healthMap.get(id);
       return h && !h.capabilities.supportsImages;
     });
-  }, [attachments.length, imageCheckAgents, providers]);
+  }, [attachments.length, selectedAgents, providers]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -165,8 +174,7 @@ export function Composer({
       if (!cleaned || submittingSteer) return;
       setSubmittingSteer(true);
       try {
-        await onSteer(cleaned);
-        setSteerText('');
+        if (await onSteer(cleaned)) setSteerText('');
       } finally {
         setSubmittingSteer(false);
       }
@@ -192,13 +200,11 @@ export function Composer({
   };
 
   const idlePlaceholder =
-    intent === 'auto' || intent === 'team'
+    intent === 'auto' || intent === 'team' || selectedAgents.length === 0
       ? 'Ask anything…'
-      : `Ask ${
-          selectedAgents.length > 0
-            ? selectedAgents.map((id) => AGENT_META[id].shortName).join(', ')
-            : 'agents'
-        }…`;
+      : selectedAgents.length > 2
+        ? `Ask ${selectedAgents.length} agents…`
+        : `Ask ${joinNames(selectedAgents.map((id) => AGENT_META[id].name), 'and')}…`;
 
   return (
     <div className="field-group">
@@ -220,8 +226,8 @@ export function Composer({
           ))}
           {textOnlyAgents.length > 0 && (
             <div className="attachment-warning" role="status">
-              Note: {textOnlyAgents.map((id) => AGENT_META[id].name).join(', ')} CLI is text-only
-              and will ignore images.
+              {joinNames(textOnlyAgents.map((id) => AGENT_META[id].name), 'and')} cannot see
+              pictures and will only read your text.
             </div>
           )}
         </div>
@@ -239,7 +245,7 @@ export function Composer({
           ref={textareaRef}
           rows={1}
           className="composer-textarea"
-          aria-label={running ? 'Steer active run' : 'Message prompt'}
+          aria-label={running ? 'Note for the agents' : 'Message prompt'}
           placeholder={running ? steerPlaceholder(activeRun, pausedOnError) : idlePlaceholder}
           value={currentValue}
           disabled={pausedOnError}
@@ -284,16 +290,16 @@ export function Composer({
                   className="composer-send-btn composer-steer-btn"
                   disabled={pausedOnError || !steerText.trim() || submittingSteer}
                   onClick={() => void handleSubmit()}
-                  aria-label="Queue steer"
+                  aria-label="Send note"
                 >
                   <SendIcon size={16} />
-                  <span className="desktop-only">Queue Steer</span>
+                  <span className="desktop-only">Send note</span>
                 </button>
                 <button
                   type="button"
                   className="composer-stop-btn"
                   onClick={onStopRun}
-                  aria-label="Stop run"
+                  aria-label="Stop the answer"
                 >
                   <StopIcon size={14} />
                   <span className="desktop-only">Stop</span>

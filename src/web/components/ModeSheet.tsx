@@ -128,14 +128,14 @@ export function ModeSheet({
         <h2 id="mode-sheet-title" className="sheet-title">
           How should this run?
         </h2>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close mode sheet">
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
           <CloseIcon />
         </button>
       </div>
 
       <div className="sheet-body">
         <div className="field-group">
-          <span className="field-label">Ask mode</span>
+          <span className="field-label">Who answers</span>
           <div className="option-grid">
             <button
               type="button"
@@ -145,7 +145,7 @@ export function ModeSheet({
             >
               <span className="option-card-title">Auto</span>
               <span className="option-card-desc">
-                Recommended — routes to the best model or the full team
+                Recommended. Picks the best agent, or the whole team
               </span>
             </button>
             <button
@@ -157,7 +157,7 @@ export function ModeSheet({
               <span className="option-card-title">Work Together (Team)</span>
               <span className="option-card-desc">
                 {teamNeedsMoreProviders
-                  ? 'Needs 2+ ready providers — with one, this answers directly'
+                  ? 'Needs two agents that are ready. A single one answers alone'
                   : 'The ready agents plan, write and check together'}
               </span>
             </button>
@@ -177,14 +177,13 @@ export function ModeSheet({
 
         {intent === 'team' && teamNeedsMoreProviders && (
           <div className="attachment-warning" role="status">
-            Work Together needs 2+ ready providers. With one connected model, the run answers
-            directly instead of starting a multi-agent team.
+            Only one agent is ready, so it answers alone. A team needs at least two.
           </div>
         )}
 
         {intent === 'single' && (
           <div className="field-group">
-            <span className="field-label">Model</span>
+            <span className="field-label">Agent</span>
             <div className="option-grid">
               {available.map((id) => {
                 const health = healthMap.get(id);
@@ -216,7 +215,7 @@ export function ModeSheet({
         )}
 
         <div className="field-group">
-          <span className="field-label">Manual modes</span>
+          <span className="field-label">Several answers</span>
           <div className="option-grid">
             {(['parallel', 'council', 'relay'] as const).map((m) => (
               <button
@@ -236,7 +235,7 @@ export function ModeSheet({
         <div className="field-group">
           <span className="field-label">Quality</span>
           <SegmentedChoice
-            label="Quality tier"
+            label="Quality"
             options={[
               { value: 'fast', label: 'Fast' },
               { value: 'deep', label: 'Deep' },
@@ -269,7 +268,7 @@ export function ModeSheet({
         {intent === 'council' && (
           <>
             <div className="field-group">
-              <span className="field-label">Council Lens Preset</span>
+              <span className="field-label">How they judge</span>
               <div className="option-grid">
                 {COUNCIL_LENSES.map((lens) => (
                   <button
@@ -290,7 +289,7 @@ export function ModeSheet({
 
             <div className="field-group">
               <label htmlFor="moderator-select" className="field-label">
-                Synthesis Moderator
+                Who writes the final answer
               </label>
               <select
                 id="moderator-select"
@@ -303,7 +302,7 @@ export function ModeSheet({
                   })
                 }
               >
-                <option value="auto">Auto (Healthy Participant)</option>
+                <option value="auto">Picked for you</option>
                 {available.map((id) => (
                   <option key={id} value={id}>
                     {AGENT_META[id].name}
