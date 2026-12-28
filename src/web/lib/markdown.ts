@@ -40,6 +40,11 @@ renderer.code = function ({ text, lang }) {
   return `<div class="code-block-wrap"><pre><code${langClass}>${escapeHtml(text)}</code></pre></div>\n`;
 };
 
+// A form field cannot be shown, but whether a task is done should not get lost with it
+renderer.checkbox = function ({ checked }) {
+  return `<span class="task-mark">${checked ? '☑' : '☐'}</span>`;
+};
+
 renderer.table = function (token) {
   const headerCells = token.header
     .map((cell) => `<th>${this.parser.parseInline(cell.tokens)}</th>`)
@@ -100,11 +105,19 @@ const FORBID_ATTR = [
 
 const ALLOWED_ATTR = ['href', 'title', 'target', 'rel', 'class', 'open', 'colspan', 'rowspan'];
 
+/** The classes this file writes itself. Any other one would borrow a look from the app. */
+const OWN_CLASS_RE = /^(?:code-block-wrap|table-scroll-wrap|task-mark|language-[a-z0-9_+#.-]{1,32})$/;
+
 let hookRegistered = false;
 
 function ensurePurifyHook(): void {
   if (hookRegistered || typeof DOMPurify.addHook !== 'function') return;
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.hasAttribute('class')) {
+      const own = [...node.classList].filter((name) => OWN_CLASS_RE.test(name));
+      if (own.length > 0) node.setAttribute('class', own.join(' '));
+      else node.removeAttribute('class');
+    }
     if (node.tagName === 'A') {
       const href = node.getAttribute('href');
       if (!isSafeUrl(href)) {
@@ -123,6 +136,7 @@ function ensurePurifyHook(): void {
  * - Zero <img>, <svg>, <math>, <iframe>, <object>, <embed>, <style>, <form>, <input>, <script>
  * - Zero data-* or inline style/event attributes
  * - Markdown images converted to plain clickable links
+ * - Only the class names written here, so an answer cannot dress up as a part of the app
  * - All <a> links restricted to https:/http:/mailto: and forced rel="noopener noreferrer nofollow" target="_blank"
  */
 export function renderSafeMarkdown(md: string): string {
