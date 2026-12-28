@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { ProviderId } from '../src/shared/types.js';
-import { answerOf, only, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
+import { answerOf, only, prints, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
 
 /**
  * What the real programs printed for the adapters' own command lines, while a small local server
@@ -12,13 +12,19 @@ import { answerOf, only, removeTempDirs, setupCli, thoughtsOf } from './adapters
 const FIXTURES = path.join(import.meta.dirname, 'fixtures');
 const recording = (provider: ProviderId, name: string) => path.join(FIXTURES, provider, `${name}.ndjson`);
 
+/** The lines as the program printed them; `npm run fixtures:record` stores each with its delay. */
+function linesOf(provider: ProviderId, name: string): string[] {
+  return fs
+    .readFileSync(recording(provider, name), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => (JSON.parse(line) as { rawLine?: string }).rawLine ?? line);
+}
+
 function replay(provider: ProviderId, name: string) {
-  const file = recording(provider, name);
-  const failed = /"is_error":true|"type":"error"/.test(fs.readFileSync(file, 'utf8'));
-  return setupCli(
-    provider,
-    `process.stdout.write(fs.readFileSync(${JSON.stringify(file)}, 'utf8')); process.exitCode = ${failed ? 1 : 0};`,
-  );
+  const lines = linesOf(provider, name);
+  const failed = lines.some((line) => /"is_error":true|"type":"error"/.test(line));
+  return setupCli(provider, `${prints(lines)} process.exitCode = ${failed ? 1 : 0};`);
 }
 
 const CLAUDE = '2.1.358';

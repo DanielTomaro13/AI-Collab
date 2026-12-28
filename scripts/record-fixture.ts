@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
 import { writeAgyAccessSettings } from '../src/server/adapters/antigravity-access.js';
+import { buildClaudeCliArgs, CLAUDE_ENV } from '../src/server/adapters/claude.js';
 import {
   buildCodexCliArgs,
   codexProcessEnv,
   ensureIsolatedCodexHome,
 } from '../src/server/adapters/codex.js';
-import { buildGrokCliArgs, ensureIsolatedGrokHome } from '../src/server/adapters/grok.js';
+import { buildGrokCliArgs, ensureIsolatedGrokHome, GROK_CLOSED_ENV } from '../src/server/adapters/grok.js';
 import {
+  probeCliBinary,
   resolveBinaryOnPath,
   runNdjsonProcess,
 } from '../src/server/adapters/process-runner.js';
@@ -185,6 +187,13 @@ export function scrubFixtureLine(rawLine: string): string {
   return cleaned;
 }
 
+function writeSystemPrompt(sandboxDir: string): string {
+  const file = path.join(sandboxDir, `fixture-system-prompt-${process.pid}.txt`);
+  fs.writeFileSync(file, 'You are a concise assistant. Reply briefly in plain text.', { mode: 0o600 });
+  process.once('exit', () => fs.rmSync(file, { force: true }));
+  return file;
+}
+
 function buildCliInvocation(
   config: AppConfig,
   fp: FixtureProvider,
@@ -213,27 +222,14 @@ function buildCliInvocation(
   if (fp === 'claude') {
     return {
       binary: resolved,
-      args: [
-        '-p',
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        '--include-partial-messages',
-        '--no-session-persistence',
-        '--no-chrome',
-        '--disable-slash-commands',
-        '--strict-mcp-config',
-        '--setting-sources',
-        '',
-        '--tools',
-        '',
-        '--system-prompt',
-        'You are a concise assistant. Reply briefly in plain text.',
-        '--model',
+      args: buildClaudeCliArgs({
+        sandboxDir,
+        systemPromptPath: writeSystemPrompt(sandboxDir),
         model,
-        '--effort',
-        'low',
-      ],
+        fallbackModel: model,
+        effort: 'low',
+      }),
+      extraEnv: CLAUDE_ENV,
       providerWriteDir: path.join(os.homedir(), '.claude'),
     };
   }
@@ -270,7 +266,7 @@ function buildCliInvocation(
     args: buildGrokCliArgs({ model, sandboxDir }),
     extraEnv: {
       GROK_HOME: grokHomeDir,
-      GROK_SUBAGENTS: '0',
+      ...GROK_CLOSED_ENV,
     },
     providerWriteDir: grokHomeDir,
   };
@@ -304,6 +300,11 @@ async function main(): Promise<void> {
     `Recording fixture for ${args.provider} (${path.basename(invocation.binary)}, sandboxed=${wrapped.sandboxed})...\n`,
   );
 
+  const extraEnv = { ...config.cliEnv[internalProvider], ...invocation.extraEnv };
+  const probe = await probeCliBinary(invocation.binary, { extraEnv });
+  const version = /\d+\.\d+\.\d+/.exec(probe.version ?? '')?.[0];
+  if (!version) throw new Error(`${args.provider} did not say its version: ${probe.error ?? probe.version ?? ''}`);
+
   const entries: RecordedFixtureEntry[] = [];
   let prevTs = Date.now();
   let exitCode: number | null = null;
@@ -317,7 +318,7 @@ async function main(): Promise<void> {
     runId: `fixture-${crypto.randomUUID()}`,
     provider: internalProvider,
     cmdBasename: path.basename(invocation.binary),
-    extraEnv: invocation.extraEnv,
+    extraEnv,
     wallTimeoutMs: Math.min(config.wallTimeoutMs, 90_000),
     stallTimeoutMs: Math.min(config.stallTimeoutMs, 45_000),
   })) {
@@ -362,7 +363,8 @@ async function main(): Promise<void> {
 
   const outDir = path.resolve(process.cwd(), 'tests', 'fixtures', args.provider);
   fs.mkdirSync(outDir, { recursive: true });
-  const outPath = path.join(outDir, `${args.name}.ndjson`);
+  // The tests and `npm run doctor` read the CLI's version from the name.
+  const outPath = path.join(outDir, `${version}-${args.name}.ndjson`);
   fs.writeFileSync(outPath, serialized, { encoding: 'utf8', mode: 0o644 });
 
   process.stdout.write(

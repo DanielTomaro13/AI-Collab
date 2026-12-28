@@ -524,7 +524,7 @@ function buildGrokStdinPayload(req: AdapterTurnRequest): string {
  * Set on every run. Grok would otherwise also load the hooks, MCP servers, rules and skills that
  * the owner keeps for other assistants, and let the model use tools on xAI's servers.
  */
-const GROK_CLOSED_ENV: Record<string, string> = {
+export const GROK_CLOSED_ENV: Record<string, string> = {
   GROK_SUBAGENTS: '0',
   GROK_MEMORY: '0',
   GROK_WEB_FETCH: '0',

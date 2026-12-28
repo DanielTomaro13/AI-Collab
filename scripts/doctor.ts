@@ -8,7 +8,6 @@ import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { CodexCliAdapter } from '../src/server/adapters/codex.js';
 import {
   buildScrubbedEnv,
-  probeCliBinary,
   resolveBinaryOnPath,
 } from '../src/server/adapters/process-runner.js';
 import { redactSecrets } from '../src/server/hooks/secret-guard.js';
@@ -16,8 +15,9 @@ import { redactString } from '../src/server/logger.js';
 import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { canonicalizePath, probeSeatbelt } from '../src/server/sandbox/seatbelt.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
+import { PROVIDER_IDS } from '../src/shared/types.js';
 import { checkAccess, sandboxProfileProblem } from './check-access.js';
+import { checkApiModels, checkCli, checkLimits, missingFlags } from './check-clis.js';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -209,31 +209,6 @@ async function checkNodeAndSqlite(): Promise<DoctorCheck> {
   };
 }
 
-async function checkProviderCli(config: AppConfig, providerId: ProviderId): Promise<DoctorCheck> {
-  const cfg = config.providers[providerId];
-  const probe = await probeCliBinary(cfg.bin);
-  const label = `CLI: ${providerId} (${cfg.bin})`;
-
-  if (probe.found) {
-    return {
-      name: label,
-      status: 'pass',
-      summary: `${probe.version ?? 'found'} @ ${probe.resolvedPath ?? cfg.bin}`,
-    };
-  }
-
-  const status: CheckStatus = cfg.transport === 'cli' ? 'warn' : 'pass';
-  return {
-    name: label,
-    status,
-    summary:
-      cfg.transport === 'cli'
-        ? `not found (transport=cli; install CLI or switch to api/mock)`
-        : `not installed (transport=${cfg.transport})`,
-    detail: probe.error,
-  };
-}
-
 /** ChatGPT is optional: not having it is never a warning. */
 async function checkChatGpt(config: AppConfig): Promise<DoctorCheck> {
   const { bin, transport } = config.providers.codex;
@@ -249,7 +224,15 @@ async function checkChatGpt(config: AppConfig): Promise<DoctorCheck> {
     };
   }
   const found = `${health.cliVersion ?? 'found'} @ ${health.cliBinary}`;
-  if (health.ready) return { name, status: 'pass', summary: `${found}, signed in`, detail: health.detail };
+  if (health.ready) {
+    const missing = await missingFlags(config, 'codex');
+    return {
+      name,
+      status: missing?.length ? 'warn' : 'pass',
+      summary: `${found}, signed in`,
+      detail: missing?.length ? `It does not list ${missing.join(', ')}, which AI-Collab uses.` : health.detail,
+    };
+  }
   if (health.authStatus === 'missing') {
     return { name, status: 'pass', summary: `${found}, not signed in (to use ChatGPT, run: npm run codex:login)` };
   }
@@ -761,12 +744,15 @@ async function checkLaunchAgent(): Promise<DoctorCheck | null> {
   };
 }
 
-/** The adapters of the CLIs that are installed. */
-function installedCliAdapters(config: AppConfig) {
-  const registry = new AdapterRegistry({
+function createRegistry(config: AppConfig): AdapterRegistry {
+  return new AdapterRegistry({
     config,
     circuitStore: { getCircuitState: () => undefined, upsertCircuitState: (row) => ({ ...row, updatedAt: Date.now() }) },
   });
+}
+
+/** The adapters of the CLIs that are installed. */
+function installedCliAdapters(config: AppConfig, registry: AdapterRegistry) {
   return PROVIDER_IDS.filter((id) => {
     const cfg = config.providers[id];
     return cfg.transport === 'cli' && resolveBinaryOnPath(cfg.bin) !== null;
@@ -810,12 +796,18 @@ async function main(): Promise<void> {
   const checks: DoctorCheck[] = [];
 
   checks.push(await checkNodeAndSqlite());
-  checks.push(await checkProviderCli(config, 'claude'));
-  checks.push(await checkProviderCli(config, 'antigravity'));
-  checks.push(await checkProviderCli(config, 'grok'));
+  const registry = createRegistry(config);
+  checks.push(await checkCli(config, registry, 'claude'));
+  checks.push(await checkCli(config, registry, 'antigravity'));
+  checks.push(await checkCli(config, registry, 'grok'));
   checks.push(await checkChatGpt(config));
   checks.push(await checkSeatbelt(config));
   checks.push(checkApiKeysAndTransports(config));
+  for (const provider of PROVIDER_IDS) {
+    const check = await checkApiModels(config, registry, provider);
+    if (check) checks.push(check);
+  }
+  checks.push(checkLimits(config));
   checks.push(await checkPortAvailability(config));
   checks.push(checkSqliteDb(config));
   checks.push(checkExternalSandboxDir(config));
@@ -829,7 +821,7 @@ async function main(): Promise<void> {
   // Costs model calls, so only when asked for.
   if (argv.includes('--check-access')) {
     process.stderr.write('Asking each CLI to read a test file. This uses two short model calls per CLI...\n');
-    checks.push(...(await checkAccess(installedCliAdapters(config))));
+    checks.push(...(await checkAccess(installedCliAdapters(config, registry))));
   }
 
   const redactor = redact ? createRedactor() : (s: string) => s;
