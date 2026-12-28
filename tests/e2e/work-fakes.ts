@@ -66,6 +66,17 @@ export function teamAtWork(): FakeConversation {
   });
 }
 
+/** The same moment, but ChatGPT waits for a free place and has not written anything. */
+export function teamInLine(): FakeConversation {
+  const conversation = teamAtWork();
+  return {
+    ...conversation,
+    messages: conversation.messages.map((m) =>
+      m.id === 'draft-s2' ? { ...m, content: '', queuedAt: m.createdAt } : m,
+    ),
+  };
+}
+
 /** The same team when it is through, with a failed attempt, checks and a fix. */
 export function teamDone(): FakeConversation {
   const conversation = teamAtWork();

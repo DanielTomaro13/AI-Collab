@@ -298,7 +298,9 @@ export function ThreadDrawer({
                     ) : (
                       isRunActive(thread.activeRunStatus) &&
                       thread.activeRunStatus !== 'paused_on_error' && (
-                        <span className="status-chip running">Running</span>
+                        <span className="status-chip running">
+                          {thread.activeRunStatus === 'queued' ? 'Waiting' : 'Running'}
+                        </span>
                       )
                     )}
                     {thread.hasPendingDecision && (

@@ -214,6 +214,25 @@ describe('team progress rows', () => {
     expect(rows.claude!.status).toBe('streaming');
   });
 
+  it('says that an agent waits for a free place, and only that it writes once it has one', () => {
+    const items = [item('s1', 'running'), { ...item('s3', 'running', 'claude'), role: 'Skeptic' }];
+    const waits = { status: 'streaming', createdAt: 1000, queuedAt: 1000, gotPlaceAt: null } as const;
+    const first = message({ id: 'a', kind: 'subtask', stepRoleLabel: 'Specialist', ...waits });
+    const second = message({ id: 'b', kind: 'subtask', stepRoleLabel: 'Skeptic', ...waits });
+    expect(rowsFor(items, [first]).claude).toMatchObject({
+      status: 'waiting',
+      step: 'Waiting for a free place. Next: “Schema design”',
+      startedAt: null,
+    });
+    expect(rowsFor(items, [{ ...first, gotPlaceAt: 5000 }, second]).claude).toMatchObject({
+      status: 'streaming',
+      step: 'Writing “Schema design”',
+      startedAt: 5000,
+    });
+    const check = message({ id: 'c', kind: 'team_review', ...waits });
+    expect(rowsFor([item('s1', 'completed')], [check]).claude!.step).toBe("Waiting for a free place. Next: checking the others' work");
+  });
+
   it('names both parts an agent writes at once, and the one that goes on afterwards', () => {
     const items = [item('s1', 'running'), { ...item('s3', 'running', 'claude'), role: 'Skeptic' }];
     const first = message({ id: 'a', kind: 'subtask', status: 'streaming', stepRoleLabel: 'Specialist', content: 'Three short words', createdAt: 1000 });

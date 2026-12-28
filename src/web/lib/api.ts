@@ -813,6 +813,7 @@ export class ThreadEventStream {
       'round.started',
       'round.completed',
       'message.started',
+      'message.place',
       'message.thinking',
       'message.delta',
       'message.activity',

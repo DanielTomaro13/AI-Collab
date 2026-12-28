@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { MessageRecord, ProviderId, RunRecord, WorkItemRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { gotPlace } from '../../shared/workload.js';
 import { AGENT_META, isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
@@ -10,7 +11,10 @@ import {
   describeDoing,
   describeLength,
   describeWork,
+  findOngoing,
   formatCount,
+  formatSpan,
+  goesOn,
   listHelpers,
   type StepRef,
   type WorkStep,
@@ -32,6 +36,7 @@ interface WorkStepDetailsProps {
 }
 
 const STATE_WORDS: Record<WorkStep['state'], { text: string; pill: string }> = {
+  queued: { text: 'Waiting', pill: '' },
   working: { text: 'Working', pill: 'streaming' },
   done: { text: 'Done', pill: 'done' },
   failed: { text: 'Failed', pill: 'error' },
@@ -65,14 +70,14 @@ export function WorkStepDetails({
     : [];
 
   /** Without a choice: what it does now, then what it does next, then what it did last. */
-  const usual = own.find((s) => s.state === 'working')?.id ?? waiting[0]?.id ?? own.at(-1)?.id;
+  const usual = findOngoing(own)?.id ?? waiting[0]?.id ?? own.at(-1)?.id;
   const [chosen, setChosen] = useState(messageId ?? usual ?? null);
   const step =
     own.find((s) => s.id === chosen) ??
     // The part that was waited for has started.
     own.filter((s) => s.workItemId !== null && s.workItemId === chosen).at(-1);
   const part = step ? undefined : waiting.find((item) => item.id === chosen);
-  const now = useNow(step?.state === 'working');
+  const now = useNow(step !== undefined && goesOn(step));
 
   if (!run || (!step && !part)) {
     return (
@@ -118,7 +123,7 @@ export function WorkStepDetails({
         <h3 className="card-heading">
           {!step
             ? `Next: “${part!.title}”`
-            : step.state === 'working'
+            : goesOn(step)
               ? describeDoing(step, run.mode)
               : describeWork([step], run.mode, steps)}
         </h3>
@@ -129,13 +134,13 @@ export function WorkStepDetails({
 
       {step && <Facts step={step} now={now} />}
       {step && <UsedList activity={step.message.activity} />}
-      {active && (!step || step.state === 'working') && (
+      {active && (!step || goesOn(step)) && (
         <WorkActions
           key={chosen}
           runId={runId}
           agentId={agentId}
           part={item ? { id: item.id, title: item.title } : null}
-          working={step !== undefined}
+          state={step?.state === 'queued' ? 'queued' : step ? 'working' : 'waiting'}
           messageId={step?.id}
           words={step?.words}
           helpers={helpers}
@@ -151,9 +156,11 @@ export function WorkStepDetails({
           <MarkdownView content={visibleText(step.message)} onToast={onToast} />
         ) : (
           <p className="option-card-desc">
-            {step && step.state !== 'working'
+            {step && !goesOn(step)
               ? 'Nothing was written.'
-              : 'Nothing written yet. The text appears here as soon as there is some.'}
+              : step?.state === 'queued'
+                ? 'Only a few agents work at the same time. This one starts as soon as another is done.'
+                : 'Nothing written yet. The text appears here as soon as there is some.'}
           </p>
         )}
       </div>
@@ -162,12 +169,13 @@ export function WorkStepDetails({
 }
 
 function Facts({ step, now }: { step: WorkStep; now: number }) {
-  const { inputTokens, outputTokens } = step.message;
+  const { inputTokens, outputTokens, queuedAt, gotPlaceAt } = step.message;
   const facts: Array<[string, string]> = [
-    ['When', describeWhen(step)],
-    [step.state === 'working' ? 'So far' : 'Took', describeLength(step, now)],
-    ['Wrote', formatCount(step.words, 'word')],
+    [step.state === 'queued' ? 'Waiting' : 'When', describeWhen(step)],
+    [goesOn(step) ? 'So far' : 'Took', describeLength(step, now)],
   ];
+  if (step.state !== 'queued') facts.push(['Wrote', formatCount(step.words, 'word')]);
+  if (queuedAt && gotPlaceAt) facts.push(['Waited before', formatSpan(gotPlaceAt - queuedAt)]);
   if (inputTokens || outputTokens) {
     const count = (tokens: number | null) => (tokens ?? 0).toLocaleString('en-US');
     facts.push(['Tokens', `${count(inputTokens)} read, ${count(outputTokens)} written`]);
@@ -192,6 +200,7 @@ function describeWhen(step: WorkStep): string {
     start.toDateString() === new Date().toDateString()
       ? ''
       : `${start.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, `;
-  if (step.state === 'working') return `${day}since ${time(step.start)}`;
+  if (goesOn(step)) return `${day}since ${time(step.start)}`;
+  if (!gotPlace(step.message)) return `${day}${time(step.start)}`;
   return `${day}${time(step.start)}${step.end === null ? '' : ` to ${time(step.end)}`}`;
 }

@@ -11,8 +11,10 @@ import {
 } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import {
+  gotPlace,
   measureWork,
   workKindOf,
+  workStart,
   type ActiveRun,
   type ActiveStep,
   type WorkKind,
@@ -23,6 +25,8 @@ import { ApiClientError } from './api.js';
 import {
   AGENT_META,
   MODE_LABELS,
+  NEXT_WORDS,
+  describeQueued,
   formatClock,
   isRunActive,
   joinNames,
@@ -41,10 +45,12 @@ export interface WorkStep {
   /** Title of the part or the role in a relay, when there is one. */
   title: string | null;
   workItemId: string | null;
+  /** When its agent began to work, or to wait for a free place when it has none. */
   start: number;
   /** Null while it goes on, and when a restart cut it off at an unknown moment. */
   end: number | null;
-  state: 'working' | 'done' | 'failed' | 'stopped';
+  /** `queued`: it could start, but too many agents are at work. */
+  state: 'queued' | 'working' | 'done' | 'failed' | 'stopped';
   words: number;
   message: MessageRecord;
 }
@@ -96,7 +102,9 @@ export function buildRunSteps(
       if (!message.agentId || !AGENT_META[message.agentId] || !kind) return [];
       // An answer that was copied from an earlier run took no time here.
       if (message.status === 'completed' && message.latencyMs === null) return [];
-      const working = message.status === 'streaming';
+      const streaming = message.status === 'streaming';
+      const placed = gotPlace(message);
+      const start = workStart(message);
       const part = partOf.get(message.id);
       return [
         {
@@ -105,10 +113,12 @@ export function buildRunSteps(
           kind,
           title: part?.title ?? (run.mode === 'relay' ? message.stepRoleLabel : null),
           workItemId: part?.id ?? null,
-          start: message.createdAt,
-          end: working || message.latencyMs === null ? null : message.createdAt + message.latencyMs,
-          state: working
-            ? 'working'
+          start,
+          end: streaming || message.latencyMs === null ? null : start + message.latencyMs,
+          state: streaming
+            ? placed
+              ? 'working'
+              : 'queued'
             : message.status === 'completed'
               ? 'done'
               : message.status === 'error'
@@ -122,9 +132,19 @@ export function buildRunSteps(
     .sort((a, b) => a.start - b.start);
 }
 
+export const goesOn = (step: Pick<WorkStep, 'state'>) =>
+  step.state === 'working' || step.state === 'queued';
+
+/** What an agent does now: a step it works on, or else one that waits for a free place. */
+export const findOngoing = <T extends { state: string }>(steps: readonly T[]): T | undefined =>
+  steps.find((s) => s.state === 'working') ?? steps.find((s) => s.state === 'queued');
+
+/** The steps an agent worked on. In the others it waits for a free place, or never got one. */
+export const listBegun = (steps: readonly WorkStep[]) => steps.filter((s) => gotPlace(s.message));
+
 /** Until when a step reaches on the time line. */
 export function endOf(step: WorkStep, now: number): number {
-  return step.state === 'working' ? Math.max(step.start, now) : (step.end ?? step.start);
+  return goesOn(step) ? Math.max(step.start, now) : (step.end ?? step.start);
 }
 
 // ---------------------------------------------------------------------------
@@ -183,15 +203,11 @@ type Described = { kind: WorkKind; title: string | null };
 const withTitle = (words: string, step: Described) =>
   step.title ? `${words} “${step.title}”` : step.kind === 'part' ? `${words} its part` : words;
 
-/** `Writing “Budget”` */
-export function describeDoing(step: Described, mode?: RunMode): string {
+/** `Writing “Budget”`, or that it waits for a free place */
+export function describeDoing(step: Described & { state?: string }, mode?: RunMode): string {
+  if (step.state === 'queued') return describeQueued(step);
   return withTitle(kindWords(step.kind, mode).doing, step);
 }
-
-const NEXT_WORDS: Partial<Record<WorkKind, string>> = {
-  merge: 'the final answer',
-  review: "checking the others' work",
-};
 
 /** `Next: “Marketing”. Waits for Claude (“Budget”)` */
 export function describeNext(step: Pick<ActiveStep, 'kind' | 'title' | 'waitsFor'>): string {
@@ -274,7 +290,8 @@ export const keepUnits = (text: string) => text.replaceAll(/(\d) /g, '$1\u00a0')
 
 /** How long a step took. After a restart in the middle of it nobody knows. */
 export function describeLength(step: WorkStep, now: number): string {
-  if (step.end === null && step.state !== 'working') return 'Not known';
+  if (!goesOn(step) && !gotPlace(step.message)) return 'Did not start';
+  if (step.end === null && !goesOn(step)) return 'Not known';
   return formatSpan(endOf(step, now) - step.start);
 }
 
@@ -417,7 +434,7 @@ export function measureRun(
   now: number,
 ): AgentAmount[] {
   return agents.map((agentId) => {
-    const own = steps.filter((s) => s.agentId === agentId);
+    const own = listBegun(steps).filter((s) => s.agentId === agentId);
     const spans = own.map((s) => ({ kind: s.kind, start: s.start, end: endOf(s, now) }));
     return {
       agentId,
@@ -467,6 +484,7 @@ export interface WorkRow {
 }
 
 const STATUS_OF_STEP: Record<WorkStep['state'], TeamAgentLiveStatus> = {
+  queued: 'waiting',
   working: 'streaming',
   done: 'done',
   failed: 'error',
@@ -479,7 +497,7 @@ export function describeRows(
   steps: readonly WorkStep[],
   opts: { live: boolean; now: number },
 ): WorkRow[] {
-  const through = steps.filter((s) => s.state === 'done' || s.state === 'working').length;
+  const through = steps.filter((s) => s.state === 'done' || goesOn(s)).length;
   const planned =
     run.mode === 'relay' && isRunActive(run.status) ? readRelay(run).slice(through) : [];
   return agentsOfRun(run, steps).map((agentId) => {
@@ -491,16 +509,16 @@ export function describeRows(
       const text = next && own.length === 0 ? nextText : describeWork(own, run.mode, steps);
       return { ...base, status: null, text };
     }
-    const working = own.find((s) => s.state === 'working');
-    if (working) {
+    const ongoing = findOngoing(own);
+    if (ongoing) {
+      const row = { ...base, status: STATUS_OF_STEP[ongoing.state], text: describeDoing(ongoing, run.mode) };
+      if (ongoing.state === 'queued') return row;
       return {
-        ...base,
-        status: 'streaming',
-        text: describeDoing(working, run.mode),
+        ...row,
         detail:
-          describeLatestActivity(working.message) ??
-          (working.words > 0 ? formatCount(working.words, 'word') : 'Thinking'),
-        time: formatClock(opts.now - working.start),
+          describeLatestActivity(ongoing.message) ??
+          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : 'Thinking'),
+        time: formatClock(opts.now - ongoing.start),
       };
     }
     if (next) return { ...base, status: 'waiting', text: nextText };
@@ -530,29 +548,37 @@ export function agentsOfRun(run: RunRecord, steps: readonly WorkStep[]): Provide
 // The work screen
 // ---------------------------------------------------------------------------
 
-/** Agents that are answering in the open conversation. */
+/** Agents that are answering in the open conversation. One that waits for a free place is not. */
 export function countWorking(messages: readonly MessageRecord[]): number {
-  return new Set(messages.flatMap((m) => (m.status === 'streaming' && m.agentId ? [m.agentId] : [])))
-    .size;
+  return new Set(
+    messages.flatMap((m) =>
+      m.status === 'streaming' && m.agentId && gotPlace(m) ? [m.agentId] : [],
+    ),
+  ).size;
 }
 
-/** What goes on in the other conversations. One that waits for the owner matters more than work. */
+/**
+ * What goes on in the other conversations. One that waits for the owner matters more than work, and
+ * work more than agents that all wait for a free place (`queued`).
+ */
 export function describeWorkElsewhere(
   threads: ReadonlyArray<Pick<ThreadSummary, 'id' | 'activeRunStatus'>>,
   openThreadId: string | null,
-): 'working' | 'waiting' | null {
+): 'working' | 'queued' | 'waiting' | null {
   const others = threads.filter((t) => t.id !== openThreadId).map((t) => t.activeRunStatus);
   if (others.some((s) => s === 'waiting_steer' || s === 'paused_on_error')) return 'waiting';
-  return others.some(isRunActive) ? 'working' : null;
+  const active = others.filter(isRunActive);
+  if (active.length === 0) return null;
+  return active.every((s) => s === 'queued') ? 'queued' : 'working';
 }
 
-/** Changes when a step starts or ends or a part gets another owner, not with every word. */
+/** Changes when a step gets its place or ends or a part gets another owner, not with every word. */
 export function describeChange(
   messages: readonly MessageRecord[],
   workItems: readonly WorkItemRecord[],
 ): string {
   return [
-    ...messages.flatMap((m) => (m.agentId ? [`${m.id}:${m.status}`] : [])),
+    ...messages.flatMap((m) => (m.agentId ? [`${m.id}:${m.status}:${gotPlace(m)}`] : [])),
     ...workItems.map((w) => `${w.id}:${w.owner}:${w.status}`),
   ].join();
 }
@@ -619,7 +645,7 @@ export function listHelpers(opts: {
   return opts.ready
     .filter((id) => id !== opts.except)
     .map((agentId) => {
-      const busy = opts.active.find((s) => s.agentId === agentId && s.state === 'working');
+      const busy = findOngoing(opts.active.filter((s) => s.agentId === agentId));
       const full = highestWarning(opts.usage, agentId);
       const notes = [busy ? describeDoing(busy) : 'Free now'];
       if (full?.utilization) notes.push(`${toPercent(full.utilization)}% of its limit used`);

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { WorkloadOverview } from '../../src/shared/workload.js';
 import { PLAN, RUN_ID, THREAD_ID, emit, emitAll, fakeMessage, fakeRun, fakeThread, fakeWorkItems, openFake, teamConversation, type FakeConversation } from './fakes.js';
-import { ALL_READY, USAGE, fakeWorkApi, fakeWorkload, stepAt, teamAtWork, teamDone, text } from './work-fakes.js';
+import { ALL_READY, USAGE, fakeWorkApi, fakeWorkload, stepAt, teamAtWork, teamDone, teamInLine, text } from './work-fakes.js';
 
 declare global {
   interface Window {
@@ -139,6 +139,49 @@ test.describe('the time line of a team', () => {
     });
     await expect(sheet.locator('.team-status-pill')).toHaveText('Done');
     await expect(sheet.locator('.markdown-body')).toContainText('the costs are clear now');
+  });
+});
+
+test.describe('an agent that waits for a free place', () => {
+  test('is shown as waiting everywhere, and works from the moment it has a place', async ({ page }) => {
+    await open(page, teamInLine());
+    const waits = 'Waiting for a free place. Next: “Budget”';
+    await expect(page.getByRole('button', { name: 'Who does what. 1 agent working' })).toHaveText('1');
+    await expect(row(page, 'codex')).toContainText(waits);
+    await expect(row(page, 'codex').locator('.team-status-pill')).toHaveText('Waiting');
+    await expect(row(page, 'codex').locator('.team-agent-row-time')).toHaveCount(0);
+    await expect(row(page, 'codex').locator('.work-bar')).toHaveCount(0);
+    await page.getByRole('button', { name: /How much each did/ }).click();
+    const amount = page.locator('.team-progress-card .work-amounts li[data-agent="codex"]');
+    await expect(amount).toContainText('0 s');
+    await page.getByText('Every step as a list').click();
+    await expect(page.locator('.team-progress-card').getByRole('row', { name: /ChatGPT/ })).toContainText(waits);
+
+    const workload = fakeWorkload(7);
+    const [here] = workload.now;
+    const steps = [here!.steps[0]!, { ...here!.steps[2]!, state: 'queued' as const, messageId: 'draft-s2', waitsFor: [] }];
+    const screen = await openWork(page, () => ({ ...workload, now: [{ ...here!, steps }] }));
+    await expect(screen.getByText('1 agent working')).toBeVisible();
+    await expect(screen.getByRole('listitem').filter({ hasText: waits })).toContainText('Waiting');
+    await expect(screen.getByRole('button', { name: 'Stop ChatGPT: “Budget”' })).toBeVisible();
+    await expectNoSideways(page);
+    await screen.getByRole('button', { name: 'Close' }).click();
+
+    await row(page, 'codex').click();
+    const sheet = page.getByRole('dialog', { name: 'ChatGPT' });
+    await expect(sheet.getByRole('heading', { name: waits })).toBeVisible();
+    await expect(sheet.locator('.work-facts')).toContainText(/Waitingsince .*So far1 min 2\d s/);
+    await expect(sheet.getByText('This one starts as soon as another is done.', { exact: false })).toBeVisible();
+
+    await emit(page, 'message.place', { messageId: 'draft-s2', agentId: 'codex', gotPlaceAt: Date.now() });
+    await expect(sheet.getByRole('heading', { name: 'Writing “Budget”' })).toBeVisible();
+    await expect(sheet.locator('.work-facts')).toContainText(/So far\d s/);
+    await expect(sheet.locator('.work-facts')).toContainText(/Waited before1 min 2\d s/);
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('button', { name: 'Who does what. 2 agents working' })).toHaveText('2');
+    await expect(row(page, 'codex').locator('.team-agent-row-time')).toHaveText(/^0:0\d$/);
+    await expect(row(page, 'codex').locator('.work-bar.working')).toHaveCount(1);
+    await expect(amount).toContainText(/ \d s/);
   });
 });
 
@@ -323,6 +366,10 @@ test.describe('the work screen', () => {
     await emit(page, 'run.paused', { runId: 'none' });
     await expect(button).toHaveText('2+');
     await expect(button).toHaveAccessibleName('Who does what. 2 agents working here, and more in another conversation');
+    others = [{ id: 'b', activeRunStatus: 'queued' }];
+    await emit(page, 'run.paused', { runId: 'none' });
+    await expect(button).toHaveText('2');
+    await expect(button).toHaveAccessibleName('Who does what. 2 agents working. Another conversation waits for a free place');
     others = [{ id: 'b', activeRunStatus: 'waiting_steer' }];
     await emit(page, 'run.paused', { runId: 'none' });
     await expect(button).toHaveText('!');

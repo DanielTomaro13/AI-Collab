@@ -1089,6 +1089,20 @@ export function App() {
           break;
         }
 
+        case 'message.place': {
+          const { messageId, queuedAt, gotPlaceAt } = p as Partial<
+            Pick<MessageRecord, 'queuedAt' | 'gotPlaceAt'> & { messageId: string }
+          >;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId
+                ? { ...m, queuedAt: queuedAt ?? m.queuedAt, gotPlaceAt: gotPlaceAt ?? m.gotPlaceAt }
+                : m
+            )
+          );
+          break;
+        }
+
         case 'message.activity': {
           const messageId = p.messageId as string | undefined;
           const activity = p.activity as ToolActivity | undefined;

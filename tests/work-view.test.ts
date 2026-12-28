@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MessageRecord, ProviderId, RunRecord, WorkItemRecord } from '../src/shared/types.js';
 import type { ActiveRun, AgentWork } from '../src/shared/workload.js';
+import { MessageCard } from '../src/web/components/MessageCard.js';
+import { WorkActions } from '../src/web/components/WorkActions.js';
 import { WorkAmounts } from '../src/web/components/WorkAmounts.js';
 import { WorkStrip } from '../src/web/components/WorkView.js';
 import { ApiClientError } from '../src/web/lib/api.js';
@@ -68,6 +70,13 @@ const message = (id: string, agentId: ProviderId, at: number, took: number | nul
     ...over,
   }) as MessageRecord;
 
+/** The same step, with a wait for a free place first. Without `until` it did not get one. */
+const waited = (from: MessageRecord, until: number | null): MessageRecord => ({
+  ...from,
+  queuedAt: from.createdAt,
+  gotPlaceAt: until === null ? null : START + until * SECOND,
+});
+
 const item = (id: string, owner: ProviderId, title: string, over: Partial<WorkItemRecord> = {}): WorkItemRecord =>
   ({ id, runId: 'r1', subtaskId: id, title, owner, role: `${title} writer`, instructions: '', status: 'running', messageId: null, ...over }) as WorkItemRecord;
 
@@ -116,6 +125,81 @@ describe('the steps of a run', () => {
       message('c', 'claude', 30, 5),
     ]);
     expect(stackSteps(steps, at(60)).map((line) => line.map((s) => s.id))).toEqual([['a', 'c'], ['b']]);
+  });
+});
+
+describe('a wait for a free place', () => {
+  const live = run();
+  const parts = [item('w1', 'claude', 'Budget', { messageId: 'a' })];
+  const waits = waited(message('a', 'claude', 10, null, { content: '' }), null);
+
+  it('is told apart from work and does not count', () => {
+    const steps = buildRunSteps(live, [waits, message('b', 'grok', 10, null)], parts);
+    expect(steps.map((s) => s.state)).toEqual(['queued', 'working']);
+    expect(measureRun(steps, ['claude', 'grok'], at(70)).map((a) => a.workingMs)).toEqual([0, 60 * SECOND]);
+    expect(describeRows(live, steps, { live: true, now: at(70) })).toMatchObject([
+      { agentId: 'claude', status: 'waiting', text: 'Waiting for a free place. Next: “Budget”', detail: null, time: null },
+      { agentId: 'grok', status: 'streaming', time: '1:00' },
+    ]);
+    expect(countWorking([waits, message('b', 'grok', 10, null)])).toBe(1);
+    expect(countWorking([waits, message('b', 'claude', 10, null)])).toBe(1);
+  });
+
+  it('ends when the agent got its place, and the work is measured from there', () => {
+    const [step] = buildRunSteps(live, [waited(message('a', 'claude', 10, 20), 50)], parts);
+    expect([step!.start, step!.end]).toEqual([at(50), at(70)]);
+    expect(describeLength(step!, at(99))).toBe('20 s');
+    const [going] = buildRunSteps(live, [waited(message('a', 'claude', 10, null), 50)], parts);
+    expect(describeRows(live, [going!], { live: true, now: at(55) })[0]).toMatchObject({ status: 'streaming', time: '0:05' });
+  });
+
+  it('took no time when it was stopped or cut off before that', () => {
+    const steps = buildRunSteps(live, [
+      waited(message('a', 'claude', 10, 0, { status: 'aborted' }), null),
+      waited(message('b', 'claude', 10, null, { status: 'interrupted' }), null),
+    ]);
+    expect(steps.map((s) => [s.state, describeLength(s, at(99))])).toEqual([
+      ['stopped', 'Did not start'],
+      ['stopped', 'Did not start'],
+    ]);
+    expect(measureRun(steps, ['claude'], at(99))).toEqual([{ agentId: 'claude', workingMs: 0, words: 0, steps: 0 }]);
+  });
+
+  it('keeps the next step of a relay in its place', () => {
+    const relay = run({
+      mode: 'relay',
+      configSnapshot: { relayConfig: [{ agentId: 'grok', role: 'Draft' }, { agentId: 'claude', role: 'Edit' }] },
+    } as Partial<RunRecord>);
+    const steps = buildRunSteps(relay, [waited(message('a', 'grok', 0, null, { kind: 'relay_step', stepRoleLabel: 'Draft' }), null)]);
+    expect(describeRows(relay, steps, { live: true, now: at(8) }).map((r) => r.text)).toEqual(['Next: “Edit”', 'Waiting for a free place. Next: “Draft”']);
+  });
+
+  it('is told where the owner chooses who else could do a part, and asks for new figures when it ends', () => {
+    const [step] = buildRunSteps(live, [waits], parts);
+    expect(listHelpers({ ready: ['claude'], except: 'grok', active: [step!], usage: null })).toEqual([
+      { agentId: 'claude', note: 'Waiting for a free place. Next: “Budget”' },
+    ]);
+    expect(describeChange([waits], [])).not.toBe(describeChange([waited(waits, 20)], []));
+  });
+
+  it('is not called work on the time line or in the answer itself', () => {
+    const parallel = run({ mode: 'parallel' });
+    const strip = renderToStaticMarkup(
+      createElement(WorkStrip, { run: parallel, messages: [{ ...waits, kind: 'reply' }, message('b', 'grok', 0, null, { kind: 'reply' })], onExpand: () => {} }),
+    );
+    expect(strip.match(/data-step="\w+"/g)).toEqual(['data-step="b"']);
+    expect(strip).toContain('Waiting for a free place');
+    const card = (m: MessageRecord) => renderToStaticMarkup(createElement(MessageCard, { message: m, onToast: () => {} }));
+    expect(card(waits)).toContain('Waiting for a free place');
+    expect(card(waits)).not.toContain('Thinking…');
+    expect(card(waited(waits, 20))).toContain('Thinking…');
+  });
+
+  it('can be stopped, unlike a part that waits for another one', () => {
+    const actions = (state: 'queued' | 'waiting') =>
+      renderToStaticMarkup(createElement(WorkActions, { runId: 'r1', agentId: 'claude', part: null, state, helpers: [], onToast: () => {} }));
+    expect(actions('queued')).toContain('Stop Claude');
+    expect(actions('waiting')).toBe('');
   });
 });
 
@@ -313,6 +397,8 @@ describe('the words', () => {
     expect(describeWorkElsewhere([thread('open', null), thread('b', 'running')], 'open')).toBe('working');
     expect(describeWorkElsewhere([thread('b', 'running'), thread('c', 'waiting_steer')], null)).toBe('waiting');
     expect(describeWorkElsewhere([thread('open', 'paused_on_error')], 'open')).toBeNull();
+    expect(describeWorkElsewhere([thread('open', 'running'), thread('b', 'queued')], 'open')).toBe('queued');
+    expect(describeWorkElsewhere([thread('b', 'queued'), thread('c', 'running')], null)).toBe('working');
   });
 
   it('explains why a part could not be handed over', () => {
