@@ -475,6 +475,9 @@ export function parseAgyNdjsonLine(
   return events;
 }
 
+/** Versions before 1.6.2 take only the word `true`. An update could change what the limits do. */
+const AGY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+
 export class AntigravityCliAdapter implements ProviderAdapter {
   readonly id = 'antigravity' as const;
   readonly transport = 'cli-oneshot' as const;
@@ -502,7 +505,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
   async healthCheck(): Promise<ProviderHealth> {
     const bin = this.config.providers.antigravity.bin;
     const probe = await probeCliBinary(bin, {
-      extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
+      extraEnv: AGY_ENV,
     });
     return {
       provider: 'antigravity',
@@ -530,7 +533,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const key = `${binary}:${fs.statSync(binary, { throwIfNoEntry: false })?.mtimeMs ?? 0}`;
     const known = this.takesSettings.get(key);
     if (known !== undefined) return known;
-    const probe = await probeCliBinary(binary, { extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } });
+    const probe = await probeCliBinary(binary, { extraEnv: AGY_ENV });
     const answer = agyTakesSettings(probe.version);
     if (answer !== null) this.takesSettings.set(key, answer);
     return answer ?? true;
@@ -650,6 +653,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const reader = new AgyToolReader();
     const tools = new ToolLog('Antigravity', req.access, {
       structured: Boolean(req.access && req.jsonSchema),
+      needsPaths: true,
     });
     const answer = (text: string): AdapterEvent[] => {
       if (!text) return [];
@@ -673,9 +677,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'antigravity',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: {
-        AGY_CLI_DISABLE_AUTO_UPDATE: '1',
-      },
+      extraEnv: AGY_ENV,
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,

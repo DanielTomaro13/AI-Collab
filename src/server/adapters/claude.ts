@@ -366,13 +366,18 @@ export function buildClaudeAccessArgs(
 ): string[] {
   const folder = access?.projectDir ?? null;
   const tools = [...(folder ? FILE_TOOLS : []), ...(access?.web ? ['WebSearch'] : [])];
-  if (tools.length === 0) return ['--tools', ''];
+  // Without a folder no file is open to it, also not one that the text names with an `@`.
+  const noFiles = 'Read(//**)';
+  if (tools.length === 0) {
+    return ['--tools', '', '--settings', JSON.stringify({ permissions: { deny: [noFiles] } })];
+  }
   // `//` starts an absolute path in Claude's rules. The working folder is closed too, because other
   // turns keep their prompt files there. Secret files are closed everywhere, so the name of the
   // project folder never becomes part of a pattern.
   const deny = [
     ...NEVER_ALLOWED,
     ...(access?.web ? [] : ['WebSearch']),
+    ...(folder ? [] : [noFiles]),
     `Read(/${sandboxDir}/**)`,
     ...SECRET_GLOBS.map((glob) => `Read(//${glob})`),
   ];
@@ -386,6 +391,12 @@ export function buildClaudeAccessArgs(
     ...(folder ? ['--add-dir', folder] : []),
   ];
 }
+
+/**
+ * Claude puts a file into the prompt itself when the text names it with an `@`, whoever wrote that
+ * text. No tool is called and `dontAsk` does not apply, so this is switched off for every turn.
+ */
+const CLAUDE_ENV = { CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' };
 
 const TOOL_KINDS: Record<string, ActivityKind> = {
   Read: 'read_file',
@@ -670,6 +681,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'claude',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
+      extraEnv: CLAUDE_ENV,
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,

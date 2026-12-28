@@ -28,11 +28,16 @@ export function agyTakesSettings(versionLine: string | undefined): boolean | nul
 
 export const AGY_TOO_OLD_MESSAGE = `This version of Antigravity cannot be limited to one folder or to web search. ${UPDATE_FIX}`;
 
+export const AGY_FOLDER_NAME_MESSAGE =
+  'Antigravity cannot be limited to this project folder, because its path contains brackets, a comma, * or ?. Rename the folder, or leave files off for Antigravity.';
+
 export function agyAccessSettings(
   access: TurnAccess | undefined,
   sandboxDir: string,
 ): Record<string, unknown> {
   const folder = access?.projectDir ?? null;
+  // In a rule these characters could stand for other folders too.
+  if (folder && /[*?[\]{}()\\,\p{Cc}]/u.test(folder)) throw new Error(AGY_FOLDER_NAME_MESSAGE);
   const insideAndBelow = (dir: string, name: string): string[] => [
     `read_file(${dir}/${name})`,
     `read_file(${dir}/**/${name})`,

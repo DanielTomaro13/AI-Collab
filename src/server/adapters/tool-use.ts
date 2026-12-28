@@ -78,7 +78,8 @@ export class ToolLog {
   constructor(
     private readonly agentName: string,
     private readonly access: TurnAccess | undefined,
-    private readonly opts: { structured?: boolean } = {},
+    /** `needsPaths`: a file tool whose event does not name a full path counts as outside the folder. */
+    private readonly opts: { structured?: boolean; needsPaths?: boolean } = {},
   ) {
     this.holding = this.expectsTools;
   }
@@ -215,7 +216,9 @@ export class ToolLog {
       case 'search_files': {
         const folder = this.access?.projectDir;
         if (!folder) return 'opened files';
-        if (call.path === undefined || !path.isAbsolute(call.path)) return null;
+        if (call.path === undefined || !path.isAbsolute(call.path)) {
+          return this.opts.needsPaths ? 'opened files without saying where' : null;
+        }
         // Nothing was read from a path that does not exist, such as one the model guessed.
         const wasInside = fs.existsSync(call.path)
           ? readablePathInside(folder, call.path) !== null
