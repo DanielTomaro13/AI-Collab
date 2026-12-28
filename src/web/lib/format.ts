@@ -718,8 +718,8 @@ export function buildTeamAgentRows(opts: {
     const own = messages.filter((m) => m.agentId === agentId);
     const open = own.filter((m) => m.status === 'streaming');
     const working = open.filter(gotPlace);
-    /** What it works on, or else what it waits for a free place with. */
-    const live = working.length > 0 ? working : open;
+    /** What it works on, or else what is first in line for a free place. */
+    const live = working.length > 0 ? working : open.slice(0, 1);
     const writing = live.flatMap((m) => findPart(m, owned) ?? []);
     const item =
       writing.at(-1) ??

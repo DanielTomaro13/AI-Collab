@@ -219,7 +219,7 @@ describe('team progress rows', () => {
     const waits = { status: 'streaming', createdAt: 1000, queuedAt: 1000, gotPlaceAt: null } as const;
     const first = message({ id: 'a', kind: 'subtask', stepRoleLabel: 'Specialist', ...waits });
     const second = message({ id: 'b', kind: 'subtask', stepRoleLabel: 'Skeptic', ...waits });
-    expect(rowsFor(items, [first]).claude).toMatchObject({
+    expect(rowsFor(items, [first, second]).claude).toMatchObject({
       status: 'waiting',
       step: 'Waiting for a free place. Next: “Schema design”',
       startedAt: null,

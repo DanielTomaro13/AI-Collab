@@ -165,6 +165,12 @@ describe('a wait for a free place', () => {
     expect(measureRun(steps, ['claude'], at(99))).toEqual([{ agentId: 'claude', workingMs: 0, words: 0, steps: 0 }]);
   });
 
+  it('lets the time line go on while everybody waits, and cuts a long wait out afterwards', () => {
+    const scaleOf = (m: MessageRecord, now: number) => buildTimeScale(buildRunSteps(live, [m]), { start: START, now, live: true });
+    expect(scaleOf(waits, at(90)).pauses).toEqual([]);
+    expect(scaleOf(waited(waits, 90), at(95)).pauses.map((p) => p.ms)).toEqual([90 * SECOND]);
+  });
+
   it('keeps the next step of a relay in its place', () => {
     const relay = run({
       mode: 'relay',
