@@ -10,6 +10,7 @@ import type {
   ThreadSSEEvent,
   WorkItemRecord,
 } from '../../src/shared/types.js';
+import type { UsageOverview } from '../../src/shared/usage.js';
 
 /**
  * A conversation the server does not know, so a test can hold a run at any moment and send the
@@ -248,7 +249,11 @@ export function finishedTeamConversation(): FakeConversation {
 }
 
 /** Opens the conversation. The page gets its events from `emit` instead of the network. */
-export async function openFake(page: Page, conversation: FakeConversation): Promise<void> {
+export async function openFake(
+  page: Page,
+  conversation: FakeConversation,
+  usage: UsageOverview = { providers: [] },
+): Promise<void> {
   await page.addInitScript(() => {
     class FakeEventSource extends EventTarget {
       static OPEN = 1;
@@ -265,7 +270,7 @@ export async function openFake(page: Page, conversation: FakeConversation): Prom
     }
     (window as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
   });
-  await page.route('**/api/usage**', (route) => route.fulfill({ json: { providers: [] } }));
+  await page.route('**/api/usage**', (route) => route.fulfill({ json: usage }));
   await page.route(`**/api/threads/${THREAD_ID}/read`, (route) =>
     route.fulfill({ json: { ok: true } }),
   );
