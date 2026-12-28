@@ -3815,6 +3815,8 @@ export class OrchestrationEngine {
       selectedAgents: handle.selectedAgents,
       durationMs: Date.now() - handle.startedAt,
       errorCode: null,
+      asksQuestions: Boolean(plan.questions?.length),
+      untilMs: deadlineMs,
       timestamp: Date.now(),
     });
     return answer;
@@ -5411,6 +5413,7 @@ export class OrchestrationEngine {
           selectedAgents: handle.selectedAgents,
           durationMs: Date.now() - handle.startedAt,
           errorCode: outcome.errorCode ?? null,
+          ...this.whoRests(step.agentId),
           timestamp: Date.now(),
         });
         return;
@@ -7076,6 +7079,11 @@ export class OrchestrationEngine {
     });
   }
 
+  private whoRests(failedAgent: ProviderId): { failedAgent: ProviderId; untilMs?: number } {
+    const untilMs = this.adapters.peekCircuit?.(failedAgent).untilMs;
+    return { failedAgent, ...(untilMs ? { untilMs } : {}) };
+  }
+
   private async finalizeRunAndPostProcess(
     handle: ActiveRunHandle,
     status: 'completed' | 'completed_degraded' | 'aborted' | 'failed',
@@ -7101,6 +7109,7 @@ export class OrchestrationEngine {
         : {}),
       ...(extra?.consensus ? { consensus: extra.consensus } : {}),
       errorCode: extra?.errorCode ?? null,
+      ...(status === 'failed' && handle.selectedAgents.length === 1 ? this.whoRests(handle.selectedAgents[0]!) : {}),
       timestamp: Date.now(),
     });
 
