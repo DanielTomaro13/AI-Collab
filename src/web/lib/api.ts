@@ -23,6 +23,7 @@ import type {
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
+import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-teams.js';
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
@@ -254,6 +255,8 @@ interface ThreadChoiceInput {
   webAccess?: boolean;
   workspaceId?: string | null;
   planCheck?: PlanCheck;
+  /** The saved team that was chosen, or null to go on without one. */
+  team?: ThreadTeam | null;
 }
 
 function toAccessOverview(res: Partial<AccessOverview>): AccessOverview {
@@ -660,6 +663,24 @@ export const api = {
     return apiFetch(`/api/profiles/${encodeURIComponent(profileId)}`, {
       method: 'DELETE',
     });
+  },
+
+  // Saved teams
+  async listTeams(): Promise<SavedTeam[]> {
+    return (await apiFetch<{ teams?: SavedTeam[] }>('/api/teams')).teams ?? [];
+  },
+
+  /** `basedOn` is the `updatedAt` of the version that was changed; without it the team is new. */
+  async saveTeam(id: string, team: TeamSettings, basedOn?: number): Promise<SavedTeam> {
+    const res = await apiFetch<{ team: SavedTeam }>(`/api/teams/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ team, basedOn }),
+    });
+    return res.team;
+  },
+
+  deleteTeam(id: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/teams/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   // Web Push

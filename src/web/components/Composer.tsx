@@ -68,6 +68,8 @@ interface ComposerProps {
   putBack?: PutBack | null;
   onPutBackDone?: () => void;
   intent: ComposerIntent;
+  /** The saved team that is chosen here. */
+  teamName?: string;
   quality: QualityTier;
   /** The agents that may answer the next message. */
   selectedAgents: ProviderId[];
@@ -122,6 +124,7 @@ export function Composer({
   putBack,
   onPutBackDone,
   intent,
+  teamName,
   quality,
   selectedAgents,
   providers,
@@ -189,7 +192,7 @@ export function Composer({
   const picturesNote = pictureCount > 0 ? pictureNote(intent, selectedAgents, providers) : null;
   const longFiles =
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
-  const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
+  const pillLabel = teamName ?? composerPillLabel({ intent, providers, selectedAgents });
   const noneReady = noReadyProviders(providers);
   const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
 
@@ -372,7 +375,7 @@ export function Composer({
       aria-haspopup="dialog"
       aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
     >
-      <span className="mode-pill-label">{pillLabel}</span>
+      <span className={teamName ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
       {quality === 'deep' && <span className="role-pill">Deep</span>}
       <span aria-hidden="true">▾</span>
     </button>

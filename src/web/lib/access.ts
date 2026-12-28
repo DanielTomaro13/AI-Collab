@@ -6,29 +6,42 @@ import type {
   RunAccessSnapshot,
   ToolActivity,
 } from '../../shared/access.js';
-import type { MessageRecord, PlanCheck, ProviderId, RunRecord, ThreadRecord } from '../../shared/types.js';
+import type { MessageRecord, PlanCheck, ProviderId, RunRecord } from '../../shared/types.js';
 
 /** What one conversation has switched on. */
 export interface ConversationChoices {
   webAccess: boolean;
   workspaceId: string | null;
+  /** Agents may suggest changes to the files of that folder. */
+  changeFiles: boolean;
   planCheck: PlanCheck;
 }
 
 export const NEW_CONVERSATION: Readonly<ConversationChoices> = Object.freeze({
   webAccess: false,
   workspaceId: null,
+  changeFiles: false,
   planCheck: 'deep',
 });
 
 /** Conversations cached before these settings existed do not carry them. */
-export function readChoices(thread: ThreadRecord | null): ConversationChoices {
+export function readChoices(thread: Partial<ConversationChoices> | null): ConversationChoices {
   if (!thread) return { ...NEW_CONVERSATION };
   return {
     webAccess: thread.webAccess ?? false,
     workspaceId: thread.workspaceId ?? null,
+    changeFiles: thread.changeFiles ?? false,
     planCheck: thread.planCheck ?? 'deep',
   };
+}
+
+/** Suggesting changes is allowed for one folder, so with another folder it is off until asked for again. */
+export function withFolderChange<T extends Partial<ConversationChoices>>(
+  patch: T,
+  now: Pick<ConversationChoices, 'workspaceId'>,
+): T {
+  const { workspaceId } = patch;
+  return workspaceId === undefined || workspaceId === now.workspaceId ? patch : { changeFiles: false, ...patch };
 }
 
 export function findProject(

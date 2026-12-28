@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types.js';
 import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
 import type { WorkShare } from '../../shared/workload.js';
+import { JOB_PROMPTS } from './job-prompts.js';
 import {
   findLooseObjects,
   findTrailerBlocks,
@@ -239,6 +240,7 @@ export const PROMPT_BUNDLE_HASH = crypto
         BASE_PRIVATE_FILES_RULE,
         BASE_SOURCES_RULE,
       ],
+      jobs: JOB_PROMPTS,
     }),
   )
   .digest('hex')
@@ -353,6 +355,11 @@ export function sanitizeUntrustedModelOutput(text: string): string {
     sanitized = escapeXmlDelimiter(sanitized, tag);
   }
   return neutralizeRoleSpoofing(sanitized);
+}
+
+/** What the owner wrote about a job, on one line and without anything that looks like our own marks. */
+export function quoteJob(job: string): string {
+  return JSON.stringify(sanitizeUntrustedModelOutput(job.replace(/\s+/g, ' ').trim()));
 }
 
 /**
@@ -726,6 +733,8 @@ export interface SkippedRelayStepInfo {
 
 export function buildRelaySystemPrompt(opts: {
   role: string;
+  /** The step in the owner's own words. */
+  job?: string;
   stepIndex: number;
   totalSteps: number;
   nonce: string;
@@ -733,7 +742,12 @@ export function buildRelaySystemPrompt(opts: {
 }): string {
   const roleLower = opts.role.toLowerCase();
   let roleInstruction = `Fulfill the "${opts.role}" step clearly and concisely.`;
-  if (roleLower.includes('draft')) {
+  if (opts.job) {
+    const isLast = opts.stepIndex === opts.totalSteps;
+    roleInstruction =
+      `${JOB_PROMPTS.step} ${quoteJob(opts.job)} ${JOB_PROMPTS.stepRule} ` +
+      `${isLast ? `${JOB_PROMPTS.lastStep} ` : ''}${JOB_PROMPTS.limits}`;
+  } else if (roleLower.includes('draft')) {
     roleInstruction = 'Produce a clear, structured first draft directly addressing the request.';
   } else if (roleLower.includes('critique') || roleLower.includes('review')) {
     roleInstruction =

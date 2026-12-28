@@ -85,7 +85,6 @@ export function usableAgents(chosen: ProviderId[], providers: ProviderHealth[]):
 }
 
 const RELAY_ROLES = ['Draft', 'Critique', 'Refine'] as const;
-export const MAX_RELAY_STEPS = 6;
 
 /** The first three agents, each with one of the usual roles. More steps can be added by hand. */
 export function defaultRelaySteps(agents: ProviderId[]): RelayStepConfig[] {

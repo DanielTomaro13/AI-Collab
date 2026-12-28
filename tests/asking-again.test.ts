@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageRecord, ProviderHealth, ProviderId, RunRecord } from '../src/shared/types.js';
+import { ThreadTeamSchema } from '../src/shared/saved-teams.js';
 import { choicesOfRun, otherAgents } from '../src/web/lib/again.js';
 
 const run = (overrides: Partial<RunRecord>): RunRecord =>
@@ -45,6 +46,69 @@ describe('the choices of a question that goes back into the box', () => {
     });
     expect(choicesOfRun(run({ mode: 'collaborate' })).intent).toBe('team');
     expect(choicesOfRun(run({ selectedAgents: ['claude', 'grok'] })).intent).toBe('parallel');
+  });
+});
+
+describe('the team of a question that goes back into the box', () => {
+  const teamOf = (settings: Record<string, unknown>) =>
+    ThreadTeamSchema.parse({ id: 'team-1', name: 'Newsletter', agents: ['codex', 'claude', 'grok'], ...settings });
+  const asked = (team: unknown, routing: Record<string, unknown>, overrides: Partial<RunRecord>, more = {}) =>
+    run({
+      ...overrides,
+      configSnapshot: {
+        team,
+        routing: {
+          policy: 'manual',
+          outcome: 'team',
+          agents: ['claude'],
+          resolvedMode: 'parallel',
+          quality: 'fast',
+          taskClass: 'other',
+          confidence: 1,
+          source: 'manual',
+          reason: 'Chosen',
+          ...routing,
+        },
+        ...more,
+      },
+    });
+
+  it('comes back whole, with those who could not take part', () => {
+    const team = teamOf({ mode: 'council' });
+    const away = (agent: ProviderId) => ({ agent, why: 'limit' });
+    expect(
+      choicesOfRun(asked(team, { leftOut: [away('grok')] }, { mode: 'council', selectedAgents: ['codex', 'claude'] })),
+    ).toMatchObject({ team, intent: 'council', agents: ['codex', 'claude', 'grok'] });
+    // Only one was left, so it answered alone.
+    expect(
+      choicesOfRun(asked(team, { leftOut: [away('grok'), away('codex')] }, { selectedAgents: ['claude'] })),
+    ).toMatchObject({ team, intent: 'council', agents: ['claude', 'grok', 'codex'] });
+  });
+
+  it('keeps the steps of a relay with the agents they were given to', () => {
+    const steps = [
+      { agentId: 'codex', role: 'Write', job: 'Write a letter' },
+      { agentId: 'claude', role: 'Check' },
+      { agentId: 'grok', role: 'Shorten' },
+    ];
+    const team = teamOf({ mode: 'relay', steps });
+    const covered = steps.map((step) => (step.agentId === 'claude' ? { ...step, agentId: 'grok' } : step));
+    const overrides: Partial<RunRecord> = { mode: 'relay', selectedAgents: ['codex', 'grok'] };
+    const leftOut = [{ agent: 'claude', why: 'login', standIns: ['grok'] }];
+    expect(choicesOfRun(asked(team, { leftOut }, overrides, { relayConfig: covered })).relayConfig).toEqual(steps);
+    // What the owner had changed in that conversation stays changed.
+    const own = [{ agentId: 'grok', role: 'Rhyme' }, ...covered];
+    expect(choicesOfRun(asked(team, { leftOut }, overrides, { relayConfig: own })).relayConfig).toEqual(own);
+  });
+
+  it('stays chosen when the text named one agent, and is none when there was none', () => {
+    const team = teamOf({ mode: 'collaborate' });
+    expect(choicesOfRun(asked(team, { source: 'mention' }, { selectedAgents: ['grok'] }))).toMatchObject({
+      team,
+      intent: 'team',
+      agents: team.agents,
+    });
+    expect(choicesOfRun(run({})).team).toBeNull();
   });
 });
 

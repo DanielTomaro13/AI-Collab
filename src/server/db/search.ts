@@ -158,22 +158,26 @@ function capitalize(term: string): string {
 type HitRow = Pick<MessageRecord, 'role' | 'kind' | 'agentId' | 'stepRoleLabel' | 'status' | 'content' | 'createdAt'> & {
   entry: number;
   messageId: string;
+  team: string | null;
 };
 
 function readHits(db: DbClient, entries: readonly number[], terms: readonly string[]): SearchHit[] {
   if (entries.length === 0) return [];
   const rows = db.all<HitRow>(
     `SELECT e.id AS entry, m.id AS messageId, m.role, m.kind, m.agent_id AS agentId,
-            m.step_role_label AS stepRoleLabel, m.status, m.content, m.created_at AS createdAt
-     FROM search_entries e JOIN messages m ON m.id = e.message_id
+            m.step_role_label AS stepRoleLabel, m.status, m.content, m.created_at AS createdAt,
+            CASE WHEN m.kind = 'prompt' AND json_valid(r.config_snapshot)
+              THEN r.config_snapshot ->> '$.team.name' END AS team
+     FROM search_entries e JOIN messages m ON m.id = e.message_id LEFT JOIN runs r ON r.id = m.run_id
      WHERE e.id IN (${entries.map(() => '?').join()})`,
     ...entries,
   );
   return rows
     .sort((a, b) => entries.indexOf(a.entry) - entries.indexOf(b.entry))
-    .map(({ entry: _entry, status, content, ...row }) => {
+    .map(({ entry: _entry, status, content, team, ...row }) => {
       const text = visibleText({ kind: row.kind, status, content });
-      return { ...row, excerpt: makeExcerpt(row.kind === 'critique' ? namePeers(text, {}) : text, terms) };
+      const excerpt = makeExcerpt(row.kind === 'critique' ? namePeers(text, {}) : text, terms);
+      return { ...row, excerpt, ...(team ? { team } : {}) };
     });
 }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { parseMentions } from './mentions.js';
+import type { ThreadTeam } from './saved-teams.js';
 import {
   CouncilConfigSchema,
   ProviderIdSchema,
@@ -22,7 +23,10 @@ export const MessageForLaterSchema = z.object({
   relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
   attachments: MessageAttachmentsSchema.optional(),
 });
-export type MessageForLater = z.infer<typeof MessageForLaterSchema>;
+export type MessageForLater = z.infer<typeof MessageForLaterSchema> & {
+  /** The team it was left with. The Mac adds it from the conversation. */
+  team?: ThreadTeam | null;
+};
 
 export const WaitsForSchema = z.enum(['answer', 'agents']);
 export type WaitsFor = z.infer<typeof WaitsForSchema>;
@@ -73,7 +77,7 @@ export function askedAgents(
 /**
  * Whose limits a message has to wait for, soonest first; empty when it can be sent now. `backAt` holds
  * the agents that are at their limit. Auto needs one agent, a team two, and any other way of working
- * all that were chosen.
+ * all that were chosen. Somebody who is not set up is not waited for.
  */
 export function agentsToWaitFor(
   message: Parameters<typeof askedAgents>[0],
@@ -81,7 +85,7 @@ export function agentsToWaitFor(
   backAt: ReadonlyMap<ProviderId, number | null>,
 ): ProviderId[] {
   const asked = askedAgents(message);
-  const candidates = asked ?? setUp;
+  const candidates = asked?.filter((id) => setUp.includes(id)) ?? setUp;
   const limited = candidates.filter((id) => backAt.has(id));
   const needed = asked === null ? 1 : message.mode === 'collaborate' ? 2 : candidates.length;
   if (needed < candidates.length && limited.length < candidates.length) return [];

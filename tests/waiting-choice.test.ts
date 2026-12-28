@@ -26,6 +26,8 @@ describe('whose limits a message waits for', () => {
     ['nobody with Auto, while another agent can answer', auto, some, []],
     ['the first that is back, with Auto', auto, all, ['grok']],
     ['the first two that are back, for a team', message({ mode: 'collaborate', selectedAgents: SET_UP }), all, ['grok', 'claude']],
+    ['those of a team who are at their limit, and nobody who is not set up',
+      message({ mode: 'collaborate', selectedAgents: ['claude', 'grok', 'codex'] }), new Map([['claude', 5], ['grok', 2]] as const), ['grok', 'claude'], ['claude', 'grok']],
     ['nobody for a team, while others can start', message({ mode: 'collaborate', selectedAgents: SET_UP }), some, []],
     [
       'the agents of the steps, for a relay',
@@ -33,8 +35,8 @@ describe('whose limits a message waits for', () => {
       some,
       ['claude'],
     ],
-  ])('%s', (_what, asked, backAt, expected) => {
-    expect(agentsToWaitFor(asked, SET_UP, backAt)).toEqual(expected);
+  ] as Array<[string, MessageForLater, ReadonlyMap<ProviderId, number | null>, ProviderId[], ProviderId[]?]>)('%s', (_what, asked, backAt, expected, setUp = SET_UP) => {
+    expect(agentsToWaitFor(asked, setUp, backAt)).toEqual(expected);
   });
 });
 

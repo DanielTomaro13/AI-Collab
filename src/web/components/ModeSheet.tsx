@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   COUNCIL_LENSES,
   type CouncilConfig,
@@ -11,7 +12,6 @@ import type { UsageOverview } from '../../shared/usage.js';
 import {
   AGENT_META,
   LENS_LABELS,
-  MAX_RELAY_STEPS,
   MODE_LABELS,
   defaultRelaySteps,
   joinNames,
@@ -23,7 +23,8 @@ import { useSheet } from '../lib/hooks.js';
 import { highestWarning, toPercent } from '../lib/usage.js';
 import { AgentMark } from './AgentMark.js';
 import { SegmentedChoice } from './Choices.js';
-import { CloseIcon, PlusIcon, TrashIcon } from './Icons.js';
+import { CloseIcon } from './Icons.js';
+import { RelaySteps } from './RelaySteps.js';
 
 const PLAN_CHECK_OPTIONS = [
   { value: 'never', label: 'Never' },
@@ -48,6 +49,10 @@ interface ModeSheetProps {
   relayConfig: RelayStepConfig[];
   planCheck?: PlanCheck;
   usage?: UsageOverview | null;
+  /** The owner's saved teams, shown first. */
+  teams?: ReactNode;
+  /** Saves what is chosen here as a team. */
+  saveTeam?: ReactNode;
   onClose: () => void;
   onChangeIntent: (intent: ComposerIntent) => void;
   onChangeQuality: (quality: QualityTier) => void;
@@ -67,6 +72,8 @@ export function ModeSheet({
   relayConfig,
   planCheck = 'deep',
   usage = null,
+  teams,
+  saveTeam,
   onClose,
   onChangeIntent,
   onChangeQuality,
@@ -79,32 +86,6 @@ export function ModeSheet({
 
   const available = listAvailableAgents(providers);
   const effectiveRelay = relayConfig.length > 0 ? relayConfig : defaultRelaySteps(available);
-
-  const moveRelayStep = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= effectiveRelay.length) return;
-    const copy = effectiveRelay.slice();
-    const a = copy[idx];
-    const b = copy[target];
-    if (!a || !b) return;
-    copy[idx] = b;
-    copy[target] = a;
-    onChangeRelayConfig(copy);
-  };
-
-  const updateRelayStep = (idx: number, patch: Partial<RelayStepConfig>) =>
-    onChangeRelayConfig(
-      effectiveRelay.map((step, i) => (i === idx ? { ...step, ...patch } : step))
-    );
-
-  const removeRelayStep = (idx: number) =>
-    onChangeRelayConfig(effectiveRelay.filter((_, i) => i !== idx));
-
-  const addRelayStep = () => {
-    const unused = available.find((id) => !effectiveRelay.some((step) => step.agentId === id));
-    const agentId = unused ?? available[0] ?? 'claude';
-    onChangeRelayConfig([...effectiveRelay, { agentId, role: 'Check' }]);
-  };
 
   const healthMap = new Map(providers.map((p) => [p.provider, p]));
   const singleAgent = selectedAgents[0] ?? 'claude';
@@ -134,6 +115,8 @@ export function ModeSheet({
       </div>
 
       <div className="sheet-body">
+        {teams}
+
         <div className="field-group">
           <span className="field-label">Who answers</span>
           <div className="option-grid">
@@ -314,84 +297,12 @@ export function ModeSheet({
         )}
 
         {intent === 'relay' && (
-          <div className="field-group">
-            <span className="field-label">Who does what, from first to last</span>
-            <ol className="relay-config-list">
-              {effectiveRelay.map((step, idx) => {
-                const name = AGENT_META[step.agentId].name;
-                const options = available.includes(step.agentId)
-                  ? available
-                  : [step.agentId, ...available];
-                return (
-                  <li key={idx} className="relay-config-row">
-                    <span className="relay-step-num">{idx + 1}</span>
-                    <span className="agent-select">
-                      <AgentMark agentId={step.agentId} />
-                      <select
-                        aria-label={`Step ${idx + 1} agent`}
-                        value={step.agentId}
-                        onChange={(e) =>
-                          updateRelayStep(idx, { agentId: e.target.value as ProviderId })
-                        }
-                      >
-                        {options.map((id) => (
-                          <option key={id} value={id}>
-                            {AGENT_META[id].name}
-                          </option>
-                        ))}
-                      </select>
-                    </span>
-                    <input
-                      type="text"
-                      value={step.role}
-                      maxLength={40}
-                      aria-label={`Step ${idx + 1} role`}
-                      onChange={(e) => updateRelayStep(idx, { role: e.target.value })}
-                    />
-                    <span className="relay-config-buttons">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === 0}
-                        onClick={() => moveRelayStep(idx, -1)}
-                        aria-label={`Move ${name} up`}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === effectiveRelay.length - 1}
-                        onClick={() => moveRelayStep(idx, 1)}
-                        aria-label={`Move ${name} down`}
-                      >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={effectiveRelay.length === 1}
-                        onClick={() => removeRelayStep(idx)}
-                        aria-label={`Remove step ${idx + 1}, ${name}`}
-                      >
-                        <TrashIcon />
-                      </button>
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-            {effectiveRelay.length < MAX_RELAY_STEPS && (
-              <button type="button" className="btn-secondary" onClick={addRelayStep}>
-                <PlusIcon />
-                Add a step
-              </button>
-            )}
-          </div>
+          <RelaySteps steps={effectiveRelay} available={available} onChange={onChangeRelayConfig} />
         )}
       </div>
 
       <div className="sheet-footer">
+        {saveTeam}
         <button type="button" className="btn-primary" onClick={onClose}>
           Done
         </button>

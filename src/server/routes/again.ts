@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { RunAccessSnapshot } from '../../shared/access.js';
 import { endedEarly } from '../../shared/again.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import type { ThreadTeam } from '../../shared/saved-teams.js';
 import {
   ProviderIdSchema,
   type CouncilConfig,
@@ -27,12 +28,13 @@ function refuse(message: string, status = 409): AppError {
   return new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status });
 }
 
-/** How the run worked: the same agents, way of working, web search and folder. */
+/** How the run worked: the same agents, team and way of working. */
 function sameChoices(run: RunRecord): Partial<StartRunOptions> {
-  const { councilConfig, relayConfig, priorAnswerContext } = run.configSnapshot as {
+  const { councilConfig, relayConfig, priorAnswerContext, team } = run.configSnapshot as {
     councilConfig?: CouncilConfig;
     relayConfig?: RelayStepConfig[];
     priorAnswerContext?: string;
+    team?: ThreadTeam;
   };
   return {
     mode: run.mode,
@@ -40,6 +42,7 @@ function sameChoices(run: RunRecord): Partial<StartRunOptions> {
     councilConfig,
     ...(run.mode === 'relay' ? { relayConfig } : {}),
     priorAnswerContext,
+    team: team ?? null,
   };
 }
 
@@ -62,7 +65,7 @@ async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): 
       quality: run.quality,
       routing: 'manual',
       fixedAgents: true,
-      ...(agentId ? { mode: 'parallel', selectedAgents: [agentId] } : sameChoices(run)),
+      ...(agentId ? { mode: 'parallel', selectedAgents: [agentId], team: null } : sameChoices(run)),
       ...(access ? { access: { web: access.web, projectId: access.projectId, changes: access.changes } } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     });

@@ -6,6 +6,7 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
+import { ThreadTeamSchema } from '../../shared/saved-teams.js';
 import { isTextFile, MessageAttachmentsSchema, TEXT_FILE_MIME } from '../../shared/text-files.js';
 import {
   CouncilConfigSchema,
@@ -67,6 +68,7 @@ import { registerAgainRoutes } from './again.js';
 import { compressJson } from './compress.js';
 import { registerExportRoutes } from './export.js';
 import { registerSearchRoutes } from './search.js';
+import { guardJobs, registerSavedTeamRoutes } from './saved-teams.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
 import { registerWaitingRoutes } from './waiting.js';
@@ -156,6 +158,7 @@ const CreateThreadSchema = z.object({
   workspaceId: z.string().min(1).max(128).nullable().optional(),
   webAccess: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
+  team: ThreadTeamSchema.nullable().optional(),
 });
 
 const UpdateThreadSchema = z.object({
@@ -172,6 +175,7 @@ const UpdateThreadSchema = z.object({
   workspaceId: z.string().min(1).max(128).nullable().optional(),
   webAccess: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
+  team: ThreadTeamSchema.nullable().optional(),
 });
 
 const UpdateBriefSchema = z.object({
@@ -855,6 +859,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo });
+  const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config });
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
@@ -945,7 +950,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   });
 
   app.post('/api/threads', authed, async (c) => {
-    const body = await parseJsonBody(c, CreateThreadSchema);
+    const body = guardJobs(await parseJsonBody(c, CreateThreadSchema), config.secretGuardMode);
     const guardedBrief =
       body.briefMd !== undefined
         ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
@@ -956,6 +961,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       ...body,
       ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
     });
+    if (body.team) savedTeams.choose(thread.id, (thread.team = body.team));
     return c.json({ thread }, 201);
   });
 
@@ -994,9 +1000,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.patch('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
-    const body = await parseJsonBody(c, UpdateThreadSchema);
+    const body = guardJobs(await parseJsonBody(c, UpdateThreadSchema), config.secretGuardMode);
     assertProjectExists(repo, body.workspaceId);
     assertProfileExists(repo, body.profileId);
+    if (body.team !== undefined) savedTeams.choose(id, body.team);
     const thread = repo.updateThread(id, body);
     if (!thread) {
       throw new AppError({
@@ -1216,7 +1223,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/threads/:id/runs', authed, async (c) => {
     const threadId = c.req.param('id');
-    const body = await parseJsonBody(c, StartRunSchema);
+    const body = guardJobs(await parseJsonBody(c, StartRunSchema), config.secretGuardMode);
     const idempotencyKey =
       c.req.header('idempotency-key')?.trim() || body.idempotencyKey?.trim() || null;
 

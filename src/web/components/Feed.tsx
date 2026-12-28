@@ -10,6 +10,8 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { AccessOverview } from '../../shared/access.js';
+import { readRunTeam, type SavedTeam } from '../../shared/saved-teams.js';
 import { endedEarly } from '../../shared/again.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
@@ -37,6 +39,7 @@ import { CouncilTurnView } from './CouncilTurnView.js';
 import { BrokenConversation, BrokenTurn, ErrorBoundary } from './ErrorBoundary.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
+import { MyTeams } from './MyTeams.js';
 import { OwnMessageMenu } from './OwnMessageMenu.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
@@ -87,6 +90,11 @@ interface FeedProps extends TurnActions {
   providers: ProviderHealth[];
   escalatingRunId?: string | null;
   planWait?: PlanWait | null;
+  teams?: SavedTeam[];
+  chosenTeamId?: string | null;
+  access?: AccessOverview | null;
+  onChooseTeam: (team: SavedTeam) => void;
+  onOpenTeams: () => void;
   /** The message to show, after a tap on it in the search. */
   found?: FoundMessage | null;
   /** What the Room Brief says now. */
@@ -195,6 +203,12 @@ const TurnBlock = memo(function TurnBlock({
             <div>{turn.promptMessage.content}</div>
             {turn.run && (
               <div className="user-bubble-meta">
+                {readRunTeam(turn.run) && (
+                  <>
+                    <span>{readRunTeam(turn.run)?.name}</span>
+                    <span>·</span>
+                  </>
+                )}
                 <span>
                   {readRunRouteDecision(turn.run)?.policy === 'auto'
                     ? 'Auto'
@@ -345,6 +359,7 @@ function useTurns(
   }, [runs, rounds, messages]);
 }
 
+const NO_TEAMS: SavedTeam[] = [];
 /** Closer to the end than this counts as being there. */
 const NEAR_END_PX = 72;
 
@@ -360,6 +375,11 @@ const FeedView = memo(function FeedView({
   providers,
   escalatingRunId,
   planWait,
+  teams = NO_TEAMS,
+  chosenTeamId = null,
+  access = null,
+  onChooseTeam,
+  onOpenTeams,
   found = null,
   briefMd,
   onApplyPreset,
@@ -655,6 +675,15 @@ const FeedView = memo(function FeedView({
                 );
               })}
             </div>
+
+            <MyTeams
+              teams={teams}
+              chosenId={chosenTeamId}
+              access={access}
+              limit={3}
+              onChoose={onChooseTeam}
+              onOpenAll={onOpenTeams}
+            />
 
             <div className="preset-grid">
               {PRESETS.map(({ intent, title, text }) => (

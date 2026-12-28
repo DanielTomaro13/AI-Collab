@@ -10,8 +10,10 @@ import type {
   RunRecord,
 } from '../../shared/types.js';
 import type { RunAccessSnapshot } from '../../shared/access.js';
+import { coverMissingSteps, readRunTeam, type ThreadTeam } from '../../shared/saved-teams.js';
 import { isTextFile } from '../../shared/text-files.js';
 import { listAvailableAgents, readRunRouteDecision, runModeToIntent, type ComposerIntent } from './format.js';
+import { intentOf } from './saved-teams.js';
 
 /** A picture or text file that waits in the message box. */
 export interface BoxFile {
@@ -29,6 +31,8 @@ export interface BoxChoices {
   relayConfig?: RelayStepConfig[];
   webAccess: boolean;
   workspaceId: string | null;
+  /** The saved team it was asked with. */
+  team?: ThreadTeam | null;
 }
 
 /** What was chosen for a question that was sent. */
@@ -39,6 +43,7 @@ export function choicesOfRun(run: RunRecord): BoxChoices {
     access?: Partial<RunAccessSnapshot>;
   };
   const alone = run.mode === 'parallel' && run.selectedAgents.length === 1;
+  const team = readRunTeam(run);
   return {
     intent:
       readRunRouteDecision(run)?.policy === 'auto'
@@ -52,7 +57,34 @@ export function choicesOfRun(run: RunRecord): BoxChoices {
     relayConfig: relayConfig?.length ? relayConfig : undefined,
     webAccess: Boolean(access?.web),
     workspaceId: access?.projectId ?? null,
+    team,
+    ...(team ? choicesOfTeam(run, team, relayConfig ?? []) : {}),
   };
+}
+
+/** A team is asked as a whole, also when somebody of it was missing and others did the work. */
+function choicesOfTeam(
+  run: RunRecord,
+  team: ThreadTeam,
+  steps: RelayStepConfig[],
+): Pick<BoxChoices, 'intent' | 'agents' | 'relayConfig'> {
+  const { source, leftOut = [] } = readRunRouteDecision(run) ?? {};
+  const away = leftOut.map(({ agent }) => agent);
+  // An agent that is named in the text answers alone. The team stays chosen for the next question.
+  const agents = source === 'mention' ? team.agents : [...new Set([...run.selectedAgents, ...away])];
+  const alone = run.mode === 'parallel' && run.selectedAgents.length === 1;
+  const mode = alone && agents.length > 1 ? team.mode : run.mode;
+  const covered = coverMissingSteps(team.steps, team.agents.filter((id) => !away.includes(id))).steps;
+  return {
+    intent: intentOf(mode, agents),
+    agents,
+    relayConfig: mode === 'relay' ? (run.mode === 'relay' && !sameSteps(steps, covered) ? steps : team.steps) : undefined,
+  };
+}
+
+function sameSteps(a: readonly RelayStepConfig[], b: readonly RelayStepConfig[]): boolean {
+  const words = (steps: readonly RelayStepConfig[]) => JSON.stringify(steps.map((s) => [s.agentId, s.role, s.job]));
+  return words(a) === words(b);
 }
 
 export function describeTryAgain(run: RunRecord, messages: readonly MessageRecord[]): string {

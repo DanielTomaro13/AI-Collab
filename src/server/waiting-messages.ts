@@ -21,6 +21,7 @@ import { fileTextLimit } from './orchestrator/attached-files.js';
 import type { OrchestrationEngine } from './orchestrator/engine.js';
 import type { ThreadEventBus } from './orchestrator/event-bus.js';
 import { PROVIDER_DISPLAY_NAMES } from './orchestrator/prompts.js';
+import { guardJobs } from './routes/saved-teams.js';
 import { withCheckedFiles } from './text-files.js';
 
 const CHECK_INTERVAL_MS = 1000;
@@ -122,13 +123,17 @@ export class WaitingMessages {
   /** Leaves a message for later. Null when this very message arrived before and is sent by now. */
   queue(threadId: string, input: QueueMessage): WaitingMessage | null {
     const { repo, config } = this.deps;
-    const { id, waitsFor, agents, ...message } = input;
+    const { id, waitsFor, agents, ...left } = input;
     const thread = repo.getThread(threadId);
     if (!thread) {
       throw new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'Thread not found.', status: 404 });
     }
     if (thread.archived) throw conflict('This conversation is archived. Take it out of the archive first.');
 
+    const message: MessageForLater = guardJobs(
+      { ...left, team: left.routing === 'auto' ? null : thread.team },
+      config.secretGuardMode,
+    );
     message.content = applySecretGuardToStoredText(message.content, config.secretGuardMode).text;
     if (message.attachments) {
       message.attachments = withCheckedFiles(message.attachments, config.secretGuardMode);
@@ -242,6 +247,7 @@ export class WaitingMessages {
         idempotencyKey: waiting.id,
         access: waiting.access,
         noAutoApi: true,
+        team: message.team ?? null,
         ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
       });
       if (deduplicated) removeAttachmentFiles(files);
@@ -268,9 +274,10 @@ export class WaitingMessages {
     const backAt = new Map(
       health.filter((h) => h.circuitState === 'open_quota').map((h) => [h.provider, h.resetsAtMs]),
     );
+    const setUp = signedIn.map((h) => h.provider);
     // Whoever is left answers now, as when the message is sent by hand.
-    if (askedAgents(message)?.some((id) => !backAt.has(id))) return [];
-    return agentsToWaitFor(message, signedIn.map((h) => h.provider), backAt);
+    if (askedAgents(message)?.some((id) => setUp.includes(id) && !backAt.has(id))) return [];
+    return agentsToWaitFor(message, setUp, backAt);
   }
 
   /** Why the agents may do less than when the message was left, or null. */

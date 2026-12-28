@@ -42,6 +42,11 @@ export function describeNotReady({ agent, why, untilMs }: LeftOut, now = Date.no
   }
 }
 
+function describeStandIn({ standIns = [] }: LeftOut): string {
+  if (standIns.length === 0) return '';
+  return `, so ${nameAgents(standIns)} ${standIns.length === 1 ? 'does' : 'do'} its part`;
+}
+
 /** Who was asked for but does not take part, and who does the work without them. */
 export function describeLeftOut(
   leftOut: readonly LeftOut[],
@@ -49,6 +54,9 @@ export function describeLeftOut(
   mode: RunMode,
   now?: number,
 ): string {
+  if (leftOut.some((one) => one.standIns?.length)) {
+    return leftOut.map((one) => `${describeNotReady(one, now)}${describeStandIn(one)}.`).join(' ');
+  }
   const works = mode === 'collaborate' ? 'does the work alone' : 'answers alone';
   const then = agents.length === 1 ? `${nameAgents(agents)} ${works}` : `only ${nameAgents(agents)} take part`;
   return `${joinNames(leftOut.map((one) => describeNotReady(one, now)))}, so ${then}.`;

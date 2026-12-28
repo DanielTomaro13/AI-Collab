@@ -38,6 +38,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderUsage, UsageWindow } from '../../shared/usage.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import type { DbClient } from './client.js';
+import { readThreadTeam } from './saved-teams.js';
 
 // =============================================================================
 // Error Types
@@ -366,6 +367,7 @@ interface ThreadRow {
   web_access: number;
   change_files: number;
   plan_check: string;
+  team_json: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -615,6 +617,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     webAccess: row.web_access === 1,
     changeFiles: row.change_files === 1,
     planCheck: PlanCheckSchema.catch('deep').parse(row.plan_check),
+    team: readThreadTeam(row.team_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -971,6 +974,7 @@ export class Repository {
       webAccess,
       changeFiles,
       planCheck,
+      team: null,
       createdAt: now,
       updatedAt: now,
     };
