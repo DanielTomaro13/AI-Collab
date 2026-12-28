@@ -190,6 +190,10 @@ export function getTransportLabel(transport: string | null | undefined): string 
   }
 }
 
+export function isLoginExpired(health: ProviderHealth): boolean {
+  return health.enabled && (health.authStatus === 'expired' || health.circuitState === 'open_auth');
+}
+
 export function getProviderChipBadge(health?: ProviderHealth): {
   statusClass: 'ready' | 'cooldown' | 'auth' | 'offline';
   badgeText: string | null;
@@ -200,7 +204,7 @@ export function getProviderChipBadge(health?: ProviderHealth): {
   if (!health.enabled) {
     return { statusClass: 'offline', badgeText: 'Off' };
   }
-  if (health.authStatus === 'expired' || health.circuitState === 'open_auth') {
+  if (isLoginExpired(health)) {
     return { statusClass: 'auth', badgeText: 'Auth' };
   }
   if (health.circuitState === 'open_quota') {

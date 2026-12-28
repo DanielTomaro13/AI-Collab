@@ -1,8 +1,9 @@
-{"type":"init","session_id":"00000000-0000-4000-8000-000000000000","model":"grok-4-fast"}
-{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"window","status":"allowed","resetsAt":1770000200}}
-{"type":"thought","delta":"Comparing rollback journal vs WAL append semantics..."}
-{"type":"text","delta":"WAL decouples readers from writers "}
-{"type":"text","delta":"so read queries proceed concurrently."}
-{"type":"usage","usage":{"prompt_tokens":84,"completion_tokens":28,"prompt_tokens_details":{"cached_tokens":12}},"cost_usd":0.0009}
-{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"window","status":"limited","resetsAt":1770009000,"message":"Subscription rate limit hit"}}
-{"type":"end","text":"WAL decouples readers from writers so read queries proceed concurrently.","usage":{"input_tokens":84,"output_tokens":28,"cached_tokens":12},"cost_usd":0.0009}
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"thought","data":"Comparing rollback journal "}
+{"type":"thought","data":"with WAL append semantics."}
+{"type":"text","data":"WAL decouples readers from writers "}
+{"type":"text","data":"so read queries proceed concurrently."}
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"usage","usage":{"input_tokens":72,"output_tokens":28,"cache_read_input_tokens":12,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"end","stopReason":"end_turn","sessionId":"00000000-0000-4000-8000-000000000000","requestId":"00000000-0000-4000-8000-000000000000","cwd":"<HOME>/sandbox","usage":{"input_tokens":72,"cache_read_input_tokens":12,"cache_creation_input_tokens":0,"output_tokens":28,"reasoning_tokens":0,"total_tokens":112},"num_turns":1,"modelUsage":{"grok-4.5":{"inputTokens":72,"outputTokens":28,"cacheReadInputTokens":12,"cacheCreationInputTokens":0,"modelCalls":1}}}

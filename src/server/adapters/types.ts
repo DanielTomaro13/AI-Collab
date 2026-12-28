@@ -25,6 +25,8 @@ export interface StreamWithControlOptions {
   request: AdapterTurnRequest;
   messageId?: string;
   forceApiFallback?: boolean;
+  /** The user asked for this provider's turn (Retry, or a prompt sent only to it). */
+  userInitiated?: boolean;
 }
 
 export interface AdapterRegistryLike {

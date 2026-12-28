@@ -40,6 +40,16 @@ const AUTH_ERROR_CODES = new Set<string>([
   ERROR_CODES.API_AUTH_INVALID,
 ]);
 
+/**
+ * Outcomes that say nothing bad about the provider's health: the owner stopped, a setting is
+ * wrong, or the model gave no answer because of the request's output limit or content.
+ */
+const NEUTRAL_ERROR_CODES = new Set<string>([
+  ERROR_CODES.RUN_ABORTED,
+  ERROR_CODES.CLI_MODEL_UNAVAILABLE,
+  ERROR_CODES.MODEL_NO_ANSWER,
+]);
+
 const QUOTA_ERROR_CODES = new Set<string>([
   ERROR_CODES.CLI_SUBSCRIPTION_CAP,
   ERROR_CODES.API_QUOTA_EXCEEDED,
@@ -51,7 +61,8 @@ const QUOTA_ERROR_CODES = new Set<string>([
  * Error taxonomy:
  * 1. `CLI_SUBSCRIPTION_CAP` (or `API_QUOTA_EXCEEDED`) -> opens `open_quota` until `resetsAtMs`
  *    (default 15 minutes if unparseable), ZERO retries.
- * 2. `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID` -> opens `open_auth` until manually reset / re-probed.
+ * 2. `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID` -> opens `open_auth`. It never closes by itself:
+ *    only a manual reset, or a user-initiated turn (one at a time) that succeeds, closes it.
  * 3. Infra / timeout failures -> increments `consecutiveFailures`; opens `open_infra` after 3
  *    consecutive failures for 60s, then transitions to `half_open` for a single probe.
  * 4. Success -> resets to `closed` with 0 consecutive failures.
@@ -63,6 +74,7 @@ export class ProviderCircuitBreaker {
   private readonly defaultQuotaCooldownMs: number;
   private readonly defaultMode: string;
   private readonly now: () => number;
+  /** Providers with a recovery probe running, for `half_open` and `open_auth` alike. */
   private readonly halfOpenProbeInFlight = new Set<ProviderId>();
 
   constructor(store: CircuitStateStore, opts: CircuitBreakerOptions = {}) {
@@ -201,9 +213,14 @@ export class ProviderCircuitBreaker {
   /**
    * Checks whether `provider` may execute now. Transitions expired `open_quota`
    * circuits back to `closed` and expired `open_infra` circuits to `half_open`
-   * (reserving the single in-flight probe slot).
+   * (reserving the single in-flight probe slot). In `open_auth`, only a turn the user
+   * asked this provider for (`userInitiated`) is allowed, one at a time.
    */
-  canExecute(provider: ProviderId, mode?: string): CircuitCheckResult {
+  canExecute(
+    provider: ProviderId,
+    mode?: string,
+    opts: { userInitiated?: boolean } = {},
+  ): CircuitCheckResult {
     const stored = this.store.getCircuitState(provider);
     if (!stored || stored.state === 'closed') {
       return {
@@ -251,6 +268,15 @@ export class ProviderCircuitBreaker {
     }
 
     if (stored.state === 'open_auth') {
+      if (opts.userInitiated && !this.halfOpenProbeInFlight.has(provider)) {
+        this.halfOpenProbeInFlight.add(provider);
+        return {
+          allowed: true,
+          state: 'open_auth',
+          resetsAtMs: null,
+          cooldownUntilMs: null,
+        };
+      }
       return {
         allowed: false,
         state: 'open_auth',
@@ -374,11 +400,13 @@ export class ProviderCircuitBreaker {
 
   /**
    * Records a provider error according to the 3-way circuit classification:
-   * - `RUN_ABORTED`: does not penalize the circuit (only releases half-open probe lock).
+   * - `RUN_ABORTED` / `CLI_MODEL_UNAVAILABLE` / `MODEL_NO_ANSWER`: does not penalize the
+   *   circuit (only releases the probe lock).
    * - `CLI_SUBSCRIPTION_CAP` / `API_QUOTA_EXCEEDED`: opens `open_quota` immediately.
    * - `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID`: opens `open_auth` immediately.
    * - Infra / timeout failures: increments `consecutiveFailures`; opens `open_infra`
-   *   after threshold (or immediately on a failed `half_open` probe) for 60s.
+   *   after threshold (or immediately on a failed `half_open` probe) for 60s. While
+   *   `open_auth`, they change nothing: the login is still unproven.
    */
   recordFailure(
     provider: ProviderId,
@@ -390,7 +418,7 @@ export class ProviderCircuitBreaker {
     const nowMs = this.now();
     const effectiveMode = opts?.mode ?? existing?.mode ?? this.defaultMode;
 
-    if (errorCode === ERROR_CODES.RUN_ABORTED) {
+    if (NEUTRAL_ERROR_CODES.has(errorCode)) {
       return existing ?? this.getState(provider);
     }
 
@@ -412,6 +440,10 @@ export class ProviderCircuitBreaker {
         lastErrorCode: errorCode,
         updatedAt: nowMs,
       });
+    }
+
+    if (existing?.state === 'open_auth') {
+      return existing;
     }
 
     const prevState = existing?.state ?? 'closed';

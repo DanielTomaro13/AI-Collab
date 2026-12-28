@@ -118,13 +118,13 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8787
 
 ## 5. CLI OAuth Token Expiration (`claude`, `agy`, `grok` + Isolated `GROK_HOME`)
 
-**Symptoms:** A provider chip shows an auth error badge (`CLI_AUTH_EXPIRED`) and its circuit breaker is in `open_auth`.
+**Symptoms:** A provider chip shows an `Auth` badge, its reply failed with `CLI_AUTH_EXPIRED`, and Auto and team runs skip it. It stays that way after a health refresh or a restart, until a turn on that provider succeeds or you tell the app you have logged in.
 
 **Fix per provider (run on your Mac):**
 
 - **Claude:**
   ```bash
-  claude login
+  claude auth login
   ```
   Verify headless mode still works: `claude -p --output-format stream-json --verbose --no-session-persistence --tools "" <<< "ping"` (never use `--bare` with OAuth!).
 - **Antigravity:**
@@ -138,7 +138,15 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8787
   ```
   *(This helper sets isolated `GROK_HOME` to `<AI_COLLAB_DATA_DIR>/grok-home`, default `data/grok-home`.)*
 
-After re-logging in, verify with `npm run doctor` and refresh provider health in the app (or tap **Retry** on the card) to close the `open_auth` circuit breaker.
+After logging in, do any one of these in the app:
+
+- Tap **Retry** on the failed card.
+- Send a new prompt to that provider only (pick it as the single model, or `@mention` it).
+- Open **Settings → Agent Status** and tap **I've logged in, try again**. When no provider is ready, the same button is above the message box.
+
+Retry and the new prompt start the CLI once to check the login: if it works, the provider is back in use everywhere, and if it does not, the provider stays paused. The button puts the provider back in use straight away, so an expired login shows up again on its next message. `npm run doctor` checks that the CLI is installed, not that it is logged in.
+
+**Grok does not know the configured model:** model names change between CLI versions. Grok then answers with the CLI's default model, and **Settings → Agent Status** names the setting to change. Run `grok models` for the current names, set `GROK_MODEL_FAST` and `GROK_MODEL_DEEP` in `.env`, and restart AI-Collab.
 
 ---
 
