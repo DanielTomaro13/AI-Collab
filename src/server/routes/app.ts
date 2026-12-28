@@ -24,6 +24,8 @@ import { AssignWorkSchema } from '../../shared/workload.js';
 import { assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { attachmentInfo, removeAttachmentFiles, saveAttachments } from '../attachments.js';
+import { NO_CHANGES } from '../changes/none.js';
+import type { ChangeService } from '../changes/types.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
@@ -79,6 +81,7 @@ export interface CreateAppDeps {
   adapters: AdapterRegistryLike;
   eventBus: ThreadEventBus;
   engine: OrchestrationEngine;
+  changes?: ChangeService;
   traceStore: TraceStore;
   pushService: WebPushService;
   logger: Logger;
@@ -436,6 +439,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     cliToken,
     getBoundPort,
   } = deps;
+  const changes = deps.changes ?? NO_CHANGES;
 
   const pairingRateLimiter = deps.pairingRateLimiter ?? new PairingRateLimiter();
   const streamRegistry = deps.streamRegistry ?? new SessionStreamRegistry();
@@ -1027,6 +1031,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       workItems,
       attachments: repo.listAttachmentsByThread(id).map(attachmentInfo),
       teamQuestions: repo.listTeamQuestions(id),
+      changeSets: changes.list(id),
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
     });

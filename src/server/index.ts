@@ -19,6 +19,8 @@ import {
   type BootReconciliationResult,
   type CaffeinateHandle,
 } from './boot.js';
+import { NO_CHANGES } from './changes/none.js';
+import type { ChangeService } from './changes/types.js';
 import { loadConfig, type AppConfig, type LoadConfigOptions } from './config.js';
 import { DbClient, checkpointWal } from './db/client.js';
 import { Repository } from './db/repo.js';
@@ -192,6 +194,10 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       logger.warn('attachment_sweep_failed', { error: err instanceof Error ? err.message : String(err) });
     }
 
+    // Nothing implements suggested file changes yet, and no adapter offers them.
+    const changes: ChangeService = NO_CHANGES;
+    await changes.recover();
+
     // 6. Lifecycle hooks + built-in outbound secret guardrail
     const hooks = new HookRegistry();
     hooks.onBeforeTurn('secret-guard', createSecretGuardHook(config.secretGuardMode));
@@ -265,6 +271,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       adapters,
       eventBus,
       hooks,
+      changes,
       traceStore,
       logger,
       serverBootId: bootId,
@@ -281,6 +288,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       adapters,
       eventBus,
       engine,
+      changes,
       traceStore,
       pushService,
       logger,

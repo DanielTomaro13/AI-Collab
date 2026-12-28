@@ -41,6 +41,8 @@ import {
 } from '../../shared/types.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
+import { NO_CHANGES } from '../changes/none.js';
+import type { ChangeService } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { attachmentInfo } from '../attachments.js';
@@ -233,6 +235,7 @@ export interface OrchestrationEngineDeps {
   adapters: AdapterRegistryLike;
   eventBus: ThreadEventBus;
   hooks?: HookRegistry;
+  changes?: ChangeService;
   traceStore?: TraceStore;
   logger?: Logger;
   serverBootId?: string;
@@ -758,6 +761,7 @@ export class OrchestrationEngine {
   private readonly adapters: AdapterRegistryLike;
   private readonly eventBus: ThreadEventBus;
   private readonly hooks: HookRegistry;
+  private readonly changes: ChangeService;
   private readonly traceStore: TraceStore;
   private readonly logger: Logger;
   private readonly serverBootId: string;
@@ -777,6 +781,7 @@ export class OrchestrationEngine {
     this.adapters = deps.adapters;
     this.eventBus = deps.eventBus;
     this.hooks = deps.hooks ?? new HookRegistry();
+    this.changes = deps.changes ?? NO_CHANGES;
     this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
       deps.traceStore ??
@@ -2313,7 +2318,9 @@ export class OrchestrationEngine {
     if (inFlight) return inFlight;
 
     const deletion = (async () => {
+      this.changes.assertMayDelete(threadId);
       await this.stopThreadWork(threadId);
+      this.changes.assertMayDelete(threadId);
       return this.repo.deleteThread(threadId);
     })().finally(() => {
       this.threadDeletions.delete(threadId);
