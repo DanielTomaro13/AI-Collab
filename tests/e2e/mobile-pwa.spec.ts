@@ -458,7 +458,8 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
             req.onerror = () => reject(req.error);
           });
           db.close();
-          return Boolean(snap);
+          // Once the finished answer is saved, the app has no reason to write the copy again.
+          return JSON.stringify(snap?.messages ?? '').includes('Claude Architectural Analysis');
         }, threadId),
       )
       .toBe(true);
@@ -512,7 +513,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     });
 
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+    await expect(page.locator('.feed-container').getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
     await expect(page.locator('.routing-badge-label')).toContainText(/Claude/i);
     expect(pageErrors).toEqual([]);
     await expectNoHorizontalOverflow(page);

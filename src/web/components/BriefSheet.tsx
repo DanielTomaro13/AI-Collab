@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { readUnsavedBrief, writeUnsavedBrief } from '../lib/drafts.js';
 import { useSheet } from '../lib/hooks.js';
 import { CloseIcon } from './Icons.js';
 
@@ -19,16 +20,19 @@ const MAX_BRIEF_CHARS = 6000;
 
 interface BriefSheetProps {
   open: boolean;
+  threadId: string | null;
   briefMd: string;
   previousBriefMd: string | null;
   saving: boolean;
   onClose: () => void;
-  onSave: (briefMd: string) => Promise<void>;
+  /** Resolves to whether it was saved. */
+  onSave: (briefMd: string) => Promise<boolean>;
   onUndoLastPatch: () => Promise<void>;
 }
 
 export function BriefSheet({
   open,
+  threadId,
   briefMd,
   previousBriefMd,
   saving,
@@ -37,14 +41,28 @@ export function BriefSheet({
   onUndoLastPatch,
 }: BriefSheetProps) {
   const dialogRef = useSheet(open);
-  const [draft, setDraft] = useState(briefMd);
+  /** What the owner changed and has not saved. It waits here when the sheet closes by accident. */
+  const [edited, setEdited] = useState<string | null>(null);
+  const draft = edited ?? briefMd;
 
   useEffect(() => {
-    setDraft(briefMd);
-  }, [briefMd, open]);
+    if (open) setEdited(threadId ? readUnsavedBrief(threadId) : null);
+  }, [open, threadId]);
+
+  const setDraft = (text: string | null) => {
+    const next = text === briefMd ? null : text;
+    setEdited(next);
+    if (threadId) writeUnsavedBrief(threadId, next);
+  };
 
   const handleSave = async () => {
-    await onSave(draft.slice(0, MAX_BRIEF_CHARS));
+    if (!(await onSave(draft.slice(0, MAX_BRIEF_CHARS)))) return;
+    setDraft(null);
+    onClose();
+  };
+
+  const handleCancel = () => {
+    setDraft(null);
     onClose();
   };
 
@@ -91,6 +109,11 @@ export function BriefSheet({
             onChange={(e) => setDraft(e.target.value)}
             aria-label="Room Brief"
           />
+          {edited !== null && (
+            <p className="option-card-desc" role="status">
+              Not saved yet. The agents still read the text from before.
+            </p>
+          )}
         </div>
 
         <div className="turn-followups">
@@ -108,7 +131,10 @@ export function BriefSheet({
               type="button"
               className="pill-btn"
               disabled={saving}
-              onClick={() => void onUndoLastPatch()}
+              onClick={() => {
+                setDraft(null);
+                void onUndoLastPatch();
+              }}
             >
               Undo the last addition
             </button>
@@ -117,7 +143,7 @@ export function BriefSheet({
       </div>
 
       <div className="sheet-footer">
-        <button type="button" className="btn-secondary" onClick={onClose}>
+        <button type="button" className="btn-secondary" onClick={handleCancel}>
           Cancel
         </button>
         <button

@@ -26,6 +26,16 @@ export async function fetchDeployedShellAsset(): Promise<string | null> {
   }
 }
 
+/** Whether a reload right now would lose something: an open sheet, a picture, text being typed. */
+export function isBusy(sending: boolean, doc: Document = document): boolean {
+  if (sending || doc.querySelector('dialog[open], [data-unsent]')) return true;
+  const field = doc.activeElement;
+  return (
+    (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) &&
+    field.value !== ''
+  );
+}
+
 export function shellAssetsDiffer(loaded: string | null, deployed: string | null): boolean {
   return Boolean(loaded && deployed && loaded !== deployed);
 }

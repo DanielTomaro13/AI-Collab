@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   AttachmentInput,
   ProviderHealth,
@@ -26,6 +26,15 @@ interface PendingAttachment {
   previewUrl: string;
 }
 
+/** What was added to a conversation but not sent yet. */
+interface Unsent {
+  attachments: PendingAttachment[];
+  steerText: string;
+}
+
+const NOTHING_UNSENT: Unsent = { attachments: [], steerText: '' };
+const MAX_PICTURES = 3;
+
 interface ComposerProps {
   threadId: string | null;
   draft: string;
@@ -36,6 +45,8 @@ interface ComposerProps {
   providers: ProviderHealth[];
   activeRun: RunRecord | null;
   sending: boolean;
+  /** Without a Mac that can answer: text can be written, but not sent. */
+  readOnly?: boolean;
   /** Shows and changes what agents may use in this conversation. */
   accessControl?: ReactNode;
   onDraftChange: (value: string) => void;
@@ -50,6 +61,12 @@ interface ComposerProps {
 function isCoarsePointer(): boolean {
   if (typeof window === 'undefined') return false;
   return window.matchMedia('(pointer: coarse)').matches;
+}
+
+function askPlaceholder(intent: ComposerIntent, agents: ProviderId[]): string {
+  if (intent === 'auto' || intent === 'team' || agents.length === 0) return 'Ask anything…';
+  if (agents.length > 2) return `Ask ${agents.length} agents…`;
+  return `Ask ${joinNames(agents.map((id) => AGENT_META[id].name), 'and')}…`;
 }
 
 function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string {
@@ -68,6 +85,7 @@ export function Composer({
   providers,
   activeRun,
   sending,
+  readOnly = false,
   accessControl,
   onDraftChange,
   onOpenModeSheet,
@@ -79,8 +97,20 @@ export function Composer({
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
-  const [steerText, setSteerText] = useState('');
+  // Pictures and notes belong to the conversation they were added to and wait there.
+  const [unsent, setUnsent] = useState<Record<string, Unsent>>({});
+  const place = threadId ?? 'new';
+  const { attachments, steerText } = unsent[place] ?? NOTHING_UNSENT;
+  const change = useCallback((at: string, next: (before: Unsent) => Partial<Unsent>) => {
+    setUnsent((prev) => {
+      const before = prev[at] ?? NOTHING_UNSENT;
+      return { ...prev, [at]: { ...before, ...next(before) } };
+    });
+  }, []);
+  const setSteerText = useCallback(
+    (text: string) => change(place, () => ({ steerText: text })),
+    [change, place]
+  );
   const [submittingSteer, setSubmittingSteer] = useState(false);
 
   const running = isRunActive(activeRun?.status);
@@ -97,22 +127,21 @@ export function Composer({
     ? `No agent is ready. Check ${agentNames} on your Mac, then try again.`
     : 'No agent is ready. Set one up on your Mac, then try again.';
 
-  // Pictures and notes belong to the conversation they were written in. While the first message of
-  // a new one is on its way the conversation only gets its name.
-  const sendingRef = useRef(sending);
-  sendingRef.current = sending;
-  useEffect(() => {
-    if (sendingRef.current) return;
-    setAttachments([]);
-    setSteerText('');
-  }, [threadId]);
+  // While the first message of a new conversation is on its way, the conversation gets its name.
+  const placeRef = useRef(place);
+  useLayoutEffect(() => {
+    const before = placeRef.current;
+    placeRef.current = place;
+    if (!sending || before !== 'new' || place === 'new') return;
+    setUnsent(({ new: moved, ...rest }) => (moved ? { ...rest, [place]: moved } : rest));
+  }, [place, sending]);
 
   // A note that was not sent before the answer was ready becomes the next message.
   useEffect(() => {
     if (running || !steerText.trim() || draft.trim()) return;
     onDraftChange(steerText);
     setSteerText('');
-  }, [running, steerText, draft, onDraftChange]);
+  }, [running, steerText, draft, onDraftChange, setSteerText]);
 
   // As tall as its text. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
@@ -141,20 +170,20 @@ export function Composer({
     e.target.value = '';
     if (files.length === 0) return;
 
-    const remaining = Math.max(0, 3 - attachments.length);
-    const batch = files.slice(0, remaining);
+    const remaining = Math.max(0, MAX_PICTURES - attachments.length);
+    if (files.length > remaining) {
+      onToast(`You can add up to ${MAX_PICTURES} pictures to a message.`);
+    }
 
-    for (const file of batch) {
+    for (const file of files.slice(0, remaining)) {
       try {
         const resized = await resizeImageFile(file);
-        setAttachments((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            attachment: resized.attachment,
-            previewUrl: resized.previewUrl,
-          },
-        ]);
+        const added = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          attachment: resized.attachment,
+          previewUrl: resized.previewUrl,
+        };
+        change(place, (before) => ({ attachments: [...before.attachments, added] }));
       } catch (err) {
         onToast(err instanceof Error ? err.message : 'Could not attach image.');
       }
@@ -164,6 +193,7 @@ export function Composer({
   const canSend =
     Boolean(draft.trim()) &&
     !sending &&
+    !readOnly &&
     !noneReady &&
     (intent === 'auto' || intent === 'team' || selectedAgents.length > 0);
 
@@ -182,32 +212,50 @@ export function Composer({
     }
 
     const cleaned = draft.trim();
-    if (!cleaned || sending) return;
+    if (!cleaned || sending || readOnly) return;
     if (noneReady) {
       onToast(noneReadyText);
       return;
     }
-    const attPayload = attachments.map((a) => a.attachment);
-    const sent = await onSend(cleaned, attPayload);
-    if (sent) setAttachments([]);
+    const sent = await onSend(
+      cleaned,
+      attachments.map((a) => a.attachment)
+    );
+    if (!sent) return;
+    setUnsent((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).map(([at, was]) => [
+          at,
+          { ...was, attachments: was.attachments.filter((a) => !attachments.includes(a)) },
+        ])
+      )
+    );
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // This Enter picks a word, for example in Japanese or with an accent. Safari only tells by 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey && !isCoarsePointer()) {
       e.preventDefault();
       void handleSubmit();
     }
   };
 
-  const idlePlaceholder =
-    intent === 'auto' || intent === 'team' || selectedAgents.length === 0
-      ? 'Ask anything…'
-      : selectedAgents.length > 2
-        ? `Ask ${selectedAgents.length} agents…`
-        : `Ask ${joinNames(selectedAgents.map((id) => AGENT_META[id].name), 'and')}…`;
+  const idlePlaceholder = sending
+    ? 'Sending your message…'
+    : readOnly
+      ? 'You are offline. Write now, send later.'
+      : askPlaceholder(intent, selectedAgents);
 
   return (
-    <div className="field-group">
+    <div
+      className="field-group"
+      data-unsent={
+        Object.values(unsent).some((u) => u.attachments.length > 0 || u.steerText.trim())
+          ? ''
+          : undefined
+      }
+    >
       {!running && attachments.length > 0 && (
         <div className="composer-attachments">
           {attachments.map((att) => (
@@ -218,7 +266,11 @@ export function Composer({
                 type="button"
                 className="icon-btn attachment-remove-btn"
                 aria-label={`Remove ${att.attachment.filename}`}
-                onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                onClick={() =>
+                  change(place, (before) => ({
+                    attachments: before.attachments.filter((a) => a.id !== att.id),
+                  }))
+                }
               >
                 <CloseIcon size={14} />
               </button>
@@ -313,7 +365,7 @@ export function Composer({
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Attach photo or screenshot"
                   title="Attach photo or screenshot"
-                  disabled={attachments.length >= 3}
+                  disabled={attachments.length >= MAX_PICTURES}
                 >
                   <PhotoIcon />
                 </button>
