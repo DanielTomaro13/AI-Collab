@@ -433,6 +433,7 @@ const FeedView = memo(function FeedView({
     pinnedRef.current = false;
     placedRunRef.current = latestRunId;
     holdAnswerRef.current = true;
+    setHasUnseenBelow(false);
   }, [latestRunId, latestStatus, latestRun?.mode, showAnswerTop]);
 
   const empty = turns.length === 0;

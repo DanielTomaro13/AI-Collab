@@ -245,11 +245,15 @@ test('a finished team answer is shown from its top, without a hint that there is
   const done = finishedTeamConversation();
   const final = done.messages[done.messages.length - 1]!;
   const long = { ...final, content: `## Launch plan\n\n${'One more paragraph.\n\n'.repeat(60)}` };
+  const hint = page.getByRole('button', { name: /New text/ });
+  await page.setViewportSize({ width: 390, height: 460 });
   await openFake(page, {
     ...done,
     runs: [{ ...done.runs[0]!, status: 'running', finishedAt: null }],
     messages: done.messages.slice(0, -1),
   });
+  // The screen is too short for the work of the team, so the hint is there while they work.
+  await expect(hint).toBeVisible();
   await emitAll(page, [
     { type: 'message.started', payload: { message: { ...long, content: '', status: 'streaming' } } },
     { type: 'message.done', payload: { message: long } },
@@ -258,7 +262,7 @@ test('a finished team answer is shown from its top, without a hint that there is
   await expect(page.getByRole('heading', { name: 'Launch plan' })).toBeInViewport();
   await emit(page, 'message.done', { message: { ...long, id: 'more', kind: 'subtask', agentId: 'grok' } });
   await page.waitForTimeout(200);
-  await expect(page.getByRole('button', { name: /New text/ })).toHaveCount(0);
+  await expect(hint).toHaveCount(0);
 });
 
 test.describe('On a small phone', () => {
