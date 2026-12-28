@@ -219,11 +219,8 @@ export function buildAgyCliArgs(opts: {
     '--model',
     opts.model,
   ];
-  if (opts.limits) {
-    // Since 1.5.7 agy starts in Auto mode, which runs commands and reads files without asking.
-    cliArgs.push('--mode', 'default');
-    if (opts.limits.settingsPath) cliArgs.push('--settings', opts.limits.settingsPath);
-  }
+  // This also chooses the mode: `--mode` has no value for the one that asks before it acts.
+  if (opts.limits?.settingsPath) cliArgs.push('--settings', opts.limits.settingsPath);
   if (opts.jsonSchema !== undefined) {
     cliArgs.push('--json-schema', JSON.stringify(opts.jsonSchema));
   }

@@ -43,7 +43,8 @@ export function agyAccessSettings(
   // A rule for a folder covers everything in it. Apart from a lone `*` there are no wildcards, and agy
   // skips rules it does not know, such as one for web search. The check before each call covers those.
   return {
-    // Default mode. In Auto mode agy decides for itself what it runs and reads.
+    // The mode that asks before it acts. Without this, agy starts in Auto mode since 1.5.7 and
+    // decides for itself what it runs and reads.
     agentMode: '',
     permissions: {
       allow: [
