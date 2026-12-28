@@ -22,12 +22,14 @@ import {
   runNdjsonProcess,
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
+import { apiHttpError, apiModelId, howReplyEnded } from './api-replies.js';
 import { grokAccessEnv, grokAccessRuleArgs, grokAccessTools, grokLimitsRejected, GrokToolReader } from './grok-access.js';
 import {
   blankApiReply,
   blankCliReply,
   mentionsHttp401,
   modelNoAnswer,
+  ranOutOfTime,
   thinkingTokensIn,
   UnreadEventTally,
 } from './reply-checks.js';
@@ -84,20 +86,6 @@ function normalizeResetTimestampMs(raw: unknown): number | undefined {
     if (Number.isFinite(parsed) && parsed > 0) {
       return parsed;
     }
-  }
-  return undefined;
-}
-
-function parseRetryAfterMs(headerVal: string | null): number | undefined {
-  if (!headerVal) return undefined;
-  const trimmed = headerVal.trim();
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Date.now() + Math.ceil(seconds * 1000);
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs) && dateMs > Date.now()) {
-    return dateMs;
   }
   return undefined;
 }
@@ -615,7 +603,7 @@ export class GrokCliAdapter implements ProviderAdapter {
 
   async healthCheck(): Promise<ProviderHealth> {
     const bin = this.config.providers.grok.bin;
-    let grokHomeEnv: Record<string, string> | undefined;
+    let grokHomeEnv: Record<string, string>;
     try {
       const grokHome = ensureIsolatedGrokHome(this.config.paths.grokHomeDir, this.logger);
       grokHomeEnv = { GROK_HOME: grokHome, GROK_SUBAGENTS: '0' };
@@ -893,22 +881,12 @@ export class GrokCliAdapter implements ProviderAdapter {
       }
 
       if (ev.terminationReason === 'wall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `Grok CLI exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'wall', wallTimeoutMs);
         return null;
       }
 
       if (ev.terminationReason === 'stall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `Grok CLI stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'stall', stallTimeoutMs);
         return null;
       }
 
@@ -1028,8 +1006,8 @@ export class GrokApiAdapter implements ProviderAdapter {
       supportsImages: true,
       supportsJsonSchema: true,
       models: {
-        fast: config.providers.grok.models.fast,
-        deep: config.providers.grok.models.deep,
+        fast: apiModelId(config.providers.grok, { quality: 'fast' }),
+        deep: apiModelId(config.providers.grok, { quality: 'deep' }),
       },
     };
   }
@@ -1065,12 +1043,7 @@ export class GrokApiAdapter implements ProviderAdapter {
     }
 
     const startedAt = Date.now();
-    const rawModel =
-      req.modelOverride ??
-      (req.quality === 'deep'
-        ? this.config.providers.grok.models.deep
-        : this.config.providers.grok.models.fast);
-    const model = SafeModelIdSchema.parse(rawModel);
+    const model = apiModelId(this.config.providers.grok, req);
 
     const messages: Array<Record<string, unknown>> = [];
     if (req.systemPrompt.trim().length > 0) {
@@ -1176,36 +1149,7 @@ export class GrokApiAdapter implements ProviderAdapter {
 
       if (!response.ok) {
         const bodyText = await response.text().catch(() => '');
-        const resetsAtMs = parseRetryAfterMs(response.headers.get('retry-after'));
-
-        if (response.status === 401 || response.status === 403) {
-          yield {
-            type: 'error',
-            code: ERROR_CODES.API_AUTH_INVALID,
-            message: `xAI API authentication failed (HTTP ${response.status}).`,
-            retryable: false,
-          };
-          return;
-        }
-
-        if (response.status === 429) {
-          const isQuota = /quota|credit|billing|insufficient/i.test(bodyText);
-          yield {
-            type: 'error',
-            code: isQuota ? ERROR_CODES.API_QUOTA_EXCEEDED : ERROR_CODES.API_RATE_LIMITED,
-            message: `xAI API rate-limited request (HTTP 429).`,
-            retryable: !isQuota,
-            ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
-          };
-          return;
-        }
-
-        yield {
-          type: 'error',
-          code: ERROR_CODES.API_UPSTREAM_ERROR,
-          message: `xAI API error (HTTP ${response.status}).`,
-          retryable: response.status >= 500,
-        };
+        yield apiHttpError('xAI', response, bodyText, /quota|credit|billing|insufficient/i);
         return;
       }
 
@@ -1227,6 +1171,7 @@ export class GrokApiAdapter implements ProviderAdapter {
       let fullText = '';
       let thinking = '';
       let stopReason = '';
+      let closed = false;
       let ttftMs: number | undefined;
       let usage: TokenUsage = {};
 
@@ -1244,6 +1189,7 @@ export class GrokApiAdapter implements ProviderAdapter {
 
           if (!rawLine.startsWith('data:')) continue;
           const payload = rawLine.slice(5).trim();
+          if (payload === '[DONE]') closed = true;
           if (!payload || payload === '[DONE]') continue;
 
           let parsed: unknown;
@@ -1300,6 +1246,15 @@ export class GrokApiAdapter implements ProviderAdapter {
         yield blankApiReply('xAI', stopReason);
         return;
       }
+      const ending = howReplyEnded('xAI', { text: fullText, stopReason, closed }, req, this.config);
+      if (ending.error) {
+        yield ending.error;
+        return;
+      }
+      if (ending.note) {
+        fullText += ending.note;
+        yield { type: 'text_delta', text: ending.note };
+      }
 
       yield {
         type: 'done',
@@ -1320,21 +1275,11 @@ export class GrokApiAdapter implements ProviderAdapter {
         return;
       }
       if (timeoutReason === 'wall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `xAI API exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'wall', wallTimeoutMs);
         return;
       }
       if (timeoutReason === 'stall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `xAI API stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'stall', stallTimeoutMs);
         return;
       }
       yield {

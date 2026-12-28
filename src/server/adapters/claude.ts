@@ -21,7 +21,14 @@ import {
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
 import { SECRET_GLOBS } from '../sandbox/secret-files.js';
-import { blankApiReply, blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
+import { apiHttpError, apiModelId, howReplyEnded } from './api-replies.js';
+import {
+  blankApiReply,
+  blankCliReply,
+  mentionsHttp401,
+  ranOutOfTime,
+  UnreadEventTally,
+} from './reply-checks.js';
 import { cliReadiness, LoginCheck } from './login-check.js';
 import {
   probeCliBinary,
@@ -46,10 +53,11 @@ const ANTHROPIC_VERSION = '2023-06-01';
 
 const PROMPT_FILE_PREFIX = 'claude-system-prompt-';
 
+/** The CLI takes these short names, the API does not. */
 const CLAUDE_API_MODEL_ALIASES: Record<string, string> = {
-  sonnet: 'claude-sonnet-4-5',
-  opus: 'claude-opus-4-1',
-  haiku: 'claude-haiku-4-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
+  haiku: 'claude-haiku-5-5',
 };
 
 function claudeEffort(req: Pick<AdapterTurnRequest, 'quality'>): 'high' | 'low' {
@@ -88,20 +96,6 @@ function normalizeResetTimestampMs(raw: unknown): number | undefined {
   return undefined;
 }
 
-function parseRetryAfterMs(headerVal: string | null): number | undefined {
-  if (!headerVal) return undefined;
-  const trimmed = headerVal.trim();
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Date.now() + Math.ceil(seconds * 1000);
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs) && dateMs > Date.now()) {
-    return dateMs;
-  }
-  return undefined;
-}
-
 function extractUsageFromObject(rawUsage: unknown, costUsd?: unknown): TokenUsage | null {
   const u = asRecord(rawUsage);
   const inputTokens = u ? asFiniteNumber(u.input_tokens) : undefined;
@@ -109,6 +103,7 @@ function extractUsageFromObject(rawUsage: unknown, costUsd?: unknown): TokenUsag
   const cachedTokens = u
     ? asFiniteNumber(u.cache_read_input_tokens ?? u.cached_tokens)
     : undefined;
+  const thinkingTokens = asFiniteNumber(asRecord(u?.output_tokens_details)?.thinking_tokens);
   const cost = asFiniteNumber(costUsd);
 
   if (
@@ -122,7 +117,8 @@ function extractUsageFromObject(rawUsage: unknown, costUsd?: unknown): TokenUsag
 
   return {
     ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens: Math.max(0, outputTokens - (thinkingTokens ?? 0)) } : {}),
+    ...(thinkingTokens !== undefined ? { thinkingTokens } : {}),
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(cost !== undefined ? { costUsd: cost } : {}),
   };
@@ -849,22 +845,12 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       }
 
       if (ev.terminationReason === 'wall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `Claude CLI exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Claude', 'wall', wallTimeoutMs);
         return;
       }
 
       if (ev.terminationReason === 'stall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `Claude CLI stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Claude', 'stall', stallTimeoutMs);
         return;
       }
 
@@ -957,10 +943,10 @@ export class ClaudeCliAdapter implements ProviderAdapter {
   }
 }
 
-function resolveClaudeApiModel(rawModel: string): string {
-  const validated = SafeModelIdSchema.parse(rawModel);
-  return CLAUDE_API_MODEL_ALIASES[validated.toLowerCase()] ?? validated;
-}
+/** These think before every answer unless they find it easy, and older ones refuse the setting. */
+const THINKING_MODEL_RE = /^claude-(?:haiku|sonnet|opus|fable)-(?:[5-9]|\d\d)/;
+/** Added for them to small limits, which are meant for the text alone. */
+const THINKING_ROOM_TOKENS = 2_000;
 
 export class ClaudeApiAdapter implements ProviderAdapter {
   readonly id = 'claude' as const;
@@ -977,8 +963,8 @@ export class ClaudeApiAdapter implements ProviderAdapter {
       supportsImages: true,
       supportsJsonSchema: true,
       models: {
-        fast: resolveClaudeApiModel(config.providers.claude.models.fast),
-        deep: resolveClaudeApiModel(config.providers.claude.models.deep),
+        fast: apiModelId(config.providers.claude, { quality: 'fast' }, CLAUDE_API_MODEL_ALIASES),
+        deep: apiModelId(config.providers.claude, { quality: 'deep' }, CLAUDE_API_MODEL_ALIASES),
       },
     };
   }
@@ -1014,12 +1000,9 @@ export class ClaudeApiAdapter implements ProviderAdapter {
     }
 
     const startedAt = Date.now();
-    const rawModel =
-      req.modelOverride ??
-      (req.quality === 'deep'
-        ? this.config.providers.claude.models.deep
-        : this.config.providers.claude.models.fast);
-    const model = resolveClaudeApiModel(rawModel);
+    const model = apiModelId(this.config.providers.claude, req, CLAUDE_API_MODEL_ALIASES);
+    const thinks = THINKING_MODEL_RE.test(model);
+    const textLimit = req.maxOutputTokens ?? this.config.maxOutputTokens;
 
     const contentBlocks: Array<Record<string, unknown>> = [];
     if (req.attachments && req.attachments.length > 0) {
@@ -1102,8 +1085,9 @@ export class ClaudeApiAdapter implements ProviderAdapter {
         },
         body: JSON.stringify({
           model,
-          max_tokens: req.maxOutputTokens ?? this.config.maxOutputTokens,
+          max_tokens: textLimit + (thinks && textLimit < 4_000 ? THINKING_ROOM_TOKENS : 0),
           stream: true,
+          ...(thinks ? { output_config: { effort: claudeEffort(req) } } : {}),
           ...(systemPrompt ? { system: systemPrompt } : {}),
           messages: [{ role: 'user', content: contentBlocks }],
         }),
@@ -1112,36 +1096,7 @@ export class ClaudeApiAdapter implements ProviderAdapter {
 
       if (!response.ok) {
         const bodyText = await response.text().catch(() => '');
-        const resetsAtMs = parseRetryAfterMs(response.headers.get('retry-after'));
-
-        if (response.status === 401 || response.status === 403) {
-          yield {
-            type: 'error',
-            code: ERROR_CODES.API_AUTH_INVALID,
-            message: `Anthropic API authentication failed (HTTP ${response.status}).`,
-            retryable: false,
-          };
-          return;
-        }
-
-        if (response.status === 429 || response.status === 529) {
-          const isQuota = /credit balance|quota|billing/i.test(bodyText);
-          yield {
-            type: 'error',
-            code: isQuota ? ERROR_CODES.API_QUOTA_EXCEEDED : ERROR_CODES.API_RATE_LIMITED,
-            message: `Anthropic API throttled request (HTTP ${response.status}).`,
-            retryable: !isQuota,
-            ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
-          };
-          return;
-        }
-
-        yield {
-          type: 'error',
-          code: ERROR_CODES.API_UPSTREAM_ERROR,
-          message: `Anthropic API error (HTTP ${response.status}).`,
-          retryable: response.status >= 500,
-        };
+        yield apiHttpError('Anthropic', response, bodyText, /credit balance|quota|billing/i);
         return;
       }
 
@@ -1163,6 +1118,7 @@ export class ClaudeApiAdapter implements ProviderAdapter {
       let fullText = '';
       let thinking = '';
       let stopReason = '';
+      let closed = false;
       let ttftMs: number | undefined;
       const usage: TokenUsage = {};
 
@@ -1225,6 +1181,8 @@ export class ClaudeApiAdapter implements ProviderAdapter {
               Object.assign(usage, u);
               yield { type: 'usage', usage: { ...usage } };
             }
+          } else if (ev.type === 'message_stop') {
+            closed = true;
           } else if (ev.type === 'error') {
             const errObj = asRecord(ev.error);
             const errType = errObj && typeof errObj.type === 'string' ? errObj.type : '';
@@ -1247,6 +1205,15 @@ export class ClaudeApiAdapter implements ProviderAdapter {
         yield blankApiReply('Claude', stopReason);
         return;
       }
+      const ending = howReplyEnded('Claude', { text: fullText, stopReason, closed }, req, this.config);
+      if (ending.error) {
+        yield ending.error;
+        return;
+      }
+      if (ending.note) {
+        fullText += ending.note;
+        yield { type: 'text_delta', text: ending.note };
+      }
 
       yield {
         type: 'done',
@@ -1267,21 +1234,11 @@ export class ClaudeApiAdapter implements ProviderAdapter {
         return;
       }
       if (timeoutReason === 'wall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `Claude API exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Claude', 'wall', wallTimeoutMs);
         return;
       }
       if (timeoutReason === 'stall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `Claude API stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Claude', 'stall', stallTimeoutMs);
         return;
       }
       yield {

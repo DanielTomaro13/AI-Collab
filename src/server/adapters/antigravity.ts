@@ -22,6 +22,7 @@ import {
   blankApiReply,
   blankCliReply,
   mentionsHttp401,
+  ranOutOfTime,
   thinkingTokensIn,
   UnreadEventTally,
 } from './reply-checks.js';
@@ -40,12 +41,14 @@ import {
   isAgyToolStep,
   writeAgyAccessSettings,
 } from './antigravity-access.js';
+import { apiHttpError, apiModelId, howReplyEnded } from './api-replies.js';
 import { ensureAgyWorkspace, withoutFileMentions } from './antigravity-guard.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
 import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
+/** The Gemini API does not have the CLI's own models. ANTIGRAVITY_API_MODEL_* in .env replaces these. */
 const ANTIGRAVITY_API_MODEL_FALLBACKS: Record<string, string> = {
   'gemini-4-hydrogen-low': 'gemini-2.5-flash',
   'gemini-4-hydrogen-high': 'gemini-2.5-pro',
@@ -73,20 +76,6 @@ function normalizeResetTimestampMs(raw: unknown): number | undefined {
     if (Number.isFinite(parsed) && parsed > 0) {
       return parsed;
     }
-  }
-  return undefined;
-}
-
-function parseRetryAfterMs(headerVal: string | null): number | undefined {
-  if (!headerVal) return undefined;
-  const trimmed = headerVal.trim();
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Date.now() + Math.ceil(seconds * 1000);
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs) && dateMs > Date.now()) {
-    return dateMs;
   }
   return undefined;
 }
@@ -769,22 +758,12 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       }
 
       if (ev.terminationReason === 'wall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `Antigravity CLI exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Antigravity', 'wall', wallTimeoutMs);
         return;
       }
 
       if (ev.terminationReason === 'stall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `Antigravity CLI stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Antigravity', 'stall', stallTimeoutMs);
         return;
       }
 
@@ -877,11 +856,6 @@ export class AntigravityCliAdapter implements ProviderAdapter {
   }
 }
 
-function resolveGeminiApiModel(rawModel: string): string {
-  const validated = SafeModelIdSchema.parse(rawModel);
-  return ANTIGRAVITY_API_MODEL_FALLBACKS[validated.toLowerCase()] ?? validated;
-}
-
 export class AntigravityApiAdapter implements ProviderAdapter {
   readonly id = 'antigravity' as const;
   readonly transport = 'api' as const;
@@ -897,8 +871,8 @@ export class AntigravityApiAdapter implements ProviderAdapter {
       supportsImages: true,
       supportsJsonSchema: true,
       models: {
-        fast: resolveGeminiApiModel(config.providers.antigravity.models.fast),
-        deep: resolveGeminiApiModel(config.providers.antigravity.models.deep),
+        fast: apiModelId(config.providers.antigravity, { quality: 'fast' }, ANTIGRAVITY_API_MODEL_FALLBACKS),
+        deep: apiModelId(config.providers.antigravity, { quality: 'deep' }, ANTIGRAVITY_API_MODEL_FALLBACKS),
       },
     };
   }
@@ -934,12 +908,7 @@ export class AntigravityApiAdapter implements ProviderAdapter {
     }
 
     const startedAt = Date.now();
-    const rawModel =
-      req.modelOverride ??
-      (req.quality === 'deep'
-        ? this.config.providers.antigravity.models.deep
-        : this.config.providers.antigravity.models.fast);
-    const model = resolveGeminiApiModel(rawModel);
+    const model = apiModelId(this.config.providers.antigravity, req, ANTIGRAVITY_API_MODEL_FALLBACKS);
 
     const parts: Array<Record<string, unknown>> = [];
     if (req.attachments && req.attachments.length > 0) {
@@ -1038,36 +1007,7 @@ export class AntigravityApiAdapter implements ProviderAdapter {
 
       if (!response.ok) {
         const bodyText = await response.text().catch(() => '');
-        const resetsAtMs = parseRetryAfterMs(response.headers.get('retry-after'));
-
-        if (response.status === 401 || response.status === 403) {
-          yield {
-            type: 'error',
-            code: ERROR_CODES.API_AUTH_INVALID,
-            message: `Gemini API authentication failed (HTTP ${response.status}).`,
-            retryable: false,
-          };
-          return;
-        }
-
-        if (response.status === 429) {
-          const isQuota = /RESOURCE_EXHAUSTED|quota|billing/i.test(bodyText);
-          yield {
-            type: 'error',
-            code: isQuota ? ERROR_CODES.API_QUOTA_EXCEEDED : ERROR_CODES.API_RATE_LIMITED,
-            message: `Gemini API rate-limited request (HTTP 429).`,
-            retryable: !isQuota,
-            ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
-          };
-          return;
-        }
-
-        yield {
-          type: 'error',
-          code: ERROR_CODES.API_UPSTREAM_ERROR,
-          message: `Gemini API error (HTTP ${response.status}).`,
-          retryable: response.status >= 500,
-        };
+        yield apiHttpError('Gemini', response, bodyText, /RESOURCE_EXHAUSTED|quota|billing/i);
         return;
       }
 
@@ -1169,6 +1109,15 @@ export class AntigravityApiAdapter implements ProviderAdapter {
         yield blankApiReply('Gemini', stopReason);
         return;
       }
+      const ending = howReplyEnded('Gemini', { text: fullText, stopReason, closed: false }, req, this.config);
+      if (ending.error) {
+        yield ending.error;
+        return;
+      }
+      if (ending.note) {
+        fullText += ending.note;
+        yield { type: 'text_delta', text: ending.note };
+      }
 
       yield {
         type: 'done',
@@ -1189,21 +1138,11 @@ export class AntigravityApiAdapter implements ProviderAdapter {
         return;
       }
       if (timeoutReason === 'wall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `Gemini API exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Gemini', 'wall', wallTimeoutMs);
         return;
       }
       if (timeoutReason === 'stall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `Gemini API stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Gemini', 'stall', stallTimeoutMs);
         return;
       }
       yield {

@@ -42,12 +42,14 @@ const AUTH_ERROR_CODES = new Set<string>([
 
 /**
  * Outcomes that say nothing bad about the provider's health: the owner stopped, a setting is
- * wrong, or the model gave no answer because of the request's output limit or content.
+ * wrong, the request itself was refused, or the model gave no answer because of the request's
+ * output limit or content.
  */
 const NEUTRAL_ERROR_CODES = new Set<string>([
   ERROR_CODES.RUN_ABORTED,
   ERROR_CODES.CLI_MODEL_UNAVAILABLE,
   ERROR_CODES.MODEL_NO_ANSWER,
+  ERROR_CODES.VALIDATION_ERROR,
 ]);
 
 const QUOTA_ERROR_CODES = new Set<string>([

@@ -22,7 +22,7 @@ import {
 } from '../sandbox/seatbelt.js';
 import { probeCliBinary, resolveBinaryOnPath, runNdjsonProcess } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
-import { blankCliReply, mentionsHttp401, UnreadEventTally, withoutPaths } from './reply-checks.js';
+import { blankCliReply, mentionsHttp401, ranOutOfTime, UnreadEventTally, withoutPaths } from './reply-checks.js';
 
 /** The model setting that leaves the choice to the CLI. */
 const CLI_DEFAULT_MODEL = 'default';
@@ -569,6 +569,9 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 
 const IMAGE_DIR_PREFIX = 'chatgpt-images-';
 
+/** The CLI prints nothing until a message is complete, so ChatGPT may be silent this much longer. */
+const QUIET_FACTOR = 3;
+
 /** ChatGPT through the official Codex CLI, on the owner's ChatGPT plan. */
 export class CodexCliAdapter implements ProviderAdapter {
   readonly id = 'codex' as const;
@@ -801,6 +804,7 @@ export class CodexCliAdapter implements ProviderAdapter {
 
     // Measured from the start of the turn, so a second attempt does not extend the limit.
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
+    const quietLimitMs = QUIET_FACTOR * (req.stallTimeoutMs ?? this.config.stallTimeoutMs);
     const reader = new CodexEventReader(model ?? CLI_DEFAULT_MODEL);
     // Held back until something follows, because a refused model means a second attempt.
     let init: AdapterEvent | null = null;
@@ -819,8 +823,7 @@ export class CodexCliAdapter implements ProviderAdapter {
       extraEnv: this.processEnv(codexHome),
       wallTimeoutMs:
         wallTimeoutMs > 0 ? Math.max(1, wallTimeoutMs - (Date.now() - startedAt)) : wallTimeoutMs,
-      // The CLI prints nothing until a message is complete, so silence does not mean it is stuck.
-      stallTimeoutMs: 0,
+      stallTimeoutMs: quietLimitMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
     })) {
@@ -855,16 +858,8 @@ export class CodexCliAdapter implements ProviderAdapter {
       if (ev.terminationReason !== 'completed') {
         const stop: Record<typeof ev.terminationReason, Omit<ErrorEvent, 'type'>> = {
           aborted: { code: ERROR_CODES.RUN_ABORTED, message: 'ChatGPT run aborted.', retryable: false },
-          wall_timeout: {
-            code: ERROR_CODES.CLI_TIMEOUT_WALL,
-            message: `ChatGPT did not finish within the time limit (${Math.round(wallTimeoutMs / 1000)} seconds).`,
-            retryable: true,
-          },
-          stall_timeout: {
-            code: ERROR_CODES.CLI_TIMEOUT_STALL,
-            message: 'ChatGPT stopped producing output.',
-            retryable: true,
-          },
+          wall_timeout: ranOutOfTime('ChatGPT', 'wall', wallTimeoutMs),
+          stall_timeout: ranOutOfTime('ChatGPT', 'stall', quietLimitMs),
           stdout_cap: {
             code: ERROR_CODES.CLI_PARSE_ERROR,
             message: "ChatGPT's reply was larger than AI-Collab accepts (2 MB).",
@@ -877,7 +872,7 @@ export class CodexCliAdapter implements ProviderAdapter {
             retryable: ev.spawnErrorCode !== 'ENOENT',
           },
         };
-        yield { type: 'error', ...stop[ev.terminationReason] };
+        yield { ...stop[ev.terminationReason], type: 'error' };
         return false;
       }
 

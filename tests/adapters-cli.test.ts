@@ -1,0 +1,376 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getLoginCommand, ERROR_CODES } from '../src/shared/errors.js';
+import { PROVIDER_IDS, type AdapterEvent, type ProviderId } from '../src/shared/types.js';
+import { answerLines, answerOf, only, prints, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  removeTempDirs();
+});
+
+const fine = (provider: ProviderId) => prints(answerLines(provider, 'Fine.'));
+
+// =============================================================================
+// How each CLI is started
+// =============================================================================
+
+describe('The start of each CLI', () => {
+  const PATHS = expect.stringMatching(/^\//);
+  const expected: Record<ProviderId, (quality: 'fast' | 'deep') => unknown[]> = {
+    claude: (quality) => [
+      '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+      '--no-session-persistence', '--no-chrome', '--disable-slash-commands', '--strict-mcp-config',
+      '--setting-sources', '', '--tools', '', '--settings', '{"permissions":{"deny":["Read(//**)"]}}', '--system-prompt-file', PATHS,
+      '--model', quality === 'deep' ? 'opus' : 'sonnet', '--effort', quality === 'deep' ? 'high' : 'low',
+      '--fallback-model', 'sonnet',
+    ],
+    antigravity: (quality) => [
+      '--output-format', 'stream-json', '--disable-slash-commands', '--print-timeout', '10s',
+      '--model', quality === 'deep' ? 'gemini-4-hydrogen-high' : 'gemini-4-hydrogen-low',
+      '--mode', 'default', '--settings', PATHS,
+      '--print=<system_instructions>\nAnswer briefly.\n</system_instructions>\n\nhello',
+    ],
+    grok: (quality) => [
+      '-p', '--model', quality === 'deep' ? 'grok-4.6' : 'grok-4.5', '--output-format', 'streaming-json',
+      '--permission-mode', 'dontAsk', '--deny', '*', '--tools', 'todo_write',
+      '--disallowed-tools', 'todo_write,search_tool,use_tool', '--disable-web-search',
+      '--no-alt-screen', '--no-auto-update', '--cwd', PATHS,
+    ],
+    codex: (quality) => [
+      'exec', '--json', '--ephemeral', '--strict-config', '--ignore-rules', '--skip-git-repo-check',
+      '--no-subagents', '--sandbox', 'read-only', '--web-search', 'disabled',
+      '--reasoning-summary', 'auto', '--effort', quality === 'deep' ? 'high' : 'low',
+    ],
+  };
+
+  for (const provider of PROVIDER_IDS) {
+    it(`${provider}: has exactly these arguments, and reads the prompt from the right place`, async () => {
+      const { turn, runs } = setupCli(provider, fine(provider));
+      expect(answerOf(await turn())).toBe('Fine.');
+      expect(answerOf(await turn({ quality: 'deep' }))).toBe('Fine.');
+      const [fast, deep] = runs();
+      expect(fast!.argv).toEqual(expected[provider]('fast'));
+      expect(deep!.argv).toEqual(expected[provider]('deep'));
+      // Antigravity has no documented way to read a prompt from stdin.
+      expect(fast!.stdin.includes('hello')).toBe(provider !== 'antigravity');
+      expect(fast!.argv.join(' ').includes('hello')).toBe(provider === 'antigravity');
+      if (provider === 'claude') expect(fast!.systemPrompt).toContain('Answer briefly.');
+    });
+  }
+});
+
+describe('The environment of each CLI', () => {
+  const NETWORK = {
+    HTTPS_PROXY: 'http://proxy.example.com:8080',
+    no_proxy: 'localhost,.example.com',
+    NODE_EXTRA_CA_CERTS: '/etc/company-ca.pem',
+    SSL_CERT_FILE: '/etc/company-bundle.pem',
+  };
+  const SECRETS = {
+    ANTHROPIC_API_KEY: 'placeholder-a',
+    GEMINI_API_KEY: 'placeholder-b',
+    XAI_API_KEY: 'placeholder-c',
+    OPENAI_API_KEY: 'placeholder-d',
+    AWS_SECRET_ACCESS_KEY: 'placeholder-e',
+    GH_TOKEN: 'placeholder-f',
+  };
+  const WEAKENING = { NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_OPTIONS: '--no-warnings' };
+
+  for (const provider of PROVIDER_IDS) {
+    it(`${provider}: gets the proxy and certificates of .env, and no key of anyone`, async () => {
+      for (const [key, value] of Object.entries({ ...SECRETS, ...WEAKENING })) vi.stubEnv(key, value);
+      const { turn, runs, registry } = setupCli(provider, fine(provider), {
+        env: { ...NETWORK, ...SECRETS, ...WEAKENING, CLAUDE_CODE_OAUTH_TOKEN: 'placeholder-token' },
+      });
+      await turn();
+      const { env } = runs()[0]!;
+      expect(env).toMatchObject(NETWORK);
+      for (const key of Object.keys({ ...SECRETS, ...WEAKENING })) expect(env, key).not.toHaveProperty(key);
+      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(provider === 'claude' ? 'placeholder-token' : undefined);
+      expect((await registry.getHealth(provider)).ready).toBe(true);
+    });
+  }
+
+  it('is also used for the check whether somebody is signed in', async () => {
+    const { registry, root } = setupCli('claude', '', {
+      env: NETWORK,
+      side: `if (argv[0] === 'auth') { fs.writeFileSync(__dirname + '/env.json', JSON.stringify(process.env)); console.log('{"loggedIn":true}'); process.exit(0); }`,
+    });
+    await registry.getHealth('claude');
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'env.json'), 'utf8'))).toMatchObject(NETWORK);
+  });
+});
+
+// =============================================================================
+// What each CLI says when it fails
+// =============================================================================
+
+interface Failure {
+  what: string;
+  body: string;
+  code: string;
+  retryable: boolean;
+  /** State of the provider after one such turn. */
+  circuit: string;
+  message?: RegExp;
+}
+const exits = (code: number, stderr: string) => `process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${code};`;
+const claudeError = (error: string, text: string) =>
+  prints([
+    answerLines('claude', '')[0],
+    { type: 'assistant', error, message: { role: 'assistant', content: [{ type: 'text', text }] } },
+    { type: 'result', subtype: 'success', is_error: true, result: text },
+  ]) + 'process.exitCode = 1;';
+
+const FAILURES: Record<ProviderId, Failure[]> = {
+  claude: [
+    {
+      what: 'a used-up plan',
+      body: claudeError('rate_limit', "You've hit your limit · resets 3pm"),
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP, retryable: false, circuit: 'open_quota', message: /resets 3pm/,
+    },
+    {
+      what: 'an ended sign-in',
+      body: claudeError('authentication_failed', 'Your session has ended. Please run /login'),
+      code: ERROR_CODES.CLI_AUTH_EXPIRED, retryable: false, circuit: 'open_auth', message: /session has ended/,
+    },
+    {
+      what: 'a used-up plan in words nobody has seen before',
+      body: claudeError('rate_limit', 'Come back on Monday'),
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP, retryable: false, circuit: 'open_quota', message: /Monday/,
+    },
+    {
+      what: 'no credit',
+      body: claudeError('billing_error', 'Credit balance is too low'),
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP, retryable: false, circuit: 'open_quota',
+    },
+    {
+      what: 'an unknown model',
+      body: claudeError('model_not_found', 'There is an issue with the selected model (sonnet-9).'),
+      code: ERROR_CODES.CLI_MODEL_UNAVAILABLE, retryable: false, circuit: 'closed', message: /sonnet-9/,
+    },
+    {
+      what: 'a prompt that is too long',
+      body: claudeError('invalid_request', 'Prompt is too long'),
+      code: ERROR_CODES.VALIDATION_ERROR, retryable: false, circuit: 'closed', message: /too long/,
+    },
+    {
+      what: 'too much traffic',
+      body: claudeError('server_error', 'API Error: 529 Overloaded'),
+      code: ERROR_CODES.CLI_EXIT_NONZERO, retryable: true, circuit: 'closed', message: /overloaded right now/,
+    },
+    {
+      what: 'a crash',
+      body: exits(134, 'Segmentation fault'),
+      code: ERROR_CODES.CLI_EXIT_NONZERO, retryable: true, circuit: 'closed', message: /Segmentation fault/,
+    },
+  ],
+  antigravity: [
+    {
+      what: 'a used-up plan',
+      body: prints([{ event: 'result', status: 'error', error: 'RESOURCE_EXHAUSTED: quota reached' }]) + 'process.exitCode = 1;',
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP, retryable: false, circuit: 'open_quota',
+    },
+    {
+      what: 'an ended sign-in',
+      body: exits(1, 'Error: not logged in. Run agy login.'),
+      code: ERROR_CODES.CLI_AUTH_EXPIRED, retryable: false, circuit: 'open_auth',
+    },
+    {
+      what: 'an argument it does not know',
+      body: exits(2, 'unknown flag: --settings'),
+      code: ERROR_CODES.SANDBOX_ERROR, retryable: false, circuit: 'closed', message: /agy/,
+    },
+  ],
+  grok: [
+    {
+      what: 'a used-up plan',
+      body: prints([{ type: 'error', message: 'You have reached your usage limit' }]) + 'process.exitCode = 1;',
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP, retryable: false, circuit: 'open_quota',
+    },
+    {
+      what: 'an ended sign-in',
+      body: exits(1, 'Error: Not signed in. Run `grok login`.'),
+      code: ERROR_CODES.CLI_AUTH_EXPIRED, retryable: false, circuit: 'open_auth',
+    },
+    {
+      what: 'a crash',
+      body: exits(101, "thread 'main' panicked"),
+      code: ERROR_CODES.CLI_EXIT_NONZERO, retryable: true, circuit: 'closed', message: /panicked/,
+    },
+  ],
+  codex: [
+    {
+      what: 'a used-up plan',
+      body: prints([{ type: 'turn.failed', error: { message: "You've hit your usage limit. try again at 6:34 AM." } }]) + 'process.exitCode = 1;',
+      code: ERROR_CODES.CLI_SUBSCRIPTION_CAP, retryable: false, circuit: 'open_quota',
+    },
+    {
+      what: 'a crash',
+      body: exits(101, "thread 'main' panicked"),
+      code: ERROR_CODES.CLI_EXIT_NONZERO, retryable: true, circuit: 'closed',
+    },
+  ],
+};
+
+describe('A CLI that fails', () => {
+  for (const provider of PROVIDER_IDS) {
+    it.each(FAILURES[provider].map((f) => [f.what, f] as const))(`${provider}: %s`, async (_what, failure) => {
+      const { turn, registry } = setupCli(provider, failure.body);
+      const events = await turn();
+      expect(only(events, 'done')).toEqual([]);
+      expect(only(events, 'error')).toHaveLength(1);
+      const [error] = only(events, 'error');
+      expect(error).toMatchObject({ code: failure.code, retryable: failure.retryable });
+      if (failure.message) expect(error!.message).toMatch(failure.message);
+      expect(registry.peekCircuit(provider).state).toBe(failure.circuit);
+    });
+
+    it(`${provider}: silence and the limit for a whole answer`, async () => {
+      const stuck = setupCli(provider, 'setTimeout(() => {}, 60000);');
+      expect(only(await stuck.turn({ stallTimeoutMs: 100 }), 'error')).toMatchObject([
+        { code: ERROR_CODES.CLI_TIMEOUT_STALL, retryable: true },
+      ]);
+      const chatty = setupCli(provider, `setInterval(() => { ${prints([{ type: 'system' }])} }, 50);`);
+      expect(only(await chatty.turn({ wallTimeoutMs: 1_500, stallTimeoutMs: 1_200 }), 'error')).toMatchObject([
+        { code: ERROR_CODES.CLI_TIMEOUT_WALL, retryable: true },
+      ]);
+    });
+  }
+});
+
+// =============================================================================
+// Claude
+// =============================================================================
+
+describe('Claude', () => {
+  const init = { type: 'system', subtype: 'init', model: 'claude-opus-5-6' };
+  const text = (t: string) => ({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: t } } });
+  const result = (extra: object = {}) => ({ type: 'result', subtype: 'success', is_error: false, result: 'Fine.', ...extra });
+
+  it('says that it tries again, and that another model took over', async () => {
+    const { turn } = setupCli(
+      'claude',
+      prints([
+        init,
+        { type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 500 },
+        { type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 900 },
+        { type: 'system', subtype: 'model_fallback', original_model: 'claude-opus-5-6', fallback_model: 'claude-sonnet-5-6' },
+        { ...init, model: 'claude-sonnet-5-6' },
+        text('Fine.'),
+        result(),
+      ]),
+    );
+    const events = await turn();
+    expect(only(events, 'init').map((e) => e.model)).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6']);
+    expect(thoughtsOf(events)).not.toContain('1 of 10');
+    expect(thoughtsOf(events)).toContain('2 of 10');
+    expect(thoughtsOf(events)).toContain('claude-sonnet-5-6 answers instead');
+    expect(answerOf(events)).toBe('Fine.');
+  });
+
+  it('answers with the structured output alone when a format was asked for', async () => {
+    const { turn, runs } = setupCli(
+      'claude',
+      prints([init, text('Here you go: '), text('{"ok":'), result({ structured_output: { ok: true } })]),
+    );
+    const jsonSchema = { type: 'object' };
+    expect(answerOf(await turn({ jsonSchema }))).toBe('{"ok":true}');
+    expect(runs()[0]!.argv.slice(-2)).toEqual(['--json-schema', JSON.stringify(jsonSchema)]);
+    expect(answerOf(await turn())).toBe('Here you go: {"ok":');
+  });
+});
+
+// =============================================================================
+// Signed in or not
+// =============================================================================
+
+describe('The check whether a CLI is signed in', () => {
+  const says = (command: string, output: string, code = 0) =>
+    `if (argv[0] === '${command}') { fs.appendFileSync(__dirname + '/asked', 'x'); console.log(${JSON.stringify(output)}); process.exit(${code}); }`;
+  const asked = (root: string) => (fs.existsSync(path.join(root, 'asked')) ? fs.readFileSync(path.join(root, 'asked'), 'utf8').length : 0);
+
+  it.each([
+    ['claude', says('auth', '{"loggedIn": false, "authMethod": "none"}', 1)],
+    ['grok', says('models', 'You are not authenticated.\n\nDefault model: grok-4.6')],
+  ] as const)('%s: a signed-out CLI is not ready, and says what to do', async (provider, side) => {
+    const { registry, root } = setupCli(provider, '', { side });
+    const health = await registry.getHealth(provider, true);
+    expect(health).toMatchObject({ ready: false, authStatus: 'expired', circuitState: 'open_auth' });
+    expect(health.detail).toContain(getLoginCommand(provider));
+    // Asked again each time, so that a login counts at once.
+    await registry.getHealth(provider, true);
+    expect(asked(root)).toBe(2);
+    // A prompt sent to it is still tried.
+    expect((await registry.isUsable(provider)).ok).toBe(true);
+  });
+
+  it.each([
+    ['claude', says('auth', '{"loggedIn": true, "authMethod": "claude.ai"}')],
+    ['grok', says('models', 'You are logged in with grok.com.')],
+  ] as const)('%s: a good answer is kept for a while', async (provider, side) => {
+    const { registry, root } = setupCli(provider, '', { side });
+    for (let i = 0; i < 3; i++) {
+      expect(await registry.getHealth(provider, true)).toMatchObject({ ready: true, authStatus: 'ok', circuitState: 'closed' });
+    }
+    expect(asked(root)).toBe(1);
+  });
+
+  it.each([
+    ['claude', says('auth', 'error: unknown command', 1)],
+    ['grok', says('models', 'Could not reach the server', 1)],
+    ['antigravity', ''],
+  ] as const)('%s: no clear answer counts as unknown, and the CLI stays usable', async (provider, side) => {
+    const { registry } = setupCli(provider, '', { side });
+    expect(await registry.getHealth(provider, true)).toMatchObject({ ready: true, authStatus: 'unknown' });
+  });
+});
+
+// =============================================================================
+// Grok
+// =============================================================================
+
+describe('Grok', () => {
+  const writesSession = (after: string) => `
+const dir = process.env.GROK_HOME + '/sessions/%2Fsandbox/' + process.pid;
+fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(dir + '/chat_history.jsonl', 'a copy of the prompt');
+fs.writeFileSync(process.env.GROK_HOME + '/sessions/session_search.sqlite', 'and another');
+${after}`;
+  const sessions = (home: string) => [path.join(home, 'sessions'), path.join(home, 'access', 'sessions')].filter((d) => fs.existsSync(d));
+
+  it('leaves no copy of the conversation behind, also after a failed turn or one with access', async () => {
+    for (const body of [fine('grok'), 'process.exitCode = 1;']) {
+      const { turn, config } = setupCli('grok', writesSession(body));
+      const home = config.paths.grokHomeDir;
+      await turn();
+      expect(sessions(home)).toEqual([]);
+      await turn({ access: { web: true, projectDir: null } });
+      expect(sessions(home)).toEqual([]);
+      expect(fs.existsSync(path.join(home, 'config.toml'))).toBe(true);
+    }
+  });
+
+  it('keeps the folder while another answer still uses it', async () => {
+    const { turn, stream, config } = setupCli(
+      'grok',
+      writesSession(
+        `${fine('grok')} if (argv.includes('grok-4.6')) setTimeout(() => {}, 1200);`,
+      ),
+    );
+    const home = config.paths.grokHomeDir;
+    const slow = (async () => {
+      const events: AdapterEvent[] = [];
+      for await (const ev of stream({ quality: 'deep' })) events.push(ev);
+      return events;
+    })();
+    await vi.waitFor(() => expect(sessions(home)).toHaveLength(1), { timeout: 5_000 });
+    await turn();
+    expect(sessions(home)).toHaveLength(1);
+    await slow;
+    expect(sessions(home)).toEqual([]);
+  });
+});
