@@ -71,7 +71,7 @@ type RuntimeAwareAdapter = ProviderAdapter & {
   ): AsyncGenerator<AdapterEvent, void, void>;
 };
 
-/** The paid API has no tools, so a turn that moves there part-way must not be told that it has some. */
+/** The paid API has no tools, so a turn that moves there must not be told that it has some. */
 function withoutAccess(request: AdapterTurnRequest): AdapterTurnRequest {
   if (!request.access) return request;
   const { access: _access, ...rest } = request;
@@ -452,7 +452,10 @@ export class AdapterRegistry implements AdapterRegistryLike {
     };
 
     try {
-      const stream = (activeAdapter as RuntimeAwareAdapter).streamTurn(request, runtimeOpts);
+      const stream = (activeAdapter as RuntimeAwareAdapter).streamTurn(
+        activeAdapter === primary ? request : withoutAccess(request),
+        runtimeOpts,
+      );
       for await (const ev of stream) {
         if (ev.type === 'text_delta' && ev.text.length > 0) {
           emittedText = true;
