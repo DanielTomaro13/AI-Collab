@@ -68,3 +68,22 @@ export function askedAgents(
   }
   return message.selectedAgents ?? null;
 }
+
+/**
+ * Whose limits a message has to wait for, soonest first; empty when it can be sent now. `backAt` holds
+ * the agents that are at their limit. Auto needs one agent, a team two, and any other way of working
+ * all that were chosen.
+ */
+export function agentsToWaitFor(
+  message: Parameters<typeof askedAgents>[0],
+  setUp: readonly ProviderId[],
+  backAt: ReadonlyMap<ProviderId, number | null>,
+): ProviderId[] {
+  const asked = askedAgents(message);
+  const candidates = asked ?? setUp;
+  const limited = candidates.filter((id) => backAt.has(id));
+  const needed = asked === null ? 1 : message.mode === 'collaborate' ? 2 : candidates.length;
+  if (needed < candidates.length && limited.length < candidates.length) return [];
+  const time = (id: ProviderId) => backAt.get(id) ?? Infinity;
+  return limited.sort((a, b) => (time(a) === time(b) ? 0 : time(a) - time(b))).slice(0, needed);
+}

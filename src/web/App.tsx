@@ -25,6 +25,7 @@ import type {
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
 import { parseMentions } from '../shared/mentions.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
   NEW_CONVERSATION,
@@ -33,7 +34,7 @@ import {
   readChoices,
   type ConversationChoices,
 } from './lib/access.js';
-import { choicesOfRun, loadSentPictures, type BoxChoices, type BoxPicture } from './lib/again.js';
+import { choicesOfRun, loadSentPictures, toBoxPicture, type BoxChoices, type BoxPicture } from './lib/again.js';
 import {
   ApiClientError,
   ThreadEventStream,
@@ -51,6 +52,7 @@ import {
   intentToRunMode,
   isComposerIntent,
   isRunActive,
+  listAvailableAgents,
   listReadyProviders,
   mergeWorkItems,
   normalizeRunRecord,
@@ -70,6 +72,7 @@ import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
 import { mergeUsageWindows } from './lib/usage.js';
+import { agentsAtLimit, intentOf } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
 import {
@@ -97,6 +100,7 @@ import { ProfileSheet } from './components/ProfileSheet.js';
 import { SettingsSheet, type SettingsTab, type ThemePref } from './components/SettingsSheet.js';
 import { ThreadDrawer } from './components/ThreadDrawer.js';
 import { TopBar } from './components/TopBar.js';
+import { WaitingLine } from './components/WaitingLine.js';
 import { WorkSheet } from './components/WorkSheet.js';
 import { WorkStepDetails } from './components/WorkStepDetails.js';
 
@@ -273,6 +277,8 @@ export function App() {
   const [accessFailed, setAccessFailed] = useState(false);
   const [usage, setUsage] = useState<UsageOverview | null>(null);
   const [planWait, setPlanWait] = useState<PlanWait | null>(null);
+  const [waiting, setWaiting] = useState<WaitingMessage | null>(null);
+  const waitingAskRef = useRef(0);
   /** Counts up to load the open conversation again and to follow it from there. */
   const [reloadCount, setReloadCount] = useState(0);
   const reloadThread = useCallback(() => setReloadCount((n) => n + 1), []);
@@ -862,6 +868,7 @@ export function App() {
         shownThreadIdRef.current = threadId;
         latestSeqRef.current = cached.latestSeq;
         setPlanWait(null);
+        setWaiting(null);
         setThreadLoad('ready');
         setActiveThread(cached.thread);
         setRuns(cached.runs.map(normalizeRunRecord));
@@ -913,6 +920,7 @@ export function App() {
         setCouncilConfig(data.thread.councilConfig);
         setCustomRelay(data.thread.relayConfig);
         setPlanWait(data.planWaiting ?? null);
+        setWaiting(data.waiting ?? null);
         setServingOfflineCache(false);
 
         readUpToRef.current = { threadId, seq: data.latestSeq };
@@ -1288,6 +1296,20 @@ export function App() {
           break;
         }
 
+        case 'waiting.updated': {
+          const asked = (waitingAskRef.current += 1);
+          void api
+            .getWaiting(ev.threadId)
+            .then((res) => {
+              const isNewest = waitingAskRef.current === asked;
+              if (isNewest && activeThreadIdRef.current === ev.threadId) setWaiting(res.waiting);
+            })
+            .catch(() => {
+              // The line is right again when the conversation is loaded the next time.
+            });
+          break;
+        }
+
         case 'run.notice': {
           if (typeof p.message === 'string') {
             pushToast(p.message);
@@ -1417,6 +1439,7 @@ export function App() {
       setLatestSeq(0);
       setCustomRelay([]);
       setPlanWait(null);
+      setWaiting(null);
       setThreadLoad((prev) =>
         !canViewApp || !activeThreadId ? 'ready' : prev === 'failed' && !opened ? prev : 'loading'
       );
@@ -1788,21 +1811,32 @@ export function App() {
     setLatestSeq(0);
   };
 
+  /** Creates a conversation and opens it. `text` moves along from the empty screen. */
+  const openNewThread = async (profileId: string | null, text = ''): Promise<ThreadRecord> => {
+    const thread = await api.createThread({
+      defaultAgents: selectedAgents,
+      defaultMode: mode,
+      defaultQuality: quality,
+      councilConfig,
+      relayConfig: customRelay,
+      profileId,
+      ...(activeThreadId ? NEW_CONVERSATION : newChoices),
+    });
+    setNewChoices({ ...NEW_CONVERSATION });
+    showCreatedThread(thread);
+    writeStoredIntent(thread.id, intent);
+    if (text) {
+      writeDraft(thread.id, text);
+      writeDraft(null, '');
+      setCreatedThreadId(thread.id);
+    }
+    navigateToThread(thread.id);
+    return thread;
+  };
+
   const handleCreateThread = async (profileId: string | null) => {
     try {
-      const thread = await api.createThread({
-        defaultAgents: selectedAgents,
-        defaultMode: mode,
-        defaultQuality: quality,
-        councilConfig,
-        relayConfig: customRelay,
-        profileId,
-        ...(activeThreadId ? NEW_CONVERSATION : newChoices),
-      });
-      setNewChoices({ ...NEW_CONVERSATION });
-      showCreatedThread(thread);
-      writeStoredIntent(thread.id, intent);
-      navigateToThread(thread.id);
+      await openNewThread(profileId);
       await refreshThreads();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not start a conversation. Try again.');
@@ -1892,6 +1926,80 @@ export function App() {
     });
     if (activeThreadIdRef.current !== message.threadId) return;
     putIntoBox(message.content, run && choicesOfRun(run), loaded);
+  };
+
+  /** Like `startInputFor`, with agents that cannot answer now but may be able to by then. */
+  const laterInputFor = (text: string, pictures: AttachmentInput[]) => {
+    const { prompt, ...input } = startInputFor(text, pictures);
+    const setUp = listAvailableAgents(providers);
+    if (intent === 'team') input.selectedAgents = setUp;
+    if (intent === 'relay' && relayConfig.length === 0) {
+      input.selectedAgents = setUp;
+      input.relayConfig = defaultRelaySteps(setUp);
+    }
+    return { ...input, content: prompt };
+  };
+  const limitedAgents = agentsAtLimit(laterInputFor(draft, []), providers);
+
+  const laterRef = useRef({ signature: '', id: '' });
+  const handleSendLater = async (
+    text: string,
+    pictures: AttachmentInput[],
+    waitsFor: WaitsFor
+  ): Promise<boolean> => {
+    const message = { ...laterInputFor(text, pictures), waitsFor, agents: waitsFor === 'agents' ? limitedAgents : [] };
+    const typed = draft;
+    try {
+      // What was just switched off must be off before the message is left with what is allowed now.
+      if (savingChoicesRef.current && !(await savingChoicesRef.current)) return false;
+      const threadId = activeThreadId ?? (await openNewThread(null, typed)).id;
+      // The same message left again keeps its id, so the Mac never sends it twice.
+      const signature = JSON.stringify([threadId, message]);
+      if (laterRef.current.signature !== signature) {
+        laterRef.current = { signature, id: generateIdempotencyKey() };
+      }
+      const left = (await api.leaveForLater(threadId, { ...message, id: laterRef.current.id })).waiting;
+      laterRef.current = { signature: '', id: '' };
+      if (waitsFor === 'agents' && readDraft(threadId) === typed) {
+        writeDraft(threadId, '');
+        if (activeThreadIdRef.current === threadId) setDraft('');
+      }
+      if (activeThreadIdRef.current === threadId) setWaiting(left);
+      if (!activeThreadId) void refreshThreads();
+      return true;
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not keep your message for later. Try again.', {
+        durationMs: 6000,
+      });
+      return false;
+    }
+  };
+
+  /** Takes the waiting message away. `then` gets it as it was left. */
+  const takeWaiting = async (then: (putItBack: () => void) => void) => {
+    if (!waiting || !activeThreadId) return;
+    try {
+      const { message } = await api.takeWaiting(activeThreadId, waiting.id);
+      if (activeThreadIdRef.current !== activeThreadId) return;
+      setWaiting(null);
+      then(() =>
+        putIntoBox(
+          message.content,
+          {
+            intent: intentOf(message),
+            agents: message.selectedAgents ?? selectedAgents,
+            quality: message.quality ?? quality,
+            councilConfig: message.councilConfig && { ...councilConfig, ...message.councilConfig },
+            relayConfig: message.relayConfig,
+            ...choices,
+          },
+          (message.attachments ?? []).map(toBoxPicture)
+        )
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not change that. Try again.');
+      if (err instanceof ApiClientError && err.status === 409) reloadThread();
+    }
   };
 
   /** One more agent answers the question of a run, next to the others. */
@@ -2545,6 +2653,23 @@ export function App() {
         {/* Thumb-Zone Bottom Dock */}
         <section ref={dockRef} className="bottom-dock" aria-label="Write a message">
           <div className="dock-inner">
+            {waiting && (
+              <WaitingLine
+                waiting={waiting}
+                providers={providers}
+                readOnly={readOnly}
+                onChange={() => takeWaiting((putItBack) => putItBack())}
+                onCancel={() =>
+                  takeWaiting((putItBack) =>
+                    pushToast('Your message was cancelled.', {
+                      actionLabel: 'Put it back',
+                      onAction: putItBack,
+                      durationMs: 6000,
+                    })
+                  )
+                }
+              />
+            )}
             {showsAgentPicker(intent) && !activeRun && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
@@ -2582,6 +2707,8 @@ export function App() {
               onOpenModeSheet={() => setModeSheetOpen(true)}
               onSend={handleSend}
               onSteer={handleSteer}
+              agentsAtLimit={limitedAgents}
+              onSendLater={waiting ? undefined : handleSendLater}
               onStopRun={() => void handleStopRun()}
               onReconnectProvider={handleReconnectProvider}
               onToast={pushToast}

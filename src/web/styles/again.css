@@ -71,3 +71,69 @@
   font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
 }
+
+/* The message that waits, above the message box, and the button that leaves one there */
+
+.waiting-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.waiting-line.is-unsent {
+  background: var(--warning-soft);
+}
+
+.waiting-line-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.waiting-line-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: calc(14 * var(--px));
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.waiting-line-title svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.is-unsent .waiting-line-title {
+  color: var(--warning-ink);
+}
+
+.waiting-line-preview {
+  margin: 2px 0 0 24px;
+  overflow: hidden;
+  font-size: calc(13 * var(--px));
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waiting-line-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.send-later {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.send-later .btn-secondary {
+  text-align: left;
+}

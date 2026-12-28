@@ -2,6 +2,7 @@ import type { RunAccessSnapshot } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
 import { PROVIDER_IDS, type ProviderId, type ThreadRecord } from '../shared/types.js';
 import {
+  agentsToWaitFor,
   askedAgents,
   type MessageForLater,
   type QueueMessage,
@@ -251,16 +252,14 @@ export class WaitingMessages {
 
   /** The agents to wait for after an answer, when nobody who was asked can answer before that. */
   private async limitedAgents(message: MessageForLater): Promise<ProviderId[]> {
-    const { adapters } = this.deps;
-    const atLimit = (id: ProviderId) => adapters.peekCircuit?.(id).state === 'open_quota';
-    const asked = askedAgents(message);
-    if (asked) return asked.every(atLimit) ? asked : [];
-
-    const health = await adapters.getAllHealth();
-    const signedIn = health.filter((h) => h.enabled && !['missing', 'expired'].includes(h.authStatus));
-    if (!signedIn.every((h) => atLimit(h.provider))) return [];
-    const [first] = signedIn.sort((a, b) => (a.resetsAtMs ?? Infinity) - (b.resetsAtMs ?? Infinity));
-    return first ? [first.provider] : [];
+    const health = await this.deps.adapters.getAllHealth();
+    const signedIn = health.filter((h) => h.enabled && h.authStatus !== 'missing' && h.authStatus !== 'expired');
+    const backAt = new Map(
+      health.filter((h) => h.circuitState === 'open_quota').map((h) => [h.provider, h.resetsAtMs]),
+    );
+    // Whoever is left answers now, as when the message is sent by hand.
+    if (askedAgents(message)?.some((id) => !backAt.has(id))) return [];
+    return agentsToWaitFor(message, signedIn.map((h) => h.provider), backAt);
   }
 
   /** Why the agents may do less than when the message was left, or null. */

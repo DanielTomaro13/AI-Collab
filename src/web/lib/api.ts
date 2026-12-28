@@ -24,6 +24,7 @@ import type {
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
 import type { TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 
 export class ApiClientError extends Error {
@@ -218,6 +219,8 @@ export interface ThreadDetailResponse {
   latestSeq: number;
   /** A team plan that waits for the owner's answer. */
   planWaiting?: { runId: string; deadlineMs: number; participants?: ProviderId[] } | null;
+  /** The message that the owner left here for later. */
+  waiting?: WaitingMessage | null;
 }
 
 export interface StartRunInput {
@@ -557,6 +560,26 @@ export const api = {
     });
   },
 
+  getWaiting(threadId: string): Promise<{ waiting: WaitingMessage | null }> {
+    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}/waiting`);
+  },
+
+  /** Leaves a message for later. `waiting` is null when it was sent already. */
+  leaveForLater(threadId: string, message: QueueMessage): Promise<{ waiting: WaitingMessage | null }> {
+    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}/waiting`, {
+      method: 'POST',
+      body: JSON.stringify(message),
+    });
+  },
+
+  /** Takes the waiting message away and returns all of it. */
+  takeWaiting(threadId: string, waitingId: string): Promise<{ message: MessageForLater }> {
+    return apiFetch(
+      `/api/threads/${encodeURIComponent(threadId)}/waiting/${encodeURIComponent(waitingId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
   escalateToTeam(runId: string): Promise<{ ok: boolean; run: RunRecord }> {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/escalate`, {
       method: 'POST',
@@ -853,6 +876,7 @@ export class ThreadEventStream {
       'thread.updated',
       'provider.status',
       'usage.updated',
+      'waiting.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',
