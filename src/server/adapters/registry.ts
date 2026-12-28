@@ -515,7 +515,10 @@ export class AdapterRegistry implements AdapterRegistryLike {
     };
 
     try {
-      if (waited) onQueue?.(false);
+      if (waited) {
+        onQueue?.(false);
+        if (opts.stillFits?.() === false) return;
+      }
       const stream = (activeAdapter as RuntimeAwareAdapter).streamTurn(
         activeAdapter === primary && primary.transport !== 'api' ? withProjectText(request) : withoutAccess(request),
         runtimeOpts,

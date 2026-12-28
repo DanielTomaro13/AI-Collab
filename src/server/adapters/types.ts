@@ -34,6 +34,8 @@ export interface StreamWithControlOptions {
   noAutoApi?: boolean;
   /** Called with true when the turn has to wait for a free place, and with false when it got one. */
   onQueue?: (waiting: boolean) => void;
+  /** Asked when a turn got its place after waiting. False: the request is out of date and is not sent. */
+  stillFits?: () => boolean;
 }
 
 export interface AdapterRegistryLike {
