@@ -99,6 +99,21 @@ describe('questions between teammates', () => {
     expect(t.of('subtask', 'antigravity')[0]!.prompt).not.toContain('no answer');
   });
 
+  it('are answered for each of four agents, also for the last part', async () => {
+    const t = await bootEngine();
+    const team: ProviderId[] = ['grok', 'antigravity', 'codex', 'claude'];
+    const subtasks = team.map((owner, i) => ({ id: `s${i + 1}`, title: `Part ${i + 1}`, owner, role: 'Role', instructions: 'Do it.', dependsOn: [] }));
+    t.h.script = ({ phase, agent }) => {
+      if (phase === 'plan') return fenced('PLAN', 'ai-collab-plan', teamPlan({ subtasks }));
+      if (phase === 'answer') return `FROM_${agent}`;
+      const next = team[(team.indexOf(agent) + 1) % team.length]!;
+      return phase === 'subtask' ? section('TEXT', { question: { to: next, question: 'WHEN?' } }) : undefined;
+    };
+    const thread = t.thread();
+    await t.finish((await t.start(thread.id, 'collaborate', { selectedAgents: team })).id);
+    expect(questionsOf(t, thread.id).map((q) => q.answer)).toEqual(['FROM_antigravity', 'FROM_codex', 'FROM_claude', 'FROM_grok']);
+  });
+
   it('cost no call when nobody asks', async () => {
     const t = await bootEngine();
     t.h.script = ({ phase, agent }) =>

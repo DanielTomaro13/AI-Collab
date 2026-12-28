@@ -9,8 +9,8 @@ import { findTrailerBlocks, normalizeTrailer, removeSpans } from './trailer-json
 /** What the members of a team tell and ask each other, and what the lead asks the user. */
 
 export const TEAM_NOTES_TAG = 'ai-collab-notes';
-/** Every question may cost a call, so a run has only a few. */
-export const MAX_TEAM_QUESTIONS = 3;
+/** Every question may cost a call, so a run has only a few: one for each agent of the largest team. */
+export const MAX_TEAM_QUESTIONS = 4;
 const MAX_ANSWER_CHARS = 1500;
 
 /** How a specialist may end its section. */
