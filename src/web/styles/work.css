@@ -188,19 +188,19 @@
   padding: 0 3px;
 }
 
-@container (min-width: 29px) {
+@container (min-width: 1.8125rem) {
   .work-bar-label.tiny {
     display: block;
   }
 }
 
-@container (min-width: 39px) {
+@container (min-width: 2.4375rem) {
   .work-bar-label.short {
     display: block;
   }
 }
 
-@container (min-width: 50px) {
+@container (min-width: 3.125rem) {
   .work-bar-label.tiny,
   .work-bar-label.short {
     padding: 0 6px;
@@ -211,7 +211,7 @@
   }
 }
 
-@container (min-width: 96px) {
+@container (min-width: 6.0rem) {
   .work-bar-label.long {
     display: block;
     overflow: hidden;

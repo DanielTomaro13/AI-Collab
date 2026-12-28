@@ -43,7 +43,7 @@ renderer.code = function ({ text, lang }) {
 
 // A form field cannot be shown, but whether a task is done should not get lost with it
 renderer.checkbox = function ({ checked }) {
-  return `<span class="task-mark">${checked ? '☑' : '☐'}</span>`;
+  return `<span class="task-mark">${checked ? '☑' : '☐'}</span> `;
 };
 
 renderer.table = function (token) {
