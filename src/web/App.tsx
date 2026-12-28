@@ -66,6 +66,7 @@ import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { readPlanDraft, typedAtPlan } from './lib/plan-draft.js';
 import { LiveText } from './lib/live-text.js';
+import { goToPath, usePanelHistory } from './lib/panel-history.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
@@ -316,6 +317,17 @@ export function App() {
   const [workOpen, setWorkOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [fullscreenItem, setFullscreenItem] = useState<FullscreenContent | null>(null);
+  // Above everything else that follows the history, so that the address is right by then.
+  usePanelHistory({
+    drawer: { open: drawerOpen, close: closeDrawer },
+    mode: { open: modeSheetOpen, close: () => setModeSheetOpen(false) },
+    access: { open: accessSheetOpen, close: () => setAccessSheetOpen(false) },
+    brief: { open: briefSheetOpen, close: () => setBriefSheetOpen(false) },
+    profiles: { open: profileSheetOpen, close: () => setProfileSheetOpen(false) },
+    settings: { open: settingsOpen, close: () => setSettingsOpen(false) },
+    work: { open: workOpen, close: () => setWorkOpen(false) },
+    details: { open: fullscreenItem !== null, close: () => setFullscreenItem(null) },
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
   const [shellUpdateAvailable, setShellUpdateAvailable] = useState(false);
@@ -379,14 +391,7 @@ export function App() {
   // Sync URL with History API
   const navigateToThread = useCallback((threadId: string | null, replace = false) => {
     setActiveThreadId(threadId);
-    const targetPath = threadId ? `/t/${encodeURIComponent(threadId)}` : '/';
-    if (window.location.pathname !== targetPath) {
-      if (replace) {
-        window.history.replaceState(null, '', targetPath);
-      } else {
-        window.history.pushState(null, '', targetPath);
-      }
-    }
+    goToPath(threadId ? `/t/${encodeURIComponent(threadId)}` : '/', replace);
   }, []);
 
   // Theme application
