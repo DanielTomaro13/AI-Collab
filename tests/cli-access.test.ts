@@ -491,20 +491,21 @@ describe('Antigravity access', () => {
   const done = (more: Record<string, unknown> = {}) => ({ type: 'result', status: 'SUCCESS', ...more });
   const echo = agy(echoes((json) => `JSON.stringify({ type: 'step_update', step: { kind: 'text', text: ${json} } })`));
 
-  it('starts every turn in Default mode with a settings file of its own', async () => {
+  it('starts every turn with a settings file of its own, which also chooses the mode', async () => {
     const { project } = makeProject();
     const { turn, config } = setup('antigravity', echo);
     const seen = async (access?: TurnAccess) => (JSON.parse(answerOf(await turn({ access }))!) as { argv: string[] }).argv;
 
     const closed = await seen();
-    expect(flag(closed, '--mode')).toBe('default');
+    expect(closed).not.toContain('--mode');
     expect(closed.at(-1)).toMatch(/^--print=/);
     expect(closed).not.toContain('--sandbox');
     const file = flag(closed, '--settings')!;
     expect(path.dirname(file)).toBe(fs.realpathSync(config.paths.antigravityHomeDir));
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     const original = fs.readFileSync(file, 'utf8');
-    const { permissions } = JSON.parse(original);
+    const { permissions, agentMode } = JSON.parse(original);
+    expect(agentMode).toBe('');
     expect(permissions.allow).toEqual([]);
     expect(permissions.deny).toEqual(expect.arrayContaining(['command(*)', 'write_file(*)', 'read_file(*)', 'mcp(*)', 'read_url(*)', 'download_url(*)']));
 
@@ -675,7 +676,7 @@ describe('Antigravity access', () => {
   });
 
   it('leaves the arguments of an unlimited command unchanged', () => {
-    expect(buildAgyCliArgs({ model: 'm', printTimeoutSec: 10, prompt: 'x' })).not.toContain('--mode');
+    expect(buildAgyCliArgs({ model: 'm', printTimeoutSec: 10, prompt: 'x' })).not.toContain('--settings');
   });
 
   it('knows from which version on agy takes a settings file', () => {
@@ -691,7 +692,6 @@ describe('Antigravity access', () => {
     const { project } = makeProject();
     const { turn } = setup('antigravity', echo.replace('1.6.4', '1.5.2'));
     const argv = (JSON.parse(answerOf(await turn())!) as { argv: string[] }).argv;
-    expect(flag(argv, '--mode')).toBe('default');
     expect(argv).not.toContain('--settings');
     const events = await turn({ access: { web: false, projectDir: project } });
     expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('agy update') });
