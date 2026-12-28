@@ -24,7 +24,7 @@ jobs:
   antigravity:
     name: Antigravity on a Mac
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,5 +41,14 @@ jobs:
       - name: Install the Antigravity CLI
         run: brew install --cask antigravity-cli
 
+      - name: Show its options
+        run: |
+          agy --help || true
+          agy models < /dev/null || true
+
       - name: Run it against a stand-in for its model
         run: AI_COLLAB_REAL_AGY="$(command -v agy)" npx vitest run tests/real-agy.test.ts
+
+      - name: Run it in the Mac sandbox as well
+        if: ${{ !cancelled() }}
+        run: AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run tests/real-agy.test.ts

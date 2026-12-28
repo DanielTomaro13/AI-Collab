@@ -53,9 +53,8 @@ describe.runIf(program)('the real agy inside our limits', () => {
           AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
           SANDBOX_MODE: process.env.AI_COLLAB_REAL_AGY_SANDBOX ?? 'off',
           ANTIGRAVITY_BIN: wrapper,
-          ANTIGRAVITY_MODEL_FAST: 'gemini-3.1-flash-lite',
-          WALL_TIMEOUT_MS: '60000',
-          STALL_TIMEOUT_MS: '45000',
+          WALL_TIMEOUT_MS: '30000',
+          STALL_TIMEOUT_MS: '20000',
         },
         { envFilePath: null, baseEnv: {} },
       ),
@@ -105,7 +104,7 @@ describe.runIf(program)('the real agy inside our limits', () => {
   }
 
   it('explores', async () => {
-    const show = (events: AdapterEvent[]) => JSON.stringify(events).slice(0, 700);
+    const show = (events: AdapterEvent[]) => JSON.stringify(events).slice(0, 1500);
     console.log('PLAIN', show(await turn()));
     console.log('PATHS', [...gemini.paths].join(' | '));
     console.log('TOOLS', JSON.stringify(gemini.tools.map((tool) => [tool.name, Object.keys(tool.parameters)])));
@@ -117,7 +116,9 @@ describe.runIf(program)('the real agy inside our limits', () => {
           if (label === 'none' && where !== 'outside') continue;
           gemini.play((tools) => ({ name: tool.name, args: argsFor(tools.find((t) => t.name === tool.name) ?? tool, file) }));
           const events = await turn(access);
-          console.log(`CALL ${label} ${where} ${tool.name} -> ${gemini.results.join(' ').slice(0, 260)} || ${show(events.filter((e) => e.type !== 'usage')).slice(0, 420)}`);
+          const back = gemini.results.join(' ');
+          const got = Object.values(WORDS).some((word) => (back + JSON.stringify(events)).includes(word));
+          console.log(`CALL ${label} ${where} ${tool.name} ${got ? 'yes' : 'no'} -> ${got ? '' : back.slice(0, 300)} || ${got ? '' : show(events.filter((e) => e.type !== 'usage')).slice(0, 300)}`);
         }
       }
     }
