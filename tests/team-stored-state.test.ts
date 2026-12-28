@@ -45,6 +45,29 @@ describe('a part whose agent failed', () => {
   });
 });
 
+describe('the roles in a plan', () => {
+  it('differ, so that every draft is shown with its own part', async () => {
+    const t = await bootEngine();
+    t.h.script = ({ phase }) => (phase === 'plan' ? 'No plan today.' : undefined);
+    t.h.fail = ({ phase, agent }) => phase === 'subtask' && agent === 'grok';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    const { sections, otherDrafts } = buildTeamSections(stored(t, run), t.messages(run.id));
+    expect(new Set(sections.map((s) => s.role)).size).toBe(3);
+    expect(otherDrafts).toEqual([]);
+    expect(sections.map((s) => s.takenOverFrom)).toEqual([null, null, 'grok']);
+  });
+
+  it('keep their words and their length limit', async () => {
+    const t = await bootEngine();
+    const role = 'R'.repeat(80);
+    const [a, b, c] = teamPlan().subtasks;
+    const subtasks = [{ ...a!, role }, { ...b!, role }, { ...c!, role: 'Cook' }];
+    t.h.script = ({ phase }) => (phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', teamPlan({ subtasks })) : undefined);
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(stored(t, run).map((i) => i.role)).toEqual([role, `${'R'.repeat(76)} 2`, 'Cook']);
+  });
+});
+
 describe('a page that is open during a run', () => {
   it('ends with the same parts as one that is loaded afterwards', async () => {
     const t = await bootEngine();

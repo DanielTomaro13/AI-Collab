@@ -174,6 +174,17 @@ export function withUniqueIds(subtasks: readonly TeamPlanSubtask[]): TeamPlanSub
   });
 }
 
+/** Makes every role unique, because a draft carries only the role of the part it belongs to. */
+export function withUniqueRoles(subtasks: readonly TeamPlanSubtask[]): TeamPlanSubtask[] {
+  const taken = new Set<string>();
+  return subtasks.map((subtask) => {
+    let { role } = subtask;
+    for (let n = 2; taken.has(role); n++) role = `${subtask.role.slice(0, 76)} ${n}`;
+    taken.add(role);
+    return role === subtask.role ? subtask : { ...subtask, role };
+  });
+}
+
 /** Subtask ids that the user's edits name but the plan does not have. */
 export function unknownSubtaskIds(plan: TeamPlan, edits: PlanDecision): string[] {
   const known = new Set(plan.subtasks.map((s) => s.id));

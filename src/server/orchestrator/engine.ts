@@ -134,6 +134,7 @@ import {
   unknownSubtaskIds,
   unavailableInputs,
   withUniqueIds,
+  withUniqueRoles,
   type AttributedPatch,
   type DependencyPlan,
   type TeamReviewEntry,
@@ -4510,7 +4511,7 @@ export class OrchestrationEngine {
     if (plan.execution === 'team' && participants.length > 1) {
       plan = { ...plan, subtasks: this.spreadParts(handle, plan.subtasks, participants) };
     }
-    let dependencies = resolveDependencies(withUniqueIds(plan.subtasks));
+    let dependencies = resolveDependencies(withUniqueRoles(withUniqueIds(plan.subtasks)));
     plan = withTidyQuestions({ ...plan, subtasks: dependencies.subtasks });
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
