@@ -55,6 +55,17 @@ describe('how many parts a team plan has', () => {
     expect(notices(t, run.id)).toEqual([]);
   });
 
+  it('has the lead write ChatGPT where the user reads it, and the id only in the JSON', async () => {
+    const t = await bootEngine();
+    const rule = 'write ChatGPT in the text, and codex only in the JSON trailer';
+    answersPlan(t, planWith(part('s1', 'Budget', 'claude'), part('s2', 'Food', 'codex')));
+    await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: ['claude', 'codex'] })).id);
+    expect(t.of('plan')[0]!.system).toContain(rule);
+    expect(t.of('converge')[0]!.system).toContain(rule);
+    await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: ['claude', 'grok'] })).id);
+    expect(t.of('plan')[1]!.system).not.toContain('ChatGPT');
+  });
+
   it('says who has nothing to do, and lets them check the work of a single author', async () => {
     const t = await bootEngine();
     answersPlan(t, planWith(part('s1', 'Budget', 'claude'), part('s2', 'Food', 'grok')));

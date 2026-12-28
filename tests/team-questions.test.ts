@@ -250,6 +250,7 @@ describe('questions to the user', () => {
     const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
     expect(t.events(run.id, 'team.plan.waiting')).toEqual([]);
     expect(t.of('plan')[0]!.system).toContain('would really change the work');
+    expect(t.of('plan')[0]!.system).toContain('can stay a blank to fill in');
     expect(t.of('converge')[0]!.system).not.toContain('assumptions');
     expect(JSON.parse(run.planJson!)).not.toHaveProperty('questions');
   });
