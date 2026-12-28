@@ -1,5 +1,5 @@
 /* AI-Collab Service Worker — Static Shell Only (NEVER caches /api/* or SSE) */
-const SHELL_CACHE = 'ai-collab-shell-v3';
+const SHELL_CACHE = 'ai-collab-shell-v4';
 const NAV_DB_NAME = 'ai-collab-nav';
 const NAV_STORE = 'nav';
 
@@ -165,8 +165,9 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => usableCached || new Response('', { status: 504 }));
 
-      // Hashed Vite assets are immutable; cache-first is safe when index.html is fresh.
-      return usableCached || networkFetch;
+      // Hashed Vite assets are immutable; cache-first is safe when index.html is fresh. The icons and
+      // the manifest keep their names when they change, so they come from the network first.
+      return (url.pathname.startsWith('/assets/') && usableCached) || networkFetch;
     })
   );
 });
