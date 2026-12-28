@@ -51,6 +51,37 @@ test('the app opens with the saved conversation while the Mac sleeps', async ({ 
   await expect(page.locator('.status-banner')).toHaveCount(0);
 });
 
+test('the list tells which conversations open without the Mac', async ({ page }) => {
+  await openInstalled(page);
+  const other = `Never opened here ${Date.now()}`;
+  const status = await page.evaluate(
+    (title) =>
+      fetch('/api/threads', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title }),
+      }).then((res) => res.status),
+    other,
+  );
+  expect(status).toBe(201);
+  await ask(page, 'For the train');
+  await page.goto(proxy.url);
+  const row = (title: string) => page.locator('.thread-item').filter({ hasText: title });
+  await page.getByRole('button', { name: 'Open conversations' }).click();
+  await expect(row(other)).toBeVisible();
+  await expect(page.getByText('Only on your Mac')).toHaveCount(0);
+
+  await page.context().setOffline(true);
+  await expect(row(other)).toContainText('Only on your Mac');
+  const saved = page.locator('.thread-item:not(.only-on-mac)').first();
+  await expect(saved).toBeVisible();
+  await saved.locator('.thread-item-title-btn').click();
+  await expect(page.locator('.user-bubble')).toContainText('For the train');
+
+  await page.context().setOffline(false);
+  await expect(page.getByText('Only on your Mac')).toHaveCount(0);
+});
+
 test('without a connection and without saved conversations it says so, and goes on by itself', async ({
   page,
 }) => {

@@ -707,6 +707,12 @@ button:disabled {
   -webkit-line-clamp: 2;
 }
 
+/* It does not open now, so it steps back behind the ones that do */
+.thread-item.only-on-mac .thread-item-title {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
 .thread-item-actions {
   display: flex;
   align-items: center;

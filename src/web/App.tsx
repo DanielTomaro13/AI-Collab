@@ -83,6 +83,7 @@ import {
   saveCachedThreadSnapshot,
   saveCachedThreadsList,
 } from './lib/offline-cache.js';
+import { useSavedThreads } from './lib/saved-threads.js';
 import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
@@ -309,6 +310,10 @@ export function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const savedThreads = useSavedThreads(
+    threads.length > 0 && (connectionState === 'offline' || connectionState === 'unreachable'),
+    drawerOpen
+  );
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
@@ -2362,6 +2367,7 @@ export function App() {
         open={drawerOpen}
         threads={threads}
         activeThreadId={activeThreadId}
+        saved={savedThreads}
         profiles={profiles}
         providers={providers}
         onClose={closeDrawer}
