@@ -110,6 +110,7 @@ Agents
 
 Conversations
 - The first message, text, pictures, notes, and an unsaved brief are kept when sending or saving fails, and stay with their conversation.
+- A sent picture that cannot be loaded always says so and can be tried again. In Safari its place could stay empty.
 - A message whose reply was lost is not answered twice.
 - Retry sends the real text of that step with its pictures, can be stopped, and updates the run. The next answers remember it.
 - "Ask Grok …" goes to Grok.
