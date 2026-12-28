@@ -927,6 +927,10 @@ export class Repository {
     return row ? mapThread(row) : undefined;
   }
 
+  threadExists(id: string): boolean {
+    return this.db.get('SELECT 1 FROM threads WHERE id = ?', id) !== undefined;
+  }
+
   listThreads(opts?: { includeArchived?: boolean }): ThreadRecord[] {
     const rows = opts?.includeArchived
       ? this.db.all<ThreadRow>(

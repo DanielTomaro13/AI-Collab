@@ -560,9 +560,20 @@ function isDirectEntrypoint(): boolean {
 }
 
 if (isDirectEntrypoint()) {
-  startServer().catch((err) => {
-    const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`AI-Collab failed to start: ${msg}\n`);
-    process.exit(1);
-  });
+  startServer()
+    .then(({ logger }) => {
+      // Last resort only: every promise should be handled where it is created. Without a listener
+      // Node would exit and take every running thread down with it.
+      process.on('unhandledRejection', (reason) => {
+        logger.error('unhandled_rejection', {
+          error: reason instanceof Error ? reason.message : String(reason),
+          ...(reason instanceof Error && reason.stack ? { stack: reason.stack } : {}),
+        });
+      });
+    })
+    .catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`AI-Collab failed to start: ${msg}\n`);
+      process.exit(1);
+    });
 }
