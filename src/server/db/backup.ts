@@ -5,6 +5,11 @@ import type { DatabaseSync } from 'node:sqlite';
 /** How many of the copies made before an upgrade are kept. */
 const KEPT_UPGRADE_COPIES = 3;
 const UPGRADE_COPY_RE = /^before-upgrade-\d+-\d{8}-\d{6}\.db$/;
+/**
+ * The search index takes three to four times the size of the texts, and an upgrade writes it twice:
+ * first in SQLite's log and then in the file.
+ */
+const INDEX_ROOM_PER_TEXT = 9;
 
 /** A copy that was made before the database was upgraded. */
 export interface UpgradeCopy {
@@ -79,7 +84,7 @@ export function backupDatabase(db: DatabaseSync, destPath: string): number {
 export function copyBeforeUpgrade(
   db: DatabaseSync,
   dbPath: string,
-  pending: ReadonlyArray<{ filename: string; rebuildsTables: boolean }>,
+  pending: ReadonlyArray<{ filename: string; rebuildsTables: boolean; indexesTexts: boolean }>,
 ): UpgradeCopy | null {
   if (pending.length === 0 || !holdsConversations(db)) return null;
 
@@ -87,7 +92,10 @@ export function copyBeforeUpgrade(
   const number = /^\d+/.exec(pending[0]!.filename)?.[0] ?? '0';
   try {
     const backupsDir = ensureBackupsDir(dataDir);
-    assertRoomForUpgrade(db, backupsDir, pending.some((m) => m.rebuildsTables));
+    assertRoomForUpgrade(db, backupsDir, {
+      rebuildsTables: pending.some((m) => m.rebuildsTables),
+      indexesTexts: pending.some((m) => m.indexesTexts),
+    });
     const copyPath = path.join(backupsDir, `before-upgrade-${number}-${backupTimestamp()}.db`);
     backupDatabase(db, copyPath);
     pruneUpgradeCopies(backupsDir);
@@ -122,10 +130,14 @@ function holdsConversations(db: DatabaseSync): boolean {
  * An upgrade that rebuilds tables writes them again and overwrites the old ones, first in SQLite's log
  * and then in the file: up to three times what the database holds, on top of the copy.
  */
-function assertRoomForUpgrade(db: DatabaseSync, dir: string, rebuildsTables: boolean): void {
+function assertRoomForUpgrade(
+  db: DatabaseSync,
+  dir: string,
+  { rebuildsTables, indexesTexts }: { rebuildsTables: boolean; indexesTexts: boolean },
+): void {
   const usedPages = pragmaNumber(db, 'page_count') - pragmaNumber(db, 'freelist_count');
   const size = usedPages * pragmaNumber(db, 'page_size');
-  const needed = size * (rebuildsTables ? 4 : 2);
+  const needed = size * (rebuildsTables ? 4 : 2) + (indexesTexts ? textBytes(db) * INDEX_ROOM_PER_TEXT : 0);
   let free: number;
   try {
     const stats = fs.statfsSync(dir);
@@ -135,6 +147,11 @@ function assertRoomForUpgrade(db: DatabaseSync, dir: string, rebuildsTables: boo
   }
   if (free >= needed) return;
   throw new Error(`it needs about ${formatSize(needed)} of free space and there is ${formatSize(free)}`);
+}
+
+function textBytes(db: DatabaseSync): number {
+  const row = db.prepare('SELECT SUM(OCTET_LENGTH(content)) AS bytes FROM messages').get() as { bytes: number | null };
+  return row.bytes ?? 0;
 }
 
 function pruneUpgradeCopies(backupsDir: string): void {

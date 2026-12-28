@@ -156,7 +156,12 @@ export function runMigrations(
     .sort((a, b) => a.localeCompare(b))
     .map((filename) => {
       const sql = fs.readFileSync(path.join(migrationsDir, filename), 'utf8');
-      return { filename, sql, rebuildsTables: /^\s*--\s*migrate:no-transaction\b/m.test(sql) };
+      return {
+        filename,
+        sql,
+        rebuildsTables: /^\s*--\s*migrate:no-transaction\b/m.test(sql),
+        indexesTexts: /\bUSING fts5\b/i.test(sql),
+      };
     });
 
   const dbPath = resolveDbFilePath(db);

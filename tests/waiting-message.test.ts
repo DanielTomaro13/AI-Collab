@@ -38,7 +38,9 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function writing(t: Server, threadId: string): Promise<{ run: RunRecord; finish: () => void }> {
   let finish = () => {};
   const held = new Promise<void>((resolve) => (finish = resolve));
-  t.h.before = ({ phase, prompt }) => (phase === 'direct' && prompt.includes('FIRST') ? held : undefined);
+  // The prompt of a later answer has the first question in it as well.
+  t.h.before = ({ phase, prompt }) =>
+    phase === 'direct' && prompt.includes('FIRST') && !prompt.includes('And now in English') ? held : undefined;
   const run = await t.start(threadId, 'parallel', { content: 'FIRST question', selectedAgents: ['claude'] });
   return { run, finish };
 }

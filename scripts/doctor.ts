@@ -18,6 +18,7 @@ import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS } from '../src/shared/types.js';
 import { checkAccess, checkChanges, sandboxProfileProblem } from './check-access.js';
 import { checkApiModels, checkCli, checkLimits, missingFlags } from './check-clis.js';
+import { checkFolders } from './check-folders.js';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -811,6 +812,7 @@ async function main(): Promise<void> {
   checks.push(await checkPortAvailability(config));
   checks.push(checkSqliteDb(config));
   checks.push(checkExternalSandboxDir(config));
+  checks.push(checkFolders(config, { hideNames: redact }));
   checks.push(...(await checkTailscale(config)));
 
   const launchdCheck = await checkLaunchAgent();

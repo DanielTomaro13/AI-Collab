@@ -1110,7 +1110,11 @@ export class Repository {
       archived: patch.archived !== undefined ? patch.archived : existing.archived,
       workspaceId: patch.workspaceId !== undefined ? patch.workspaceId : existing.workspaceId,
       webAccess: patch.webAccess ?? existing.webAccess,
-      changeFiles: patch.changeFiles ?? existing.changeFiles,
+      // The yes was for the folder that was chosen before.
+      changeFiles:
+        patch.changeFiles ??
+        (existing.changeFiles &&
+          (patch.workspaceId === undefined || patch.workspaceId === existing.workspaceId)),
       planCheck: patch.planCheck ?? existing.planCheck,
       updatedAt: now,
     };
@@ -2084,7 +2088,7 @@ export class Repository {
   /** Conversations that used the folder keep working, without file access. */
   deleteProject(id: string): boolean {
     return this.db.transaction(() => {
-      this.db.run('UPDATE threads SET workspace_id = NULL WHERE workspace_id = ?', id);
+      this.db.run('UPDATE threads SET workspace_id = NULL, change_files = 0 WHERE workspace_id = ?', id);
       return this.db.run('DELETE FROM projects WHERE id = ?', id).changes > 0;
     });
   }

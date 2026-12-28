@@ -38,9 +38,9 @@ export const DEFAULT_ACCESS_LIMITS: Readonly<Record<ProviderId, AgentAccess>> = 
 });
 
 export const AccessLimitPatchSchema = z
-  .object({ web: z.boolean().optional(), files: z.boolean().optional() })
-  .refine((v) => v.web !== undefined || v.files !== undefined, {
-    message: 'Choose what to change: web or files.',
+  .object({ web: z.boolean().optional(), files: z.boolean().optional(), changes: z.boolean().optional() })
+  .refine((v) => v.web !== undefined || v.files !== undefined || v.changes !== undefined, {
+    message: 'Choose what to change: web, files or changes.',
   });
 export type AccessLimitPatch = z.infer<typeof AccessLimitPatchSchema>;
 
@@ -81,6 +81,12 @@ export function effectiveAccess(
   };
 }
 
+/** What the owner types on the Mac to open a folder for suggested changes. No route can do it. */
+export function allowChangesCommand(folder: string): string {
+  const name = /^[\p{L}\p{N}._-]+$/u.test(folder) ? folder : `'${folder.replaceAll("'", `'\\''`)}'`;
+  return `npm run projects -- changes ${name} on`;
+}
+
 /** A folder agents can read. The path itself is only ever shown on the Mac. */
 export interface ProjectSummary {
   id: string;
@@ -97,6 +103,8 @@ export interface AccessOverview {
     limit: AgentAccess;
     /** What the configured transport can do. A switch the transport cannot honour is shown disabled. */
     supported: AgentAccess;
+    /** Where changes are on, the app sends this agent file texts, because it cannot open the folder. */
+    text?: boolean;
   }>;
   projects: ProjectSummary[];
 }
