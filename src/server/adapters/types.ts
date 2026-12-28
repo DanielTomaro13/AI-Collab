@@ -26,6 +26,8 @@ export interface StreamWithControlOptions {
   request: AdapterTurnRequest;
   messageId?: string;
   forceApiFallback?: boolean;
+  /** Uses the subscription or nothing, also where the paid API is switched on as a fallback. */
+  neverPaid?: boolean;
   /** The user asked for this provider's turn (Retry, or a prompt sent only to it). */
   userInitiated?: boolean;
   /** Called with true when the turn has to wait for a free place, and with false when it got one. */

@@ -26,7 +26,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
-import { steerByUsage } from './lead.js';
+import { firstInLine, isNamed, steerByUsage } from './lead.js';
 import { PROVIDER_DISPLAY_NAMES, extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
 import { TurnBill } from './spend.js';
@@ -648,6 +648,38 @@ async function classifyWithLlm(opts: {
       source: 'heuristic_fallback',
     });
   }
+}
+
+/**
+ * Who answers when the agent Auto chose turns out to be at its limit. Only agents that need no paid
+ * API come into question, and nobody when the owner named the agent.
+ */
+export async function pickStandIn(
+  { adapters, repo }: RouterDeps,
+  route: RouteDecision,
+  opts: {
+    prompt: string;
+    hasAttachments: boolean;
+    /** Whether an agent may use as much as the one whose place it takes. */
+    hasSameAccess: (candidate: ProviderId) => boolean;
+  },
+): Promise<ProviderId | null> {
+  const [chosen] = route.agents;
+  if (!chosen || route.policy !== 'auto' || route.source === 'mention' || route.outcome !== 'single') return null;
+  if (isNamed(chosen, opts.prompt)) return null;
+
+  const free = (await listRoutableProviders(adapters)).filter(
+    ({ id, health }) =>
+      id !== chosen &&
+      adapters.getConfiguredTransport(id) !== 'api' &&
+      (!opts.hasAttachments || health.capabilities.supportsImages),
+  );
+  const ids = free.map(({ id }) => id);
+  const equal = ids.filter(opts.hasSameAccess);
+  const candidates = firstInLine(equal.length > 0 ? equal : ids, repo);
+  if (candidates.length === 0) return null;
+  const healthById = new Map(free.map(({ id, health }) => [id, health]));
+  return pickSpecialistForPrompt(opts.prompt, route.taskClass, candidates, healthById);
 }
 
 /** Why agents that were asked for do not take part. One that could answer cannot look at the pictures. */

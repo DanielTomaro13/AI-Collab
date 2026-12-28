@@ -1454,6 +1454,21 @@ export class Repository {
     });
   }
 
+  /** Hands a run that has started to other agents. */
+  updateRunAgents(
+    id: string,
+    selectedAgents: ProviderId[],
+    configSnapshot: RunRecord['configSnapshot'],
+  ): RunRecord | undefined {
+    this.db.run(
+      'UPDATE runs SET selected_agents = ?, config_snapshot = ? WHERE id = ?',
+      JSON.stringify(selectedAgents),
+      JSON.stringify(configSnapshot),
+      id,
+    );
+    return this.getRun(id);
+  }
+
   /**
    * Transitions any prior-boot non-terminal runs (`queued`, `running`, `waiting_steer`)
    * to `interrupted`, marks their in-flight rounds and streaming messages `interrupted`

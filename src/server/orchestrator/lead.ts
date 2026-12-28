@@ -82,7 +82,7 @@ function explainChange(
     : `${name} is set to do more, so it ${gets}`;
 }
 
-function isNamed(provider: ProviderId, prompt: string): boolean {
+export function isNamed(provider: ProviderId, prompt: string): boolean {
   return new RegExp(`\\b${PROVIDER_DISPLAY_NAMES[provider]}\\b`, 'i').test(prompt);
 }
 

@@ -377,10 +377,20 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
-    const { request, messageId, forceApiFallback, userInitiated, onQueue } = opts;
+    const { request, messageId, forceApiFallback, neverPaid, userInitiated, onQueue } = opts;
     const provider = request.provider;
     const primary = this.primaryAdapters[provider];
-    const apiFallback = this.getApiFallbackAdapter(provider);
+    const apiFallback = neverPaid ? null : this.getApiFallbackAdapter(provider);
+
+    if (neverPaid && (forceApiFallback || primary.transport === 'api')) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: `${PROVIDER_DISPLAY_NAMES[provider]} can only answer over the paid API.`,
+        retryable: false,
+      };
+      return;
+    }
 
     const explicitApi = Boolean(forceApiFallback || request.transportOverride === 'api');
     let activeAdapter: ProviderAdapter = primary;

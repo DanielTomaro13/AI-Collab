@@ -106,6 +106,7 @@ import {
   listRoutableProviders,
   providerCanReceiveImages,
   resolveRoutingPolicy,
+  pickStandIn,
   routePrompt,
 } from './router.js';
 import { TurnBill } from './spend.js';
@@ -161,6 +162,9 @@ const UNCONFIGURED_ERROR_CODES = new Set<string>([
   ERROR_CODES.API_KEY_MISSING,
   ERROR_CODES.PROVIDER_UNAVAILABLE,
 ]);
+
+/** Failures that end only when a limit resets. */
+const LIMIT_ERROR_CODES = new Set<string>([ERROR_CODES.CLI_SUBSCRIPTION_CAP, ERROR_CODES.API_QUOTA_EXCEEDED]);
 
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
 /** Subtasks stop waiting for their inputs after this many wall-clock timeouts. */
@@ -304,7 +308,7 @@ interface ActiveRunHandle {
   readonly threadId: string;
   readonly mode: RunMode;
   readonly quality: QualityTier;
-  readonly selectedAgents: ProviderId[];
+  selectedAgents: ProviderId[];
   readonly councilConfig: CouncilConfig;
   readonly relayConfig: RelayStepConfig[];
   readonly triggerPrompt: string;
@@ -2593,6 +2597,55 @@ export class OrchestrationEngine {
     return true;
   }
 
+  /** Gives the question to another agent when the one Auto chose is at its limit and wrote nothing. */
+  private async replaceAgentAtLimit(
+    handle: ActiveRunHandle,
+    outcomes: readonly AgentStreamOutcome[],
+  ): Promise<ProviderId | null> {
+    const [only, another] = outcomes;
+    const route = handle.routeDecision;
+    if (!route || !only || another || only.ok || only.rawText.trim()) return null;
+    if (!LIMIT_ERROR_CODES.has(only.errorCode ?? '')) return null;
+
+    const { agentId } = only;
+    const mayUse = (id: ProviderId) => this.teamAccess(handle.runId, [id])[id]!;
+    const had = mayUse(agentId);
+    const standIn = await pickStandIn({ config: this.config, repo: this.repo, adapters: this.adapters }, route, {
+      prompt: handle.triggerPrompt,
+      hasAttachments: Boolean(handle.attachments?.length),
+      hasSameAccess: (id) => (mayUse(id).web || !had.web) && (mayUse(id).files || !had.files),
+    });
+    const run = this.repo.getRun(handle.runId);
+    if (!standIn || !run || handle.abortController.signal.aborted) return null;
+
+    const untilMs = only.resetsAtMs ?? this.adapters.peekCircuit?.(agentId).untilMs;
+    const routing: RouteDecision = {
+      ...route,
+      agents: [standIn],
+      provider: standIn,
+      insteadOf: { agent: agentId, why: 'limit', ...(untilMs ? { untilMs } : {}) },
+    };
+    const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
+    const updated = this.repo.updateRunAgents(run.id, [standIn], {
+      ...run.configSnapshot,
+      ...(access ? { access: { ...access, agents: { ...access.agents, [standIn]: mayUse(standIn) } } } : {}),
+      routing,
+    });
+    if (!updated) return null;
+    handle.selectedAgents = [standIn];
+    handle.routeDecision = routing;
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'run.routed',
+      payload: { routeDecision: routing, run: updated },
+    });
+    if (this.mixesWebAndFiles(updated) && !this.mixesWebAndFiles(run)) {
+      this.publishNotice(handle, WEB_AND_FILES_NOTICE);
+    }
+    return standIn;
+  }
+
   private async executeParallel(handle: ActiveRunHandle): Promise<void> {
     handle.phase = 'parallel';
     if (await this.failIfThreadMissing(handle)) return;
@@ -2619,38 +2672,41 @@ export class OrchestrationEngine {
     const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
     handle.needsCompaction = assembled.needsCompaction;
 
-    const outcomes = await Promise.all(
-      handle.selectedAgents.map(async (agentId) => {
-        const msg = this.repo.createMessage({
-          threadId: handle.threadId,
-          runId: handle.runId,
-          roundId: round.id,
-          role: 'assistant',
-          kind: 'reply',
-          agentId,
-          transportMode: this.adapters.getConfiguredTransport(agentId),
-          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
-          status: 'streaming',
-        });
+    const ask = async (agentId: ProviderId, neverPaid = false) => {
+      const msg = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'reply',
+        agentId,
+        transportMode: this.adapters.getConfiguredTransport(agentId),
+        modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+        status: 'streaming',
+      });
 
-        return this.streamMessageWithAdapter({
-          handle,
-          runId: handle.runId,
-          threadId: handle.threadId,
-          roundId: round.id,
-          roundIndex: 1,
-          roundKind: 'direct',
-          message: msg,
-          agentId,
-          quality: handle.quality,
-          systemPrompt: buildDirectSystemPrompt({ agentId, quality: handle.quality }),
-          prompt: assembled.prompt,
-          attachments: handle.attachments,
-          signal: handle.abortController.signal,
-          tracer: handle.tracer,
-        });
-      }),
-    );
+      return this.streamMessageWithAdapter({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId: round.id,
+        roundIndex: 1,
+        roundKind: 'direct',
+        message: msg,
+        agentId,
+        quality: handle.quality,
+        systemPrompt: buildDirectSystemPrompt({ agentId, quality: handle.quality }),
+        prompt: assembled.prompt,
+        attachments: handle.attachments,
+        signal: handle.abortController.signal,
+        tracer: handle.tracer,
+        neverPaid,
+      });
+    };
+
+    let outcomes = await Promise.all(handle.selectedAgents.map((agentId) => ask(agentId)));
+    const standIn = await this.replaceAgentAtLimit(handle, outcomes);
+    if (standIn) outcomes = [await ask(standIn, true)];
 
     const succeeded = outcomes.filter((o) => o.ok);
     const failed = outcomes.filter((o) => !o.ok);
@@ -5506,6 +5562,7 @@ export class OrchestrationEngine {
     signal: AbortSignal;
     tracer: RunTracer;
     forceApiFallback?: boolean;
+    neverPaid?: boolean;
     userInitiated?: boolean;
     retriedFromMessageId?: string;
     verdictSchema?: z.ZodType<TVerdict>;
@@ -5595,6 +5652,7 @@ export class OrchestrationEngine {
         errorMessage = `The spend limit for one run ($${this.config.maxRunCostUsd.toFixed(2)}) for paid API use is reached.`;
       } else {
         const needsImageApiFallback =
+          !opts.neverPaid &&
           Boolean(opts.attachments && opts.attachments.length > 0) &&
           !this.adapters.getCapabilities(opts.agentId).supportsImages &&
           this.adapters.hasApiFallback(opts.agentId);
@@ -5652,6 +5710,7 @@ export class OrchestrationEngine {
             request: finalRequest,
             messageId: opts.message.id,
             forceApiFallback: overApi,
+            neverPaid: opts.neverPaid,
             userInitiated,
             onQueue,
           })) {
