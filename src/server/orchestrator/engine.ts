@@ -5344,6 +5344,14 @@ export class OrchestrationEngine {
     }
 
     const latencyMs = Date.now() - startMs;
+    const usageFacts = {
+      inputTokens: inputTokens ?? null,
+      outputTokens: outputTokens ?? null,
+      cachedTokens: cachedTokens ?? null,
+      ttftMs: ttftMs ?? null,
+      latencyMs,
+      estimatedCostUsd: costUsd ?? null,
+    };
     const displayText = trailers ? stripTrailerBlocks(content) : content;
     const usedSources = (text: string) => ({
       citations:
@@ -5368,8 +5376,7 @@ export class OrchestrationEngine {
           thinking,
           errorCode: ERROR_CODES.RUN_ABORTED,
           errorDetail: 'Stopped before completion',
-          ttftMs: ttftMs ?? null,
-          latencyMs,
+          ...usageFacts,
           ...usedSources(displayText),
         }) ?? opts.message;
 
@@ -5440,12 +5447,7 @@ export class OrchestrationEngine {
           content: cleanText,
           thinking,
           parsedVerdictJson: trailer ? JSON.stringify(trailer) : null,
-          inputTokens: inputTokens ?? null,
-          outputTokens: outputTokens ?? null,
-          cachedTokens: cachedTokens ?? null,
-          ttftMs: ttftMs ?? null,
-          latencyMs,
-          estimatedCostUsd: costUsd ?? null,
+          ...usageFacts,
           ...usedSources(cleanText),
         }) ?? opts.message;
 
@@ -5496,8 +5498,7 @@ export class OrchestrationEngine {
         thinking,
         errorCode: finalCode,
         errorDetail: finalDetail,
-        ttftMs: ttftMs ?? null,
-        latencyMs,
+        ...usageFacts,
         ...usedSources(displayText),
       }) ?? opts.message;
 
