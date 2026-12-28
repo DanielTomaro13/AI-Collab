@@ -1957,6 +1957,7 @@ export class OrchestrationEngine {
       errorCode: null,
       errorMessage: null,
     })!;
+    this.announceWorkingAgain(updated);
 
     const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
@@ -2051,6 +2052,7 @@ export class OrchestrationEngine {
       errorMessage: null,
       ...(moderator ? { moderatorAgent: moderator } : {}),
     })!;
+    this.announceWorkingAgain(updated);
 
     const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
@@ -2094,7 +2096,10 @@ export class OrchestrationEngine {
     if (run.mode !== 'relay' || run.status !== 'paused_on_error') {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: `Run "${runId}" is not a paused relay run.`,
+        message:
+          run.mode === 'relay' && run.status === 'running'
+            ? 'The agents are already going on with this.'
+            : 'There is no step that waits for you here any more.',
         status: 409,
       });
     }
@@ -2122,6 +2127,7 @@ export class OrchestrationEngine {
       errorCode: null,
       errorMessage: null,
     })!;
+    this.announceWorkingAgain(updated);
 
     const handle = this.createRunHandle({
       run: updated,
@@ -2167,6 +2173,16 @@ export class OrchestrationEngine {
     });
 
     return updated;
+  }
+
+  /** An open page only shows that agents work, and a way to stop them, for a run it was told about. */
+  private announceWorkingAgain(run: RunRecord): void {
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.id,
+      type: 'run.started',
+      payload: { run },
+    });
   }
 
   /**

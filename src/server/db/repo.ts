@@ -46,7 +46,7 @@ import type { DbClient } from './client.js';
 export class RunConflictError extends AppError {
   readonly activeRunId: string;
 
-  constructor(activeRunId: string, message = 'A run is already active for this thread.') {
+  constructor(activeRunId: string, message = 'The agents are still working in this conversation.') {
     super({
       code: ERROR_CODES.RUN_CONFLICT,
       message,
