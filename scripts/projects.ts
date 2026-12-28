@@ -3,13 +3,14 @@ import { projectPathProblem, resolveNewProjectPath } from '../src/server/access.
 import { expandHomeDir, loadConfig } from '../src/server/config.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import { APPLIED_USAGE, isAppliedCommand, runAppliedCommand } from './applied-changes.js';
 
 const USAGE = `Project folders that agents may read. They can only be added here, on this Mac.
 
   npm run projects                                 List the folders
   npm run projects -- add <folder> [--name <name>]  Let agents read a folder
   npm run projects -- remove <name or id>           Stop agents reading it
-
+${APPLIED_USAGE}
 Agents can read a folder only in conversations where you choose it. They cannot change files.
 `;
 
@@ -27,6 +28,7 @@ function main(): void {
     process.stdout.write(USAGE);
     return;
   }
+  if (isAppliedCommand(command)) return void runAppliedCommand(command, rest);
 
   const config = loadConfig();
   const client = new DbClient(config.paths.dbPath);

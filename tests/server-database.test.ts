@@ -224,8 +224,8 @@ describe('npm run db:backup', () => {
 });
 
 /** A process that looks like a running server, or like any other program. */
-async function startProcess(asServer: boolean): Promise<number> {
-  const file = path.join(dir, asServer ? 'dist/src/server/index.js' : 'other.js');
+async function startProcess(asServer: boolean, entry = 'dist/src/server/index.js'): Promise<number> {
+  const file = path.join(dir, asServer ? entry : 'other.js');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, 'setInterval(() => {}, 1000); console.log("up");');
   const child = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -343,6 +343,12 @@ describe('the lock that allows one server per data folder', () => {
     expect(await findRunningServer(lock)).toBe(pid);
     await expect(acquirePidLock(lock)).rejects.toThrow(`PID ${pid}`);
     expect(fs.readFileSync(lock, 'utf8').trim()).toBe(String(pid));
+  });
+
+  it('refuses to start while the command for project folders writes', async () => {
+    const lock = path.join(dir, 'server.pid');
+    fs.writeFileSync(lock, `${await startProcess(true, 'scripts/projects.js')}\n`);
+    await expect(acquirePidLock(lock)).rejects.toThrow('already running');
   });
 
   it('starts when the PID in a leftover lock now belongs to another program', async () => {
