@@ -143,6 +143,17 @@ describe('Claude access', () => {
     }
   });
 
+  it('leaves no instructions behind, also not those of a turn that was cut off', async () => {
+    const { turn, config } = setup('claude', prints([result('Hi.')]));
+    expect(answerOf(await turn())).toBe('Hi.');
+    const left = (name: string) => path.join(config.paths.sandboxDir, name);
+    for (const name of ['claude-system-prompt-old.txt', 'claude-system-prompt-new.txt', 'other.txt']) fs.writeFileSync(left(name), 'x');
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    for (const name of ['claude-system-prompt-old.txt', 'other.txt']) fs.utimesSync(left(name), twoDaysAgo, twoDaysAgo);
+    await turn();
+    expect(fs.readdirSync(config.paths.sandboxDir).sort()).toEqual(['claude-system-prompt-new.txt', 'other.txt']);
+  });
+
   it('gets the file tools for one folder, and rules that close everything else', () => {
     const args = buildClaudeAccessArgs({ web: false, projectDir: '/work/app' }, '/sandbox');
     expect(flag(args, '--tools')).toBe('Read,Grep,Glob');
@@ -328,6 +339,7 @@ describe('Grok access', () => {
     expect(toml).toContain('failClosed = true');
     expect(toml).toContain('{ action = "deny", tool = "read", pattern = "**/.[eE][nN][vV]" }');
     expect(toml).toContain('{ action = "deny", tool = "bash" }');
+    expect(toml).toContain('[storage]\ncleanup_ttl_days = 1');
   });
 
   it('writes the rules again when somebody changed them', () => {

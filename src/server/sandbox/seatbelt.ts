@@ -242,6 +242,18 @@ export function ensureExternalSandboxDir(dirPath: string): string {
   return realDir;
 }
 
+const LEFTOVER_MS = 24 * 60 * 60 * 1000;
+
+/** Removes files and folders that a turn left behind because the server stopped in the middle of it. */
+export function removeLeftovers(sandboxDir: string, prefix: string): void {
+  for (const name of fs.readdirSync(sandboxDir)) {
+    if (!name.startsWith(prefix)) continue;
+    const target = path.join(sandboxDir, name);
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (stat && Date.now() - stat.mtimeMs > LEFTOVER_MS) fs.rmSync(target, { recursive: true, force: true });
+  }
+}
+
 /**
  * Probes whether macOS Seatbelt (`/usr/bin/sandbox-exec`) is available and
  * not blocked by a nested sandbox (exit code 71 / sandbox_apply error).

@@ -17,6 +17,7 @@ import type { Logger } from '../logger.js';
 import {
   ensureExternalSandboxDir,
   ensureIsolatedProviderDir,
+  removeLeftovers,
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
 import { SECRET_GLOBS } from '../sandbox/secret-files.js';
@@ -41,6 +42,8 @@ import { claudeRateLimitWindows } from './usage-readings.js';
 
 const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
+
+const PROMPT_FILE_PREFIX = 'claude-system-prompt-';
 
 const CLAUDE_API_MODEL_ALIASES: Record<string, string> = {
   sonnet: 'claude-sonnet-4-5',
@@ -582,7 +585,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     }
 
     // Keep the system prompt out of argv/`ps` by writing a 0600 file in the sandbox cwd.
-    const systemPromptPath = path.join(sandboxDir, `claude-system-prompt-${crypto.randomUUID()}.txt`);
+    removeLeftovers(sandboxDir, PROMPT_FILE_PREFIX);
+    const systemPromptPath = path.join(sandboxDir, `${PROMPT_FILE_PREFIX}${crypto.randomUUID()}.txt`);
     fs.writeFileSync(systemPromptPath, withFolderNote(req.systemPrompt ?? '', req.access), {
       encoding: 'utf8',
       mode: 0o600,
