@@ -164,7 +164,7 @@ Successful `202` body:
 | `messageId` | `string \| null` | Assistant message streaming this subtask. |
 | `createdAt` / `updatedAt` | `number` | Epoch ms. |
 
-`TeamPlan` stored in `planJson`: `{ goal, execution: "solo" \| "team", soloAgent?, needsRevisionRound, successCriteria[], subtasks[{ id, title, owner, role, instructions, dependsOn[] }], questions?[{ id, question, assumption }], sharedArtifactOutline[] }`. A plan has at most one part per agent, but three are always allowed. `questions` (up to 3) are for the user; the ones that were answered are taken out, so what stays is what the team settles by its `assumption`. `dependsOn` holds only the links the run honours: unknown ids, self-references, and the link that closes a cycle are removed. A work item stays `pending` while its inputs are unfinished.
+`TeamPlan` stored in `planJson`: `{ goal, execution: "solo" \| "team", soloAgent?, needsRevisionRound, successCriteria[], subtasks[{ id, title, owner, role, instructions, dependsOn[] }], questions?[{ id, question, assumption }], sharedArtifactOutline[] }`. A plan has at most as many parts as the team has agents, but three are always allowed. `questions` (up to 3) are for the user; the ones that were answered are taken out, so what stays is what the team settles by its `assumption`. `dependsOn` holds only the links the run honours: unknown ids, self-references, and the link that closes a cycle are removed. A work item stays `pending` while its inputs are unfinished.
 
 ### 2.2 `POST /api/runs/:id/escalate`
 
