@@ -110,10 +110,17 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
 
   switch (code) {
     case ERROR_CODES.CLI_NOT_FOUND:
+      if (provider === 'codex') {
+        return 'ChatGPT is optional. To use it, install the Codex CLI on your Mac and run `npm run codex:login`.';
+      }
       return `${name} CLI was not found on PATH. Run \`npm run doctor\` on your Mac to verify installation.`;
     case ERROR_CODES.CLI_AUTH_EXPIRED:
       return `${name} login expired. Run \`${getLoginCommand(provider)}\` on your Mac, then tap Retry.`;
     case ERROR_CODES.CLI_SUBSCRIPTION_CAP: {
+      if (provider === 'codex') {
+        const until = resetsAtMs ? `until ${new Date(resetsAtMs).toLocaleString()}` : 'for the limit to reset';
+        return `Wait ${until}, or ask another agent. Your ChatGPT account page shows what your plan includes.`;
+      }
       const when = resetsAtMs ? ` (resets at ${new Date(resetsAtMs).toLocaleTimeString()})` : '';
       return `${name} reached its rolling subscription window${when}. Wait for reset or tap "Retry via API ($)" if configured.`;
     }
@@ -124,6 +131,9 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
     case ERROR_CODES.CLI_PARSE_ERROR:
       return `${name} replied in a way AI-Collab could not read. Tap Retry. If it keeps happening, update the CLI on your Mac.`;
     case ERROR_CODES.CLI_MODEL_UNAVAILABLE:
+      if (provider === 'codex') {
+        return 'Set CODEX_MODEL_FAST and CODEX_MODEL_DEEP in .env to `default`, or to models your ChatGPT plan offers, then restart AI-Collab.';
+      }
       return `The configured model name is not one ${name} knows. Run \`grok models\` on your Mac, set GROK_MODEL_FAST and GROK_MODEL_DEEP in .env to names it lists, then restart AI-Collab.`;
     case ERROR_CODES.MODEL_NO_ANSWER:
       return `${name} stopped before writing an answer. Tap Retry or reword the message. If an API reply ran out of room, raise MAX_OUTPUT_TOKENS in .env, then restart AI-Collab.`;

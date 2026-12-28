@@ -1,0 +1,11 @@
+{"deltaMs":65,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":7,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":46,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"Searching.\",\"phase\":\"commentary\"}}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"item.started\",\"item\":{\"id\":\"item_1\",\"type\":\"web_search\",\"call_id\":\"ws_6\",\"query\":\"lisbon weather\",\"action\":{\"type\":\"search\",\"query\":\"lisbon weather\",\"queries\":[\"lisbon weather\",\"lisbon forecast\"]}}}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"web_search\",\"call_id\":\"ws_6\",\"query\":\"lisbon weather\",\"action\":{\"type\":\"search\",\"query\":\"lisbon weather\",\"queries\":[\"lisbon weather\",\"lisbon forecast\"]}}}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"item.started\",\"item\":{\"id\":\"item_2\",\"type\":\"web_search\",\"call_id\":\"ws_7\",\"query\":\"https://example.org/weather\",\"action\":{\"type\":\"open_page\",\"url\":\"https://example.org/weather\"}}}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_2\",\"type\":\"web_search\",\"call_id\":\"ws_7\",\"query\":\"https://example.org/weather\",\"action\":{\"type\":\"open_page\",\"url\":\"https://example.org/weather\"}}}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"item.started\",\"item\":{\"id\":\"item_3\",\"type\":\"web_search\",\"call_id\":\"ws_8\",\"query\":\"'rain' in https://example.org/weather\",\"action\":{\"type\":\"find_in_page\",\"url\":\"https://example.org/weather\",\"pattern\":\"rain\"}}}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_3\",\"type\":\"web_search\",\"call_id\":\"ws_8\",\"query\":\"'rain' in https://example.org/weather\",\"action\":{\"type\":\"find_in_page\",\"url\":\"https://example.org/weather\",\"pattern\":\"rain\"}}}"}
+{"deltaMs":0,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_4\",\"type\":\"agent_message\",\"text\":\"It is sunny ([Example](https://example.org/weather)).\",\"phase\":\"final_answer\"}}"}
+{"deltaMs":1,"rawLine":"{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1200,\"cached_input_tokens\":800,\"cache_write_input_tokens\":0,\"output_tokens\":40,\"reasoning_output_tokens\":12}}"}

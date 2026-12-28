@@ -1,7 +1,7 @@
 {
   "name": "ai-collab",
   "version": "0.1.0",
-  "description": "Local multi-agent CLI orchestration harness with a private mobile PWA for Antigravity, Claude, and Grok.",
+  "description": "Local multi-agent CLI orchestration harness with a private mobile PWA for Antigravity, Claude, Grok, and ChatGPT.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -27,6 +27,7 @@
     "auth:revoke": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts revoke-all",
     "auth:shortcut-token": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts create-shortcut-token",
     "grok:login": "tsx --disable-warning=ExperimentalWarning scripts/grok-login.ts",
+    "codex:login": "tsx --disable-warning=ExperimentalWarning scripts/codex-login.ts",
     "db:backup": "tsx --disable-warning=ExperimentalWarning scripts/backup-db.ts",
     "db:restore": "tsx --disable-warning=ExperimentalWarning scripts/restore-db.ts",
     "bench": "tsx --disable-warning=ExperimentalWarning scripts/bench.ts",

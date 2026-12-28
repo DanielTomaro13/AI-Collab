@@ -1,0 +1,5 @@
+{"deltaMs":63,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":7,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":46,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"tool_call\",\"tool\":\"exec_command\"}}"}
+{"deltaMs":3,"rawLine":"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"Tool answered: [\\\"unsupported call: exec_command\\\"]\",\"phase\":\"final_answer\"}}"}
+{"deltaMs":1,"rawLine":"{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":2400,\"cached_input_tokens\":1600,\"cache_write_input_tokens\":0,\"output_tokens\":80,\"reasoning_output_tokens\":24}}"}

@@ -301,7 +301,22 @@ export class AdapterRegistry implements AdapterRegistryLike {
       };
     }
 
+    // ChatGPT is optional. Without this check a run would start with it and then fail.
+    if (provider === 'codex' && !(await this.isSetUp(provider))) {
+      return {
+        ok: false,
+        code: ERROR_CODES.CLI_NOT_FOUND,
+        message: 'ChatGPT is not set up on this Mac.',
+      };
+    }
+
     return { ok: true };
+  }
+
+  /** A "no" is checked again, so that signing in works at once and not when the cache expires. */
+  private async isSetUp(provider: ProviderId): Promise<boolean> {
+    if ((await this.getHealth(provider)).authStatus !== 'missing') return true;
+    return (await this.getHealth(provider, true)).authStatus !== 'missing';
   }
 
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {

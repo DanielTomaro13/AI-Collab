@@ -229,7 +229,7 @@ const TEAM_HINT_RE = new RegExp(
     '\\b(?:another|a different|a second|the other) (?:model|agent|ai)\\b|\\bai subscriptions\\b',
     '\\b(?:all|both|each|every|different|multiple|my|other|several|the|these|three|two|your)(?: (?:model|agent|ai)|(?: other| two| three)* (?:models|agents|ais))\\b' +
       '(?=[^.?!\\n]{0,40}\\b(?:agree|answers?|collaborate|compare|debate|decide|discuss|opinions?|review|say|suggest|think|together|views?|vote|weigh|work)\\b)',
-    '\\b(?:ask|does|from|get|have|let|with|would) (?:antigravity|claude|gemini|grok)\\b',
+    '\\b(?:ask|does|from|get|have|let|with|would) (?:antigravity|chatgpt|claude|codex|gemini|gpt|grok)\\b',
     '\\b(?:both|all|each) of you\\b|\\byou (?:all|guys|lot|three|two)\\b|\\bamong(?:st)? yourselves\\b|\\bthe others\\b',
     '\\b(?:have|hold) a (?:council|debate)\\b|\\bas a council\\b(?! (?:employee|house|member|tenant|worker)\\b)|\\bas a team\\b(?=\\W*$|\\s*[:,]|\\s+(?:and|on|to)\\b)|\\b(?:another|second) opinion\\b',
     // How people, animals, or parts "work together" is a topic, not a request.

@@ -1,0 +1,4 @@
+{"deltaMs":74,"rawLine":"{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}"}
+{"deltaMs":9,"rawLine":"{\"type\":\"turn.started\"}"}
+{"deltaMs":18,"rawLine":"{\"type\":\"error\",\"message\":\"Incomplete response returned, reason: max_output_tokens\"}"}
+{"deltaMs":1,"rawLine":"{\"type\":\"turn.failed\",\"error\":{\"message\":\"Incomplete response returned, reason: max_output_tokens\"}}"}

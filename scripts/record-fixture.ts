@@ -5,6 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
+import {
+  buildCodexCliArgs,
+  codexProcessEnv,
+  ensureIsolatedCodexHome,
+} from '../src/server/adapters/codex.js';
 import { buildGrokCliArgs, ensureIsolatedGrokHome } from '../src/server/adapters/grok.js';
 import {
   resolveBinaryOnPath,
@@ -15,7 +20,7 @@ import { redactString } from '../src/server/logger.js';
 import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
 import { SafeModelIdSchema, type ProviderId } from '../src/shared/types.js';
 
-type FixtureProvider = 'claude' | 'agy' | 'grok';
+type FixtureProvider = 'claude' | 'agy' | 'grok' | 'codex';
 
 interface RecordedFixtureEntry {
   deltaMs: number;
@@ -40,7 +45,7 @@ const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const USAGE = `AI-Collab Golden Fixture Recorder
 
 Usage:
-  npm run fixtures:record -- --provider <claude|agy|grok> --name <fixture-name> [--prompt "<text>"] [--model "<id>"]
+  npm run fixtures:record -- --provider <claude|agy|grok|codex> --name <fixture-name> [--prompt "<text>"] [--model "<id>"]
 
 Example:
   npm run fixtures:record -- --provider claude --name basic-stream
@@ -55,7 +60,8 @@ function normalizeFixtureProvider(raw: string): FixtureProvider {
   if (lower === 'claude') return 'claude';
   if (lower === 'agy' || lower === 'antigravity') return 'agy';
   if (lower === 'grok') return 'grok';
-  throw new Error(`Unsupported provider "${raw}". Use claude, agy, or grok.`);
+  if (lower === 'codex' || lower === 'chatgpt') return 'codex';
+  throw new Error(`Unsupported provider "${raw}". Use claude, agy, grok, or codex.`);
 }
 
 function toInternalProviderId(fp: FixtureProvider): ProviderId {
@@ -94,7 +100,7 @@ function parseArgs(argv: string[]): RecordArgs {
     return { provider: 'claude', name: 'help', prompt, help: true };
   }
   if (!providerRaw) {
-    throw new Error('Missing required option: --provider <claude|agy|grok>');
+    throw new Error('Missing required option: --provider <claude|agy|grok|codex>');
   }
   if (!name) {
     throw new Error('Missing required option: --name <fixture-name>');
@@ -185,6 +191,7 @@ function buildCliInvocation(
   args: string[];
   extraEnv?: Record<string, string>;
   providerWriteDir: string;
+  providerAuthDir?: string;
 } {
   const internalId = toInternalProviderId(fp);
   const pCfg = config.providers[internalId];
@@ -239,6 +246,17 @@ function buildCliInvocation(
     };
   }
 
+  if (fp === 'codex') {
+    const codexHome = ensureIsolatedCodexHome(config.paths.codexHomeDir);
+    return {
+      binary: resolved,
+      args: buildCodexCliArgs({ quality: 'fast', ...(model === 'default' ? {} : { model }) }),
+      extraEnv: codexProcessEnv(codexHome),
+      providerWriteDir: codexHome,
+      providerAuthDir: codexHome,
+    };
+  }
+
   const grokHomeDir = ensureIsolatedGrokHome(config.paths.grokHomeDir);
   return {
     binary: resolved,
@@ -272,6 +290,7 @@ async function main(): Promise<void> {
     appDataDir: config.paths.dataDir,
     repoDir: process.cwd(),
     providerWriteDir: invocation.providerWriteDir,
+    providerAuthDir: invocation.providerAuthDir,
   });
 
   process.stderr.write(
