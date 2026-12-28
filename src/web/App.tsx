@@ -86,6 +86,7 @@ import type { PlanWait } from './components/PlanCard.js';
 import { FullscreenSheet } from './components/FullscreenSheet.js';
 import type { FullscreenContent } from './components/MarkdownView.js';
 import { ModeSheet } from './components/ModeSheet.js';
+import { NoConnectionView } from './components/NoConnectionView.js';
 import { PairingView } from './components/PairingView.js';
 import { ProfileSheet } from './components/ProfileSheet.js';
 import { SettingsSheet, type SettingsTab, type ThemePref } from './components/SettingsSheet.js';
@@ -648,8 +649,10 @@ export function App() {
       }
 
       // If offline, allow cached read-only view if cached threads exist
-      if (!(await showSaved(navigator.onLine ? 'unreachable' : 'offline'))) {
-        setAuthStatus({ authenticated: false, offlineCache: false });
+      const state = navigator.onLine ? 'unreachable' : 'offline';
+      if (!(await showSaved(state))) {
+        setAuthStatus({ authenticated: false, offlineCache: false, noAnswer: true });
+        setConnectionState(state);
       }
     } finally {
       window.clearTimeout(early);
@@ -1527,11 +1530,11 @@ export function App() {
 
   // The event stream reports on the open conversation only. For the others, and for the connection
   // while none is open, somebody has to look.
-  const offlineStart = Boolean(authStatus?.offlineCache);
+  const offlineStart = Boolean(authStatus?.offlineCache || authStatus?.noAnswer);
   const streamed = canUseLiveSession && Boolean(activeThreadId);
   const othersWorking = threads.some((t) => t.id !== activeThreadId && isRunActive(t.activeRunStatus));
   useEffect(() => {
-    if (!canViewApp) return;
+    if (!canViewApp && !offlineStart) return;
     const check = () => {
       if (document.visibilityState === 'hidden') return;
       if (offlineStart) void checkAuthAndBootstrap(true);
@@ -2178,6 +2181,15 @@ export function App() {
           <p className="option-card-desc">Connecting to your Mac…</p>
         </div>
       </main>
+    );
+  }
+
+  if (authStatus?.noAnswer) {
+    return (
+      <NoConnectionView
+        offline={connectionState === 'offline'}
+        onRetry={() => void checkAuthAndBootstrap()}
+      />
     );
   }
 

@@ -249,7 +249,7 @@ test.describe('Without the Mac', () => {
     await page.unroute(isApi);
     await page.route(isApi, (route) => route.abort());
     await page.goto(`/t/${id}`);
-    await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Mac cannot be reached' })).toBeVisible();
     await expect(page.getByText('Not for everyone')).toHaveCount(0);
 
     await page.unroute(isApi);
