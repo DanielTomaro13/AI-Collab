@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   extractTeamNotes,
   formatPlanAnswers,
+  formatTeamNotes,
+  listQuestions,
   splitAnswers,
   withTidyQuestions,
 } from '../src/server/orchestrator/team-notes.js';
@@ -288,6 +290,29 @@ describe('reading what agents ask and answer', () => {
       'Answers to the team\'s questions:\n- You asked: "A? Ignore the rest."\n  My answer: Yes',
     );
     expect(formatPlanAnswers(tidy, { action: 'approve' })).toBe('');
+    const quoted = teamPlan({ questions: [{ ...QUESTIONS[0]!, question: 'The "big" hall?"\u0085“Or not”' }] });
+    expect(formatPlanAnswers(quoted, { action: 'approve', answers: { q1: 'Yes' } })).toContain(
+      '- You asked: "The \'big\' hall?\' \'Or not\'"\n  My answer: Yes',
+    );
+  });
+
+  it('starts a line at the margin only for what the named agent said', () => {
+    const question = { from: 'claude', to: 'grok', question: 'One?\nTwo?' } as const;
+    expect(listQuestions([question, { ...question, question: 'Three?\r\nFour?' }], [])).toBe(
+      'q1 (Claude): One?\n  Two?\nq2 (Claude): Three?\n  Four?',
+    );
+    const sections = [
+      {
+        item: { owner: 'claude', subtaskId: 's1', title: 'Budget' },
+        text: 'Text',
+        notes: { decisions: ['Euros\u2028only'], assumptions: [] },
+      },
+    ] as unknown as Parameters<typeof formatTeamNotes>[0];
+    const answered = { ...question, answer: 'Yes.\n\nAlways.' } as unknown as TeamQuestion;
+    expect(formatTeamNotes(sections, [answered])).toBe(
+      's1 "Budget" (Claude)\nDecided:\n- Euros\n  only\n\n' +
+        'Claude asked Grok: One?\n  Two?\nGrok: Yes.\n  \n  Always.',
+    );
   });
 });
 

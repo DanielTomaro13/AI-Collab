@@ -47,6 +47,9 @@ export function parseTeamNotes(json: string | null): TeamNotes | null {
   }
 }
 
+/** Sets in every line but the first, so that no line of an entry passes for the entry of somebody else. */
+const indented = (text: string) => text.replace(/\r\n?|[\n\v\f\u0085\u2028\u2029]/g, '\n  ');
+
 export type AskedQuestion = Pick<TeamQuestion, 'from' | 'to' | 'question'>;
 
 /** The questions that sections end with and that one of `able` can answer, in plan order. */
@@ -81,7 +84,7 @@ export function listQuestions(
     .map((q, i) => {
       const item = sectionBehind(q, sections)?.item;
       const about = item ? `, about ${item.subtaskId} "${item.title}"` : '';
-      return `q${i + 1} (${PROVIDER_DISPLAY_NAMES[q.from]}${about}): ${q.question}`;
+      return `q${i + 1} (${PROVIDER_DISPLAY_NAMES[q.from]}${about}): ${indented(q.question)}`;
     })
     .join('\n');
 }
@@ -108,7 +111,7 @@ export function formatTeamNotes(
   questions: readonly TeamQuestion[],
 ): string {
   const list = (title: string, entries: readonly string[]) =>
-    entries.length > 0 ? [`${title}:\n${entries.map((entry) => `- ${entry}`).join('\n')}`] : [];
+    entries.length > 0 ? [`${title}:\n${entries.map((entry) => `- ${indented(entry)}`).join('\n')}`] : [];
   const blocks = sections.flatMap(({ item, notes }) => {
     const lines = [...list('Decided', notes?.decisions ?? []), ...list('Assumed', notes?.assumptions ?? [])];
     const heading = `${item.subtaskId} "${item.title}" (${PROVIDER_DISPLAY_NAMES[item.owner]})`;
@@ -123,8 +126,8 @@ export function formatTeamNotes(
   const exchange = [...questions, ...open].map((q) => {
     const answer = q.answer ? truncateHeadTail(q.answer, MAX_ANSWER_CHARS) : '(no answer)';
     return (
-      `${PROVIDER_DISPLAY_NAMES[q.from]} asked ${PROVIDER_DISPLAY_NAMES[q.to]}: ${q.question}\n` +
-      `${PROVIDER_DISPLAY_NAMES[q.to]}: ${answer}`
+      `${PROVIDER_DISPLAY_NAMES[q.from]} asked ${PROVIDER_DISPLAY_NAMES[q.to]}: ${indented(q.question)}\n` +
+      `${PROVIDER_DISPLAY_NAMES[q.to]}: ${indented(answer)}`
     );
   });
   return [...blocks, ...exchange].join('\n\n');
@@ -153,8 +156,9 @@ const answerTo = (id: string, decision: PlanDecision) =>
 export function formatPlanAnswers(plan: TeamPlan, decision: PlanDecision): string {
   const answers = (plan.questions ?? []).flatMap((q) => {
     const answer = answerTo(q.id, decision);
-    // The question comes from a model, so it stays on one line and in quotes.
-    return answer ? [`- You asked: "${q.question.replace(/\s+/g, ' ').trim()}"\n  My answer: ${answer}`] : [];
+    // The question comes from a model, so it stays on one line and cannot end its quotes.
+    const question = q.question.replace(/[\s\p{Cc}]+/gu, ' ').trim().replace(/["\u201c-\u201f]/g, "'");
+    return answer ? [`- You asked: "${question}"\n  My answer: ${answer}`] : [];
   });
   return [
     ...(answers.length > 0 ? [`Answers to the team's questions:\n${answers.join('\n')}`] : []),
