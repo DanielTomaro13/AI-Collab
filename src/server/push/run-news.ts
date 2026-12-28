@@ -27,8 +27,18 @@ function whatStopped({ failedAgent, errorCode, untilMs }: OnRunCompleteContext):
   return failedAgent && why ? describeNotReady({ agent: failedAgent, why, untilMs }) : null;
 }
 
-/** One line for the lock screen. Never contains the question, the conversation's name or an answer. */
-export function describeRunNews(ctx: OnRunCompleteContext): string {
+/**
+ * One line for the lock screen. Never contains the question, the conversation's name, the name of a
+ * file or an answer. `waitingFiles`: how many changed files the run left for the owner to look at.
+ */
+export function describeRunNews(ctx: OnRunCompleteContext, waitingFiles = 0): string {
+  const news = describeEnd(ctx);
+  if (waitingFiles === 0 || (ctx.status !== 'completed' && ctx.status !== 'completed_degraded')) return news;
+  const files = waitingFiles === 1 ? '1 file is waiting for you.' : `${waitingFiles} files are waiting for you.`;
+  return `${news.replace(/\.$/, '')}. ${files}`;
+}
+
+function describeEnd(ctx: OnRunCompleteContext): string {
   const { selectedAgents, status, mode } = ctx;
   if (status === 'waiting_steer') {
     return ctx.asksQuestions ? 'The team has questions for you' : "Your team's plan is ready to check";

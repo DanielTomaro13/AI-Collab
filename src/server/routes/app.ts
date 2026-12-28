@@ -64,6 +64,7 @@ import {
   securityHeadersMiddleware,
 } from '../security/middleware.js';
 import { registerAgainRoutes } from './again.js';
+import { registerChangeRoutes } from './changes.js';
 import { compressJson } from './compress.js';
 import { registerExportRoutes } from './export.js';
 import { registerSearchRoutes } from './search.js';
@@ -858,6 +859,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
+  registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD

@@ -19,8 +19,7 @@ import {
   type BootReconciliationResult,
   type CaffeinateHandle,
 } from './boot.js';
-import { NO_CHANGES } from './changes/none.js';
-import type { ChangeService } from './changes/types.js';
+import { FileChanges } from './changes/service.js';
 import { loadConfig, type AppConfig, type LoadConfigOptions } from './config.js';
 import { DbClient, checkpointWal } from './db/client.js';
 import { Repository } from './db/repo.js';
@@ -37,6 +36,9 @@ import { createPairingOffer, ensureCliToken, resolvePublicBaseUrl } from './secu
 const WAL_CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const RUN_EVENT_PRUNE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const RUN_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+/** A disk that does not answer can hold up a call for minutes. The app starts without that folder. */
+const RECOVERY_WAIT_MS = 20_000;
+const LAST_WRITES_WAIT_MS = 5_000;
 
 export interface StartServerOptions {
   /** Pre-built config (takes precedence over `envOverrides`). */
@@ -88,6 +90,13 @@ export interface RunningServer {
   readonly httpServer: ServerType;
   readonly closeAllStreams: () => number;
   shutdown(): Promise<void>;
+}
+
+/** Resolves with `work`, or after `ms` while `work` goes on. */
+async function atMost(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer);
 }
 
 function ensurePrivateDir(dirPath: string): void {
@@ -194,9 +203,17 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       logger.warn('attachment_sweep_failed', { error: err instanceof Error ? err.message : String(err) });
     }
 
-    // Nothing implements suggested file changes yet, and no adapter offers them.
-    const changes: ChangeService = NO_CHANGES;
-    await changes.recover();
+    // Files that were half written to a project folder are put right before anybody can ask for more.
+    const bus = eventBus;
+    let engineOf: OrchestrationEngine | null = null;
+    const changes = new FileChanges({
+      config,
+      repo,
+      logger,
+      publish: (event) => bus.publish(event),
+      isDeleting: (threadId) => engineOf?.isDeleting(threadId) ?? false,
+    });
+    await atMost(changes.recover(), RECOVERY_WAIT_MS);
 
     // 6. Lifecycle hooks + built-in outbound secret guardrail
     const hooks = new HookRegistry();
@@ -261,7 +278,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     });
 
     hooks.onRunComplete('web-push', async (ctx) => {
-      await pushService.notifyRunComplete(ctx);
+      await pushService.notifyRunComplete(ctx, changes.waitingFrom(ctx.threadId, ctx.runId));
     });
 
     // 10. Orchestration Engine
@@ -276,6 +293,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       logger,
       serverBootId: bootId,
     });
+    engineOf = engine;
 
     // 11. Local loopback CLI token (0600)
     const cliToken = ensureCliToken(config.paths.cliTokenPath);
@@ -441,6 +459,8 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
             error: err instanceof Error ? err.message : String(err),
           });
         }
+
+        await atMost(changes.noWriters(), LAST_WRITES_WAIT_MS);
 
         try {
           closeAllStreams();

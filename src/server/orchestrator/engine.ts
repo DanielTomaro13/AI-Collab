@@ -2372,6 +2372,11 @@ export class OrchestrationEngine {
     return deletion;
   }
 
+  /** True from the moment a conversation is being deleted. Nothing new may begin in it then. */
+  isDeleting(threadId: string): boolean {
+    return this.threadDeletions.has(threadId);
+  }
+
   private async stopThreadWork(threadId: string): Promise<void> {
     // During shutdown everything has already been told to stop and the database closes soon.
     const deadline = Date.now() + (this.shuttingDown ? 0 : THREAD_DELETE_SETTLE_MS);
