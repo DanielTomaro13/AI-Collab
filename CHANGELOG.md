@@ -7,74 +7,131 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**When you update:** run `npm run db:backup`, `git pull`, `npm install`, `npm run build`, restart, and `npm run doctor`; see [Update](README.md#update). The packages changed, so `npm install` is needed, and Node.js must be 22.16 or newer. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
+
 ### Added
-- **Choose what agents may use.** A button next to the prompt shows the current access and switches on web search or one project folder for the conversation. Settings → Access holds the limits per agent. New conversations start with chat only. Agents can never run commands, change files, or open web pages.
-- `npm run projects -- add <folder>` registers a folder that agents may read. Folders can only be added on the Mac. Files with passwords or keys stay closed, and links that lead out of the folder do not work.
-- Answers show which files were read, what was searched, what was refused, and links to sources. Sources found by one agent reach its teammates and the final answer.
-- **ChatGPT as an optional fourth agent**, through the official Codex CLI and your ChatGPT plan (`npm run codex:login`). It can look at images and, when allowed, search the web. Without it nothing changes.
-- **Check the team's plan first** (Never / Deep runs / Always): give parts to other agents, leave parts out, add a note, let one agent answer, or stop. Without an answer the team starts after `PLAN_APPROVAL_TIMEOUT_MS` (5 minutes by default). A push message says when a plan is ready.
-- **Subscription use** in Settings, with bars, reset times, and totals for the last seven days (`GET /api/usage`). Auto and Work Together avoid an agent whose plan is nearly used up when another one has room, and say why. Agents you choose yourself are never swapped.
-- `npm run doctor -- --check-access` tests with a harmless file that each installed CLI keeps to its limits. It uses two short model calls per CLI.
-- **Prompt benchmark:** `npm run bench` compares providers and modes with drawings, a generated exam and teamwork checks on a temporary server, and writes a readable report. `--server-dir <checkout>` and `--compare` give a before/after comparison of two versions of the app. See `docs/benchmark.md`, and `docs/benchmark-results.md` for the first results.
-- An **"I've logged in, try again"** button in Settings → Agent Status, and above the message box when no provider is ready.
-- Collaborate shows the team's assembled work with a short notice when the final merge fails, is stopped, or comes back without an answer.
-- Error codes `MODEL_NO_ANSWER` and `CLI_MODEL_UNAVAILABLE`, and the optional `AI_COLLAB_GROK_HOME_DIR` setting for a Grok login folder outside the data folder.
-- Ongoing v0.1.0 implementation across Core Harness Server, Parallel/Council/Relay Orchestrator, Mobile-First PWA, macOS `launchd` hosting, and documentation.
-- **Wave 1 — Auto Router + Collaborate Engine:** Health-aware Auto prompt router (`routing: "auto" | "manual"`) with heuristic + optional Fast-LLM classifier (`ROUTER_TIMEOUT_MS`, `ROUTER_LLM_ENABLED`); 4-phase `collaborate` mode (plan → specialists → review → optional revision → converge); SQLite migration `003_collaborate.sql` (`work_items`, `runs.plan_json`, `runs.artifact_md`); `POST /api/runs/:id/escalate` for completed single-model answers; SSE events `run.routed`, `team.plan`, `team.subtask.started`, `team.subtask.done`, `team.subtask.reassigned`, `team.review`, and `team.converged`; mock-adapter and router/collaborate test coverage.
-- **Wave 2 — Phone-First Auto UX:** Default **`Auto ▾`** one-box composer that routes focused prompts to the best healthy model or starts Collaborate / Work Together; **`Escalate to Team →`** on single-model answers; live **Team progress** during Collaborate; post-run **`Teamwork (N agents · M steps)`** drawer; mode sheet cards **Auto**, **Work Together (Team)**, **Single Model**, **Ask Selected**, **Work It Out**, and **Relay**.
+
+Who does what
+- **A picture of every run** with more than one step: a line for each agent, a bar for each step, and how much each did by time, text, or steps. Tap a bar for its details and the full text.
+- **The screen "Who does what"**, behind the button with the bars at the top: what goes on in every conversation, how much each agent did in this chat, today, in 7 or in 30 days, and how full each subscription is.
+- **Give to…** hands a part of a team to another agent while the team works. The text written so far goes along, and the part does not count as failed.
+- **Stop** ends the work of one agent while the others go on.
+- **Less, Normal, or More** work for each agent. Auto and team plans follow it and say so. Agents you pick yourself always take part.
+
+Teams
+- **Auto**, the default: one box that sends a prompt to the best agent, or starts a team when you ask for one or the task has several parts.
+- **Work Together (Team):** a plan, parts, a check by the others, fixes, and one final answer.
+- A plan can have a part for each of four agents. A notice says when somebody has no part.
+- **The team can ask you** up to three questions with its plan. Without an answer it works with the assumptions it named.
+- **Agents can ask each other** one question each. The answers come before the check, and only when somebody asked.
+- **Check the team's plan first** (Never, Deep runs, or Always): give parts to other agents, leave parts out, add a note, let one agent answer, or stop. Without an answer the team starts after 5 minutes (`PLAN_APPROVAL_TIMEOUT_MS`). A notification says when a plan is ready.
+- **Ask the whole team →** hands a single answer to the team.
+- The team's work is shown with a short notice when the final answer fails, is stopped, or comes back empty.
+
+Agents and what they may use
+- **ChatGPT as an optional fourth agent**, through the official Codex CLI and your ChatGPT plan (`npm run codex:login`). It can look at pictures and, when allowed, search the web.
+- **Web search and one project folder for reading**, chosen for each conversation next to the prompt, with limits for each agent in Settings → Access. New conversations start with chat only.
+- `npm run projects -- add <folder>` adds a folder that agents may read. This works on the Mac only. Files with passwords or keys stay closed.
+- Answers show which files were read, what was searched, what was refused, and links to sources. Sources found by one agent reach the others and the final answer.
+- **Subscription use** in Settings → General, with bars, reset times, and totals for seven days. Auto and teams spare an agent whose plan is nearly used up, and say why.
+- Settings → General shows whether Claude and Grok are signed in, with the command to sign in, and says when the agents' programs run without the macOS sandbox.
+- **I've logged in, try again**, in Settings → General and above the message box when no agent is ready.
+
+Phone and desktop
+- On a wide window several answers stand next to each other, and text keeps a comfortable width.
+- Text follows the text size set on the phone or in the browser.
+- **New text** leads to the end of an answer that is being written, and from there the page follows.
+- **Retry** on the message that the Mac cannot be reached.
+- Tabs can be moved through with the arrow keys, Home, and End.
+
+On the Mac
+- **A copy before every database upgrade**, in `data/backups/`. The newest three are kept. Without a copy the database is not changed.
+- `npm run doctor` checks the sign-in of each agent, whether its program still knows the options AI-Collab uses, the models of paid APIs when a key is set, old time limits in `.env`, and that macOS accepts the sandbox.
+- `npm run doctor -- --check-access` tests with a harmless file that each program keeps to its limits. It takes two short model calls per program.
+- Proxy and certificate settings such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS` reach the agents' programs.
+- The models of the paid APIs can be set apart from those of the subscriptions: `CLAUDE_API_MODEL_FAST` and `_DEEP`, `ANTIGRAVITY_API_MODEL_FAST` and `_DEEP`, `GROK_API_MODEL_FAST` and `_DEEP`.
+- `AI_COLLAB_GROK_HOME_DIR` for a Grok sign-in outside the data folder.
+- `npm run bench` compares agents, ways of working, and versions of the app, and writes a readable report. See the [guide](docs/benchmark.md) and the [first results](docs/benchmark-results.md).
+
+For programs that use the API
+- `GET /api/workload`, `PUT /api/workload/share/:provider`, `POST /api/runs/:id/work-items/:itemId/assign`, `GET /api/usage`, and `GET /api/attachments/:id`; `accessEnded` in `/api/auth/status`; the error codes `MODEL_NO_ANSWER` and `CLI_MODEL_UNAVAILABLE`. See the [reference](docs/api-reference.md).
 
 ### Changed
-- A team run shows each agent's step, elapsed time, and activity. Afterwards the answer comes first, followed by **How the team did it** in plain words.
-- The prompt box grows with its text up to about 40% of the visible height.
-- Agents are told today's date and whether they can search the web or read files, and are asked to say what needs checking when they cannot.
-- Auto asks Claude first to classify a prompt, puts at most three agents on a team, and sends images to an agent that can see them without a paid API.
-- When the lead cannot write a team's final answer, another agent writes it.
-- Antigravity starts in Default mode with limits from AI-Collab, and a script checks each of its tool calls. Versions before 1.5.8 can chat but cannot get access; run `agy update`.
-- `npm run doctor` checks that macOS accepts the sandbox profile.
+- **Long answers get more time.** They end after 2 minutes without new text (before: 1) or 15 minutes in total (before: 3). Paid APIs may write up to 32,000 tokens (before: 4,096), so a long answer can cost more.
+- The live card of a team shows what each agent does and for how long. Afterwards the answer comes first, followed by **How the team did it**.
+- Your question stays on screen while the answer is written.
+- Each way of working has one name everywhere, also in the shortcuts of the app icon.
+- **Work It Out** shows drafts, criticism, and the final answer in the order they are written, with the names of the agents.
+- A team starts only when you ask the agents as a group or set a task with several distinct parts. Topic words, lists, length, and pasted text no longer start one. When Auto is not sure and gets no quick answer, one agent answers.
+- Auto puts at most three agents on a team and sends pictures to an agent that can see them without a paid API.
+- When the lead cannot write the plan or the final answer, another agent does it.
+- When one agent wrote everything, the others check it.
+- A note sent while agents work reaches every later step and counts more than the first request.
+- Earlier answers, and text that agents pass to each other, are given in full as long as they fit in `CONTEXT_BUDGET_TOKENS`. Long conversations use more tokens than before; a lower value limits that.
+- Agents know today's date and what they may use, and say what needs checking when they cannot look it up.
+- Naming agents in a message keeps the way of working you chose.
+- Pictures are made small enough for one message, with at most three per message.
+- The prompt box grows with its text up to about 40% of the screen.
 - Signing out takes a second tap.
-- A turn stops with an error when a CLI reports that it did something the turn does not allow.
-- Grok no longer loads hooks, MCP servers, rules, and skills that were set up for other tools.
-- **Auto routing:** a team starts only when you ask the agents as a group (for example "as a council", "work together on", "ask the others") or set a build task with several distinct parts. Topic words, lists, length, and pasted code, logs or quotes no longer start one. When routing is uncertain and the classifier is off, slow or fails, one model answers.
-- **Collaborate:** a reviser receives its own draft and each reviewer's comments on it; the lead receives every review in full with the goal and success criteria; subtasks run in dependency order and receive their inputs' output; the planner may answer with a single model only when Auto's classifier guessed that a team was needed, not when you asked for one.
-- **Council:** a +1 Round works from the original answers, all critiques and the previous synthesis. Critiques reach the moderator word for word.
-- **Steering:** a note sent during a Council, Collaborate or Relay run reaches every later phase and takes precedence over the original request.
-- **Memory:** recent turns, and text passed between agents, are carried word for word while they fit in `CONTEXT_BUDGET_TOKENS`, instead of being cut at a fixed length. Long threads and team runs use more input tokens than before; lower that value to limit it.
-- `ROUTER_TIMEOUT_MS` is now `8000` by default, so a subscription CLI has time to answer when Auto asks it to classify an unclear prompt.
-- Collaborate: when one agent wrote everything, its teammates review it instead of the author.
-- Default Grok models are now `grok-4.5` (fast) and `grok-4.6` (deep). If the Grok CLI does not know the configured model, the turn runs once on the CLI's default, and Settings names the setting to change.
-- The isolated Grok config follows the format and flags of the current CLI. Generated configs are upgraded in place; an edited one that lacks the deny-all rule is saved as `config.toml.bak` and replaced.
-- Starting a run, retrying a card or adding an agent in a conversation that is being deleted returns `404`.
-- Wave 3C documentation audit: aligned `README.md`, `docs/phone-tailscale-setup.md`, `docs/architecture.md`, `docs/api-reference.md`, and `docs/troubleshooting.md` with the merged Wave 2A UI. Live Collaborate progress is the **Team progress** card; the **Teamwork** drawer appears after the run finishes. `.env.example` and `docs/adapters.md` already matched `ROUTER_TIMEOUT_MS` / `ROUTER_LLM_ENABLED` and the Auto health/capability contract.
+- Claude cannot change your own Claude Code settings, hooks, commands, agents, skills, or `CLAUDE.md`.
+- Grok does not load hooks, MCP servers, rules, and skills that were set up for other tools.
+- Antigravity runs with limits from AI-Collab, and a script checks each tool it wants to use. Versions before 1.5.8 can chat but get no access; run `agy update`.
+- An answer stops with an error when a program reports that it did something it was not allowed to do.
+- The default Grok models are `grok-4.5` (Fast) and `grok-4.6` (Deep). If the installed version does not know a model, it answers with its own default, and Settings names the setting to change.
+- Cost estimates use the current prices of the Claude API.
+- `ai-collab` works from any folder, prints one answer after the other, and keeps the agents of a conversation that goes on.
+- `./scripts/setup.sh` always updates the packages.
+- `npm run db:restore` refuses a damaged copy, a database of another program, and a data folder that is in use.
+- `npm run dev:mock` has its own data folder and port, and ignores the sign-ins and keys in `.env`.
+- The files of the app and large answers are sent compressed, so the phone needs much less data for them.
+- The main building blocks were updated: Hono 5, Marked 18, Vite 8, TypeScript 7, and web-push 4. The app looks and works as before.
 
 ### Fixed
-- **Mac: answers and project folders work again.** Antigravity's own program refused an option of the app and every answer stopped. Claude could not create its temporary folder. The sandbox kept project folders closed that the owner had opened. All four real programs are now tested on a Mac with every change.
+
+Agents
+- **On a Mac, Antigravity and Claude answer again, and project folders open.** The programs of all four agents now run on a Mac in the automatic tests whenever the code that starts them changes, without accounts.
 - Antigravity is told which files a project folder holds, because it can open files but not list them.
-- Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
-- The app asks for Node.js 22.16 or newer. It never started on 22.13 to 22.15.
-- The benchmark repeats a task that the app refused before any model was asked.
-- Retrying a team's final answer, a part, a revision, a review, or a relay step sends that step's real prompt, and a successful retry of the final answer updates the run. Retrying a plan is refused with an explanation.
-- Retries and added agents can be stopped, attachments are sent again with them, and they follow the daily limit for paid API use. A retried team or council step gets the same material as the first time. For a team run made before this update, sending the message again works better than retrying its final answer.
+- Errors of Claude and Grok say what happened and what to do. A refused Claude sign-in ends at once instead of after minutes.
+- After you sign in again, Retry or a message to that agent alone brings it back.
 - A Claude service that is overloaded no longer pauses Claude.
-- The first message of a conversation is kept when sending fails.
-- The price of Gemini and xAI API answers includes their thinking.
-- Answers from your subscriptions no longer count towards `MAX_RUN_COST_USD` and `MAX_DAILY_COST_USD`; the price shown on them is only an estimate. Paid API use now counts towards both, estimated from the tokens used.
-- Plans, reviews, and verdicts are never shown as raw data, also not while an answer is being written.
-- The conversation keeps following new text while several agents write at once.
-- Grok replies and reasoning from the current Grok CLI are shown again.
-- A turn that ends without any answer text is reported as an error with a Retry, not saved as a completed empty reply. It does not pause the provider when the model reached its output limit or declined.
-- In a follow-up to side-by-side answers, each agent is told which earlier replies are its own.
-- After logging in to a provider again, Retry or a prompt sent only to that provider brings it back. Login instructions name working commands (`claude auth login`, `npm run grok:login`).
-- Deleting a conversation that is still answering stops its work first and leaves other conversations alone.
-- Plans, reviews and verdicts with null, over-long, mis-cased or aliased fields, trailing commas, comments, or one invalid list item are used instead of being discarded. A run is marked degraded when part of its plan was unusable.
-- Machine-readable trailer blocks no longer appear in finished messages, and answers that quote code mentioning a trailer tag are stored unchanged.
-- Rolling summaries are written from the full text of older turns. A summary or automatic title that failed, was cut off, or came back empty is not saved.
-- Text passed from other agents is trimmed when needed so an Antigravity CLI prompt fits in one command-line argument.
-- Antigravity CLI adapter now matches `agy` 1.6.4: `--print-timeout <N>s`, prompt via `--print=<prompt>` (safe for leading `-`), stdin closed immediately, and NDJSON parsing of `event`-keyed `init` / `step_update` (`text_delta`, `usage`) / `result` (`status`, `response`, `usage`) frames without duplicating streamed text.
+- An answer without any text is an error with a Retry, not an empty answer. An answer of a paid API that was cut off says so.
+- Stop and the time limits also stop helper programs that a CLI started.
+- **Retry via API** works with current Claude models, and a wrong model name shows what the provider says.
+- Answers from your subscriptions no longer count towards the cost limits. Paid use does, and includes the thinking of Gemini and Grok.
+- The tokens and time of stopped and failed answers are counted.
+
+Conversations
+- The first message, text, pictures, notes, and an unsaved brief are kept when sending or saving fails, and stay with their conversation.
+- A message whose reply was lost is not answered twice.
+- Retry sends the real text of that step with its pictures, can be stopped, and updates the run. The next answers remember it.
+- "Ask Grok …" goes to Grok.
+- Plans, checks, and verdicts are never shown as raw data, and small mistakes in them no longer make them useless.
+- A conversation with more than 50 messages keeps its structure.
+- A decision counts only when it could be carried out, and only once.
+- Pictures stay with their conversation and are deleted with it. Deleting a conversation stops its work first, and deleted ones no longer come back.
+- Summaries of long conversations are made from the full text, and one that failed is not saved.
+- In a follow-up to side-by-side answers, each agent knows which earlier answer is its own.
+- Wide tables scroll instead of breaking words, checklists show what is done, and very long answers no longer freeze the page.
+
+Phone and Mac
+- The app opens with the saved conversations when the Mac does not answer, and a half-loaded update no longer replaces the version that works.
+- A phone that was signed out shows the sign-in page, deletes its saved conversations, and gets no more notifications.
+- Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
+- The server starts again after a power loss, also when its old process number is in use by another program.
+- `npm run db:backup` finishes while an agent is writing.
+- The app asks for Node.js 22.16 or newer. It never started on 22.13 to 22.15.
+- A comment after a quoted value in `.env` is no longer part of the value.
+- `./scripts/setup.sh` no longer creates a folder called `~`.
 
 ### Security
-- Files that a message names with an `@` follow the limits of the turn for every agent.
+- The check for keys knows many more kinds of keys, and passwords in addresses. It no longer stops harmless text that only looks like a key. The log leaves keys out too.
+- Grok's own records of a conversation are deleted after each answer.
+- Files that a message names with an `@` follow the limits of the conversation for every agent.
 - More kinds of key and password files stay closed.
-- On a Mac, the CLIs can no longer read shell histories, Docker and package logins, browser profiles, cloud drives, or the Pictures, Movies, and Music folders. Each CLI can read only its own login.
+- On a Mac, the agents' programs can no longer read shell histories, Docker and package sign-ins, browser profiles, cloud drives, or the Pictures, Movies, and Music folders. Each program can read only its own sign-in.
+
+### Removed
+- `STORE_PROMPT_SNAPSHOTS`, which never had an effect. You can delete the line from your `.env`.
 
 ## [0.1.0] - 2026-12-25
 
