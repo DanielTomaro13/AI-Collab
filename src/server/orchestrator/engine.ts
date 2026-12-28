@@ -5549,10 +5549,12 @@ export class OrchestrationEngine {
             signal: controller.signal,
           });
           if (!updated) {
-            this.logger.warn('Rolling summary was incomplete and was not saved', {
-              threadId: handle.threadId,
-              provider,
-            });
+            if (!controller.signal.aborted) {
+              this.logger.warn('Rolling summary was incomplete and was not saved', {
+                threadId: handle.threadId,
+                provider,
+              });
+            }
             return;
           }
           summaryText = updated;
