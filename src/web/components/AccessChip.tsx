@@ -1,6 +1,6 @@
 import type { ProjectSummary } from '../../shared/access.js';
-import { describeChoices, type ConversationChoices } from '../lib/access.js';
-import { ChatIcon, FolderIcon, GlobeIcon, WarningIcon } from './Icons.js';
+import { describeChoices, mayChange, type ConversationChoices } from '../lib/access.js';
+import { ChatIcon, EditIcon, FolderIcon, GlobeIcon, WarningIcon } from './Icons.js';
 
 interface AccessChipProps {
   choices: ConversationChoices;
@@ -29,7 +29,7 @@ export function AccessChip({ choices, project, ineffective, loading, onOpen }: A
       {ineffective && <WarningIcon size={15} />}
       {!on && <ChatIcon size={15} />}
       {choices.webAccess && <GlobeIcon size={15} />}
-      {project && <FolderIcon size={15} />}
+      {project && (mayChange(choices, project) ? <EditIcon size={15} /> : <FolderIcon size={15} />)}
       <span className="access-chip-label">{label}</span>
     </button>
   );

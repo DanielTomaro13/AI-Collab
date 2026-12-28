@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AccessOverview } from '../src/shared/access.js';
+import type { AccessOverview, ToolActivity } from '../src/shared/access.js';
 import type { UsageOverview } from '../src/shared/usage.js';
 import type {
   MessageRecord,
@@ -155,6 +155,12 @@ describe('what agents may use', () => {
     expect(describeChoices({ ...NEW_CONVERSATION, webAccess: true }, null)).toBe('Web');
     expect(describeChoices({ ...NEW_CONVERSATION, workspaceId: 'p1' }, shop)).toBe('Reads: shop');
     expect(describeChoices(both, shop)).toBe('Web + shop');
+    // The switch alone is not enough: the folder has to be open for changes on the Mac.
+    const changing = { ...both, changeFiles: true };
+    expect(describeChoices(changing, shop)).toBe('Web + shop');
+    const open = shop && { ...shop, changes: true };
+    expect(describeChoices(changing, open)).toBe('Web + changes: shop');
+    expect(describeChoices({ ...changing, webAccess: false }, open)).toBe('Changes: shop');
   });
 
   it('gives the reason an agent does not get something', () => {
@@ -168,6 +174,44 @@ describe('what agents may use', () => {
       { agentId: 'claude', web: 'not_chosen', files: 'not_chosen' },
     ]);
     expect(describeAgentAccess(overview, ['claude'], { ...both, workspaceId: 'p2' })[0]?.files).toBe('folder');
+  });
+
+  it('says who may suggest changes, and who gets files as text', () => {
+    const may = { web: true, files: true, changes: true };
+    const open: AccessOverview = {
+      agents: [
+        { provider: 'claude', limit: may, supported: may },
+        { provider: 'grok', limit: { ...may, changes: false }, supported: may },
+        { provider: 'codex', limit: may, supported: { ...may, files: false } },
+        { provider: 'antigravity', limit: { ...may, files: false }, supported: may },
+      ],
+      projects: [{ id: 'p1', name: 'shop', available: true, changes: true }],
+    };
+    const changing = { ...both, changeFiles: true };
+    expect(describeAgentAccess(open, ['claude', 'grok', 'codex', 'antigravity'], changing)).toEqual([
+      { agentId: 'claude', web: null, files: null, changes: null },
+      { agentId: 'grok', web: null, files: null, changes: 'settings' },
+      { agentId: 'codex', web: null, files: null, changes: null, filesAsText: true },
+      { agentId: 'antigravity', web: null, files: 'settings', changes: 'settings' },
+    ]);
+    expect(describeAgentAccess(open, ['codex'], both)[0]).toEqual({ agentId: 'codex', web: null, files: 'connection' });
+  });
+
+  it('says which files an answer changed in the copy, and which change did not fit', () => {
+    const activity: ToolActivity[] = [
+      { kind: 'change_file', detail: 'src/a.js', outcome: 'used' },
+      { kind: 'change_file', detail: 'src/a.js', outcome: 'used' },
+      { kind: 'change_file', detail: 'src/b.js', outcome: 'failed' },
+    ];
+    const summary = summarizeActivity(activity);
+    expect(summary.changed).toEqual(['src/a.js']);
+    expect(summary.problems).toEqual([
+      {
+        text: 'change a file: src/b.js',
+        outcome: 'failed',
+        note: 'The change did not fit, so the file stayed as it was.',
+      },
+    ]);
   });
 
   it('reads conversations saved before these settings existed as chat only', () => {

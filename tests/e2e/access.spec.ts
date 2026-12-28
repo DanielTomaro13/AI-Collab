@@ -183,7 +183,7 @@ test.describe('What agents may use', () => {
       'aria-selected',
       'true',
     );
-    await expect(settings.getByText('Agents can never run commands or change files.')).toBeVisible();
+    await expect(settings.getByText('Agents can never run commands. Only the app writes to your folder, and only after your yes.')).toBeVisible();
     await expect(settings.getByText('npm run projects -- add <folder>')).toBeVisible();
     const limit = settings
       .getByRole('region', { name: 'Grok access' })
@@ -214,7 +214,7 @@ test.describe('What agents may use', () => {
     const settings = page.getByRole('dialog', { name: 'Settings' });
     const chatgpt = settings.getByRole('region', { name: 'ChatGPT access' });
     await expect(chatgpt.getByRole('switch', { name: /Web search/ })).toBeDisabled();
-    await expect(chatgpt.getByText('Not possible with this connection')).toHaveCount(2);
+    await expect(chatgpt.getByText('Not possible with this connection')).toHaveCount(3);
     await expect(settings.getByText('old site')).toBeVisible();
   });
 });
