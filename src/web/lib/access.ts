@@ -12,7 +12,7 @@ import type { MessageRecord, PlanCheck, ProviderId, RunRecord } from '../../shar
 export interface ConversationChoices {
   webAccess: boolean;
   workspaceId: string | null;
-  /** Whether agents may suggest changes to the files of the folder. */
+  /** Agents may suggest changes to the files of that folder. */
   changeFiles: boolean;
   planCheck: PlanCheck;
 }
