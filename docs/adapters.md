@@ -127,7 +127,7 @@ A provider is routable only when all of the following are true:
 | `supportsImages` | `false` for Claude, Antigravity, and Grok | `true` | `true` by default | Multimodal / attachment prompts prefer a healthy provider with `supportsImages: true`. Antigravity remains eligible when no image-capable peer exists. CLI turns still ignore image bytes. |
 | `supportsJsonSchema` | Claude `true`, Antigravity `true`, **Grok `false`** | `true` for all three | `true` by default | The Fast-LLM classifier is the first healthy provider whose `supportsJsonSchema` is true (`PROVIDER_IDS` order: Antigravity, Claude, Grok). If none qualify, or `ROUTER_LLM_ENABLED=false`, Auto stays on heuristics. |
 
-The classifier call uses `quality: "fast"`, `maxOutputTokens: 200`, `wallTimeoutMs` / `stallTimeoutMs` = `ROUTER_TIMEOUT_MS` (default `1800`), and the router JSON schema. Prompts over 4,000 characters are sent as an excerpt of their start and end. Timeouts and parse failures become `source: "heuristic_fallback"` and are answered by one model.
+The classifier call uses `quality: "fast"`, `maxOutputTokens: 200`, `wallTimeoutMs` / `stallTimeoutMs` = `ROUTER_TIMEOUT_MS` (default `8000`), and the router JSON schema. Prompts over 4,000 characters are sent as an excerpt of their start and end. Timeouts and parse failures become `source: "heuristic_fallback"` and are answered by one model.
 
 When only one provider is routable, Auto skips the classifier and returns `source: "single_healthy"`. When two are routable, team outcomes use those two ids only. When zero are routable, `routePrompt` throws `PROVIDER_UNAVAILABLE` (`422`).
 

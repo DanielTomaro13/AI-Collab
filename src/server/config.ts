@@ -244,7 +244,8 @@ const EnvSchema = z.object({
   MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(131072).default(4096),
   WALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(180000),
   STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
-  ROUTER_TIMEOUT_MS: z.coerce.number().int().min(200).max(15000).default(1800),
+  // A subscription CLI needs a few seconds to start before it can answer.
+  ROUTER_TIMEOUT_MS: z.coerce.number().int().min(200).max(15000).default(8000),
   ROUTER_LLM_ENABLED: BooleanEnvSchema.default(true),
 
   VAPID_SUBJECT: z.string().trim().min(1).default('mailto:owner@example.invalid'),

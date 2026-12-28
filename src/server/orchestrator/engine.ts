@@ -3558,6 +3558,7 @@ export class OrchestrationEngine {
     };
 
     const reassigned = new Set<number>();
+    const failedAgents = new Set<ProviderId>();
     const reassign = (
       index: number,
       from: ProviderId,
@@ -3565,6 +3566,7 @@ export class OrchestrationEngine {
     ): Promise<SpecialistResult> => {
       handle.degraded = true;
       reassigned.add(index);
+      failedAgents.add(from);
       const workItemId = workItems[index]!.id;
       this.repo.updateWorkItem(workItemId, { owner: to, status: 'reassigned' });
       this.eventBus.publish({
@@ -3680,7 +3682,10 @@ export class OrchestrationEngine {
       payload: { round: reviewRound },
     });
 
-    const reviewers = [...new Set(completedSpecialists.map((r) => r.item.owner))];
+    const authors = [...new Set(completedSpecialists.map((r) => r.item.owner))];
+    const teammates = participants.filter((id) => !authors.includes(id) && !failedAgents.has(id));
+    // A sole author would only be checking its own work.
+    const reviewers = authors.length === 1 && teammates.length > 0 ? teammates : authors;
     const reviewOutcomes = await Promise.all(
       reviewers.map(async (agentId) => {
         const nonce = generateNonce();

@@ -133,7 +133,7 @@ Omitting `mode` and `selectedAgents` on `POST /api/threads/:id/runs`, or omittin
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| **`ROUTER_TIMEOUT_MS`** | `1800` | Wall-clock budget for the Fast-LLM JSON classifier (`200`–`15000`). A timeout, parse error, or invalid JSON falls back to the heuristic decision with `source: "heuristic_fallback"`. |
+| **`ROUTER_TIMEOUT_MS`** | `8000` | Longest wait for the Fast-LLM JSON classifier (`200`–`15000`). A CLI needs a few seconds to start, so with a low value such as `1800` it may never answer in time. A timeout, parse error, or invalid JSON falls back to the heuristic decision with `source: "heuristic_fallback"`. |
 | **`ROUTER_LLM_ENABLED`** | `true` | When `false`, Auto skips the classifier and uses heuristics only (`source: "heuristic"`), including for low-confidence prompts. |
 
 Auto only considers providers that are enabled, `ready`, authenticated (`authStatus` `ok` or `unknown`), and whose `ProviderCircuitBreaker` is `closed` or `half_open`. Circuits in `open_auth`, `open_quota`, or `open_infra` are skipped.

@@ -555,6 +555,38 @@ describe('collaborate review and converge prompts', () => {
   });
 });
 
+describe('collaborate reviewers', () => {
+  const onlyClaude = basePlan({ subtasks: [subtask('s1', 'Everything', 'claude')] });
+
+  it('has the teammates review when one agent wrote everything', async () => {
+    const t = await boot((call) => (call.phase === 'plan' ? planReply(onlyClaude) : undefined));
+    const run = await t.run({ mode: 'collaborate' });
+    expect(t.of('review').map((c) => c.provider).sort()).toEqual(['antigravity', 'grok']);
+    expect(blockWithId(t.of('review', 'grok')[0], 'claude_s1')).toContain('DRAFT_claude');
+    expect(run.status).toBe('completed');
+  });
+
+  it('does not ask an agent whose own subtask just failed', async () => {
+    const plan = basePlan({
+      subtasks: [subtask('s1', 'One', 'claude'), subtask('s2', 'Two', 'grok')],
+    });
+    const t = await boot((call) => (call.phase === 'plan' ? planReply(plan) : undefined));
+    t.failWhen((ctx) => ctx.provider === 'grok');
+    await t.run({ mode: 'collaborate' });
+    expect(t.of('review').map((c) => c.provider)).toEqual(['antigravity']);
+  });
+
+  it('falls back to the author when no teammate is left', async () => {
+    const plan = basePlan({
+      subtasks: [subtask('s1', 'One', 'claude'), subtask('s2', 'Two', 'grok')],
+    });
+    const t = await boot((call) => (call.phase === 'plan' ? planReply(plan) : undefined));
+    t.failWhen((ctx) => ctx.provider === 'grok');
+    await t.run({ mode: 'collaborate', agents: ['claude', 'grok'] });
+    expect(t.of('review').map((c) => c.provider)).toEqual(['claude']);
+  });
+});
+
 describe('collaborate subtask dependencies', () => {
   const chain = () =>
     planReply(

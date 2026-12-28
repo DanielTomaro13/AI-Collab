@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Council:** a +1 Round works from the original answers, all critiques and the previous synthesis. Critiques reach the moderator word for word.
 - **Steering:** a note sent during a Council, Collaborate or Relay run reaches every later phase and takes precedence over the original request.
 - **Memory:** recent turns, and text passed between agents, are carried word for word while they fit in `CONTEXT_BUDGET_TOKENS`, instead of being cut at a fixed length. Long threads and team runs use more input tokens than before; lower that value to limit it.
+- `ROUTER_TIMEOUT_MS` is now `8000` by default, so a subscription CLI has time to answer when Auto asks it to classify an unclear prompt.
+- Collaborate: when one agent wrote everything, its teammates review it instead of the author.
 - Default Grok models are now `grok-4.5` (fast) and `grok-4.6` (deep). If the Grok CLI does not know the configured model, the turn runs once on the CLI's default, and Settings names the setting to change.
 - The isolated Grok config follows the format and flags of the current CLI. Generated configs are upgraded in place; an edited one that lacks the deny-all rule is saved as `config.toml.bak` and replaced.
 - Starting a run, retrying a card or adding an agent in a conversation that is being deleted returns `404`.

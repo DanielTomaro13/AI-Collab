@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AdapterTurnRequest, ProviderHealth, ProviderId, RouteDecision, RunRecord } from '../src/shared/types.js';
+import { loadConfig } from '../src/server/config.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
 import { classifyHeuristic, classifyTaskClass } from '../src/server/orchestrator/router.js';
 import { AUTO_PROMPTS, type ExpectedRoute, type LabelledPrompt } from './router-auto-prompts.js';
@@ -334,6 +335,27 @@ describe('Auto routing over HTTP', () => {
       expect(slow.classifierRequests).toHaveLength(1);
     } finally {
       await slow.server.shutdown();
+    }
+  });
+
+  it('waits long enough by default for a CLI that needs three seconds to answer', async () => {
+    const { routerTimeoutMs } = loadConfig({}, { envFilePath: null, baseEnv: {} });
+    const { server } = await boot({ ROUTER_TIMEOUT_MS: String(routerTimeoutMs) });
+    for (const id of HEALTHY) {
+      const adapter = server.adapters.getAdapter(id);
+      const original = adapter.streamTurn.bind(adapter);
+      adapter.streamTurn = async function* (req) {
+        if (/routing classifier/i.test(req.systemPrompt)) {
+          await new Promise((resolve) => setTimeout(resolve, 3_000));
+        }
+        yield* original(req);
+      };
+    }
+    try {
+      const { routing } = await sendAuto(server, '请大家一起讨论并设计一个支付系统的架构');
+      expect(routing.source).toBe('llm');
+    } finally {
+      await server.shutdown();
     }
   });
 
