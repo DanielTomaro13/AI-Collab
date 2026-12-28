@@ -1,12 +1,18 @@
 import type { ConnectionState } from '../lib/api.js';
 import { BriefIcon, MenuIcon, PhoneQrIcon, SettingsIcon } from './Icons.js';
+import { WorkButton } from './WorkButton.js';
 
 interface TopBarProps {
   title: string;
   hasBrief: boolean;
   connectionState: ConnectionState;
+  /** Agents at work in the open conversation. */
+  agentsWorking: number;
+  /** Something is going on in another conversation. */
+  workElsewhere: boolean;
   onOpenDrawer: () => void;
   onOpenBrief: () => void;
+  onOpenWork: () => void;
   onOpenPhoneQr: () => void;
   onOpenSettings: () => void;
 }
@@ -28,8 +34,11 @@ export function TopBar({
   title,
   hasBrief,
   connectionState,
+  agentsWorking,
+  workElsewhere,
   onOpenDrawer,
   onOpenBrief,
+  onOpenWork,
   onOpenPhoneQr,
   onOpenSettings,
 }: TopBarProps) {
@@ -55,6 +64,7 @@ export function TopBar({
       </div>
 
       <div className="top-bar-actions">
+        <WorkButton working={agentsWorking} elsewhere={workElsewhere} onOpen={onOpenWork} />
         <button
           type="button"
           className={hasBrief ? 'pill-btn active' : 'pill-btn'}

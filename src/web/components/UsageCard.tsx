@@ -68,7 +68,7 @@ function ProviderUsageRow({ entry }: { entry: ProviderUsage }) {
   );
 }
 
-function UsageMeter({ name, window }: { name: string; window: UsageWindow }) {
+export function UsageMeter({ name, window }: { name: string; window: UsageWindow }) {
   const outdated = isOutdated(window);
   const percent = window.utilization === null || outdated ? null : toPercent(window.utilization);
   const high = isHigh(window);
