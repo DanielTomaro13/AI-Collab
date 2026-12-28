@@ -455,6 +455,37 @@ describe('tolerant trailer parsing', () => {
     }
   });
 
+  describe('team plans that lost every listed subtask', () => {
+    const unknownOwners = (overrides: Record<string, unknown> = {}) =>
+      plan({
+        subtasks: ['ChatGPT', 'backend-team', 'claude-lead'].map((owner, i) => subtask({ id: `s${i}`, owner })),
+        ...overrides,
+      });
+
+    it.each([
+      ['a team plan', unknownOwners()],
+      ['a plan without an execution mode', unknownOwners({ execution: null })],
+      ['a plan inside an outer key', `{"plan":${unknownOwners()}}`],
+      ['a single subtask that is not in a list', plan({ subtasks: subtask({ owner: 'ChatGPT' }) })],
+    ])('are not used: %s', (_name, body) => {
+      const res = extract('plan', fenced('plan', body));
+      expect(res.verdict).toBeNull();
+      expect(res.cleanText).toBe(PROSE);
+    });
+
+    it('are still used when the plan is for one agent', () => {
+      const res = extract('plan', fenced('plan', unknownOwners({ execution: 'solo', soloAgent: 'grok' })));
+      expect(res.verdict).toMatchObject({ execution: 'solo', soloAgent: 'grok', subtasks: [] });
+    });
+
+    it('do not include plans that listed none', () => {
+      for (const subtasks of [[], null, [null], 'none']) {
+        const res = extract('plan', fenced('plan', plan({ subtasks })));
+        expect(res.verdict, JSON.stringify(subtasks)).toMatchObject({ execution: 'team', subtasks: [] });
+      }
+    });
+  });
+
   it('ignores keys that are not part of the schema', () => {
     const body = '{"stance":"kept","__proto__":{"polluted":true},"constructor":{"x":1},"extra":[1]}';
     const res = extractVerdictTrailer(fenced('critique', body), CritiqueVerdictSchema);
@@ -546,6 +577,81 @@ describe('trailer detection', () => {
     expect(res.cleanText).toBe(raw);
   });
 
+  const QUOTED_LINES: Array<[string, string]> = [
+    ['a string literal', "    '```ai-collab-verdict\\n' +\n    '{\"stance\":\"kept|revised|merged\"}\\n' +\n    '```'\n  );"],
+    ['a doc comment', '/** Reads the ```ai-collab-verdict trailer. */\nexport function readVerdict(raw: string) {\n  return raw;\n}'],
+    ['a line comment', 'const tag = verdictTag; // opens as ```ai-collab-plan\nconst size = 1;'],
+    ['a string that ends inside the object', `const cut = '\`\`\`ai-collab-verdict {"stance":';\nconst size = 1;`],
+    ['a string that ends with the tag', "const open = '```ai-collab-review';\nconst size = 1;"],
+  ];
+
+  it.each(QUOTED_LINES)('keeps quoted code that mentions a tag in %s', (_name, code) => {
+    for (const fence of ['```', '~~~~']) {
+      const answer = `It is built here:\n\n${fence}ts\n${code}\n${fence}\n\nThe caller adds the rest.`;
+      const alone = extractVerdictTrailer(answer, CritiqueVerdictSchema);
+      expect(alone).toEqual({ cleanText: answer, verdict: null, rawJson: null });
+      const res = extractVerdictTrailer(`${answer}\n\n\`\`\`ai-collab-verdict\n${body}\n\`\`\``, CritiqueVerdictSchema);
+      expect(res.verdict).toEqual({ stance: 'kept' });
+      expect(res.cleanText).toBe(answer);
+    }
+  });
+
+  const CODE = '```ts\nconst a = 1;\n```';
+  it.each([
+    ['', `\`\`\`ai-collab-verdict\n${body}\n\`\`\``, { stance: 'kept' }],
+    [' on the same line', `\`\`\`ai-collab-verdict ${body}\`\`\``, { stance: 'kept' }],
+    [' that cannot be read', '```ai-collab-verdict\n{"stance": oops oops\n```', null],
+    [' that was cut off in the object', '```ai-collab-verdict\n{"stance":"ke', null],
+    [' that was cut off after the tag', '```ai-collab-verdict\n', null],
+  ])('removes a trailer%s that starts right after the last sentence', (_name, trailer, verdict) => {
+    for (const prose of ['Done.', `${CODE}\n\nDone.`]) {
+      for (const gap of ['', ' ']) {
+        const res = extractVerdictTrailer(`${prose}${gap}${trailer}`, CritiqueVerdictSchema);
+        expect(res.verdict).toEqual(verdict);
+        expect(res.cleanText).toBe(prose);
+      }
+    }
+  });
+
+  it('knows whether a code block is open after removing other trailers', () => {
+    const cut = `const cut = '\`\`\`ai-collab-verdict {"stance":';`;
+    const quoted = `~~~ts\n\`\`\`ai-collab-verdict\n${body}\n\`\`\`\n${cut}\n~~~\n\nThat is all.`;
+    expect(extractVerdictTrailer(quoted, CritiqueVerdictSchema).cleanText).toBe(`~~~ts\n\n${cut}\n~~~\n\nThat is all.`);
+
+    const unclosed = `\`\`\`ai-collab-verdict\n${body}\n\nMore prose. \`\`\`ai-collab-verdict\n{"stance": oops`;
+    const res = extractVerdictTrailer(unclosed, CritiqueVerdictSchema);
+    expect(res.verdict).toEqual({ stance: 'kept' });
+    expect(res.cleanText).toBe('More prose.');
+  });
+
+  it.each(['> ', '- ', '1. ', '  '])('removes an unreadable trailer whose fence follows "%s"', (marker) => {
+    const res = extractVerdictTrailer(`Before.\n\n${marker}\`\`\`ai-collab-verdict\nI kept it.\n\`\`\``, CritiqueVerdictSchema);
+    expect(res.verdict).toBeNull();
+    expect(res.cleanText).toBe('Before.');
+  });
+
+  it('leaves unlabelled samples that only resemble a verdict in the text', () => {
+    const samples: Array<[string, z.ZodType<unknown>]> = [
+      ['Set it like this:\n\n```json\n{"consensus":"Majority","replicas":3}\n```\n\nThen restart.', SynthesisVerdictSchema],
+      ['Set it like this:\n\n```json\n{"consensus":"Majority","replicas":3}\n```', SynthesisVerdictSchema],
+      ['Send `{"stance":"keep"}` to keep it.', CritiqueVerdictSchema],
+      ['Send `{"Stance":"kept"}` to keep it.', CritiqueVerdictSchema],
+      ['```json\n{"settings":{"consensus":"majority"}}\n```', SynthesisVerdictSchema],
+      ['```json\n{"critical_gap":"yes","gaps":[]}\n```', TeamReviewSchema],
+    ];
+    for (const [raw, schema] of samples) {
+      const res = extractFencedTrailer(raw, schema === TeamReviewSchema ? 'ai-collab-review' : 'ai-collab-verdict', schema);
+      expect(res, raw).toEqual({ cleanText: raw, verdict: null, rawJson: null });
+    }
+  });
+
+  it('still repairs optional fields of an unlabelled verdict', () => {
+    const raw = `${PROSE}\n\n\`\`\`json\n{"consensus":"majority","dissent_by":["Grok"],"decision_card":null,}\n\`\`\``;
+    const res = extractVerdictTrailer(raw, SynthesisVerdictSchema);
+    expect(res.verdict).toEqual({ consensus: 'majority', dissent_by: ['grok'] });
+    expect(res.cleanText).toBe(PROSE);
+  });
+
   it('does not guess a verdict from unlabelled JSON that lacks its required fields', () => {
     const raw = 'Example config:\n\n```json\n{"gaps":["a"],"confidence":0.5}\n```';
     const res = extractFencedTrailer(raw, 'ai-collab-review', TeamReviewSchema);
@@ -557,7 +663,7 @@ describe('trailer detection', () => {
 describe('trailer scan cost', () => {
   const size = 150_000;
   const verdict = '```ai-collab-verdict\n{"stance":"kept"}\n```';
-  const unit = (text: string) => text.repeat(Math.ceil(size / text.length));
+  const unit = (text: string, chars = size) => text.repeat(Math.ceil(chars / text.length));
   const NOISE: Array<[string, string]> = [
     ['closing braces', unit('}')],
     ['opening braces', unit('{')],
@@ -576,6 +682,12 @@ describe('trailer scan cost', () => {
     ['repeated tag mentions', unit('ai-collab-verdict ')],
     ['comments', `{${unit('/* a */')}`],
     ['source code', unit('function f(a) { if (a) { return { b: "c" }; } }\n')],
+    ['trailers with an unclosed comment', unit('```ai-collab-review {/*\n', 4 * size)],
+    ['trailers with an unclosed line comment', unit('```ai-collab-review {//\r', 4 * size)],
+    ['unclosed comments', unit('{/*', 4 * size)],
+    ['labels before unfinished trailers', unit('ai-collab-review {x\n```ai-collab-review {}\n', 4 * size)],
+    ['quoted tags in an open code block', `\`\`\`ts\n${unit("'```ai-collab-review {' +\n", 4 * size)}`],
+    ['inline trailers after code blocks', unit('```ts\n```\nx ```ai-collab-review {a\n', 4 * size)],
   ];
 
   it.each(NOISE)('stays fast on a long run of %s', (_name, noise) => {

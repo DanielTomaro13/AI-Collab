@@ -28,6 +28,12 @@ function skipWhitespace(text: string, from: number, limit: number): number {
   return i;
 }
 
+/** `indexOf` that reads no further than `limit`. */
+function indexBefore(text: string, needle: string, from: number, limit: number): number {
+  const at = text.slice(from, limit).indexOf(needle);
+  return at === -1 ? -1 : from + at;
+}
+
 function isCommentStart(text: string, i: number): boolean {
   return text[i] === '/' && (text[i + 1] === '/' || text[i + 1] === '*');
 }
@@ -107,8 +113,8 @@ function readObject(text: string, start: number, limit: number, multiline: boole
       i += 1;
     } else if (isCommentStart(text, i)) {
       const closer = text[i + 1] === '*' ? '*/' : '\n';
-      const at = text.indexOf(closer, i + 2);
-      if (at === -1 || at >= limit) return { end: limit, value: undefined };
+      const at = indexBefore(text, closer, i + 2, limit);
+      if (at === -1) return { end: limit, value: undefined };
       i = at + closer.length;
     } else if (ch === '{' || ch === '[') {
       if (!expectsToken || prev === '{') break;
@@ -193,6 +199,9 @@ const LABEL_WINDOW = 40;
 
 const TRAILER_TAG = /ai-collab-(?:verdict|plan|review)(?![A-Za-z0-9_-])/gi;
 const LINE_START_TRAILER = /(?<![^\n])[ \t]*(?:```+|~~~+)[ \t]*(?:json[ \t]+)?ai-collab-/gi;
+/** A fence after nothing but quote and list markers: lead, fence run, rest of the line. */
+const LINE_START_FENCE = /(?<![^\n])([ \t>]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?)(```+|~~~+)([^\n]*)/g;
+const LINE_LEAD = /(?:^|\n)([ \t>]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?)$/;
 
 /** End of the fence run at `index`, or -1 when fewer than three fence characters are there. */
 function fenceRunEnd(text: string, index: number, limit: number): number {
@@ -254,10 +263,36 @@ function endAfterClosingFence(text: string, end: number, limit: number): number 
   return closing === -1 ? objectEnd : closing;
 }
 
+/**
+ * Returns a function that tells whether a code block is open at `to`. Fences before `from`
+ * belong to removed blocks and are skipped, so call it for every opening, in order.
+ */
+function trackCodeBlocks(text: string): (from: number, to: number) => boolean {
+  const fences = [...text.matchAll(LINE_START_FENCE)];
+  let next = 0;
+  let open = '';
+  return (from, to) => {
+    for (; next < fences.length; next += 1) {
+      const [, lead = '', run = '', info = ''] = fences[next]!;
+      const at = fences[next]!.index + lead.length;
+      if (at >= to) break;
+      if (at < from) continue;
+      if (open !== '') {
+        if (run.startsWith(open) && info.trim() === '') open = '';
+      } else if (!info.includes('`')) {
+        open = run;
+      }
+    }
+    return open !== '';
+  };
+}
+
 interface BlockOpening {
   start: number;
   bodyStart: number;
   fenced: boolean;
+  /** The fence follows other text on its line, so the tag may only be mentioned there. */
+  inline: boolean;
 }
 
 /** Decides whether the tag at `index` opens a trailer block or is only mentioned in prose. */
@@ -266,7 +301,16 @@ function readOpening(text: string, index: number, tagEnd: number, limit: number)
   const gap = /(?:json\s+|[ \t]*)$/i.exec(beforeTag)?.[0].length ?? 0;
   if (fenceRunEnd(text, tagEnd, limit) !== -1) return null;
   const fenceStart = fenceRunStart(text, index - gap);
-  if (fenceStart !== -1) return { start: fenceStart, bodyStart: tagEnd, fenced: true };
+  if (fenceStart !== -1) {
+    const lead = LINE_LEAD.exec(text.slice(Math.max(0, fenceStart - LABEL_WINDOW), fenceStart))?.[1];
+    if (lead !== undefined) {
+      return { start: fenceStart - lead.length, bodyStart: tagEnd, fenced: true, inline: false };
+    }
+    const bodyStart = skipWhitespace(text, tagEnd, limit);
+    return bodyStart === text.length || text[bodyStart] === '{'
+      ? { start: fenceStart, bodyStart, fenced: true, inline: true }
+      : null;
+  }
 
   const label = /(?:^|\n)([ \t>#*_`]*)$/.exec(beforeTag)?.[1];
   if (label === undefined || (index > LABEL_WINDOW && label.length === LABEL_WINDOW)) return null;
@@ -278,7 +322,9 @@ function readOpening(text: string, index: number, tagEnd: number, limit: number)
     const info = /^[ \t]*(?:json)?/i.exec(text.slice(runEnd, runEnd + 20))?.[0].length ?? 0;
     i = skipWhitespace(text, runEnd + info, limit);
   }
-  return text[i] === '{' ? { start: index - label.length, bodyStart: i, fenced: runEnd !== -1 } : null;
+  return text[i] === '{'
+    ? { start: index - label.length, bodyStart: i, fenced: runEnd !== -1, inline: false }
+    : null;
 }
 
 /** Index of the object that forms the block body, or -1 when the body is something else. */
@@ -294,6 +340,7 @@ export function findTrailerBlocks(text: string): TrailerBlock[] {
   const tags = [...text.matchAll(TRAILER_TAG)];
   if (tags.length === 0) return [];
   const boundaries = [...text.matchAll(LINE_START_TRAILER)].map((m) => m.index);
+  const isInCodeBlock = trackCodeBlocks(text);
 
   const blocks: TrailerBlock[] = [];
   let reread = text.length * REREAD_FACTOR;
@@ -306,6 +353,7 @@ export function findTrailerBlocks(text: string): TrailerBlock[] {
     const limit = boundaries[boundary] ?? text.length;
     const opening = readOpening(text, tag.index, tagEnd, limit);
     if (!opening) continue;
+    const inCodeBlock = isInCodeBlock(pos, opening.start);
 
     const objectStart = findBodyObject(text, opening.bodyStart, limit);
     const read = objectStart !== -1 && reread > 0 ? readObject(text, objectStart, limit, true) : null;
@@ -314,10 +362,12 @@ export function findTrailerBlocks(text: string): TrailerBlock[] {
       end = opening.fenced ? endAfterClosingFence(text, read.end, limit) : read.end;
     } else {
       if (read) reread -= read.end - objectStart;
+      // Source code that mentions the tag, not a trailer that went wrong.
+      if (opening.inline && inCodeBlock) continue;
       const closing = opening.fenced
         ? findClosingFence(text, opening.bodyStart, limit)
-        : text.indexOf('\n\n', opening.bodyStart);
-      end = closing === -1 ? limit : Math.min(closing, limit);
+        : indexBefore(text, '\n\n', opening.bodyStart, limit);
+      end = closing === -1 ? limit : closing;
     }
     blocks.push({
       tag: tag[0].toLowerCase(),
@@ -532,6 +582,11 @@ function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown
   return usable.length >= (arrayLimit(schema, 'min_length') ?? 0) ? usable : undefined;
 }
 
+function listsItems(value: unknown): boolean {
+  const items: unknown[] = Array.isArray(value) ? value : [value];
+  return items.some((item) => item !== undefined && item !== null && !isPlaceholder(item));
+}
+
 function coerceObject(
   schema: z.ZodObject,
   value: Record<string, unknown>,
@@ -544,14 +599,20 @@ function coerceObject(
   }
 
   const result: Record<string, unknown> = {};
+  let lostSubtasks = false;
   for (const [field, fieldSchema] of Object.entries(schema.shape)) {
     const names = [canonical(field), ...(FIELD_ALIASES[field] ?? [])];
     const exact = Object.hasOwn(value, field) ? value[field] : undefined;
     const raw = exact ?? byName.get(names.find((name) => byName.has(name)) ?? '');
     const coerced = coerce(fieldSchema, raw, field);
     if (coerced !== undefined) result[field] = coerced;
+    if (schema === (TeamPlanSchema as z.ZodObject) && field === 'subtasks') {
+      lostSubtasks = listsItems(raw) && !listsItems(coerced);
+    }
   }
 
+  // A team plan none of whose subtasks can be used no longer says who does what.
+  if (lostSubtasks && result.execution !== 'solo') return undefined;
   if (Object.keys(result).length === 0) return undefined;
   if (deriveMissing) fillDerivable(schema, result, index);
   for (const [field, fieldSchema] of Object.entries(schema.shape)) {
@@ -582,6 +643,20 @@ function fillDerivable(schema: unknown, result: Record<string, unknown>, index: 
   } else if (schema === TeamReviewSchema) {
     result.criticalGap ??= false;
   }
+}
+
+/**
+ * Whether the required fields are named and valued exactly as in `schema`. JSON without a
+ * trailer tag may be a sample from the answer, so it has to look like the trailer as it is.
+ */
+export function hasExactRequiredFields(value: Record<string, unknown>, schema: unknown): boolean {
+  if (!(schema instanceof z.ZodObject)) return false;
+  return Object.entries(schema.shape).every(([field, fieldSchema]) => {
+    const type = fieldSchema as z.ZodType;
+    if (type.safeParse(undefined).success) return true;
+    const own = Object.hasOwn(value, field) ? value[field] : undefined;
+    return type instanceof z.ZodString ? typeof own === 'string' : type.safeParse(own).success;
+  });
 }
 
 /**

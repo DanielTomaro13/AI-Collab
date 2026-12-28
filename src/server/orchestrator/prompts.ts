@@ -6,7 +6,13 @@ import type {
   ProviderId,
   QualityTier,
 } from '../../shared/types.js';
-import { findLooseObjects, findTrailerBlocks, normalizeTrailer, removeSpans } from './trailer-json.js';
+import {
+  findLooseObjects,
+  findTrailerBlocks,
+  hasExactRequiredFields,
+  normalizeTrailer,
+  removeSpans,
+} from './trailer-json.js';
 
 export const PROMPT_BUNDLE_VERSION = 'ai-collab-v1.1.0';
 
@@ -591,7 +597,8 @@ export interface ExtractedVerdict<T> {
  * Extracts the last usable trailer with the given language tag, normalised to `schema`,
  * and removes every trailer block from the display text. A block that cannot be read or
  * validated is removed as well, with `verdict: null`. Without a usable tagged block, the
- * last matching JSON object elsewhere in the reply is accepted. NEVER throws.
+ * last JSON object elsewhere in the reply that has the required fields is accepted. NEVER
+ * throws.
  */
 export function extractFencedTrailer<T>(
   rawText: string,
@@ -612,6 +619,7 @@ export function extractFencedTrailer<T>(
   }
 
   for (const object of findLooseObjects(cleanText).reverse()) {
+    if (!hasExactRequiredFields(object.value, schema)) continue;
     const verdict = normalizeTrailer(object.value, schema, { deriveMissing: false });
     if (verdict) {
       return { cleanText: removeSpans(cleanText, [object]), verdict, rawJson: object.rawJson };
