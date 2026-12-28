@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { TurnAccess } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
@@ -540,9 +541,21 @@ export const GROK_CLOSED_ENV: Record<string, string> = {
   ),
 };
 
-/** Grok writes every turn to disk and has no switch for that. The conversation belongs in one place. */
+function isOwnersGrokHome(dir: string): boolean {
+  try {
+    return dir === fs.realpathSync(path.join(os.homedir(), '.grok'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Grok writes every turn to disk and has no switch for that. The conversation belongs in one place.
+ * When the setting names the owner's own Grok folder, the chats in it are not ours to remove.
+ */
 function removeGrokSessions(grokHomeDir: string, logger?: Logger): void {
   for (const home of [grokHomeDir, path.join(grokHomeDir, 'access')]) {
+    if (isOwnersGrokHome(home)) continue;
     try {
       fs.rmSync(path.join(home, 'sessions'), { recursive: true, force: true });
     } catch (err) {
