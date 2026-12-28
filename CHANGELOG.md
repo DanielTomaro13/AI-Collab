@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wave 3C documentation audit: aligned `README.md`, `docs/phone-tailscale-setup.md`, `docs/architecture.md`, `docs/api-reference.md`, and `docs/troubleshooting.md` with the merged Wave 2A UI. Live Collaborate progress is the **Team progress** card; the **Teamwork** drawer appears after the run finishes. `.env.example` and `docs/adapters.md` already matched `ROUTER_TIMEOUT_MS` / `ROUTER_LLM_ENABLED` and the Auto health/capability contract.
 
 ### Fixed
+- **Mac: answers and project folders work again.** Antigravity's own program refused an option of the app and every answer stopped. Claude could not create its temporary folder. The sandbox kept project folders closed that the owner had opened. All four real programs are now tested on a Mac with every change.
+- Antigravity is told which files a project folder holds, because it can open files but not list them.
+- Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
+- The app asks for Node.js 22.16 or newer. It never started on 22.13 to 22.15.
+- The benchmark repeats a task that the app refused before any model was asked.
 - Retrying a team's final answer, a part, a revision, a review, or a relay step sends that step's real prompt, and a successful retry of the final answer updates the run. Retrying a plan is refused with an explanation.
 - Retries and added agents can be stopped, attachments are sent again with them, and they follow the daily limit for paid API use. A retried team or council step gets the same material as the first time. For a team run made before this update, sending the message again works better than retrying its final answer.
 - A Claude service that is overloaded no longer pauses Claude.
