@@ -1,8 +1,13 @@
 import type { AttachmentInput } from '../../shared/types.js';
 
 const MAX_DIMENSION = 1600;
-const JPEG_QUALITY = 0.84;
-const MAX_BYTES = 4.5 * 1024 * 1024;
+/** Three pictures have to fit into one message, and sent as text they grow by a third. */
+const MAX_BYTES = 1.4 * 1024 * 1024;
+const JPEG_QUALITIES = [0.84, 0.72, 0.5];
+
+function unreadable(file: File): Error {
+  return new Error(`"${file.name}" could not be opened as a picture. Use a JPEG or PNG file.`);
+}
 
 function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -10,15 +15,15 @@ function loadImage(file: File): Promise<HTMLImageElement> {
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl || !dataUrl.startsWith('data:')) {
-        reject(new Error('Could not decode selected image.'));
+        reject(unreadable(file));
         return;
       }
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('Could not decode selected image.'));
+      img.onerror = () => reject(unreadable(file));
       img.src = dataUrl;
     };
-    reader.onerror = () => reject(new Error('Failed to read selected image.'));
+    reader.onerror = () => reject(unreadable(file));
     reader.readAsDataURL(file);
   });
 }
@@ -31,7 +36,7 @@ function blobToBase64(blob: Blob): Promise<string> {
       const commaIdx = result.indexOf(',');
       resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
     };
-    reader.onerror = () => reject(new Error('Failed to read image data.'));
+    reader.onerror = () => reject(new Error('The picture could not be read. Try another one.'));
     reader.readAsDataURL(blob);
   });
 }
@@ -45,7 +50,7 @@ export async function resizeImageFile(file: File): Promise<{
   previewUrl: string;
 }> {
   if (!file.type.startsWith('image/')) {
-    throw new Error('Please choose an image file (PNG, JPEG, WebP, or GIF).');
+    throw unreadable(file);
   }
 
   const img = await loadImage(file);
@@ -63,33 +68,39 @@ export async function resizeImageFile(file: File): Promise<{
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    throw new Error('Canvas 2D context unavailable.');
+    throw new Error('This browser cannot prepare pictures. Send your message without one.');
   }
-  ctx.drawImage(img, 0, 0, width, height);
-
-  const targetMime: AttachmentInput['mimeType'] =
-    file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-
   const toBlob = (mime: string, quality?: number) =>
     new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('Failed to encode resized image.'))),
+        (b) => (b ? resolve(b) : reject(new Error('The picture could not be made smaller. Try another one.'))),
         mime,
         quality
       );
     });
 
-  let blob = await toBlob(targetMime, targetMime === 'image/jpeg' ? JPEG_QUALITY : undefined);
-  let finalMime: AttachmentInput['mimeType'] = targetMime;
-
-  // Fallback to JPEG if PNG is still too large
-  if (blob.size > MAX_BYTES) {
-    blob = await toBlob('image/jpeg', 0.72);
-    finalMime = 'image/jpeg';
+  // PNG keeps the text in a screenshot sharp, but a photo saved as PNG is many times larger.
+  let finalMime: AttachmentInput['mimeType'] = 'image/png';
+  let blob: Blob | null = null;
+  if (file.type === 'image/png') {
+    ctx.drawImage(img, 0, 0, width, height);
+    blob = await toBlob('image/png');
   }
 
-  if (blob.size > MAX_BYTES) {
-    throw new Error('Image is still larger than 4.5 MB after compression.');
+  if (!blob || blob.size > MAX_BYTES) {
+    finalMime = 'image/jpeg';
+    // JPEG has no see-through parts and would turn them black.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    for (const quality of JPEG_QUALITIES) {
+      blob = await toBlob('image/jpeg', quality);
+      if (blob.size <= MAX_BYTES) break;
+    }
+  }
+
+  if (!blob || blob.size > MAX_BYTES) {
+    throw new Error(`"${file.name}" is too large to send. Try a smaller picture or a screenshot of it.`);
   }
 
   const dataBase64 = await blobToBase64(blob);
