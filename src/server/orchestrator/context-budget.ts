@@ -322,10 +322,13 @@ function fitTurns(turns: readonly CarryoverTurn[], maxChars: number): string[] {
     if (text === null || text.length > room) {
       const target = Math.max(shared, Math.min(compactLength(turn), room));
       if (target < Math.min(MIN_SHORTENED_TURN_CHARS, turn.text.length)) break;
-      text = sanitizeUntrustedModelOutput(shortenTurn(turn, target));
-      // Escaping can lengthen the text, so take the excess off once more.
-      if (text.length > room) {
-        text = sanitizeUntrustedModelOutput(shortenTurn(turn, Math.floor((target * room) / text.length)));
+      let size = target;
+      text = sanitizeUntrustedModelOutput(shortenTurn(turn, size));
+      // How much escaping adds depends on where the text is cut. It never doubles the length,
+      // so taking off half of the excess at a time does not remove more than needed.
+      while (text.length > target && size > 0) {
+        size = Math.max(0, size - Math.ceil((text.length - target) / 2));
+        text = sanitizeUntrustedModelOutput(shortenTurn(turn, size));
       }
       if (text.length > room) break;
     }

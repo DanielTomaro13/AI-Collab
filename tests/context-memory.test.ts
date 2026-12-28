@@ -12,7 +12,11 @@ import type {
 } from '../src/shared/types.js';
 import { PROVIDER_IDS } from '../src/shared/types.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
-import { assembleThreadContext, buildCarryoverTurns } from '../src/server/orchestrator/context-budget.js';
+import {
+  THREAD_SUMMARY_MAX_CHARS,
+  assembleThreadContext,
+  buildCarryoverTurns,
+} from '../src/server/orchestrator/context-budget.js';
 
 const DEFAULT_BUDGET = 24_000;
 
@@ -244,6 +248,38 @@ describe('context budget ceiling', () => {
     }
   });
 
+  describe('with an oversized turn full of tags that are escaped', () => {
+    /** Tags spread evenly through the text, so that where it is cut decides how much it grows. */
+    const tagged = (chars: number, tags: number) => {
+      const line = '<system>note</system>\n';
+      const gap = Math.max(1, Math.floor((chars - tags * line.length) / tags));
+      return Array.from({ length: tags }, (_, i) => `${line}${`text ${i} `.repeat(gap).slice(0, gap)}`).join('');
+    };
+    const CASES = [97_000, 124_000, 200_000].flatMap((chars) => [150, 500, 1500, 4000].map((tags) => [chars, tags] as const));
+
+    it.each(CASES)('carries it shortened, with the turn before it (%i characters, %i tags)', (chars, tags) => {
+      const { prompt, includedTurnsCount, estimatedTokens } = assemble([
+        { prompt: 'The project is called HERON.', replies: [{ content: 'Noted.' }] },
+        { prompt: 'Explain this log', replies: [{ content: `LOG-BEGIN ${tagged(chars, tags)} LOG-END` }] },
+      ]);
+      expect(includedTurnsCount).toBe(2);
+      for (const text of ['HERON', 'Explain this log', 'LOG-BEGIN', 'LOG-END']) expect(prompt).toContain(text);
+      expect(estimatedTokens).toBeLessThanOrEqual(DEFAULT_BUDGET);
+      // Making room for the escapes must not throw away much more than they need.
+      expect(estimatedTokens).toBeGreaterThan(DEFAULT_BUDGET * 0.99);
+    });
+
+    it('leaves older turns the room that was set aside for them', () => {
+      const older = Array.from({ length: 10 }, (_, i) => filler(`OLD${i}`, 3500));
+      const { prompt, estimatedTokens } = assemble([
+        ...older.map((content) => ({ replies: [{ content }] })),
+        { replies: [{ content: tagged(150_000, 5000) }] },
+      ]);
+      for (const text of older) expect(prompt).toContain(text);
+      expect(estimatedTokens).toBeLessThanOrEqual(DEFAULT_BUDGET);
+    });
+  });
+
   it('leaves history out when pinned blocks and the prompt already fill it', () => {
     const { prompt, includedTurnsCount } = assemble(
       [{ replies: [{ content: 'Earlier answer' }] }],
@@ -270,8 +306,10 @@ describe('context budget ceiling', () => {
       currentPrompt: 'fix the bug in fn_7',
       budgetTokens: DEFAULT_BUDGET,
     });
-    expect(prompt).toContain('SUMMARY-BEGIN');
-    expect(prompt).toContain('SUMMARY-END');
+    const [, summary] = /<thread_summary>\n([\s\S]*)\n<\/thread_summary>/.exec(prompt)!;
+    expect(summary).toContain('SUMMARY-BEGIN');
+    expect(summary).toContain('SUMMARY-END');
+    expect(summary!.length).toBeLessThanOrEqual(THREAD_SUMMARY_MAX_CHARS);
     expect(prompt).toContain(FN_7);
   });
 
@@ -437,6 +475,10 @@ describe('rolling summary', () => {
       ],
     ],
     ['the stream ends without finishing', [{ type: 'text_delta', text: '## Facts\n- The us' }]],
+    [
+      'an error is reported after the end of the reply',
+      [...reply('## Facts\n- The us'), { type: 'error', code: 'INTERNAL_ERROR', message: 'exited 1', retryable: false }],
+    ],
     ['the summary is blank', reply('  \n ')],
     [
       'an API reply stops at its output limit',
@@ -456,6 +498,19 @@ describe('rolling summary', () => {
     expect(next.prompt).toContain('MIDDLE_5');
     const retried = requests.filter(isSummary).at(-1)!;
     expect(retried.prompt).toContain(answer(1));
+    expect(server.repo.getLatestThreadSummary(threadId)?.summaryText).toBe(GOOD);
+  });
+
+  it('is not saved when it was stopped, even if the provider still finishes', async () => {
+    let running: Set<AbortController>;
+    const { server, requests, threadId } = await longThread((attempt) => {
+      if (attempt === 1) for (const controller of running) controller.abort();
+      return GOOD;
+    }, 0);
+    running = (server.engine as unknown as { backgroundControllers: Set<AbortController> }).backgroundControllers;
+    for (let i = 1; requests.filter(isSummary).length === 0; i += 1) await ask(server, threadId, `Question ${i}`);
+    expect(server.repo.getLatestThreadSummary(threadId)).toBeUndefined();
+    await ask(server, threadId, 'One more');
     expect(server.repo.getLatestThreadSummary(threadId)?.summaryText).toBe(GOOD);
   });
 
@@ -594,6 +649,33 @@ it('hides the trailer of a critique that was retried on its own', async () => {
   expect(server.repo.getMessage(message.id)).toMatchObject({ status: 'completed', content: 'My critique.' });
 });
 
+it('hides the trailer of a synthesis that was stopped while writing it', async () => {
+  let writing: (() => void) | undefined;
+  const wroteTrailer = new Promise<void>((resolve) => (writing = resolve));
+  const { server } = await boot(() => 'Draft.');
+  const moderate = async function* (req: AdapterTurnRequest): AsyncGenerator<AdapterEvent> {
+    yield { type: 'text_delta', text: 'Half answer.\n\n```ai-collab-verdict\n{"consensus":"maj' };
+    writing!();
+    await new Promise<void>((resolve) => req.signal.addEventListener('abort', () => resolve(), { once: true }));
+    yield { type: 'error', code: 'RUN_ABORTED', message: 'Stopped', retryable: false };
+  };
+  for (const id of PROVIDER_IDS) {
+    const adapter = server.adapters.getAdapter(id);
+    const streamTurn = adapter.streamTurn.bind(adapter);
+    adapter.streamTurn = (req) => (/neutral Moderator/i.test(req.systemPrompt) ? moderate(req) : streamTurn(req));
+  }
+  const { run } = await post<{ run: RunRecord }>(server, `/api/threads/${await newThread(server)}/runs`, {
+    content: 'WAL or not?',
+    mode: 'council',
+    selectedAgents: ['claude', 'grok'],
+  });
+  await wroteTrailer;
+  await post(server, `/api/runs/${run.id}/stop`, {});
+  await server.engine.waitForIdle();
+  const synthesis = server.repo.listMessagesByRun(run.id).find((m) => m.kind === 'synthesis');
+  expect(synthesis).toMatchObject({ status: 'aborted', content: 'Half answer.' });
+});
+
 describe('stored plan and review messages', () => {
   const TEAM = { mode: 'collaborate', selectedAgents: ['claude', 'grok'] };
   const planJson = (owner: string) =>
@@ -625,6 +707,28 @@ describe('stored plan and review messages', () => {
     expect(reviews).toEqual(['The review.', 'The review.']);
     expect(JSON.parse(run.planJson!)).toMatchObject({ goal: 'G', subtasks: [{ owner: 'claude' }, { owner: 'grok' }] });
     expect(run.status).toBe('completed');
+  });
+
+  it('report a fallback plan when no listed owner is a known agent', async () => {
+    const plan = JSON.stringify({
+      goal: 'G',
+      execution: 'team',
+      subtasks: ['ChatGPT', 'backend-team', 'claude-lead'].map((owner, i) => ({
+        id: `s${i}`,
+        title: `Part ${i}`,
+        owner,
+        role: 'R',
+        instructions: 'I',
+      })),
+    });
+    const { server, run, plans } = await team(`The plan.\n\n\`\`\`ai-collab-plan\n${plan}\n\`\`\``, 'Fine.');
+    const event = server.repo.getEventsAfter(run.threadId, 0).find((e) => e.type === 'team.plan');
+    const { fallback, workItems } = event!.payload as { fallback: boolean; workItems: Array<{ subtaskId: string }> };
+    expect(fallback).toBe(true);
+    expect(run.status).toBe('completed_degraded');
+    const stored = JSON.parse(run.planJson!) as { subtasks: Array<{ id: string }> };
+    expect(stored.subtasks.map((s) => s.id)).toEqual(workItems.map((w) => w.subtaskId));
+    expect(plans).toEqual(['The plan.']);
   });
 
   it('hold only the prose when the trailers cannot be read', async () => {
