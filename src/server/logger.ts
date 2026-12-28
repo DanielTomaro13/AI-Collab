@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LogLevel } from './config.js';
+import { redactSecrets } from './hooks/secret-guard.js';
 
 export type { LogLevel };
 
@@ -51,7 +52,7 @@ export function redactString(str: string): string {
   for (const { pattern, replacement } of SECRET_VALUE_PATTERNS) {
     out = out.replace(pattern, replacement);
   }
-  return out;
+  return redactSecrets(out).redactedText;
 }
 
 const HOME_DIR_PATH_RE = /\/(?:Users|home)\/[^\s/:\'"]+/g;

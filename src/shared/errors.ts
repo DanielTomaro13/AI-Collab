@@ -146,7 +146,7 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
     case ERROR_CODES.BUDGET_EXCEEDED:
       return 'Your spending limit is reached. To allow more, raise MAX_RUN_COST_USD or MAX_DAILY_COST_USD in .env on your Mac.';
     case ERROR_CODES.SECRET_DETECTED:
-      return 'Your message looked like it contained an API key or private key and was blocked before leaving your Mac.';
+      return 'Take it out and send the text again. If it is not a real key or password, change it a little. SECRET_GUARD_MODE in .env sets what happens with such text.';
     default:
       return 'Tap Retry. If it keeps happening, run `npm run doctor` on your Mac.';
   }
