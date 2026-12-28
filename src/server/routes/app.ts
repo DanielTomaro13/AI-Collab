@@ -1609,7 +1609,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       message: result.message,
       decisionCard: result.decisionCard,
       ...(result.triggeredRun ? { run: result.triggeredRun } : {}),
-      ...(result.briefMd !== undefined ? { briefMd: result.briefMd } : {}),
+      ...(result.briefMd !== undefined
+        ? { briefMd: result.briefMd, previousBriefMd: result.previousBriefMd }
+        : {}),
     });
   });
 

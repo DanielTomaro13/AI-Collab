@@ -2053,6 +2053,13 @@ export class Repository {
       }
 
       const card = parsed.data.decision_card;
+      if (card.resolvedOptionId) {
+        throw new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'This was already decided.',
+          status: 409,
+        });
+      }
       const option = card.options.find((opt) => opt.id === optionId);
       if (!option) {
         throw new AppError({
