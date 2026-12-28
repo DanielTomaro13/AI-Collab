@@ -39,12 +39,14 @@ const DEFAULT_MOCK_MODELS: Record<ProviderId, { fast: string; deep: string }> = 
   antigravity: { fast: 'mock-agy-fast', deep: 'mock-agy-deep' },
   claude: { fast: 'mock-claude-fast', deep: 'mock-claude-deep' },
   grok: { fast: 'mock-grok-fast', deep: 'mock-grok-deep' },
+  codex: { fast: 'mock-codex-fast', deep: 'mock-codex-deep' },
 };
 
 const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
   antigravity: 'Antigravity',
   claude: 'Claude',
   grok: 'Grok',
+  codex: 'ChatGPT',
 };
 
 const NON_RETRYABLE_ERRORS = new Set<string>([
@@ -713,6 +715,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: opts.supportsImages ?? true,
       supportsJsonSchema: opts.supportsJsonSchema ?? true,
+      access: { web: true, files: true },
       models: {
         fast: models.fast,
         deep: models.deep,
@@ -806,6 +809,20 @@ export class MockProviderAdapter implements ProviderAdapter {
         };
         return;
       }
+    }
+
+    if (req.access?.projectDir) {
+      yield { type: 'activity', activity: { kind: 'read_file', detail: 'README.md', outcome: 'used' } };
+    }
+    if (req.access?.web) {
+      yield {
+        type: 'activity',
+        activity: { kind: 'web_search', detail: 'mock search', outcome: 'used' },
+      };
+      yield {
+        type: 'citation',
+        citation: { url: `https://example.com/${this.id}`, title: `Mock source for ${this.id}` },
+      };
     }
 
     const failCode = this.faultOpts.failWithCode;

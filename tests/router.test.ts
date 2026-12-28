@@ -58,6 +58,7 @@ async function boot(opts?: {
       antigravity: { delayMs: 2, chunkSize: 48 },
       claude: { delayMs: 2, chunkSize: 48 },
       grok: { delayMs: 2, chunkSize: 48 },
+      codex: { ready: false },
     },
   });
   return {
@@ -66,6 +67,7 @@ async function boot(opts?: {
       antigravity: server.adapters.getAdapter('antigravity') as MockProviderAdapter,
       claude: server.adapters.getAdapter('claude') as MockProviderAdapter,
       grok: server.adapters.getAdapter('grok') as MockProviderAdapter,
+      codex: server.adapters.getAdapter('codex') as MockProviderAdapter,
     },
   };
 }

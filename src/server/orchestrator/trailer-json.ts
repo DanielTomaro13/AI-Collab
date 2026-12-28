@@ -450,6 +450,9 @@ const PROVIDER_ALIASES = new Map<string, ProviderId>([
   ['agy', 'antigravity'],
   ['gemini', 'antigravity'],
   ['google antigravity', 'antigravity'],
+  ['chatgpt', 'codex'],
+  ['openai', 'codex'],
+  ['gpt', 'codex'],
 ]);
 
 const FIELD_ALIASES: Record<string, readonly string[]> = {

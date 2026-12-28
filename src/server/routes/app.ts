@@ -4,10 +4,13 @@ import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
+import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
 import {
   AttachmentInputSchema,
   CouncilConfigSchema,
+  MAX_AGENTS_PER_RUN,
+  PlanCheckSchema,
   ProviderIdSchema,
   QualityTierSchema,
   RelayStepConfigSchema,
@@ -18,6 +21,7 @@ import {
   type RunRoundRecord,
   type ThreadRecord,
 } from '../../shared/types.js';
+import { assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
@@ -127,7 +131,7 @@ const UpdateProfileSchema = z.object({
 
 const CreateThreadSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
-  defaultAgents: z.array(ProviderIdSchema).min(1).max(3).optional(),
+  defaultAgents: z.array(ProviderIdSchema).min(1).max(MAX_AGENTS_PER_RUN).optional(),
   defaultMode: RunModeSchema.optional(),
   defaultQuality: QualityTierSchema.optional(),
   councilConfig: CouncilConfigSchema.partial().optional(),
@@ -136,11 +140,13 @@ const CreateThreadSchema = z.object({
   profileId: z.string().min(1).max(128).nullable().optional(),
   useUserProfile: z.boolean().optional(),
   workspaceId: z.string().min(1).max(128).nullable().optional(),
+  webAccess: z.boolean().optional(),
+  planCheck: PlanCheckSchema.optional(),
 });
 
 const UpdateThreadSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
-  defaultAgents: z.array(ProviderIdSchema).min(1).max(3).optional(),
+  defaultAgents: z.array(ProviderIdSchema).min(1).max(MAX_AGENTS_PER_RUN).optional(),
   defaultMode: RunModeSchema.optional(),
   defaultQuality: QualityTierSchema.optional(),
   councilConfig: CouncilConfigSchema.optional(),
@@ -150,6 +156,8 @@ const UpdateThreadSchema = z.object({
   pinned: z.boolean().optional(),
   archived: z.boolean().optional(),
   workspaceId: z.string().min(1).max(128).nullable().optional(),
+  webAccess: z.boolean().optional(),
+  planCheck: PlanCheckSchema.optional(),
 });
 
 const UpdateBriefSchema = z.object({
@@ -167,7 +175,7 @@ const StartRunSchema = z
     prompt: z.string().max(100_000).optional(),
     mode: RunModeSchema.optional(),
     quality: QualityTierSchema.optional(),
-    selectedAgents: z.array(ProviderIdSchema).min(1).max(3).optional(),
+    selectedAgents: z.array(ProviderIdSchema).min(1).max(MAX_AGENTS_PER_RUN).optional(),
     councilConfig: CouncilConfigSchema.partial().optional(),
     relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
     routing: RoutingPolicySchema.optional(),
@@ -267,7 +275,7 @@ const PushUnsubscribeSchema = z.object({
 
 const ShortcutsAskSchema = z.object({
   prompt: z.string().trim().min(1).max(50_000),
-  agents: z.array(ProviderIdSchema).min(1).max(3).optional(),
+  agents: z.array(ProviderIdSchema).min(1).max(MAX_AGENTS_PER_RUN).optional(),
   mode: RunModeSchema.optional(),
   quality: QualityTierSchema.optional(),
   title: z.string().trim().min(1).max(160).optional(),
@@ -789,6 +797,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       defaultAgents: body.agents,
       defaultMode: body.mode,
       defaultQuality: body.quality,
+      // Nobody is watching an automated run, so it must not wait for a plan to be approved.
+      planCheck: 'never',
     });
 
     const omitRouting = body.mode === undefined && body.agents === undefined;
@@ -961,6 +971,27 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   });
 
   // ---------------------------------------------------------------------------
+  // What agents may use. Project folders are added on the Mac only (`npm run projects`),
+  // so there is deliberately no route that takes a path.
+  // ---------------------------------------------------------------------------
+
+  app.get('/api/access', authed, (c) => c.json(getAccessOverview({ repo, adapters, config })));
+
+  app.put('/api/access/:provider', authed, async (c) => {
+    const parsedId = ProviderIdSchema.safeParse(c.req.param('provider'));
+    if (!parsedId.success) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Unknown provider.',
+        status: 400,
+      });
+    }
+    const patch = await parseJsonBody(c, AccessLimitPatchSchema);
+    repo.setAccessLimit(parsedId.data, { ...repo.getAccessLimit(parsedId.data), ...patch });
+    return c.json(getAccessOverview({ repo, adapters, config }));
+  });
+
+  // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
   // ---------------------------------------------------------------------------
 
@@ -1050,6 +1081,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       body.briefMd !== undefined
         ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
         : undefined;
+    assertProjectExists(repo, body.workspaceId);
     const thread = repo.createThread({
       ...body,
       ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
@@ -1090,6 +1122,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.patch('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
     const body = await parseJsonBody(c, UpdateThreadSchema);
+    assertProjectExists(repo, body.workspaceId);
     const thread = repo.updateThread(id, body);
     if (!thread) {
       throw new AppError({

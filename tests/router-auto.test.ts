@@ -234,6 +234,7 @@ async function boot(env: Record<string, string> = {}): Promise<{
       antigravity: { delayMs: 2, chunkSize: 48 },
       claude: { delayMs: 2, chunkSize: 48 },
       grok: { delayMs: 2, chunkSize: 48 },
+      codex: { ready: false },
     },
   });
   const classifierRequests: AdapterTurnRequest[] = [];

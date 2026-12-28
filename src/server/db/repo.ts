@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { SQLInputValue } from 'node:sqlite';
 import {
   CouncilConfigSchema,
+  PlanCheckSchema,
   SynthesisVerdictSchema,
   type AttachmentRecord,
   type CircuitState,
@@ -10,6 +11,7 @@ import {
   type MessageKind,
   type MessageRecord,
   type MessageStatus,
+  type PlanCheck,
   type ProfileRecord,
   type ProviderId,
   type QualityTier,
@@ -26,7 +28,14 @@ import {
   type WorkItemRecord,
   type WorkItemStatus,
 } from '../../shared/types.js';
+import {
+  DEFAULT_ACCESS_LIMITS,
+  type AgentAccess,
+  type Citation,
+  type ToolActivity,
+} from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import type { UsageWindow } from '../../shared/usage.js';
 import type { DbClient } from './client.js';
 
 // =============================================================================
@@ -58,6 +67,14 @@ export interface ThreadSummaryRecord {
   coversUntilRunId: string | null;
   summaryText: string;
   tokenEstimate: number;
+  createdAt: number;
+}
+
+/** A folder the owner registered on the Mac for agents to read. */
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  path: string;
   createdAt: number;
 }
 
@@ -149,6 +166,8 @@ export interface CreateThreadInput {
   profileId?: string | null;
   useUserProfile?: boolean;
   workspaceId?: string | null;
+  webAccess?: boolean;
+  planCheck?: PlanCheck;
 }
 
 export interface UpdateThreadInput {
@@ -163,6 +182,8 @@ export interface UpdateThreadInput {
   pinned?: boolean;
   archived?: boolean;
   workspaceId?: string | null;
+  webAccess?: boolean;
+  planCheck?: PlanCheck;
 }
 
 export interface CreateRunInput {
@@ -236,6 +257,8 @@ export interface FinalizeMessageInput {
   ttftMs?: number | null;
   latencyMs?: number | null;
   estimatedCostUsd?: number | null;
+  citations?: Citation[];
+  activity?: ToolActivity[];
 }
 
 export interface CreateAttachmentInput {
@@ -333,6 +356,8 @@ interface ThreadRow {
   archived: number;
   last_read_seq: number;
   workspace_id: string | null;
+  web_access: number;
+  plan_check: string;
   created_at: number;
   updated_at: number;
 }
@@ -419,6 +444,8 @@ interface MessageRow {
   ttft_ms: number | null;
   latency_ms: number | null;
   estimated_cost_usd: number | null;
+  citations_json: string | null;
+  activity_json: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -574,6 +601,8 @@ function mapThread(row: ThreadRow): ThreadRecord {
     archived: row.archived === 1,
     lastReadSeq: row.last_read_seq,
     workspaceId: row.workspace_id,
+    webAccess: row.web_access === 1,
+    planCheck: PlanCheckSchema.catch('deep').parse(row.plan_check),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -659,6 +688,8 @@ function mapMessage(row: MessageRow): MessageRecord {
     ttftMs: row.ttft_ms,
     latencyMs: row.latency_ms,
     estimatedCostUsd: row.estimated_cost_usd,
+    citations: safeJsonParse<Citation[]>(row.citations_json, []),
+    activity: safeJsonParse<ToolActivity[]>(row.activity_json, []),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -877,14 +908,16 @@ export class Repository {
     const profileId = input.profileId ?? null;
     const useUserProfile = input.useUserProfile ?? true;
     const workspaceId = input.workspaceId ?? null;
+    const webAccess = input.webAccess ?? false;
+    const planCheck = input.planCheck ?? 'deep';
 
     this.db.run(
       `INSERT INTO threads (
          id, title, default_agents, default_mode, default_quality,
          council_config, relay_config, brief_md, brief_updated_at,
          profile_id, use_user_profile, pinned, archived, last_read_seq,
-         workspace_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)`,
+         workspace_id, web_access, plan_check, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`,
       id,
       title,
       JSON.stringify(defaultAgents),
@@ -897,6 +930,8 @@ export class Repository {
       profileId,
       useUserProfile ? 1 : 0,
       workspaceId,
+      webAccess ? 1 : 0,
+      planCheck,
       now,
       now,
     );
@@ -917,6 +952,8 @@ export class Repository {
       archived: false,
       lastReadSeq: 0,
       workspaceId,
+      webAccess,
+      planCheck,
       createdAt: now,
       updatedAt: now,
     };
@@ -1029,6 +1066,8 @@ export class Repository {
       pinned: patch.pinned !== undefined ? patch.pinned : existing.pinned,
       archived: patch.archived !== undefined ? patch.archived : existing.archived,
       workspaceId: patch.workspaceId !== undefined ? patch.workspaceId : existing.workspaceId,
+      webAccess: patch.webAccess ?? existing.webAccess,
+      planCheck: patch.planCheck ?? existing.planCheck,
       updatedAt: now,
     };
 
@@ -1036,7 +1075,7 @@ export class Repository {
       `UPDATE threads SET
          title = ?, default_agents = ?, default_mode = ?, default_quality = ?,
          council_config = ?, relay_config = ?, profile_id = ?, use_user_profile = ?,
-         pinned = ?, archived = ?, workspace_id = ?, updated_at = ?
+         pinned = ?, archived = ?, workspace_id = ?, web_access = ?, plan_check = ?, updated_at = ?
        WHERE id = ?`,
       next.title,
       JSON.stringify(next.defaultAgents),
@@ -1049,6 +1088,8 @@ export class Repository {
       next.pinned ? 1 : 0,
       next.archived ? 1 : 0,
       next.workspaceId,
+      next.webAccess ? 1 : 0,
+      next.planCheck,
       now,
       id,
     );
@@ -1646,6 +1687,8 @@ export class Repository {
       ttftMs: null,
       latencyMs: null,
       estimatedCostUsd: null,
+      citations: [],
+      activity: [],
       createdAt: now,
       updatedAt: now,
     };
@@ -1751,6 +1794,8 @@ export class Repository {
           input.estimatedCostUsd !== undefined
             ? input.estimatedCostUsd
             : existing.estimatedCostUsd,
+        citations: input.citations ?? existing.citations,
+        activity: input.activity ?? existing.activity,
         updatedAt: now,
       };
 
@@ -1759,7 +1804,7 @@ export class Repository {
            status = ?, content = ?, thinking = ?, parsed_verdict_json = ?,
            error_code = ?, error_detail = ?, input_tokens = ?, output_tokens = ?,
            cached_tokens = ?, ttft_ms = ?, latency_ms = ?, estimated_cost_usd = ?,
-           updated_at = ?
+           citations_json = ?, activity_json = ?, updated_at = ?
          WHERE id = ?`,
         next.status,
         next.content,
@@ -1773,6 +1818,8 @@ export class Repository {
         next.ttftMs,
         next.latencyMs,
         next.estimatedCostUsd,
+        next.citations.length > 0 ? JSON.stringify(next.citations) : null,
+        next.activity.length > 0 ? JSON.stringify(next.activity) : null,
         now,
         id,
       );
@@ -1794,6 +1841,89 @@ export class Repository {
       id,
     );
     return { ...existing, starred, updatedAt: now };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Access limits, project folders and plan usage
+  // ---------------------------------------------------------------------------
+
+  getAccessLimit(provider: ProviderId): AgentAccess {
+    const row = this.db.get<{ web: number; files: number }>(
+      'SELECT web, files FROM provider_access WHERE provider = ?',
+      provider,
+    );
+    return row
+      ? { web: row.web === 1, files: row.files === 1 }
+      : { ...DEFAULT_ACCESS_LIMITS[provider] };
+  }
+
+  setAccessLimit(provider: ProviderId, limit: AgentAccess): void {
+    this.db.run(
+      `INSERT INTO provider_access (provider, web, files, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(provider) DO UPDATE SET web = excluded.web, files = excluded.files,
+         updated_at = excluded.updated_at`,
+      provider,
+      limit.web ? 1 : 0,
+      limit.files ? 1 : 0,
+      Date.now(),
+    );
+  }
+
+  createProject(input: { name: string; path: string }): ProjectRecord {
+    const project = { id: crypto.randomUUID(), ...input, createdAt: Date.now() };
+    this.db.run(
+      'INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)',
+      project.id,
+      project.name,
+      project.path,
+      project.createdAt,
+    );
+    return project;
+  }
+
+  getProject(id: string): ProjectRecord | undefined {
+    return this.db.get<ProjectRecord>(
+      'SELECT id, name, path, created_at AS createdAt FROM projects WHERE id = ?',
+      id,
+    );
+  }
+
+  listProjects(): ProjectRecord[] {
+    return this.db.all<ProjectRecord>(
+      'SELECT id, name, path, created_at AS createdAt FROM projects ORDER BY name COLLATE NOCASE, id',
+    );
+  }
+
+  /** Conversations that used the folder keep working, without file access. */
+  deleteProject(id: string): boolean {
+    return this.db.transaction(() => {
+      this.db.run('UPDATE threads SET workspace_id = NULL WHERE workspace_id = ?', id);
+      return this.db.run('DELETE FROM projects WHERE id = ?', id).changes > 0;
+    });
+  }
+
+  upsertUsageWindow(provider: ProviderId, window: UsageWindow): void {
+    this.db.run(
+      `INSERT INTO provider_usage (provider, window_key, label, utilization, resets_at_ms, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(provider, window_key) DO UPDATE SET label = excluded.label,
+         utilization = excluded.utilization, resets_at_ms = excluded.resets_at_ms,
+         updated_at = excluded.updated_at`,
+      provider,
+      window.key,
+      window.label,
+      window.utilization,
+      window.resetsAtMs,
+      window.updatedAt,
+    );
+  }
+
+  listUsageWindows(provider: ProviderId): UsageWindow[] {
+    return this.db.all<UsageWindow>(
+      `SELECT window_key AS key, label, utilization, resets_at_ms AS resetsAtMs, updated_at AS updatedAt
+       FROM provider_usage WHERE provider = ? ORDER BY window_key`,
+      provider,
+    );
   }
 
   resolveDecisionCard(

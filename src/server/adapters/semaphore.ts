@@ -51,6 +51,7 @@ export class ProviderSemaphore {
     antigravity: 0,
     claude: 0,
     grok: 0,
+    codex: 0,
   };
   private globalActive = 0;
   private readonly waitQueue: Waiter[] = [];
@@ -65,6 +66,7 @@ export class ProviderSemaphore {
       ),
       claude: PositiveIntSchema.parse(opts.perProviderLimits?.claude ?? this.maxPerProvider),
       grok: PositiveIntSchema.parse(opts.perProviderLimits?.grok ?? this.maxPerProvider),
+      codex: PositiveIntSchema.parse(opts.perProviderLimits?.codex ?? this.maxPerProvider),
     };
   }
 

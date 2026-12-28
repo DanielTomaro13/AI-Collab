@@ -251,6 +251,7 @@ describe('Layer 4: API, SSE, Shortcuts & Concurrency Integration', () => {
         antigravity: { delayMs: 4, chunkSize: 36 },
         claude: { delayMs: 4, chunkSize: 36 },
         grok: { delayMs: 4, chunkSize: 36 },
+        codex: { ready: false },
       },
     });
 

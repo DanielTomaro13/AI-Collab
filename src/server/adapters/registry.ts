@@ -23,6 +23,7 @@ import {
   parseClaudeNdjsonLine,
   type StreamTurnRuntimeOptions,
 } from './claude.js';
+import { CodexCliAdapter } from './codex.js';
 import { GrokApiAdapter, GrokCliAdapter, parseGrokNdjsonLine } from './grok.js';
 import { MockProviderAdapter, type MockFaultOptions } from './mock.js';
 import { ProviderSemaphore, type SemaphoreStats } from './semaphore.js';
@@ -105,6 +106,9 @@ export class AdapterRegistry implements AdapterRegistryLike {
       grok:
         opts.primaryOverrides?.grok ??
         this.buildPrimaryAdapter('grok', opts.mockOptions?.grok),
+      codex:
+        opts.primaryOverrides?.codex ??
+        this.buildPrimaryAdapter('codex', opts.mockOptions?.codex),
     };
 
     this.apiFallbackAdapters = {
@@ -120,6 +124,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         opts.apiFallbackOverrides?.grok !== undefined
           ? opts.apiFallbackOverrides.grok
           : this.buildApiFallbackAdapter('grok'),
+      codex: opts.apiFallbackOverrides?.codex ?? null,
     };
   }
 
@@ -147,6 +152,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
           return new AntigravityApiAdapter(this.config, this.logger);
         case 'grok':
           return new GrokApiAdapter(this.config, this.logger);
+        case 'codex':
+          break;
       }
     }
 
@@ -157,6 +164,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
         return new AntigravityCliAdapter(this.config, this.logger);
       case 'grok':
         return new GrokCliAdapter(this.config, this.logger);
+      case 'codex':
+        return new CodexCliAdapter(this.config, this.logger);
     }
   }
 
@@ -171,6 +180,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
         return new AntigravityApiAdapter(this.config, this.logger);
       case 'grok':
         return new GrokApiAdapter(this.config, this.logger);
+      case 'codex':
+        return null;
     }
   }
 

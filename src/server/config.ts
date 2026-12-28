@@ -32,6 +32,7 @@ export interface AppPaths {
   grokHomeDir: string;
   claudeHomeDir: string;
   antigravityHomeDir: string;
+  codexHomeDir: string;
   vapidPath: string;
   cliTokenPath: string;
   pidLockPath: string;
@@ -235,6 +236,14 @@ const EnvSchema = z.object({
   GROK_MODEL_DEEP: SafeModelIdSchema.default('grok-4.6'),
   XAI_API_KEY: OptionalNonEmptyStringSchema,
 
+  CODEX_TRANSPORT: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.enum(['cli', 'mock']).optional(),
+  ),
+  CODEX_BIN: SafeBinarySchema.default('codex'),
+  CODEX_MODEL_FAST: SafeModelIdSchema.default('default'),
+  CODEX_MODEL_DEEP: SafeModelIdSchema.default('default'),
+
   AUTO_API_FALLBACK: BooleanEnvSchema.default(false),
   MAX_CONCURRENT_CHILDREN: z.coerce.number().int().min(1).max(32).default(6),
   MAX_CONCURRENT_PER_PROVIDER: z.coerce.number().int().min(1).max(16).default(2),
@@ -314,6 +323,9 @@ export function loadConfig(
     'GROK_BIN',
     'GROK_MODEL_FAST',
     'GROK_MODEL_DEEP',
+    'CODEX_BIN',
+    'CODEX_MODEL_FAST',
+    'CODEX_MODEL_DEEP',
     'AUTO_API_FALLBACK',
     'MAX_CONCURRENT_CHILDREN',
     'MAX_CONCURRENT_PER_PROVIDER',
@@ -374,6 +386,7 @@ export function loadConfig(
       : path.join(dataDir, 'grok-home'),
     claudeHomeDir: path.join(dataDir, 'claude-home'),
     antigravityHomeDir: path.join(dataDir, 'antigravity-home'),
+    codexHomeDir: path.join(dataDir, 'codex-home'),
     vapidPath: path.join(dataDir, 'vapid.json'),
     cliTokenPath: path.join(dataDir, 'cli-token'),
     pidLockPath: path.join(dataDir, 'server.pid'),
@@ -412,6 +425,17 @@ export function loadConfig(
         deep: env.GROK_MODEL_DEEP,
       },
       apiKey: env.XAI_API_KEY ?? null,
+    },
+    codex: {
+      id: 'codex',
+      // There is no paid-API adapter for ChatGPT, so it follows the default only when that is not `api`.
+      transport: env.CODEX_TRANSPORT ?? (defaultTransport === 'mock' ? 'mock' : 'cli'),
+      bin: env.CODEX_BIN,
+      models: {
+        fast: env.CODEX_MODEL_FAST,
+        deep: env.CODEX_MODEL_DEEP,
+      },
+      apiKey: null,
     },
   };
 

@@ -320,6 +320,8 @@ function resolveSiblingDenyDirs(
       return [claudeDir, antigravityDir];
     case 'antigravity':
       return [claudeDir, grokDir];
+    case 'codex':
+      return [claudeDir, grokDir];
   }
 }
 
@@ -331,6 +333,8 @@ function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, grokD
       return canonicalizePath(path.join(realHomeDir, '.antigravity'));
     case 'grok':
       return grokDir;
+    case 'codex':
+      return canonicalizePath(path.join(realHomeDir, '.codex'));
   }
 }
 

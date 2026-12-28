@@ -21,6 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "projects": "tsx --disable-warning=ExperimentalWarning scripts/projects.ts",
     "doctor": "tsx --disable-warning=ExperimentalWarning scripts/doctor.ts",
     "auth:pair": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts pair",
     "auth:revoke": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts revoke-all",

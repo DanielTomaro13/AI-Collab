@@ -69,6 +69,8 @@ function makeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord {
     archived: false,
     lastReadSeq: 0,
     workspaceId: null,
+    webAccess: false,
+    planCheck: 'deep',
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -129,6 +131,8 @@ function makeMessage(overrides: Partial<MessageRecord> = {}): MessageRecord {
     ttftMs: null,
     latencyMs: null,
     estimatedCostUsd: null,
+    citations: [],
+    activity: [],
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -194,14 +198,15 @@ describe('parseMentions', () => {
     expect(res.hadAll).toBe(false);
   });
 
-  it('expands @all into all three providers in canonical order without duplicates', () => {
+  it('expands @all into every provider in canonical order without duplicates', () => {
     const res = parseMentions('Hey @grok and @ALL, weigh in on this.');
     expect(res.hadAll).toBe(true);
-    expect(res.mentionedAgents).toEqual(['grok', 'antigravity', 'claude']);
+    expect(res.mentionedAgents).toEqual(['grok', 'antigravity', 'claude', 'codex']);
 
     const onlyAll = parseMentions('@All please review.');
     expect(onlyAll.hadAll).toBe(true);
-    expect(onlyAll.mentionedAgents).toEqual(['antigravity', 'claude', 'grok']);
+    expect(onlyAll.mentionedAgents).toEqual(['antigravity', 'claude', 'grok', 'codex']);
+    expect(parseMentions('@chatgpt and @codex, please').mentionedAgents).toEqual(['codex']);
   });
 
   it('returns null mentionedAgents when no valid agent mentions exist', () => {

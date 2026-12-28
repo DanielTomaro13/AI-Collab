@@ -55,7 +55,9 @@ interface LogEntry {
   fields: Record<string, unknown>;
 }
 
-function setup(provider: ProviderId, cliBody: string, env: Record<string, string> = {}) {
+type OriginalProvider = Exclude<ProviderId, 'codex'>;
+
+function setup(provider: OriginalProvider, cliBody: string, env: Record<string, string> = {}) {
   const root = makeTempDir();
   const bin = writeFakeCli(root, provider, cliBody);
   const binKey = { claude: 'CLAUDE_BIN', antigravity: 'ANTIGRAVITY_BIN', grok: 'GROK_BIN' }[provider];
@@ -259,7 +261,7 @@ describe('Grok streaming-json parsing', () => {
 
 describe('CLI turn that exits cleanly without an answer', () => {
   const cases: Array<{
-    provider: ProviderId;
+    provider: OriginalProvider;
     unrecognised: Record<string, unknown>;
     blank: Record<string, unknown>[];
     finalOnly: Record<string, unknown>[];
@@ -361,7 +363,7 @@ describe('CLI turn that exits cleanly without an answer', () => {
   }
 
   it('applies to the API transports too', async () => {
-    const streams: Record<ProviderId, { key: string; empty: unknown[]; text: unknown[] }> = {
+    const streams: Record<OriginalProvider, { key: string; empty: unknown[]; text: unknown[] }> = {
       claude: {
         key: 'ANTHROPIC_API_KEY',
         empty: [{ type: 'message_start', message: { usage: { input_tokens: 3 } } }],
@@ -424,12 +426,12 @@ describe('model that ends its reply without an answer', () => {
     GEMINI_API_KEY: 'placeholder-key',
     XAI_API_KEY: 'placeholder-key',
   };
-  const OUT_OF_ROOM: Record<ProviderId, unknown> = {
+  const OUT_OF_ROOM: Record<OriginalProvider, unknown> = {
     claude: { type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 40 } },
     antigravity: { candidates: [{ finishReason: 'MAX_TOKENS' }] },
     grok: { choices: [{ finish_reason: 'length' }] },
   };
-  const DECLINED: Record<ProviderId, unknown[]> = {
+  const DECLINED: Record<OriginalProvider, unknown[]> = {
     claude: [{ type: 'message_delta', delta: { stop_reason: 'refusal' } }],
     antigravity: [
       { candidates: [{ finishReason: 'SAFETY' }] },

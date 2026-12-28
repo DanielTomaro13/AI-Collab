@@ -65,6 +65,7 @@ async function boot(opts?: {
       antigravity: { delayMs: 3, chunkSize: 40 },
       claude: { delayMs: 3, chunkSize: 40 },
       grok: { delayMs: 3, chunkSize: 40 },
+      codex: { ready: false },
     },
   });
   return {
@@ -73,6 +74,7 @@ async function boot(opts?: {
       antigravity: server.adapters.getAdapter('antigravity') as MockProviderAdapter,
       claude: server.adapters.getAdapter('claude') as MockProviderAdapter,
       grok: server.adapters.getAdapter('grok') as MockProviderAdapter,
+      codex: server.adapters.getAdapter('codex') as MockProviderAdapter,
     },
   };
 }
@@ -419,6 +421,7 @@ describe('Wave 3A routing, auth, and collaborate bounds', () => {
         antigravity: server.adapters.getAdapter('antigravity') as MockProviderAdapter,
         claude: server.adapters.getAdapter('claude') as MockProviderAdapter,
         grok: server.adapters.getAdapter('grok') as MockProviderAdapter,
+        codex: server.adapters.getAdapter('codex') as MockProviderAdapter,
       })) {
         adapter.setFaultOptions({ delayMs: 25, chunkSize: 20 });
       }
@@ -523,8 +526,12 @@ describe('Wave 3A SQLite backup and restore', () => {
     fs.copyFileSync(path.join(src, '002_active_run_paused.sql'), path.join(migDir, '002_active_run_paused.sql'));
     const oldPath = path.join(dir, 'old-002.db');
     const old = new DbClient(oldPath, { migrationsDir: migDir });
-    const oldRepo = new Repository(old);
-    const oldThread = oldRepo.createThread({ title: 'Pre Wave 1' });
+    // Written the way that version did, before the newer columns existed.
+    const oldThread = { id: 'legacy-thread' };
+    old.run(
+      'INSERT INTO threads (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      oldThread.id, 'Pre Wave 1', Date.now(), Date.now(),
+    );
     const oldBackup = path.join(dir, 'backup-002.db');
     await backupDatabase(old.db, oldBackup);
     old.close({ checkpointTruncate: true });
@@ -536,7 +543,7 @@ describe('Wave 3A SQLite backup and restore', () => {
       '001_init.sql',
       '002_active_run_paused.sql',
     ]);
-    expect(restored002.migrate()).toEqual(['003_collaborate.sql']);
+    expect(restored002.migrate()).toEqual(['003_collaborate.sql', '004_access_usage_projects.sql']);
     try {
       expect(new Repository(restored002).getThread(oldThread.id)?.title).toBe('Pre Wave 1');
       expect(restored002.all('PRAGMA foreign_key_check')).toEqual([]);

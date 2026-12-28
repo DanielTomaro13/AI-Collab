@@ -92,6 +92,7 @@ export class AppError extends Error {
 export function getLoginCommand(provider?: ProviderId): string {
   if (provider === 'claude') return 'claude auth login';
   if (provider === 'grok') return 'npm run grok:login';
+  if (provider === 'codex') return 'npm run codex:login';
   return 'agy login';
 }
 
@@ -103,7 +104,9 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
         ? 'Claude (claude)'
         : provider === 'grok'
           ? 'Grok (grok)'
-          : 'Provider';
+          : provider === 'codex'
+            ? 'ChatGPT (codex)'
+            : 'Provider';
 
   switch (code) {
     case ERROR_CODES.CLI_NOT_FOUND:

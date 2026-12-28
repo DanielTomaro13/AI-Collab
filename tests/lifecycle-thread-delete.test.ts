@@ -95,6 +95,7 @@ async function boot(delayMs = 15, env: Record<string, string> = {}): Promise<Har
     claude: new TrackedAdapter('claude', delayMs),
     grok: new TrackedAdapter('grok', delayMs),
     antigravity: new TrackedAdapter('antigravity', delayMs),
+    codex: new TrackedAdapter('codex', delayMs),
   };
   const server = await startServer({
     envOverrides: {

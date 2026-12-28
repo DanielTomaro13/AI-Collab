@@ -339,7 +339,7 @@ describe('recovering a provider after logging in again', () => {
 
   it('works when it is the only provider connected', async () => {
     await boot();
-    for (const id of ['antigravity', 'grok'] as const) {
+    for (const id of ['antigravity', 'grok', 'codex'] as const) {
       adapterOf(id).setFaultOptions({ ready: false, authStatus: 'missing' });
     }
     const { thread } = await expireLogin('claude');

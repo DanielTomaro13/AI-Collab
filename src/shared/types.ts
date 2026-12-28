@@ -1,9 +1,19 @@
 import { z } from 'zod';
+import type { AgentAccess, Citation, ToolActivity, TurnAccess } from './access.js';
+import type { UsageWindow } from './usage.js';
 
-export const PROVIDER_IDS = ['antigravity', 'claude', 'grok'] as const;
+export const PROVIDER_IDS = ['antigravity', 'claude', 'grok', 'codex'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export const ProviderIdSchema = z.enum(PROVIDER_IDS);
+
+/** Most agents one run can use. */
+export const MAX_AGENTS_PER_RUN = PROVIDER_IDS.length;
+
+/** When a team shows its plan and waits for the owner before working. */
+export const PLAN_CHECKS = ['never', 'deep', 'always'] as const;
+export type PlanCheck = (typeof PLAN_CHECKS)[number];
+export const PlanCheckSchema = z.enum(PLAN_CHECKS);
 
 export const TRANSPORT_MODES = ['cli-oneshot', 'acp-stdio', 'api', 'mock'] as const;
 export type TransportMode = (typeof TRANSPORT_MODES)[number];
@@ -203,7 +213,11 @@ export interface ThreadRecord {
   pinned: boolean;
   archived: boolean;
   lastReadSeq: number;
+  /** The project folder agents may read in this conversation. */
   workspaceId: string | null;
+  /** Web search is switched on in this conversation. */
+  webAccess: boolean;
+  planCheck: PlanCheck;
   createdAt: number;
   updatedAt: number;
 }
@@ -330,7 +344,7 @@ export const RouteDecisionSchema = z.object({
   policy: RoutingPolicySchema,
   outcome: z.enum(ROUTE_OUTCOMES),
   provider: ProviderIdSchema.optional(),
-  agents: z.array(ProviderIdSchema).min(1).max(3),
+  agents: z.array(ProviderIdSchema).min(1).max(MAX_AGENTS_PER_RUN),
   resolvedMode: RunModeSchema,
   quality: QualityTierSchema,
   taskClass: TaskClassSchema,
@@ -344,7 +358,7 @@ export type RouteDecision = z.infer<typeof RouteDecisionSchema>;
 export const RouterLlmDecisionSchema = z.object({
   outcome: z.enum(ROUTE_OUTCOMES),
   provider: ProviderIdSchema.optional(),
-  agents: z.array(ProviderIdSchema).min(1).max(3).optional(),
+  agents: z.array(ProviderIdSchema).min(1).max(MAX_AGENTS_PER_RUN).optional(),
   resolvedMode: RunModeSchema.optional(),
   quality: QualityTierSchema.optional(),
   taskClass: TaskClassSchema,
@@ -414,6 +428,10 @@ export interface MessageRecord {
   ttftMs: number | null;
   latencyMs: number | null;
   estimatedCostUsd: number | null;
+  /** Web pages the answer relied on. */
+  citations: Citation[];
+  /** What the agent used, or was refused, while answering. */
+  activity: ToolActivity[];
   createdAt: number;
   updatedAt: number;
 }
@@ -421,6 +439,8 @@ export interface MessageRecord {
 export interface ProviderCapabilities {
   supportsImages: boolean;
   supportsJsonSchema: boolean;
+  /** What this transport can be allowed to use. Absent means chat only. */
+  access?: AgentAccess;
   models: {
     fast: string;
     deep: string;
@@ -456,7 +476,9 @@ export type AdapterEvent =
   | { type: 'init'; provider: ProviderId; transport: TransportMode; model: string }
   | { type: 'thinking_delta'; text: string }
   | { type: 'text_delta'; text: string }
-  | { type: 'rate_limit'; status: 'allowed' | 'limited'; rateLimitType?: string; resetsAtMs?: number; message?: string }
+  | { type: 'rate_limit'; status: 'allowed' | 'limited'; rateLimitType?: string; resetsAtMs?: number; message?: string; utilization?: number }
+  | { type: 'citation'; citation: Citation }
+  | { type: 'activity'; activity: ToolActivity }
   | { type: 'usage'; usage: TokenUsage }
   | { type: 'done'; fullText: string; thinking: string; durationMs: number; ttftMs?: number; usage?: TokenUsage }
   | { type: 'error'; code: string; message: string; retryable: boolean; resetsAtMs?: number };
@@ -472,6 +494,8 @@ export interface AdapterTurnRequest {
   transportOverride?: TransportMode;
   jsonSchema?: Record<string, unknown>;
   attachments?: AttachmentRecord[];
+  /** What the agent may use on this turn. Absent means chat only. */
+  access?: TurnAccess;
   maxOutputTokens?: number;
   maxBudgetUsd?: number;
   wallTimeoutMs?: number;
@@ -485,6 +509,8 @@ export interface ProviderAdapter {
   readonly capabilities: ProviderCapabilities;
   healthCheck(): Promise<ProviderHealth>;
   streamTurn(req: AdapterTurnRequest): AsyncGenerator<AdapterEvent, void, void>;
+  /** Asks the provider how much of the plan is left. Null when it cannot say. */
+  readUsage?(): Promise<UsageWindow[] | null>;
   dispose?(): Promise<void>;
 }
 
@@ -503,16 +529,20 @@ export interface ThreadSSEEvent {
     | 'message.thinking'
     | 'message.delta'
     | 'message.done'
+    | 'message.activity'
     | 'steer.queued'
     | 'steer.applied'
     | 'decision.resolved'
     | 'brief.updated'
     | 'thread.updated'
     | 'provider.status'
+    | 'usage.updated'
     | 'run.paused'
     | 'run.completed'
     | 'run.interrupted'
     | 'team.plan'
+    | 'team.plan.waiting'
+    | 'team.plan.approved'
     | 'team.subtask.started'
     | 'team.subtask.done'
     | 'team.subtask.reassigned'
@@ -522,3 +552,16 @@ export interface ThreadSSEEvent {
   payload: Record<string, unknown>;
   createdAt: number;
 }
+
+/** Body of `POST /api/runs/:id/plan`, the owner's answer to a waiting team plan. */
+export const PlanDecisionSchema = z.object({
+  /** `solo` drops the team and lets the lead answer alone. Stopping uses the normal stop route. */
+  action: z.enum(['approve', 'solo']),
+  /** New owner per subtask id. */
+  owners: z.record(z.string().min(1).max(64), ProviderIdSchema).optional(),
+  /** Subtask ids to leave out. */
+  remove: z.array(z.string().min(1).max(64)).max(8).optional(),
+  /** Passed to every agent as a note from the user. */
+  note: z.string().trim().max(4000).optional(),
+});
+export type PlanDecision = z.infer<typeof PlanDecisionSchema>;

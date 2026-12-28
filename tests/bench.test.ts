@@ -550,8 +550,8 @@ describe('options, planning and call estimate', () => {
     const { io, out, err } = capture();
     expect(await runBench(['--dry-run', '--suite', 'exam', '--modes', 'single:claude,council', '--limit', '5'], io)).toBe(0);
     expect(out()).toMatch(/exam single:claude +5 +5 +5\n/);
-    expect(out()).toMatch(/exam council +5 +35 +50\n/);
-    expect(out()).toMatch(/Total +10 +40 +55\n/);
+    expect(out()).toMatch(/exam council +5 +45 +65\n/);
+    expect(out()).toMatch(/Total +10 +50 +70\n/);
     expect(err()).toBe('');
     const asJson = capture();
     await runBench(['--dry-run', '--json', '--suite', 'pelican', '--modes', 'single:claude'], asJson.io);
@@ -590,14 +590,14 @@ describe('benchmark runs against a temporary server', () => {
     expect(new Set(results!.items.map((i) => i.suite))).toEqual(new Set(['pelican', 'exam', 'teamwork']));
     expect(new Set(results!.items.map((i) => i.row))).toEqual(
       new Set([
-        'single:antigravity', 'single:claude', 'single:grok', 'auto', 'parallel/antigravity', 'parallel/claude', 'parallel/grok', 'council', 'collaborate',
+        'single:antigravity', 'single:claude', 'single:grok', 'single:codex', 'auto', 'parallel/antigravity', 'parallel/claude', 'parallel/grok', 'parallel/codex', 'council', 'collaborate',
       ]),
     );
     expect(results!.items.filter((i) => i.outcome === 'infra')).toEqual([]);
     for (const i of results!.items.filter((r) => r.suite === 'exam')) {
       expect(i.outcome).toBe('invalid');
       expect(i.modelMessages).toBeGreaterThan(0);
-      expect(i.modelMessages).toBeLessThanOrEqual(turnCalls(i.entry.startsWith('single') ? 'single' : (i.entry as 'council'), 3).max);
+      expect(i.modelMessages).toBeLessThanOrEqual(turnCalls(i.entry.startsWith('single') ? 'single' : (i.entry as 'council'), 4).max);
       expect(i.finalText).toBeTruthy();
       expect(i.latencyMs).toBeGreaterThan(0);
     }

@@ -59,6 +59,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
   antigravity: 'Antigravity',
   claude: 'Claude',
   grok: 'Grok',
+  codex: 'ChatGPT',
 };
 
 const BASE_DIRECT_PROMPT =

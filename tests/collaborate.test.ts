@@ -58,6 +58,7 @@ async function boot(): Promise<{
       antigravity: { delayMs: 3, chunkSize: 40 },
       claude: { delayMs: 3, chunkSize: 40 },
       grok: { delayMs: 3, chunkSize: 40 },
+      codex: { ready: false },
     },
   });
   return {
@@ -66,6 +67,7 @@ async function boot(): Promise<{
       antigravity: server.adapters.getAdapter('antigravity') as MockProviderAdapter,
       claude: server.adapters.getAdapter('claude') as MockProviderAdapter,
       grok: server.adapters.getAdapter('grok') as MockProviderAdapter,
+      codex: server.adapters.getAdapter('codex') as MockProviderAdapter,
     },
   };
 }
@@ -379,6 +381,17 @@ describe('collaborate engine', () => {
   });
 });
 
+
+/** A thread as an older version stored it, before the newer columns existed. */
+function insertLegacyThread(client: DbClient, title: string, defaultMode = 'parallel'): { id: string } {
+  const id = `legacy-${title}`;
+  client.run(
+    'INSERT INTO threads (id, title, default_mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+    id, title, defaultMode, Date.now(), Date.now(),
+  );
+  return { id };
+}
+
 describe('003_collaborate.sql migration', () => {
   it('upgrades an existing 001+002 database without losing rows', () => {
     const dir = makeTempDir('ai-collab-mig-collab-');
@@ -391,7 +404,7 @@ describe('003_collaborate.sql migration', () => {
 
     const client = new DbClient(dbPath, { migrationsDir: migDir });
     const repo = new Repository(client);
-    const thread = repo.createThread({ title: 'Legacy Thread', defaultMode: 'council' });
+    const thread = insertLegacyThread(client, 'Legacy Thread', 'council');
     const { run } = repo.createRun({
       threadId: thread.id,
       mode: 'parallel',
@@ -409,7 +422,7 @@ describe('003_collaborate.sql migration', () => {
     });
     client.close();
 
-    fs.copyFileSync(path.join(src, '003_collaborate.sql'), path.join(migDir, '003_collaborate.sql'));
+    for (const file of fs.readdirSync(src)) fs.copyFileSync(path.join(src, file), path.join(migDir, file));
     const upgraded = new DbClient(dbPath, { migrationsDir: migDir });
     try {
       const upgradedRepo = new Repository(upgraded);

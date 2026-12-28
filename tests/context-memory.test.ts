@@ -713,7 +713,7 @@ describe('stored plan and review messages', () => {
     const plan = JSON.stringify({
       goal: 'G',
       execution: 'team',
-      subtasks: ['ChatGPT', 'backend-team', 'claude-lead'].map((owner, i) => ({
+      subtasks: ['Copilot', 'backend-team', 'claude-lead'].map((owner, i) => ({
         id: `s${i}`,
         title: `Part ${i}`,
         owner,

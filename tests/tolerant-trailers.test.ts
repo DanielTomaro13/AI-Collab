@@ -458,7 +458,7 @@ describe('tolerant trailer parsing', () => {
   describe('team plans that lost every listed subtask', () => {
     const unknownOwners = (overrides: Record<string, unknown> = {}) =>
       plan({
-        subtasks: ['ChatGPT', 'backend-team', 'claude-lead'].map((owner, i) => subtask({ id: `s${i}`, owner })),
+        subtasks: ['Copilot', 'backend-team', 'claude-lead'].map((owner, i) => subtask({ id: `s${i}`, owner })),
         ...overrides,
       });
 
@@ -466,7 +466,7 @@ describe('tolerant trailer parsing', () => {
       ['a team plan', unknownOwners()],
       ['a plan without an execution mode', unknownOwners({ execution: null })],
       ['a plan inside an outer key', `{"plan":${unknownOwners()}}`],
-      ['a single subtask that is not in a list', plan({ subtasks: subtask({ owner: 'ChatGPT' }) })],
+      ['a single subtask that is not in a list', plan({ subtasks: subtask({ owner: 'Copilot' }) })],
     ])('are not used: %s', (_name, body) => {
       const res = extract('plan', fenced('plan', body));
       expect(res.verdict).toBeNull();

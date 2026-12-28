@@ -63,6 +63,7 @@ async function boot(opts?: { delayMs?: number }): Promise<{
       antigravity: { delayMs, chunkSize: 24 },
       claude: { delayMs, chunkSize: 24 },
       grok: { delayMs, chunkSize: 24 },
+      codex: { ready: false },
     },
   });
   return {
@@ -71,6 +72,7 @@ async function boot(opts?: { delayMs?: number }): Promise<{
       antigravity: server.adapters.getAdapter('antigravity') as MockProviderAdapter,
       claude: server.adapters.getAdapter('claude') as MockProviderAdapter,
       grok: server.adapters.getAdapter('grok') as MockProviderAdapter,
+      codex: server.adapters.getAdapter('codex') as MockProviderAdapter,
     },
   };
 }
@@ -448,6 +450,17 @@ describe('collaborate abort and resource cleanup', () => {
   });
 });
 
+
+/** A thread as an older version stored it, before the newer columns existed. */
+function insertLegacyThread(client: DbClient, title: string, defaultMode = 'parallel'): { id: string } {
+  const id = `legacy-${title}`;
+  client.run(
+    'INSERT INTO threads (id, title, default_mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+    id, title, defaultMode, Date.now(), Date.now(),
+  );
+  return { id };
+}
+
 describe('secret guard, SSE sanitization, and sqlite upgrade', () => {
   it('blocks secrets in thread-create briefs, steers, and shortcuts prompts', async () => {
     const { server } = await boot();
@@ -570,7 +583,7 @@ describe('secret guard, SSE sanitization, and sqlite upgrade', () => {
     fs.copyFileSync(path.join(src, '002_active_run_paused.sql'), path.join(migDir, '002_active_run_paused.sql'));
     const client = new DbClient(dbPath, { migrationsDir: migDir });
     const repo = new Repository(client);
-    const thread = repo.createThread({ title: 'Legacy' });
+    const thread = insertLegacyThread(client, 'Legacy');
     const { run } = repo.createRun({
       threadId: thread.id,
       mode: 'parallel',
@@ -580,7 +593,7 @@ describe('secret guard, SSE sanitization, and sqlite upgrade', () => {
     });
     client.close();
 
-    fs.copyFileSync(path.join(src, '003_collaborate.sql'), path.join(migDir, '003_collaborate.sql'));
+    for (const file of fs.readdirSync(src)) fs.copyFileSync(path.join(src, file), path.join(migDir, file));
     const upgraded = new DbClient(dbPath, { migrationsDir: migDir });
     try {
       const upgradedRepo = new Repository(upgraded);

@@ -1,6 +1,6 @@
 import { PROVIDER_IDS, type ProviderId } from './types.js';
 
-const MENTION_REGEX = /(?:^|(?<=[\s([{"']))@(antigravity|claude|grok|all)\b/gi;
+const MENTION_REGEX = /(?:^|(?<=[\s([{"']))@(antigravity|claude|grok|codex|chatgpt|all)\b/gi;
 
 export interface ParsedMentions {
   /** Deduplicated agents in order of mention, or null if no valid mentions found */
@@ -11,7 +11,7 @@ export interface ParsedMentions {
 }
 
 /**
- * Parses @antigravity, @claude, @grok, and @all mentions strictly outside
+ * Parses @antigravity, @claude, @grok, @codex (or @chatgpt), and @all mentions strictly outside
  * fenced code blocks (``` ... ```), inline code (`...`), and email addresses.
  */
 export function parseMentions(input: string): ParsedMentions {
@@ -28,7 +28,8 @@ export function parseMentions(input: string): ParsedMentions {
   MENTION_REGEX.lastIndex = 0;
 
   while ((match = MENTION_REGEX.exec(stripped)) !== null) {
-    const token = (match[1] ?? '').toLowerCase();
+    const written = (match[1] ?? '').toLowerCase();
+    const token = written === 'chatgpt' ? 'codex' : written;
     rawMentions.push(`@${token}`);
     if (token === 'all') {
       hadAll = true;

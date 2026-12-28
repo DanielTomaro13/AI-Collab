@@ -49,6 +49,13 @@ export const AGENT_META: Record<ProviderId, AgentMeta> = {
     cliName: 'grok',
     colorClass: 'agent-grok',
   },
+  codex: {
+    id: 'codex',
+    name: 'ChatGPT',
+    shortName: 'GPT',
+    cliName: 'codex',
+    colorClass: 'agent-codex',
+  },
 };
 
 export const COMPOSER_INTENTS = [

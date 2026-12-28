@@ -199,6 +199,8 @@ function buildQueuedSteerMessage(
     ttftMs: null,
     latencyMs: null,
     estimatedCostUsd: null,
+    citations: [],
+    activity: [],
     createdAt: ev.createdAt,
     updatedAt: ev.createdAt,
   };
