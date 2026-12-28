@@ -82,6 +82,8 @@ export interface AppConfig {
 }
 
 export interface LoadConfigOptions {
+  /** Folder of `.env` and of relative paths in it (defaults to the current one). */
+  baseDir?: string;
   /** Path to `.env` file. Set to `null` to skip reading any `.env` file. */
   envFilePath?: string | null;
   /** Base environment to read from (defaults to `process.env`). */
@@ -94,7 +96,7 @@ export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 }
 
-export function expandHomeDir(inputPath: string): string {
+export function expandHomeDir(inputPath: string, baseDir = process.cwd()): string {
   const trimmed = inputPath.trim();
   if (trimmed === '~') {
     return os.homedir();
@@ -102,7 +104,7 @@ export function expandHomeDir(inputPath: string): string {
   if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
     return path.join(os.homedir(), trimmed.slice(2));
   }
-  return path.resolve(trimmed);
+  return path.resolve(baseDir, trimmed);
 }
 
 /**
@@ -281,10 +283,9 @@ export function loadConfig(
   options?: LoadConfigOptions,
 ): AppConfig {
   const baseEnv = options?.baseEnv ?? process.env;
+  const baseDir = options?.baseDir ?? process.cwd();
   const envFilePath =
-    options?.envFilePath === undefined
-      ? path.resolve(process.cwd(), '.env')
-      : options.envFilePath;
+    options?.envFilePath === undefined ? path.resolve(baseDir, '.env') : options.envFilePath;
 
   const fileEnv = envFilePath ? readEnvFileSafe(envFilePath) : {};
 
@@ -376,8 +377,8 @@ export function loadConfig(
 
   const trustTailscaleHeaders = loopback && !env.ALLOW_NON_LOOPBACK;
 
-  const dataDir = expandHomeDir(env.AI_COLLAB_DATA_DIR);
-  const sandboxDir = expandHomeDir(env.AI_COLLAB_SANDBOX_DIR);
+  const dataDir = expandHomeDir(env.AI_COLLAB_DATA_DIR, baseDir);
+  const sandboxDir = expandHomeDir(env.AI_COLLAB_SANDBOX_DIR, baseDir);
 
   const paths: AppPaths = {
     dataDir,
@@ -387,7 +388,7 @@ export function loadConfig(
     logsDir: path.join(dataDir, 'logs'),
     attachmentsDir: path.join(dataDir, 'attachments'),
     grokHomeDir: env.AI_COLLAB_GROK_HOME_DIR
-      ? expandHomeDir(env.AI_COLLAB_GROK_HOME_DIR)
+      ? expandHomeDir(env.AI_COLLAB_GROK_HOME_DIR, baseDir)
       : path.join(dataDir, 'grok-home'),
     claudeHomeDir: path.join(dataDir, 'claude-home'),
     antigravityHomeDir: path.join(dataDir, 'antigravity-home'),

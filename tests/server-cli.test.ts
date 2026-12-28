@@ -1,0 +1,112 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadConfig, parseEnvFile } from '../src/server/config.js';
+import { bootEngine, closeAll } from './engine-harness.js';
+
+const TSX = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+const children: ChildProcess[] = [];
+afterEach(async () => {
+  for (const child of children.splice(0)) child.kill('SIGKILL');
+  await closeAll();
+});
+
+type Engine = Awaited<ReturnType<typeof bootEngine>>;
+
+/** Runs the command from a folder that has nothing to do with the app. */
+function cli(e: Engine, args: string[]) {
+  const elsewhere = path.join(e.root, 'elsewhere');
+  fs.mkdirSync(elsewhere, { recursive: true });
+  const child = spawn(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', '--import', TSX, path.resolve('bin/ai-collab.ts'), ...args],
+    {
+      cwd: elsewhere,
+      env: {
+        PATH: process.env.PATH ?? '',
+        HOME: e.root,
+        PORT: String(e.server.port),
+        AI_COLLAB_DATA_DIR: path.join(e.root, 'app/data'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  children.push(child);
+  const out = { text: '', err: '' };
+  child.stdout!.setEncoding('utf8').on('data', (chunk: string) => (out.text += chunk));
+  child.stderr!.setEncoding('utf8').on('data', (chunk: string) => (out.err += chunk));
+  const ended = new Promise<number | null>((resolve) => child.once('close', resolve));
+  return { child, out, ended };
+}
+
+const lastRun = (e: Engine) => {
+  const [thread] = e.server.repo.listThreadSummaries();
+  return thread && e.server.repo.listRuns(thread.id)[0];
+};
+
+describe('ai-collab in the terminal', () => {
+  it('prints one answer after the other, with the round they belong to', async () => {
+    const e = await bootEngine();
+    e.h.script = ({ agent }) => `${agent} says: ${`${agent} `.repeat(40)}end of ${agent}`;
+    const { out, ended } = cli(e, ['ask', '-a', 'claude,grok', 'Hello']);
+    expect(await ended).toBe(0);
+    expect(out.text).toContain('--- Round 1: direct ---');
+    for (const agent of ['claude', 'grok']) {
+      expect(out.text).toContain(`[${agent}]\n${agent} says: ${`${agent} `.repeat(40)}end of ${agent}\n`);
+    }
+    expect(out.text).toContain('[done: completed]');
+  });
+
+  it('asks only the named agents in a conversation that goes on, and otherwise its own', async () => {
+    const e = await bootEngine();
+    const thread = e.thread({ defaultAgents: ['claude', 'grok'], defaultQuality: 'deep' });
+    await cli(e, ['ask', '-a', 'claude', '--thread', thread.id, 'only you']).ended;
+    expect(lastRun(e)).toMatchObject({ selectedAgents: ['claude'], quality: 'deep' });
+    await new Promise((r) => setTimeout(r, 5));
+    await cli(e, ['ask', '--thread', thread.id, 'both of you']).ended;
+    expect(lastRun(e)).toMatchObject({ selectedAgents: ['claude', 'grok'], quality: 'deep' });
+  });
+
+  it('ends the run on Ctrl+C with --cancel-on-exit, and says so when it could not', async () => {
+    const e = await bootEngine();
+    e.h.before = () => new Promise(() => {});
+    const first = cli(e, ['ask', '-a', 'claude', '--cancel-on-exit', 'Hello']);
+    await e.waitFor(() => first.out.text.includes('Round 1'), 'the stream');
+    first.child.kill('SIGINT');
+    expect(await first.ended).toBe(0);
+    expect(first.out.err).toContain('Run canceled.');
+    expect(lastRun(e)?.status).toBe('aborted');
+
+    const second = cli(e, ['ask', '-a', 'claude', '--cancel-on-exit', 'Hello again']);
+    await e.waitFor(() => second.out.text.includes('Round 1'), 'the stream');
+    e.server.engine.stopRun = () => Promise.reject(new Error('no'));
+    second.child.kill('SIGINT');
+    expect(await second.ended).toBe(1);
+    expect(second.out.err).toContain('may still be going');
+    expect(second.out.err).not.toContain('Run canceled.');
+  }, 20_000);
+});
+
+it('finds its settings and data next to the program, not in the current folder', () => {
+  const baseDir = path.resolve('tests/fixtures');
+  const { paths } = loadConfig(undefined, { baseDir, baseEnv: {} });
+  expect(paths.cliTokenPath).toBe(path.join(baseDir, 'data/cli-token'));
+});
+
+it.each([
+  ['A="quoted value" # a comment', 'quoted value'],
+  ["A='single # inside' # a comment", 'single # inside'],
+  ['A="with \\"quotes\\" and \\\\n"', 'with "quotes" and \\n'],
+  ['A="line\\nbreak"', 'line\nbreak'],
+  ['A=plain # a comment', 'plain'],
+  ['A=#hash', '#hash'],
+  ['A= # only a comment', ''],
+  ['A=no#comment', 'no#comment'],
+  ['A="not closed', '"not closed'],
+  ['export A=b', 'b'],
+])('reads %s from .env', (line, value) => {
+  expect(parseEnvFile(line).A).toBe(value);
+});
