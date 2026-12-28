@@ -697,7 +697,7 @@ export function normalizeTrailer<T>(
 // Streaming: keeping trailers out of text that is shown while it is written
 // =============================================================================
 
-const TRAILER_OPENING = /^[ \t]*(?:```+|~~~+)[ \t]*(?:json[ \t]+)?ai-collab-/i;
+export const TRAILER_OPENING = /^[ \t]*(?:```+|~~~+)[ \t]*(?:json[ \t]+)?ai-collab-/i;
 const FENCE_ONLY = /^[ \t]*(?:```+|~~~+)[ \t]*\r?\n$/;
 
 /** True while an unfinished line can still turn out to open a trailer. */
