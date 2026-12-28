@@ -158,7 +158,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   // 2. Single-instance PID lock
   const usePidLock = !overrides.skipPidLock;
   if (usePidLock) {
-    acquirePidLock(config.paths.pidLockPath);
+    await acquirePidLock(config.paths.pidLockPath);
   }
 
   let db: DbClient | null = null;
