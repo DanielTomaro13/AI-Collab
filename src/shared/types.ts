@@ -125,6 +125,7 @@ export const STEER_TARGETS = [
   'interrupt',
   'specialists',
   'review',
+  'revision',
   'converge',
   'next_step',
 ] as const;

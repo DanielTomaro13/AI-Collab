@@ -2,12 +2,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildAgyPrintPrompt } from '../src/server/adapters/antigravity.js';
 import { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { startServer } from '../src/server/index.js';
-import type { AdapterTurnRequest, ProviderId, RunRecord, TeamPlan } from '../src/shared/types.js';
+import type {
+  AdapterTurnRequest,
+  CouncilConfig,
+  ProviderId,
+  RunRecord,
+  TeamPlan,
+} from '../src/shared/types.js';
 
 const PROVIDERS: ProviderId[] = ['antigravity', 'claude', 'grok'];
 const NONCE = '[a-f0-9]{32}';
+/** Linux refuses to start a process when one argument is this long. */
+const MAX_AGY_ARG_BYTES = 128 * 1024;
 
 type Phase =
   | 'plan'
@@ -178,6 +187,7 @@ async function boot(script: Script = () => undefined, env: Record<string, string
       content?: string;
       agents?: ProviderId[];
       relay?: Array<{ agentId: ProviderId; role: string }>;
+      council?: Partial<CouncilConfig>;
     }): Promise<RunRecord> {
       const { run } = await server.engine.startRun({
         threadId: thread.id,
@@ -186,6 +196,7 @@ async function boot(script: Script = () => undefined, env: Record<string, string
         routing: 'manual',
         selectedAgents: opts.agents ?? PROVIDERS,
         ...(opts.relay ? { relayConfig: opts.relay } : {}),
+        ...(opts.council ? { councilConfig: opts.council } : {}),
       });
       await server.engine.waitForRun(run.id);
       return server.repo.getRun(run.id)!;
@@ -226,10 +237,14 @@ async function boot(script: Script = () => undefined, env: Record<string, string
   };
 }
 
+function nonceOf(call: Captured): string {
+  return call.system.match(new RegExp(`nonce="(${NONCE})"`))?.[1] ?? 'missing';
+}
+
 /** The body of every fenced block that carries the call's own nonce. */
 function blocks(call: Captured | undefined, tag: string): Array<{ attrs: string; body: string }> {
   if (!call) return [];
-  const nonce = call.system.match(new RegExp(`nonce="(${NONCE})"`))?.[1] ?? 'missing';
+  const nonce = nonceOf(call);
   const re = new RegExp(`<${tag}((?: [a-z_]+="[^"]*")*)>\\n([\\s\\S]*?)\\n</${tag}>`, 'g');
   return [...call.prompt.matchAll(re)]
     .map((m) => ({ attrs: m[1] ?? '', body: m[2] ?? '' }))
@@ -238,6 +253,27 @@ function blocks(call: Captured | undefined, tag: string): Array<{ attrs: string;
 
 function blockWithId(call: Captured | undefined, id: string): string | undefined {
   return blocks(call, 'peer_output').find((b) => b.attrs.includes(`id="${id}"`))?.body;
+}
+
+/** What a block's `labels` attribute says the author's own proposal labels stand for. */
+function labelsOf(block: { attrs: string } | undefined): Record<string, string> | null {
+  const value = block?.attrs.match(/ labels="([^"]*)"/)?.[1];
+  return value === undefined
+    ? null
+    : Object.fromEntries(value.split('; ').map((pair) => pair.split('=') as [string, string]));
+}
+
+/** The label under which a Council critic was shown a peer's original answer. */
+function labelFor(call: Captured, peer: ProviderId): string {
+  return (
+    blocks(call, 'peer_output')
+      .find((b) => b.body === `ORIGINAL_${peer}`)
+      ?.attrs.match(/id="([^"]+)"/)?.[1] ?? 'missing'
+  );
+}
+
+function verdictReply(prose: string, verdict: Record<string, unknown>): string {
+  return `${prose}\n\n\`\`\`ai-collab-verdict\n${JSON.stringify(verdict)}\n\`\`\``;
 }
 
 function countOf(text: string, needle: string): number {
@@ -292,6 +328,71 @@ describe('collaborate revision round', () => {
     await t.run({ mode: 'collaborate' });
     expect(t.of('revision')).toHaveLength(0);
     expect(t.of('converge')[0]!.prompt).toContain('DRAFT_grok');
+  });
+
+  it('revises every section when a critical gap names none of them', async () => {
+    const t = await boot((call) => {
+      if (call.phase !== 'review') return undefined;
+      if (call.provider === 'grok') {
+        return reviewReply({ criticalGap: true, gaps: ['Nothing covers data retention'] }, 'See gap.');
+      }
+      return call.provider === 'claude' ? reviewReply({ gaps: ['s2 has a typo'] }, 'Nit.') : undefined;
+    });
+    await t.run({ mode: 'collaborate' });
+    expect(
+      t
+        .of('revision')
+        .map((c) => c.provider)
+        .sort(),
+    ).toEqual(PROVIDERS);
+  });
+
+  it('revises an input before the section that builds on it', async () => {
+    const t = await boot((call) => {
+      if (call.phase === 'plan') {
+        return planReply(
+          basePlan({
+            subtasks: [
+              subtask('s1', 'Implementation', 'antigravity', ['s2']),
+              subtask('s2', 'API contract', 'claude'),
+            ],
+          }),
+        );
+      }
+      return call.phase === 'review' && call.provider === 'claude'
+        ? reviewReply({ criticalGap: true, gaps: ['Nothing covers data retention'] }, 'See gap.')
+        : undefined;
+    });
+    await t.run({ mode: 'collaborate' });
+    expect(t.of('revision').map((c) => c.provider)).toEqual(['claude', 'antigravity']);
+    expect(blockWithId(t.of('revision', 'antigravity')[0], 'claude_s2')).toBe('REVISED_claude');
+  });
+
+  it('leaves out what a reviewer wrote before its review failed', async () => {
+    const t = await boot((call) => {
+      if (call.phase !== 'review') return undefined;
+      return call.provider === 'grok'
+        ? `HALF_REVIEW ${'and more '.repeat(1000)}`
+        : reviewReply({}, `Fine by ${call.provider}.`);
+    });
+    t.server.hooks.onBeforeAdapterCall('break-off-review', (ctx) => {
+      if (ctx.provider === 'grok' && ctx.roundKind === 'team_review') {
+        (t.server.adapters.getAdapter('grok') as MockProviderAdapter).setFaultOptions({
+          failWithCode: 'CLI_EXIT_NONZERO',
+          failAfterChars: 4000,
+        });
+      }
+      return { action: 'allow' };
+    });
+    const run = await t.run({ mode: 'collaborate' });
+    expect(run.status).toBe('completed_degraded');
+    const partial = t.server.repo
+      .listMessagesByRun(run.id)
+      .find((m) => m.kind === 'team_review' && m.agentId === 'grok');
+    expect(partial?.content).toContain('HALF_REVIEW');
+    const converge = t.of('converge')[0]!;
+    expect(converge.prompt).toContain('Fine by claude.');
+    expect(converge.prompt).not.toContain('HALF_REVIEW');
   });
 
   it('keeps the first draft when the revision fails', async () => {
@@ -494,6 +595,23 @@ describe('collaborate subtask dependencies', () => {
       'pending',
       'pending',
     ]);
+  });
+
+  it('gives every turn its own nonce, also when one reads what another wrote', async () => {
+    const t = await boot((call) => {
+      if (call.phase === 'plan') return chain();
+      return call.phase === 'review' && call.provider === 'grok'
+        ? reviewReply({ criticalGap: true, gaps: ['Nothing covers data retention'] }, 'See gap.')
+        : undefined;
+    });
+    await t.run({ mode: 'collaborate' });
+    expect(t.of('subtask')).toHaveLength(3);
+    expect(t.of('revision')).toHaveLength(3);
+    const nonces = t.calls
+      .filter((c) => c.phase !== 'direct')
+      .map((c) => `${nonceOf(c)} ${c.phase} ${c.provider}`);
+    expect(nonces.join()).not.toContain('missing');
+    expect(new Set(nonces.map((n) => n.slice(0, 32))).size).toBe(nonces.length);
   });
 
   it('keeps independent subtasks parallel while a dependent one waits', async () => {
@@ -699,6 +817,30 @@ describe('steering notes', () => {
     expect(sent.appliedTo).toBe('converge');
     expectSteered(t.of('revision')[0]);
     expectSteered(t.of('converge')[0]);
+    expect(t.steerEvents()).toEqual(['revision']);
+  });
+
+  it('announces the lead when a note sent during review meets no revision', async () => {
+    const t = await boot();
+    const sent = t.steerDuring('team_review', NOTE);
+    await t.run({ mode: 'collaborate' });
+    expect(sent.appliedTo).toBe('converge');
+    expect(t.of('revision')).toHaveLength(0);
+    expect(t.steerEvents()).toEqual(['converge']);
+  });
+
+  it('announces the subtask when a re-run sees the note before the review does', async () => {
+    const t = await boot();
+    const sent = t.steerDuring('subtask', NOTE);
+    t.failWhen((ctx) => ctx.provider === 'grok' && ctx.roundKind === 'subtask');
+    await t.run({ mode: 'collaborate' });
+    expect(sent.appliedTo).toBe('review');
+    const rerun = t.of('subtask', 'claude').find((c) =>
+      blocks(c, 'your_subtask')[0]?.body.includes('Do s3.'),
+    );
+    expectSteered(rerun);
+    expectSteered(t.of('review')[0]);
+    expect(t.steerEvents()).toEqual(['specialists']);
   });
 
   it('reaches subtasks that are still waiting and says so', async () => {
@@ -813,6 +955,198 @@ describe('steering notes', () => {
   });
 });
 
+describe('interrupts and skipped steps', () => {
+  it('does not replay the text of an interrupt as a note', async () => {
+    const t = await boot();
+    let sent = false;
+    t.server.hooks.onBeforeAdapterCall('interrupt', async (ctx) => {
+      if (ctx.roundKind === 'critique' && !sent) {
+        sent = true;
+        await t.server.engine.interject(ctx.runId, 'INTERRUPT_TEXT stop now', 'interrupt');
+      }
+      return { action: 'allow' };
+    });
+    const run = await t.run({ mode: 'council' });
+    expect(run.status).toBe('aborted');
+    await t.server.engine.runAnotherRound(run.id, 'EXTRA_NOTE');
+    await t.server.engine.waitForRun(run.id);
+    const later = [...t.of('critique').slice(-3), t.of('synthesis')[0]!];
+    expect(later).toHaveLength(4);
+    for (const call of later) {
+      expect(blocks(call, 'user_steer')[0]?.body).toContain('EXTRA_NOTE');
+      expect(call.prompt).not.toContain('INTERRUPT_TEXT');
+    }
+  });
+
+  it('leaves a note to the next turn when the paused step it waited for is skipped', async () => {
+    const t = await boot();
+    const note = 'LATE_NOTE use Postgres';
+    t.failWhen((ctx) => ctx.provider === 'grok' && ctx.roundKind === 'relay_step');
+    const relay = PROVIDERS.map((agentId, i) => ({ agentId, role: `Step ${i + 1}` }));
+    const run = await t.run({ mode: 'relay', relay });
+    expect(run.status).toBe('paused_on_error');
+    await t.server.engine.interject(run.id, note, 'steer');
+    await t.server.engine.resumeRelay(run.id, 'skip');
+    await t.server.engine.waitForRun(run.id);
+    expect(t.of('relay').some((c) => c.prompt.includes(note))).toBe(false);
+    expect(t.steerEvents()).toEqual([]);
+
+    await t.run({ mode: 'parallel', agents: ['claude'], content: 'And now?' });
+    expect(t.of('direct').at(-1)!.prompt).toContain(note);
+  });
+});
+
+describe('council proposal labels', () => {
+  const content =
+    'The vendor sent Proposal A (EUR 10k, see proposal_A.md) and Proposal B (EUR 14k). Which should we sign?';
+  const written = (provider: ProviderId) =>
+    `${provider}: Proposal A is cheaper than Proposal B, and proposal_A.md is unsigned.`;
+
+  for (const anonymizePeers of [true, false]) {
+    it(`passes critiques on word for word when anonymizePeers is ${anonymizePeers}`, async () => {
+      const t = await boot((call) =>
+        call.phase === 'critique' ? written(call.provider) : undefined,
+      );
+      const run = await t.run({ mode: 'council', content, council: { anonymizePeers } });
+      await t.server.engine.runAnotherRound(run.id);
+      await t.server.engine.waitForRun(run.id);
+
+      for (const synthesis of t.of('synthesis')) {
+        for (const provider of PROVIDERS) {
+          expect(blockWithId(synthesis, `${provider}_round2`)).toBe(written(provider));
+        }
+      }
+      for (const call of t.of('critique').slice(3)) {
+        expect(blocks(call, 'your_last_critique')[0]?.body).toBe(written(call.provider));
+        for (const peer of PROVIDERS.filter((p) => p !== call.provider)) {
+          expect(blockWithId(call, `${labelFor(call, peer)}_critique_round2`)).toBe(written(peer));
+        }
+      }
+      if (!anonymizePeers) {
+        const prompts = [...t.of('synthesis'), ...t.of('critique')];
+        expect(prompts.some((c) => /labels=/.test(`${c.system}\n${c.prompt}`))).toBe(false);
+      }
+    });
+  }
+
+  it('tells the next reader whom the labels in a critique stand for', async () => {
+    const t = await boot((call) => {
+      if (call.phase !== 'critique') return undefined;
+      const label = labelFor(call, 'claude');
+      return label === 'missing' ? 'I stand by my answer.' : `${label} is wrong.`;
+    });
+    const run = await t.run({ mode: 'council' });
+    await t.server.engine.runAnotherRound(run.id);
+    await t.server.engine.waitForRun(run.id);
+
+    for (const synthesis of t.of('synthesis')) {
+      expect(synthesis.system).toMatch(/labels attribute/i);
+      for (const critic of ['grok', 'antigravity'] as const) {
+        const block = blocks(synthesis, 'peer_output').find((b) =>
+          b.attrs.includes(`id="${critic}_round2"`),
+        );
+        const label = labelFor(t.of('critique', critic)[0]!, 'claude');
+        expect(block?.body).toBe(`${label} is wrong.`);
+        expect(labelsOf(block)?.[label]).toBe('claude');
+      }
+      expect(labelsOf(blocks(synthesis, 'peer_output')[0])).toBeNull();
+    }
+
+    const firstLabel = labelFor(t.of('critique', 'grok')[0]!, 'claude');
+    const grokBlock = (call: Captured) =>
+      blocks(call, 'peer_output').find((b) =>
+        b.attrs.includes(`id="${labelFor(call, 'grok')}_critique_round2"`),
+      );
+    const antigravity = t.of('critique', 'antigravity')[1]!;
+    expect(antigravity.system).toMatch(/labels attribute/i);
+    expect(labelsOf(grokBlock(antigravity))?.[firstLabel]).toBe(
+      `your ${labelFor(antigravity, 'claude')}`,
+    );
+    expect(antigravity.prompt).not.toMatch(/labels="[^"]*(claude|grok|antigravity)/i);
+    const claude = t.of('critique', 'claude')[1]!;
+    expect(labelsOf(grokBlock(claude))?.[firstLabel]).toBe('you');
+
+    const grok = t.of('critique', 'grok')[1]!;
+    const own = blocks(grok, 'your_last_critique')[0];
+    expect(own?.body).toBe(`${firstLabel} is wrong.`);
+    expect(labelsOf(own)?.[firstLabel]).toBe(`your ${labelFor(grok, 'claude')}`);
+  });
+
+  it('gives no labels for a critique that was written again', async () => {
+    const t = await boot();
+    const run = await t.run({ mode: 'council' });
+    const critique = t.server.repo
+      .listMessagesByRun(run.id)
+      .find((m) => m.kind === 'critique' && m.agentId === 'grok')!;
+    await t.server.engine.retryMessage(critique.id);
+    await expect
+      .poll(() => t.of('critique').length === 4 && !t.server.repo.getActiveRun(t.threadId))
+      .toBe(true);
+    await t.server.engine.runAnotherRound(run.id);
+    await t.server.engine.waitForRun(run.id);
+    const byId = (id: string) =>
+      blocks(t.of('synthesis')[1], 'peer_output').find((b) => b.attrs.includes(`id="${id}"`));
+    expect(byId('grok_round2')).toBeDefined();
+    expect(labelsOf(byId('grok_round2'))).toBeNull();
+    expect(labelsOf(byId('claude_round2'))).not.toBeNull();
+  });
+
+  for (const anonymizePeers of [true, false]) {
+    it(`credits the agent when a verdict cites a critique block (anonymizePeers ${anonymizePeers})`, async () => {
+      const t = await boot((call) => {
+        if (call.phase !== 'critique' || t.of('critique', call.provider).length < 2) return undefined;
+        const [first, second] = PROVIDERS.filter((p) => p !== call.provider).map(
+          (peer) => labelFor(call, peer),
+        );
+        return verdictReply(`SECOND_${call.provider}`, {
+          stance: 'revised',
+          refuted_by: `${first}_critique_round2`,
+          ranking: [`${first}_critique_round2`, first, second, 'self'],
+          confidence: 0.6,
+        });
+      });
+      const run = await t.run({ mode: 'council', council: { anonymizePeers } });
+      await t.server.engine.runAnotherRound(run.id);
+      await t.server.engine.waitForRun(run.id);
+
+      const verdicts = Object.fromEntries(
+        t.server.repo
+          .listMessagesByRun(run.id)
+          .filter((m) => m.kind === 'critique' && m.content.startsWith('SECOND_'))
+          .map((m) => [m.agentId, JSON.parse(m.parsedVerdictJson!)]),
+      );
+      expect(verdicts.claude.refuted_by).toBe('antigravity');
+      expect(verdicts.grok.refuted_by).toBe('antigravity');
+      expect(verdicts.antigravity.refuted_by).toBe('claude');
+      const tally = blocks(t.of('synthesis')[1], 'critique_tally')[0]!.body;
+      expect(tally).not.toContain('_critique_round');
+      expect(verdicts.grok.ranking).toEqual(['antigravity', 'claude', 'grok']);
+      expect(tally).toContain('antigravity=7, claude=6, grok=5');
+      expect(t.of('critique', 'grok')[1]!.system).toMatch(/refuted_by and ranking/);
+    });
+  }
+
+  it('keeps the tally readable with the built-in mock replies', async () => {
+    const t = await boot();
+    for (const provider of PROVIDERS) {
+      (t.server.adapters.getAdapter(provider) as MockProviderAdapter).setFaultOptions({
+        customResponse: null,
+      });
+    }
+    const run = await t.run({ mode: 'council' });
+    await t.server.engine.runAnotherRound(run.id);
+    await t.server.engine.waitForRun(run.id);
+    const critiques = t.server.repo
+      .listMessagesByRun(run.id)
+      .filter((m) => m.kind === 'critique');
+    expect(critiques).toHaveLength(6);
+    for (const m of critiques) {
+      const { ranking } = JSON.parse(m.parsedVerdictJson!) as { ranking: string[] };
+      expect([...ranking].sort()).toEqual(PROVIDERS.filter((p) => p !== m.agentId));
+    }
+  });
+});
+
 describe('council +1 round', () => {
   it('works from the original answers, the critiques, and the synthesis being challenged', async () => {
     const t = await boot((call) => {
@@ -878,34 +1212,6 @@ describe('council +1 round', () => {
     }
   });
 
-  it('translates anonymous proposal labels for the next reader', async () => {
-    const t = await boot((call) => {
-      if (call.phase !== 'critique') return undefined;
-      const claudeLabel = blocks(call, 'peer_output')
-        .find((b) => b.body.startsWith('ORIGINAL_claude'))
-        ?.attrs.match(/proposal_[A-Z]/)?.[0];
-      return claudeLabel
-        ? `${call.provider} says ${claudeLabel} is wrong.`
-        : `${call.provider} stands by its answer.`;
-    });
-    const run = await t.run({ mode: 'council' });
-    const first = t.of('synthesis')[0];
-    expect(blockWithId(first, 'grok_round2')).toBe('grok says Claude is wrong.');
-    expect(blockWithId(first, 'antigravity_round2')).toBe('antigravity says Claude is wrong.');
-
-    await t.server.engine.runAnotherRound(run.id);
-    await t.server.engine.waitForRun(run.id);
-    const rebuttal = t.of('critique', 'antigravity')[1]!;
-    const labels = Object.fromEntries(
-      blocks(rebuttal, 'peer_output').map((b) => [b.body, b.attrs.match(/id="([^"]+)"/)![1]!]),
-    );
-    const claudeLabel = labels.ORIGINAL_claude!;
-    expect(claudeLabel).toMatch(/^proposal_[A-Z]$/);
-    expect(labels[`grok says ${claudeLabel} is wrong.`]).toMatch(/_critique_round2$/);
-    const claude = t.of('critique', 'claude')[1]!;
-    expect(claude.prompt).toContain('grok says your original answer is wrong.');
-  });
-
   it('labels every round when synthesis is run again by hand', async () => {
     const t = await boot((call) =>
       call.phase === 'critique'
@@ -922,6 +1228,24 @@ describe('council +1 round', () => {
       expect(blockWithId(manual, `${provider}_round2`)).toBe(`CRITIQUE1_${provider}`);
       expect(blockWithId(manual, `${provider}_round4`)).toBe(`CRITIQUE2_${provider}`);
     }
+  });
+
+  it('gives a manual synthesis the late notes and the synthesis a later round challenged', async () => {
+    const t = await boot((call) =>
+      call.phase === 'synthesis' ? `SYNTHESIS${t.of('synthesis').length}` : undefined,
+    );
+    const run = await t.run({ mode: 'council' });
+    t.failWhen((ctx) => ctx.roundKind === 'synthesis' && !manual);
+    let manual = false;
+    await t.server.engine.runAnotherRound(run.id);
+    await t.server.engine.waitForRun(run.id);
+    await t.server.engine.interject(run.id, 'LATE_NOTE keep it short', 'steer');
+    manual = true;
+    await t.server.engine.synthesize(run.id, 'grok');
+    await t.server.engine.waitForRun(run.id);
+    const call = t.of('synthesis', 'grok')[0]!;
+    expect(blocks(call, 'previous_synthesis')[0]?.body).toBe('SYNTHESIS1');
+    expect(blocks(call, 'user_steer')[0]?.body).toBe('LATE_NOTE keep it short');
   });
 });
 
@@ -951,6 +1275,46 @@ describe('council and relay draft size', () => {
       expect(countOf(call.prompt, 'TAIL')).toBe(3);
     }
   });
+
+  it('keeps earlier turns in the prompt when the drafts alone would fill the budget', async () => {
+    const t = await boot(
+      (call) => {
+        if (call.phase === 'direct') return `EARLIER_ANSWER ${'z'.repeat(1200)}`;
+        return call.phase === 'r1' ? 'w'.repeat(12_000) : undefined;
+      },
+      { CONTEXT_BUDGET_TOKENS: '4000' },
+    );
+    await t.run({ mode: 'parallel', agents: ['claude'] });
+    await t.run({ mode: 'council' });
+    for (const call of [...t.of('critique'), ...t.of('synthesis')]) {
+      expect(call.prompt).toContain('EARLIER_ANSWER');
+      expect(call.prompt.length).toBeLessThanOrEqual(16_000);
+    }
+  });
+
+  it('keeps a prompt within what one Antigravity CLI argument can hold', async () => {
+    const answer = `HEAD ${'\u6587'.repeat(12_000)} TAIL`;
+    const t = await boot((call) =>
+      call.phase === 'r1' || call.phase === 'critique' ? answer : undefined,
+    );
+    const { adapters } = t.server;
+    const configured = adapters.getConfiguredTransport.bind(adapters);
+    adapters.getConfiguredTransport = (id) =>
+      id === 'antigravity' ? 'cli-oneshot' : configured(id);
+    await t.run({ mode: 'council' });
+
+    const argBytes = (call: Captured) =>
+      Buffer.byteLength(
+        `--print=${buildAgyPrintPrompt({ prompt: call.prompt, systemPrompt: call.system })}`,
+      );
+    const synthesis = t.of('synthesis')[0]!;
+    expect(countOf(synthesis.prompt, 'HEAD')).toBe(6);
+    expect(countOf(synthesis.prompt, 'TAIL')).toBe(6);
+    expect(argBytes(synthesis)).toBeLessThan(MAX_AGY_ARG_BYTES);
+    expect(argBytes(t.of('critique', 'antigravity')[0]!)).toBeLessThan(MAX_AGY_ARG_BYTES);
+    // An agent that reads its prompt from stdin still gets everything.
+    expect(countOf(t.of('critique', 'grok')[0]!.prompt, '\u6587')).toBe(36_000);
+  });
 });
 
 describe('planner prompt', () => {
@@ -965,6 +1329,16 @@ describe('planner prompt', () => {
     expect(system).toMatch(/at the same time/i);
     expect(system).toMatch(/cannot see each other/i);
     expect(system).toMatch(/dependsOn/);
+  });
+
+  it('does not offer a solo answer when the user asked to turn one into a team', async () => {
+    const t = await boot();
+    const single = await t.run({ mode: 'parallel', agents: ['claude'] });
+    const team = await t.server.engine.escalateRunToCollaborate(single.id);
+    await t.server.engine.waitForRun(team.id);
+    const { system } = t.of('plan')[0]!;
+    expect(system).not.toContain('"solo"');
+    expect(system).toContain('"execution":"team"');
   });
 });
 

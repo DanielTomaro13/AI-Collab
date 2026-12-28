@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { relabelProposals } from '../src/server/orchestrator/prompts.js';
 import {
   assembleArtifact,
   attributePatches,
@@ -126,7 +125,8 @@ describe('runInDependencyOrder', () => {
       },
     });
     await wait(150);
-    expect(started).toEqual([0, 1, 2]);
+    // Both overdue jobs start at the deadline, in no particular order.
+    expect([...started].sort()).toEqual([0, 1, 2]);
     release();
     await all;
   });
@@ -210,15 +210,5 @@ describe('review and artifact formatting', () => {
     expect(assembleArtifact(sections, twice)).not.toContain('CONFLICT');
     const both = [...twice, { ...twice[0]!, reviewer: 'claude' as const }];
     expect(assembleArtifact(sections, both)).toContain('CONFLICT: 2 reviewers');
-  });
-});
-
-describe('relabelProposals', () => {
-  it('translates both spellings and leaves unknown labels and ordinary words alone', () => {
-    const map = { proposal_A: 'claude', proposal_B: 'grok' } as const;
-    const text = 'proposal_A beats Proposal B; proposal_C and a proposal a day stay, proposal_Ax too.';
-    expect(relabelProposals(text, map, (id) => `<${id}>`)).toBe(
-      '<claude> beats <grok>; proposal_C and a proposal a day stay, proposal_Ax too.',
-    );
   });
 });

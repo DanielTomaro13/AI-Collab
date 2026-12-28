@@ -63,14 +63,15 @@ import {
   buildTeamReviewSystemPrompt,
   buildTeamSubtaskSystemPrompt,
   buildUserSteerBlock,
+  critiqueBlockId,
   deanonymizeCritiqueVerdict,
+  describeProposalLabels,
   extractFencedTrailer,
   extractVerdictTrailer,
   fencePeerOutput,
   fenceTaggedBlock,
   fenceWithNonce,
   generateNonce,
-  relabelProposals,
   sanitizeUntrustedModelOutput,
   shufflePeersForReviewer,
   type PeerDraftInput,
@@ -105,6 +106,13 @@ const MAX_DEPENDENCY_WAIT_TURNS = 2;
 const HISTORY_RESERVE_RATIO = 0.25;
 /** Allowance for the tags around one fenced block. */
 const FENCE_OVERHEAD_CHARS = 160;
+/**
+ * UTF-8 bytes a prompt may have when a CLI takes it as an argument. Linux allows 128 KiB for
+ * one argument and macOS 1 MiB for all of them with the environment; the rest is left for the
+ * system prompt that travels with it.
+ */
+const MAX_ARGUMENT_PROMPT_BYTES = (process.platform === 'linux' ? 116 : 768) * 1024;
+const MAX_ARGUMENT_FIT_ATTEMPTS = 5;
 
 export interface OrchestrationEngineDeps {
   config: AppConfig;
@@ -266,7 +274,6 @@ interface SpecialistResult extends TeamSection {
 interface WorkItemTurn {
   roundId: string;
   roundIndex: number;
-  nonce: string;
   /** Finished sections this subtask depends on. */
   inputs: TeamSection[];
   /** One line per planned input that is not available. */
@@ -1076,7 +1083,8 @@ export class OrchestrationEngine {
     }
 
     // Steer mode: determine exact target without ever silently dropping!
-    // `appliedTo` names the next phase to start; every phase after it sees the note as well.
+    // `appliedTo` names the next planned phase; every phase after it sees the note as well. A
+    // revision or a re-run that comes first is only known later, and `steer.applied` names it.
     const steer: PendingSteer = { messageId: message.id, content: cleanContent };
     let appliedTo: SteerTarget;
     if (
@@ -2503,8 +2511,10 @@ export class OrchestrationEngine {
           handle.councilConfig.anonymizePeers
             ? (shuffled.agentToLabel[agentId] ?? agentId)
             : agentId;
-        const readerNameOf = (agentId: ProviderId): string =>
-          agentId === reviewerId ? 'your original answer' : labelOf(agentId);
+        const labelsIn = (critique: CouncilCritique): string =>
+          this.critiqueLabels(handle, critique, (agentId) =>
+            agentId === reviewerId ? 'you' : `your ${labelOf(agentId)}`,
+          );
 
         // Each entry pairs a text with the fence it goes into once it has been fitted.
         const entries: Array<{ text: string; fence: (text: string) => string }> = [
@@ -2515,11 +2525,13 @@ export class OrchestrationEngine {
         ];
         const ownLast = prior.critiques.filter((c) => c.agentId === reviewerId).at(-1);
         if (ownLast) {
+          const labels = labelsIn(ownLast);
           entries.push({
-            text: relabelProposals(ownLast.content, ownLast.labelToAgent, readerNameOf),
+            text: ownLast.content,
             fence: (text) =>
               fenceWithNonce('your_last_critique', critiqueNonce, text, {
                 round: String(ownLast.roundIndex),
+                ...(labels ? { labels } : {}),
               }),
           });
         }
@@ -2531,12 +2543,13 @@ export class OrchestrationEngine {
           });
           for (const critique of prior.critiques.filter((c) => c.agentId === peer.agentId)) {
             entries.push({
-              text: relabelProposals(critique.content, critique.labelToAgent, readerNameOf),
+              text: critique.content,
               fence: (text) =>
                 fencePeerOutput(
-                  `${label}_critique_round${critique.roundIndex}`,
+                  critiqueBlockId(label, critique.roundIndex),
                   critiqueNonce,
                   text,
+                  labelsIn(critique),
                 ),
             });
           }
@@ -2549,6 +2562,7 @@ export class OrchestrationEngine {
         }
 
         const prompt = this.buildSharedPrompt(handle, thread, critiqueNonce, {
+          readers: [reviewerId],
           texts: entries.map((e) => e.text),
           fence: (texts) => texts.map((text, i) => entries[i]!.fence(text)),
         });
@@ -2693,28 +2707,29 @@ export class OrchestrationEngine {
 
     // Fresh 128-bit nonce specifically for Moderator Synthesis (never disclosed to R1/R2 agents)
     const synthesisNonce = generateNonce();
-    const labels = [
-      ...r1Drafts.map((d) => `${d.agentId}_round1`),
-      ...critiques.map((c) => `${c.agentId}_round${c.roundIndex}`),
+    const sources = [
+      ...r1Drafts.map((d) => ({ id: `${d.agentId}_round1`, labels: '', text: d.content })),
+      ...critiques.map((c) => ({
+        id: `${c.agentId}_round${c.roundIndex}`,
+        labels: this.critiqueLabels(handle, c, (agentId) => agentId),
+        text: c.content,
+      })),
     ];
+    const initialModerator = this.resolveInitialModerator(handle.councilConfig, participants);
     const synthesisPrompt = this.buildSharedPrompt(handle, thread, synthesisNonce, {
-      texts: [
-        ...r1Drafts.map((d) => d.content),
-        ...critiques.map((c) =>
-          relabelProposals(c.content, c.labelToAgent, (id) => PROVIDER_DISPLAY_NAMES[id]),
-        ),
-        ...(previousSynthesis ? [previousSynthesis] : []),
-      ],
+      // Any participant may have to take over from the first moderator.
+      readers: [initialModerator, ...participants],
+      texts: [...sources.map((s) => s.text), ...(previousSynthesis ? [previousSynthesis] : [])],
       fence: (texts) =>
-        texts.map((text, i) =>
-          i < labels.length
-            ? fencePeerOutput(labels[i]!, synthesisNonce, text)
-            : fenceWithNonce('previous_synthesis', synthesisNonce, text),
-        ),
+        texts.map((text, i) => {
+          const source = sources[i];
+          return source
+            ? fencePeerOutput(source.id, synthesisNonce, text, source.labels)
+            : fenceWithNonce('previous_synthesis', synthesisNonce, text);
+        }),
       after: [formatTallyBlock(tally, talliedRound, synthesisNonce)],
     });
 
-    const initialModerator = this.resolveInitialModerator(handle.councilConfig, participants);
     const defaultSysPrompt = this.withSteerRule(
       handle,
       buildCouncilSynthesisSystemPrompt({
@@ -2722,6 +2737,7 @@ export class OrchestrationEngine {
         nonce: synthesisNonce,
         participants,
         hasPreviousSynthesis: previousSynthesis !== null,
+        anonymizePeers: handle.councilConfig.anonymizePeers,
       }),
       synthesisNonce,
     );
@@ -2935,14 +2951,16 @@ export class OrchestrationEngine {
   // Mode 4: Collaborate
   // ---------------------------------------------------------------------------
 
-  /** Announces the notes that a starting phase is the first to see. */
+  /** Announces the notes that a starting turn is the first to see, whichever one they waited for. */
   private announceCollaborateSteers(
     handle: ActiveRunHandle,
-    appliedTo: 'specialists' | 'review' | 'converge',
+    appliedTo: 'specialists' | 'review' | 'revision' | 'converge',
   ): void {
-    const due = [handle.pendingSpecialistSteers];
-    if (appliedTo !== 'specialists') due.push(handle.pendingReviewSteers);
-    if (appliedTo === 'converge') due.push(handle.pendingConvergeSteers);
+    const due = [
+      handle.pendingSpecialistSteers,
+      handle.pendingReviewSteers,
+      handle.pendingConvergeSteers,
+    ];
     for (const steer of due.flatMap((list) => list.splice(0, list.length))) {
       this.eventBus.publish({
         threadId: handle.threadId,
@@ -3160,7 +3178,11 @@ export class OrchestrationEngine {
           buildDirectSystemPrompt({ agentId: soloAgent, quality: handle.quality }),
           soloNonce,
         ),
-        prompt: this.buildSharedPrompt(handle, thread, soloNonce, { texts: [], fence: () => [] }),
+        prompt: this.buildSharedPrompt(handle, thread, soloNonce, {
+          readers: [soloAgent],
+          texts: [],
+          fence: () => [],
+        }),
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
@@ -3219,7 +3241,6 @@ export class OrchestrationEngine {
     const roleList = workItems
       .map((w) => `- ${w.owner}: ${w.role} (${w.title})`)
       .join('\n');
-    const specialistNonce = generateNonce();
     const planText = JSON.stringify(plan, null, 2);
     const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs;
 
@@ -3228,7 +3249,10 @@ export class OrchestrationEngine {
       owner: ProviderId,
       turn: WorkItemTurn,
     ): Promise<SpecialistResult> => {
-      const { revision, nonce } = turn;
+      const { revision } = turn;
+      // Fresh for every turn, because teammates may be given what this one writes.
+      const nonce = generateNonce();
+      this.announceCollaborateSteers(handle, revision ? 'revision' : 'specialists');
       this.repo.updateWorkItem(item.id, { status: 'running', owner });
       this.eventBus.publish({
         threadId: handle.threadId,
@@ -3264,6 +3288,7 @@ export class OrchestrationEngine {
         ...(revision?.reviews ?? []).map((r) => ({ label: `${r.agentId}_review`, text: r.text })),
       ];
       const prompt = this.buildSharedPrompt(handle, thread, nonce, {
+        readers: [owner],
         before: [
           fenceWithNonce('work_plan', nonce, planText),
           fenceWithNonce(
@@ -3362,7 +3387,6 @@ export class OrchestrationEngine {
       const result = await runWorkItem(workItems[index]!, owner, {
         roundId: specRound.id,
         roundIndex: 2,
-        nonce: specialistNonce,
         ...inputsFor(index),
       });
       results[index] = result;
@@ -3405,7 +3429,6 @@ export class OrchestrationEngine {
           this.repo.updateWorkItem(item.id, { status: 'skipped' });
           return;
         }
-        this.announceCollaborateSteers(handle, 'specialists');
         const result = await runSubtask(index, item.owner);
         if (result.ok || !neededByOthers.has(index) || handle.abortController.signal.aborted) {
           return;
@@ -3499,6 +3522,7 @@ export class OrchestrationEngine {
         const nonce = generateNonce();
         const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
         const prompt = this.buildSharedPrompt(handle, thread, nonce, {
+          readers: [agentId],
           before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(plan))],
           texts: completedSpecialists.map((s) => s.text),
           fence: (texts) => {
@@ -3646,7 +3670,6 @@ export class OrchestrationEngine {
         type: 'round.started',
         payload: { round: revisionRound },
       });
-      const revisionNonce = generateNonce();
       // A revised section may be the input of another one, so the order still holds here.
       await runInDependencyOrder({
         inputs: targets.map((index) =>
@@ -3661,7 +3684,6 @@ export class OrchestrationEngine {
           const revised = await runWorkItem(current.item, current.item.owner, {
             roundId: revisionRound.id,
             roundIndex: 4,
-            nonce: revisionNonce,
             ...inputsFor(index),
             revision: {
               draft: current.text,
@@ -3731,6 +3753,7 @@ export class OrchestrationEngine {
 
     const sections = deliverable();
     const convergePrompt = this.buildSharedPrompt(handle, thread, convergeNonce, {
+      readers: [lead],
       before: [fenceWithNonce('team_goal', convergeNonce, formatTeamGoal(plan))],
       texts: [
         ...sections.map((s) => s.text),
@@ -4004,6 +4027,7 @@ export class OrchestrationEngine {
       // Fresh 128-bit nonce per Relay step (never reused from earlier steps)
       const stepNonce = generateNonce();
       const stepPrompt = this.buildSharedPrompt(handle, thread, stepNonce, {
+        readers: [step.agentId],
         texts: completedSteps.map((prev) => prev.content),
         fence: (texts) =>
           texts.map((text, idx) => {
@@ -4759,6 +4783,17 @@ export class OrchestrationEngine {
     return handle.userSteers.length > 0 ? appendUserSteerRule(systemPrompt, nonce) : systemPrompt;
   }
 
+  /** The `labels` attribute for a critique's block; empty when its author used real names. */
+  private critiqueLabels(
+    handle: ActiveRunHandle,
+    critique: CouncilCritique,
+    nameOf: (agentId: ProviderId) => string,
+  ): string {
+    return handle.councilConfig.anonymizePeers
+      ? describeProposalLabels(critique.labelToAgent, nameOf)
+      : '';
+  }
+
   /**
    * Builds the prompt of a phase that reads other agents' text. The text stays whole while
    * the context budget allows, after a share of it is set aside for earlier turns. The
@@ -4769,6 +4804,8 @@ export class OrchestrationEngine {
     thread: ThreadRecord,
     nonce: string,
     opts: {
+      /** Every agent that may be sent this prompt. */
+      readers: readonly ProviderId[];
       /** What other agents wrote; trimmed together when it does not fit. */
       texts: readonly string[];
       /** Fences the texts, which arrive in the same order. */
@@ -4787,24 +4824,42 @@ export class OrchestrationEngine {
         ),
       );
     }
-    const assemble = (blocks: string[]) =>
-      this.buildContextForThread(
-        thread,
-        handle.triggerPrompt,
-        handle.runId,
-        [...before, ...blocks, ...after],
-        nonce,
+    const build = (budget: number): string => {
+      const assemble = (blocks: string[]) =>
+        this.buildContextForThread(
+          thread,
+          handle.triggerPrompt,
+          handle.runId,
+          [...before, ...blocks, ...after],
+          nonce,
+          budget,
+        );
+      const base = assemble([]);
+      const reserved = Math.min(base.historyTokens, Math.floor(budget * HISTORY_RESERVE_RATIO));
+      const free = budget - base.staticTokens - base.volatileTokens - reserved;
+      const texts = fitTexts(
+        opts.texts,
+        free * 4 - (opts.texts.length + 1) * FENCE_OVERHEAD_CHARS,
       );
+      return assemble(opts.fence(texts)).prompt;
+    };
 
-    const base = assemble([]);
-    const budget = this.config.contextBudgetTokens;
-    const reserved = Math.min(base.historyTokens, Math.floor(budget * HISTORY_RESERVE_RATIO));
-    const free = budget - base.staticTokens - base.volatileTokens - reserved;
-    const texts = fitTexts(
-      opts.texts,
-      free * 4 - (opts.texts.length + 1) * FENCE_OVERHEAD_CHARS,
-    );
-    return assemble(opts.fence(texts)).prompt;
+    let budget = this.config.contextBudgetTokens;
+    let prompt = build(budget);
+    // The Antigravity CLI takes its prompt as an argument, which the system limits in bytes.
+    if (
+      opts.readers.includes('antigravity') &&
+      this.adapters.getConfiguredTransport('antigravity') === 'cli-oneshot'
+    ) {
+      for (let attempt = 0; attempt < MAX_ARGUMENT_FIT_ATTEMPTS; attempt++) {
+        const bytes = Buffer.byteLength(prompt);
+        if (bytes <= MAX_ARGUMENT_PROMPT_BYTES) break;
+        const used = Math.min(budget, Math.ceil(prompt.length / 4));
+        budget = Math.floor(used * (MAX_ARGUMENT_PROMPT_BYTES / bytes) * 0.95);
+        prompt = build(budget);
+      }
+    }
+    return prompt;
   }
 
   /** Rebuilds a Council run's rounds from its stored messages, newest attempt per card. */
@@ -5039,6 +5094,7 @@ export class OrchestrationEngine {
     currentRunId: string,
     volatileBlocks?: readonly string[],
     nonce?: string,
+    budgetTokens = this.config.contextBudgetTokens,
   ) {
     const userProfile = thread.useUserProfile ? this.repo.getUserDefaultProfile() : undefined;
     const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
@@ -5056,7 +5112,7 @@ export class OrchestrationEngine {
       currentPrompt,
       currentRunId,
       volatileBlocks,
-      budgetTokens: this.config.contextBudgetTokens,
+      budgetTokens,
       ...(nonce ? { nonce } : {}),
     });
   }

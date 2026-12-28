@@ -170,11 +170,11 @@ describe('team answer', () => {
 });
 
 describe('team progress rows', () => {
-  const rowsFor = (workItems: WorkItemRecord[]) =>
+  const rowsFor = (workItems: WorkItemRecord[], messages: MessageRecord[] = []) =>
     Object.fromEntries(
       buildTeamAgentRows({
         run: run({ status: 'running' }),
-        messages: [],
+        messages,
         workItems,
         phase: 'specialists',
       }).map((row) => [row.agentId, row]),
@@ -188,6 +188,16 @@ describe('team progress rows', () => {
 
     const after = rowsFor([item('s1', 'completed'), item('s2', 'pending'), item('s3', 'running')]);
     expect(after.antigravity!.status).toBe('queued');
+  });
+
+  it('does not show an earlier message of an agent as the text of its waiting subtask', () => {
+    const rows = rowsFor(
+      [item('s1', 'running', 'grok'), item('s2', 'pending', 'claude')],
+      [message({ kind: 'team_plan', content: 'EARLIER_PLAN' })],
+    );
+    expect(rows.claude!.status).toBe('waiting');
+    expect(rows.claude!.snippet).toBe('Waiting for Schema design');
+    expect(rows.claude!.message).toBeNull();
   });
 
   it('shows the running subtask of an agent that also has one waiting', () => {
