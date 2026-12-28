@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type {
+  DecisionOption,
   MessageRecord,
   ProviderHealth,
   ProviderId,
@@ -18,6 +19,7 @@ import { AgentMark } from './AgentMark.js';
 import { ChevronIcon } from './Icons.js';
 import { collectCitations } from '../lib/access.js';
 import { readPeers } from '../lib/council.js';
+import type { DecisionProblem } from '../lib/decisions.js';
 import { useNow } from '../lib/hooks.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
 import { TabStrip } from './Choices.js';
@@ -39,7 +41,7 @@ interface CouncilTurnViewProps {
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
-  onResolveDecision: (messageId: string, optionId: string) => Promise<void>;
+  onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
   onApplyBrief: (briefPatch: string) => void;
   onToast: (msg: string) => void;
 }
@@ -187,6 +189,8 @@ export function CouncilTurnView({
           <DecisionCardView
             messageId={synthesisMessage.id}
             card={synthesisVerdict.decision_card}
+            briefPatch={synthesisVerdict.brief_patch}
+            mode={run.mode}
             disabled={active}
             onResolve={onResolveDecision}
           />

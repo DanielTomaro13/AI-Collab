@@ -1,21 +1,69 @@
-import { useState } from 'react';
-import type { DecisionCard } from '../../shared/types.js';
+import { useId, useState } from 'react';
+import { decisionEffect, type DecisionEffect } from '../../shared/decisions.js';
+import type { DecisionCard, DecisionOption, RunMode } from '../../shared/types.js';
+import type { DecisionProblem } from '../lib/decisions.js';
 import { CheckIcon } from './Icons.js';
 
 interface DecisionCardViewProps {
   messageId: string;
   card: DecisionCard;
+  /** What the agents would like to add to the Room Brief. */
+  briefPatch?: string;
+  mode: RunMode;
   disabled?: boolean;
-  onResolve: (messageId: string, optionId: string) => Promise<void>;
+  onResolve: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
+}
+
+const EFFECT_WORDS: Record<DecisionEffect['kind'], string> = {
+  brief: 'Adds this to the Room Brief:',
+  round: 'Starts one more round with this:',
+  message: 'Sends this as your next message:',
+};
+
+/** Longer texts are cut to three lines. A shorter one is always shown whole. */
+const LONG_CHARS = 120;
+
+/** What the choice does, so that the owner knows before choosing. */
+function EffectNote({ id, effect }: { id: string; effect: DecisionEffect }) {
+  const [showAll, setShowAll] = useState(false);
+  const isLong = effect.text.length > LONG_CHARS || effect.text.split('\n').length > 3;
+  return (
+    <div className="decision-effect">
+      <div id={id}>
+        <p className="decision-effect-head">{EFFECT_WORDS[effect.kind]}</p>
+        <p
+          id={`${id}-text`}
+          className={isLong && !showAll ? 'decision-effect-text short' : 'decision-effect-text'}
+        >
+          {effect.text}
+        </p>
+      </div>
+      {isLong && (
+        <button
+          type="button"
+          className="btn-ghost"
+          aria-expanded={showAll}
+          aria-controls={`${id}-text`}
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll ? 'Show less' : 'Show all of it'}
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function DecisionCardView({
   messageId,
   card,
+  briefPatch,
+  mode,
   disabled,
   onResolve,
 }: DecisionCardViewProps) {
+  const id = useId();
   const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
+  const [problem, setProblem] = useState<DecisionProblem | null>(null);
 
   const resolvedId = card.resolvedOptionId;
   const resolvedOption = resolvedId
@@ -23,11 +71,12 @@ export function DecisionCardView({
     : undefined;
   const resolvedLabel = card.resolvedLabel ?? resolvedOption?.label;
 
-  const handleChoose = async (optionId: string) => {
+  const handleChoose = async (option: DecisionOption) => {
     if (resolvedId || pendingOptionId || disabled) return;
-    setPendingOptionId(optionId);
+    setPendingOptionId(option.id);
+    setProblem(null);
     try {
-      await onResolve(messageId, optionId);
+      setProblem(await onResolve(messageId, option));
     } finally {
       setPendingOptionId(null);
     }
@@ -45,30 +94,43 @@ export function DecisionCardView({
       ) : (
         <div className="decision-options">
           {card.options.map((opt) => {
-            const isPending = pendingOptionId === opt.id;
+            const effectId = `${id}-${opt.id}`;
             return (
-              <button
+              <div
                 key={opt.id}
-                type="button"
-                disabled={disabled || pendingOptionId !== null}
-                className={
-                  opt.recommended
-                    ? 'decision-option-btn recommended'
-                    : 'decision-option-btn'
-                }
-                onClick={() => void handleChoose(opt.id)}
+                className={opt.recommended ? 'decision-option recommended' : 'decision-option'}
               >
-                <span className="decision-option-label">
-                  <span>{opt.label}</span>
-                  {opt.recommended && <span className="role-pill">Recommended</span>}
-                  {isPending && <span className="role-pill">Saving…</span>}
-                </span>
-                {opt.description && (
-                  <span className="decision-option-desc">{opt.description}</span>
-                )}
-              </button>
+                <button
+                  type="button"
+                  disabled={disabled || pendingOptionId !== null}
+                  className="decision-option-btn"
+                  aria-describedby={effectId}
+                  onClick={() => void handleChoose(opt)}
+                >
+                  <span className="decision-option-label">
+                    <span>{opt.label}</span>
+                    {opt.recommended && <span className="role-pill">Recommended</span>}
+                    {pendingOptionId === opt.id && <span className="role-pill">Saving…</span>}
+                  </span>
+                  {opt.description && (
+                    <span className="decision-option-desc">{opt.description}</span>
+                  )}
+                </button>
+                <EffectNote id={effectId} effect={decisionEffect(opt, briefPatch, mode)} />
+              </div>
             );
           })}
+        </div>
+      )}
+
+      {problem && !resolvedId && (
+        <div className="notice-box" role="alert">
+          <span>{problem.text}</span>
+          {problem.fix && (
+            <button type="button" className="pill-btn" onClick={problem.fix.run}>
+              {problem.fix.label}
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type {
   AttachmentInput,
   CouncilConfig,
+  DecisionOption,
   MessageRecord,
   PlanCheck,
   PlanDecision,
@@ -59,6 +60,7 @@ import {
   type ComposerIntent,
 } from './lib/format.js';
 import { withPeerNames } from './lib/council.js';
+import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { LiveText } from './lib/live-text.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
@@ -79,7 +81,7 @@ import {
 import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
-import { BriefSheet } from './components/BriefSheet.js';
+import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
 import { Composer } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
 import type { PlanWait } from './components/PlanCard.js';
@@ -2113,32 +2115,65 @@ export function App() {
     }
   };
 
+  const offerBriefUndo = (threadId: string, before: string) => {
+    setPreviousBrief({ threadId, briefMd: before });
+    pushToast('Added to the Room Brief', {
+      durationMs: 6000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        void api
+          .updateBrief(threadId, before)
+          .then((r) => {
+            showThread(r.thread);
+            setPreviousBrief(null);
+            pushToast('Taken out again');
+          })
+          .catch(() => pushToast('Could not take it out again. Open the Room Brief to change it.'));
+      },
+    });
+  };
+
   const handleApplyBriefPatch = async (briefPatch: string) => {
     if (!activeThreadId) return;
     const prev = activeThread?.briefMd ?? '';
     const merged = prev.trim()
-      ? `${prev.trim()}\n\n${briefPatch.trim()}`.slice(0, 6000)
-      : briefPatch.trim().slice(0, 6000);
+      ? `${prev.trim()}\n\n${briefPatch.trim()}`
+      : briefPatch.trim();
+    if (merged.length > MAX_BRIEF_CHARS) {
+      pushToast('The Room Brief is full, so nothing was added. Shorten it first.', {
+        durationMs: 8000,
+        actionLabel: 'Open',
+        onAction: () => setBriefSheetOpen(true),
+      });
+      return;
+    }
     try {
       const res = await api.updateBrief(activeThreadId, merged);
-      setPreviousBrief({ threadId: activeThreadId, briefMd: prev });
       showThread(res.thread);
-      pushToast('Added to the Room Brief', {
-        durationMs: 6000,
-        actionLabel: 'Undo',
-        onAction: () => {
-          void api
-            .updateBrief(activeThreadId, prev)
-            .then((r) => {
-              showThread(r.thread);
-              setPreviousBrief(null);
-              pushToast('Taken out again');
-            })
-            .catch(() => pushToast('Could not take it out again. Open the Room Brief to change it.'));
-        },
-      });
+      offerBriefUndo(activeThreadId, prev);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not add that. Try again.');
+    }
+  };
+
+  const handleResolveDecision = async (
+    messageId: string,
+    option: DecisionOption
+  ): Promise<DecisionProblem | null> => {
+    try {
+      const { message, action, briefMd, previousBriefMd } = await api.resolveDecision(messageId, option.id);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? message : m)));
+      if (briefMd !== undefined) {
+        setActiveThread((prev) => (prev?.id === message.threadId ? { ...prev, briefMd } : prev));
+        offerBriefUndo(message.threadId, previousBriefMd ?? '');
+      } else {
+        pushToast(action === 'another_round' ? 'One more round has started' : 'Sent to the agents');
+      }
+      return null;
+    } catch (err) {
+      // Somebody chose on another device, or an answer is being written: show what is going on.
+      if (err instanceof ApiClientError && err.status === 409) reloadThread();
+      return decisionProblem(err, option, () => setBriefSheetOpen(true));
     }
   };
 
@@ -2451,14 +2486,7 @@ export function App() {
               );
             });
           }}
-          onResolveDecision={async (msgId, optionId) => {
-            try {
-              await api.resolveDecision(msgId, optionId);
-              pushToast('Saved. The agents will keep to it.');
-            } catch (err) {
-              pushToast(err instanceof Error ? err.message : 'Could not save that. Try again.');
-            }
-          }}
+          onResolveDecision={handleResolveDecision}
           onApplyBrief={(patch) => void handleApplyBriefPatch(patch)}
           onToast={(msg) => pushToast(msg)}
         />

@@ -1219,32 +1219,31 @@ button:disabled {
   gap: 8px;
 }
 
+.decision-option {
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.decision-option.recommended {
+  border-color: var(--accent);
+}
+
 .decision-option-btn {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   text-align: left;
   gap: 2px;
+  width: 100%;
   min-height: 48px;
   padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  transition: border-color 0.15s ease, background 0.15s ease;
+  border-radius: inherit;
+  transition: background 0.15s ease;
 }
 
 .decision-option-btn:hover:not(:disabled) {
-  border-color: var(--accent);
   background: var(--accent-soft);
-}
-
-.decision-option-btn.recommended {
-  border-color: var(--accent);
-}
-
-.decision-option-btn.chosen {
-  background: var(--success-soft);
-  border-color: var(--success);
 }
 
 .decision-option-label {
@@ -1258,6 +1257,35 @@ button:disabled {
 .decision-option-desc {
   font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
+}
+
+.decision-effect {
+  padding: 0 12px 8px;
+  font-size: calc(12.5 * var(--px));
+  color: var(--text-secondary);
+}
+
+.decision-effect p {
+  margin: 0;
+}
+
+.decision-effect-head {
+  font-weight: 600;
+}
+
+.decision-effect-text {
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.decision-effect-text.short {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .decision-resolved-pill {

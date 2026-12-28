@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  DecisionOption,
   MessageRecord,
   PlanDecision,
   ProviderHealth,
@@ -10,6 +11,7 @@ import type {
 } from '../../shared/types.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
+import type { DecisionProblem } from '../lib/decisions.js';
 import {
   AGENT_META,
   MODE_LABELS,
@@ -46,7 +48,7 @@ interface TurnActions {
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
-  onResolveDecision: (messageId: string, optionId: string) => Promise<void>;
+  onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
   onApplyBrief: (briefPatch: string) => void;
   onToast: (msg: string) => void;
 }
