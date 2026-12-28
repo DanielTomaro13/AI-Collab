@@ -59,8 +59,10 @@ export class BenchClient {
     return json;
   }
 
-  async health(): Promise<ProviderHealth[]> {
-    return (await this.call<{ providers: ProviderHealth[] }>('GET', '/api/providers/health?refresh=1')).providers;
+  /** `probe` starts each CLI once to see whether it responds. Without it, only pauses and limits are current. */
+  async health(probe: boolean): Promise<ProviderHealth[]> {
+    const route = `/api/providers/health${probe ? '?refresh=1' : ''}`;
+    return (await this.call<{ providers: ProviderHealth[] }>('GET', route)).providers;
   }
 
   /** A title is always given, so the app never spends a model call on naming the thread. */

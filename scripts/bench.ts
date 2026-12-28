@@ -3,13 +3,15 @@ import { askOnTerminal, runBench } from '../bench/cli.js';
 const controller = new AbortController();
 let destroyServer: (() => void) | null = null;
 
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(signal, () => {
     if (controller.signal.aborted) process.exit(130);
     process.stderr.write('\nStopping the running tasks. Press Ctrl+C again to quit at once.\n');
     controller.abort();
   });
 }
+// A closed terminal or pipe must not end the process before it has cleaned up.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 process.on('exit', () => destroyServer?.());
 
 runBench(process.argv.slice(2), {

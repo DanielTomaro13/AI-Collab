@@ -155,6 +155,23 @@ function breakdown(items: readonly ItemResult[], label: string, key: (item: Item
   return table(['Entry', ...groups.map(([name]) => `${label}${name}`)], rows);
 }
 
+const TEAM_ENTRIES = ['auto', 'council', 'collaborate'];
+
+/** Judged team answers that came about differently from what the mode promises. */
+function teamNotes(items: readonly ItemResult[], ready: number): string[] {
+  const judged = items.filter((i) => TEAM_ENTRIES.includes(i.entry) && ['pass', 'fail', 'invalid'].includes(i.outcome));
+  return [...groupBy(judged, (i) => i.row)].flatMap(([row, own]) => {
+    const degraded = own.filter((i) => i.degraded).length;
+    const partial = row === 'auto' ? 0 : own.filter((i) => i.agentsUsed.length < ready).length;
+    return [
+      ...(degraded > 0
+        ? [`- ${degraded} x ${row}: judged although a step failed or its output could not be used, and the app carried on`]
+        : []),
+      ...(partial > 0 ? [`- ${partial} x ${row}: judged although the plan gave work to only part of the team`] : []),
+    ];
+  });
+}
+
 function problems(items: readonly ItemResult[]): string[] {
   const lines: string[] = [];
   const missed = items.filter((i) => i.outcome === 'fail' || i.outcome === 'invalid');
@@ -216,6 +233,9 @@ export function buildReport(results: BenchResults): string {
         if (notes.length > 0) lines.push(...notes.map((note) => `- ${note}`), '');
       }
     }
+    const ready = Object.values(settings.providers).filter((p) => p.available).length;
+    const notes = teamNotes(own, ready);
+    if (notes.length > 0) lines.push('How teams worked:', '', ...notes, '');
     lines.push(...problems(own));
   }
   return `${lines.join('\n').trimEnd()}\n`;

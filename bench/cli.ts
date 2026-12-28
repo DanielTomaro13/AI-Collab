@@ -4,12 +4,14 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { PROVIDER_IDS, type ProviderId, type QualityTier } from '../src/shared/types.js';
 import { BenchClient } from './client.js';
-import { buildPlan, estimateCalls, type Estimate } from './plan.js';
+import { buildPlan, estimateCalls, type Estimate, type PlannedItem } from './plan.js';
 import { buildComparison, buildReport, type BenchResults } from './report.js';
-import { parseEntries, readAvailability, runPlan, type ItemResult } from './runner.js';
+import { parseEntries, readAvailability, runnableItems, runPlan, type Availability, type ItemResult } from './runner.js';
 import { describeCheckout, REPO_DIR, resolveBenchSettings, startBenchServer } from './server.js';
-import { buildContactSheet, checkSvg } from './svg.js';
+import { buildContactSheet, checkSvg, type DrawingEntry } from './svg.js';
 import { SUITES, type Entry, type SuiteId } from './types.js';
+
+const SAVE_INTERVAL_MS = 3000;
 
 const HELP = `Usage: npm run bench -- [options]
 
@@ -153,6 +155,15 @@ export function formatEstimate(estimate: Estimate, agents: number): string {
   ].join('\n');
 }
 
+/** The estimate counts only tasks that these providers can run, and says how many it leaves out. */
+function estimateRunnable(plan: readonly PlannedItem[], availability: Availability): { estimate: Estimate; text: string } {
+  const ready = [...availability.values()].filter((reason) => reason === null).length;
+  const { items, needTwo } = runnableItems(plan, availability);
+  const estimate = estimateCalls(items, ready);
+  const leftOut = needTwo > 0 ? `${needTwo} tasks need at least two providers that are ready, so they are left out.\n` : '';
+  return { estimate, text: `${formatEstimate(estimate, ready)}${leftOut}` };
+}
+
 function timestamp(date: Date): string {
   return date.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
 }
@@ -161,48 +172,53 @@ function svgFileName(item: ItemResult, safe: boolean): string {
   return `${`${item.row}-${item.taskId}`.replace(/[^\w.-]+/g, '-')}.svg${safe ? '' : '.txt'}`;
 }
 
-/** Writes everything each time, so a long run that is cut off still leaves its results behind. */
-export function writeResults(outDir: string, results: BenchResults): BenchResults {
-  fs.mkdirSync(outDir, { recursive: true });
-  const drawings = results.items.filter((i) => i.suite === 'pelican');
-  const files = new Map<ItemResult, string>();
-  if (drawings.length > 0) {
-    const folder = path.join(outDir, 'drawings');
-    fs.mkdirSync(folder, { recursive: true });
-    const entries = drawings.map((item) => {
-      const renderable = item.svg !== undefined && checkSvg(item.svg).renderable;
-      if (item.svg !== undefined) {
-        const file = svgFileName(item, renderable);
-        fs.writeFileSync(path.join(folder, file), item.svg);
-        files.set(item, `drawings/${file}`);
-      }
-      return {
-        row: item.row,
-        taskId: item.title,
-        prompt: item.prompt,
-        repeat: item.repeat,
-        svg: item.svg ?? null,
-        note: item.outcome === 'infra' ? `Error, not counted: ${item.errorCode}` : item.detail,
-        renderable,
-      };
-    });
-    const mock = results.mock ? ' Mock provider: these are not real answers.' : '';
-    fs.writeFileSync(
-      path.join(outDir, 'drawings.html'),
-      buildContactSheet(entries, `Seed ${results.settings.seed}, quality ${results.settings.quality}, ${results.startedAt}.${mock}`),
-    );
-  }
-  const saved: BenchResults = {
-    ...results,
-    items: results.items.map((item) => {
-      const { svg: _svg, ...rest } = item;
-      const svgFile = files.get(item);
-      return svgFile ? { ...rest, svgFile } : rest;
-    }),
+/**
+ * Returns a function that writes everything there is so far, so a long run that
+ * is cut off still leaves its results behind. Each drawing is checked and
+ * written only once.
+ */
+export function resultWriter(outDir: string): (results: BenchResults) => BenchResults {
+  const drawings = new Map<ItemResult, { entry: DrawingEntry; file: string | null }>();
+
+  const addDrawing = (item: ItemResult): void => {
+    if (item.suite !== 'pelican' || drawings.has(item)) return;
+    const renderable = item.svg !== undefined && checkSvg(item.svg).renderable;
+    let file: string | null = null;
+    if (item.svg !== undefined) {
+      file = `drawings/${svgFileName(item, renderable)}`;
+      fs.mkdirSync(path.join(outDir, 'drawings'), { recursive: true });
+      fs.writeFileSync(path.join(outDir, file), item.svg);
+    }
+    const note = item.outcome === 'infra' ? `Error, not counted: ${item.errorCode}` : item.detail;
+    const { row, title, prompt, repeat, svg = null } = item;
+    drawings.set(item, { entry: { row, taskId: title, prompt, repeat, svg, note, renderable }, file });
   };
-  fs.writeFileSync(path.join(outDir, 'results.json'), `${JSON.stringify(saved, null, 2)}\n`);
-  fs.writeFileSync(path.join(outDir, 'report.md'), buildReport(saved));
-  return saved;
+
+  return (results) => {
+    fs.mkdirSync(outDir, { recursive: true });
+    results.items.forEach(addDrawing);
+    if (drawings.size > 0) {
+      const mock = results.mock ? ' Mock provider: these are not real answers.' : '';
+      fs.writeFileSync(
+        path.join(outDir, 'drawings.html'),
+        buildContactSheet(
+          results.items.flatMap((item) => drawings.get(item)?.entry ?? []),
+          `Seed ${results.settings.seed}, quality ${results.settings.quality}, ${results.startedAt}.${mock}`,
+        ),
+      );
+    }
+    const saved: BenchResults = {
+      ...results,
+      items: results.items.map((item) => {
+        const { svg: _svg, ...rest } = item;
+        const svgFile = drawings.get(item)?.file;
+        return svgFile ? { ...rest, svgFile } : rest;
+      }),
+    };
+    fs.writeFileSync(path.join(outDir, 'results.json'), `${JSON.stringify(saved, null, 2)}\n`);
+    fs.writeFileSync(path.join(outDir, 'report.md'), buildReport(saved));
+    return saved;
+  };
 }
 
 export interface BenchIo {
@@ -211,7 +227,7 @@ export interface BenchIo {
   /** Null when nobody can answer. */
   confirm: ((question: string) => Promise<boolean>) | null;
   signal?: AbortSignal;
-  /** Called with a last-resort cleanup once the server runs. */
+  /** Called with a last-resort cleanup as soon as the temporary folder exists. */
   onServer?: (destroy: () => void) => void;
   baseEnv?: NodeJS.ProcessEnv;
   envFilePath?: string;
@@ -238,12 +254,12 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
   const entries: Entry[] = parseEntries(options.modes, options.providers);
   const plan = buildPlan({ ...options, entries });
   if (plan.length === 0) throw new Error('No task fits these options. The teamwork checks each need certain modes.');
-  const assumed = estimateCalls(plan, options.providers.length);
 
   if (options.dryRun) {
-    if (options.json) io.stdout(`${JSON.stringify({ dryRun: true, ...assumed }, null, 2)}\n`);
+    const assumed = estimateRunnable(plan, new Map(options.providers.map((id) => [id, null])));
+    if (options.json) io.stdout(`${JSON.stringify({ dryRun: true, ...assumed.estimate }, null, 2)}\n`);
     else {
-      io.stdout(formatEstimate(assumed, options.providers.length));
+      io.stdout(assumed.text);
       io.stdout('Nothing was run. This counts every selected provider as ready.\n');
     }
     return 0;
@@ -258,11 +274,13 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
     serverDir: options.serverDir,
     port: options.port,
     keep: options.keep,
+    onStarted: io.onServer,
   });
-  io.onServer?.(server.destroy);
+  let saveTimer: NodeJS.Timeout | undefined;
   try {
+    if (signal.aborted) return 130;
     const client = new BenchClient(server.baseUrl, server.cliToken);
-    const health = await client.health();
+    const health = await client.health(true);
     const availability = readAvailability(options.providers, health);
     const providers = Object.fromEntries(
       [...availability].map(([id, reason]) => [
@@ -274,16 +292,15 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
     const ready = [...availability].filter(([, reason]) => reason === null).map(([id]) => id);
     const mock = ready.some((id) => providers[id]!.transport === 'mock');
 
-    const runnable = plan.filter(({ entry }) => ready.length > 0 && (!entry.provider || ready.includes(entry.provider)));
-    const estimate = estimateCalls(runnable, ready.length);
-    io.stderr(formatEstimate(estimate, ready.length));
-    if (!mock && ready.length > 0 && !options.yes) {
+    const { estimate, text } = estimateRunnable(plan, availability);
+    io.stderr(text);
+    if (ready.some((id) => providers[id]!.transport !== 'mock') && !options.yes) {
       if (ready.some((id) => providers[id]!.transport === 'api')) io.stderr('At least one provider uses a paid API.\n');
       if (!io.confirm) {
         io.stderr('Nobody can confirm here. Add --yes to start.\n');
         return 1;
       }
-      if (!(await io.confirm(`This makes up to ${estimate.max} model calls on your subscriptions. Continue? [y/N] `))) return 1;
+      if (!(await io.confirm(`This makes up to ${estimate.max} model calls. Continue? [y/N] `))) return 1;
     }
 
     const outDir = path.resolve(options.out ?? path.join(REPO_DIR, 'bench-results', timestamp(started)));
@@ -310,6 +327,8 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
       callEstimate: { usual: estimate.usual, max: estimate.max },
       items,
     });
+    const write = resultWriter(outDir);
+    let unsaved: ItemResult[] = [];
     const items = await runPlan({
       client,
       plan,
@@ -319,11 +338,17 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
       timeoutMs: options.timeoutMs,
       signal,
       onResults: (soFar, done, total) => {
-        if (done < total) writeResults(outDir, collect(soFar, true));
+        unsaved = soFar;
+        saveTimer ??= setTimeout(() => {
+          saveTimer = undefined;
+          write(collect(unsaved, true));
+        }, SAVE_INTERVAL_MS);
         io.stderr(`\r${done}/${total} tasks done`);
       },
+      onNotice: (notice) => io.stderr(`\n${notice}\n`),
     });
-    const saved = writeResults(outDir, collect(items, signal.aborted));
+    clearTimeout(saveTimer);
+    const saved = write(collect(items, signal.aborted));
     io.stderr(`\n${mock ? 'Mock provider: the scores are meaningless.\n' : ''}`);
     if (options.json) io.stdout(`${JSON.stringify(saved, null, 2)}\n`);
     else io.stdout(`${buildReport(saved)}\n`);
@@ -331,6 +356,7 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
     if (options.keep) io.stderr(`Temporary data kept in ${server.rootDir}\n`);
     return signal.aborted ? 130 : 0;
   } finally {
+    clearTimeout(saveTimer);
     await server.stop();
   }
 }

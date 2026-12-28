@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseCommand, runBench, type BenchIo } from '../bench/cli.js';
+import { parseCommand, resultWriter, runBench, type BenchIo } from '../bench/cli.js';
 import {
   EXAM_CATEGORIES,
   addDays,
@@ -21,16 +21,16 @@ import { clueHolds } from '../bench/logic-grid.js';
 import { buildPlan, estimateCalls } from '../bench/plan.js';
 import { MOCK_BANNER, buildComparison, buildReport, compareScores, score, type BenchResults } from '../bench/report.js';
 import { parseEntries, readAvailability, type ItemOutcome, type ItemResult } from '../bench/runner.js';
-import { REPO_DIR, resolveBenchSettings } from '../bench/server.js';
+import { resolveBenchSettings } from '../bench/server.js';
 import { overlaps, wilson } from '../bench/stats.js';
 import { DRAWING_CHECK_NOTE, buildContactSheet, checkSvg, extractSvg } from '../bench/svg.js';
 import { ROUTING_PROMPTS, TEAMWORK_GROUPS, gradeHandoff, middleEntry, parseRegister, teamworkTasks } from '../bench/teamwork.js';
 import { turnCalls } from '../bench/types.js';
 import { scanForSecrets } from '../src/server/hooks/secret-guard.js';
 import type { ProviderHealth, ProviderId } from '../src/shared/types.js';
+import { benchHarness, E2E_TIMEOUT_MS } from './bench-harness.js';
 
 const SEEDS = ['alpha', 'beta', 'gamma'];
-const E2E_TIMEOUT_MS = 90_000;
 
 function outcome(key: AnswerKey, reply: string): string {
   return gradeAnswer(key, reply).outcome;
@@ -258,11 +258,36 @@ describe('drawing checks', () => {
     expect(extractSvg('I cannot draw.')).toBeNull();
   });
 
+  it('finds the drawing when <svg> is also mentioned elsewhere', () => {
+    const drawing = svg(SHAPES);
+    const fenced = `\`\`\`svg\n${drawing}\n\`\`\``;
+    expect(extractSvg(`I will build one self-contained \`<svg>\` with a viewBox.\n\n${fenced}`)).toBe(drawing);
+    expect(extractSvg(`${fenced}\nEverything sits between \`<svg>\` and \`</svg>\`.`)).toBe(drawing);
+    expect(extractSvg(`The \`<svg xmlns="http://www.w3.org/2000/svg">\` root:\n${fenced}\nThen \`</svg>\` closes it.`)).toBe(drawing);
+    const commented = svg(`<!-- <svg> root -->${SHAPES}<!-- </svg> end -->`);
+    expect(extractSvg(`\`\`\`svg\n${commented}\n\`\`\``)).toBe(commented);
+    expect(extractSvg(`One \`<svg>\` root:\n${commented}\nThe last line is \`</svg>\`.`)).toBe(commented);
+    const cutOff = drawing.slice(0, 120);
+    expect(extractSvg(`\`\`\`svg\n${cutOff}\n\`\`\`\nThat one was cut off. Again:\n${fenced}`)).toBe(drawing);
+    const brokenDrawing = svg(`${SHAPES}<g><!-- <svg> -->`);
+    expect(extractSvg(brokenDrawing)).toBe(brokenDrawing);
+  });
+
   it('accepts a complete drawing with a viewBox or a size', () => {
     expect(checkSvg(svg(SHAPES))).toMatchObject({ valid: true, renderable: true, shapes: 8, problems: [] });
     expect(checkSvg(svg(SHAPES, 'width="200" height="100px"')).valid).toBe(true);
     const gradient = '<defs><linearGradient id="g"/></defs><path fill="url(#g)" d="M0 0"/><use href="#g"/>';
     expect(checkSvg(svg(SHAPES + gradient)).valid).toBe(true);
+  });
+
+  it('accepts harmless animation, styles, labels and embedded pictures', () => {
+    const extras = [
+      '<title>A pelican // a bicycle</title><g aria-label="see https://example.com" data-note="//x" id="a"/>',
+      '<style>/* wheels */ .w { fill: url(#g); stroke: url("#g") } @keyframes spin { to { transform: rotate(360deg) } }</style>',
+      '<animateTransform attributeName="transform" type="rotate" values="0 5 5; 360 5 5" dur="2s"/><animate attributeName="fill" values="red;url(#g);blue" dur="1s"/>',
+      '<image href="data:image/png;base64,iVBORw0KGgo="/><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href=" #a "/>',
+    ];
+    for (const extra of extras) expect(checkSvg(svg(SHAPES + extra)).problems, extra).toEqual([]);
   });
 
   const broken: Array<[string, string, RegExp]> = [
@@ -290,6 +315,20 @@ describe('drawing checks', () => {
     ['remote styles', svg(`${SHAPES}<style>@import "https://example.com/a.css";</style>`)],
     ['remote fills', svg(`${SHAPES}<rect fill="url(https://example.com/a.svg#b)"/>`)],
     ['document type declarations', `<!DOCTYPE svg>${svg(SHAPES)}`],
+    ['a link that is animated', svg(`${SHAPES}<a href="#a"><animate attributeName="href" values="#a;javascript:x()"/></a>`)],
+    ['a link that is set later', svg(`${SHAPES}<a href="#a"><set attributeName=" xlink:HREF " to="#b"/></a>`)],
+    ['a remote address in a list of values', svg(`${SHAPES}<image><animate attributeName="x" values="#a; https://example.com/a.png"/></image>`)],
+    ['a remote fill in a list of values', svg(`${SHAPES}<rect><animate attributeName="fill" values="red;url(//example.com/a.svg#b)"/></rect>`)],
+    ['XHTML images', svg(`${SHAPES}<img xmlns="http://www.w3.org/1999/xhtml" srcset="https://example.com/a.png 1x"/>`)],
+    ['XHTML page redirects', svg(`${SHAPES}<meta xmlns="http://www.w3.org/1999/xhtml" http-equiv="refresh" content="0;url=https://example.com"/>`)],
+    ['prefixed XHTML elements', svg(`${SHAPES}<h:p xmlns:h="http://www.w3.org/1999/xhtml"/>`)],
+    ['remote image sets', svg(`${SHAPES}<style>rect { background: image-set("https://example.com/a.png" 1x) }</style>`)],
+    ['relative image sets', svg(`${SHAPES}<rect style="background: -webkit-image-set('a.png' 1x)"/>`)],
+    ['protocol-relative styles', svg(`${SHAPES}<style>rect { fill: url(//example.com/a.svg#b) }</style>`)],
+    ['a url() that is never closed', svg(`${SHAPES}<style>rect { background: url(a.png</style>`)],
+    ['script links split by control characters', svg(`${SHAPES}<a href=" java&#9;script:&#10;x()"/>`)],
+    ['relative files', svg(`${SHAPES}<image href="a.png"/>`)],
+    ['another base address', svg(`${SHAPES}`, 'viewBox="0 0 9 9" xml:base="https://example.com/"')],
   ];
   for (const [name, source] of unsafe) {
     it(`never shows a drawing with ${name}`, () => {
@@ -449,6 +488,28 @@ describe('statistics and report', () => {
   });
 });
 
+describe('saving results', () => {
+  let folder: string;
+  beforeEach(() => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-bench-save-'));
+  });
+  afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+  it('checks and writes each drawing once, however often the results are saved', () => {
+    const drawing = (id: string): ItemResult =>
+      item('single:claude', 'pass', { suite: 'pelican', taskId: id, title: id, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${SHAPES}</svg>` });
+    const save = resultWriter(folder);
+    const first = drawing('one');
+    expect(save(resultsOf([first])).items[0]!.svgFile).toBe('drawings/single-claude-one.svg');
+    fs.rmSync(path.join(folder, 'drawings', 'single-claude-one.svg'));
+    const saved = save(resultsOf([first, drawing('two')]));
+    expect(fs.readdirSync(path.join(folder, 'drawings'))).toEqual(['single-claude-two.svg']);
+    expect(saved.items.map((i) => i.svgFile)).toEqual(['drawings/single-claude-one.svg', 'drawings/single-claude-two.svg']);
+    expect(saved.items[0]).not.toHaveProperty('svg');
+    expect(fs.readFileSync(path.join(folder, 'drawings.html'), 'utf8').match(/<img /g)).toHaveLength(2);
+  });
+});
+
 describe('options, planning and call estimate', () => {
   const capture = (): { io: BenchIo; out: () => string; err: () => string } => {
     let [out, err] = ['', ''];
@@ -497,6 +558,14 @@ describe('options, planning and call estimate', () => {
     expect(JSON.parse(asJson.out())).toMatchObject({ dryRun: true, tasks: 3, usual: 3, max: 3 });
   });
 
+  it('leaves modes that need a second provider out of the dry run and says so', async () => {
+    const { io, out } = capture();
+    await runBench(['--dry-run', '--suite', 'exam', '--providers', 'claude', '--modes', 'single,council,collaborate', '--limit', '3'], io);
+    expect(out()).toMatch(/Total +3 +3 +3\n/);
+    expect(out()).not.toMatch(/exam (council|collaborate)/);
+    expect(out()).toContain('6 tasks need at least two providers that are ready');
+  });
+
   it('explains why a provider cannot be used', () => {
     const health = (provider: ProviderId, extra: Partial<ProviderHealth>): ProviderHealth =>
       ({ provider, enabled: true, ready: true, authStatus: 'ok', transport: 'cli-oneshot', ...extra }) as ProviderHealth;
@@ -508,99 +577,8 @@ describe('options, planning and call estimate', () => {
   });
 });
 
-/**
- * Stands in for a provider CLI. It answers from the text it receives, so an
- * answer is right only when the app really passed that text on.
- */
-const STAND_IN_CLI = `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-const isGrok = path.basename(process.argv[1]) === 'grok';
-const here = path.dirname(process.argv[1]);
-if (process.argv.includes('--version')) { console.log('2.1.0'); process.exit(0); }
-if (isGrok) fs.writeFileSync(path.join(here, 'grok-home.txt'), process.env.GROK_HOME ?? '');
-let text = '';
-for await (const chunk of process.stdin) text += chunk;
-const last = (re) => [...text.matchAll(re)].at(-1);
-const known = JSON.parse(fs.readFileSync(path.join(here, 'answers.json'), 'utf8')).find((a) => text.includes(a.find));
-let reply = 'I have no answer.';
-const place = last(/takes place at ([\\w ]+?) and starts at (\\S+?)\\. Questions go to telephone extension (\\d+)/g);
-if (known) reply = known.reply;
-else if (place) {
-  // Colleagues' newest answer counts, and a correction counts more.
-  const agreed = last(/ANSWER: ([\\w ]+), (\\d\\d:\\d\\d), \\d+/g);
-  const venue = last(/It is now ([\\w ]+), not/g)?.[1] ?? agreed?.[1] ?? place[1];
-  const time = last(/It now starts at (\\S+), not/g)?.[1] ?? agreed?.[2] ?? place[2];
-  reply = 'Notice.\\nANSWER: ' + [venue, time, place[3]].join(', ');
-} else if (text.includes('Which code did you give number')) {
-  const asked = last(/give number (\\d+)\\?/g)[1];
-  const line = last(new RegExp('^' + asked + ' \\\\|.*\\\\| ([A-Z]{3}\\\\d{4})$', 'gm'));
-  reply = 'ANSWER: ' + (line?.[1] ?? 'ZZZ0000');
-} else if (text.includes('Write a register of 60')) {
-  reply = Array.from({ length: 60 }, (_, i) => {
-    const nn = String(i + 1).padStart(2, '0');
-    const code = (isGrok ? 'GRK' : 'CLD') + (1000 + i * 37);
-    return nn + ' | The Wandering Example ' + nn + ' | Alexandra Longname the ' + nn + 'th | Little Harbour Town | 18' + nn + ' | ' + code;
-  }).join('\\n');
-} else if (text.includes('Part 1 (naming)')) {
-  reply = 'Part 1\\nLumivora, QX4071\\n\\nPart 2\\nLumivora opens tonight. Book Lumivora with code QX4071.\\n\\nANSWER: Lumivora, QX4071';
-} else if (text.includes('Agree on a plan for a neighbourhood')) {
-  const settled = last(/ANSWER: ([A-Z][a-z]+), (\\d{5})/g);
-  const fresh = 'Green' + 'abcdefghij'[Date.now() % 10] + 'ale, ' + (10000 + (Date.now() % 80000));
-  reply = 'The plan.\\nANSWER: ' + (settled ? settled[1] + ', ' + settled[2] : fresh);
-}
-await new Promise((resolve) => setTimeout(resolve, 400));
-const send = (event) => console.log(JSON.stringify(event));
-if (reply === 'LIMIT') send({ type: 'result', is_error: true, result: 'You have hit your limit, resets at 5pm' });
-else if (isGrok) send({ type: 'end', text: reply, usage: { input_tokens: 10, output_tokens: 5 } });
-else {
-  send({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } });
-  send({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.002, usage: { input_tokens: 10, output_tokens: 5 } });
-}
-`;
-
 describe('benchmark runs against a temporary server', () => {
-  let base: string;
-  let tmpBefore: string | undefined;
-
-  beforeEach(() => {
-    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-bench-test-')));
-    fs.mkdirSync(path.join(base, 'tmp'));
-    tmpBefore = process.env.TMPDIR;
-    process.env.TMPDIR = path.join(base, 'tmp');
-  });
-
-  afterEach(() => {
-    if (tmpBefore === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = tmpBefore;
-    fs.rmSync(base, { recursive: true, force: true });
-  });
-
-  async function bench(args: string[], env: Record<string, string>, extra: Partial<BenchIo> = {}) {
-    let [stdout, stderr] = ['', ''];
-    const code = await runBench(['--out', path.join(base, 'out'), ...args], {
-      stdout: (t) => void (stdout += t),
-      stderr: (t) => void (stderr += t),
-      confirm: null,
-      baseEnv: { PATH: process.env.PATH, HOME: base, TMPDIR: path.join(base, 'tmp'), AI_COLLAB_DATA_DIR: path.join(base, 'owner'), ...env },
-      envFilePath: path.join(base, '.env'),
-      ...extra,
-    });
-    const file = path.join(base, 'out', 'results.json');
-    const results = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as BenchResults) : null;
-    return { code, stdout, stderr, results };
-  }
-
-  function standIns(answers: Array<{ find: string; reply: string }>): Record<string, string> {
-    const bin = path.join(base, 'bin');
-    fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'package.json'), '{"type":"module"}');
-    fs.writeFileSync(path.join(bin, 'answers.json'), JSON.stringify(answers));
-    for (const name of ['claude', 'grok']) fs.writeFileSync(path.join(bin, name), STAND_IN_CLI, { mode: 0o755 });
-    return { CLAUDE_BIN: path.join(bin, 'claude'), GROK_BIN: path.join(bin, 'grok'), SANDBOX_MODE: 'off' };
-  }
-
-  const leftovers = (): string[] => fs.readdirSync(path.join(base, 'tmp')).filter((name) => name.startsWith('ai-collab-bench-'));
+  const { bench, standIns, leftovers, inside, checkout } = benchHarness();
 
   it('completes every suite and mode with the mock provider and deletes its data', async () => {
     const { code, results, stdout } = await bench(['--limit', '1', '--concurrency', '4', '--seed', 'alpha'], {
@@ -624,10 +602,10 @@ describe('benchmark runs against a temporary server', () => {
       expect(i.latencyMs).toBeGreaterThan(0);
     }
     expect(stdout).toContain(MOCK_BANNER);
-    expect(fs.readFileSync(path.join(base, 'out', 'report.md'), 'utf8')).toContain(MOCK_BANNER);
-    expect(fs.readFileSync(path.join(base, 'out', 'drawings.html'), 'utf8')).toContain('Mock provider');
+    expect(fs.readFileSync(inside('out', 'report.md'), 'utf8')).toContain(MOCK_BANNER);
+    expect(fs.readFileSync(inside('out', 'drawings.html'), 'utf8')).toContain('Mock provider');
     expect(leftovers()).toEqual([]);
-    expect(fs.existsSync(path.join(base, 'owner'))).toBe(false);
+    expect(fs.existsSync(inside('owner'))).toBe(false);
   }, E2E_TIMEOUT_MS);
 
   it('judges real CLI answers, and counts a reached limit as an error followed by skipped items', async () => {
@@ -638,7 +616,7 @@ describe('benchmark runs against a temporary server', () => {
       { find: exam[2]!.prompt.slice(0, 120), reply: 'LIMIT' },
     ];
     const args = ['--suite', 'exam', '--modes', 'single', '--providers', 'claude,antigravity', '--limit', '4', '--seed', 'alpha', '--concurrency', '1'];
-    const env = { ...standIns(answers), ANTIGRAVITY_BIN: path.join(base, 'missing') };
+    const env = { ...standIns(answers), ANTIGRAVITY_BIN: inside('missing') };
 
     const refused = await bench(args, env);
     expect(refused.code).toBe(1);
@@ -674,14 +652,8 @@ describe('benchmark runs against a temporary server', () => {
   }, E2E_TIMEOUT_MS);
 
   it("uses the owner's Grok login folder without changing its login, also on a checkout without the setting", async () => {
-    const older = path.join(base, 'older');
-    fs.cpSync(path.join(REPO_DIR, 'src'), path.join(older, 'src'), { recursive: true });
-    fs.copyFileSync(path.join(REPO_DIR, 'package.json'), path.join(older, 'package.json'));
-    fs.symlinkSync(fs.realpathSync(path.join(REPO_DIR, 'node_modules')), path.join(older, 'node_modules'));
-    const configFile = path.join(older, 'src', 'server', 'config.ts');
-    fs.writeFileSync(configFile, fs.readFileSync(configFile, 'utf8').replaceAll('AI_COLLAB_GROK_HOME_DIR', 'NOT_A_SETTING'));
-
-    const home = path.join(base, 'owner', 'grok-home');
+    const older = checkout('config.ts', 'AI_COLLAB_GROK_HOME_DIR', 'NOT_A_SETTING');
+    const home = inside('owner', 'grok-home');
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(home, 'auth.json'), '{"login":"sample"}', { mode: 0o600 });
     const question = generateExam('alpha')[0]!;
@@ -691,7 +663,7 @@ describe('benchmark runs against a temporary server', () => {
     );
     expect(code).toBe(0);
     expect(results!.items.map((i) => i.outcome)).toEqual(['pass']);
-    expect(fs.readFileSync(path.join(base, 'bin', 'grok-home.txt'), 'utf8')).toBe(home);
+    expect(fs.readFileSync(inside('bin', 'grok-home.txt'), 'utf8')).toBe(home);
     expect(fs.readFileSync(path.join(home, 'auth.json'), 'utf8')).toBe('{"login":"sample"}');
     expect(leftovers()).toEqual([]);
   }, E2E_TIMEOUT_MS);
@@ -717,17 +689,17 @@ describe('benchmark runs against a temporary server', () => {
 
   it("keeps the owner's provider settings but none that expose or bill", () => {
     fs.writeFileSync(
-      path.join(base, '.env'),
+      inside('.env'),
       'HOST=0.0.0.0\nALLOW_NON_LOOPBACK=true\nAUTO_API_FALLBACK=true\nCLAUDE_BIN=/opt/cli/claude\nGROK_MODEL_FAST=some-model\nTAILSCALE_ALLOWED_LOGINS=owner\n',
     );
-    const { env, grokHomeDir } = resolveBenchSettings({ CLAUDE_BIN: '/env/claude', AI_COLLAB_DATA_DIR: base }, path.join(base, '.env'), ['claude', 'grok']);
+    const { env, grokHomeDir } = resolveBenchSettings({ CLAUDE_BIN: '/env/claude', AI_COLLAB_DATA_DIR: inside() }, inside('.env'), ['claude', 'grok']);
     expect(env).toMatchObject({
       HOST: '127.0.0.1', ALLOW_NON_LOOPBACK: 'false', AUTO_API_FALLBACK: 'false', TAILSCALE_ALLOWED_LOGINS: '',
       AI_COLLAB_DEV_NO_AUTH: 'false', CLAUDE_BIN: '/env/claude', GROK_MODEL_FAST: 'some-model', MAX_DAILY_COST_USD: '0',
-      ANTIGRAVITY_BIN: 'ai-collab-bench-not-used',
+      ANTIGRAVITY_BIN: 'ai-collab-bench-not-used', MAX_RUN_COST_USD: '0',
     });
     expect(grokHomeDir).toBeNull();
-    const paid = resolveBenchSettings({ CLAUDE_TRANSPORT: 'api', MAX_DAILY_COST_USD: '3', AI_COLLAB_DATA_DIR: base }, '/nonexistent/.env');
+    const paid = resolveBenchSettings({ CLAUDE_TRANSPORT: 'api', MAX_DAILY_COST_USD: '3', AI_COLLAB_DATA_DIR: inside() }, '/nonexistent/.env');
     expect(paid.apiProviders).toEqual(['claude']);
     expect(paid.env.MAX_DAILY_COST_USD).toBe('3');
   });

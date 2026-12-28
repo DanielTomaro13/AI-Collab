@@ -1,5 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { MessageRecord, ProviderId, QualityTier, RouteDecision, RunRecord } from '../src/shared/types.js';
+import type {
+  MessageRecord,
+  ProviderHealth,
+  ProviderId,
+  QualityTier,
+  RouteDecision,
+  RunRecord,
+} from '../src/shared/types.js';
 import { ApiFailure, type BenchClient, type ThreadDetail } from './client.js';
 import type { Entry } from './types.js';
 
@@ -9,6 +16,8 @@ export class InfraError extends Error {
     readonly code: string,
     message: string,
     readonly agent: ProviderId | null = null,
+    /** Set when the app refuses every further run, for every provider. */
+    readonly endsBenchmark = false,
   ) {
     super(message);
     this.name = 'InfraError';
@@ -48,6 +57,23 @@ export interface Usage {
   estimatedCostUsd: number | null;
 }
 
+/** What kept an agent from taking part in a team it belongs to. */
+export interface Absence {
+  code: string;
+  detail: string;
+}
+
+/** Why the app would leave this provider out of a run right now, or null when it would not. */
+export function whyLeftOut(health: ProviderHealth | undefined): Absence | null {
+  if (!health) return null;
+  const cause = health.lastErrorCode ? ` (${health.lastErrorCode})` : '';
+  if (health.circuitState === 'open_infra') {
+    return { code: 'PROVIDER_PAUSED', detail: `paused by the app after repeated failures${cause}` };
+  }
+  if (health.ready && health.circuitState !== 'open_quota' && health.circuitState !== 'open_auth') return null;
+  return { code: health.lastErrorCode ?? 'PROVIDER_UNAVAILABLE', detail: `not ready${cause}` };
+}
+
 const RUNNING = new Set(['queued', 'running', 'waiting_steer']);
 const FAST_POLL_MS = 100;
 const SLOW_POLL_MS = 750;
@@ -55,6 +81,10 @@ const FAST_POLL_WINDOW_MS = 10_000;
 
 export function routingOf(run: RunRecord): RouteDecision | null {
   return (run.configSnapshot.routing as RouteDecision | undefined) ?? null;
+}
+
+function isUsable(message: MessageRecord): boolean {
+  return message.status === 'completed' && message.content.trim().length > 0;
 }
 
 function infraFrom(message: MessageRecord | undefined, run: RunRecord): InfraError {
@@ -68,7 +98,7 @@ function infraFrom(message: MessageRecord | undefined, run: RunRecord): InfraErr
 /** Picks what the app presents as the result of a run. */
 export function readTurn(run: RunRecord, allMessages: readonly MessageRecord[]): Turn {
   const messages = allMessages.filter((m) => m.runId === run.id && m.role === 'assistant');
-  const usable = messages.filter((m) => m.status === 'completed' && m.content.trim().length > 0);
+  const usable = messages.filter(isUsable);
   const toAnswer = (message: MessageRecord): TurnAnswer => ({ agent: message.agentId, text: message.content, message });
   const turn = (answers: TurnAnswer[], failures: InfraError[] = []): Turn => ({ run, messages, answers, failures });
 
@@ -112,7 +142,10 @@ export class Conversation {
   };
   readonly messages: MessageRecord[] = [];
   runs: RunRecord[] = [];
+  /** Agents that should have taken part in a turn but did not, so the answer is not the team's. */
+  readonly absent = new Map<ProviderId, Absence>();
   private threadId: string | null = null;
+  private leftOut = new Map<ProviderId, Absence>();
 
   constructor(private readonly opts: ConversationOptions) {}
 
@@ -132,7 +165,38 @@ export class Conversation {
     });
     const source = routingOf(run)?.source;
     if (source === 'llm' || source === 'heuristic_fallback') this.usage.routerCalls += 1;
+
+    const health = await client.health(false).catch(() => []);
+    this.leftOut = new Map(
+      agents.flatMap((id) => {
+        const reason = whyLeftOut(health.find((h) => h.provider === id));
+        return reason ? [[id, reason]] : [];
+      }),
+    );
+    for (const id of agents.filter((agent) => !run.selectedAgents.includes(agent))) {
+      const reason = this.leftOut.get(id);
+      // Auto may well choose one model, but not because the others were missing.
+      if (entry.mode === 'auto' && !reason && source !== 'single_healthy') continue;
+      const { code, detail } = reason ?? { code: 'PROVIDER_UNAVAILABLE', detail: 'not available when the run started' };
+      this.absent.set(id, { code, detail: `not asked, because it was ${detail}` });
+    }
     return run;
+  }
+
+  /** Notes the team members that contributed nothing to the turn that began at `since`. */
+  private noteAbsent(run: RunRecord, messages: readonly MessageRecord[], since: number): void {
+    if (run.selectedAgents.length < 2) return;
+    for (const id of run.selectedAgents) {
+      const own = messages.filter((m) => m.runId === run.id && m.agentId === id && m.createdAt >= since);
+      if (own.some(isUsable)) continue;
+      if (own.length > 0) {
+        const { code, message } = infraFrom(own.find((m) => m.errorCode) ?? own[0], run);
+        this.absent.set(id, { code, detail: message });
+      } else if (this.leftOut.has(id)) {
+        this.absent.set(id, this.leftOut.get(id)!);
+      }
+      // Otherwise the team's own plan gave it nothing to do.
+    }
   }
 
   private async waitFor(runId: string, done: (detail: ThreadDetail, run: RunRecord) => boolean, deadline: number): Promise<ThreadDetail> {
@@ -158,7 +222,7 @@ export class Conversation {
     try {
       return await work();
     } catch (err) {
-      if (err instanceof ApiFailure) throw new InfraError(err.code, err.message);
+      if (err instanceof ApiFailure) throw new InfraError(err.code, err.message, null, err.status === 402);
       if (err instanceof TypeError) throw new InfraError('SERVER_UNREACHABLE', err.message);
       throw err;
     } finally {
@@ -188,6 +252,7 @@ export class Conversation {
     const detail = await this.waitFor(runId, (_, run) => !RUNNING.has(run.status), deadline);
     const run = detail.runs.find((r) => r.id === runId)!;
     this.usage.latencyMs += (run.finishedAt ?? Date.now()) - startedAt;
+    this.noteAbsent(run, detail.messages, startedAt);
     return readTurn(run, detail.messages);
   }
 

@@ -55,8 +55,8 @@ export function resolveBenchSettings(
     TRACE_INCLUDE_CONTENT: 'false',
     // A benchmark must never move to a paid API on its own.
     AUTO_API_FALLBACK: 'false',
-    // Subscription CLIs report an estimated price, which would trip the daily cap part-way through.
-    ...(apiProviders.length === 0 ? { MAX_DAILY_COST_USD: '0' } : {}),
+    // Subscription CLIs report an estimated price, which would trip these caps part-way through.
+    ...(apiProviders.length === 0 ? { MAX_DAILY_COST_USD: '0', MAX_RUN_COST_USD: '0' } : {}),
   });
 
   // Auto picks from every provider that is ready, so the ones left out must not be.
@@ -78,8 +78,6 @@ export interface BenchServer {
   /** Temporary folder holding this server's data and CLI sandbox. */
   rootDir: string;
   stop(): Promise<void>;
-  /** Last resort for process exit handlers: kills the server and deletes its folder at once. */
-  destroy(): void;
 }
 
 export interface StartBenchServerOptions {
@@ -88,6 +86,11 @@ export interface StartBenchServerOptions {
   /** 0 lets the system choose a free port. */
   port?: number;
   keep?: boolean;
+  /**
+   * Called as soon as there is something to clean up, with a last resort for
+   * process exit handlers: it kills the server and deletes its folder at once.
+   */
+  onStarted?: (destroy: () => void) => void;
 }
 
 export function describeCheckout(serverDir: string): { commit: string | null; modified: boolean } {
@@ -114,7 +117,8 @@ export async function startBenchServer(opts: StartBenchServerOptions): Promise<B
   assertUsableCheckout(serverDir);
   const rootDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-bench-')));
   const removeRoot = (): void => {
-    if (!opts.keep) fs.rmSync(rootDir, { recursive: true, force: true });
+    // A server that was just killed can still finish creating a file, so try again for a moment.
+    if (!opts.keep) fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   };
 
   const child = spawn(
@@ -146,6 +150,10 @@ export async function startBenchServer(opts: StartBenchServerOptions): Promise<B
   });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
   const isRunning = (): boolean => child.exitCode === null && child.signalCode === null;
+  opts.onStarted?.(() => {
+    if (isRunning()) child.kill('SIGKILL');
+    removeRoot();
+  });
 
   const stop = async (): Promise<void> => {
     if (isRunning()) {
@@ -173,15 +181,7 @@ export async function startBenchServer(opts: StartBenchServerOptions): Promise<B
         reject(new Error(`The benchmark server stopped during start-up. ${stderrTail.trim()}`));
       });
     });
-    return {
-      ...ready,
-      rootDir,
-      stop,
-      destroy: () => {
-        if (isRunning()) child.kill('SIGKILL');
-        removeRoot();
-      },
-    };
+    return { ...ready, rootDir, stop };
   } catch (err) {
     await stop();
     throw err;

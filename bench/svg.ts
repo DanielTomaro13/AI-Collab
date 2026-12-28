@@ -13,7 +13,7 @@ export const DRAWING_CHECK_NOTE =
 
 export interface SvgCheck {
   valid: boolean;
-  /** Safe to show as an image: parsed cleanly and holds nothing active or external. */
+  /** Safe to show as an image: parsed cleanly and holds only SVG, with nothing active or external. */
   renderable: boolean;
   shapes: number;
   problems: string[];
@@ -24,34 +24,58 @@ const SHAPE_TAGS = new Set([
 ]);
 const DEFINITION_TAGS = new Set(['defs', 'clippath', 'mask', 'symbol', 'marker', 'pattern']);
 const ACTIVE_TAGS = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed', 'audio', 'video', 'handler']);
-const REFERENCE_ATTRIBUTES = new Set(['href', 'src', 'data', 'action', 'to', 'from', 'values', 'by']);
+const ANIMATION_TAGS = new Set(['animate', 'set', 'animatetransform', 'animatemotion', 'animatecolor']);
+/** Plain text that no viewer reads as an address or a style. */
+const TEXT_ATTRIBUTE_RE = /^(aria-.*|data-.*|id|class|role|lang|requiredfeatures|requiredextensions)$/;
 const LOCAL_REFERENCE_RE = /^(#|data:image\/(png|jpeg|gif|webp);base64,)/i;
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const MAX_BLOCKS_PARSED = 20;
 
-/** Finds complete `<svg>…</svg>` blocks, keeping nested ones inside their parent. */
+/** Finds the matching `</svg>` for each opening tag on its own, passing over the comments in between. */
 export function findSvgBlocks(text: string): string[] {
+  const tokenRe = /<!--[\s\S]*?(?:-->|$)|<svg\b[^>]*?(\/?)>|<\/svg\s*>/gi;
   const blocks: string[] = [];
-  const tagRe = /<svg\b[^>]*?(\/?)>|<\/svg\s*>/gi;
-  let depth = 0;
-  let start = -1;
-  for (const match of text.matchAll(tagRe)) {
-    if (match[0].startsWith('</')) {
-      if (depth === 0) continue;
-      depth -= 1;
-      if (depth === 0) blocks.push(text.slice(start, match.index + match[0].length));
-    } else if (match[1] !== '/') {
-      if (depth === 0) start = match.index;
-      depth += 1;
+  for (const opening of text.matchAll(/<svg\b[^>]*>/gi)) {
+    if (opening[0].endsWith('/>')) continue;
+    let depth = 0;
+    tokenRe.lastIndex = opening.index;
+    for (let token = tokenRe.exec(text); token; token = tokenRe.exec(text)) {
+      if (token[0].startsWith('<!--') || token[1] === '/') continue;
+      depth += token[0].startsWith('</') ? -1 : 1;
+      if (depth === 0) {
+        blocks.push(text.slice(opening.index, tokenRe.lastIndex));
+        break;
+      }
     }
   }
   return blocks;
 }
 
-/** The longest block is the drawing; shorter ones are usually fragments quoted in the explanation. */
+let parser: DOMParser | null = null;
+
+function parseXml(source: string): Document {
+  parser ??= new (new JSDOM('').window.DOMParser)() as DOMParser;
+  return parser.parseFromString(source, 'image/svg+xml');
+}
+
+function isWellFormed(doc: Document): boolean {
+  return doc.getElementsByTagName('parsererror').length === 0 && doc.documentElement.nodeName !== 'parsererror';
+}
+
+/**
+ * The longest usable block is the drawing. Shorter ones are usually fragments
+ * quoted in the explanation, and one that spans a code fence starts at an
+ * `<svg>` that the text only mentions.
+ */
 export function extractSvg(reply: string): string | null {
-  return findSvgBlocks(reply).reduce<string | null>(
-    (best, block) => (best === null || block.length >= best.length ? block : best),
-    null,
-  );
+  const blocks = findSvgBlocks(reply)
+    .reverse()
+    .sort((a, b) => Number(a.includes('```')) - Number(b.includes('```')) || b.length - a.length);
+  const usable = blocks.slice(0, MAX_BLOCKS_PARSED).find((block) => {
+    const doc = parseXml(block);
+    return isWellFormed(doc) && doc.documentElement.namespaceURI === SVG_NAMESPACE;
+  });
+  return usable ?? blocks[0] ?? null;
 }
 
 function positiveLength(value: string | null): boolean {
@@ -65,43 +89,53 @@ function hasUsableSize(root: Element): boolean {
   return positiveLength(root.getAttribute('width')) && positiveLength(root.getAttribute('height'));
 }
 
-function externalCssReference(css: string): boolean {
-  if (/@import|\\/i.test(css)) return true;
-  return [...css.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/gi)].some((m) => !LOCAL_REFERENCE_RE.test(m[2]!.trim()));
+/** True unless every address in the style or attribute points into the same file. */
+function hasExternalAddress(css: string): boolean {
+  if (/@import|\\|(image-set|image|src)\(|\/\/[^\s/]/i.test(css)) return true;
+  return [...css.matchAll(/url\(\s*["']?\s*/gi)].some((m) => !LOCAL_REFERENCE_RE.test(css.slice(m.index + m[0].length)));
+}
+
+/** Browsers ignore white space and control characters inside the scheme of an address. */
+function compact(address: string): string {
+  return address.replace(/[\s\p{Cc}\p{Cf}]/gu, '');
 }
 
 export function checkSvg(svg: string): SvgCheck {
   const fail = (problem: string): SvgCheck => ({ valid: false, renderable: false, shapes: 0, problems: [problem] });
   if (/<!DOCTYPE|<!ENTITY/i.test(svg)) return fail('contains a DOCTYPE or entity declaration');
 
-  const { DOMParser } = new JSDOM('').window;
-  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml') as Document;
+  const doc = parseXml(svg);
   const root = doc.documentElement;
-  if (doc.getElementsByTagName('parsererror').length > 0 || root.nodeName === 'parsererror') {
-    return fail('is not well-formed XML');
-  }
-  if (root.localName !== 'svg' || root.namespaceURI !== 'http://www.w3.org/2000/svg') {
+  if (!isWellFormed(doc)) return fail('is not well-formed XML');
+  if (root.localName !== 'svg' || root.namespaceURI !== SVG_NAMESPACE) {
     return fail('has no SVG namespace, so browsers will not draw it as an image');
   }
 
   const active = new Set<string>();
   const external = new Set<string>();
+  const foreign = new Set<string>();
   let shapes = 0;
   const visit = (element: Element, insideDefinitions: boolean): void => {
     const tag = element.localName.toLowerCase();
+    if (element.namespaceURI !== SVG_NAMESPACE) foreign.add(`<${element.nodeName}>`);
     if (ACTIVE_TAGS.has(tag)) active.add(`<${tag}>`);
     if (SHAPE_TAGS.has(tag) && !insideDefinitions) shapes += 1;
-    if (tag === 'style' && externalCssReference(element.textContent ?? '')) external.add('<style>');
+    if (tag === 'style' && hasExternalAddress(element.textContent ?? '')) external.add('<style>');
     for (const attribute of Array.from(element.attributes)) {
       const name = attribute.localName.toLowerCase();
-      const value = attribute.value.trim();
-      if (attribute.name.startsWith('xmlns')) continue;
+      if (attribute.name.startsWith('xmlns') || TEXT_ATTRIBUTE_RE.test(name)) continue;
       if (/^on/.test(name)) active.add(`${name} attribute`);
-      if (/^\s*(javascript|vbscript|data:text)/i.test(value)) active.add(`${name} link`);
-      else if ((name === 'href' || name === 'src') && !LOCAL_REFERENCE_RE.test(value)) external.add(`${name} attribute`);
-      else if (REFERENCE_ATTRIBUTES.has(name) && /^(https?:)?\/\//i.test(value)) external.add(`${name} attribute`);
-      else if (/url\(/i.test(value) && externalCssReference(value)) external.add(`${name} attribute`);
+      if (name === 'attributename' && /^(.*:)?(href|src|on.*)$/i.test(compact(attribute.value))) {
+        active.add(`animated ${compact(attribute.value)}`);
+      }
+      const isReference = name === 'href' || name === 'src';
+      // An animation lists several values, and each of them is used in turn.
+      for (const value of ANIMATION_TAGS.has(tag) ? attribute.value.split(';') : [attribute.value]) {
+        if (/^(javascript|vbscript|data:text)/i.test(compact(value))) active.add(`${name} link`);
+        else if (isReference ? !LOCAL_REFERENCE_RE.test(compact(value)) : hasExternalAddress(value)) external.add(`${name} attribute`);
+      }
     }
+    if (element.hasAttribute('xml:base')) external.add('xml:base attribute');
     for (const child of Array.from(element.children)) {
       visit(child, insideDefinitions || DEFINITION_TAGS.has(tag));
     }
@@ -116,9 +150,10 @@ export function checkSvg(svg: string): SvgCheck {
   if (shapes < MIN_SHAPES) problems.push(`draws only ${shapes} shapes (at least ${MIN_SHAPES} expected)`);
   if (active.size > 0) problems.push(`contains active content: ${[...active].join(', ')}`);
   if (external.size > 0) problems.push(`refers to something outside the file: ${[...external].join(', ')}`);
+  if (foreign.size > 0) problems.push(`contains elements that are not SVG: ${[...foreign].join(', ')}`);
   return {
     valid: problems.length === 0,
-    renderable: active.size === 0 && external.size === 0,
+    renderable: active.size === 0 && external.size === 0 && foreign.size === 0,
     shapes,
     problems,
   };
