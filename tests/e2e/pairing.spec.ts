@@ -69,21 +69,29 @@ test('the QR code works once, and revoking signs out a phone that is in use', as
 });
 
 test.describe('Notifications', () => {
-  test.use({ serviceWorkers: 'allow', permissions: ['notifications'] });
+  test.use({ serviceWorkers: 'allow' });
 
   /** There is no push service here, so the browser only pretends. It forgets the address as soon as it
-   *  is told to delete what the app stored, like a real one. */
+   *  is told to delete what the app stored, like a real one. The permission is pretended as well: some
+   *  browsers without a window refuse notifications whatever the test allows. */
   const pretendPush = () => {
     const subscription = () => {
       const endpoint = localStorage.getItem('test-push');
       if (!endpoint) return null;
       return { endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'key', auth: 'secret' } }) };
     };
-    PushManager.prototype.getSubscription = async () => subscription() as PushSubscription | null;
-    PushManager.prototype.subscribe = async () => {
-      localStorage.setItem('test-push', `https://push.example/${Date.now()}`);
-      return subscription() as unknown as PushSubscription;
+    const pushManager = {
+      getSubscription: async () => subscription(),
+      subscribe: async () => {
+        localStorage.setItem('test-push', `https://push.example/${Date.now()}`);
+        return subscription();
+      },
     };
+    Object.assign(window, {
+      PushManager: class {},
+      Notification: { permission: 'granted', requestPermission: async () => 'granted' },
+    });
+    Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get: () => pushManager });
   };
 
   test('reach a phone again after it was removed and paired once more', async ({ page }) => {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectSavedOnDevice } from './saved.js';
 import { startProxy, type Proxy } from './servers.js';
 
 test.use({ serviceWorkers: 'allow' });
@@ -34,6 +35,7 @@ async function ask(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
   await page.getByRole('button', { name: 'Send prompt' }).click();
   await expect(page.locator('.message-card-footer')).toBeVisible();
+  await expectSavedOnDevice(page);
 }
 
 test('the app opens with the saved conversation while the Mac sleeps', async ({ page }) => {
@@ -67,8 +69,6 @@ test('saved conversations are gone when the Mac was not reached for two weeks', 
   await openInstalled(page);
   await ask(page, 'For the train');
   await expect(composer(page)).toBeVisible();
-  // A finished answer is saved right away, but not in the same moment.
-  await page.waitForTimeout(500);
   await proxy.stop();
   const lastSeen = (daysAgo: number) =>
     page.evaluate(

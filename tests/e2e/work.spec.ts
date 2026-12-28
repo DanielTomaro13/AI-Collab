@@ -181,7 +181,7 @@ test.describe('an agent that waits for a free place', () => {
     await expect(page.getByRole('button', { name: 'Who does what. 2 agents working' })).toHaveText('2');
     await expect(row(page, 'codex').locator('.team-agent-row-time')).toHaveText(/^0:0\d$/);
     await expect(row(page, 'codex').locator('.work-bar.working')).toHaveCount(1);
-    await expect(amount).toContainText(/ \d s/);
+    await expect(amount).toContainText(/%(under )?[1-9] s$/);
   });
 });
 

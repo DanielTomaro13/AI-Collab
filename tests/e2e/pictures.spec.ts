@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { expectSavedOnDevice } from './saved.js';
 
 const PNG = fs.readFileSync('tests/e2e/fixtures/tiny.png');
 const file = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG });
@@ -80,7 +81,7 @@ test('a picture that cannot be shown leaves a quiet note', async ({ page }) => {
 test('without a connection the note stays until the phone is back online', async ({ page }) => {
   await sendPictures(page);
   await expect.poll(() => loaded(page, /menu/)).toBeGreaterThan(0);
-  await page.waitForTimeout(500);
+  await expectSavedOnDevice(page);
   await page.route('**/api/**', (route) => route.abort());
   await page.reload();
   await expect(tile(page, /not loaded/)).toHaveCount(2);

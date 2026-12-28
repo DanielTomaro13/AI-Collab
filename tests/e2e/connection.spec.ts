@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import path from 'node:path';
 import { emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
+import { expectSavedOnDevice } from './saved.js';
 
 const TINY_PNG = path.resolve('tests/e2e/fixtures/tiny.png');
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
@@ -218,6 +219,7 @@ test.describe('Without the Mac', () => {
   test('a Mac that never answers does not keep the saved conversations away', async ({ page }) => {
     await ask(page, 'Something to read on the train');
     await expect(page.locator('.message-card .markdown-body')).toContainText('Claude');
+    await expectSavedOnDevice(page);
     await page.route(isApi, () => new Promise(() => {}));
     await page.reload();
     await expect(page.locator('.user-bubble')).toContainText('on the train', { timeout: 5000 });
