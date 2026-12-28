@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { briefHas } from '../../shared/brief.js';
 import { decisionEffect, type DecisionEffect } from '../../shared/decisions.js';
 import type { DecisionCard, DecisionOption, RunMode } from '../../shared/types.js';
 import type { DecisionProblem } from '../lib/decisions.js';
@@ -9,6 +10,8 @@ interface DecisionCardViewProps {
   card: DecisionCard;
   /** What the agents would like to add to the Room Brief. */
   briefPatch?: string;
+  /** What the Room Brief says now. */
+  briefMd?: string;
   mode: RunMode;
   disabled?: boolean;
   onResolve: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
@@ -24,14 +27,16 @@ const EFFECT_WORDS: Record<DecisionEffect['kind'], string> = {
 const LONG_CHARS = 120;
 
 /** What the choice does, so that the owner knows before choosing. */
-function EffectNote({ id, effect }: { id: string; effect: DecisionEffect }) {
+function EffectNote({ id, effect, done }: { id: string; effect: DecisionEffect; done: boolean }) {
   const [showAll, setShowAll] = useState(false);
   const isLong = effect.text.length > LONG_CHARS || effect.text.split('\n').length > 3;
   const short = isLong && !showAll;
   return (
     <div className="decision-effect">
       <div id={id}>
-        <p className="decision-effect-head">{EFFECT_WORDS[effect.kind]}</p>
+        <p className="decision-effect-head">
+          {done ? 'The Room Brief already says this:' : EFFECT_WORDS[effect.kind]}
+        </p>
         <p
           id={`${id}-text`}
           className={short ? 'decision-effect-text short' : 'decision-effect-text'}
@@ -58,6 +63,7 @@ export function DecisionCardView({
   messageId,
   card,
   briefPatch,
+  briefMd = '',
   mode,
   disabled,
   onResolve,
@@ -96,6 +102,7 @@ export function DecisionCardView({
         <div className="decision-options">
           {card.options.map((opt) => {
             const effectId = `${id}-${opt.id}`;
+            const effect = decisionEffect(opt, briefPatch, mode);
             return (
               <div
                 key={opt.id}
@@ -117,7 +124,11 @@ export function DecisionCardView({
                     <span className="decision-option-desc">{opt.description}</span>
                   )}
                 </button>
-                <EffectNote id={effectId} effect={decisionEffect(opt, briefPatch, mode)} />
+                <EffectNote
+                  id={effectId}
+                  effect={effect}
+                  done={effect.kind === 'brief' && briefHas(briefMd, effect.text)}
+                />
               </div>
             );
           })}

@@ -47,6 +47,8 @@ interface CollaborateTurnViewProps {
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
   onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
+  /** What the Room Brief says now. */
+  briefMd?: string;
   onApplyBrief: (briefPatch: string) => void;
   onToast: (msg: string) => void;
 }
@@ -65,6 +67,7 @@ export function CollaborateTurnView({
   onRetryMessage,
   onToggleStar,
   onResolveDecision,
+  briefMd,
   onApplyBrief,
   onToast,
 }: CollaborateTurnViewProps) {
@@ -196,6 +199,7 @@ export function CollaborateTurnView({
               verdict={synthesisVerdict}
               synthesisContent={visibleText(convergeMessage)}
               moderatorLabel={moderatorLabel}
+              briefMd={briefMd}
               onApplyBrief={onApplyBrief}
               onToast={onToast}
             />
@@ -206,6 +210,7 @@ export function CollaborateTurnView({
               messageId={convergeMessage.id}
               card={synthesisVerdict.decision_card}
               briefPatch={synthesisVerdict.brief_patch}
+              briefMd={briefMd}
               mode={run.mode}
               disabled={active}
               onResolve={onResolveDecision}

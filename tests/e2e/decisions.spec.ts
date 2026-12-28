@@ -152,3 +152,16 @@ test('text the Room Brief has no room for is not cut off', async ({ page }) => {
   await page.getByRole('button', { name: 'Save Brief' }).click();
   await expect.poll(() => saved).toEqual(['Short again']);
 });
+
+test('a text goes into the Room Brief once', async ({ page }) => {
+  await open(page);
+  const saved = await keepBrief(page);
+  await page.getByRole('button', { name: 'Apply to Brief' }).click();
+  await expect(toast(page, 'Added to the Room Brief')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'In the Room Brief' })).toBeDisabled();
+  await expect(option(page, 'Vienna')).toHaveAccessibleDescription(/^The Room Brief already says this: We start/);
+  expect(saved).toEqual([`${BRIEF}\n\n${PATCH.trim()}`]);
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Apply to Brief' })).toBeEnabled();
+});

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
 import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import { briefHas } from '../../shared/brief.js';
 import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
@@ -2238,13 +2239,15 @@ export class OrchestrationEngine {
     if (effect.kind === 'brief') {
       const briefMd = this.extendedBrief(thread, effect.text);
       const resolved = this.recordDecision(msg, option);
-      this.repo.updateBrief(thread.id, briefMd);
-      this.eventBus.publish({
-        threadId: thread.id,
-        runId: msg.runId,
-        type: 'brief.updated',
-        payload: { threadId: thread.id, briefMd, sourceMessageId: msg.id },
-      });
+      if (briefMd !== thread.briefMd) {
+        this.repo.updateBrief(thread.id, briefMd);
+        this.eventBus.publish({
+          threadId: thread.id,
+          runId: msg.runId,
+          type: 'brief.updated',
+          payload: { threadId: thread.id, briefMd, sourceMessageId: msg.id },
+        });
+      }
       return { ...resolved, action: 'apply_brief', briefMd, previousBriefMd: thread.briefMd };
     }
 
@@ -2284,8 +2287,12 @@ export class OrchestrationEngine {
     return resolved;
   }
 
-  /** The room brief with a model's text added whole. It goes to every agent from then on. */
+  /**
+   * The room brief with a model's text added whole, or as it was when it already has that text. It
+   * goes to every agent from then on.
+   */
   private extendedBrief(thread: ThreadRecord, added: string): string {
+    if (briefHas(thread.briefMd, added)) return thread.briefMd;
     const brief = thread.briefMd.trim();
     const next = brief ? `${brief}\n\n${added}` : added;
     if (added.length > BRIEF_PATCH_MAX_CHARS || next.length > ROOM_BRIEF_MAX_CHARS) {

@@ -68,6 +68,8 @@ interface FeedProps extends TurnActions {
   providers: ProviderHealth[];
   escalatingRunId?: string | null;
   planWait?: PlanWait | null;
+  /** What the Room Brief says now. */
+  briefMd?: string;
   onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
 }
 
@@ -108,6 +110,7 @@ interface TurnBlockProps extends TurnActions {
   teamQuestions?: TeamQuestion[];
   providers: ProviderHealth[];
   planWait: PlanWait | null;
+  briefMd?: string;
   escalating: boolean;
   escalateAvailable: boolean;
 }
@@ -120,6 +123,7 @@ const TurnBlock = memo(function TurnBlock({
   teamQuestions,
   providers,
   planWait,
+  briefMd,
   escalating,
   escalateAvailable,
   onExpand,
@@ -195,6 +199,7 @@ const TurnBlock = memo(function TurnBlock({
           onRetryMessage={onRetryMessage}
           onToggleStar={onToggleStar}
           onResolveDecision={onResolveDecision}
+          briefMd={briefMd}
           onApplyBrief={onApplyBrief}
           onToast={onToast}
         />
@@ -212,6 +217,7 @@ const TurnBlock = memo(function TurnBlock({
           onCancelAgent={onCancelAgent}
           onToggleStar={onToggleStar}
           onResolveDecision={onResolveDecision}
+          briefMd={briefMd}
           onApplyBrief={onApplyBrief}
           onToast={onToast}
         />
@@ -303,6 +309,7 @@ const FeedView = memo(function FeedView({
   providers,
   escalatingRunId,
   planWait,
+  briefMd,
   onApplyPreset,
   ...actions
 }: FeedProps) {
@@ -574,6 +581,7 @@ const FeedView = memo(function FeedView({
               teamQuestions={teamQuestions}
               providers={providers}
               planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
+              briefMd={briefMd}
               escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
               escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
               {...actions}

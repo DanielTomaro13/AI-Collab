@@ -43,6 +43,8 @@ interface CouncilTurnViewProps {
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
   onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
+  /** What the Room Brief says now. */
+  briefMd?: string;
   onApplyBrief: (briefPatch: string) => void;
   onToast: (msg: string) => void;
 }
@@ -64,6 +66,7 @@ export function CouncilTurnView({
   onCancelAgent,
   onToggleStar,
   onResolveDecision,
+  briefMd,
   onApplyBrief,
   onToast,
 }: CouncilTurnViewProps) {
@@ -169,6 +172,7 @@ export function CouncilTurnView({
             verdict={synthesisVerdict}
             synthesisContent={visibleText(synthesisMessage)}
             moderatorLabel={moderatorLabel}
+            briefMd={briefMd}
             onApplyBrief={onApplyBrief}
             onToast={onToast}
           />
@@ -192,6 +196,7 @@ export function CouncilTurnView({
             messageId={synthesisMessage.id}
             card={synthesisVerdict.decision_card}
             briefPatch={synthesisVerdict.brief_patch}
+            briefMd={briefMd}
             mode={run.mode}
             disabled={active}
             onResolve={onResolveDecision}

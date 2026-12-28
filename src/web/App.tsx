@@ -23,6 +23,7 @@ import type {
   WorkItemRecord,
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
+import { briefHas } from '../shared/brief.js';
 import { parseMentions } from '../shared/mentions.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
 import type { TeamQuestion } from '../shared/workload.js';
@@ -2117,6 +2118,10 @@ export function App() {
   const handleApplyBriefPatch = async (briefPatch: string) => {
     if (!activeThreadId) return;
     const prev = activeThread?.briefMd ?? '';
+    if (briefHas(prev, briefPatch)) {
+      pushToast('The Room Brief already says this.');
+      return;
+    }
     const merged = prev.trim()
       ? `${prev.trim()}\n\n${briefPatch.trim()}`
       : briefPatch.trim();
@@ -2146,7 +2151,8 @@ export function App() {
       setMessages((prev) => prev.map((m) => (m.id === messageId ? message : m)));
       if (briefMd !== undefined) {
         setActiveThread((prev) => (prev?.id === message.threadId ? { ...prev, briefMd } : prev));
-        offerBriefUndo(message.threadId, previousBriefMd ?? '');
+        if (briefMd === previousBriefMd) pushToast('The Room Brief already says this.');
+        else offerBriefUndo(message.threadId, previousBriefMd ?? '');
       } else {
         pushToast(action === 'another_round' ? 'One more round has started' : 'Sent to the agents');
       }
@@ -2380,6 +2386,7 @@ export function App() {
           providers={providers}
           escalatingRunId={escalatingRunId}
           planWait={planWait}
+          briefMd={activeThread?.briefMd}
           onDecidePlan={handleDecidePlan}
           onStopRun={() => void handleStopRun()}
           onApplyPreset={(nextIntent, nextAgents) => {
