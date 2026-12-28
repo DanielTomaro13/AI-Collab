@@ -39,6 +39,15 @@ const STANCE_WORDS = {
   merged: 'Combined both views',
 } as const;
 
+/** Commands stand between backticks. */
+function HintText({ text }: { text: string }) {
+  return (
+    <span className="error-box-hint">
+      {text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))}
+    </span>
+  );
+}
+
 export function MessageCard({
   message,
   providerHealth,
@@ -207,13 +216,13 @@ export function MessageCard({
               {describeFailure(message.errorCode, agentMeta?.name)}
             </span>
             {plainDetail(message.errorDetail) && <span>{plainDetail(message.errorDetail)}</span>}
-            <span className="error-box-hint">
-              {getActionHint(
+            <HintText
+              text={getActionHint(
                 message.errorCode ?? 'INTERNAL_ERROR',
                 message.agentId ?? undefined,
                 providerHealth?.resetsAtMs ?? undefined
               )}
-            </span>
+            />
             {onRetry && (
               <div className="error-box-actions">
                 <button
