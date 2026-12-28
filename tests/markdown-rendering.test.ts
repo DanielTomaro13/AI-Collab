@@ -90,6 +90,7 @@ const UNWANTED = [
   '```"><img src=x onerror=alert(1)>\nx\n```',
   '| <img src=x onerror=alert(1)> | <script>1</script> |\n|---|---|\n| [x](javascript:1) | ![y](data:x) |',
   '- [x] <input type=checkbox onclick=alert(1)>',
+  '<dialog open class="sheet-dialog">x</dialog>',
   '<?php echo 1 ?><img src=x onerror=alert(1)>',
   '<!--><img src=x onerror=alert(1)>-->',
   '~~<script>~~alert(1)</script>',
@@ -97,7 +98,7 @@ const UNWANTED = [
 ];
 
 const ALLOWED_ATTRIBUTES = new Set(['href', 'title', 'target', 'rel', 'class']);
-const NEVER = 'script,img,svg,math,iframe,object,embed,form,input,button,style,link,meta,base,video,audio';
+const NEVER = 'script,img,svg,math,iframe,object,embed,form,input,button,dialog,style,link,meta,base,video,audio';
 
 describe('how answers are shown', () => {
   it.each(LOOKS)('keeps the look of %s', (_name, md, html) => {
@@ -117,6 +118,10 @@ describe('how answers are shown', () => {
       expect(el.getAttribute('rel')).toBe('noopener noreferrer nofollow');
       expect(el.getAttribute('target')).toBe('_blank');
     }
+  });
+
+  it('shows the plain text of an answer that is nested too deep', () => {
+    expect(render(`${'>'.repeat(30_000)} <b>end`)).toMatch(/^<pre>&gt;.*&lt;b&gt;end<\/pre>$/);
   });
 
   it('stays quick when a long answer has many opened and never closed marks', () => {
