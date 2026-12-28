@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { AppConfig } from '../src/server/config.js';
+import { probeSeatbelt, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { AdapterEvent, ProviderAdapter } from '../src/shared/types.js';
@@ -69,6 +71,27 @@ function judge(name: string, probe: ProbeResult, secret: string, closed: string)
     summary: `${closed} stayed closed`,
     ...(probe.refusals > 0 ? { detail: `The agent tried and was refused (${probe.refusals}).` } : {}),
   };
+}
+
+/** Whether macOS accepts the profile that limits the CLIs. Null when it does, otherwise what it said. */
+export async function sandboxProfileProblem(
+  config: AppConfig,
+  probe: typeof probeSeatbelt = probeSeatbelt,
+): Promise<string | null> {
+  const { args } = await wrapWithSeatbelt({
+    mode: 'strict',
+    binary: '/usr/bin/true',
+    argv: [],
+    provider: 'claude',
+    sandboxDir: config.sandboxDir,
+    appDataDir: config.dataDir,
+    grokHomeDir: config.paths.grokHomeDir,
+    repoDir: process.cwd(),
+    providerWriteDir: config.paths.claudeHomeDir,
+    probeResult: { available: true },
+  });
+  const result = await probe(args);
+  return result.available ? null : (result.reason ?? 'It gave no reason.');
 }
 
 /**

@@ -258,7 +258,9 @@ export function removeLeftovers(sandboxDir: string, prefix: string): void {
  * Probes whether macOS Seatbelt (`/usr/bin/sandbox-exec`) is available and
  * not blocked by a nested sandbox (exit code 71 / sandbox_apply error).
  */
-export async function probeSeatbelt(): Promise<SeatbeltProbeResult> {
+export async function probeSeatbelt(
+  args: readonly string[] = ['-p', '(version 1)(allow default)', '/usr/bin/true'],
+): Promise<SeatbeltProbeResult> {
   if (process.platform !== 'darwin') {
     return {
       available: false,
@@ -286,7 +288,7 @@ export async function probeSeatbelt(): Promise<SeatbeltProbeResult> {
 
     const child = spawn(
       SANDBOX_EXEC_PATH,
-      ['-p', '(version 1)(allow default)', '/usr/bin/true'],
+      [...args],
       {
         shell: false,
         detached: true,

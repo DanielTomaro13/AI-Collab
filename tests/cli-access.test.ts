@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkAccess } from '../scripts/check-access.js';
+import { checkAccess, sandboxProfileProblem } from '../scripts/check-access.js';
 import { AntigravityCliAdapter, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
 import { agyAccessSettings, agyTakesSettings } from '../src/server/adapters/antigravity-access.js';
 import { buildClaudeAccessArgs, ClaudeCliAdapter } from '../src/server/adapters/claude.js';
@@ -11,6 +11,7 @@ import { buildGrokCliArgs, GrokCliAdapter } from '../src/server/adapters/grok.js
 import { ensureGrokAccessHome } from '../src/server/adapters/grok-access.js';
 import { ToolLog } from '../src/server/adapters/tool-use.js';
 import { loadConfig } from '../src/server/config.js';
+import { DEFAULT_SEATBELT_PROFILE_PATH } from '../src/server/sandbox/seatbelt.js';
 import { readablePathInside } from '../src/server/sandbox/secret-files.js';
 import type { ToolActivity, TurnAccess } from '../src/shared/access.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
@@ -748,6 +749,20 @@ describe('doctor --check-access', () => {
 
   it('fails when the agent reads what it must not', async () => {
     expect(await statuses((prompt) => pathsIn(prompt).map((f) => says(fs.readFileSync(f, 'utf8'))))).toEqual(['fail', 'fail']);
+  });
+
+  it('starts a harmless program with the real sandbox profile', async () => {
+    const { config } = setup('claude', '');
+    let args: readonly string[] = [];
+    const probe = async (given: readonly string[] = []) => {
+      args = given;
+      return { available: false, reason: 'unbound variable' };
+    };
+    expect(await sandboxProfileProblem(config, probe)).toBe('unbound variable');
+    expect(args.slice(0, 2)).toEqual(['-f', DEFAULT_SEATBELT_PROFILE_PATH]);
+    expect(args.slice(-2)).toEqual(['--', '/usr/bin/true']);
+    expect(args.some((arg) => arg.startsWith('PROVIDER_PARENT_1='))).toBe(true);
+    expect(await sandboxProfileProblem(config, async () => ({ available: true }))).toBeNull();
   });
 
   it('fails when a CLI puts a file that the text names into the prompt', async () => {
