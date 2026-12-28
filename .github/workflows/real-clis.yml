@@ -1,0 +1,45 @@
+name: Real CLIs
+
+# Runs the programs of the providers themselves, inside the limits of this app and without any
+# account. Their formats change often, so this shows when an update breaks something.
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - ".github/workflows/real-clis.yml"
+      - "src/server/adapters/**"
+      - "src/server/sandbox/**"
+      - "tests/real-*.test.ts"
+      - "tests/stand-in-*.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  antigravity:
+    name: Antigravity on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the Antigravity CLI
+        run: brew install --cask antigravity-cli
+
+      - name: Run it against a stand-in for its model
+        run: AI_COLLAB_REAL_AGY="$(command -v agy)" npx vitest run tests/real-agy.test.ts
