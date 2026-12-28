@@ -18,6 +18,8 @@ import path from 'node:path';
 const isGrok = path.basename(process.argv[1]) === 'grok';
 const here = path.dirname(process.argv[1]);
 if (process.argv.includes('--version')) { console.log('2.1.0'); process.exit(0); }
+// The question whether somebody is signed in, which is not a model call.
+if (['auth', 'models'].includes(process.argv[2])) { console.log('{"loggedIn":true}'); process.exit(0); }
 if (isGrok) fs.writeFileSync(path.join(here, 'grok-home.txt'), process.env.GROK_HOME ?? '');
 let text = '';
 for await (const chunk of process.stdin) text += chunk;

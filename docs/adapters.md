@@ -91,7 +91,7 @@ The commands in the table are those of a chat-only turn.
 
 ### Is somebody signed in?
 
-`login-check.ts` asks the CLI itself, which costs no quota: `claude auth status --json` and `grok models`; the Codex adapter runs `codex login status`. A good answer is kept for 10 minutes. A CLI that says it is signed out is shown as `open_auth` with the command that signs it in, and Auto and teams skip it. A message sent only to it still tries. `agy` has no such command that could be tested, so its `authStatus` stays `unknown` until a turn fails.
+`login-check.ts` asks the CLI itself, which costs no quota: `claude auth status --json` and `grok models`; the Codex adapter runs `codex login status`. The answer is kept for 10 minutes, unless it is that nobody is signed in. A CLI that says it is signed out is shown as `open_auth` with the command that signs it in, and Auto and teams skip it. A message sent only to it still tries. `agy` has no such command that could be tested, so its `authStatus` stays `unknown` until a turn fails.
 
 When Claude refuses the login in the middle of a turn, the turn ends after the third try instead of the tenth.
 

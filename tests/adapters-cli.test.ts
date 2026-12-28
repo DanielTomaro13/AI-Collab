@@ -342,8 +342,11 @@ describe('The check whether a CLI is signed in', () => {
     ['grok', says('models', 'Could not reach the server', 1)],
     ['antigravity', ''],
   ] as const)('%s: no clear answer counts as unknown, and the CLI stays usable', async (provider, side) => {
-    const { registry } = setupCli(provider, '', { side });
-    expect(await registry.getHealth(provider, true)).toMatchObject({ ready: true, authStatus: 'unknown' });
+    const { registry, root } = setupCli(provider, '', { side });
+    for (let i = 0; i < 2; i++) {
+      expect(await registry.getHealth(provider, true)).toMatchObject({ ready: true, authStatus: 'unknown' });
+    }
+    expect(asked(root)).toBe(side ? 1 : 0);
   });
 });
 
