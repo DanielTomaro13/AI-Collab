@@ -94,7 +94,12 @@ import {
   type PeerDraftInput,
   type SkippedRelayStepInfo,
 } from './prompts.js';
-import { listRoutableProviders, resolveRoutingPolicy, routePrompt } from './router.js';
+import {
+  listRoutableProviders,
+  providerCanReceiveImages,
+  resolveRoutingPolicy,
+  routePrompt,
+} from './router.js';
 import { TurnBill } from './spend.js';
 import {
   assembleArtifact,
@@ -304,6 +309,8 @@ interface ActiveRunHandle {
   planWait: PlanWait | null;
   /** How the wait for the plan ended; null while it lasts and when there was none. */
   planOutcome: PlanWaitOutcome['by'] | null;
+  /** Set once the team starts on its parts. */
+  team: LiveTeam | null;
   priorAnswerContext: string | null;
   routeDecision: RouteDecision | null;
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
@@ -415,6 +422,29 @@ interface SubtaskInputs {
   /** One line per planned input that is not available. */
   missingInputs: string[];
   revision?: { draft: TeamSection; reviews: TeamReviewEntry[]; patches: AttributedPatch[] };
+  /** What a teammate had written when the user gave this subtask to someone else. */
+  unfinished?: UnfinishedDraft;
+}
+
+interface UnfinishedDraft {
+  author: ProviderId;
+  text: string;
+  citations: readonly Citation[];
+}
+
+/** A part that is not finished, so the user can still give it to another agent. */
+interface OpenPart {
+  /** The message that is being written; null while the part waits for its turn. */
+  messageId: string | null;
+  /** Who goes on with the part once the turn that is running has stopped. */
+  next: ProviderId | null;
+}
+
+interface LiveTeam {
+  readonly work: TeamWork;
+  readonly participants: ProviderId[];
+  /** By work item id. */
+  readonly open: Map<string, OpenPart>;
 }
 
 interface WorkItemTurn extends SubtaskInputs {
@@ -448,6 +478,8 @@ interface TeamHistory extends TeamWork {
   participants: ProviderId[];
   /** The work item that each message was written for. */
   itemOf: Map<string, WorkItemRecord>;
+  /** What a teammate had written of a part before the user gave it to the author of this message. */
+  unfinishedBefore: (message: MessageRecord) => UnfinishedDraft | undefined;
   /** By work item: the newest version from before a revision, which is what reviewers read. */
   drafts: Map<string, TeamSection>;
   /** By work item: the newest version, revised or not. */
@@ -2364,6 +2396,7 @@ export class OrchestrationEngine {
       relayStepsLeft: 0,
       planWait: null,
       planOutcome: null,
+      team: null,
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
@@ -3739,6 +3772,122 @@ export class OrchestrationEngine {
     return new AppError({ code: ERROR_CODES.RUN_CONFLICT, message, status: 409 });
   }
 
+  // --- Giving a part to another agent ------------------------------------------------
+
+  /**
+   * Gives an unfinished part of a live team run to another agent. A turn that is running is
+   * stopped, and the new agent gets what was written as a draft. An accepted hand-over is always
+   * carried out, also when the old agent finishes at that very moment.
+   */
+  async assignWorkItem(runId: string, itemId: string, owner: ProviderId): Promise<WorkItemRecord> {
+    const asked = this.findOpenPart(runId, itemId);
+    if (asked.item.owner === owner) return asked.item;
+    await this.assertCanTakeOver(asked.handle, owner);
+
+    // Looked up again: the part may have been finished, moved or stopped during the check.
+    const { handle, team, part, item } = this.findOpenPart(runId, itemId);
+    if (item.owner === owner) return item;
+    const from = item.owner;
+    const stoppedMessageId = part.messageId;
+    const status = stoppedMessageId ? 'reassigned' : 'pending';
+    const updated = this.repo.updateWorkItem(itemId, { owner, status })!;
+    const { work, participants } = team;
+    work.items[work.items.findIndex((i) => i.id === itemId)] = updated;
+    work.plan = {
+      ...work.plan,
+      subtasks: work.plan.subtasks.map((s) => (s.id === item.subtaskId ? { ...s, owner } : s)),
+    };
+    this.repo.updateRunPlan(runId, JSON.stringify(work.plan));
+    if (!participants.includes(owner)) participants.push(owner);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId,
+      type: 'team.subtask.reassigned',
+      payload: {
+        ...this.describeSubtask(updated, owner),
+        status,
+        from,
+        to: owner,
+        by: 'user',
+        stoppedMessageId,
+      },
+    });
+    if (stoppedMessageId) {
+      part.next = owner;
+      handle.messageAbortControllers.get(stoppedMessageId)?.abort();
+    }
+    return updated;
+  }
+
+  private findOpenPart(
+    runId: string,
+    itemId: string,
+  ): { handle: ActiveRunHandle; team: LiveTeam; part: OpenPart; item: WorkItemRecord } {
+    const item = this.repo.getWorkItem(itemId);
+    if (!item || item.runId !== runId) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'This run has no such part.',
+        status: 404,
+      });
+    }
+    const refuse = (message: string) =>
+      new AppError({ code: ERROR_CODES.RUN_CONFLICT, message, status: 409 });
+    const handle = this.activeRuns.get(runId);
+    if (!handle || handle.abortController.signal.aborted) {
+      throw refuse('This run is over, so its parts cannot be given to someone else any more.');
+    }
+    if (handle.planWait) {
+      throw refuse('The plan still waits for your answer. Choose there who does this part.');
+    }
+    const part = handle.team?.open.get(itemId);
+    if (!handle.team || !part) {
+      throw refuse(
+        item.status === 'completed'
+          ? 'This part is already finished.'
+          : 'Nobody is working on this part right now, so it cannot be given to someone else.',
+      );
+    }
+    return { handle, team: handle.team, part, item };
+  }
+
+  private async assertCanTakeOver(handle: ActiveRunHandle, agent: ProviderId): Promise<void> {
+    const name = PROVIDER_DISPLAY_NAMES[agent];
+    const [health, usable] = await Promise.all([
+      this.adapters.getHealth(agent),
+      this.adapters.isUsable(agent),
+    ]);
+    const unavailable = (message: string, code?: string) =>
+      new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message,
+        status: 409,
+        provider: agent,
+        actionHint: getActionHint(code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agent),
+      });
+    if (!health.enabled || !health.ready || !usable.ok) {
+      throw unavailable(`${name} is not available right now.`, usable.code);
+    }
+    const hasImages = Boolean(handle.attachments?.length);
+    if (hasImages && !providerCanReceiveImages(health, this.adapters)) {
+      throw unavailable(`${name} cannot look at the images in your message.`);
+    }
+    this.assertDailyBudget([agent], hasImages);
+    this.assertRunBudget(handle, agent, hasImages);
+  }
+
+  /** The limit that also ends a turn before it starts, so that a part is not handed over for nothing. */
+  private assertRunBudget(handle: ActiveRunHandle, agent: ProviderId, hasImages: boolean): void {
+    const limit = this.config.maxRunCostUsd;
+    if (limit <= 0 || handle.runCostUsd < limit || !this.mayUsePaidApi(agent, hasImages)) return;
+    throw new AppError({
+      code: ERROR_CODES.BUDGET_EXCEEDED,
+      message: `The spend limit for one run ($${limit.toFixed(2)}) is reached, and ${PROVIDER_DISPLAY_NAMES[agent]} uses a paid API.`,
+      status: 402,
+      actionHint: getActionHint(ERROR_CODES.BUDGET_EXCEEDED),
+    });
+  }
+
   // --- Prompts of the team's steps ---------------------------------------------
 
   /** The prompt when one agent answers alone after all. */
@@ -3766,7 +3915,7 @@ export class OrchestrationEngine {
     work: TeamWork,
     item: WorkItemRecord,
     owner: ProviderId,
-    { inputs, missingInputs, revision }: SubtaskInputs,
+    { inputs, missingInputs, revision, unfinished }: SubtaskInputs,
   ): AgentTurn {
     // Fresh for every turn, because teammates may be given what this one writes.
     const nonce = generateNonce();
@@ -3780,6 +3929,14 @@ export class OrchestrationEngine {
         label: `${r.agentId}_review`,
         text: withSources(formatReview(r, about), r.citations),
       })),
+      ...(unfinished
+        ? [
+            {
+              label: `${unfinished.author}_unfinished`,
+              text: withSources(unfinished.text, unfinished.citations),
+            },
+          ]
+        : []),
     ];
     const draft = revision ? [withSources(revision.draft.text, revision.draft.citations)] : [];
     const roles = work.items.map((w) => `- ${w.owner}: ${w.role} (${w.title})`);
@@ -3817,6 +3974,8 @@ export class OrchestrationEngine {
       nonce,
       hasInputs: inputs.length + missingInputs.length > 0,
       revision: Boolean(revision),
+      hasUnfinished: Boolean(unfinished),
+      hasOthersDraft: Boolean(revision && revision.draft.item.owner !== owner),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
@@ -3825,6 +3984,7 @@ export class OrchestrationEngine {
         ...inputs.map((s) => s.citations),
         revision?.draft.citations,
         ...(revision?.reviews ?? []).map((r) => r.citations),
+        unfinished?.citations,
       ),
     };
   }
@@ -4258,12 +4418,19 @@ export class OrchestrationEngine {
 
     const work: TeamWork = { plan, items: workItems, leftOut };
     const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs;
+    const open = new Map<string, OpenPart>(
+      workItems.map((item) => [item.id, { messageId: null, next: null }]),
+    );
+    handle.team = { work, participants, open };
+    /** By work item: the text that the user took away from its writer in this round. */
+    const unfinished = new Map<string, UnfinishedDraft>();
 
-    const runWorkItem = async (
+    const writePart = async (
       item: WorkItemRecord,
       owner: ProviderId,
       turn: WorkItemTurn,
-    ): Promise<SpecialistResult> => {
+      part: OpenPart,
+    ): Promise<AgentStreamOutcome> => {
       const revision = Boolean(turn.revision);
       this.announceCollaborateSteers(handle, revision ? 'revision' : 'specialists');
       const msg = this.repo.createMessage({
@@ -4278,10 +4445,10 @@ export class OrchestrationEngine {
         stepRoleLabel: item.role,
         status: 'streaming',
       });
+      part.messageId = msg.id;
       this.startSubtask(handle, item, msg);
-
-      const started = Date.now();
-      const outcome = await this.streamMessageWithAdapter({
+      const draft = unfinished.get(item.id);
+      return this.streamMessageWithAdapter({
         handle,
         runId: handle.runId,
         threadId: handle.threadId,
@@ -4291,14 +4458,38 @@ export class OrchestrationEngine {
         message: msg,
         agentId: owner,
         quality: handle.quality,
-        ...this.buildSubtaskTurn(handle, thread, work, item, owner, turn),
+        ...this.buildSubtaskTurn(handle, thread, work, item, owner, {
+          ...turn,
+          ...(draft ? { unfinished: draft } : {}),
+        }),
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
       });
+    };
+
+    const runWorkItem = async (
+      item: WorkItemRecord,
+      firstOwner: ProviderId,
+      turn: WorkItemTurn,
+    ): Promise<SpecialistResult> => {
+      const part: OpenPart = open.get(item.id) ?? { messageId: null, next: null };
+      open.set(item.id, part);
+      let owner = firstOwner;
+      let started = Date.now();
+      let outcome = await writePart(item, owner, turn, part);
+      while (part.next && !handle.abortController.signal.aborted) {
+        const { cleanText: text, message } = outcome;
+        if (text.trim()) unfinished.set(item.id, { author: owner, text, citations: message.citations });
+        owner = part.next;
+        part.next = null;
+        started = Date.now();
+        outcome = await writePart(item, owner, turn, part);
+      }
+      open.delete(item.id);
       const latencyMs = Date.now() - started;
       const ok = outcome.ok && outcome.cleanText.trim().length > 0;
-      const finished = this.finishSubtask(handle, item, msg, ok);
+      const finished = this.finishSubtask(handle, item, outcome.message, ok);
       return {
         item: finished,
         ok,
@@ -4529,6 +4720,7 @@ export class OrchestrationEngine {
         r?.ok && (wanted.size === 0 || wanted.has(r.item.id)) ? [index] : [],
       );
       const revisionRound = this.openTeamRound(handle, nextRound++, 'team_revision');
+      unfinished.clear();
       // A revised section may be the input of another one, so the order still holds here.
       await runInDependencyOrder({
         inputs: targets.map((index) =>
@@ -6164,6 +6356,8 @@ export class OrchestrationEngine {
         );
       }
       const inputs: SubtaskInputs = { inputs: [], missingInputs: team.unavailable(item.subtaskId) };
+      const unfinished = team.unfinishedBefore(existing);
+      if (unfinished) inputs.unfinished = unfinished;
       const planned = team.plan.subtasks.find((st) => st.id === item.subtaskId);
       for (const other of team.items) {
         if (!planned?.dependsOn.includes(other.subtaskId)) continue;
@@ -6264,9 +6458,14 @@ export class OrchestrationEngine {
       if (item && typeof messageId === 'string') itemOf.set(messageId, item);
     };
     let participants = run.selectedAgents;
+    const takenAway = new Set<unknown>();
     for (const { type, payload } of this.repo.listEventsForRun(run.id)) {
       if (type === 'team.plan' && Array.isArray(payload.participants)) {
         participants = payload.participants as ProviderId[];
+      }
+      if (type === 'team.subtask.reassigned' && payload.by === 'user') {
+        takenAway.add(payload.stoppedMessageId);
+        participants = dedupeProviders([...participants, payload.to as ProviderId]);
       }
       if (type === 'team.subtask.started' || type === 'team.subtask.done') {
         link(payload.messageId, payload.workItemId);
@@ -6325,6 +6524,19 @@ export class OrchestrationEngine {
           : [],
       participants,
       itemOf,
+      unfinishedBefore: (message) => {
+        const earlier = messages.slice(0, messages.findIndex((m) => m.id === message.id));
+        const draft = earlier.findLast(
+          (m) =>
+            takenAway.has(m.id) &&
+            m.kind === message.kind &&
+            itemOf.get(m.id)?.id === itemOf.get(message.id)?.id &&
+            m.content.trim().length > 0,
+        );
+        return draft?.agentId
+          ? { author: draft.agentId, text: draft.content, citations: draft.citations }
+          : undefined;
+      },
       drafts,
       sections,
       reviews: [...reviews.values()],

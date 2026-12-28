@@ -22,6 +22,7 @@ import {
   type RunRoundRecord,
   type ThreadRecord,
 } from '../../shared/types.js';
+import { AssignWorkSchema } from '../../shared/workload.js';
 import { assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
@@ -1471,6 +1472,12 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const decision = await parseJsonBody(c, PlanDecisionSchema);
     const run = await engine.decidePlan(c.req.param('id'), decision);
     return c.json({ ok: true, run });
+  });
+
+  app.post('/api/runs/:id/work-items/:itemId/assign', authed, async (c) => {
+    const { owner } = await parseJsonBody(c, AssignWorkSchema);
+    const workItem = await engine.assignWorkItem(c.req.param('id'), c.req.param('itemId'), owner);
+    return c.json({ ok: true, workItem }, 202);
   });
 
   app.post('/api/runs/:id/proceed', authed, (c) => {

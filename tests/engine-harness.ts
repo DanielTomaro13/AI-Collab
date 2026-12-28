@@ -127,6 +127,8 @@ export interface Harness {
   fail: (call: Call) => boolean;
   /** Awaited before a call answers, so a test can hold it. */
   before: (call: Call) => Promise<void> | void;
+  /** Awaited after each piece of an answer, with the text so far. */
+  during?: (call: Call, text: string) => Promise<void> | void;
   /** What an agent reports about its own tools; `undefined` keeps the mock's own report. */
   tools?: (call: Call) => AdapterEvent[] | undefined;
 }
@@ -203,9 +205,13 @@ export async function bootEngine(
         yield { type: 'error', code: 'CLI_EXIT_NONZERO', message: 'Injected failure', retryable: false };
         return;
       }
+      let text = '';
       for await (const event of answer(req)) {
         const own = event.type === 'activity' || event.type === 'citation';
         if (!tools || !own) yield event;
+        if (event.type !== 'text_delta') continue;
+        text += event.text;
+        await Promise.race([h.during?.(call, text), stopped]);
       }
     };
   }
