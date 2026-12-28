@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ProviderId, RouteDecision, RunMode } from '../src/shared/types.js';
+import { PROVIDER_IDS, type ProviderId, type RouteDecision, type RunMode, type RunRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -58,6 +58,23 @@ describe('a prompt that starts with the name of one agent', () => {
       agents: ['grok'],
     });
     expect((await route('Ask your friends what they think')).reason).not.toMatch(/You asked for/);
+  });
+});
+
+describe('asking the whole team after one agent has answered', () => {
+  it('goes to everybody who is ready, also when the question names that agent', async () => {
+    const t = await bootEngine();
+    const single = await t.start(t.thread().id, 'parallel', { content: '@grok how do we plan the party?' });
+    expect((await t.finish(single.id)).selectedAgents).toEqual(['grok']);
+    const res = await t.api<{ run: RunRecord }>(`/api/runs/${single.id}/escalate`, 'POST', {});
+    expect(res.status).toBe(202);
+    const team = await t.finish(res.body.run.id);
+    expect(team).toMatchObject({ mode: 'collaborate', status: 'completed' });
+    expect([...team.selectedAgents].sort()).toEqual([...PROVIDER_IDS].sort());
+    expect(notices(t, team.id).join()).not.toMatch(/alone/);
+    // The question stays as it was written.
+    expect(t.server.repo.getMessage(team.triggerMsgId!)!.content).toBe('@grok how do we plan the party?');
+    expect(t.of('plan')[0]!.prompt).toContain('previously answered');
   });
 });
 

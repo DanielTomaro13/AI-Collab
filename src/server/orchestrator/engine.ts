@@ -5245,6 +5245,8 @@ export class OrchestrationEngine {
       mode: 'collaborate',
       routing: 'manual',
       selectedAgents: healthy,
+      // The question may name the one agent that has answered it.
+      fixedAgents: true,
       quality: source.quality,
       priorAnswerContext: prior
         ? `${PROVIDER_DISPLAY_NAMES[prior.agentId ?? 'claude']} previously answered:\n\n${withSources(prior.content, prior.citations)}`
