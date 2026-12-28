@@ -183,6 +183,8 @@ interface ActiveRunHandle {
   pendingConvergeSteers: PendingSteer[];
   priorAnswerContext: string | null;
   routeDecision: RouteDecision | null;
+  /** Provider whose next turn in this run counts as user-initiated. Used once. */
+  userInitiatedAgent: ProviderId | null;
   completion: Promise<void>;
 }
 
@@ -785,6 +787,11 @@ export class OrchestrationEngine {
       attachments: opts.attachments,
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision,
+      userInitiatedAgent:
+        routeDecision.agents.length === 1 &&
+        (routeDecision.source === 'manual' || routeDecision.source === 'mention')
+          ? routeDecision.agents[0]!
+          : null,
     });
 
     handle.completion = this.executeRun(handle);
@@ -1146,6 +1153,7 @@ export class OrchestrationEngine {
             signal: controller.signal,
             tracer,
             forceApiFallback: opts?.forceApiFallback,
+            userInitiated: true,
             retriedFromMessageId: existing.id,
           });
 
@@ -1273,6 +1281,7 @@ export class OrchestrationEngine {
             prompt: assembled.prompt,
             signal: controller.signal,
             tracer,
+            userInitiated: true,
           });
         } finally {
           this.backgroundControllers.delete(controller);
@@ -1681,6 +1690,10 @@ export class OrchestrationEngine {
       councilConfig: thread.councilConfig,
       relayConfig: pausedState.relayConfig,
       triggerPrompt: pausedState.triggerPrompt,
+      userInitiatedAgent:
+        action === 'retry'
+          ? (pausedState.relayConfig[pausedState.failedStepIndex]?.agentId ?? null)
+          : null,
     });
 
     const startIndex =
@@ -1890,6 +1903,7 @@ export class OrchestrationEngine {
     attachments?: AttachmentRecord[];
     priorAnswerContext?: string | null;
     routeDecision?: RouteDecision | null;
+    userInitiatedAgent?: ProviderId | null;
   }): ActiveRunHandle {
     const tracer = this.traceStore.createRunTracer(opts.run.id, {
       threadId: opts.run.threadId,
@@ -1925,6 +1939,7 @@ export class OrchestrationEngine {
       pendingConvergeSteers: [],
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
+      userInitiatedAgent: opts.userInitiatedAgent ?? null,
       completion: Promise.resolve(),
     };
 
@@ -4027,6 +4042,7 @@ export class OrchestrationEngine {
     signal: AbortSignal;
     tracer: RunTracer;
     forceApiFallback?: boolean;
+    userInitiated?: boolean;
     retriedFromMessageId?: string;
     verdictSchema?: z.ZodType<TVerdict>;
     transformVerdict?: (verdict: TVerdict) => TVerdict;
@@ -4050,6 +4066,8 @@ export class OrchestrationEngine {
       },
     });
 
+    const isSignedOut = () => this.adapters.peekCircuit?.(opts.agentId).state === 'open_auth';
+    const wasSignedOut = isSignedOut();
     const startMs = Date.now();
     let content = '';
     let thinking = '';
@@ -4120,11 +4138,17 @@ export class OrchestrationEngine {
           retryable = Boolean(hookRes.retryable);
         } else {
           const finalRequest = hookRes.context.request;
+          let userInitiated = Boolean(opts.userInitiated);
+          if (opts.handle?.userInitiatedAgent === opts.agentId) {
+            userInitiated = true;
+            opts.handle.userInitiatedAgent = null;
+          }
 
           for await (const ev of this.adapters.streamTurn({
             request: finalRequest,
             messageId: opts.message.id,
             forceApiFallback: Boolean(opts.forceApiFallback || needsImageApiFallback),
+            userInitiated,
           })) {
             if (ev.type === 'thinking_delta') {
               if (ev.text) {
@@ -4235,6 +4259,18 @@ export class OrchestrationEngine {
 
     // Flush any buffered streaming deltas before finalizing
     this.eventBus.flush();
+
+    if (isSignedOut() !== wasSignedOut) {
+      this.eventBus.publish({
+        threadId: opts.threadId,
+        runId: opts.runId,
+        type: 'provider.status',
+        payload: {
+          provider: opts.agentId,
+          health: await this.adapters.getHealth(opts.agentId),
+        },
+      });
+    }
 
     if (msgController.signal.aborted && !succeeded) {
       const finalized =

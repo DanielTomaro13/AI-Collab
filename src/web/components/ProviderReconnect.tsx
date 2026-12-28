@@ -1,0 +1,39 @@
+import { useState } from 'react';
+import { getLoginCommand } from '../../shared/errors.js';
+import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import { AGENT_META, isLoginExpired } from '../lib/format.js';
+
+interface ProviderReconnectProps {
+  providers: ProviderHealth[];
+  onReconnect: (provider: ProviderId) => Promise<void>;
+}
+
+/** For each provider whose login expired: what to run on the Mac, and a way back in. */
+export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectProps) {
+  const [pending, setPending] = useState<ProviderId | null>(null);
+
+  return providers.filter(isLoginExpired).map((h) => (
+    <div key={h.provider} className="settings-row provider-reconnect">
+      <span className="option-card-desc">
+        {h.transport === 'api' ? (
+          <>{AGENT_META[h.provider].name}: its API key was refused. Check it in .env on your Mac.</>
+        ) : (
+          <>
+            {AGENT_META[h.provider].name}: run <code>{getLoginCommand(h.provider)}</code> on your Mac.
+          </>
+        )}
+      </span>
+      <button
+        type="button"
+        className="pill-btn"
+        disabled={pending !== null}
+        onClick={() => {
+          setPending(h.provider);
+          void onReconnect(h.provider).finally(() => setPending(null));
+        }}
+      >
+        {h.transport === 'api' ? 'Try again' : "I've logged in, try again"}
+      </button>
+    </div>
+  ));
+}

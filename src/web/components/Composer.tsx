@@ -16,6 +16,7 @@ import {
 } from '../lib/format.js';
 import { resizeImageFile } from '../lib/image-resize.js';
 import { CloseIcon, PhotoIcon, SendIcon, StopIcon } from './Icons.js';
+import { ProviderReconnect } from './ProviderReconnect.js';
 
 interface PendingAttachment {
   id: string;
@@ -37,6 +38,7 @@ interface ComposerProps {
   onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<boolean>;
   onSteer: (text: string) => Promise<void>;
   onStopRun: () => void;
+  onReconnectProvider: (provider: ProviderId) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -65,6 +67,7 @@ export function Composer({
   onSend,
   onSteer,
   onStopRun,
+  onReconnectProvider,
   onToast,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -210,6 +213,7 @@ export function Composer({
       {!running && noneReady && (
         <div className="attachment-warning composer-provider-warning" role="status">
           No providers are ready. Reconnect Claude, Grok, or Antigravity, then try again.
+          <ProviderReconnect providers={providers} onReconnect={onReconnectProvider} />
         </div>
       )}
 

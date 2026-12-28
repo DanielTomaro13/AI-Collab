@@ -200,6 +200,14 @@ export const api = {
     return Array.isArray(res) ? res : res.providers ?? [];
   },
 
+  async resetProvider(provider: ProviderId): Promise<ProviderHealth> {
+    const res = await apiFetch<{ health: ProviderHealth }>(`/api/providers/${provider}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return res.health;
+  },
+
   // Auth & Pairing
   getAuthStatus(): Promise<AuthStatusResponse> {
     return apiFetch('/api/auth/status');

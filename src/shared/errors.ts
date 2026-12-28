@@ -8,6 +8,7 @@ export const ERROR_CODES = {
   CLI_TIMEOUT_STALL: 'CLI_TIMEOUT_STALL',
   CLI_EXIT_NONZERO: 'CLI_EXIT_NONZERO',
   CLI_PARSE_ERROR: 'CLI_PARSE_ERROR',
+  CLI_MODEL_UNAVAILABLE: 'CLI_MODEL_UNAVAILABLE',
   SANDBOX_ERROR: 'SANDBOX_ERROR',
   API_KEY_MISSING: 'API_KEY_MISSING',
   API_AUTH_INVALID: 'API_AUTH_INVALID',
@@ -86,6 +87,13 @@ export class AppError extends Error {
   }
 }
 
+/** The command, run on the Mac, that signs the provider's CLI in for AI-Collab. */
+export function getLoginCommand(provider?: ProviderId): string {
+  if (provider === 'claude') return 'claude auth login';
+  if (provider === 'grok') return 'npm run grok:login';
+  return 'agy login';
+}
+
 export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: number): string {
   const name =
     provider === 'antigravity'
@@ -99,11 +107,8 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
   switch (code) {
     case ERROR_CODES.CLI_NOT_FOUND:
       return `${name} CLI was not found on PATH. Run \`npm run doctor\` on your Mac to verify installation.`;
-    case ERROR_CODES.CLI_AUTH_EXPIRED: {
-      const loginCmd =
-        provider === 'claude' ? 'claude login' : provider === 'grok' ? 'grok login' : 'agy login';
-      return `${name} login expired. Run \`${loginCmd}\` on your Mac, then tap Retry.`;
-    }
+    case ERROR_CODES.CLI_AUTH_EXPIRED:
+      return `${name} login expired. Run \`${getLoginCommand(provider)}\` on your Mac, then tap Retry.`;
     case ERROR_CODES.CLI_SUBSCRIPTION_CAP: {
       const when = resetsAtMs ? ` (resets at ${new Date(resetsAtMs).toLocaleTimeString()})` : '';
       return `${name} reached its rolling subscription window${when}. Wait for reset or tap "Retry via API ($)" if configured.`;
@@ -112,6 +117,10 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
       return `API key not configured in .env for ${name}. Switch to CLI transport or configure the key on your Mac.`;
     case ERROR_CODES.API_RATE_LIMITED:
       return `${name} API rate-limited this request. Wait a moment and tap Retry.`;
+    case ERROR_CODES.CLI_PARSE_ERROR:
+      return `${name} replied in a way AI-Collab could not read. Tap Retry. If it keeps happening, update the CLI on your Mac.`;
+    case ERROR_CODES.CLI_MODEL_UNAVAILABLE:
+      return `The configured model name is not one ${name} knows. Run \`grok models\` on your Mac, set GROK_MODEL_FAST and GROK_MODEL_DEEP in .env to names it lists, then restart AI-Collab.`;
     case ERROR_CODES.CLI_TIMEOUT_STALL:
       return `${name} stopped producing output before finishing. Tap Retry or switch to Fast mode.`;
     case ERROR_CODES.CLI_TIMEOUT_WALL:

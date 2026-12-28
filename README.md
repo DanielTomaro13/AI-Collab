@@ -154,7 +154,7 @@ Focused coding, critique, and current-events prompts prefer Claude or Grok; rese
 | Dimension | CLI Mode (`cli`) *(Default)* | API Mode (`api`) | Mock Mode (`mock`) |
 | :--- | :--- | :--- | :--- |
 | **Billing** | Reuses your personal local CLI subscriptions (`claude`, `agy`, `grok`). | Pay-per-token via `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY` with `MAX_RUN_COST_USD` & `MAX_DAILY_COST_USD` caps. | Free ($0), 100% offline. |
-| **Setup** | Install CLIs & run `claude login` / `agy login` / `grok login`. | Add API key(s) to `.env` and set `AI_COLLAB_DEFAULT_TRANSPORT=api` (or per-provider `*_TRANSPORT=api`). | Zero setup (`npm run dev:mock`). |
+| **Setup** | Install CLIs & run `claude auth login` / `agy login` / `npm run grok:login`. | Add API key(s) to `.env` and set `AI_COLLAB_DEFAULT_TRANSPORT=api` (or per-provider `*_TRANSPORT=api`). | Zero setup (`npm run dev:mock`). |
 | **Cold-Start Latency** | ~1.5–4s per spawned CLI process (one-shot stateless in v1; <500ms warm ACP pool planned for v2). | Sub-second HTTPS streaming. | Instant deterministic streaming. |
 | **Isolation & Safety** | Chat-only zero-tool flags, `stdin` prompts, external sandbox `cwd`, allowlisted `env`, macOS Seatbelt (`sandbox-exec`). | Direct HTTPS JSON/SSE calls; no child process spawned. | In-process TypeScript generator. |
 | **Auth Expiry & Quotas** | Rolling subscription caps tracked in SQLite (`CLI_SUBSCRIPTION_CAP` countdown badge); periodic CLI OAuth re-login (`npm run grok:login` uses isolated `GROK_HOME=data/grok-home`). | API key stays valid until revoked; standard RPM/TPM rate limits. | Never expires. |

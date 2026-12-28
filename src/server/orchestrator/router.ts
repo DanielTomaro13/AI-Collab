@@ -80,13 +80,27 @@ export function resolveRoutingPolicy(opts: {
   return 'auto';
 }
 
+/**
+ * Lists the providers a turn may be routed to. `addressed` is the one provider the user sent
+ * the prompt to, if any: it stays listed while its login is expired, so that the turn can
+ * check whether the user has logged in again.
+ */
 export async function listRoutableProviders(
   adapters: AdapterRegistryLike,
+  addressed?: ProviderId | null,
 ): Promise<RoutableProvider[]> {
   const health = await adapters.getAllHealth(true);
   const routable: RoutableProvider[] = [];
 
   for (const snapshot of health) {
+    if (
+      snapshot.provider === addressed &&
+      snapshot.enabled &&
+      snapshot.circuitState === 'open_auth'
+    ) {
+      routable.push({ id: snapshot.provider, health: snapshot });
+      continue;
+    }
     if (!snapshot.enabled || !snapshot.ready) continue;
     if (snapshot.authStatus !== 'ok' && snapshot.authStatus !== 'unknown') continue;
     if (UNROUTABLE_CIRCUITS.has(snapshot.circuitState)) continue;
@@ -101,6 +115,22 @@ export async function listRoutableProviders(
   }
 
   return routable;
+}
+
+/** The provider the user sent this prompt to, when it is exactly one and not a team run. */
+function addressedProvider(
+  policy: RoutingPolicy,
+  mentions: ReturnType<typeof parseMentions>,
+  input: Pick<RoutePromptInput, 'mode' | 'selectedAgents'>,
+): ProviderId | null {
+  if (mentions.mentionedAgents && mentions.mentionedAgents.length > 0) {
+    return !mentions.hadAll && mentions.mentionedAgents.length === 1
+      ? mentions.mentionedAgents[0]!
+      : null;
+  }
+  return policy === 'manual' && input.mode !== 'collaborate' && input.selectedAgents?.length === 1
+    ? input.selectedAgents[0]!
+    : null;
 }
 
 export function classifyTaskClass(prompt: string, hasAttachments = false): TaskClass {
@@ -579,7 +609,11 @@ async function classifyWithLlm(opts: {
 export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Promise<RouteDecision> {
   const policy = resolveRoutingPolicy(input);
   const quality = input.quality;
-  let healthy = await listRoutableProviders(deps.adapters);
+  const mentions = parseMentions(input.prompt);
+  let healthy = await listRoutableProviders(
+    deps.adapters,
+    addressedProvider(policy, mentions, input),
+  );
   const taskClass = classifyTaskClass(input.prompt, input.hasAttachments);
 
   if (healthy.length === 0) {
@@ -611,7 +645,6 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
   const healthyIds = healthy.map((h) => h.id);
   const healthById = new Map(healthy.map((h) => [h.id, h.health]));
 
-  const mentions = parseMentions(input.prompt);
   if (mentions.mentionedAgents && mentions.mentionedAgents.length > 0) {
     const mentioned = mentions.hadAll ? healthyIds : filterHealthy(mentions.mentionedAgents, healthyIds);
     if (mentioned.length === 0) {

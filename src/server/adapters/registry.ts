@@ -294,7 +294,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
-    const { request, messageId, forceApiFallback } = opts;
+    const { request, messageId, forceApiFallback, userInitiated } = opts;
     const provider = request.provider;
     const primary = this.primaryAdapters[provider];
     const apiFallback = this.getApiFallbackAdapter(provider);
@@ -302,6 +302,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const explicitApi = Boolean(forceApiFallback || request.transportOverride === 'api');
     let activeAdapter: ProviderAdapter = primary;
     let usingApiFallback = false;
+    let probingLogin = false;
 
     if (explicitApi) {
       if (!apiFallback) {
@@ -316,7 +317,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
       activeAdapter = apiFallback;
       usingApiFallback = primary.transport !== 'api';
     } else {
-      const check = this.circuitBreaker.canExecute(provider, primary.transport);
+      const check = this.circuitBreaker.canExecute(provider, primary.transport, { userInitiated });
+      probingLogin = check.allowed && check.state === 'open_auth';
       if (!check.allowed) {
         if (
           this.config.autoApiFallback &&
@@ -344,6 +346,11 @@ export class AdapterRegistry implements AdapterRegistryLike {
     }
 
     if (request.attachments && request.attachments.length > 0 && !activeAdapter.capabilities.supportsImages) {
+      if (!explicitApi && !usingApiFallback) {
+        // The primary adapter will not run, so free any recovery probe it had claimed.
+        this.circuitBreaker.recordFailure(provider, ERROR_CODES.RUN_ABORTED);
+        probingLogin = false;
+      }
       if (apiFallback?.capabilities.supportsImages) {
         this.logger?.info('api_fallback_for_image_attachments', {
           provider,
@@ -452,6 +459,25 @@ export class AdapterRegistry implements AdapterRegistryLike {
               resetsAtMs: ev.resetsAtMs,
             });
           }
+
+          // A paused provider normally goes straight to the API when that is switched on, so a
+          // login check that fails must end up there too.
+          if (
+            probingLogin &&
+            this.config.autoApiFallback &&
+            activeAdapter.transport === 'cli-oneshot' &&
+            !emittedText &&
+            apiFallback !== null
+          ) {
+            this.logger?.info('auto_api_fallback_on_open_circuit', {
+              provider,
+              circuitState: this.circuitBreaker.getState(provider).state,
+              runId: request.runId,
+            });
+            yield* apiFallback.streamTurn(request);
+            return;
+          }
+
           yield ev;
           return;
         }

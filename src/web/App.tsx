@@ -27,6 +27,7 @@ import {
   type ConnectionState,
 } from './lib/api.js';
 import {
+  AGENT_META,
   intentToRunMode,
   isComposerIntent,
   isMessageFinalized,
@@ -601,6 +602,24 @@ export function App() {
       // Keep last known health
     }
   }, []);
+
+  const handleReconnectProvider = useCallback(
+    async (provider: ProviderId) => {
+      const name = AGENT_META[provider].name;
+      try {
+        const health = await api.resetProvider(provider);
+        setProviders((prev) => prev.map((h) => (h.provider === provider ? health : h)));
+        pushToast(
+          health.ready
+            ? `${name} is back on. Your next message will check the login.`
+            : `${name} is still not ready. Run npm run doctor on your Mac.`
+        );
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : `Could not reconnect ${name}`);
+      }
+    },
+    [pushToast]
+  );
 
   const refreshProfiles = useCallback(async () => {
     try {
@@ -1761,6 +1780,7 @@ export function App() {
               onSend={handleSend}
               onSteer={handleSteer}
               onStopRun={() => void handleStopRun()}
+              onReconnectProvider={handleReconnectProvider}
               onToast={(msg) => pushToast(msg)}
             />
           </div>
@@ -1837,6 +1857,7 @@ export function App() {
         themePref={themePref}
         onChangeTheme={setThemePref}
         onRefreshHealth={refreshHealth}
+        onReconnectProvider={handleReconnectProvider}
         onSignOut={handleSignOut}
         onClose={() => setSettingsOpen(false)}
         onToast={(msg) => pushToast(msg)}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import type { ProviderHealth } from '../../shared/types.js';
+import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import {
   api,
   type AutomationTokenItem,
@@ -9,6 +9,7 @@ import {
 } from '../lib/api.js';
 import { AGENT_META, formatRelativeTime, getProviderChipBadge } from '../lib/format.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
+import { ProviderReconnect } from './ProviderReconnect.js';
 
 export type ThemePref = 'system' | 'dark' | 'light';
 
@@ -20,6 +21,7 @@ interface SettingsSheetProps {
   themePref: ThemePref;
   onChangeTheme: (pref: ThemePref) => void;
   onRefreshHealth: () => Promise<void>;
+  onReconnectProvider: (provider: ProviderId) => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -45,6 +47,7 @@ export function SettingsSheet({
   themePref,
   onChangeTheme,
   onRefreshHealth,
+  onReconnectProvider,
   onSignOut,
   onClose,
   onToast,
@@ -354,9 +357,13 @@ export function SettingsSheet({
                     <span className="role-pill">
                       {badge.badgeText ?? (h.ready ? 'Ready' : 'Offline')}
                     </span>
+                    {h.detail && h.transport !== 'mock' && (
+                      <span className="option-card-desc">{h.detail}</span>
+                    )}
                   </div>
                 );
               })}
+              <ProviderReconnect providers={providers} onReconnect={onReconnectProvider} />
             </div>
 
             {/* Export & Logout */}
