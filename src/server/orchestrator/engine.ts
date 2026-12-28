@@ -7106,7 +7106,7 @@ export class OrchestrationEngine {
 
         if (usable.ok && !controller.signal.aborted) {
           try {
-            const generated = await this.collectFinishedText({
+            const generated = await this.collectFinishedText(handle, {
               runId: handle.runId,
               threadId: handle.threadId,
               provider,
@@ -7186,7 +7186,7 @@ export class OrchestrationEngine {
         let summaryText = latestSummary?.summaryText ?? '';
         for (let from = 0; from < transcript.length; from += COMPACTION_INPUT_MAX_CHARS) {
           const part = transcript.slice(from, from + COMPACTION_INPUT_MAX_CHARS);
-          const updated = await this.collectFinishedText({
+          const updated = await this.collectFinishedText(handle, {
             runId: handle.runId,
             threadId: handle.threadId,
             provider,
@@ -7235,14 +7235,17 @@ export class OrchestrationEngine {
    * finished it: an error, an abort, an API output limit, or a stream that just ends all
    * leave text that must not be stored as if it were complete.
    */
-  private async collectFinishedText(request: AdapterTurnRequest): Promise<string | null> {
+  private async collectFinishedText(
+    { noAutoApi }: ActiveRunHandle,
+    request: AdapterTurnRequest,
+  ): Promise<string | null> {
     const bill = new TurnBill(request.provider);
     let text = '';
     let finished = false;
     let failed = false;
     let overApi = false;
     let outputTokens = 0;
-    for await (const ev of this.adapters.streamTurn({ request })) {
+    for await (const ev of this.adapters.streamTurn({ request, noAutoApi })) {
       bill.add(ev);
       if (ev.type === 'init') {
         overApi = ev.transport === 'api';

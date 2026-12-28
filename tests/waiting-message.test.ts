@@ -136,6 +136,22 @@ describe('a message that waits for the answer before it', () => {
     expect((await again.finish(run.id)).status).toBe('completed');
   });
 
+  it('is sent once when the answer before it was cut off by a restart', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const first = await writing(t, thread.id);
+    await queue(t, thread.id);
+    // The first server still runs, as if it had been cut off in the middle, and looks as well.
+    const again = await bootEngine({ root: t.root });
+    expect(again.server.repo.getRun(first.run.id)?.status).toBe('interrupted');
+    const run = await again.waitFor(() => sentRun(again, thread.id), 'the message to be sent');
+    await again.waitFor(() => again.server.repo.getRun(run.id)?.finishedAt, 'its answer');
+    await pause(1200);
+    expect(again.server.repo.listRuns(thread.id, -1)).toHaveLength(2);
+    expect(await shown(again, thread.id)).toBeNull();
+    first.finish();
+  });
+
   it('can be taken back with everything in it, and only one waits at a time', async () => {
     const t = await bootEngine();
     const thread = t.thread();
@@ -181,13 +197,14 @@ describe('a message that waits for the answer before it', () => {
 describe('a message that waits for a limit', () => {
   it('is sent when the agent is back, and never over the paid API', async () => {
     const t = await bootEngine({ env: { AUTO_API_FALLBACK: 'true' } });
-    const thread = t.thread();
+    // Without a title of its own, so that an agent writes one after the answer.
+    const thread = t.thread({ title: 'New Conversation' });
     limit(t, 'claude', 1200);
-    const turns: Array<{ provider: ProviderId; noAutoApi?: boolean; userPrompt: string }> = [];
+    const turns: Array<{ provider: ProviderId; noAutoApi: boolean }> = [];
     const { adapters } = t.server;
     const stream = adapters.streamTurn.bind(adapters);
     adapters.streamTurn = (opts) => {
-      turns.push({ provider: opts.request.provider, noAutoApi: opts.noAutoApi, userPrompt: opts.request.prompt });
+      turns.push({ provider: opts.request.provider, noAutoApi: opts.noAutoApi === true });
       return stream(opts);
     };
     const { body } = await queue(t, thread.id, { waitsFor: 'agents', agents: ['claude'] });
@@ -197,9 +214,11 @@ describe('a message that waits for a limit', () => {
     const run = await t.waitFor(() => sentRun(t, thread.id), 'the message to be sent');
     expect(adapters.peekCircuit('claude').state).toBe('closed');
     expect((await t.finish(run.id)).status).toBe('completed');
-    const own = turns.filter((turn) => turn.userPrompt.includes('And now in English'));
-    expect(own.length).toBeGreaterThan(0);
-    expect(own[0]).toMatchObject({ provider: 'claude', noAutoApi: true });
+    await t.waitFor(() => turns.length === 2, 'the title');
+    expect(turns).toEqual([
+      { provider: 'claude', noAutoApi: true },
+      { provider: 'claude', noAutoApi: true },
+    ]);
   });
 
   it('with Auto, waits only until the first agent is back', async () => {
