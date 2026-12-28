@@ -526,12 +526,26 @@ const GROK_CLOSED_ENV: Record<string, string> = {
   GROK_MEMORY: '0',
   GROK_WEB_FETCH: '0',
   GROK_BACKEND_SEARCH: '0',
+  // Extra model calls for a title and a summary that nobody sees.
+  GROK_TITLE_REFRESH: '0',
+  GROK_SESSION_RECAP: '0',
   ...Object.fromEntries(
     ['CLAUDE', 'CURSOR', 'CODEX'].flatMap((other) =>
       ['SKILLS', 'RULES', 'AGENTS', 'MCPS', 'HOOKS'].map((part) => [`GROK_${other}_${part}_ENABLED`, '0']),
     ),
   ),
 };
+
+/** Grok writes every turn to disk and has no switch for that. The conversation belongs in one place. */
+function removeGrokSessions(grokHomeDir: string, logger?: Logger): void {
+  for (const home of [grokHomeDir, path.join(grokHomeDir, 'access')]) {
+    try {
+      fs.rmSync(path.join(home, 'sessions'), { recursive: true, force: true });
+    } catch (err) {
+      logger?.warn('grok_sessions_not_removed', { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+}
 
 /**
  * Arguments for one headless turn. Without access, `--deny '*'` refuses every tool call whatever
@@ -582,6 +596,7 @@ export class GrokCliAdapter implements ProviderAdapter {
   /** Model settings the CLI refused, by setting name, until that model works again. */
   private readonly unknownModels = new Map<string, string>();
   private readonly login: LoginCheck;
+  private runningTurns = 0;
 
   constructor(config: AppConfig, logger?: Logger) {
     this.config = config;
@@ -679,6 +694,9 @@ export class GrokCliAdapter implements ProviderAdapter {
       return;
     }
 
+    // What a turn left behind that was cut off, for example by a restart of the server.
+    if (this.runningTurns === 0) removeGrokSessions(grokHomeDir, this.logger);
+
     const spawnOpts = { resolvedBinary, sandboxDir, grokHomeDir, startedAt: Date.now() };
     const setting =
       req.modelOverride !== undefined
@@ -687,25 +705,31 @@ export class GrokCliAdapter implements ProviderAdapter {
           ? 'GROK_MODEL_DEEP'
           : 'GROK_MODEL_FAST';
 
-    const refusal = yield* this.runOnce(req, runtimeOpts, { ...spawnOpts, model });
-    if (refusal === null) return;
+    this.runningTurns += 1;
+    try {
+      const refusal = yield* this.runOnce(req, runtimeOpts, { ...spawnOpts, model });
+      if (refusal === null) return;
 
-    this.unknownModels.set(setting, model);
-    this.logger?.warn('grok_unknown_model', { model, setting, retryingWith: 'the CLI default' });
+      this.unknownModels.set(setting, model);
+      this.logger?.warn('grok_unknown_model', { model, setting, retryingWith: 'the CLI default' });
 
-    let answered = false;
-    for await (const ev of this.runOnce(req, runtimeOpts, spawnOpts)) {
-      if (ev.type === 'text_delta') answered = true;
-      if (ev.type === 'error' && ev.code === ERROR_CODES.CLI_EXIT_NONZERO && !answered) {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_MODEL_UNAVAILABLE,
-          message: `The Grok CLI does not know the model "${model}" (set by ${setting}), and its default model failed too: ${ev.message}`,
-          retryable: false,
-        };
-        continue;
+      let answered = false;
+      for await (const ev of this.runOnce(req, runtimeOpts, spawnOpts)) {
+        if (ev.type === 'text_delta') answered = true;
+        if (ev.type === 'error' && ev.code === ERROR_CODES.CLI_EXIT_NONZERO && !answered) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.CLI_MODEL_UNAVAILABLE,
+            message: `The Grok CLI does not know the model "${model}" (set by ${setting}), and its default model failed too: ${ev.message}`,
+            retryable: false,
+          };
+          continue;
+        }
+        yield ev;
       }
-      yield ev;
+    } finally {
+      this.runningTurns -= 1;
+      if (this.runningTurns === 0) removeGrokSessions(grokHomeDir, this.logger);
     }
   }
 
