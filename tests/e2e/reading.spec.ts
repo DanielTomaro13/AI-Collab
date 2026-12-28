@@ -133,12 +133,18 @@ test.describe('Text size', () => {
   ];
 
   for (const { name, width, scale } of sizes) {
-    test(`${name} grows as asked and nothing sticks out at the side`, async ({ page }) => {
+    test(`${name} grows as asked and nothing sticks out at the side`, async ({ page, browserName }) => {
       await page.setViewportSize({ width, height: 740 });
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Page.enable');
-      await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 * scale, fixed: 13 * scale } });
+      if (browserName === 'chromium') {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Page.enable');
+        await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 * scale, fixed: 13 * scale } });
+      }
       await openFake(page, council('completed'));
+      if (browserName !== 'chromium') {
+        // Safari's engine has no such setting here, so the page gets the size it would lead to.
+        await page.addStyleTag({ content: `:root { font-size: ${16 * scale}px !important; }` });
+      }
       const answer = page.getByText('The final answer text.');
       await expect(answer).toBeVisible();
       expect(await answer.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(15 * scale, 1);
