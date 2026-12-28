@@ -229,14 +229,14 @@ describe('who may suggest changes', () => {
       expect(mixesWebAndFiles({ ...snapshot, agents })).toBe(true);
     });
 
-    it('offers nothing yet, because no adapter supports it', () => {
+    it('is offered by no real adapter yet, only by the mock', () => {
       const registry = new AdapterRegistry({
         config: loadConfig({ AI_COLLAB_DEFAULT_TRANSPORT: 'cli' }, { envFilePath: null, baseEnv: {} }),
         circuitStore: repo,
       });
       const mock = new MockProviderAdapter({ id: 'claude' });
       for (const id of PROVIDER_IDS) expect(registry.getCapabilities(id).access!.changes, id).toBe(false);
-      expect(mock.capabilities.access!.changes).toBe(false);
+      expect(mock.capabilities.access!.changes).toBe(true);
     });
 
     it('keeps the copies out of the sandbox folder and off the list of project folders', () => {

@@ -110,6 +110,13 @@ export class TurnRecorder {
     return entry;
   }
 
+  /** What became of its file changes comes first, because a message keeps only so many entries. */
+  addChanges(changes: readonly ToolActivity[]): void {
+    const others = this.activity.splice(0);
+    for (const change of changes) this.addActivity(change);
+    this.activity.push(...others.slice(0, MAX_ACTIVITY_PER_MESSAGE - this.activity.length));
+  }
+
   private withShortLabel(raw: unknown, key: 'title' | 'detail'): unknown {
     if (typeof raw !== 'object' || raw === null) return raw;
     const label = (raw as Record<string, unknown>)[key];
