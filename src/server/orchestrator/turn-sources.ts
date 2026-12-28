@@ -8,6 +8,7 @@ import {
   type RunAccessSnapshot,
   type ToolActivity,
 } from '../../shared/access.js';
+import { namesLink } from '../adapters/tool-use.js';
 import { redactSecrets, scanForSecrets, type SecretGuardMode } from '../hooks/secret-guard.js';
 
 const MAX_LABEL_CHARS = 300;
@@ -21,27 +22,20 @@ export function mixesWebAndFiles(access: RunAccessSnapshot): boolean {
   return agents.some((a) => a.web) && agents.some((a) => a.files);
 }
 
-/** Puts lists of links together: each address once, in the order given. */
+/** Puts lists of links together: each address once, with or without a last slash, in the order given. */
 export function uniteCitations(...lists: ReadonlyArray<readonly Citation[] | undefined>): Citation[] {
   const byUrl = new Map<string, Citation>();
   for (const citation of lists.flatMap((list) => list ?? [])) {
-    const known = byUrl.get(citation.url);
-    if (!known || (!known.title && citation.title)) byUrl.set(citation.url, citation);
+    const address = citation.url.replace(/\/$/, '');
+    const known = byUrl.get(address);
+    if (!known || (!known.title && citation.title)) byUrl.set(address, citation);
   }
   return [...byUrl.values()];
 }
 
-/** True when the text holds this address itself, not only a longer one that starts with it. */
-function namesLink(text: string, url: string): boolean {
-  for (let at = text.indexOf(url); at >= 0; at = text.indexOf(url, at + 1)) {
-    if (!/^(?:[\w/?#&=%~+-]|[.:,;]\w)/.test(text.slice(at + url.length, at + url.length + 2))) return true;
-  }
-  return false;
-}
-
 /**
- * The links of an answer that was written from other agents' work. The ones its text names come
- * first, then the ones its author found, so the limit cuts off what matters least.
+ * The links of an answer that was written from other agents' work: the ones its text names. When
+ * it names none, all of them, those its author found first, so the limit cuts off what matters least.
  */
 export function citeAnswer(
   text: string,
@@ -50,7 +44,19 @@ export function citeAnswer(
 ): Citation[] {
   const all = uniteCitations(own, given);
   const named = all.filter((c) => namesLink(text, c.url));
-  return uniteCitations(named, all).slice(0, MAX_CITATIONS_PER_MESSAGE);
+  return (named.length > 0 ? named : all).slice(0, MAX_CITATIONS_PER_MESSAGE);
+}
+
+/**
+ * A model's text without the full path of the project folder, which is only ever shown on the Mac.
+ * A path inside the folder becomes relative, and the folder itself is called by its name.
+ */
+export function withoutFolderPath(text: string, projectDir: string | null, projectName: string | null): string {
+  if (!projectDir || !text.includes(projectDir)) return text;
+  const folder = projectDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const name = projectName || path.basename(projectDir);
+  // A slash is only dropped when a file or folder name follows it.
+  return text.replace(new RegExp(`${folder}(/(?=\\.?[^\\s.,;:!?)\\]}'"\`*]))?`, 'g'), (_, slash) => (slash ? '' : name));
 }
 
 /** An agent's text as another agent receives it: followed by the links its author found. */

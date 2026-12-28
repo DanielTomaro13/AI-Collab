@@ -57,10 +57,23 @@ export function linksIn(text: string): string[] {
   return [...new Set((text.match(LINK_RE) ?? []).map((url) => url.replace(/[.,;:!?]+$/, '')))];
 }
 
+/** True when the text holds this address itself, with or without a last slash, not only a longer one that starts with it. */
+export function namesLink(text: string, url: string): boolean {
+  const address = url.replace(/\/$/, '');
+  for (let at = text.indexOf(address); at >= 0; at = text.indexOf(address, at + 1)) {
+    const rest = text.slice(at + address.length, at + address.length + 3).replace(/^\//, '');
+    if (!/^(?:[\w/?#&=%~+-]|[.:,;]\w)/.test(rest)) return true;
+  }
+  return false;
+}
+
 /** Added to the system prompt, because the CLIs start in an empty folder and need full paths. */
 export function withFolderNote(systemPrompt: string, access: TurnAccess | undefined): string {
   if (!access?.projectDir) return systemPrompt;
-  const note = `The project folder is ${access.projectDir}. Give your file tools full paths that start with it. Files that hold passwords or keys are closed.`;
+  const note =
+    `The project folder is ${access.projectDir}. Give your file tools full paths that start with it, but in everything you write use paths inside the folder, such as src/main.js. ` +
+    'Nothing else on this computer can be opened and nobody can approve it during your turn; for another folder the user has to choose it under Access. ' +
+    'Files that hold passwords or keys, such as .env and .env.example, are closed and can be missing from lists and searches, so never say that such a file does not exist.';
   return systemPrompt.trim() ? `${systemPrompt}\n\n${note}` : note;
 }
 
@@ -173,7 +186,7 @@ export class ToolLog {
   /** The pages the answer names, or the first results when it names none. */
   citations(answer: string): AdapterEvent[] {
     const found = [...this.sources];
-    const named = found.filter(([url]) => answer.includes(url.replace(/\/$/, '')));
+    const named = found.filter(([url]) => namesLink(answer, url));
     return (named.length > 0 ? named : found.slice(0, UNNAMED_SOURCES)).map(([url, title]) => ({
       type: 'citation',
       citation: { url, ...(title ? { title } : {}) },

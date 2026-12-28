@@ -140,8 +140,16 @@ function classifyClaudeCliError(
       retryable: false,
     };
   }
+  // Too much traffic at Anthropic passes in a minute and has nothing to do with the owner's plan.
+  if (/overloaded|\b529\b/i.test(clean)) {
+    return {
+      code: ERROR_CODES.CLI_EXIT_NONZERO,
+      message: 'Claude is overloaded right now. Wait a minute, then tap Retry.',
+      retryable: true,
+    };
+  }
   if (
-    /\b(rate[_\s-]?limit|usage limit|five_hour|hit your limit|quota exceeded|limit reached|resets at|overloaded|429)\b/i.test(
+    /\b(rate[_\s-]?limit|usage limit|five_hour|hit your limit|quota exceeded|limit reached|resets at|429)\b/i.test(
       clean,
     )
   ) {
