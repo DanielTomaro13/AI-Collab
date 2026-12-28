@@ -64,6 +64,7 @@ import {
 import { withPeerNames } from './lib/council.js';
 import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
+import { readPlanDraft, typedAtPlan } from './lib/plan-draft.js';
 import { LiveText } from './lib/live-text.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
@@ -1338,15 +1339,15 @@ export function App() {
             setWorkItems((prev) => [...prev.filter((item) => item.runId !== runId), ...items]);
           }
           setPlanWait(
-            waiting && typeof p.deadlineMs === 'number'
+            waiting
               ? {
                   runId,
-                  deadlineMs: p.deadlineMs,
+                  deadlineMs: typeof p.deadlineMs === 'number' ? p.deadlineMs : null,
                   participants: p.participants as ProviderId[] | undefined,
                 }
               : null
           );
-          if (!waiting && p.by === 'timeout') {
+          if (!waiting && p.by === 'timeout' && !typedAtPlan(readPlanDraft(runId))) {
             const { questions } = (p.plan ?? {}) as Partial<TeamPlan>;
             pushToast(
               questions?.length
@@ -1987,13 +1988,27 @@ export function App() {
     }
   };
 
-  const handleDecidePlan = async (runId: string, decision: PlanDecision) => {
+  const handleHoldPlan = async (runId: string, asked: boolean) => {
+    try {
+      await api.holdPlan(runId);
+      setPlanWait((prev) => (prev?.runId === runId ? { ...prev, deadlineMs: null } : prev));
+    } catch (err) {
+      // The clock is still there to see, and typing on tries again.
+      if (!asked) return;
+      pushToast(err instanceof Error ? err.message : 'Could not do that. Try again.');
+      if (err instanceof ApiClientError && err.status === 409) reloadThread();
+    }
+  };
+
+  const handleDecidePlan = async (runId: string, decision: PlanDecision): Promise<boolean> => {
     try {
       await api.decidePlan(runId, decision);
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not send your answer. Try again.');
       // The plan may have been answered elsewhere, or the time was up.
       if (err instanceof ApiClientError && err.status === 409) reloadThread();
+      return false;
     }
   };
 
@@ -2388,6 +2403,9 @@ export function App() {
           planWait={planWait}
           briefMd={activeThread?.briefMd}
           onDecidePlan={handleDecidePlan}
+          onHoldPlan={handleHoldPlan}
+          onSendNote={handleSteer}
+          onPutInBox={(text) => keepUnsentText(activeThreadId, text)}
           onStopRun={() => void handleStopRun()}
           onApplyPreset={(nextIntent, nextAgents) => {
             agentSelectionLockedRef.current = true;

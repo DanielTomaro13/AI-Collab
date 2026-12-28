@@ -2542,6 +2542,17 @@ button:disabled {
   resize: vertical;
 }
 
+.unsent-text {
+  max-height: 12em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.unsent-text p {
+  margin: 4px 0;
+}
+
 .plan-card-actions {
   display: flex;
   flex-wrap: wrap;

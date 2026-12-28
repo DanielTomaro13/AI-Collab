@@ -35,6 +35,7 @@ import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 import { SentPictures } from './SentPictures.js';
+import { UnsentAnswers } from './UnsentAnswers.js';
 
 /** What the owner can do inside of one turn. */
 interface TurnActions {
@@ -45,7 +46,10 @@ interface TurnActions {
   onPromoteToCouncil: (runId: string) => void;
   onAddAgentToRun: (runId: string, agentId: ProviderId) => void;
   onResumeRelay: (runId: string, action: 'retry' | 'skip') => void;
-  onDecidePlan: (runId: string, decision: PlanDecision) => Promise<void>;
+  onDecidePlan: (runId: string, decision: PlanDecision) => Promise<boolean>;
+  onHoldPlan: (runId: string, asked: boolean) => Promise<void>;
+  onSendNote: (text: string) => Promise<boolean>;
+  onPutInBox: (text: string) => void;
   onStopRun: () => void;
   onEscalateToTeam: (runId: string) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
@@ -135,6 +139,9 @@ const TurnBlock = memo(function TurnBlock({
   onAddAgentToRun,
   onResumeRelay,
   onDecidePlan,
+  onHoldPlan,
+  onSendNote,
+  onPutInBox,
   onStopRun,
   onEscalateToTeam,
   onRetryMessage,
@@ -185,6 +192,8 @@ const TurnBlock = memo(function TurnBlock({
         </div>
       ))}
 
+      {turn.run && <UnsentAnswers run={turn.run} onSendNote={onSendNote} onPutInBox={onPutInBox} />}
+
       {turn.run?.mode === 'collaborate' ? (
         <CollaborateTurnView
           run={turn.run}
@@ -195,6 +204,7 @@ const TurnBlock = memo(function TurnBlock({
           providers={providers}
           planWait={planWait}
           onDecidePlan={onDecidePlan}
+          onHoldPlan={onHoldPlan}
           onStopRun={onStopRun}
           onExpand={onExpand}
           onRetryMessage={onRetryMessage}
@@ -322,6 +332,8 @@ const FeedView = memo(function FeedView({
   const toTheEndRef = useRef(false);
   const lastTopRef = useRef(0);
   /** The run whose finished answer was put at its top: the rest below it is not news. */
+  /** The run whose plan was brought into view. */
+  const shownPlanRef = useRef<string | null>(null);
   const placedRunRef = useRef<string | null>(null);
   /** True from then on until the owner scrolls or taps, because cards above it still change height. */
   const holdAnswerRef = useRef(false);
@@ -405,8 +417,20 @@ const FeedView = memo(function FeedView({
     return true;
   }, []);
 
-  // A paused run waits for buttons at its end.
-  const needsOwner = latestRun?.status === 'paused_on_error' || latestRun?.status === 'waiting_steer';
+  /** Puts the top of the plan that waits for the owner at the top of the feed. */
+  const showPlanTop = useCallback((smooth = false): boolean => {
+    const el = scrollRef.current;
+    const card = el?.querySelector('.turn-block:last-of-type')?.querySelector('.plan-card');
+    if (!el || !card) return false;
+    const top = el.scrollTop + card.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
+    el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+    if (!smooth) lastTopRef.current = el.scrollTop;
+    return true;
+  }, []);
+
+  // A paused run waits for buttons at its end, a plan is read from its top.
+  const needsOwner = latestRun?.status === 'paused_on_error';
+  const planWaits = latestRun?.status === 'waiting_steer';
 
   /**
    * Shows new text until the question reaches the top of the screen. From there the owner reads
@@ -417,6 +441,13 @@ const FeedView = memo(function FeedView({
     readPosition();
     const el = scrollRef.current;
     if (!el || !pinnedRef.current) return;
+    if (planWaits) {
+      // Once is enough: from there the owner goes through it at their own pace.
+      if (shownPlanRef.current === latestRunId || !showPlanTop()) return;
+      shownPlanRef.current = latestRunId;
+      setHasUnseenBelow(false);
+      return;
+    }
     let target = el.scrollHeight - el.clientHeight;
     const question = el.querySelector('.turn-block:last-of-type');
     if (question && !toTheEndRef.current && !needsOwner) {
@@ -425,7 +456,7 @@ const FeedView = memo(function FeedView({
     }
     if (target > el.scrollTop) el.scrollTop = target;
     lastTopRef.current = el.scrollTop;
-  }, [readPosition, showAnswerTop, needsOwner]);
+  }, [readPosition, showAnswerTop, showPlanTop, needsOwner, planWaits, latestRunId]);
 
   const releaseAnswer = () => {
     holdAnswerRef.current = false;
@@ -474,6 +505,7 @@ const FeedView = memo(function FeedView({
       shownTurnRef.current = lastTurnKey;
       pinnedRef.current = true;
       toTheEndRef.current = false;
+      shownPlanRef.current = null;
       setHasUnseenBelow(false);
       el.scrollTop = 0;
       lastTopRef.current = 0;
@@ -484,9 +516,11 @@ const FeedView = memo(function FeedView({
     }
     follow();
     const below = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const news = working || (!pinnedRef.current && placedRunRef.current !== latestRunId);
+    const news = planWaits
+      ? shownPlanRef.current !== latestRunId
+      : working || (!pinnedRef.current && placedRunRef.current !== latestRunId);
     if (news && below > NEAR_END_PX) setHasUnseenBelow(true);
-  }, [contentSignature, empty, lastTurnKey, latestRunId, working, follow]);
+  }, [contentSignature, empty, lastTurnKey, latestRunId, working, planWaits, follow]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
@@ -601,7 +635,7 @@ const FeedView = memo(function FeedView({
         <button
           type="button"
           className="live-updates-pill"
-          onClick={() => scrollToBottom(true)}
+          onClick={() => (planWaits && showPlanTop(true) ? setHasUnseenBelow(false) : scrollToBottom(true))}
         >
           ↓ New text
         </button>

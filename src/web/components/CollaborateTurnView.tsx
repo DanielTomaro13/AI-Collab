@@ -41,7 +41,8 @@ interface CollaborateTurnViewProps {
   questions?: TeamQuestion[];
   providers: ProviderHealth[];
   planWait?: PlanWait | null;
-  onDecidePlan?: (runId: string, decision: PlanDecision) => Promise<void>;
+  onDecidePlan?: (runId: string, decision: PlanDecision) => Promise<boolean>;
+  onHoldPlan?: (runId: string, asked: boolean) => Promise<void>;
   onStopRun?: () => void;
   onExpand: (item: FullscreenContent) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
@@ -62,6 +63,7 @@ export function CollaborateTurnView({
   providers,
   planWait,
   onDecidePlan,
+  onHoldPlan = async () => {},
   onStopRun,
   onExpand,
   onRetryMessage,
@@ -141,8 +143,9 @@ export function CollaborateTurnView({
         run={run}
         plan={plan}
         agents={planWait?.participants ?? listReadyProviders(providers)}
-        deadlineMs={planWait?.deadlineMs ?? null}
+        wait={planWait ?? null}
         onDecide={onDecidePlan}
+        onHold={onHoldPlan}
         onStop={onStopRun}
       />
     );

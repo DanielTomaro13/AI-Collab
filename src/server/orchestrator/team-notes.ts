@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { openQuestions } from '../../shared/plan-answers.js';
 import { ProviderIdSchema, type PlanDecision, type ProviderId, type TeamPlan } from '../../shared/types.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { truncateHeadTail } from './context-budget.js';
@@ -7,6 +8,8 @@ import type { TeamSection } from './teamwork.js';
 import { findTrailerBlocks, normalizeTrailer, removeSpans } from './trailer-json.js';
 
 /** What the members of a team tell and ask each other, and what the lead asks the user. */
+
+export { formatPlanAnswers } from '../../shared/plan-answers.js';
 
 export const TEAM_NOTES_TAG = 'ai-collab-notes';
 /** Every question may cost a call, so a run has only a few: one for each agent of the largest team. */
@@ -149,27 +152,10 @@ export function unknownQuestionId(plan: TeamPlan, decision: PlanDecision): strin
   return Object.keys(decision.answers ?? {}).find((id) => !plan.questions?.some((q) => q.id === id));
 }
 
-const answerTo = (id: string, decision: PlanDecision) =>
-  Object.hasOwn(decision.answers ?? {}, id) ? decision.answers![id]! : '';
-
-/** The user's answers and note as one text in the user's own words, or an empty one. */
-export function formatPlanAnswers(plan: TeamPlan, decision: PlanDecision): string {
-  const answers = (plan.questions ?? []).flatMap((q) => {
-    const answer = answerTo(q.id, decision);
-    // The question comes from a model, so it stays on one line and cannot end its quotes.
-    const question = q.question.replace(/[\s\p{Cc}]+/gu, ' ').trim().replace(/["\u201c-\u201f]/g, "'");
-    return answer ? [`- You asked: "${question}"\n  My answer: ${answer}`] : [];
-  });
-  return [
-    ...(answers.length > 0 ? [`Answers to the team's questions:\n${answers.join('\n')}`] : []),
-    ...(decision.note ? [decision.note] : []),
-  ].join('\n\n');
-}
-
 /** Leaves only the questions that the team has to settle by itself. */
 export function withoutAnswered(plan: TeamPlan, decision: PlanDecision): TeamPlan {
   return withTidyQuestions({
     ...plan,
-    questions: plan.questions?.filter((q) => !answerTo(q.id, decision)),
+    questions: openQuestions(plan, decision),
   });
 }

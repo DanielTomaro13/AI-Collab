@@ -216,8 +216,8 @@ export interface ThreadDetailResponse {
   workItems?: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
   latestSeq: number;
-  /** A team plan that waits for the owner's answer. */
-  planWaiting?: { runId: string; deadlineMs: number; participants?: ProviderId[] } | null;
+  /** A team plan that waits for the owner's answer, with no deadline once the owner is busy with it. */
+  planWaiting?: { runId: string; deadlineMs: number | null; participants?: ProviderId[] } | null;
 }
 
 export interface StartRunInput {
@@ -501,6 +501,14 @@ export const api = {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/plan`, {
       method: 'POST',
       body: JSON.stringify(decision),
+    });
+  },
+
+  /** The team no longer starts by itself. */
+  holdPlan(runId: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/runs/${encodeURIComponent(runId)}/plan/hold`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   },
 
