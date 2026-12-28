@@ -1,14 +1,26 @@
 import type { AdapterEvent, ProviderId, TokenUsage } from '../../shared/types.js';
 
 /**
- * US dollars per million tokens [input, output], from LiteLLM's public price list, December 2026.
+ * US dollars per million tokens [input, output], December 2026, from LiteLLM's public price list and,
+ * for Claude, Anthropic's own.
  * The APIs report tokens, not a price, and the spending caps need one. A model that is not listed
  * counts at the `other` price, which is high on purpose: a cap should trip early rather than late.
  */
 const API_PRICES: Partial<
   Record<ProviderId, { models: ReadonlyArray<readonly [RegExp, number, number]>; other: readonly [number, number] }>
 > = {
-  claude: { models: [[/haiku/, 1, 5], [/sonnet/, 3, 15]], other: [15, 75] },
+  claude: {
+    models: [
+      // The higher of its two prices, which counts for prompts above 100,000 tokens.
+      [/haiku-5/, 0.5, 2.5],
+      [/haiku/, 1, 5],
+      [/sonnet-5/, 2, 10],
+      [/sonnet/, 3, 15],
+      [/opus-5-[56]/, 4, 20],
+      [/opus-(?:5|4-[5-8])/, 5, 25],
+    ],
+    other: [15, 75],
+  },
   antigravity: {
     models: [[/^gemini-2\.5-flash/, 0.3, 2.5], [/^gemini-2\.5-pro/, 1.25, 10], [/flash|hydrogen/, 1.5, 9]],
     other: [4, 20],

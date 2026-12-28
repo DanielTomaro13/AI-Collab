@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TurnBill } from '../src/server/orchestrator/spend.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { answerOf, only, removeTempDirs, setupCli } from './adapters-harness.js';
@@ -199,5 +200,24 @@ describe('Errors of the paid APIs', () => {
     expect(only(await turn({ stallTimeoutMs: 200, wallTimeoutMs: 5_000 }), 'error')).toMatchObject([
       { code: ERROR_CODES.CLI_TIMEOUT_STALL, retryable: true },
     ]);
+  });
+});
+
+describe('What an answer of the Claude API costs', () => {
+  it.each([
+    ['claude-haiku-5-5', 3],
+    ['claude-haiku-4-5', 6],
+    ['claude-sonnet-5-6', 12],
+    ['claude-sonnet-4-6', 18],
+    ['claude-opus-5-6', 24],
+    ['claude-opus-5', 30],
+    ['claude-opus-4-8', 30],
+    // Counted at a high price, so that a spending limit ends such turns early and not late.
+    ['claude-unlisted', 90],
+  ])('%s', (model, usd) => {
+    const bill = new TurnBill('claude');
+    bill.add({ type: 'init', provider: 'claude', transport: 'api', model });
+    bill.add({ type: 'usage', usage: { inputTokens: 1_000_000, outputTokens: 1_000_000 } });
+    expect(bill.paidUsd).toBeCloseTo(usd);
   });
 });
