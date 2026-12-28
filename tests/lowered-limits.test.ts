@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProviderId } from '../src/shared/types.js';
+import type { WaitingMessage } from '../src/shared/waiting.js';
 import { bootChanges, type Changes } from './changes-engine.js';
 import { closeAll } from './engine-harness.js';
 
@@ -57,5 +58,25 @@ describe('an agent that waited for a free place', () => {
     const { call } = await waitForPlace(t, 'claude', () => {});
     expect(call.req.access).toMatchObject({ changes: true });
     expect(t.service.log.filter((what) => what === 'open')).toHaveLength(2);
+  });
+});
+
+describe('a message for later', () => {
+  it('is not sent when something is switched off while the app asks the agents whether they are ready', async () => {
+    const t = await bootChanges();
+    const thread = t.conversation({ webAccess: true });
+    const { adapters, repo } = t.server;
+    const getHealth = adapters.getHealth.bind(adapters);
+    adapters.getHealth = async (id, again) => {
+      if (again) repo.updateThread(thread.id, { webAccess: false });
+      return getHealth(id, again);
+    };
+    const url = `/api/threads/${thread.id}/waiting`;
+    const message = { id: 'wait-1', content: 'Now in English', mode: 'parallel', routing: 'manual', selectedAgents: ['claude'] };
+    await t.api(url, 'POST', { ...message, waitsFor: 'answer' });
+    await t.waitFor(() => repo.db.get('SELECT 1 FROM waiting_messages WHERE problem IS NOT NULL') || t.calls.length > 0, 'the decision');
+    const { waiting } = (await t.api<{ waiting: WaitingMessage | null }>(url)).body;
+    expect(waiting?.problem).toBe('The web was switched off for this conversation.');
+    expect(t.calls).toEqual([]);
   });
 });
