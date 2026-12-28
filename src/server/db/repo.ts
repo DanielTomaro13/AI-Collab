@@ -1266,6 +1266,7 @@ export class Repository {
     return row ? mapRun(row) : undefined;
   }
 
+  /** Newest first. A negative `limit` returns every run. */
   listRuns(threadId: string, limit = 50): RunRecord[] {
     const rows = this.db.all<RunRow>(
       'SELECT * FROM runs WHERE thread_id = ? ORDER BY started_at DESC LIMIT ?',
@@ -1573,6 +1574,15 @@ export class Repository {
     const rows = this.db.all<RunRoundRow>(
       'SELECT * FROM run_rounds WHERE run_id = ? ORDER BY round_index ASC',
       runId,
+    );
+    return rows.map(mapRunRound);
+  }
+
+  listRoundsByThread(threadId: string): RunRoundRecord[] {
+    const rows = this.db.all<RunRoundRow>(
+      `SELECT rr.* FROM run_rounds rr JOIN runs r ON r.id = rr.run_id
+       WHERE r.thread_id = ? ORDER BY r.started_at DESC, r.id, rr.round_index ASC`,
+      threadId,
     );
     return rows.map(mapRunRound);
   }

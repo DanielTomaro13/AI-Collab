@@ -19,7 +19,6 @@ import {
   RoutingPolicySchema,
   type AttachmentRecord,
   type MessageRecord,
-  type RunRoundRecord,
   type ThreadRecord,
 } from '../../shared/types.js';
 import { assertProjectExists, getAccessOverview } from '../access.js';
@@ -1055,11 +1054,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       });
     }
 
-    const runs = repo.listRuns(id);
-    const rounds: RunRoundRecord[] = [];
-    for (const run of runs) {
-      rounds.push(...repo.listRounds(run.id));
-    }
+    // All of them: a message whose run is missing loses its place in the conversation.
+    const runs = repo.listRuns(id, -1);
+    const rounds = repo.listRoundsByThread(id);
     const messages = repo.listMessages(id);
     const workItems = repo.listWorkItemsByThread(id);
     const latestSeq = repo.getLatestSeq(id);
