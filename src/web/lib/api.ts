@@ -211,7 +211,7 @@ export interface ThreadDetailResponse {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
-  /** The pictures the owner sent, without their content. */
+  /** The pictures and text files the owner sent, without their content. */
   attachments?: AttachmentInfo[];
   workItems?: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
@@ -396,6 +396,11 @@ export const api = {
 
   getThread(threadId: string): Promise<ThreadDetailResponse> {
     return apiFetch(`/api/threads/${encodeURIComponent(threadId)}`);
+  },
+
+  /** What the agents got of a text file. Pictures are loaded by their address instead. */
+  getAttachmentText(attachmentId: string): Promise<string> {
+    return apiFetch(`/api/attachments/${encodeURIComponent(attachmentId)}`);
   },
 
   async updateThread(

@@ -6006,7 +6006,7 @@ export class OrchestrationEngine {
 
   /** The text files that belong to a turn of this run: its own, and those of the messages before it. */
   private filesFor(run: RunRecord, runs = this.runsUpTo(run)): ConversationFiles {
-    const questions = new Set(runs.map((r) => r.triggerMsgId));
+    const questions = new Set([run, ...runs].map((r) => r.triggerMsgId));
     return pickFiles(
       this.repo.listAttachmentsByThread(run.threadId).filter((a) => questions.has(a.messageId)),
       run.triggerMsgId,

@@ -242,7 +242,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
       timeout: 20_000,
     });
     await expect(page.locator('button.mode-pill-btn')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Attach photo or screenshot' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add a picture or text file' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Send prompt' })).toBeVisible();
     await expectNoHorizontalOverflow(page);
     expect(problems).toEqual([]);
