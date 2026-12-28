@@ -22,6 +22,7 @@ import type {
   WorkItemRecord,
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
+import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
@@ -35,6 +36,8 @@ export class ApiClientError extends Error {
   readonly actionHint?: string;
   readonly resetsAtMs?: number;
   readonly activeRunId?: string;
+  /** Files of a set of changes that are in the way, each with the reason. */
+  readonly files?: FileProblem[];
 
   constructor(opts: {
     code: string;
@@ -44,6 +47,7 @@ export class ApiClientError extends Error {
     actionHint?: string;
     resetsAtMs?: number;
     activeRunId?: string;
+    files?: FileProblem[];
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -53,6 +57,7 @@ export class ApiClientError extends Error {
     this.actionHint = opts.actionHint;
     this.resetsAtMs = opts.resetsAtMs;
     this.activeRunId = opts.activeRunId;
+    this.files = opts.files;
   }
 }
 
@@ -141,6 +146,7 @@ async function apiFetch<T>(
       retryable: errObj?.retryable ?? res.status >= 500,
       actionHint: errObj?.actionHint,
       resetsAtMs: errObj?.resetsAtMs,
+      files: errObj?.files,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj
@@ -222,6 +228,8 @@ export interface ThreadDetailResponse {
   planWaiting?: { runId: string; deadlineMs: number | null; participants?: ProviderId[] } | null;
   /** The message that the owner left here for later. */
   waiting?: WaitingMessage | null;
+  /** Changes to files that agents suggest, without the texts of the files. */
+  changeSets?: ChangeSet[];
 }
 
 export interface StartRunInput {
@@ -253,6 +261,7 @@ export interface InterjectResponse {
 interface ThreadChoiceInput {
   webAccess?: boolean;
   workspaceId?: string | null;
+  changeFiles?: boolean;
   planCheck?: PlanCheck;
 }
 
@@ -589,6 +598,54 @@ export const api = {
     );
   },
 
+  // Changes to files
+  getChanges(threadId: string): Promise<{ changeSets: ChangeSet[] }> {
+    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}/changes`);
+  },
+
+  /** One page of what is old and what is new in a file. It is never stored on this device. */
+  getChangeRows(setId: string, path: string, from: number): Promise<ChangeRows> {
+    const query = new URLSearchParams({ path, from: String(from) });
+    return apiFetch(`/api/changes/${encodeURIComponent(setId)}/file?${query}`, { cache: 'no-store' });
+  },
+
+  lookAtChange(setId: string, look: LookAtChange): Promise<{ changeSet: ChangeSet }> {
+    return apiFetch(`/api/changes/${encodeURIComponent(setId)}/file`, {
+      method: 'POST',
+      body: JSON.stringify(look),
+    });
+  },
+
+  /** Writes exactly these versions to the folder on the Mac, or none of them. */
+  applyChanges(setId: string, files: FileRef[]): Promise<{ changeSets: ChangeSet[] }> {
+    return apiFetch(`/api/changes/${encodeURIComponent(setId)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ files }),
+      timeoutMs: SLOW_TIMEOUT_MS,
+    });
+  },
+
+  undoChanges(setId: string): Promise<{ changeSets: ChangeSet[] }> {
+    return apiFetch(`/api/changes/${encodeURIComponent(setId)}/undo`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      timeoutMs: SLOW_TIMEOUT_MS,
+    });
+  },
+
+  /** Tries again to end what a stop of the Mac interrupted. */
+  recoverChanges(setId: string): Promise<{ changeSets: ChangeSet[] }> {
+    return apiFetch(`/api/changes/${encodeURIComponent(setId)}/recover`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      timeoutMs: SLOW_TIMEOUT_MS,
+    });
+  },
+
+  discardChanges(setId: string): Promise<{ changeSets: ChangeSet[] }> {
+    return apiFetch(`/api/changes/${encodeURIComponent(setId)}`, { method: 'DELETE' });
+  },
+
   escalateToTeam(runId: string): Promise<{ ok: boolean; run: RunRecord }> {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/escalate`, {
       method: 'POST',
@@ -905,6 +962,7 @@ export class ThreadEventStream {
       'provider.status',
       'usage.updated',
       'waiting.updated',
+      'changes.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',
