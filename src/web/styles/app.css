@@ -281,8 +281,8 @@ button:disabled {
   padding: calc(6px + var(--safe-top)) calc(10px + var(--safe-right)) 6px
     calc(8px + var(--safe-left));
   background: var(--bg-glass);
-  backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border-subtle);
   z-index: 20;
 }
@@ -980,8 +980,8 @@ button:disabled {
   top: -12px;
   z-index: 12;
   background: var(--bg-glass);
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 10px 12px;

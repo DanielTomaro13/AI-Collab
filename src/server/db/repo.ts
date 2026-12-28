@@ -36,6 +36,7 @@ import {
 } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderUsage, UsageWindow } from '../../shared/usage.js';
+import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import type { DbClient } from './client.js';
 
 // =============================================================================
@@ -1892,6 +1893,56 @@ export class Repository {
       limit.web ? 1 : 0,
       limit.files ? 1 : 0,
       Date.now(),
+    );
+  }
+
+  getWorkShare(provider: ProviderId): WorkShare {
+    return (
+      this.db.get<{ share: WorkShare }>('SELECT share FROM provider_share WHERE provider = ?', provider)?.share ??
+      'normal'
+    );
+  }
+
+  setWorkShare(provider: ProviderId, share: WorkShare): void {
+    this.db.run(
+      `INSERT INTO provider_share (provider, share, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(provider) DO UPDATE SET share = excluded.share, updated_at = excluded.updated_at`,
+      provider,
+      share,
+      Date.now(),
+    );
+  }
+
+  createTeamQuestion(input: Pick<TeamQuestion, 'runId' | 'from' | 'to' | 'question'>): TeamQuestion {
+    const question = { id: crypto.randomUUID(), ...input, answer: null, answerMessageId: null, createdAt: Date.now() };
+    this.db.run(
+      'INSERT INTO team_questions (id, run_id, from_agent, to_agent, question, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      question.id,
+      question.runId,
+      question.from,
+      question.to,
+      question.question,
+      question.createdAt,
+    );
+    return question;
+  }
+
+  answerTeamQuestion(id: string, answer: string, answerMessageId: string): void {
+    this.db.run(
+      'UPDATE team_questions SET answer = ?, answer_message_id = ? WHERE id = ?',
+      answer,
+      answerMessageId,
+      id,
+    );
+  }
+
+  listTeamQuestions(threadId: string): TeamQuestion[] {
+    return this.db.all<TeamQuestion>(
+      `SELECT q.id, q.run_id AS runId, q.from_agent AS "from", q.to_agent AS "to", q.question, q.answer,
+              q.answer_message_id AS answerMessageId, q.created_at AS createdAt
+         FROM team_questions q JOIN runs r ON r.id = q.run_id
+        WHERE r.thread_id = ? ORDER BY q.created_at ASC, q.rowid ASC`,
+      threadId,
     );
   }
 

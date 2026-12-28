@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import type { AppConfig } from '../config.js';
 import type { PushSubscriptionRecord, Repository } from '../db/repo.js';
 import type { OnRunCompleteContext } from '../hooks/registry.js';

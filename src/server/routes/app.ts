@@ -1119,6 +1119,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       rounds,
       messages,
       workItems,
+      teamQuestions: repo.listTeamQuestions(id),
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
     });

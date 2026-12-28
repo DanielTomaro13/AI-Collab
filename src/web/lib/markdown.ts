@@ -37,7 +37,8 @@ renderer.code = function ({ text, lang }) {
   const langClass = SAFE_LANG_RE.test(cleanLang)
     ? ` class="language-${escapeHtml(cleanLang.toLowerCase())}"`
     : '';
-  return `<div class="code-block-wrap"><pre><code${langClass}>${escapeHtml(text)}</code></pre></div>\n`;
+  // Blank lines at the end would show as empty space, and copying them would run a pasted command.
+  return `<div class="code-block-wrap"><pre><code${langClass}>${escapeHtml(text.trimEnd())}</code></pre></div>\n`;
 };
 
 renderer.table = function (token) {
