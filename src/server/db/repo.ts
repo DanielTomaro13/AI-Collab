@@ -1023,7 +1023,8 @@ export class Repository {
            WHERE e.thread_id = t.id
              AND e.seq > t.last_read_seq
              AND e.event_type NOT IN (
-               'message.delta', 'message.thinking', 'message.activity', 'message.place'
+               'message.delta', 'message.thinking', 'message.activity', 'message.place',
+               'thread.updated'
              )
          ) AS unread_count,
          (

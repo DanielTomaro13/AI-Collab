@@ -41,6 +41,19 @@ describe('the title of a conversation', () => {
     expect(changes.map((e) => e.payload)).toEqual([NAMED, 'Street party plan'].map((title) => ({ threadId: id, title })));
   });
 
+  it('makes nothing new to read when it comes after the answer', async () => {
+    const t = await bootEngine();
+    titles(t, 'Street party plan');
+    const id = untitled(t);
+    const unread = () => t.server.repo.listThreadSummaries().find((thread) => thread.id === id)!.unreadCount;
+    await t.finish((await ask(t, id)).id);
+    expect(unread()).toBeGreaterThan(0);
+    const { seq } = t.server.repo.getEventsAfter(id, 0).findLast((e) => e.type === 'run.completed')!;
+    t.server.repo.markRead(id, seq);
+    await t.server.engine.waitForIdle();
+    expect([titleOf(t, id), unread()]).toEqual(['Street party plan', 0]);
+  });
+
   it('stays the question when the answer fails, and is improved once a later one is there', async () => {
     const t = await bootEngine();
     const asked = titles(t, 'Street party plan');
