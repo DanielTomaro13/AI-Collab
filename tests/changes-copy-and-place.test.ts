@@ -238,6 +238,14 @@ describe('what agents suggest', () => {
     await run.close();
   });
 
+  it('is placed without a new file that has the name of an empty folder', async () => {
+    fs.mkdirSync(path.join(shop.path, 'docs'));
+    expect(await runWith(c, thread, shop, { docs: 'text\n', 'b.md': 'b\n' })).toMatchObject({
+      changed: ['b.md'], failed: [{ path: 'docs', why: 'not_a_file' }], problem: null,
+    });
+    expect(c.warnings).toEqual([]);
+  });
+
   it('never shows files as moved that only look alike by name', async () => {
     await runWith(c, thread, shop, { 'old.html': null, 'pages/old.html': '<p>old</p>\n', 'copy.html': '<p>old</p>\n' });
     const set = openSet(c, thread);

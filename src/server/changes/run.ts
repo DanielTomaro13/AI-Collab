@@ -126,11 +126,17 @@ export class ProjectCopy implements ChangeRun {
     return last !== undefined && last.at > at && last.messageId !== messageId;
   }
 
+  /** Also of an empty folder, which is not in any list of files. */
+  private isFolder(name: string): boolean {
+    return !this.names.has(keyOf(name)) && fs.existsSync(path.join(this.dir, name));
+  }
+
   place(blocks: readonly Block[], since: number, messageId: string): Placed {
     return placeBlocks(blocks, {
       read: (name) => this.read(name),
       problemOf: (name, text) =>
-        pathProblem(name, this.real) ?? (text === null ? null : textProblem(text, this.host.copiesDir)),
+        pathProblem(name, this.real) ??
+        (this.isFolder(name) ? 'not_a_file' : text === null ? null : textProblem(text, this.host.copiesDir)),
       changedSince: (name) => this.changedSince(name, since, messageId),
     });
   }
