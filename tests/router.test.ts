@@ -375,6 +375,33 @@ describe('auto router integration', () => {
     },
   );
 
+  it.each([true, false])('asks the classifier over a paid API only below the daily limit (over it: %s)', async (over) => {
+    const { server, adapters } = await boot();
+    let asked = 0;
+    const original = adapters.claude.streamTurn.bind(adapters.claude);
+    adapters.claude.streamTurn = async function* (req) {
+      if (/routing classifier/i.test(req.systemPrompt)) asked += 1;
+      yield* original(req);
+    };
+    try {
+      server.adapters.getConfiguredTransport = () => 'api';
+      server.repo.addSpend(server.config.maxDailyCostUsd - (over ? 0 : 1));
+      const route = await routePrompt(
+        { config: server.config, repo: server.repo, adapters: server.adapters },
+        {
+          prompt: 'Consider several competing constraints in this proposal carefully before choosing a path.',
+          threadId: (await createThread(server)).id,
+          quality: 'fast',
+          routing: 'auto',
+        },
+      );
+      expect(route.agents.length).toBeGreaterThan(0);
+      expect(asked).toBe(over ? 0 : 1);
+    } finally {
+      await server.shutdown();
+    }
+  });
+
   it('keeps short follow-ups with the previous healthy specialist', async () => {
     const { server } = await boot();
     try {
@@ -404,6 +431,40 @@ describe('auto router integration', () => {
 
 /** The app says before sending what the router is going to do with pictures. */
 describe('pictures', () => {
+  it('does not start a relay whose first agent cannot look at them', async () => {
+    const { server, adapters } = await boot();
+    adapters.grok.capabilities.supportsImages = false;
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const relay = async (...agents: ProviderId[]) => {
+      const thread = await createThread(server);
+      const res = await fetch(`${server.baseUrl}/api/threads/${thread.id}/runs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: 'What is on this picture?',
+          routing: 'manual',
+          mode: 'relay',
+          selectedAgents: agents,
+          relayConfig: agents.map((agentId, i) => ({ agentId, role: `Step ${i + 1}` })),
+          attachments: [
+            { filename: 'dot.png', mimeType: 'image/png', dataBase64: png, sizeBytes: Buffer.from(png, 'base64').length },
+          ],
+        }),
+      });
+      return { status: res.status, body: (await res.json()) as { error?: { message: string } } };
+    };
+    try {
+      const refused = await relay('grok', 'claude');
+      expect(refused.status).toBe(422);
+      expect(refused.body.error?.message).toBe('Grok starts but cannot look at pictures. Let another agent start.');
+      expect((await relay('grok', 'claude', 'antigravity')).status).toBe(422);
+      expect((await relay('claude', 'grok')).status).toBe(202);
+      await server.engine.waitForIdle();
+    } finally {
+      await server.shutdown();
+    }
+  });
+
   const GROK_CLAUDE: ProviderId[] = ['grok', 'claude'];
   const EVERYONE: ProviderId[] = ['grok', 'claude', 'antigravity'];
 
