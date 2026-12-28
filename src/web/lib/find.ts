@@ -46,8 +46,9 @@ export function describeWriter({
   kind,
   agentId,
   stepRoleLabel,
-}: Pick<SearchHit, 'role' | 'kind' | 'agentId' | 'stepRoleLabel'>): string {
-  if (role === 'user') return kind === 'interjection' ? 'Your note' : 'You';
+  team,
+}: Pick<SearchHit, 'role' | 'kind' | 'agentId' | 'stepRoleLabel' | 'team'>): string {
+  if (role === 'user') return kind === 'interjection' ? 'Your note' : team ? `You · ${team}` : 'You';
   const name = agentId ? AGENT_META[agentId].name : 'Agent';
   const what = KIND_WORDS[kind] ?? stepRoleLabel;
   return what ? `${name} · ${what}` : name;

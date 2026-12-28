@@ -11,7 +11,9 @@ import {
   type ThreadTeam,
 } from '../src/shared/saved-teams.js';
 import type { ProviderId, RouteDecision, RunRecord, ThreadRecord } from '../src/shared/types.js';
+import type { SearchAnswer } from '../src/shared/search.js';
 import type { MessageForLater } from '../src/shared/waiting.js';
+import type { WorkloadOverview } from '../src/shared/workload.js';
 import { bootEngine, closeAll, type Call } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -219,6 +221,36 @@ describe('after the team was changed or deleted', () => {
     await app.finish(body.run.id);
     expect(body.run.configSnapshot.team).toEqual(run.configSnapshot.team);
     for (const call of app.of('critique')) expect(jobsIn(call)).toEqual([call.agent]);
+  });
+});
+
+describe('where a team is named', () => {
+  it('in the saved file, in the search and in the list of what is going on', async () => {
+    const app = await bootEngine();
+    const thread = teamThread(app, { mode: 'parallel' });
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    app.h.before = () => held;
+    const run = await app.start(thread.id, 'parallel', { selectedAgents: MEMBERS, content: 'The spring issue' });
+    const { body: now } = await app.api<WorkloadOverview>('/api/workload');
+    expect(now.now).toMatchObject([{ mode: 'parallel', team: 'Newsletter' }]);
+    finish();
+    await app.finish(run.id);
+
+    const { body: found } = await app.api<SearchAnswer>('/api/search?q=spring');
+    const question = found.conversations[0]!.hits.find((hit) => hit.kind === 'prompt');
+    expect(question).toMatchObject({ team: 'Newsletter' });
+
+    const file = await (await fetch(`${app.server.baseUrl}/api/threads/${thread.id}/export`)).text();
+    expect(file).toContain(
+      '*Newsletter · Ask Selected: ChatGPT, Claude and Grok*\n\n- ChatGPT: JOB_WRITE the text\n- Claude: ',
+    );
+
+    const plain = app.thread();
+    const other = await app.start(plain.id, 'parallel', { selectedAgents: ['claude'], content: 'The autumn issue' });
+    await app.finish(other.id);
+    const { body } = await app.api<SearchAnswer>('/api/search?q=autumn');
+    expect(body.conversations[0]!.hits.every((hit) => !('team' in hit))).toBe(true);
   });
 });
 

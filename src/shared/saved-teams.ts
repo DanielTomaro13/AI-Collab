@@ -10,6 +10,7 @@ import {
   RunModeSchema,
   type ProviderId,
   type RelayStepConfig,
+  type RunRecord,
 } from './types.js';
 
 export const MAX_SAVED_TEAMS = 30;
@@ -80,6 +81,11 @@ export const SaveTeamSchema = z.object({
   /** `updatedAt` of the version that was changed; missing for a new team. */
   basedOn: z.number().int().optional(),
 });
+
+/** The team a question was asked with, as it was then. */
+export function readRunTeam(run: RunRecord): ThreadTeam | null {
+  return ThreadTeamSchema.safeParse(run.configSnapshot?.team).data ?? null;
+}
 
 /** Who does what in a team. In a relay the steps say so, and an agent counts with its first one. */
 export function jobsOfTeam(team: Pick<TeamSettings, 'mode' | 'jobs' | 'steps'>): TeamJobs {

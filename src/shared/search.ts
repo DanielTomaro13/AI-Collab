@@ -6,6 +6,8 @@ export interface SearchHit
   messageId: string;
   /** The words around what was found, without the signs of Markdown. */
   excerpt: string;
+  /** The name of the saved team that a question went to. */
+  team?: string;
 }
 
 /** A conversation in which something was found. Without `hits` it was found by its title. */

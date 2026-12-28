@@ -38,6 +38,7 @@ describe('what was found', () => {
       describeWriter({ role: 'assistant', kind: 'reply', agentId: 'claude', stepRoleLabel: null, ...hit });
     expect(writer({ role: 'user', kind: 'prompt', agentId: null })).toBe('You');
     expect(writer({ role: 'user', kind: 'interjection', agentId: null })).toBe('Your note');
+    expect(writer({ role: 'user', kind: 'prompt', agentId: null, team: 'Newsletter' })).toBe('You · Newsletter');
     expect(writer({})).toBe('Claude');
     expect(writer({ kind: 'relay_step', agentId: 'codex', stepRoleLabel: 'Editor' })).toBe('ChatGPT · Editor');
     expect(writer({ kind: 'team_converge' })).toBe('Claude · Team answer');

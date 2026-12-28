@@ -11,7 +11,7 @@ import type {
   WorkItemRecord,
 } from '../../shared/types.js';
 import type { AccessOverview } from '../../shared/access.js';
-import type { SavedTeam } from '../../shared/saved-teams.js';
+import { readRunTeam, type SavedTeam } from '../../shared/saved-teams.js';
 import { endedEarly } from '../../shared/again.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
@@ -33,7 +33,6 @@ import {
 import { describeWriter, type FoundMessage } from '../lib/find.js';
 import { useFoundMessage } from '../lib/found-message.js';
 import { useStableCallbacks } from '../lib/hooks.js';
-import { readRunTeam } from '../lib/saved-teams.js';
 import { visibleText } from '../lib/readable.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';

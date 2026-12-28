@@ -125,6 +125,8 @@ export interface ActiveRun {
   threadId: string;
   threadTitle: string;
   mode: RunMode;
+  /** The name of the saved team that does it. */
+  team?: string;
   /** How many agents take part, those that are done included. */
   agentCount: number;
   status: RunStatus;

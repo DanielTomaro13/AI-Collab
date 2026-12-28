@@ -10,10 +10,10 @@ import type {
   RunRecord,
 } from '../../shared/types.js';
 import type { RunAccessSnapshot } from '../../shared/access.js';
-import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
+import { coverMissingSteps, readRunTeam, type ThreadTeam } from '../../shared/saved-teams.js';
 import { isTextFile } from '../../shared/text-files.js';
 import { listAvailableAgents, readRunRouteDecision, runModeToIntent, type ComposerIntent } from './format.js';
-import { intentOf, readRunTeam } from './saved-teams.js';
+import { intentOf } from './saved-teams.js';
 
 /** A picture or text file that waits in the message box. */
 export interface BoxFile {

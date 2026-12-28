@@ -2,8 +2,8 @@ import type { AccessOverview } from '../../shared/access.js';
 import { describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import {
   MAX_TEAM_NAME_CHARS,
-  ThreadTeamSchema,
   jobsOfTeam,
+  readRunTeam,
   teamNameKey,
   tidyTeam,
   type TeamJobs,
@@ -168,7 +168,10 @@ export function describeWho(team: TeamSettings): string {
   return jobs.length > 0 ? jobs.join(' · ') : joinNames(team.agents.map((id) => AGENT_META[id].name));
 }
 
-/** Who of the team cannot answer right now, in one sentence. `told` is on the screen already. */
+/**
+ * Who of the team cannot answer right now, in one sentence. `told` is on the screen already, and
+ * when nobody at all can answer the prompt box says so.
+ */
 export function describeAbsent(
   team: readonly ProviderId[],
   providers: readonly ProviderHealth[],
@@ -179,6 +182,7 @@ export function describeAbsent(
     const reason = whyNotReady(health);
     return reason ? [{ agent: health.provider, ...reason }] : [];
   });
+  if (providers.every((health) => whyNotReady(health))) return null;
   if (absent.every(({ agent, why }) => told.some((one) => one.agent === agent && one.why === why))) return null;
   const why = joinNames(absent.map((one) => describeNotReady(one)));
   const others = members.length - absent.length;
@@ -229,11 +233,6 @@ export function withStepText(step: RelayStepConfig, text: string): RelayStepConf
 // ---------------------------------------------------------------------------
 // Runs
 // ---------------------------------------------------------------------------
-
-/** The team a question was asked with, as it was then. */
-export function readRunTeam(run: RunRecord): ThreadTeam | null {
-  return ThreadTeamSchema.safeParse(run.configSnapshot?.team).data ?? null;
-}
 
 /** The job an agent had in a run, whatever became of the team since. */
 export function readJob(run: RunRecord, agentId: ProviderId): string | null {

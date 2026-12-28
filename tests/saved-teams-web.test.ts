@@ -208,6 +208,8 @@ describe('words about a team', () => {
       'ChatGPT needs a new login, so the other one works without ChatGPT.',
     );
     expect(describeAbsent(['codex'], [out, health('claude')])).toBe('ChatGPT needs a new login.');
+    // The prompt box says that nobody is ready.
+    expect(describeAbsent(['codex'], [out])).toBeNull();
     const spent = health('codex', { ready: false, circuitState: 'open_quota', resetsAtMs: Date.now() + 3_600_000 });
     expect(describeAbsent(['codex', 'claude'], [spent, health('claude')])).toMatch(
       /^ChatGPT is at its limit until .+, so the other one works/,

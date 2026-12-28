@@ -590,11 +590,11 @@ export function describeChange(
   ].join();
 }
 
-/** `Team`, or what the run waits for when it needs the owner. */
+/** `Team`, with the name of a saved one before it, and what the run waits for when it needs the owner. */
 export function describeRun(run: ActiveRun): { mode: string; needsYou: string | null } {
   const alone = run.mode === 'parallel' && run.agentCount === 1;
   return {
-    mode: alone ? 'One agent' : MODE_LABELS[run.mode].label,
+    mode: `${run.team ? `${run.team} · ` : ''}${alone ? 'One agent' : MODE_LABELS[run.mode].label}`,
     needsYou:
       run.status === 'waiting_steer'
         ? 'Waits for you to check the plan'

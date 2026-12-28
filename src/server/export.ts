@@ -1,4 +1,5 @@
 import type { Citation } from '../shared/access.js';
+import { jobsOfTeam, readRunTeam } from '../shared/saved-teams.js';
 import type {
   AttachmentRecord,
   MessageRecord,
@@ -56,7 +57,7 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
     for (const picture of attachments.filter((a) => a.messageId === question?.id)) {
       blocks.push(`[Picture: ${oneLine(picture.filename)}]`);
     }
-    if (run) blocks.push(`*${MODE_LABELS[run.mode].label}: ${joinNames(run.selectedAgents.map(nameOf))}*`);
+    if (run) blocks.push(...formatWho(run));
     for (const note of turn.interjections) {
       blocks.push(`**Your note, ${clock.after(turn.createdAt, note.createdAt)}:** ${note.content.trim()}`);
     }
@@ -82,6 +83,17 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
     }
   });
   return `${blocks.filter((block) => block.trim()).join('\n\n')}\n`;
+}
+
+/** Who answered and how, with the jobs of a saved team. The steps of a relay name themselves. */
+function formatWho(run: RunRecord): string[] {
+  const team = readRunTeam(run);
+  const how = `${team ? `${oneLine(team.name)} · ` : ''}${MODE_LABELS[run.mode].label}`;
+  const jobs = run.mode === 'relay' ? [] : run.selectedAgents.flatMap((id) => {
+    const job = team && jobsOfTeam(team)[id];
+    return job ? [`- ${nameOf(id)}: ${oneLine(job)}`] : [];
+  });
+  return [`*${how}: ${joinNames(run.selectedAgents.map(nameOf))}*`, jobs.join('\n')];
 }
 
 /** A heading with the label, the agent and the time, and the text under it. */

@@ -1,3 +1,4 @@
+import { readRunTeam } from '../shared/saved-teams.js';
 import {
   PROVIDER_IDS,
   TeamPlanSchema,
@@ -234,6 +235,7 @@ export class WorkloadService {
             threadId: run.threadId,
             threadTitle: title,
             mode: run.mode,
+            team: readRunTeam(run)?.name,
             agentCount: run.selectedAgents.length,
             status: run.status as RunStatus,
             startedAt: run.startedAt,
