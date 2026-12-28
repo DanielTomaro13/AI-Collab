@@ -556,6 +556,20 @@ export class WebPushService {
     return this.sendToAll(payload);
   }
 
+  /** A message that was left for later could not be sent. */
+  async notifyNotSent(threadId: string): Promise<{ sent: number; removed: number }> {
+    const unreadCount = Math.max(1, this.computeTotalUnreadCount());
+    return this.sendToAll({
+      title: 'AI-Collab',
+      body: 'Your message was not sent. Tap to see why.',
+      url: `/t/${encodeURIComponent(threadId)}`,
+      threadId,
+      badge: unreadCount,
+      unreadCount,
+      tag: `ai-collab-thread-${threadId}`,
+    });
+  }
+
   /**
    * Validates a single push subscription endpoint (static + DNS SSRF check) and delivers
    * a serialized lock-screen-safe payload.

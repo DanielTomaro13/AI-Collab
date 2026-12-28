@@ -44,6 +44,7 @@ import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
+import { withoutAutoApi } from '../adapters/without-auto-api.js';
 import { attachmentInfo } from '../attachments.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
@@ -258,6 +259,8 @@ export interface StartRunOptions {
   fixedAgents?: boolean;
   /** What the question may use, when that is not what the conversation has switched on now. */
   access?: Pick<RunAccessSnapshot, 'web' | 'projectId'>;
+  /** Stays off the paid API also when `AUTO_API_FALLBACK` would use it at a limit. */
+  noAutoApi?: boolean;
 }
 
 export interface StartRunResult {
@@ -348,6 +351,7 @@ interface ActiveRunHandle {
   routeDecision: RouteDecision | null;
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
   userInitiatedAgent: ProviderId | null;
+  noAutoApi: boolean;
   completion: Promise<void>;
 }
 
@@ -892,7 +896,11 @@ export class OrchestrationEngine {
     }
 
     const routeDecision = await routePrompt(
-      { config: this.config, repo: this.repo, adapters: this.adapters },
+      {
+        config: this.config,
+        repo: this.repo,
+        adapters: opts.noAutoApi ? withoutAutoApi(this.adapters) : this.adapters,
+      },
       {
         prompt: opts.fixedAgents ? routingPrompt.replaceAll('@', '') : routingPrompt,
         threadId: opts.threadId,
@@ -1164,6 +1172,7 @@ export class OrchestrationEngine {
         (routeDecision.source === 'manual' || routeDecision.source === 'mention')
           ? routeDecision.agents[0]!
           : null,
+      noAutoApi: opts.noAutoApi,
     });
 
     handle.completion = this.executeRun(handle);
@@ -2431,6 +2440,7 @@ export class OrchestrationEngine {
     priorAnswerContext?: string | null;
     routeDecision?: RouteDecision | null;
     userInitiatedAgent?: ProviderId | null;
+    noAutoApi?: boolean;
   }): ActiveRunHandle {
     const tracer = this.traceStore.createRunTracer(opts.run.id, {
       threadId: opts.run.threadId,
@@ -2475,6 +2485,7 @@ export class OrchestrationEngine {
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
+      noAutoApi: opts.noAutoApi ?? false,
       completion: Promise.resolve(),
     };
 
@@ -5675,6 +5686,7 @@ export class OrchestrationEngine {
             messageId: opts.message.id,
             forceApiFallback: overApi,
             userInitiated,
+            noAutoApi: opts.handle?.noAutoApi,
             onQueue,
           })) {
             bill.add(ev);

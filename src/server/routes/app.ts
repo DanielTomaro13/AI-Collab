@@ -52,6 +52,7 @@ import {
   type AuthContext,
   type AuthDeps,
 } from '../security/auth.js';
+import { WaitingMessages } from '../waiting-messages.js';
 import {
   apiBodyLimitMiddleware,
   applySecurityHeaders,
@@ -65,6 +66,7 @@ import { registerAgainRoutes } from './again.js';
 import { compressJson } from './compress.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
+import { registerWaitingRoutes } from './waiting.js';
 import { registerWorkloadRoutes } from './workload.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -95,6 +97,7 @@ export interface CreateAppResult {
   app: Hono<{ Variables: AppVariables }>;
   closeAllStreams: () => number;
   streamRegistry: SessionStreamRegistry;
+  waiting: WaitingMessages;
 }
 
 // =============================================================================
@@ -442,6 +445,15 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   const streamRegistry = deps.streamRegistry ?? new SessionStreamRegistry();
   const heartbeatIntervalMs = deps.sseHeartbeatIntervalMs ?? SSE_HEARTBEAT_INTERVAL_MS;
   const publicDir = deps.publicDir ?? path.resolve(process.cwd(), 'dist', 'public');
+  const waiting = new WaitingMessages({
+    config,
+    repo,
+    engine,
+    adapters,
+    eventBus,
+    logger,
+    notifyNotSent: (threadId) => pushService.notifyNotSent(threadId),
+  });
 
   const authDeps: AuthDeps = {
     config,
@@ -903,6 +915,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo });
   registerAgainRoutes(app, authed, { config, repo, engine });
+  registerWaitingRoutes(app, authed, waiting);
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
@@ -1031,6 +1044,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       teamQuestions: repo.listTeamQuestions(id),
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
+      waiting: waiting.view(id),
     });
   });
 
@@ -1621,5 +1635,6 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     app,
     closeAllStreams: () => streamRegistry.closeAll(),
     streamRegistry,
+    waiting,
   };
 }

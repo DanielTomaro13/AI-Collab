@@ -310,9 +310,9 @@ export class AdapterRegistry implements AdapterRegistryLike {
     return windows ? { windows } : { note: 'There are no figures right now.' };
   }
 
-  peekCircuit(provider: ProviderId): { allowed: boolean; state: string } {
-    const status = this.circuitBreaker.peekStatus(provider);
-    return { allowed: status.allowed, state: status.state };
+  peekCircuit(provider: ProviderId): { allowed: boolean; state: string; resetsAtMs?: number } {
+    const { allowed, state, resetsAtMs } = this.circuitBreaker.peekStatus(provider);
+    return { allowed, state, ...(resetsAtMs === null ? {} : { resetsAtMs }) };
   }
 
   async isUsable(
@@ -379,6 +379,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const provider = request.provider;
     const primary = this.primaryAdapters[provider];
     const apiFallback = this.getApiFallbackAdapter(provider);
+    const autoApi = this.config.autoApiFallback && !opts.noAutoApi;
 
     const explicitApi = Boolean(forceApiFallback || request.transportOverride === 'api');
     let activeAdapter: ProviderAdapter = primary;
@@ -402,7 +403,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       probingLogin = check.allowed && check.state === 'open_auth';
       if (!check.allowed) {
         if (
-          this.config.autoApiFallback &&
+          autoApi &&
           primary.transport === 'cli-oneshot' &&
           apiFallback !== null
         ) {
@@ -512,7 +513,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
             // Auto API fallback ONLY when explicitly opted in (`AUTO_API_FALLBACK=true`),
             // never surprising users with API charges by default.
             if (
-              this.config.autoApiFallback &&
+              autoApi &&
               !usingApiFallback &&
               !explicitApi &&
               activeAdapter.transport === 'cli-oneshot' &&
@@ -553,7 +554,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
           // login check that fails must end up there too.
           if (
             probingLogin &&
-            this.config.autoApiFallback &&
+            autoApi &&
             activeAdapter.transport === 'cli-oneshot' &&
             !emittedText &&
             apiFallback !== null
