@@ -255,18 +255,23 @@ describe('applying', () => {
     const names = Array.from({ length: CHANGE_LIMITS.files }, (_, i) => `src/part${i % 10}/file${i}.js`);
     const set = await waitingSet(Object.fromEntries(names.map((name) => [name, `// ${name}\n`.repeat(50)])));
     const files = good(c, set);
+    // Counted in turns that others get and in processor time, which other programs do not change.
+    let turns = 0;
     let longest = 0;
-    let last = performance.now();
-    const timer = setInterval(() => {
-      longest = Math.max(longest, performance.now() - last);
-      last = performance.now();
-    }, 5);
+    let last = process.cpuUsage();
+    let next = setImmediate(function turn() {
+      const { user, system } = process.cpuUsage(last);
+      turns += 1;
+      longest = Math.max(longest, (user + system) / 1000);
+      last = process.cpuUsage();
+      next = setImmediate(turn);
+    });
     await c.service.apply(set.id, files);
-    clearInterval(timer);
+    clearImmediate(next);
     expect(Object.keys(folder())).toHaveLength(names.length + Object.keys(FILES).length);
-    // Generous: other tests share the processor. In one piece it would be a multiple of this.
-    expect(longest).toBeLessThan(1500);
-  });
+    expect(turns).toBeGreaterThan(names.length);
+    expect(longest).toBeLessThan(150);
+  }, 60_000);
 });
 
 describe('when writing fails', () => {
