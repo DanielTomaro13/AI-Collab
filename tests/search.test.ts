@@ -155,14 +155,18 @@ describe('keeping up', () => {
       fs.copyFileSync(path.join(MIGRATIONS, file), path.join(old, file));
     }
     open(old);
-    const id = thread('Street party');
+    // As plain SQL, because the repository already knows the columns of later versions.
+    const id = 'old';
+    client.run('INSERT INTO threads (id, title, created_at, updated_at) VALUES (?, ?, 1, 1)', id, 'Street party');
     ask(id, 'Who brings the tent?');
     answer(id, 'The neighbours bring the tent.');
     const before = [client.all('SELECT * FROM threads'), client.all('SELECT * FROM messages')];
     client.close();
 
     open();
-    expect([client.all('SELECT * FROM threads'), client.all('SELECT * FROM messages')]).toEqual(before);
+    const [threads, messages] = before;
+    expect(client.all('SELECT * FROM threads')).toMatchObject(threads!);
+    expect(client.all('SELECT * FROM messages')).toEqual(messages);
     expect(search('tent').conversations).toMatchObject([{ title: 'Street party', hits: { length: 2 } }]);
     checkIndex();
   });
