@@ -107,8 +107,11 @@ export function ensureGrokAccessHome(grokHomeDir: string): string {
 /** The rules grow with the square of this length, and a Mac takes about 1 MB of arguments. */
 const MAX_FOLDER_CHARS = 500;
 
-/** One character as itself: a letter or digit, or a class that holds only that character. */
-const literal = (char: string): string => (/[\p{L}\p{N}\p{M}_/.^!-]/u.test(char) ? char : `[${char}]`);
+/**
+ * One character as itself: a letter or digit, or a class that holds only that character. A plain
+ * dot would not do, because Grok reads `/.` in a rule as the folder before it.
+ */
+const literal = (char: string): string => (/[\p{L}\p{N}\p{M}_/^!-]/u.test(char) ? char : `[${char}]`);
 
 /**
  * Globs for every absolute path that is not in `folder` and not a folder on the way to it: at each
@@ -122,7 +125,8 @@ function globsOutside(folder: string): string[] {
     for (const [i, char] of [...name].entries()) {
       if (i > 0) globs.push(start);
       // Without the `/`, Grok's search takes the slash in front of a full path for this character.
-      globs.push(`${start}[!/${char}]*`);
+      // It comes second, because a `]` stands for itself only in the first place.
+      globs.push(`${start}[!${char}/]*`);
       start += literal(char);
     }
     globs.push(`${start}?*`);
@@ -147,6 +151,13 @@ function readRules(folder: string | null): string[] {
 
 export function grokAccessRuleArgs(access: TurnAccess): string[] {
   return readRules(access.projectDir).flatMap((rule) => ['--deny', rule]);
+}
+
+/** The message to show when Grok said on stderr that it does not follow one of the rules, or null. */
+export function grokLimitsRejected(stderr: string): string | null {
+  return /--deny "|from `--deny` matches no path/.test(stderr)
+    ? 'Grok did not accept the limits AI-Collab sets for it, so its answer was stopped. Run `grok update` on your Mac, then `npm run doctor -- --check-access`.'
+    : null;
 }
 
 export function grokAccessTools(access: TurnAccess): string[] {

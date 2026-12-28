@@ -21,7 +21,7 @@ import {
   runNdjsonProcess,
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
-import { grokAccessEnv, grokAccessRuleArgs, grokAccessTools, GrokToolReader } from './grok-access.js';
+import { grokAccessEnv, grokAccessRuleArgs, grokAccessTools, grokLimitsRejected, GrokToolReader } from './grok-access.js';
 import {
   blankApiReply,
   blankCliReply,
@@ -898,6 +898,13 @@ export class GrokCliAdapter implements ProviderAdapter {
       }
 
       if (hadError) {
+        return null;
+      }
+
+      const rejected = grokLimitsRejected(ev.stderr);
+      if (rejected) {
+        this.logger?.warn('grok_limits_rejected', { exitCode: ev.code });
+        yield { type: 'error', code: ERROR_CODES.SANDBOX_ERROR, message: rejected, retryable: false };
         return null;
       }
 

@@ -266,6 +266,7 @@ describe('the one project folder of a turn', () => {
     const params = paramsFor('claude', { projectDir });
     const secrets = [
       '.env', '.env.local', 'api/.env.production', 'server.pem', 'certs/site.key', 'id_rsa', 'keys/id_ed25519.pub',
+      'deploy/production.env', 'AuthKey.p8', 'login.ppk', 'app/release.jks', 'release.keystore', 'all.kdbx',
       '.git/config', 'vendor/x/.git/config', '.npmrc', '.netrc', 'credentials.json', '.aws/credentials', '.ssh/known_hosts',
     ];
     expect(secrets.filter((name) => canRead(`${projectDir}/${name}`, params))).toEqual([]);

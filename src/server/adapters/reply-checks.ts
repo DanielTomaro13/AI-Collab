@@ -93,3 +93,8 @@ export function blankApiReply(
     }
   );
 }
+
+/** Takes folder names of the Mac out of a message that a CLI wrote. */
+export function withoutPaths(text: string): string {
+  return text.replace(/(^|[\s"'`(])(?:\/[^\s"'`:)/]+){2,}/g, '$1<path>');
+}

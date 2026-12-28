@@ -267,7 +267,7 @@ describe('Grok access', () => {
 
   /** Reads a glob as Grok does: no wildcard matches a `/`, and `**` stands for whole folders. */
   const globMatches = (glob: string, file: string) => {
-    const source = glob.replace(/\/\*\*$|\[(!?)([^]+?)\](?=[^\]]|$)|[*?]|[.^$+(){}|\\]/g, (part, not?: string, chars?: string) => {
+    const source = glob.replace(/\/\*\*$|\[(!?)(\]?[^\]]*)\]|[*?]|[.^$+(){}|\\]/g, (part, not?: string, chars?: string) => {
       if (part === '/**') return '/[^]+';
       if (part === '*') return '[^/]*';
       if (part === '?') return '[^/]';
@@ -283,7 +283,7 @@ describe('Grok access', () => {
 
   it('closes every path outside the folder, also for files that the text names with an @', () => {
     expect(deniedPaths({ web: true, projectDir: null })).toEqual(['Read', 'Grep']);
-    const names = ['app', 'my app', '-x', 'a[b]c', 'a*', 'what?', '[!a]*', 'par(en)s', "it's", 'caf\u00e9', '\u{1f600}', '^!-', '$HOME', '~a'];
+    const names = ['app', 'my app', '-x', 'a[b]c', 'a*', 'what?', '[!a]*', 'par(en)s', "it's", 'caf\u00e9', '\u{1f600}', '^!-', '$HOME', '~a', ']x', 'a]', '[', '{', '.x', '..x'];
     for (const name of names) {
       const folder = `/Users/me/${name}`;
       const globs = deniedPaths({ web: true, projectDir: folder });
@@ -294,6 +294,7 @@ describe('Grok access', () => {
         '/Users/m/x', '/Users/you/a.txt', '/users/me/a.txt', '/.x/a', `/Users/me/.${name}/a.txt`, `/Users/me/${name}x`,
       ].filter((file) => file !== folder && !file.startsWith(`${folder}/`));
       expect(outside.filter((file) => !denied(file)), name).toEqual([]);
+      expect(globs.filter((glob) => /\/\.{1,2}(\/|$)/.test(glob)), name).toEqual([]);
       // Grok's search drops the first `/` of a rule, but not the one of the file.
       expect(globs.filter((glob) => globMatches(glob.slice(1), `${folder}/a.txt`)), name).toEqual([]);
     }
@@ -305,6 +306,22 @@ describe('Grok access', () => {
       const events = await turn({ access: { web: false, projectDir } });
       expect(answerOf(events)).toBeUndefined();
       expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('rename the folder') });
+    }
+  });
+
+  it('stops when Grok does not follow a rule', async () => {
+    const { project } = makeProject();
+    for (const [said, code] of [
+      ['Error: --deny "Read(/a[!b/]*)": malformed rule: missing closing parenthesis', 1],
+      ['warning: Deny rule `Read(/a[!b/]*)` from `--deny` matches no path: invalid glob. Fix or remove it.', 0],
+    ] as const) {
+      const { turn } = setup(
+        'grok',
+        `process.stdin.resume(); console.error(${JSON.stringify(said)}); console.log('{"type":"text","data":"Hi."}'); process.exitCode = ${code}; process.stdin.destroy();`,
+      );
+      const events = await turn({ access: { web: false, projectDir: project } });
+      expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringMatching(/^Grok did not accept the limits/) });
+      expect(answerOf(events)).toBeUndefined();
     }
   });
 
@@ -575,6 +592,7 @@ describe('Antigravity access', () => {
       retryable: false,
       message: expect.stringMatching(/did not accept the limits.*agy update/s),
     });
+    expect(JSON.stringify(errorOf(events))).not.toContain('ai-collab-limits');
     expect(answerOf(events)).toBeUndefined();
   });
 

@@ -22,7 +22,7 @@ import {
 } from '../sandbox/seatbelt.js';
 import { probeCliBinary, resolveBinaryOnPath, runNdjsonProcess } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
-import { blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
+import { blankCliReply, mentionsHttp401, UnreadEventTally, withoutPaths } from './reply-checks.js';
 
 /** The model setting that leaves the choice to the CLI. */
 const CLI_DEFAULT_MODEL = 'default';
@@ -308,10 +308,7 @@ function cleanMessage(raw: string): string {
   } catch {
     // Plain text already.
   }
-  return text
-    .replace(/,? url: \S+$/, '')
-    .replace(/(^|[\s"'`(])(?:\/[^\s"'`:)/]+){2,}/g, '$1<path>')
-    .slice(0, MAX_MESSAGE_CHARS);
+  return withoutPaths(text.replace(/,? url: \S+$/, '')).slice(0, MAX_MESSAGE_CHARS);
 }
 
 /** What the CLI wrote to stderr itself, without its log. */

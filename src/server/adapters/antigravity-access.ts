@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ActivityKind, TurnAccess } from '../../shared/access.js';
 import { SECRET_FILE_NAMES, SECRET_FOLDER_NAMES } from '../sandbox/secret-files.js';
+import { withoutPaths } from './reply-checks.js';
 import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolStep } from './tool-use.js';
 
 /**
@@ -109,7 +110,7 @@ export function agyLimitsRejected(stderr: string): string | null {
     .find((l) => BAD_FLAG_RE.test(l) || (l.includes('ai-collab-limits-') && COMPLAINT_RE.test(l)));
   return line === undefined
     ? null
-    : `Antigravity did not accept the limits AI-Collab sets for it, so its answer was stopped. ${UPDATE_FIX} It said: ${line.trim().slice(0, 300)}`;
+    : `Antigravity did not accept the limits AI-Collab sets for it, so its answer was stopped. ${UPDATE_FIX} It said: ${withoutPaths(line.trim()).slice(0, 300)}`;
 }
 
 /** The message to show when agy's first event says that it works without asking, or null. */
