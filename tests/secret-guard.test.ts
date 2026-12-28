@@ -108,6 +108,7 @@ const SAMPLES: Record<SecretType, { real: string[]; harmless: string[] }> = {
       'TOKEN_FILE=/run/secrets/app1/token2/v3b4c5',
       join('max_tokens: 32000, tokenizer = ', 'llama3BpeTokenizerV2Fast'),
       'password: ********************************',
+      join('Which coin is token: ', '0x', random(40, HEX), '?'),
     ],
   },
   bearer_token: {
