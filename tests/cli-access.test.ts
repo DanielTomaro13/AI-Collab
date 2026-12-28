@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkAccess, sandboxProfileProblem } from '../scripts/check-access.js';
 import { AntigravityCliAdapter, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
-import { agyAccessSettings, agyTakesSettings } from '../src/server/adapters/antigravity-access.js';
+import { agyAccessSettings, agyTakesSettings, forgetAgyFolder } from '../src/server/adapters/antigravity-access.js';
 import { ensureAgyWorkspace, withoutFileMentions } from '../src/server/adapters/antigravity-guard.js';
 import { describeFolderFiles } from '../src/server/adapters/folder-list.js';
 import { buildClaudeAccessArgs, ClaudeCliAdapter } from '../src/server/adapters/claude.js';
@@ -548,6 +548,35 @@ describe('Antigravity access', () => {
       expect(answerOf(events), name).toBeUndefined();
       expect(errorOf(events), name).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('Rename the folder') });
     }
+  });
+
+  it('forgets what was written for a folder that is gone, and nothing else', async () => {
+    const { project, sibling } = makeProject();
+    const { turn, config } = setup('antigravity', echo);
+    const homeDir = config.paths.antigravityHomeDir;
+    const sandboxDir = config.sandboxDir;
+    const forget = (projectDir: string) => forgetAgyFolder({ homeDir, sandboxDir, projectDir });
+    const written = () => [...fs.readdirSync(homeDir), ...fs.readdirSync(sandboxDir)].sort();
+    forget(project);
+    expect(fs.existsSync(homeDir)).toBe(false);
+
+    for (const access of [undefined, { web: true, projectDir: null, changes: false }, { web: true, projectDir: sibling, changes: false }]) {
+      await turn({ access });
+    }
+    const before = written();
+    const odd = path.join(project, 'a [b]');
+    for (const changes of [false, true]) {
+      for (const web of [false, true]) await turn({ access: { web, projectDir: project, changes } });
+    }
+    // Such a folder is refused, but only after its working folder was made.
+    await turn({ access: { web: false, projectDir: odd, changes: false } });
+    // One settings file and two working folders for the project, one working folder for the other.
+    expect(written()).toHaveLength(before.length + 4);
+    forget(project);
+    forget(odd);
+    forget(project);
+    expect(written()).toEqual(before);
+    expect(fs.existsSync(path.join(project, 'README.md'))).toBe(true);
   });
 
   it('stops when agy opened something and does not say where', async () => {

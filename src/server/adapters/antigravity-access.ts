@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ActivityKind, TurnAccess } from '../../shared/access.js';
+import type { ForgetAgyFolder } from '../changes/types.js';
 import { SECRET_FILE_NAMES, SECRET_FOLDER_NAMES } from '../sandbox/secret-files.js';
+import { removeAgyWorkspace } from './antigravity-guard.js';
 import { withoutPaths } from './reply-checks.js';
 import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolStep } from './tool-use.js';
 
@@ -30,6 +32,9 @@ export function agyTakesSettings(versionLine: string | undefined): boolean | nul
 
 export const AGY_TOO_OLD_MESSAGE = `This version of Antigravity cannot be limited to one folder or to web search. ${UPDATE_FIX}`;
 
+/** In a rule these characters could stand for other folders too. */
+const UNSAFE_IN_RULES = /[*?[\]{}()\\,\p{Cc}]/u;
+
 export const AGY_FOLDER_NAME_MESSAGE =
   'Antigravity cannot be limited to this project folder, because its path contains brackets, a comma, * or ?. Rename the folder, or leave files off for Antigravity.';
 
@@ -38,8 +43,7 @@ export function agyAccessSettings(
   sandboxDir: string,
 ): Record<string, unknown> {
   const folder = access?.projectDir ?? null;
-  // In a rule these characters could stand for other folders too.
-  if (folder && /[*?[\]{}()\\,\p{Cc}]/u.test(folder)) throw new Error(AGY_FOLDER_NAME_MESSAGE);
+  if (folder && UNSAFE_IN_RULES.test(folder)) throw new Error(AGY_FOLDER_NAME_MESSAGE);
   // A rule for a folder covers everything in it. Apart from a lone `*` there are no wildcards, and agy
   // skips rules it does not know, such as one for web search. The check before each call covers those.
   return {
@@ -73,16 +77,24 @@ export function agyAccessSettings(
   };
 }
 
+function settingsFileFor(
+  agyHomeDir: string,
+  access: TurnAccess | undefined,
+  sandboxDir: string,
+): { filePath: string; content: string } {
+  const content = `${JSON.stringify(agyAccessSettings(access, sandboxDir), null, 2)}\n`;
+  // One file per set of limits, so turns that run side by side never change each other's.
+  const id = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
+  return { filePath: path.join(agyHomeDir, `ai-collab-limits-${id}.json`), content };
+}
+
 /** Writes the settings file for this kind of turn when it is missing or differs, and returns its path. */
 export function writeAgyAccessSettings(
   agyHomeDir: string,
   access: TurnAccess | undefined,
   sandboxDir: string,
 ): string {
-  const content = `${JSON.stringify(agyAccessSettings(access, sandboxDir), null, 2)}\n`;
-  // One file per set of limits, so turns that run side by side never change each other's.
-  const id = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
-  const filePath = path.join(agyHomeDir, `ai-collab-limits-${id}.json`);
+  const { filePath, content } = settingsFileFor(agyHomeDir, access, sandboxDir);
   try {
     if (fs.lstatSync(filePath).isFile() && fs.readFileSync(filePath, 'utf8') === content) {
       fs.chmodSync(filePath, 0o600);
@@ -97,6 +109,19 @@ export function writeAgyAccessSettings(
   fs.renameSync(tmpPath, filePath);
   return filePath;
 }
+
+/** Every copy of a project folder has a path of its own, so what was written for it is of no use later. */
+export const forgetAgyFolder: ForgetAgyFolder = ({ homeDir, sandboxDir, projectDir }) => {
+  // The adapter names both files after the real paths of the two folders.
+  if (!fs.existsSync(homeDir) || !fs.existsSync(sandboxDir)) return;
+  const [home, sandbox] = [fs.realpathSync.native(homeDir), fs.realpathSync.native(sandboxDir)];
+  for (const web of [false, true]) {
+    const access: TurnAccess = { web, projectDir, changes: false };
+    removeAgyWorkspace(home, sandbox, access);
+    // For a folder with such a name no settings file is ever written.
+    if (!UNSAFE_IN_RULES.test(projectDir)) fs.rmSync(settingsFileFor(home, access, sandbox).filePath, { force: true });
+  }
+};
 
 const BAD_FLAG_RE =
   /(unknown|unrecogni[sz]ed|undefined|invalid|unsupported|not defined|needs an argument)[^\n]*--?(settings|mode)\b/i;
