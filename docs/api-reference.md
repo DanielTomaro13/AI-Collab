@@ -307,11 +307,11 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `CLI_NOT_FOUND` | Adapter / `503` | No | CLI binary missing on `PATH`. Run `npm run doctor` on the Mac. |
 | `CLI_AUTH_EXPIRED` | Adapter / `401` | No | Local CLI OAuth token expired; opens `open_auth` circuit. Re-login (`claude auth login` / `agy login` / `npm run grok:login` / `npm run codex:login`), then Retry. |
 | `CLI_SUBSCRIPTION_CAP` | Adapter / `429` | No | Rolling subscription quota window hit; opens `open_quota` until `resetsAtMs` with **zero retries**. Wait or tap `Retry via API ($)`. |
-| `CLI_TIMEOUT_WALL` | Adapter / `504` | Yes | Exceeded `WALL_TIMEOUT_MS` (default `180000`). Retry or shorten prompt. |
-| `CLI_TIMEOUT_STALL` | Adapter / `504` | Yes | No stdout output for `STALL_TIMEOUT_MS` (default `60000`). Retry or use `fast` tier. |
+| `CLI_TIMEOUT_WALL` | Adapter / `504` | Yes | The whole answer took longer than `WALL_TIMEOUT_MS` (default `900000`). Retry or ask for less at once. |
+| `CLI_TIMEOUT_STALL` | Adapter / `504` | Yes | Nothing arrived for `STALL_TIMEOUT_MS` (default `120000`; three times that for ChatGPT). Retry or use `fast` tier. |
 | `CLI_EXIT_NONZERO` | Adapter / `502` | Yes | Child CLI exited with non-zero status outside auth/quota patterns. |
 | `CLI_PARSE_ERROR` | Adapter / `502` | Yes | The CLI's output could not be read, or it finished without any answer text. Retry; if it persists, update the CLI. |
-| `CLI_MODEL_UNAVAILABLE` | Adapter / `502` | No | The Grok CLI does not know the configured model, and its default model failed too. Run `grok models`, then set `GROK_MODEL_FAST` / `GROK_MODEL_DEEP`. |
+| `CLI_MODEL_UNAVAILABLE` | Adapter / `502` | No | The CLI or the paid API does not know the configured model, or the account does not include it. The Grok and Codex CLIs first try once more with their default model. Correct `<PROVIDER>_MODEL_FAST` / `_DEEP`, or `<PROVIDER>_API_MODEL_FAST` / `_DEEP` for the paid API. |
 | `MODEL_NO_ANSWER` | Adapter / `502` | Yes | The provider worked, but the model wrote no answer, or a Grok CLI answer was cut off, because it reached its output limit or declined. Retry or reword; on the API transport, raise `MAX_OUTPUT_TOKENS` if it ran out of room. |
 | `SANDBOX_ERROR` | Adapter / `500` | No | Seatbelt `strict` mode failed (`sandbox-exec` unavailable/nested) or invalid sandbox directory. |
 | `API_KEY_MISSING` | Adapter / `400` | No | API transport requested without the corresponding `*_API_KEY` in `.env`. |
@@ -321,7 +321,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `API_UPSTREAM_ERROR` | Adapter / `502` | Yes | Upstream `5xx`, network transport error, or a response without any answer text or a stated reason. |
 | `CIRCUIT_OPEN` | Pre-flight / `503` | No | Provider circuit breaker is currently open (`open_quota`, `open_infra`, or `open_auth`). |
 | `BUDGET_EXCEEDED` | Hook / `402` | No | `MAX_RUN_COST_USD`, `MAX_DAILY_COST_USD`, or `MAX_OUTPUT_TOKENS` safety cap exceeded. The two cost caps apply to paid API use only. |
-| `SECRET_DETECTED` | Hook / `422` | No | Built-in `secret-guard` detected an API key or PEM private key in the prompt (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. |
+| `SECRET_DETECTED` | Hook / `422` | No | The built-in `secret-guard` found a key or a password in a prompt, a profile or a brief (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. The message names the kind. |
 | `RUN_ABORTED` | Run / `200` | No | Run or card was stopped by the user (`POST /api/runs/:id/stop`). |
 | `RUN_CONFLICT` | `409` | No | Another run is already active in this thread (response includes `activeRunId`). |
 | `PROVIDER_UNAVAILABLE` | `422` / `503` | No | Requested agent (e.g., via `@mention`) is disabled or unconfigured; Auto found zero healthy providers; mentioned agents are all unhealthy; or escalate found fewer than two healthy providers. |

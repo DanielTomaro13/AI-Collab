@@ -57,6 +57,7 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
    - Validate model IDs through `SafeModelIdSchema` (`/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/`).
 2. **Minimal Allowlisted `env` (`buildScrubbedEnv()`):**
    - Never spread `process.env`. Only `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` plus explicitly allowlisted provider-only variables (e.g., `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `CLAUDE_CODE_DISABLE_ATTACHMENTS=1`, `GROK_HOME`, `GROK_SUBAGENTS=0`, `CODEX_HOME`) are passed to children.
+   - `cli-env.ts` lists what is passed on from `.env` or the server's environment: the proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) and certificates (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) for every CLI, and for Claude alone `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_CLIENT_*`. `NODE_TLS_REJECT_UNAUTHORIZED` and `NODE_OPTIONS` are left out on purpose.
    - Cloud credentials (`AWS_*`, `GH_TOKEN`, `SSH_AUTH_SOCK`) and sibling provider API keys are never exposed to child CLIs. AI-Collab does not define `SESSION_SECRET` or `VAPID_PRIVATE_KEY` env vars; VAPID keys are stored in `data/vapid.json`.
 3. **External Non-Symlink Sandbox `cwd` (`ensureExternalSandboxDir()`):**
    - Runs every CLI inside `~/.local/state/ai-collab/sandbox` (`0700`, verified non-symlink, strictly outside the repository working directory) so coding CLIs walking *up* parent directories never discover `.git`, `.env`, `CLAUDE.md`, or `.mcp.json`.
@@ -70,7 +71,8 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 5. **Detached Process Group Reaping (`-pgid`) & Caps:**
    - Spawns with `detached: true` and registers `{ pid, pgid, runId, provider, cmdBasename }` in SQLite `active_processes` for boot-time crash recovery.
    - Any output counts as progress for the stall timer, so tool use keeps a turn alive.
-   - Enforces `StringDecoder('utf8')` NDJSON framing, `2 MB` stdout (`24 MB` for turns with access, whose streams contain what the agent read) / `64 KB` stderr caps, dual wall-clock (`WALL_TIMEOUT_MS`, default `180s`) and inactivity-stall (`STALL_TIMEOUT_MS`, default `60s`) timeouts, and sends `SIGTERM` → `3s` grace → `SIGKILL` to `-pgid` (canceling the escalation timer on `exit` to avoid PID-reuse races).
+   - Enforces `StringDecoder('utf8')` NDJSON framing, `2 MB` stdout (`24 MB` for turns with access, whose streams contain what the agent read) / `64 KB` stderr caps, an inactivity limit (`STALL_TIMEOUT_MS`, default 2 minutes) and a generous limit for the whole answer (`WALL_TIMEOUT_MS`, default 15 minutes), and sends `SIGTERM` → `3s` grace → `SIGKILL` to `-pgid` (canceling the escalation timer on `exit` to avoid PID-reuse races).
+   - The turn ends when the CLI itself ends, even when a helper that it started still holds its output open. Helpers left in the process group are then stopped (`SIGTERM`, after 1 second `SIGKILL`), for every CLI and also after a normal end.
 6. **Per-Provider & Global Concurrency Semaphores:**
    - `MAX_CONCURRENT_PER_PROVIDER` (default `2`) prevents concurrent invocations of the same CLI from racing on macOS Keychain OAuth token refreshes; `MAX_CONCURRENT_CHILDREN` (default `6`) caps total active subprocesses.
 
@@ -81,11 +83,23 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 | Provider | CLI Invocation Strategy | App-Isolation Mechanism | API Fallback |
 | :--- | :--- | :--- | :--- |
 | **Claude** (`src/server/adapters/claude.ts`) | `claude -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence --no-chrome --disable-slash-commands --strict-mcp-config --setting-sources "" --tools "" --settings <deny Read(//**)> --system-prompt-file <file> --effort <low\|high> --fallback-model <id>` | `--no-session-persistence --setting-sources ""` writes **zero** files to `~/.claude/projects`. | Anthropic Messages API (`ANTHROPIC_API_KEY`) |
-| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=true agy --output-format stream-json --disable-slash-commands --print-timeout 180s --model <fast\|deep> --mode default --settings <limits file> --print=<prompt>` (`--print-timeout` is a Go duration with an `s` suffix and defaults to **180s** from `WALL_TIMEOUT_MS=180000`; `--model` is always passed; `--print=<prompt>` is last so a leading `-` is safe) | Headless `agy --print=<prompt>` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. CLI mode sets `supportsImages: false`. | Gemini API (`GEMINI_API_KEY`) |
+| **Antigravity** (`src/server/adapters/antigravity.ts`) | `AGY_CLI_DISABLE_AUTO_UPDATE=true agy --output-format stream-json --disable-slash-commands --print-timeout 900s --model <fast\|deep> --mode default --settings <limits file> --print=<prompt>` (`--print-timeout` is a Go duration with an `s` suffix and defaults to **900s** from `WALL_TIMEOUT_MS=900000`; `--model` is always passed; `--print=<prompt>` is last so a leading `-` is safe) | Headless `agy --print=<prompt>` inside Seatbelt + external sandbox `cwd`; never touches `Antigravity.app` conversations. CLI mode sets `supportsImages: false`. | Gemini API (`GEMINI_API_KEY`) |
 | **Grok** (`src/server/adapters/grok.ts`) | `GROK_HOME="<data>/grok-home" GROK_SUBAGENTS=0 grok -p --model <fast\|deep> --output-format streaming-json --permission-mode dontAsk --deny '*' --tools todo_write --disallowed-tools todo_write,search_tool,use_tool --disable-web-search --no-alt-screen --no-auto-update --cwd "<sandbox>"` (the tool flags together leave the model with no tools) | Isolated `0700` `data/grok-home` with a deny-all `config.toml` (`[permission]` with `rules = [{ action = "deny" }]`), checked before every run. A file an earlier version generated is upgraded in place; one you edited is kept while it still has that rule, and otherwise saved as `config.toml.bak` and replaced. Login data in the folder is not touched; keeps `~/.grok` and Grok apps untouched. `AI_COLLAB_GROK_HOME_DIR` selects another folder; the sandbox then closes that folder to the other providers. | xAI Chat Completions API (`XAI_API_KEY`) |
-| **ChatGPT** (`src/server/adapters/codex.ts`, optional) | `CODEX_HOME="<data>/codex-home" HOME="<data>/codex-home" codex exec --json --ephemeral --strict-config --ignore-rules --skip-git-repo-check --no-subagents --sandbox read-only --color never --web-search <disabled\|cached> --reasoning-summary auto --effort <low\|high>`, plus `--model` when one is configured and `--image` per attachment | Isolated `0700` `data/codex-home` with a `config.toml` and an `environments.toml` that are checked word for word before every run. See [ChatGPT](#chatgpt-the-codex-cli) below. | None |
+| **ChatGPT** (`src/server/adapters/codex.ts`, optional) | `CODEX_HOME="<data>/codex-home" HOME="<data>/codex-home" codex exec --json --ephemeral --strict-config --ignore-rules --skip-git-repo-check --no-subagents --sandbox read-only --web-search <disabled\|cached> --reasoning-summary auto --effort <low\|high>`, plus `--model` when one is configured and `--image` per attachment | Isolated `0700` `data/codex-home` with a `config.toml` and an `environments.toml` that are checked word for word before every run. See [ChatGPT](#chatgpt-the-codex-cli) below. | None |
 
 The commands in the table are those of a chat-only turn.
+
+### Is somebody signed in?
+
+`login-check.ts` asks the CLI itself, which costs no quota: `claude auth status --json` and `grok models`; the Codex adapter runs `codex login status`. A good answer is kept for 10 minutes. A CLI that says it is signed out is shown as `open_auth` with the command that signs it in, and Auto and teams skip it. A message sent only to it still tries. `agy` has no such command that could be tested, so its `authStatus` stays `unknown` until a turn fails.
+
+When Claude refuses the login in the middle of a turn, the turn ends after the third try instead of the tenth.
+
+### Models of the paid APIs
+
+`<PROVIDER>_API_MODEL_FAST` and `<PROVIDER>_API_MODEL_DEEP` set them apart from those of the CLI. Without them, `sonnet`, `opus` and `haiku` become the current Claude models, and Antigravity's CLI names become Gemini API names (`gemini-2.5-flash`, `gemini-2.5-pro`). An API that does not know a model answers with HTTP 404: the turn ends with `CLI_MODEL_UNAVAILABLE` and the provider's own sentence. With a key in `.env`, `npm run doctor` looks the models up for free.
+
+An answer that stops at `MAX_OUTPUT_TOKENS` (default 32,000, thinking included) is kept with a note that it is not complete. An answer that broke off for another reason ends with an error.
 
 ### What an agent may use (`AdapterTurnRequest.access`)
 
@@ -94,7 +108,7 @@ The commands in the table are those of a chat-only turn.
 Claude Code and Grok also put a file into the prompt themselves when the text names it with an `@`, without a tool call. The text of a turn can come from another agent or a file, so the limits of the turn have to hold for this too. The points below say how.
 
 - **Claude** (`buildClaudeAccessArgs`): `--tools` lists `Read,Grep,Glob` and/or `WebSearch`. `--permission-mode dontAsk` refuses whatever is not allowed, `--add-dir` allows the folder, and `--settings` carries deny rules for every other tool, the secret files and the sandbox folder. Claude Code resolves links before it applies these rules. `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` keeps files that the text names out of every prompt, and turns without a folder also deny `Read(//**)`.
-- **Grok** (`grok-access.ts`): Grok reads any file without asking, and its rules can close paths but cannot open just one folder. Turns with access therefore use a second home, `data/grok-home/access`, with deny rules and a `PreToolUse` hook. The hook is a small script that refuses each call outside the folder, with `failClosed = true`. Grok's own guide says that it holds hooks back in a folder it does not trust, so `GROK_FOLDER_TRUST=0` is set; a company that manages Grok can override that, and then the `--deny` rules and the check in `ToolLog` are left. The hook does not run for files that the text names, so `grokAccessRuleArgs` adds `--deny` rules: `Read` and `Grep` without a folder, and otherwise one rule for every way in which a path can differ from that of the folder. They cannot express a folder name with a comma, a backslash or a line break, or a path of more than 500 characters; such a turn ends with an error, and so does one for which Grok reports that it does not follow a rule. Grok keeps a record of each turn in this second home and deletes it after a day. `GROK_AUTH_PATH` points at the login in the main home. `--tools` offers `read_file,list_dir,grep` and/or `web_search`. All Grok runs set `GROK_CLAUDE_*`, `GROK_CURSOR_*` and `GROK_CODEX_*` to `0`, so Grok does not load hooks or MCP servers of other assistants.
+- **Grok** (`grok-access.ts`): Grok reads any file without asking, and its rules can close paths but cannot open just one folder. Turns with access therefore use a second home, `data/grok-home/access`, with deny rules and a `PreToolUse` hook. The hook is a small script that refuses each call outside the folder, with `failClosed = true`. Grok's own guide says that it holds hooks back in a folder it does not trust, so `GROK_FOLDER_TRUST=0` is set; a company that manages Grok can override that, and then the `--deny` rules and the check in `ToolLog` are left. The hook does not run for files that the text names, so `grokAccessRuleArgs` adds `--deny` rules: `Read` and `Grep` without a folder, and otherwise one rule for every way in which a path can differ from that of the folder. They cannot express a folder name with a comma, a backslash or a line break, or a path of more than 500 characters; such a turn ends with an error, and so does one for which Grok reports that it does not follow a rule. Grok keeps a record of each turn in its home. AI-Collab deletes these records from both homes when the last running Grok turn ends. `GROK_AUTH_PATH` points at the login in the main home. `--tools` offers `read_file,list_dir,grep` and/or `web_search`. All Grok runs set `GROK_CLAUDE_*`, `GROK_CURSOR_*` and `GROK_CODEX_*` to `0`, so Grok does not load hooks or MCP servers of other assistants.
 - **Antigravity** (`antigravity-access.ts`): every turn passes `--mode default`, because since 1.5.7 a headless `agy` starts in Auto mode, and `--settings` with a generated file in `data/antigravity-home` (`0600`, written again when it differs, one file per set of limits). Deny rules win in every mode. What `agy` would have to ask about is refused in headless runs. `--sandbox` is not passed, because it may fail inside the macOS sandbox.
   - Versions before 1.5.8 are not known to take `--settings`. They chat with `--mode default` alone, and a turn with access ends with an error that asks for `agy update`.
   - If `agy` rejects a flag or the file, or its first event reports Auto mode, the turn ends with `SANDBOX_ERROR` and the fix.
@@ -142,7 +156,7 @@ A few tools without access to the computer stay, because the CLI has no switch f
 
 **Models:** `CODEX_MODEL_FAST` and `CODEX_MODEL_DEEP` default to `default`, which lets the CLI choose. Fast and Deep then differ in reasoning effort (`low` and `high`). A model name that the plan does not offer is handled as for Grok: one more try with the default, and a note in provider health.
 
-**Output:** the CLI prints whole messages, not single words, so a reply appears at once and long silence is normal. The inactivity timeout is off for ChatGPT; the time limit for the whole turn applies.
+**Output:** the CLI prints whole messages, not single words, so a reply appears at once and long silence is normal. ChatGPT therefore gets three times the usual limit on silence.
 
 ---
 
@@ -159,12 +173,13 @@ Every provider's health state is persisted in SQLite (`provider_circuit_state`),
      ```
    - `parseClaudeNdjsonLine()` explicitly distinguishes `"status": "allowed"` / `"allowed_warning"` (informational—does **not** trip the breaker!) from `"status": "limited"` (opens `open_quota` immediately until `resetsAt` with **zero retries**).
    - The Codex CLI prints the reset time in its message (`try again at 6:15 AM`), which `parseCodexResetMs()` reads. Equivalent `RESOURCE_EXHAUSTED` / quota reset frames from `agy` and `grok` follow the same path (falling back to a 15-minute cooldown if no reset timestamp is supplied).
-   - Because `AUTO_API_FALLBACK` defaults to **`false`**, AI-Collab never silently spends API money—if an API key is configured, the failed card renders a one-tap **`Retry via API ($)`** button (`POST /api/messages/:id/retry` with `{ transportOverride: "api" }`).
+   - Because `AUTO_API_FALLBACK` defaults to **`false`**, a used-up plan never costs API money by itself. Images are the exception: Claude, Antigravity and Grok cannot take them through their CLIs, so with an API key set, a turn with an image goes through that paid API, with a notice in the run; without a key it is rejected. If an API key is configured, the failed card renders a one-tap **`Retry via API ($)`** button (`POST /api/messages/:id/retry` with `{ transportOverride: "api" }`).
 3. **Auth & Infrastructure Circuit Breakers:**
    - `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID` immediately opens `open_auth`. It does not close with time, a health refresh, or a restart. Two things close it: a turn the user asked that provider for (**Retry**, **+ Ask Missing**, or a prompt sent only to it) that succeeds, or `POST /api/providers/:id/reset` (the **I've logged in, try again** button). One such turn runs at a time, and another sign-in failure leaves the circuit open. Auto and team runs skip the provider until then.
    - Consecutive infrastructure/timeout failures (`CLI_TIMEOUT_WALL`, `CLI_TIMEOUT_STALL`, `CLI_EXIT_NONZERO`, `CLI_PARSE_ERROR`, `API_UPSTREAM_ERROR`) increment `consecutive_failures`; after **3** consecutive failures, the breaker opens `open_infra` for **60 seconds**, then permits a single **`half_open`** probe. Any successful turn resets the breaker to `closed`.
    - A turn that ends normally without any answer text is an error, not an empty reply: `CLI_PARSE_ERROR` for a CLI, `API_UPSTREAM_ERROR` for an API. The server log entry `cli_reply_without_text` counts the event types that could not be read.
    - `MODEL_NO_ANSWER` replaces those codes when the API, the Grok CLI or the Codex CLI says why there is no text: the output limit was reached, or the model declined. It does not count against the breaker, because the provider itself worked. Short internal calls (the routing classifier and automatic titles) have a low token limit and can end this way.
+   - `VALIDATION_ERROR`, for a request that the provider refused, for example because the prompt is too long, does not count against the breaker either.
    - `CLI_MODEL_UNAVAILABLE` does not count against the breaker. When the Grok or Codex CLI does not offer the configured model, the adapter logs `grok_unknown_model` or `codex_unknown_model` and runs the turn once more without `--model` (the CLI's default). Provider health then names the setting to change in `detail`. The error is returned only if that second run fails too.
 
 ---
@@ -238,15 +253,17 @@ Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
 3. Add a diagnostic check in `scripts/doctor.ts`.
 
 ### Step 4 — Record Scrubbed Golden Fixtures
-Capture real CLI output safely using the built-in scrubber (which deterministically strips home paths, hostnames, `*.ts.net`, UUIDs, and tokens before writing to `tests/fixtures/<provider>/`):
+Capture real CLI output safely using the built-in scrubber (which deterministically strips home paths, hostnames, `*.ts.net`, UUIDs, and tokens before writing to `tests/fixtures/<provider>/<CLI version>-<name>.ndjson`). It uses the adapter's own command line:
 
 ```bash
 npm run fixtures:record -- --provider <provider> --name happy-path
 npm run fixtures:record -- --provider <provider> --name rate-limit
 ```
 
+`tests/adapters-recordings.test.ts` plays recordings back through the adapters. Those of Claude Code 2.1.358 and Grok 1.0.116 come from the real programs, with a small local server in place of the provider; there are none of `agy` yet. `npm run doctor` compares the options that the adapters pass with the CLI's own `--help`.
+
 ### Step 5 — Write Contract & Fixture Tests
-Add unit tests in `tests/` verifying:
+`setupCli()` in `tests/adapters-harness.ts` runs a real adapter with a small script in place of the CLI, so the test sees the real command line, environment and stdin. Add tests in `tests/` verifying:
 - Happy-path NDJSON streaming (including split multi-byte UTF-8 chunks across TCP/pipe boundaries).
 - `rate_limit_event` / quota detection (`status: "allowed"` vs `"limited"`).
 - Auth expiration classification (`CLI_AUTH_EXPIRED`).

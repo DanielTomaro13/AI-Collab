@@ -109,4 +109,4 @@ The temporary server takes over your provider settings from `.env` and the envir
 
 Grok keeps its login inside the app's data folder, so the benchmark points `AI_COLLAB_GROK_HOME_DIR` at your existing `data/grok-home`. The benchmark does not write login files. As in normal use, the server renews its own `config.toml` policy there, and the Grok CLI may refresh its login. When you run an older checkout with `--server-dir`, do it while the app is idle.
 
-Hard questions can take longer than the app's own limit for one reply. If the report lists `CLI_TIMEOUT_WALL` errors, raise it for the run: `WALL_TIMEOUT_MS=600000 npm run bench -- --suite exam --quality deep`.
+Hard questions can take longer than the app's own limit for one reply. If the report lists `CLI_TIMEOUT_WALL` errors, raise it for the run (the default is 15 minutes): `WALL_TIMEOUT_MS=1800000 npm run bench -- --suite exam --quality deep`.
