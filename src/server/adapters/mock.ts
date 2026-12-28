@@ -121,6 +121,7 @@ function detectPromptKind(
   | 'json_generic'
   | 'team_plan'
   | 'team_subtask'
+  | 'team_answer'
   | 'team_review'
   | 'team_revision'
   | 'team_converge'
@@ -149,6 +150,7 @@ function detectPromptKind(
   if (/\blead coordinator of a collaborative\b/i.test(combined) || /```ai-collab-plan\b/i.test(combined)) {
     return 'team_plan';
   }
+  if (/\banswer questions from teammates\b/i.test(combined)) return 'team_answer';
   if (/<your_subtask\b/i.test(req.prompt) || /\bspecialist on a collaborative team\b/i.test(combined)) {
     return req.prompt.toLowerCase().includes('revision round') ? 'team_revision' : 'team_subtask';
   }
@@ -334,6 +336,12 @@ function buildRouterJsonResponse(req: AdapterTurnRequest): string {
   });
 }
 
+/** Whether the request of this very turn, and not an older one, has words like these. */
+function requestSays(req: AdapterTurnRequest, words: RegExp): boolean {
+  const current = /<current_prompt\b[^>]*>([\s\S]*?)<\/current_prompt>/.exec(req.prompt)?.[1];
+  return words.test(current ?? req.prompt);
+}
+
 function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): string {
   const topic = extractTopicSnippet(req.prompt);
   if (/\bcollab_invalid_plan\b/i.test(req.prompt)) {
@@ -417,8 +425,33 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
         instructions: 'Identify failure modes and operational risks.',
         dependsOn: [],
       },
+      ...(/Participants: \[[^\]]*\bcodex\b/.test(req.systemPrompt)
+        ? [
+            {
+              id: 's4',
+              title: 'Test plan',
+              owner: 'codex',
+              role: 'Tester',
+              instructions: 'List the checks that show that the result works.',
+              dependsOn: [],
+            },
+          ]
+        : []),
     ],
     sharedArtifactOutline: ['Architecture', 'Implementation sketch', 'Risk review'],
+    // "Ask me if something is unclear" tries out a plan that waits for answers.
+    ...(req.systemPrompt.includes('"questions"') && requestSays(req, /\bask me\b/i)
+      ? {
+          questions: [
+            {
+              id: 'q1',
+              question: 'Who is this for?',
+              assumption: 'It is for a small team that uses it every day.',
+            },
+            { id: 'q2', question: 'When does it have to be ready?', assumption: 'There is no fixed date.' },
+          ],
+        }
+      : {}),
   };
 
   return [
@@ -432,6 +465,26 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
   ].join('\n');
 }
 
+/** "Ask each other" tries out the questions between teammates: Claude and Grok ask one each. */
+function buildTeamNotes(provider: ProviderId, req: AdapterTurnRequest): string[] {
+  const [to] = /You can ask: ([\w, ]+)\./.exec(req.systemPrompt)?.[1]?.split(', ') ?? [];
+  if (!to || !requestSays(req, /\b(?:ask|question) each other\b/i)) return [];
+  const asks = provider === 'claude' || provider === 'grok';
+  const notes = {
+    decisions: [`${PROVIDER_DISPLAY_NAMES[provider]} keeps every step small enough to undo.`],
+    assumptions: ['Everything runs on one machine.'],
+    ...(asks ? { question: { to, question: 'Which part of yours has to be ready first?' } } : {}),
+  };
+  return ['', '```ai-collab-notes', JSON.stringify(notes, null, 2), '```'];
+}
+
+function buildTeamAnswerResponse(provider: ProviderId, req: AdapterTurnRequest): string {
+  const ids = [...req.prompt.matchAll(/^(q\d) \(/gm)].map((m) => m[1]);
+  return ids
+    .map((id) => `${id}: The plan of ${PROVIDER_DISPLAY_NAMES[provider]} comes first, the rest can follow.`)
+    .join('\n');
+}
+
 function buildTeamSubtaskResponse(provider: ProviderId, req: AdapterTurnRequest): string {
   const topic = extractTopicSnippet(req.prompt);
   return [
@@ -440,6 +493,7 @@ function buildTeamSubtaskResponse(provider: ProviderId, req: AdapterTurnRequest)
     `Completed the assigned specialist slice for **${topic}**.`,
     `- Scope stayed inside \`<your_subtask>\`.`,
     `- Left teammate-owned sections untouched.`,
+    ...buildTeamNotes(provider, req),
   ].join('\n');
 }
 
@@ -928,6 +982,8 @@ export class MockProviderAdapter implements ProviderAdapter {
         responseText = buildTeamPlanResponse(this.id, req);
       } else if (kind === 'team_subtask' || kind === 'team_revision') {
         responseText = buildTeamSubtaskResponse(this.id, req);
+      } else if (kind === 'team_answer') {
+        responseText = buildTeamAnswerResponse(this.id, req);
       } else if (kind === 'team_review') {
         responseText = buildTeamReviewResponse(this.id, req);
       } else if (kind === 'team_converge') {
