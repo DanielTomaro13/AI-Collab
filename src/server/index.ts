@@ -174,6 +174,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
 
     // 3. Initialize SQLite WAL DB & Repository
     db = new DbClient(config.paths.dbPath);
+    if (db.upgradeCopyPath) {
+      logger.info('database_upgraded', { copyOfOldDatabase: db.upgradeCopyPath });
+    }
     const repo = new Repository(db);
 
     // 4. Thread-scoped SSE event bus
