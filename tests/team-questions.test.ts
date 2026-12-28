@@ -271,6 +271,17 @@ describe('reading what agents ask and answer', () => {
     expect(shown.trim()).toBe('Text');
   });
 
+  it('takes out the line that only announces the block', () => {
+    // The end of a real part.
+    const real = 'Free posts go on the business profile.\n\n-note block:\n\n```ai-collab-notes\n{"decisions":["240 EUR in all."]}\n```';
+    expect(extractTeamNotes(real)).toEqual({
+      cleanText: 'Free posts go on the business profile.',
+      notes: { decisions: ['240 EUR in all.'], assumptions: [] },
+    });
+    const kept = 'Helper form\n\nNotes:\nSignature:';
+    expect(extractTeamNotes(section(kept, { decisions: ['One'] })).cleanText).toBe(kept);
+  });
+
   it('splits a reply by question', () => {
     expect(splitAnswers('Just so.', 1)).toEqual(['Just so.']);
     expect(splitAnswers('q1: Just so.', 1)).toEqual(['Just so.']);

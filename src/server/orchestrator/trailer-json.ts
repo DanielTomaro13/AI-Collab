@@ -425,6 +425,9 @@ export function findLooseObjects(text: string): LooseObject[] {
   return found;
 }
 
+/** A last line such as "Notes block:", which announces a block that is taken out. */
+const DANGLING_ANNOUNCEMENT = /\n[^\n]{0,60}\b(?:block|trailer|json)\b[^\n]{0,20}:[*_ \t]*$/i;
+
 /** Removes the given ordered spans, leaving one blank line where text remains on both sides. */
 export function removeSpans(text: string, spans: readonly TextSpan[]): string {
   if (spans.length === 0) return text;
@@ -435,6 +438,9 @@ export function removeSpans(text: string, spans: readonly TextSpan[]): string {
     pos = span.end;
   }
   parts.push(text.slice(pos));
+  if (!parts.at(-1)!.trim()) {
+    parts.splice(-2, 1, parts.at(-2)!.trimEnd().replace(DANGLING_ANNOUNCEMENT, ''));
+  }
   return parts
     .map((part, i) => (i === 0 ? part.trimEnd() : i === parts.length - 1 ? part.trimStart() : part.trim()))
     .filter((part) => part.length > 0)
