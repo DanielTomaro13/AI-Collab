@@ -360,6 +360,16 @@ export const RouteDecisionTeamPlanItemSchema = z.object({
 });
 export type RouteDecisionTeamPlanItem = z.infer<typeof RouteDecisionTeamPlanItemSchema>;
 
+export const NOT_READY_REASONS = ['limit', 'login', 'rest', 'missing', 'broken', 'pictures'] as const;
+
+/** An agent that was asked for or chosen but does not answer, and why. */
+export const LeftOutSchema = z.object({
+  agent: ProviderIdSchema,
+  why: z.enum(NOT_READY_REASONS),
+  untilMs: z.number().optional(),
+});
+export type LeftOut = z.infer<typeof LeftOutSchema>;
+
 export const RouteDecisionSchema = z.object({
   policy: RoutingPolicySchema,
   outcome: z.enum(ROUTE_OUTCOMES),

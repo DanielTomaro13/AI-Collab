@@ -24,7 +24,7 @@ import type {
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
 import { briefHas } from '../shared/brief.js';
-import { parseMentions } from '../shared/mentions.js';
+import { mentionInstead, parseMentions } from '../shared/mentions.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
@@ -84,6 +84,7 @@ import {
 import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
+import { AskInstead } from './components/AskInstead.js';
 import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
 import { Composer } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
@@ -2510,6 +2511,18 @@ export function App() {
                 usage={usage}
                 singleSelect={intent === 'single'}
                 onToggleAgent={handleToggleAgent}
+              />
+            )}
+
+            {!activeRun && (mentionOverride || intent === 'single') && (
+              <AskInstead
+                asked={nextAgents}
+                providers={providers}
+                onAsk={(agent) => {
+                  if (!mentionOverride) handleToggleAgent(agent);
+                  else handleDraftChange(mentionInstead(draft, AGENT_META[agent].name.toLowerCase()));
+                }}
+                onReconnect={handleReconnectProvider}
               />
             )}
 

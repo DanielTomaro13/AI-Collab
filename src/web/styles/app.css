@@ -2119,6 +2119,14 @@ button:disabled {
   background: var(--warning-soft);
 }
 
+.ask-instead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: calc(13 * var(--px));
+}
+
 .composer-box {
   display: flex;
   flex-direction: column;
