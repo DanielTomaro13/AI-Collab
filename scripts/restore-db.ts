@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { keepAttachmentsAfterRestore } from '../src/server/attachments.js';
+import { findRunningServer } from '../src/server/boot.js';
 import { loadConfig } from '../src/server/config.js';
-import { backupDatabase, DbClient } from '../src/server/db/client.js';
+import { backupDatabase, backupTimestamp, ensureBackupsDir } from '../src/server/db/backup.js';
+import { DbClient } from '../src/server/db/client.js';
 
 const SQLITE_HEADER = 'SQLite format 3\0';
 
@@ -50,19 +53,6 @@ function parseArgs(argv: string[]): RestoreArgs {
   return parsed;
 }
 
-function formatTimestamp(date: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return [
-    date.getFullYear(),
-    pad(date.getMonth() + 1),
-    pad(date.getDate()),
-    '-',
-    pad(date.getHours()),
-    pad(date.getMinutes()),
-    pad(date.getSeconds()),
-  ].join('');
-}
-
 function assertSqliteFile(filePath: string): void {
   const stat = fs.lstatSync(filePath);
   if (stat.isSymbolicLink() || !stat.isFile()) {
@@ -77,6 +67,49 @@ function assertSqliteFile(filePath: string): void {
     }
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/** Refuses a damaged file, and one that is no AI-Collab database. Any older version is fine. */
+function assertUsableBackup(client: DbClient, sourcePath: string): void {
+  let problem: string | undefined;
+  try {
+    problem = client.get<{ integrity_check: string }>('PRAGMA integrity_check(1)')?.integrity_check;
+  } catch (err) {
+    problem = err instanceof Error ? err.message : String(err);
+  }
+  if (problem !== 'ok') {
+    throw new Error(`This backup is damaged and was not used: ${sourcePath} (${problem ?? 'unreadable'})`);
+  }
+  const tables = new Set(
+    client.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((t) => t.name),
+  );
+  if (!['schema_migrations', 'threads', 'messages'].every((name) => tables.has(name))) {
+    throw new Error(`This is not a backup of AI-Collab: ${sourcePath}`);
+  }
+}
+
+/** Keeps what is there now, also when it is too damaged to be read. Throws when it cannot be kept. */
+function keepCurrentDatabase(dbPath: string, backupsDir: string): void {
+  const safetyPath = path.join(backupsDir, `pre-restore-${backupTimestamp()}.db`);
+  try {
+    const live = new DbClient(dbPath, { autoMigrate: false });
+    try {
+      backupDatabase(live.db, safetyPath);
+    } finally {
+      live.close({ checkpointTruncate: true });
+    }
+    process.stdout.write(`Safety backup of current database: ${safetyPath}\n`);
+  } catch (err) {
+    for (const suffix of ['', '-wal']) {
+      if (!fs.existsSync(`${dbPath}${suffix}`)) continue;
+      fs.copyFileSync(`${dbPath}${suffix}`, `${safetyPath}${suffix}`);
+      fs.chmodSync(`${safetyPath}${suffix}`, 0o600);
+    }
+    process.stdout.write(
+      `The current database could not be read completely (${err instanceof Error ? err.message : String(err)}). ` +
+        `Its file was kept as it is: ${safetyPath}\n`,
+    );
   }
 }
 
@@ -134,26 +167,12 @@ async function main(): Promise<void> {
     throw new Error('Refusing to restore a database onto itself.');
   }
 
-  if (await serverLooksAlive(config.port)) {
+  const runningPid = await findRunningServer(config.paths.pidLockPath);
+  if (runningPid !== null || (await serverLooksAlive(config.port))) {
     throw new Error(
-      `AI-Collab is still running on 127.0.0.1:${config.port}. Stop the server (launchctl bootout or Ctrl+C) before restoring.`,
+      `AI-Collab is still running${runningPid === null ? ` on 127.0.0.1:${config.port}` : ` (PID ${runningPid})`}. ` +
+        'Stop the server (launchctl bootout or Ctrl+C) before restoring.',
     );
-  }
-
-  const backupsDir = path.join(config.paths.dataDir, 'backups');
-  fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(backupsDir, 0o700);
-
-  if (fs.existsSync(dbPath)) {
-    const safetyPath = path.join(backupsDir, `pre-restore-${formatTimestamp(new Date())}.db`);
-    const live = new DbClient(dbPath, { autoMigrate: false });
-    try {
-      await backupDatabase(live.db, safetyPath);
-      fs.chmodSync(safetyPath, 0o600);
-      process.stdout.write(`Safety backup of current database: ${safetyPath}\n`);
-    } finally {
-      live.close({ checkpointTruncate: true });
-    }
   }
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-restore-'));
@@ -165,30 +184,23 @@ async function main(): Promise<void> {
     fs.copyFileSync(sourcePath, sourceCopy);
     fs.chmodSync(sourceCopy, 0o600);
 
+    // Everything that can fail comes before the current database is touched.
     const sourceClient = new DbClient(sourceCopy, { autoMigrate: false });
     try {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
-      await backupDatabase(sourceClient.db, restoredTmp);
+      assertUsableBackup(sourceClient, sourcePath);
+      const backupsDir = ensureBackupsDir(config.paths.dataDir);
+      if (fs.existsSync(dbPath)) keepCurrentDatabase(dbPath, backupsDir);
+      backupDatabase(sourceClient.db, restoredTmp);
     } finally {
       sourceClient.close();
     }
 
+    keepAttachmentsAfterRestore(config.paths.attachmentsDir);
     cleanupSqliteSidecars(dbPath);
-    unlinkIfExists(restoredTmp + '-wal');
-    unlinkIfExists(restoredTmp + '-shm');
     fs.renameSync(restoredTmp, dbPath);
-    fs.chmodSync(dbPath, 0o600);
-
-    const verify = new DbClient(dbPath, { autoMigrate: false });
-    try {
-      verify.db.prepare('SELECT 1 AS ok').get();
-    } finally {
-      verify.close();
-    }
 
     process.stdout.write(`Database restored from ${sourcePath} -> ${dbPath} (mode 0600)\n`);
   } finally {
-    cleanupSqliteSidecars(sourceCopy);
     cleanupSqliteSidecars(restoredTmp);
     try {
       fs.rmSync(workDir, { recursive: true, force: true });

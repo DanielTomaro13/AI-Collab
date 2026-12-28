@@ -75,13 +75,14 @@ export interface AppConfig {
 
   logLevel: LogLevel;
   traceIncludeContent: boolean;
-  storePromptSnapshots: boolean;
   caffeinateMode: CaffeinateMode;
 
   paths: AppPaths;
 }
 
 export interface LoadConfigOptions {
+  /** Folder of `.env` and of relative paths in it (defaults to the current one). */
+  baseDir?: string;
   /** Path to `.env` file. Set to `null` to skip reading any `.env` file. */
   envFilePath?: string | null;
   /** Base environment to read from (defaults to `process.env`). */
@@ -94,7 +95,7 @@ export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 }
 
-export function expandHomeDir(inputPath: string): string {
+export function expandHomeDir(inputPath: string, baseDir = process.cwd()): string {
   const trimmed = inputPath.trim();
   if (trimmed === '~') {
     return os.homedir();
@@ -102,8 +103,12 @@ export function expandHomeDir(inputPath: string): string {
   if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
     return path.join(os.homedir(), trimmed.slice(2));
   }
-  return path.resolve(trimmed);
+  return path.resolve(baseDir, trimmed);
 }
+
+/** A quoted value, up to its closing quote. Only a comment may follow it. */
+const QUOTED_VALUE_RE = /^(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*(?:#.*)?$/;
+const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' };
 
 /**
  * Simple `.env` parser supporting comments, optional `export ` prefix, and
@@ -122,29 +127,14 @@ export function parseEnvFile(content: string): Record<string, string> {
     const key = normalized.slice(0, eqIndex).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
 
-    let value = normalized.slice(eqIndex + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
-      const quote = value[0];
-      value = value.slice(1, -1);
-      if (quote === '"') {
-        value = value
-          .replace(/\\n/g, '\n')
-          .replace(/\\r/g, '\r')
-          .replace(/\\t/g, '\t')
-          .replace(/\\"/g, '"')
-          .replace(/\\\\/g, '\\');
-      }
-    } else {
-      const hashIdx = value.indexOf(' #');
-      if (hashIdx !== -1) {
-        value = value.slice(0, hashIdx).trim();
-      }
+    const value = normalized.slice(eqIndex + 1);
+    const quoted = QUOTED_VALUE_RE.exec(value.trim());
+    if (quoted) {
+      parsed[key] =
+        quoted[2] ?? quoted[1]!.replace(/\\(.)/g, (whole, char: string) => ESCAPES[char] ?? whole);
+      continue;
     }
-
-    parsed[key] = value;
+    parsed[key] = value.replace(/\s#.*$/, '').trim();
   }
   return parsed;
 }
@@ -265,7 +255,6 @@ const EnvSchema = z.object({
 
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   TRACE_INCLUDE_CONTENT: BooleanEnvSchema.default(false),
-  STORE_PROMPT_SNAPSHOTS: BooleanEnvSchema.default(false),
   CAFFEINATE_MODE: z.enum(['ac', 'always', 'off']).default('ac'),
 });
 
@@ -281,10 +270,9 @@ export function loadConfig(
   options?: LoadConfigOptions,
 ): AppConfig {
   const baseEnv = options?.baseEnv ?? process.env;
+  const baseDir = options?.baseDir ?? process.cwd();
   const envFilePath =
-    options?.envFilePath === undefined
-      ? path.resolve(process.cwd(), '.env')
-      : options.envFilePath;
+    options?.envFilePath === undefined ? path.resolve(baseDir, '.env') : options.envFilePath;
 
   const fileEnv = envFilePath ? readEnvFileSafe(envFilePath) : {};
 
@@ -345,7 +333,6 @@ export function loadConfig(
     'VAPID_SUBJECT',
     'LOG_LEVEL',
     'TRACE_INCLUDE_CONTENT',
-    'STORE_PROMPT_SNAPSHOTS',
     'CAFFEINATE_MODE',
   ];
   for (const key of defaultableKeys) {
@@ -376,8 +363,8 @@ export function loadConfig(
 
   const trustTailscaleHeaders = loopback && !env.ALLOW_NON_LOOPBACK;
 
-  const dataDir = expandHomeDir(env.AI_COLLAB_DATA_DIR);
-  const sandboxDir = expandHomeDir(env.AI_COLLAB_SANDBOX_DIR);
+  const dataDir = expandHomeDir(env.AI_COLLAB_DATA_DIR, baseDir);
+  const sandboxDir = expandHomeDir(env.AI_COLLAB_SANDBOX_DIR, baseDir);
 
   const paths: AppPaths = {
     dataDir,
@@ -387,7 +374,7 @@ export function loadConfig(
     logsDir: path.join(dataDir, 'logs'),
     attachmentsDir: path.join(dataDir, 'attachments'),
     grokHomeDir: env.AI_COLLAB_GROK_HOME_DIR
-      ? expandHomeDir(env.AI_COLLAB_GROK_HOME_DIR)
+      ? expandHomeDir(env.AI_COLLAB_GROK_HOME_DIR, baseDir)
       : path.join(dataDir, 'grok-home'),
     claudeHomeDir: path.join(dataDir, 'claude-home'),
     antigravityHomeDir: path.join(dataDir, 'antigravity-home'),
@@ -479,7 +466,6 @@ export function loadConfig(
 
     logLevel: env.LOG_LEVEL,
     traceIncludeContent: env.TRACE_INCLUDE_CONTENT,
-    storePromptSnapshots: env.STORE_PROMPT_SNAPSHOTS,
     caffeinateMode: env.CAFFEINATE_MODE,
 
     paths,

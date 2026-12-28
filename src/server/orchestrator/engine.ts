@@ -15,6 +15,7 @@ import {
   type CouncilConfig,
   type CritiqueVerdict,
   type DecisionCard,
+  type DecisionOption,
   type MessageKind,
   type MessageRecord,
   type PlanDecision,
@@ -38,6 +39,7 @@ import {
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
+import { attachmentInfo } from '../attachments.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { HookRegistry } from '../hooks/registry.js';
@@ -46,6 +48,7 @@ import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
   COMPACTION_INPUT_MAX_CHARS,
   COMPACTION_MAX_PARTS,
+  BRIEF_PATCH_MAX_CHARS,
   ROOM_BRIEF_MAX_CHARS,
   TURN_SEPARATOR,
   assembleThreadContext,
@@ -244,6 +247,8 @@ export interface ResolveDecisionResult {
   action: 'followup' | 'another_round' | 'apply_brief';
   triggeredRun?: RunRecord;
   briefMd?: string;
+  /** The brief as it was before, for an undo. */
+  previousBriefMd?: string;
 }
 
 export interface RetryMessageOptions {
@@ -296,6 +301,8 @@ interface ActiveRunHandle {
   planWait: PlanWait | null;
   /** How the wait for the plan ended; null while it lasts and when there was none. */
   planOutcome: PlanWaitOutcome['by'] | null;
+  /** The result is saved. Only notifications are left, and another turn may already use the run. */
+  settled: boolean;
   priorAnswerContext: string | null;
   routeDecision: RouteDecision | null;
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
@@ -641,7 +648,7 @@ function formatTallyBlock(tally: CritiqueTally, roundIndex: number, nonce: strin
   return fenceWithNonce('critique_tally', nonce, lines.join('\n'));
 }
 
-function parseSynthesisVerdictSafe(json: string | null): SynthesisVerdict | null {
+export function parseSynthesisVerdictSafe(json: string | null): SynthesisVerdict | null {
   if (!json) return null;
   try {
     const raw: unknown = JSON.parse(json);
@@ -692,6 +699,7 @@ export class OrchestrationEngine {
   private readonly backgroundControllers = new Set<AbortController>();
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
   private readonly threadDeletions = new Map<string, Promise<boolean>>();
+  private readonly decisionsInProgress = new Set<string>();
   private shuttingDown = false;
 
   constructor(deps: OrchestrationEngineDeps) {
@@ -700,13 +708,14 @@ export class OrchestrationEngine {
     this.adapters = deps.adapters;
     this.eventBus = deps.eventBus;
     this.hooks = deps.hooks ?? new HookRegistry();
+    this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
       deps.traceStore ??
       new TraceStore({
         dataDir: deps.config.dataDir,
         includeContent: deps.config.traceIncludeContent,
+        logger: this.logger,
       });
-    this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.serverBootId = deps.serverBootId ?? crypto.randomUUID();
   }
 
@@ -715,6 +724,12 @@ export class OrchestrationEngine {
    */
   getActiveRunIds(): string[] {
     return Array.from(this.activeRuns.keys());
+  }
+
+  /** The work of a run that can still be stopped or steered. */
+  private runInProgress(runId: string): ActiveRunHandle | undefined {
+    const handle = this.activeRuns.get(runId);
+    return handle?.settled ? undefined : handle;
   }
 
   /**
@@ -996,6 +1011,9 @@ export class OrchestrationEngine {
         content: sanitizedPrompt,
         status: 'completed',
       });
+      for (const attachment of opts.attachments ?? []) {
+        this.repo.createAttachment({ ...attachment, messageId: userMessage.id });
+      }
 
       return { run: createdRun.run, userMessage, deduplicated: false };
     });
@@ -1024,6 +1042,9 @@ export class OrchestrationEngine {
         run: txResult.run,
         userMessage: txResult.userMessage,
         promptMessage: txResult.userMessage,
+        ...(opts.attachments?.length
+          ? { attachments: this.repo.listAttachmentsByMessage(userMsgId).map(attachmentInfo) }
+          : {}),
         routeDecision,
       },
     });
@@ -1079,7 +1100,7 @@ export class OrchestrationEngine {
    * and flushing all buffered events.
    */
   async stopRun(runId: string, reason = 'user_stop'): Promise<RunRecord> {
-    const handle = this.activeRuns.get(runId);
+    const handle = this.runInProgress(runId);
     if (handle) {
       handle.stoppedByUser = true;
       handle.stopReason = reason;
@@ -1169,7 +1190,7 @@ export class OrchestrationEngine {
    * Cancels a single agent card mid-stream without cancelling sibling agents.
    */
   cancelMessage(runId: string, messageId: string): boolean {
-    const handle = this.activeRuns.get(runId);
+    const handle = this.runInProgress(runId);
     // A finished run has one turn at a time, so the card that streams is the one being retried.
     const ctrl = handle
       ? handle.messageAbortControllers.get(messageId)
@@ -1261,7 +1282,7 @@ export class OrchestrationEngine {
     }
 
     const cleanContent = await this.guardNote(run, trimmed, { interjectionMode: mode });
-    const handle = this.activeRuns.get(runId);
+    const handle = this.runInProgress(runId);
 
     if (mode === 'interrupt') {
       const message = this.saveNote(run, cleanContent);
@@ -2105,95 +2126,106 @@ export class OrchestrationEngine {
       });
     }
 
-    // If action will trigger a new run, enforce active-run lock before mutating state
-    if (existingOption.action === 'followup' || existingOption.action === 'another_round') {
-      const active = this.repo.getActiveRun(threadId);
-      if (active) {
-        throw new RunConflictError(active.id);
-      }
+    // One choice per card, also when two devices tap at the same time.
+    const earlier = existingVerdict?.decision_card?.resolvedLabel;
+    if (existingVerdict?.decision_card?.resolvedOptionId || this.decisionsInProgress.has(messageId)) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: earlier
+          ? `This was already decided: ${earlier}.`
+          : 'This decision is already being carried out.',
+        status: 409,
+      });
     }
 
-    const resolved = this.repo.resolveDecisionCard(messageId, optionId);
+    this.decisionsInProgress.add(messageId);
+    try {
+      return await this.carryOutDecision(thread, msg, existingOption, existingVerdict?.brief_patch);
+    } finally {
+      this.decisionsInProgress.delete(messageId);
+    }
+  }
+
+  /** Does what the option says first and records the choice after, so a failure leaves the card open. */
+  private async carryOutDecision(
+    thread: ThreadRecord,
+    msg: MessageRecord,
+    option: DecisionOption,
+    briefPatch: string | undefined,
+  ): Promise<ResolveDecisionResult> {
+    if (option.action === 'apply_brief') {
+      const added = briefPatch?.trim() || option.promptText?.trim() || `- Decision: ${option.label}`;
+      const briefMd = this.extendedBrief(thread, added);
+      const resolved = this.recordDecision(msg, option);
+      this.repo.updateBrief(thread.id, briefMd);
+      this.eventBus.publish({
+        threadId: thread.id,
+        runId: msg.runId,
+        type: 'brief.updated',
+        payload: { threadId: thread.id, briefMd, sourceMessageId: msg.id },
+      });
+      return { ...resolved, action: 'apply_brief', briefMd, previousBriefMd: thread.briefMd };
+    }
+
+    // Only a council has rounds. In another run the same choice is a new message.
+    if (
+      option.action === 'another_round' &&
+      msg.runId &&
+      this.repo.getRun(msg.runId)?.mode === 'council'
+    ) {
+      const triggeredRun = await this.runAnotherRound(msg.runId, option.promptText ?? option.label);
+      return { ...this.recordDecision(msg, option), action: 'another_round', triggeredRun };
+    }
+
+    const started = await this.startRun({
+      threadId: thread.id,
+      content: option.promptText?.trim() || `Proceed with decision: ${option.label}`,
+    });
+    return { ...this.recordDecision(msg, option), action: 'followup', triggeredRun: started.run };
+  }
+
+  private recordDecision(
+    msg: MessageRecord,
+    option: DecisionOption,
+  ): Pick<ResolveDecisionResult, 'message' | 'decisionCard'> {
+    const resolved = this.repo.resolveDecisionCard(msg.id, option.id);
     if (!resolved) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: `Message "${messageId}" not found.`,
+        message: `Message "${msg.id}" not found.`,
         status: 404,
       });
     }
-
     this.eventBus.publish({
-      threadId,
+      threadId: msg.threadId,
       runId: msg.runId,
       type: 'decision.resolved',
       payload: {
-        messageId,
-        optionId,
-        label: existingOption.label,
-        action: existingOption.action,
+        messageId: msg.id,
+        optionId: option.id,
+        label: option.label,
+        action: option.action,
         decisionCard: resolved.decisionCard,
       },
     });
+    return resolved;
+  }
 
-    if (existingOption.action === 'apply_brief') {
-      const patchText =
-        (existingVerdict?.brief_patch && existingVerdict.brief_patch.trim().length > 0
-          ? existingVerdict.brief_patch.trim()
-          : existingOption.promptText?.trim()) || `- Decision: ${existingOption.label}`;
-
-      const nextBrief = truncateHeadTail(
-        thread.briefMd.trim().length > 0 ? `${thread.briefMd.trim()}\n\n${patchText}` : patchText,
-        ROOM_BRIEF_MAX_CHARS,
-      );
-      const guardedBrief = applySecretGuardToStoredText(nextBrief, this.config.secretGuardMode);
-      this.repo.updateBrief(threadId, guardedBrief.text);
-
-      this.eventBus.publish({
-        threadId,
-        runId: msg.runId,
-        type: 'brief.updated',
-        payload: {
-          threadId,
-          briefMd: guardedBrief.text,
-          sourceMessageId: messageId,
-        },
+  /** The room brief with a model's text added whole. It goes to every agent from then on. */
+  private extendedBrief(thread: ThreadRecord, added: string): string {
+    const brief = thread.briefMd.trim();
+    const next = brief ? `${brief}\n\n${added}` : added;
+    if (added.length > BRIEF_PATCH_MAX_CHARS || next.length > ROOM_BRIEF_MAX_CHARS) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message:
+          added.length > BRIEF_PATCH_MAX_CHARS
+            ? `The agents want to add ${added.length} characters to the Room Brief, and ${BRIEF_PATCH_MAX_CHARS} is the most at once. Write down the important part in the Room Brief yourself.`
+            : 'The Room Brief is full. Shorten it first, then choose this again.',
+        status: 422,
       });
-
-      return {
-        message: resolved.message,
-        decisionCard: resolved.decisionCard,
-        action: 'apply_brief',
-        briefMd: guardedBrief.text,
-      };
     }
-
-    if (existingOption.action === 'another_round' && msg.runId) {
-      const triggeredRun = await this.runAnotherRound(
-        msg.runId,
-        existingOption.promptText ?? existingOption.label,
-      );
-      return {
-        message: resolved.message,
-        decisionCard: resolved.decisionCard,
-        action: 'another_round',
-        triggeredRun,
-      };
-    }
-
-    // Default / `followup` action
-    const followupPrompt =
-      existingOption.promptText?.trim() || `Proceed with decision: ${existingOption.label}`;
-    const started = await this.startRun({
-      threadId,
-      content: followupPrompt,
-    });
-
-    return {
-      message: resolved.message,
-      decisionCard: resolved.decisionCard,
-      action: 'followup',
-      triggeredRun: started.run,
-    };
+    return applySecretGuardToStoredText(next, this.config.secretGuardMode).text;
   }
 
   /**
@@ -2324,7 +2356,7 @@ export class OrchestrationEngine {
       councilConfig: opts.councilConfig,
       relayConfig: [...opts.relayConfig],
       triggerPrompt: opts.triggerPrompt,
-      attachments: opts.attachments,
+      attachments: opts.attachments ?? this.attachmentsOf(opts.run),
       abortController: new AbortController(),
       messageAbortControllers: new Map(),
       r1AgentControllers: new Map(),
@@ -2350,6 +2382,7 @@ export class OrchestrationEngine {
       relayStepsLeft: 0,
       planWait: null,
       planOutcome: null,
+      settled: false,
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
@@ -2380,7 +2413,8 @@ export class OrchestrationEngine {
     } finally {
       this.persistHandleNextRoundSteers(handle);
       handle.phase = 'done';
-      this.activeRuns.delete(handle.runId);
+      // The same run may have been started again while its notifications were sent.
+      if (this.activeRuns.get(handle.runId) === handle) this.activeRuns.delete(handle.runId);
       this.eventBus.flush();
     }
   }
@@ -4899,6 +4933,7 @@ export class OrchestrationEngine {
           quality: handle.quality,
         });
 
+        handle.settled = true;
         this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
           currentRound: stepNumber,
           errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
@@ -5332,6 +5367,14 @@ export class OrchestrationEngine {
     }
 
     const latencyMs = Date.now() - startMs;
+    const usageFacts = {
+      inputTokens: inputTokens ?? null,
+      outputTokens: outputTokens ?? null,
+      cachedTokens: cachedTokens ?? null,
+      ttftMs: ttftMs ?? null,
+      latencyMs,
+      estimatedCostUsd: costUsd ?? null,
+    };
     const displayText = trailers ? stripTrailerBlocks(content) : content;
     const usedSources = (text: string) => ({
       citations:
@@ -5356,8 +5399,7 @@ export class OrchestrationEngine {
           thinking,
           errorCode: ERROR_CODES.RUN_ABORTED,
           errorDetail: 'Stopped before completion',
-          ttftMs: ttftMs ?? null,
-          latencyMs,
+          ...usageFacts,
           ...usedSources(displayText),
         }) ?? opts.message;
 
@@ -5428,12 +5470,7 @@ export class OrchestrationEngine {
           content: cleanText,
           thinking,
           parsedVerdictJson: trailer ? JSON.stringify(trailer) : null,
-          inputTokens: inputTokens ?? null,
-          outputTokens: outputTokens ?? null,
-          cachedTokens: cachedTokens ?? null,
-          ttftMs: ttftMs ?? null,
-          latencyMs,
-          estimatedCostUsd: costUsd ?? null,
+          ...usageFacts,
           ...usedSources(cleanText),
         }) ?? opts.message;
 
@@ -5484,8 +5521,7 @@ export class OrchestrationEngine {
         thinking,
         errorCode: finalCode,
         errorDetail: finalDetail,
-        ttftMs: ttftMs ?? null,
-        latencyMs,
+        ...usageFacts,
         ...usedSources(displayText),
       }) ?? opts.message;
 
@@ -5630,7 +5666,7 @@ export class OrchestrationEngine {
 
     return ({ announce } = { announce: false }) => {
       if (alreadyActive) return;
-      if (this.activeRuns.has(run.id)) return;
+      if (this.runInProgress(run.id)) return;
       const current = this.repo.getRun(run.id);
       if (!current || current.status !== 'running') return;
       this.repo.updateRunStatus(run.id, previousStatus, {
@@ -6487,6 +6523,7 @@ export class OrchestrationEngine {
       hasPendingDecision?: boolean;
     },
   ): void {
+    handle.settled = true;
     this.repo.updateRunStatus(handle.runId, status, {
       ...(extra?.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
       ...(extra?.errorMessage !== undefined

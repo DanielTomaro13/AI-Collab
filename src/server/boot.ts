@@ -2,7 +2,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RunRecord, ThreadSSEEvent } from '../shared/types.js';
-import { reapProcessGroup, type ReapProcessResult } from './adapters/process-runner.js';
+import {
+  inspectPidCommand,
+  reapProcessGroup,
+  type ReapProcessResult,
+} from './adapters/process-runner.js';
 import type { CaffeinateMode } from './config.js';
 import type { ActiveProcessRecord, Repository } from './db/repo.js';
 import type { Logger } from './logger.js';
@@ -116,12 +120,33 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+const SERVER_ENTRY_RE = /(?:^|[\s/])src\/server\/index\.(?:js|ts)(?:\s|$)/;
+
+/**
+ * The PID of the AI-Collab server that holds the lock file, or null when none is running. After a
+ * power loss the lock stays behind and its PID can by now belong to any other program.
+ */
+export async function findRunningServer(lockPath: string): Promise<number | null> {
+  let pid: number;
+  try {
+    pid = Number.parseInt(fs.readFileSync(lockPath, 'utf8').trim(), 10);
+  } catch {
+    return null;
+  }
+  if (pid === process.pid || !isProcessAlive(pid)) return null;
+
+  const inspection = await inspectPidCommand(pid);
+  if (inspection.status === 'not_found') return null;
+  const isServer = inspection.status !== 'ok' || SERVER_ENTRY_RE.test(inspection.command);
+  return isServer ? pid : null;
+}
+
 /**
  * Acquires a single-instance PID lock file (`0600`) at `lockPath`.
- * Automatically cleans up stale lock files left behind by dead PIDs, and refuses
- * startup if another live process currently holds the lock.
+ * Replaces a lock file whose server is gone, also when its PID now belongs to another program, and
+ * refuses startup if another live server holds the lock.
  */
-export function acquirePidLock(lockPath: string): void {
+export async function acquirePidLock(lockPath: string): Promise<void> {
   const resolved = path.resolve(lockPath);
   const parentDir = path.dirname(resolved);
   fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
@@ -157,22 +182,10 @@ export function acquirePidLock(lockPath: string): void {
     return;
   }
 
-  // Lock file exists: inspect whether owning PID is still alive
-  let existingPid: number | null = null;
-  try {
-    const raw = fs.readFileSync(resolved, 'utf8').trim();
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isInteger(parsed) && parsed > 0) {
-      existingPid = parsed;
-    }
-  } catch {
-    existingPid = null;
-  }
-
-  if (existingPid !== null && existingPid !== process.pid && isProcessAlive(existingPid)) {
+  const runningPid = await findRunningServer(resolved);
+  if (runningPid !== null) {
     throw new Error(
-      `Another AI-Collab server instance appears to be running (PID ${existingPid}). ` +
-        `Stop it first or remove stale lock file if no longer running.`,
+      `Another AI-Collab server is already running for this data folder (PID ${runningPid}). Stop it first.`,
     );
   }
 

@@ -40,13 +40,9 @@ else
   echo "[warn] Not inside a git work tree; skipping git hooks configuration."
 fi
 
-# 3. Ensure dependencies are installed
-if [ ! -d "node_modules" ]; then
-  echo "==> Installing npm dependencies..."
-  npm install
-else
-  echo "[ok] node_modules present"
-fi
+# 3. Install dependencies. Always, because an update of AI-Collab can bring new ones.
+echo "==> Installing npm dependencies..."
+npm install
 
 # 4. Copy .env.example -> .env if missing and enforce 0600 permissions
 if [ ! -f ".env" ]; then
@@ -62,8 +58,15 @@ else
   echo "[ok] Existing .env preserved (enforced mode 0600)"
 fi
 
+# One value from .env, without quotes and without a comment after it
+env_get() {
+  grep -E "^$1=" .env 2>/dev/null | tail -n 1 | cut -d '=' -f 2- \
+    | sed -E -e 's/^[[:space:]]*"([^"]*)".*$/\1/' -e t -e "s/^[[:space:]]*'([^']*)'.*$/\1/" -e t \
+      -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]+//' -e 's/[[:space:]]+$//' || true
+}
+
 # 5. Create external sandbox dir (0700) and private local data dirs (0700)
-RAW_SANDBOX_DIR="$(grep -E '^AI_COLLAB_SANDBOX_DIR=' .env 2>/dev/null | tail -n 1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" || true)"
+RAW_SANDBOX_DIR="$(env_get AI_COLLAB_SANDBOX_DIR)"
 if [ -z "${RAW_SANDBOX_DIR}" ]; then
   RAW_SANDBOX_DIR="~/.local/state/ai-collab/sandbox"
 fi
@@ -73,7 +76,7 @@ case "${RAW_SANDBOX_DIR}" in
     SANDBOX_DIR="${HOME}"
     ;;
   "~/"*)
-    SANDBOX_DIR="${HOME}/${RAW_SANDBOX_DIR#~/}"
+    SANDBOX_DIR="${HOME}/${RAW_SANDBOX_DIR#"~/"}"
     ;;
   *)
     SANDBOX_DIR="${RAW_SANDBOX_DIR}"
@@ -96,7 +99,7 @@ echo "[ok] Data directories ready (mode 0700)"
 warn_env_key() {
   local key="$1"
   local value=""
-  value="$(grep -E "^${key}=" .env 2>/dev/null | tail -n 1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" || true)"
+  value="$(env_get "${key}")"
   if [ -z "${value}" ]; then
     echo "[warn] .env ${key} is empty. Set it before exposing AI-Collab over Tailscale HTTPS." >&2
   else

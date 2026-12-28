@@ -8,7 +8,7 @@ npm run doctor
 npm run doctor -- --redact
 ```
 
-Below are targeted fixes for the most common issues across iOS PWA caching, Tailscale networking, macOS `launchd` / Keychain OAuth, sleep management, CLI auth expiration, Seatbelt sandboxing, and pairing lockouts.
+Below are targeted fixes for the most common issues across iOS PWA caching, Tailscale networking, macOS `launchd` / Keychain OAuth, sleep management, CLI auth expiration, Seatbelt sandboxing, pairing lockouts, and the database.
 
 ---
 
@@ -180,6 +180,15 @@ Retry and the new prompt start the CLI once to check the login: if it works, the
   ```
   Look at the Seatbelt probe line—if it fails outside an IDE, confirm `~/.local/state/ai-collab/sandbox` exists as a real `0700` directory (not a symlink) located outside the repository directory.
 
+### A folder named `~` in your home directory
+
+Earlier versions of `./scripts/setup.sh` could create the sandbox in a folder that is really called `~`. Nothing uses that folder. Look inside first, then remove it, **with the quotes exactly as shown**, because `rm -r ~` without them would delete your whole home directory:
+
+```bash
+find "$HOME/~"
+rm -r "$HOME/~"
+```
+
 ---
 
 ## 7. Pairing PIN Lockout & Session Recovery
@@ -214,16 +223,21 @@ Retry and the new prompt start the CLI once to check the login: if it works, the
 
 ---
 
-## 9. Database Backups & Run Trace Inspection
+## 9. Database Backups, Upgrades & Run Trace Inspection
 
 - **Create a WAL-safe online backup** of `data/ai-collab.db`:
   ```bash
   npm run db:backup
   ```
-- **Restore from a backup** after stopping the server (`./scripts/uninstall-launchd.sh` or Ctrl+C). Restore refuses to run while `/api/health` is up, writes a `pre-restore-*.db` safety copy, and requires `--yes`:
+- **Restore from a backup** after stopping the server (`./scripts/uninstall-launchd.sh` or Ctrl+C). Restore refuses to run while a server uses the data folder, refuses a damaged backup, writes a `pre-restore-*.db` safety copy, and requires `--yes`:
   ```bash
   npm run db:restore -- --from data/backups/ai-collab-YYYYMMDD-HHMMSS.db --yes
   ```
+  Attached images are files in `data/attachments/` and are not part of a backup. AI-Collab keeps images that the restored database does not know for 7 more days, so a restore can be undone.
+- **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. To go back to the version of AI-Collab from before, check that version out, stop the server, and restore the copy.
+- **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need four times the size of `data/ai-collab.db` for a short time) and start again.
+- **"The database file is damaged":** restore the newest backup with the command above. The damaged file is kept in `data/backups/` as `pre-restore-*.db`.
+- **"Another AI-Collab server is already running for this data folder":** only one server can use a data folder. The message names its PID; stop that one first. A lock that was left behind by a crash or a power cut is ignored.
 - **Inspect a slow or failed run's span timeline** (TTFT, stalls, rate limits, hooks):
   ```bash
   npm run trace:inspect <runId>

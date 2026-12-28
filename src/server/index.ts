@@ -10,6 +10,7 @@ import { AdapterRegistry } from './adapters/registry.js';
 import { ProviderSemaphore } from './adapters/semaphore.js';
 import { createUsageRecorder } from './adapters/usage.js';
 import type { ProviderAdapter, ProviderId } from '../shared/types.js';
+import { removeUnreferencedAttachments } from './attachments.js';
 import {
   acquirePidLock,
   reconcileOnBoot,
@@ -158,7 +159,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   // 2. Single-instance PID lock
   const usePidLock = !overrides.skipPidLock;
   if (usePidLock) {
-    acquirePidLock(config.paths.pidLockPath);
+    await acquirePidLock(config.paths.pidLockPath);
   }
 
   let db: DbClient | null = null;
@@ -174,6 +175,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
 
     // 3. Initialize SQLite WAL DB & Repository
     db = new DbClient(config.paths.dbPath);
+    if (db.upgradeCopyPath) {
+      logger.info('database_upgraded', { copyOfOldDatabase: db.upgradeCopyPath });
+    }
     const repo = new Repository(db);
 
     // 4. Thread-scoped SSE event bus
@@ -181,6 +185,12 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
 
     // 5. Boot crash & orphan reconciliation BEFORE binding HTTP
     const reconciliation = await reconcileOnBoot(repo, eventBus, logger, bootId);
+
+    try {
+      removeUnreferencedAttachments(config.paths.attachmentsDir, repo);
+    } catch (err) {
+      logger.warn('attachment_sweep_failed', { error: err instanceof Error ? err.message : String(err) });
+    }
 
     // 6. Lifecycle hooks + built-in outbound secret guardrail
     const hooks = new HookRegistry();
@@ -190,6 +200,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     const traceStore = new TraceStore({
       dataDir: config.dataDir,
       includeContent: config.traceIncludeContent,
+      logger,
     });
 
     // 8. Provider semaphore, circuit breaker & adapter registry

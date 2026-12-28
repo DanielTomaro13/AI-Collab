@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync, backup, type SQLInputValue } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { backupDatabase, copyBeforeUpgrade, explainDamage, safeChmod } from './backup.js';
+
+export { backupDatabase };
 
 export type WalCheckpointMode = 'PASSIVE' | 'FULL' | 'RESTART' | 'TRUNCATE';
 
@@ -116,13 +119,20 @@ export function normalizeRows<T = Record<string, unknown>>(
   return rows.map((row) => Object.assign({}, row) as T);
 }
 
+export interface MigrationOptions {
+  /** Called once with the copy that was made of a database that already holds conversations. */
+  onCopy?: (copyPath: string) => void;
+}
+
 /**
  * Applies pending `.sql` migrations from `migrationsDir` in sorted lexicographical order.
- * Idempotent: tracks applied filenames in `schema_migrations`.
+ * Idempotent: tracks applied filenames in `schema_migrations`. A database that already holds
+ * conversations is copied first, and without that copy nothing is applied.
  */
 export function runMigrations(
   db: DatabaseSync,
   migrationsDir: string = DEFAULT_MIGRATIONS_DIR,
+  options: MigrationOptions = {},
 ): string[] {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -135,58 +145,76 @@ export function runMigrations(
     throw new Error(`Migrations directory not found: ${migrationsDir}`);
   }
 
-  const files = fs
-    .readdirSync(migrationsDir)
-    .filter((file) => file.endsWith('.sql'))
-    .sort((a, b) => a.localeCompare(b));
-
   const appliedRows = normalizeRows<{ version: string }>(
     db.prepare('SELECT version FROM schema_migrations').all() as Record<string, unknown>[],
   );
   const applied = new Set(appliedRows.map((r) => r.version));
 
-  const insertMigration = db.prepare(
-    'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-  );
+  const pending = fs
+    .readdirSync(migrationsDir)
+    .filter((file) => file.endsWith('.sql') && !applied.has(file))
+    .sort((a, b) => a.localeCompare(b))
+    .map((filename) => {
+      const sql = fs.readFileSync(path.join(migrationsDir, filename), 'utf8');
+      return { filename, sql, rebuildsTables: /^\s*--\s*migrate:no-transaction\b/m.test(sql) };
+    });
+
+  const dbPath = resolveDbFilePath(db);
+  const copy = dbPath ? copyBeforeUpgrade(db, dbPath, pending) : null;
+  if (copy) options.onCopy?.(copy.path);
 
   const newlyApplied: string[] = [];
-
-  for (const filename of files) {
-    if (applied.has(filename)) continue;
-
-    const fullPath = path.join(migrationsDir, filename);
-    const sql = fs.readFileSync(fullPath, 'utf8');
-    const noTransaction = /^\s*--\s*migrate:no-transaction\b/m.test(sql);
-
-    if (noTransaction) {
-      // PRAGMA foreign_keys cannot change inside a transaction, but the rebuild itself can.
-      db.exec('PRAGMA foreign_keys = OFF');
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        db.exec(sql);
-        insertMigration.run(filename, Date.now());
-        db.exec('COMMIT');
-      } catch (err) {
-        try {
-          db.exec('ROLLBACK');
-        } catch {
-          // Preserve original error
-        }
-        throw err;
-      } finally {
-        db.exec('PRAGMA foreign_keys = ON');
-      }
-    } else {
-      withImmediateTransaction(db, () => {
-        db.exec(sql);
-        insertMigration.run(filename, Date.now());
-      });
+  for (const migration of pending) {
+    try {
+      applyMigration(db, migration);
+    } catch (err) {
+      // Each step is undone completely when it fails, so without a finished step the copy is a
+      // second copy of the same database. Keeping it would push out older ones at every new start.
+      if (newlyApplied.length === 0) copy?.discard();
+      throw new Error(
+        `The database could not be upgraded (${migration.filename}): ${err instanceof Error ? err.message : String(err)}` +
+          (copy && newlyApplied.length > 0 ? `. The copy from before the upgrade is ${copy.path}` : ''),
+        { cause: err },
+      );
     }
-
-    newlyApplied.push(filename);
+    newlyApplied.push(migration.filename);
   }
 
   return newlyApplied;
+}
+
+function applyMigration(
+  db: DatabaseSync,
+  { filename, sql, rebuildsTables }: { filename: string; sql: string; rebuildsTables: boolean },
+): void {
+  const insertMigration = db.prepare(
+    'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+  );
+  if (!rebuildsTables) {
+    withImmediateTransaction(db, () => {
+      db.exec(sql);
+      insertMigration.run(filename, Date.now());
+    });
+    return;
+  }
+
+  // PRAGMA foreign_keys cannot change inside a transaction, but the rebuild itself can.
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(sql);
+    insertMigration.run(filename, Date.now());
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // Preserve original error
+    }
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
 }
 
 /**
@@ -217,33 +245,6 @@ export function checkpointWal(
     log: Number(row?.log ?? 0),
     checkpointed: Number(row?.checkpointed ?? 0),
   };
-}
-
-/**
- * Performs an online WAL-safe backup using Node 25's built-in `node:sqlite` `backup()` API
- * and enforces `0700` on the target directory and `0600` on the backup file.
- */
-export async function backupDatabase(db: DatabaseSync, destPath: string): Promise<number> {
-  const resolvedDest = path.resolve(destPath);
-  const parentDir = path.dirname(resolvedDest);
-
-  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
-  safeChmod(parentDir, 0o700);
-
-  const pagesTransferred = await backup(db, resolvedDest);
-  safeChmod(resolvedDest, 0o600);
-
-  return pagesTransferred;
-}
-
-function safeChmod(targetPath: string, mode: number): void {
-  try {
-    if (fs.existsSync(targetPath)) {
-      fs.chmodSync(targetPath, mode);
-    }
-  } catch {
-    // Best-effort on filesystems that restrict chmod
-  }
 }
 
 function isMemoryPath(dbPath: string): boolean {
@@ -283,6 +284,8 @@ function resolveDbFilePath(db: DatabaseSync, explicitPath?: string): string | nu
 export class DbClient {
   readonly db: DatabaseSync;
   readonly dbPath: string;
+  /** The copy made before this client upgraded a database with conversations in it, if it did. */
+  upgradeCopyPath: string | null = null;
   private closed = false;
 
   constructor(dbPath: string, options?: DbClientOptions) {
@@ -301,19 +304,24 @@ export class DbClient {
       dbPathMap.set(this.db, dbPath);
     }
 
-    // Configure WAL & durability/security pragmas
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      PRAGMA foreign_keys = ON;
-      PRAGMA secure_delete = ON;
-      PRAGMA temp_store = MEMORY;
-    `);
+    try {
+      // Configure WAL & durability/security pragmas
+      this.db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA foreign_keys = ON;
+        PRAGMA secure_delete = ON;
+        PRAGMA temp_store = MEMORY;
+      `);
 
-    hardenDbFilePermissions(dbPath);
+      hardenDbFilePermissions(dbPath);
 
-    if (options?.autoMigrate !== false) {
-      runMigrations(this.db, options?.migrationsDir);
+      if (options?.autoMigrate !== false) {
+        this.migrate(options?.migrationsDir);
+      }
+    } catch (err) {
+      this.close();
+      throw options?.autoMigrate === false ? err : explainDamage(err);
     }
 
     // Re-harden after migrations so newly created -wal / -shm sidecars are 0600
@@ -351,17 +359,17 @@ export class DbClient {
   }
 
   migrate(migrationsDir?: string): string[] {
-    const applied = runMigrations(this.db, migrationsDir);
+    const applied = runMigrations(this.db, migrationsDir, {
+      onCopy: (copyPath) => {
+        this.upgradeCopyPath = copyPath;
+      },
+    });
     hardenDbFilePermissions(this.dbPath);
     return applied;
   }
 
   checkpoint(mode: WalCheckpointMode = 'PASSIVE'): WalCheckpointResult {
     return checkpointWal(this.db, mode, this.dbPath);
-  }
-
-  async backup(destPath: string): Promise<number> {
-    return backupDatabase(this.db, destPath);
   }
 
   close(options?: { checkpointTruncate?: boolean }): void {

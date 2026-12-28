@@ -8,6 +8,7 @@ vapid*.json
 
 # Runtime state, SQLite WAL files, traces & logs
 data/
+data-mock/
 logs/
 *.db
 *.db-wal

@@ -10,6 +10,8 @@ import { fenceTaggedBlock, fenceWithNonce, sanitizeUntrustedModelOutput } from '
 export const USER_PROFILE_MAX_CHARS = 2000;
 export const PROJECT_BRIEF_MAX_CHARS = 4000;
 export const ROOM_BRIEF_MAX_CHARS = 6000;
+/** Most text that a decision may add to the room brief at once. */
+export const BRIEF_PATCH_MAX_CHARS = 2000;
 export const THREAD_SUMMARY_MAX_CHARS = 8000;
 /** Compact sizes, used only when a turn cannot be carried whole. */
 export const DEFAULT_PARALLEL_REPLY_MAX_CHARS = 1600;
@@ -425,8 +427,9 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
   // 3. <room_brief> — read-only, ALWAYS preserved & exempt from rolling compaction!
   if (opts.thread.briefMd && opts.thread.briefMd.trim().length > 0) {
     const capped = truncateHeadTail(opts.thread.briefMd.trim(), ROOM_BRIEF_MAX_CHARS);
+    // Parts of it can come from a model, through a decision.
     staticSections.push(
-      fenceTaggedBlock('room_brief', capped, { readonly: 'true' }),
+      fenceTaggedBlock('room_brief', capped, { readonly: 'true' }, { sanitizeUntrusted: true }),
     );
   }
 

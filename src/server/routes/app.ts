@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -17,19 +17,18 @@ import {
   RelayStepConfigSchema,
   RunModeSchema,
   RoutingPolicySchema,
-  type AttachmentRecord,
   type MessageRecord,
-  type RunRoundRecord,
   type ThreadRecord,
 } from '../../shared/types.js';
 import { assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
+import { attachmentInfo, removeAttachmentFiles, saveAttachments } from '../attachments.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
-import type { OrchestrationEngine } from '../orchestrator/engine.js';
+import { parseSynthesisVerdictSafe, type OrchestrationEngine } from '../orchestrator/engine.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { validatePushEndpointWithDns, type WebPushService } from '../push/web-push.js';
 import {
@@ -58,8 +57,11 @@ import {
   csrfAndOriginMiddleware,
   funnelFailSafeMiddleware,
   hostAllowlistMiddleware,
+  privateByDefault,
   securityHeadersMiddleware,
 } from '../security/middleware.js';
+import { compressJson } from './compress.js';
+import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -325,85 +327,21 @@ async function parseJsonBody<T extends z.ZodType>(c: Context, schema: T): Promis
   return parsed.data;
 }
 
-function getExtensionForMime(mimeType: string): string {
-  switch (mimeType) {
-    case 'image/png':
-      return '.png';
-    case 'image/jpeg':
-      return '.jpg';
-    case 'image/webp':
-      return '.webp';
-    case 'image/gif':
-      return '.gif';
-    default:
-      return '.bin';
-  }
-}
-
-function persistAttachmentsToDisk(
-  attachmentsDir: string,
-  inputs: ReadonlyArray<z.infer<typeof AttachmentInputSchema>>,
-): Array<{
-  id: string;
-  filename: string;
-  mimeType: string;
-  sizeBytes: number;
-  storagePath: string;
-  createdAt: number;
-}> {
-  if (inputs.length === 0) return [];
-
-  fs.mkdirSync(attachmentsDir, { recursive: true, mode: 0o700 });
-  try {
-    fs.chmodSync(attachmentsDir, 0o700);
-  } catch {
-    // Best-effort
-  }
-
-  const canonicalDir = fs.realpathSync(attachmentsDir);
-  const now = Date.now();
-  const saved: Array<{
-    id: string;
-    filename: string;
-    mimeType: string;
-    sizeBytes: number;
-    storagePath: string;
-    createdAt: number;
-  }> = [];
-
-  for (const item of inputs) {
-    const buffer = Buffer.from(item.dataBase64, 'base64');
-    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
-      throw new AppError({
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Attachment exceeds maximum allowed decoded size (5 MB) or is empty.',
-        status: 400,
-        retryable: false,
-      });
-    }
-
-    const id = crypto.randomUUID();
-    const ext = getExtensionForMime(item.mimeType);
-    const storagePath = path.join(canonicalDir, `${id}${ext}`);
-
-    fs.writeFileSync(storagePath, buffer, { mode: 0o600 });
-    try {
-      fs.chmodSync(storagePath, 0o600);
-    } catch {
-      // Best-effort
-    }
-
-    saved.push({
-      id,
-      filename: item.filename.replace(/[/\\\0]/g, '_').slice(0, 200),
-      mimeType: item.mimeType,
-      sizeBytes: buffer.length,
-      storagePath,
-      createdAt: now,
-    });
-  }
-
-  return saved;
+/** The question at the end of an answer, its options and what was chosen. */
+function formatDecision(msg: MessageRecord): string[] {
+  const card = parseSynthesisVerdictSafe(msg.parsedVerdictJson)?.decision_card;
+  if (!card) return [];
+  const chosen = card.options.find((o) => o.id === card.resolvedOptionId);
+  return [
+    `**Decision: ${card.prompt.trim()}**`,
+    '',
+    ...card.options.map((o) => `- [${o === chosen ? 'x' : ' '}] ${o.label}${o.description ? `: ${o.description}` : ''}`),
+    '',
+    chosen
+      ? `Chosen: ${card.resolvedLabel ?? chosen.label}${card.resolvedAt ? ` (${new Date(card.resolvedAt).toISOString()})` : ''}`
+      : 'Not decided yet.',
+    '',
+  ];
 }
 
 function formatThreadMarkdownExport(
@@ -447,72 +385,19 @@ function formatThreadMarkdownExport(
     } else if (msg.errorCode) {
       lines.push(`*Error (${msg.errorCode})*`, '');
     }
+    lines.push(...formatDecision(msg));
   }
 
   return `${lines.join('\n')}\n`;
 }
 
-function getMimeTypeForStaticFile(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  switch (ext) {
-    case '.html':
-      return 'text/html; charset=utf-8';
-    case '.js':
-    case '.mjs':
-      return 'application/javascript; charset=utf-8';
-    case '.css':
-      return 'text/css; charset=utf-8';
-    case '.svg':
-      return 'image/svg+xml';
-    case '.png':
-      return 'image/png';
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg';
-    case '.webp':
-      return 'image/webp';
-    case '.ico':
-      return 'image/x-icon';
-    case '.webmanifest':
-      return 'application/manifest+json; charset=utf-8';
-    case '.json':
-      return 'application/json; charset=utf-8';
-    case '.woff2':
-      return 'font/woff2';
-    default:
-      return 'application/octet-stream';
-  }
-}
-
-function resolveSafeStaticFile(canonicalRoot: string, reqPath: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(reqPath);
-  } catch {
-    return null;
-  }
-
-  if (decoded.includes('\0')) return null;
-
-  const trimmed = decoded.replace(/^\/+/, '');
-  if (trimmed.length === 0) return null;
-
-  const candidate = path.resolve(canonicalRoot, trimmed);
-  if (candidate !== canonicalRoot && !candidate.startsWith(`${canonicalRoot}${path.sep}`)) {
-    return null;
-  }
-
-  try {
-    const real = fs.realpathSync(candidate);
-    if (real !== canonicalRoot && !real.startsWith(`${canonicalRoot}${path.sep}`)) {
-      return null;
-    }
-    const stat = fs.statSync(real);
-    if (!stat.isFile()) return null;
-    return real;
-  } catch {
-    return null;
-  }
+function assertProfileExists(repo: Repository, profileId: string | null | undefined): void {
+  if (!profileId || repo.getProfile(profileId)) return;
+  throw new AppError({
+    code: ERROR_CODES.VALIDATION_ERROR,
+    message: 'This profile no longer exists. Choose another one.',
+    status: 400,
+  });
 }
 
 function ensureDevSessionForPush(repo: Repository): string {
@@ -568,6 +453,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   // ---------------------------------------------------------------------------
 
   app.use('*', securityHeadersMiddleware());
+  app.use('/api/*', compressJson());
+  app.use('/api/*', privateByDefault());
   app.use('*', funnelFailSafeMiddleware(logger));
   app.use('*', hostAllowlistMiddleware(config, logger, getBoundPort));
   app.use('/api/*', csrfAndOriginMiddleware(config, logger, getBoundPort));
@@ -688,8 +575,19 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const tsCheck = verifyTailscaleIdentity(c, config);
     const tsLogin = tsCheck.ok ? tsCheck.login : null;
 
+    // The owner took this device's access away, so what the app stored on it goes as well.
+    if (authRes.reason === 'revoked_session') {
+      c.header('Clear-Site-Data', '"cache", "storage"');
+    }
+
     return c.json({
       authenticated: false,
+      accessEnded:
+        authRes.reason === 'revoked_session'
+          ? 'revoked'
+          : authRes.reason === 'expired_session'
+            ? 'expired'
+            : null,
       pairingRequired: true,
       devNoAuth: false,
       tailscaleLogin: tsLogin,
@@ -792,7 +690,6 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/shortcuts/ask', requireAutomationToken(authDeps, 'shortcuts:ask'), async (c) => {
     const body = await parseJsonBody(c, ShortcutsAskSchema);
-    const idempotencyKey = c.req.header('idempotency-key')?.trim() || undefined;
 
     const thread = repo.createThread({
       title: body.title,
@@ -804,15 +701,20 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     });
 
     const omitRouting = body.mode === undefined && body.agents === undefined;
-    const result = await engine.startRun({
-      threadId: thread.id,
-      content: body.prompt,
-      selectedAgents: body.agents,
-      mode: body.mode,
-      quality: body.quality,
-      routing: omitRouting ? 'auto' : 'manual',
-      idempotencyKey,
-    });
+    const result = await engine
+      .startRun({
+        threadId: thread.id,
+        content: body.prompt,
+        selectedAgents: body.agents,
+        mode: body.mode,
+        quality: body.quality,
+        routing: omitRouting ? 'auto' : 'manual',
+      })
+      .catch((err: unknown) => {
+        // The caller only sees an error, so no empty conversation may stay behind.
+        repo.deleteThread(thread.id);
+        throw err;
+      });
 
     const baseUrl = config.publicUrl
       ? config.publicUrl.replace(/\/+$/, '')
@@ -1086,6 +988,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
         : undefined;
     assertProjectExists(repo, body.workspaceId);
+    assertProfileExists(repo, body.profileId);
     const thread = repo.createThread({
       ...body,
       ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
@@ -1104,11 +1007,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       });
     }
 
-    const runs = repo.listRuns(id);
-    const rounds: RunRoundRecord[] = [];
-    for (const run of runs) {
-      rounds.push(...repo.listRounds(run.id));
-    }
+    // All of them: a message whose run is missing loses its place in the conversation.
+    const runs = repo.listRuns(id, -1);
+    const rounds = repo.listRoundsByThread(id);
     const messages = repo.listMessages(id);
     const workItems = repo.listWorkItemsByThread(id);
     const latestSeq = repo.getLatestSeq(id);
@@ -1119,6 +1020,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       rounds,
       messages,
       workItems,
+      attachments: repo.listAttachmentsByThread(id).map(attachmentInfo),
       teamQuestions: repo.listTeamQuestions(id),
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
@@ -1129,6 +1031,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const id = c.req.param('id');
     const body = await parseJsonBody(c, UpdateThreadSchema);
     assertProjectExists(repo, body.workspaceId);
+    assertProfileExists(repo, body.profileId);
     const thread = repo.updateThread(id, body);
     if (!thread) {
       throw new AppError({
@@ -1149,8 +1052,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.delete('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
+    const images = repo.listAttachmentsByThread(id).map((a) => a.storagePath);
     const deleted = await engine.deleteThread(id);
     eventBus.disconnectThread(id);
+    if (deleted) removeAttachmentFiles(images);
     if (!deleted) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
@@ -1259,10 +1164,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       afterSeq = Number.parseInt(afterSeqQuery.trim(), 10);
     }
 
-    c.header('Cache-Control', 'no-cache, no-transform');
     c.header('X-Accel-Buffering', 'no');
 
-    return streamSSE(c, async (stream) => {
+    const response = streamSSE(c, async (stream) => {
       let closed = false;
       let resolveClosed: (() => void) | null = null;
       const closedPromise = new Promise<void>((resolve) => {
@@ -1358,6 +1262,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         unregisterStream();
       }
     });
+    // Set last, because streamSSE() writes its own value.
+    response.headers.set('Cache-Control', 'no-cache, no-transform');
+    return response;
   });
 
   // ---------------------------------------------------------------------------
@@ -1372,54 +1279,30 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     const content = body.content ?? body.prompt ?? '';
 
-    const savedAttachments =
-      body.attachments && body.attachments.length > 0
-        ? persistAttachmentsToDisk(config.paths.attachmentsDir, body.attachments)
-        : [];
+    const attachments = saveAttachments(config.paths.attachmentsDir, body.attachments ?? []);
+    const discardImages = () => removeAttachmentFiles(attachments.map((a) => a.storagePath));
 
-    const attachmentRecordsForAdapter: AttachmentRecord[] | undefined =
-      savedAttachments.length > 0
-        ? savedAttachments.map((a) => ({
-            ...a,
-            messageId: '',
-          }))
-        : undefined;
-
-    const result = await engine.startRun({
-      threadId,
-      content,
-      mode: body.mode,
-      quality: body.quality,
-      selectedAgents: body.selectedAgents,
-      councilConfig: body.councilConfig,
-      relayConfig: body.relayConfig,
-      routing: body.routing,
-      idempotencyKey,
-      attachments: attachmentRecordsForAdapter,
-      parentTurnId: body.parentTurnId,
-      forkedFromRunId: body.forkedFromRunId,
-    });
-
-    // Persist attachment rows linked to the created user prompt message
-    if (!result.deduplicated && result.userMessage && savedAttachments.length > 0) {
-      for (const att of savedAttachments) {
-        try {
-          repo.createAttachment({
-            id: att.id,
-            messageId: result.userMessage.id,
-            filename: att.filename,
-            mimeType: att.mimeType,
-            sizeBytes: att.sizeBytes,
-            storagePath: att.storagePath,
-          });
-        } catch (err) {
-          logger.warn('attachment_db_record_failed', {
-            attachmentId: att.id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    }
+    const result = await engine
+      .startRun({
+        threadId,
+        content,
+        mode: body.mode,
+        quality: body.quality,
+        selectedAgents: body.selectedAgents,
+        councilConfig: body.councilConfig,
+        relayConfig: body.relayConfig,
+        routing: body.routing,
+        idempotencyKey,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        parentTurnId: body.parentTurnId,
+        forkedFromRunId: body.forkedFromRunId,
+      })
+      .catch((err: unknown) => {
+        discardImages();
+        throw err;
+      });
+    // The earlier request already saved the same images.
+    if (result.deduplicated) discardImages();
 
     return c.json(
       {
@@ -1431,6 +1314,23 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       },
       202,
     );
+  });
+
+  app.get('/api/attachments/:id', authed, async (c) => {
+    const attachment = repo.getAttachment(c.req.param('id'));
+    const bytes = attachment
+      ? await fs.readFile(attachment.storagePath).catch(() => null)
+      : null;
+    if (!attachment || !bytes) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'This image is no longer there.',
+        status: 404,
+      });
+    }
+    c.header('Content-Type', attachment.mimeType);
+    c.header('Cache-Control', 'private, no-store');
+    return c.body(new Uint8Array(bytes));
   });
 
   app.post('/api/runs/:id/stop', authed, async (c) => {
@@ -1609,7 +1509,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       message: result.message,
       decisionCard: result.decisionCard,
       ...(result.triggeredRun ? { run: result.triggeredRun } : {}),
-      ...(result.briefMd !== undefined ? { briefMd: result.briefMd } : {}),
+      ...(result.briefMd !== undefined
+        ? { briefMd: result.briefMd, previousBriefMd: result.previousBriefMd }
+        : {}),
     });
   });
 
@@ -1695,74 +1597,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   // 12. Static Built PWA Assets & SPA Fallback (`/`, `/t/*`)
   // ---------------------------------------------------------------------------
 
-  app.get('*', (c) => {
-    const reqPath = c.req.path;
-    if (reqPath.startsWith('/api/')) {
-      const env: ApiErrorEnvelope = {
-        error: {
-          code: ERROR_CODES.NOT_FOUND,
-          message: 'API endpoint not found.',
-          retryable: false,
-        },
-      };
-      return c.json(env, 404);
-    }
-
-    if (!fs.existsSync(publicDir)) {
-      return c.text('AI-Collab PWA not built yet. Run `npm run build:web` or `npm run dev`.', 404);
-    }
-
-    let canonicalPublicDir: string;
-    try {
-      canonicalPublicDir = fs.realpathSync(publicDir);
-    } catch {
-      return c.text('Static assets directory unavailable.', 404);
-    }
-
-    // Try exact static file match first (e.g. /assets/*, /icons/*, /sw.js, /manifest.webmanifest)
-    const staticFile = resolveSafeStaticFile(canonicalPublicDir, reqPath);
-    if (staticFile) {
-      const content = fs.readFileSync(staticFile);
-      const mimeType = getMimeTypeForStaticFile(staticFile);
-      c.header('Content-Type', mimeType);
-
-      if (reqPath === '/sw.js' || reqPath === '/index.html') {
-        c.header('Cache-Control', 'no-cache, no-store, must-revalidate');
-      } else if (reqPath.startsWith('/assets/')) {
-        c.header('Cache-Control', 'public, max-age=31536000, immutable');
-      } else {
-        c.header('Cache-Control', 'public, max-age=3600');
-      }
-
-      applySecurityHeaders(c);
-      return c.body(content);
-    }
-
-    // Missing hashed/static files must 404. Falling back to index.html would
-    // return HTTP 200 text/html under a .js/.css URL; iOS PWAs can cache that
-    // response and Safari then refuses to execute it as a module (nosniff).
-    const looksLikeStaticFile =
-      reqPath.startsWith('/assets/') ||
-      reqPath.startsWith('/icons/') ||
-      /\.[a-zA-Z0-9]{1,10}$/.test(reqPath);
-    if (looksLikeStaticFile) {
-      c.header('Cache-Control', 'no-store');
-      applySecurityHeaders(c);
-      return c.text('Not Found', 404);
-    }
-
-    // SPA fallback for `/` and `/t/*` (and other client routes without file extensions)
-    const indexFile = resolveSafeStaticFile(canonicalPublicDir, '/index.html');
-    if (indexFile) {
-      const html = fs.readFileSync(indexFile, 'utf8');
-      c.header('Content-Type', 'text/html; charset=utf-8');
-      c.header('Cache-Control', 'no-cache, no-store, must-revalidate');
-      applySecurityHeaders(c);
-      return c.body(html);
-    }
-
-    return c.text('Not Found', 404);
-  });
+  registerStaticRoutes(app, publicDir);
 
   return {
     app,

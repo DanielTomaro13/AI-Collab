@@ -2,12 +2,15 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/server/config.js';
 import {
   COUNCIL_LENSES,
   PROVIDER_IDS,
   QUALITY_TIERS,
   type CouncilLens,
+  type MessageRecord,
   type ProviderId,
   type QualityTier,
   type RunMode,
@@ -17,8 +20,8 @@ interface ParsedArgs {
   command: string;
   positionals: string[];
   agents?: ProviderId[];
-  quality: QualityTier;
-  lens: CouncilLens;
+  quality?: QualityTier;
+  lens?: CouncilLens;
   threadId?: string;
   cancelOnExit: boolean;
   help: boolean;
@@ -32,6 +35,8 @@ Usage:
   ai-collab relay   [-a claude,grok,antigravity] [-q fast|deep] [--thread <id>] "<prompt>"
   ai-collab open    <threadId>
   ai-collab export  <threadId>
+
+A conversation that is continued with --thread keeps its own agents and settings unless you name others.
 
 Tips:
   - Pipe context via stdin: pbpaste | ai-collab council "critique this"
@@ -72,8 +77,6 @@ function parseCliArgs(argv: string[]): ParsedArgs {
   const result: ParsedArgs = {
     command: '',
     positionals: [],
-    quality: 'fast',
-    lens: 'balanced',
     cancelOnExit: false,
     help: false,
   };
@@ -179,6 +182,66 @@ async function apiJson<T>(
   return (await res.json()) as T;
 }
 
+/** The folder with this program's `.env` and data, wherever the command is run from. */
+function findAppRoot(): string {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  while (!fs.existsSync(path.join(dir, 'package.json')) && path.dirname(dir) !== dir) {
+    dir = path.dirname(dir);
+  }
+  return dir;
+}
+
+/** Shows one answer at a time: the first one as it is written, the others when it is their turn. */
+class AnswerPrinter {
+  private readonly answers = new Map<string, { label: string; text: string; done: boolean }>();
+  private shownId: string | null = null;
+
+  start(id: string, label: string): void {
+    this.answers.set(id, { label, text: '', done: false });
+  }
+
+  add(id: string, text: string): void {
+    const answer = this.answers.get(id);
+    if (!answer) return;
+    answer.text += text;
+    this.shownId ??= id;
+    this.flush();
+  }
+
+  end(id: string, note?: string): void {
+    const answer = this.answers.get(id);
+    if (!answer) return;
+    if (note) answer.text += `${answer.text ? '\n' : ''}[${note}]`;
+    answer.done = true;
+    this.shownId ??= id;
+    this.flush();
+  }
+
+  /** Prints what is left, so that nothing is lost when the run ends early. */
+  finish(): void {
+    for (const answer of this.answers.values()) answer.done = true;
+    this.flush();
+  }
+
+  private flush(): void {
+    for (;;) {
+      this.shownId ??= [...this.answers].find(([, a]) => a.text)?.[0] ?? null;
+      const answer = this.shownId ? this.answers.get(this.shownId) : undefined;
+      if (!answer) return;
+      if (answer.label && answer.text) {
+        process.stdout.write(`\n[${answer.label}]\n`);
+        answer.label = '';
+      }
+      process.stdout.write(answer.text);
+      answer.text = '';
+      if (!answer.done) return;
+      if (!answer.label) process.stdout.write('\n');
+      this.answers.delete(this.shownId!);
+      this.shownId = null;
+    }
+  }
+}
+
 function openBrowserUrl(url: string): void {
   if (process.platform !== 'darwin') {
     process.stdout.write(`${url}\n`);
@@ -202,8 +265,7 @@ async function streamRunSse(opts: {
 }): Promise<void> {
   const controller = new AbortController();
   let detached = false;
-  let activeMessageId: string | null = null;
-  const messageLabels = new Map<string, string>();
+  const printer = new AnswerPrinter();
 
   const onSigInt = (): void => {
     detached = true;
@@ -250,33 +312,21 @@ async function streamRunSse(opts: {
           : parsed;
 
       if (evType === 'round.started') {
-        const kind = String(payload.roundKind ?? 'round');
-        const idx = payload.roundIndex ?? '';
-        process.stdout.write(`\n--- Round ${idx}: ${kind} ---\n`);
-        activeMessageId = null;
+        const round = (payload.round ?? {}) as { roundIndex?: number; roundKind?: string };
+        printer.finish();
+        process.stdout.write(`\n--- Round ${round.roundIndex ?? '?'}: ${round.roundKind ?? 'round'} ---\n`);
       } else if (evType === 'message.started') {
-        const msg = (payload.message ?? payload) as Record<string, unknown>;
-        const msgId = String(msg.id ?? '');
-        const agent = String(msg.agentId ?? 'agent');
-        const kind = String(msg.kind ?? 'reply');
-        const label = kind === 'synthesis' ? `${agent} (synthesis)` : agent;
-        if (msgId) messageLabels.set(msgId, label);
+        const msg = (payload.message ?? {}) as { id?: string; agentId?: string; kind?: string };
+        const agent = msg.agentId ?? 'agent';
+        printer.start(String(msg.id), msg.kind === 'synthesis' ? `${agent} (synthesis)` : agent);
       } else if (evType === 'message.delta') {
-        const msgId = String(payload.messageId ?? '');
-        const delta = typeof payload.delta === 'string' ? payload.delta : '';
-        if (!delta) return false;
-        if (msgId !== activeMessageId) {
-          const label = messageLabels.get(msgId) ?? String(payload.agentId ?? 'agent');
-          process.stdout.write(`\n[${label}]\n`);
-          activeMessageId = msgId;
-        }
-        process.stdout.write(delta);
+        printer.add(String(payload.messageId), typeof payload.delta === 'string' ? payload.delta : '');
       } else if (evType === 'message.done') {
-        const msg = (payload.message ?? payload) as Record<string, unknown>;
-        if (msg.status === 'error') {
-          const agent = String(msg.agentId ?? 'agent');
-          process.stderr.write(`\n[${agent} error] ${String(msg.errorDetail ?? msg.errorCode ?? 'failed')}\n`);
-        }
+        const msg = (payload.message ?? {}) as Partial<MessageRecord>;
+        printer.end(
+          String(msg.id),
+          msg.status === 'error' ? `error: ${msg.errorDetail ?? msg.errorCode ?? 'failed'}` : undefined,
+        );
       } else if (evType === 'run.notice' || evType === 'run.degraded') {
         const text = String(payload.message ?? payload.reason ?? JSON.stringify(payload));
         process.stderr.write(`\n[notice] ${text}\n`);
@@ -287,6 +337,7 @@ async function streamRunSse(opts: {
         return true;
       } else if (evType === 'run.completed' || evType === 'run.interrupted') {
         const status = String(payload.status ?? evType);
+        printer.finish();
         process.stdout.write(`\n\n[done: ${status}] ${opts.deepLink}\n`);
         return true;
       }
@@ -332,13 +383,16 @@ async function streamRunSse(opts: {
   if (detached) {
     if (opts.cancelOnExit) {
       process.stderr.write('\nCanceling run...\n');
-      await apiJson(
-        opts.baseUrl,
-        opts.token,
-        `/api/runs/${encodeURIComponent(opts.runId)}/cancel`,
-        { method: 'POST' },
-      ).catch(() => {});
-      process.stderr.write('Run canceled.\n');
+      try {
+        await apiJson(opts.baseUrl, opts.token, `/api/runs/${encodeURIComponent(opts.runId)}/stop`, {
+          method: 'POST',
+          body: '{}',
+        });
+        process.stderr.write('Run canceled.\n');
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new Error(`The run could not be canceled and may still be going (${reason}). Stop it at: ${opts.deepLink}`);
+      }
     } else {
       process.stderr.write(`\nDetached cleanly (run continues on server): ${opts.deepLink}\n`);
     }
@@ -352,7 +406,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const config = loadConfig();
+  const config = loadConfig(undefined, { baseDir: findAppRoot() });
   const localUrl = `http://127.0.0.1:${config.port}`;
   const publicBase = config.publicUrl ?? localUrl;
   const cliToken = readCliToken(config.paths.cliTokenPath);
@@ -409,11 +463,15 @@ async function main(): Promise<void> {
     throw new Error(`No prompt provided. Pass a prompt argument or pipe input via stdin.`);
   }
 
-  const agents: ProviderId[] = args.agents ?? ['antigravity', 'claude', 'grok'];
-  const councilConfig = mode === 'council' ? { lens: args.lens } : undefined;
+  // A conversation that goes on keeps its own settings, so only what was asked for is sent.
+  const isNew = !args.threadId;
+  const agents = args.agents ?? (isNew ? (['antigravity', 'claude', 'grok'] as ProviderId[]) : undefined);
+  const quality = args.quality ?? (isNew ? 'fast' : undefined);
+  const lens = args.lens ?? (isNew ? 'balanced' : undefined);
+  const councilConfig = mode === 'council' && lens ? { lens } : undefined;
   const relayConfig =
     mode === 'relay'
-      ? agents.map((agentId, idx) => ({
+      ? agents?.map((agentId, idx) => ({
           agentId,
           role: idx === 0 ? 'Draft' : idx === 1 ? 'Critique' : 'Refine',
         }))
@@ -430,7 +488,7 @@ async function main(): Promise<void> {
         body: JSON.stringify({
           defaultAgents: agents,
           defaultMode: mode,
-          defaultQuality: args.quality,
+          defaultQuality: quality,
           // The terminal cannot show a team's plan for checking, so the run must not wait for it.
           planCheck: 'never',
           ...(councilConfig ? { councilConfig } : {}),
@@ -454,8 +512,8 @@ async function main(): Promise<void> {
       body: JSON.stringify({
         prompt: combinedPrompt,
         mode,
-        quality: args.quality,
-        agents,
+        quality,
+        selectedAgents: agents,
         ...(councilConfig ? { councilConfig } : {}),
         ...(relayConfig ? { relayConfig } : {}),
         idempotencyKey: crypto.randomUUID(),

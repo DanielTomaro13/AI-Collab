@@ -1266,6 +1266,7 @@ export class Repository {
     return row ? mapRun(row) : undefined;
   }
 
+  /** Newest first. A negative `limit` returns every run. */
   listRuns(threadId: string, limit = 50): RunRecord[] {
     const rows = this.db.all<RunRow>(
       'SELECT * FROM runs WHERE thread_id = ? ORDER BY started_at DESC LIMIT ?',
@@ -1573,6 +1574,15 @@ export class Repository {
     const rows = this.db.all<RunRoundRow>(
       'SELECT * FROM run_rounds WHERE run_id = ? ORDER BY round_index ASC',
       runId,
+    );
+    return rows.map(mapRunRound);
+  }
+
+  listRoundsByThread(threadId: string): RunRoundRecord[] {
+    const rows = this.db.all<RunRoundRow>(
+      `SELECT rr.* FROM run_rounds rr JOIN runs r ON r.id = rr.run_id
+       WHERE r.thread_id = ? ORDER BY r.started_at DESC, r.id, rr.round_index ASC`,
+      threadId,
     );
     return rows.map(mapRunRound);
   }
@@ -2053,6 +2063,13 @@ export class Repository {
       }
 
       const card = parsed.data.decision_card;
+      if (card.resolvedOptionId) {
+        throw new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'This was already decided.',
+          status: 409,
+        });
+      }
       const option = card.options.find((opt) => opt.id === optionId);
       if (!option) {
         throw new AppError({
@@ -2131,27 +2148,13 @@ export class Repository {
     return rows.map(mapAttachment);
   }
 
-  listAttachmentsByMessages(messageIds: readonly string[]): Record<string, AttachmentRecord[]> {
-    const grouped: Record<string, AttachmentRecord[]> = {};
-    if (messageIds.length === 0) return grouped;
-
-    const placeholders = messageIds.map(() => '?').join(', ');
+  listAttachmentsByThread(threadId: string): AttachmentRecord[] {
     const rows = this.db.all<AttachmentRow>(
-      `SELECT * FROM attachments WHERE message_id IN (${placeholders}) ORDER BY created_at ASC`,
-      ...messageIds,
+      `SELECT a.* FROM attachments a JOIN messages m ON m.id = a.message_id
+       WHERE m.thread_id = ? ORDER BY a.created_at ASC, a.rowid ASC`,
+      threadId,
     );
-
-    for (const row of rows) {
-      const rec = mapAttachment(row);
-      const bucket = grouped[rec.messageId];
-      if (bucket) {
-        bucket.push(rec);
-      } else {
-        grouped[rec.messageId] = [rec];
-      }
-    }
-
-    return grouped;
+    return rows.map(mapAttachment);
   }
 
   // ---------------------------------------------------------------------------
@@ -2520,21 +2523,28 @@ export class Repository {
     this.db.run('UPDATE sessions SET last_seen_at = ? WHERE id = ?', nowMs, id);
   }
 
+  /** Ends a session. Its device gets no more notifications. */
   revokeSession(id: string, nowMs: number = Date.now()): boolean {
-    const res = this.db.run(
-      'UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
-      nowMs,
-      id,
-    );
-    return Number(res.changes) > 0;
+    return this.db.transaction(() => {
+      this.db.run('DELETE FROM push_subscriptions WHERE session_id = ?', id);
+      const res = this.db.run(
+        'UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
+        nowMs,
+        id,
+      );
+      return Number(res.changes) > 0;
+    });
   }
 
   revokeAllSessions(nowMs: number = Date.now()): number {
-    const res = this.db.run(
-      'UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL',
-      nowMs,
-    );
-    return Number(res.changes);
+    return this.db.transaction(() => {
+      this.db.run('DELETE FROM push_subscriptions');
+      const res = this.db.run(
+        'UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL',
+        nowMs,
+      );
+      return Number(res.changes);
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -2815,7 +2825,8 @@ export class Repository {
 
   listPushSubscriptions(): PushSubscriptionRecord[] {
     const rows = this.db.all<PushSubscriptionRow>(
-      'SELECT * FROM push_subscriptions ORDER BY created_at DESC',
+      `SELECT p.* FROM push_subscriptions p JOIN sessions s ON s.id = p.session_id
+       WHERE s.revoked_at IS NULL ORDER BY p.created_at DESC`,
     );
     return rows.map(mapPushSubscription);
   }
