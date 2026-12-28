@@ -6,6 +6,7 @@ import type {
   RunRecord,
 } from '../../shared/types.js';
 import { AGENT_META, isRunActive, listAvailableAgents } from '../lib/format.js';
+import { AgentMark } from './AgentMark.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { RoutingBadge } from './RoutingBadge.js';
@@ -63,10 +64,14 @@ export function ParallelTurnView({
   );
 
   const completedCount = messages.filter((m) => m.status === 'completed').length;
+  // A retry writes a new answer, so the attempt before it that did not work is not shown any more.
+  const answers = messages.filter(
+    (m, i) =>
+      (m.status !== 'error' && m.status !== 'aborted') ||
+      !messages.slice(i + 1).some((later) => later.agentId === m.agentId)
+  );
   const visibleMessages =
-    selectedTab === 'all'
-      ? messages
-      : messages.filter((m) => m.agentId === selectedTab);
+    selectedTab === 'all' ? answers : answers.filter((m) => m.agentId === selectedTab);
 
   return (
     <div className="cards-stack">
@@ -79,7 +84,7 @@ export function ParallelTurnView({
       />
 
       {participatingAgents.length > 1 && (
-        <div className="agent-tabs" role="tablist" aria-label="Filter parallel responses">
+        <div className="agent-tabs" role="tablist" aria-label="Whose answers to show">
           <button
             type="button"
             role="tab"
@@ -87,7 +92,7 @@ export function ParallelTurnView({
             className={selectedTab === 'all' ? 'agent-tab-btn active' : 'agent-tab-btn'}
             onClick={() => setSelectedTab('all')}
           >
-            All ({messages.length})
+            All ({answers.length})
           </button>
           {participatingAgents.map((id) => (
             <button
@@ -98,7 +103,7 @@ export function ParallelTurnView({
               className={selectedTab === id ? 'agent-tab-btn active' : 'agent-tab-btn'}
               onClick={() => setSelectedTab(id)}
             >
-              <span className={`agent-dot ${AGENT_META[id].colorClass}`} aria-hidden="true" />
+              <AgentMark agentId={id} size={20} />
               <span>{AGENT_META[id].name}</span>
             </button>
           ))}
@@ -130,7 +135,7 @@ export function ParallelTurnView({
               className="pill-btn"
               onClick={() => onAddAgent(run.id, agentId)}
             >
-              <span className={`agent-dot ${AGENT_META[agentId].colorClass}`} aria-hidden="true" />
+              <AgentMark agentId={agentId} size={20} />
               + Ask {AGENT_META[agentId].name}
             </button>
           ))}

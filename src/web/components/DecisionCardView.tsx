@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { DecisionCard } from '../../shared/types.js';
+import { CheckIcon } from './Icons.js';
 
 interface DecisionCardViewProps {
   messageId: string;
@@ -38,7 +39,7 @@ export function DecisionCardView({
 
       {resolvedId ? (
         <div className="decision-resolved-pill" role="status">
-          <span>✓</span>
+          <CheckIcon />
           <span>You chose: {resolvedLabel ?? resolvedId}</span>
         </div>
       ) : (
@@ -60,7 +61,7 @@ export function DecisionCardView({
                 <span className="decision-option-label">
                   <span>{opt.label}</span>
                   {opt.recommended && <span className="role-pill">Recommended</span>}
-                  {isPending && <span className="role-pill">Applying…</span>}
+                  {isPending && <span className="role-pill">Saving…</span>}
                 </span>
                 {opt.description && (
                   <span className="decision-option-desc">{opt.description}</span>

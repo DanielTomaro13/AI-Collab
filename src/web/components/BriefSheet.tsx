@@ -63,7 +63,7 @@ export function BriefSheet({
     >
       <div className="sheet-header">
         <h2 id="brief-sheet-title" className="sheet-title">
-          Room Brief &amp; Decision Ledger
+          Room Brief
         </h2>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close Room Brief">
           <CloseIcon />
@@ -72,13 +72,13 @@ export function BriefSheet({
 
       <div className="sheet-body">
         <p className="option-card-desc">
-          Injected read-only ahead of every turn so all agents stay aligned on goals, constraints,
-          and locked decisions.
+          Every agent reads this before each answer. Write down the goal, the rules and what you
+          have already decided.
         </p>
 
         <div className="field-group">
           <div className="field-label">
-            <span>Markdown Brief</span>
+            <span>What the agents should know</span>
             <span>
               {draft.length} / {MAX_BRIEF_CHARS}
             </span>
@@ -89,7 +89,7 @@ export function BriefSheet({
             value={draft}
             placeholder={BRIEF_TEMPLATE}
             onChange={(e) => setDraft(e.target.value)}
-            aria-label="Room Brief Markdown"
+            aria-label="Room Brief"
           />
         </div>
 
@@ -100,7 +100,7 @@ export function BriefSheet({
               className="pill-btn"
               onClick={() => setDraft(BRIEF_TEMPLATE)}
             >
-              Insert 4-Heading Template
+              Start with headings
             </button>
           )}
           {previousBriefMd !== null && (
@@ -110,7 +110,7 @@ export function BriefSheet({
               disabled={saving}
               onClick={() => void onUndoLastPatch()}
             >
-              Undo Last Brief Patch
+              Undo the last addition
             </button>
           )}
         </div>

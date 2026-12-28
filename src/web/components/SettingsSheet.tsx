@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import { getLoginCommand } from '../../shared/errors.js';
-import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import type { ProviderHealth, ProviderId, TransportMode } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import {
   api,
@@ -27,12 +27,27 @@ import { UsageCard } from './UsageCard.js';
 export type ThemePref = 'system' | 'dark' | 'light';
 export type SettingsTab = 'general' | 'access' | 'devices' | 'tokens';
 
+const THEME_LABELS: Record<ThemePref, string> = {
+  system: 'Same as device',
+  dark: 'Dark',
+  light: 'Light',
+};
+
 const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: 'general', label: 'General' },
   { id: 'access', label: 'Access' },
   { id: 'devices', label: 'Phone & Devices' },
   { id: 'tokens', label: 'Shortcuts' },
 ];
+
+const NOT_CHANGED = 'Could not save that. Nothing was changed.';
+
+const TRANSPORT_WORDS: Record<TransportMode, string> = {
+  'cli-oneshot': 'Your subscription',
+  'acp-stdio': 'Your subscription',
+  api: 'Paid API',
+  mock: 'Practice answers',
+};
 
 interface SettingsSheetProps {
   open: boolean;
@@ -168,7 +183,7 @@ export function SettingsSheet({
       });
       setQrDataUrl(dataUrl);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to create pairing QR');
+      onToast(err instanceof Error ? err.message : 'Could not make a code. Try again.');
     } finally {
       setLoadingQr(false);
     }
@@ -186,16 +201,16 @@ export function SettingsSheet({
           await sub.unsubscribe();
         }
         setPushSubscribed(false);
-        onToast('Push notifications disabled');
+        onToast('Notifications are off');
       } else {
         const perm = await Notification.requestPermission();
         if (perm !== 'granted') {
-          onToast('Notification permission denied');
+          onToast('This browser does not allow notifications for AI-Collab.');
           return;
         }
         const { publicKey, enabled } = await api.getPushVapidKey();
         if (!enabled || !publicKey) {
-          onToast('Web Push VAPID key not configured on Mac server');
+          onToast('Notifications are not set up on your Mac.');
           return;
         }
         const sub = await reg.pushManager.subscribe({
@@ -204,10 +219,10 @@ export function SettingsSheet({
         });
         await api.subscribePush(sub.toJSON());
         setPushSubscribed(true);
-        onToast('Push notifications enabled');
+        onToast('Notifications are on');
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not update Push subscription');
+      onToast(err instanceof Error ? err.message : 'Could not change that. Try again.');
     } finally {
       setPushBusy(false);
     }
@@ -215,7 +230,7 @@ export function SettingsSheet({
 
   const handleExportMarkdown = async () => {
     if (!activeThreadId) {
-      onToast('Open a thread first to export');
+      onToast('Open a conversation first.');
       return;
     }
     try {
@@ -227,9 +242,9 @@ export function SettingsSheet({
       a.download = `ai-collab-${activeThreadId.slice(0, 8)}.md`;
       a.click();
       URL.revokeObjectURL(url);
-      onToast('Thread exported as Markdown');
+      onToast('Saved as a file');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Export failed');
+      onToast(err instanceof Error ? err.message : 'Could not save it. Try again.');
     }
   };
 
@@ -242,9 +257,9 @@ export function SettingsSheet({
       setCreatedTokenSecret(res.token);
       setNewTokenLabel('');
       await loadTokens();
-      onToast('Automation token created — copy it now');
+      onToast('Key made. Copy it now.');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not create token');
+      onToast(err instanceof Error ? err.message : 'Could not make a key. Try again.');
     }
   };
 
@@ -309,15 +324,16 @@ export function SettingsSheet({
             {/* Theme Preference */}
             <div className="settings-card">
               <span className="field-label">Appearance</span>
-              <div className="segmented-control">
+              <div className="segmented-control" role="group" aria-label="Appearance">
                 {(['system', 'dark', 'light'] as ThemePref[]).map((p) => (
                   <button
                     key={p}
                     type="button"
+                    aria-pressed={themePref === p}
                     className={themePref === p ? 'segmented-btn active' : 'segmented-btn'}
                     onClick={() => onChangeTheme(p)}
                   >
-                    {p.charAt(0).toUpperCase() + p.slice(1)}
+                    {THEME_LABELS[p]}
                   </button>
                 ))}
               </div>
@@ -327,18 +343,21 @@ export function SettingsSheet({
             <div className="settings-card">
               <div className="settings-row">
                 <div>
-                  <div className="option-card-title">Lock-Screen-Safe Push Alerts</div>
+                  <div className="option-card-title">Notifications</div>
                   <div className="option-card-desc">
-                    Generic status alerts only — zero prompt or response text.
+                    {pushSupported
+                      ? 'They only say that something is ready, never what you asked or what the answer was.'
+                      : 'This browser cannot show them. On an iPhone, add AI-Collab to the Home Screen first.'}
                   </div>
                 </div>
                 <button
                   type="button"
                   className={pushSubscribed ? 'btn-secondary' : 'btn-primary'}
                   disabled={!pushSupported || pushBusy}
+                  aria-label={pushSubscribed ? 'Turn off notifications' : 'Turn on notifications'}
                   onClick={() => void handleTogglePush()}
                 >
-                  {pushSubscribed ? 'Disable' : 'Enable Push'}
+                  {pushSubscribed ? 'Turn off' : 'Turn on'}
                 </button>
               </div>
               {pushSubscribed && (
@@ -349,13 +368,13 @@ export function SettingsSheet({
                     onClick={() =>
                       void api
                         .sendTestPush()
-                        .then(() => onToast('Test push sent'))
+                        .then(() => onToast('Sent. It should arrive in a moment.'))
                         .catch((err) =>
-                          onToast(err instanceof Error ? err.message : 'Test push failed')
+                          onToast(err instanceof Error ? err.message : 'Could not send it. Try again.')
                         )
                     }
                   >
-                    Send Test Notification
+                    Send a test
                   </button>
                 </div>
               )}
@@ -364,13 +383,13 @@ export function SettingsSheet({
             {/* Agent Health */}
             <div className="settings-card">
               <div className="settings-row">
-                <span className="option-card-title">Agent Status</span>
+                <span className="option-card-title">Your agents</span>
                 <button
                   type="button"
                   className="pill-btn"
-                  onClick={() => void onRefreshHealth().then(() => onToast('Health refreshed'))}
+                  onClick={() => void onRefreshHealth().then(() => onToast('Checked again'))}
                 >
-                  Refresh
+                  Check again
                 </button>
               </div>
               {setUp.map((h) => {
@@ -380,10 +399,10 @@ export function SettingsSheet({
                     <span className="agent-status-name">
                       <AgentMark agentId={h.provider} />
                       <strong>{AGENT_META[h.provider].name}</strong>
-                      <span className="option-card-desc">{h.transport}</span>
+                      <span className="option-card-desc">{TRANSPORT_WORDS[h.transport]}</span>
                     </span>
                     <span className="role-pill">
-                      {badge.badgeText ?? (h.ready ? 'Ready' : 'Offline')}
+                      {badge.badgeText ?? (h.ready ? 'Ready' : 'Not ready')}
                     </span>
                     {h.detail && h.transport !== 'mock' && (
                       <span className="option-card-desc">{h.detail}</span>
@@ -419,14 +438,14 @@ export function SettingsSheet({
                 disabled={!activeThreadId}
                 onClick={() => void handleExportMarkdown()}
               >
-                Export Thread (.md)
+                Save this conversation as a file
               </button>
               <button
                 type="button"
                 className="btn-danger"
                 onClick={() => void onSignOut()}
               >
-                Sign Out &amp; Wipe Cache
+                Sign out
               </button>
             </div>
           </>
@@ -437,9 +456,9 @@ export function SettingsSheet({
             <div className="settings-card">
               <div className="settings-row">
                 <div>
-                  <div className="option-card-title">Continue on Phone</div>
+                  <div className="option-card-title">Use it on your phone</div>
                   <div className="option-card-desc">
-                    Generate a 5-minute single-use QR code &amp; 6-digit PIN.
+                    Makes a QR code and a PIN. They work once, for five minutes.
                   </div>
                 </div>
                 <button
@@ -448,7 +467,7 @@ export function SettingsSheet({
                   disabled={loadingQr}
                   onClick={() => void handleGenerateQr()}
                 >
-                  {loadingQr ? 'Generating…' : 'Generate QR / PIN'}
+                  {loadingQr ? 'One moment…' : 'Make a code'}
                 </button>
               </div>
 
@@ -456,12 +475,16 @@ export function SettingsSheet({
                 <div className="qr-preview-box">
                   <img
                     src={qrDataUrl}
-                    alt="Scan to pair phone with AI-Collab"
+                    alt="QR code to scan with your phone"
                     className="qr-preview-img"
                   />
                   <div className="pin-display">{pairingOffer.pin}</div>
                   <span className="option-card-desc">
-                    Expires {new Date(pairingOffer.expiresAt).toLocaleTimeString()}
+                    Works until{' '}
+                    {new Date(pairingOffer.expiresAt).toLocaleTimeString([], {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
                   </span>
                 </div>
               )}
@@ -469,25 +492,28 @@ export function SettingsSheet({
 
             <div className="settings-card">
               <div className="settings-row">
-                <span className="option-card-title">Paired Devices ({sessions.length})</span>
+                <span className="option-card-title">Connected devices ({sessions.length})</span>
                 {sessions.length > 0 && (
                   <button
                     type="button"
                     className="pill-btn"
                     onClick={() =>
-                      void api.revokeAllSessions().then(() => {
-                        onToast('All sessions revoked');
-                        void loadDevices();
-                      })
+                      void api
+                        .revokeAllSessions()
+                        .then(() => {
+                          onToast('All devices are signed out');
+                          void loadDevices();
+                        })
+                        .catch(() => onToast(NOT_CHANGED))
                     }
                   >
-                    Revoke All
+                    Sign out all
                   </button>
                 )}
               </div>
 
               {sessions.length === 0 ? (
-                <span className="option-card-desc">No active paired sessions found.</span>
+                <span className="option-card-desc">No device is connected.</span>
               ) : (
                 sessions.map((s) => (
                   <div key={s.id} className="settings-row">
@@ -503,12 +529,15 @@ export function SettingsSheet({
                     <button
                       type="button"
                       className="icon-btn"
-                      aria-label={`Revoke ${s.deviceLabel}`}
+                      aria-label={`Sign out ${s.deviceLabel}`}
                       onClick={() =>
-                        void api.revokeSession(s.id).then(() => {
-                          onToast('Session revoked');
-                          void loadDevices();
-                        })
+                        void api
+                          .revokeSession(s.id)
+                          .then(() => {
+                            onToast('Signed out');
+                            void loadDevices();
+                          })
+                          .catch(() => onToast(NOT_CHANGED))
                       }
                     >
                       <TrashIcon />
@@ -523,30 +552,31 @@ export function SettingsSheet({
         {tab === 'tokens' && (
           <>
             <div className="settings-card">
-              <div className="option-card-title">iOS Action Button / Shortcuts Tokens</div>
+              <div className="option-card-title">Ask from the Shortcuts app</div>
               <div className="option-card-desc">
-                Scoped exclusively to <code>POST /api/shortcuts/ask</code> (thread/run creation
-                only — never admin, export, or revocation).
+                Make a key for an iPhone shortcut or the Action button. With it a shortcut can ask a
+                question, and nothing else.
               </div>
 
               <form onSubmit={handleCreateToken} className="drawer-new-row">
                 <input
                   type="text"
                   className="field-input"
-                  placeholder="e.g. iPhone Action Button"
+                  aria-label="Name for the new key"
+                  placeholder="For example: Action button"
                   maxLength={60}
                   value={newTokenLabel}
                   onChange={(e) => setNewTokenLabel(e.target.value)}
                   required
                 />
                 <button type="submit" className="btn-primary">
-                  Create
+                  Make a key
                 </button>
               </form>
 
               {createdTokenSecret && (
                 <div className="field-group">
-                  <span className="field-label">Copy Token (shown once)</span>
+                  <span className="field-label">Your new key. It is shown only once.</span>
                   <div className="token-secret-box">{createdTokenSecret}</div>
                   <button
                     type="button"
@@ -554,27 +584,26 @@ export function SettingsSheet({
                     onClick={() =>
                       void navigator.clipboard
                         ?.writeText(createdTokenSecret)
-                        .then(() => onToast('Token copied'))
+                        .then(() => onToast('Copied'))
                     }
                   >
                     <CopyIcon />
-                    Copy Bearer Token
+                    Copy the key
                   </button>
                 </div>
               )}
             </div>
 
             <div className="settings-card">
-              <span className="option-card-title">Active Tokens ({tokens.length})</span>
+              <span className="option-card-title">Keys ({tokens.length})</span>
               {tokens.length === 0 ? (
-                <span className="option-card-desc">No automation tokens created yet.</span>
+                <span className="option-card-desc">There are no keys yet.</span>
               ) : (
                 tokens.map((t) => (
                   <div key={t.id} className="settings-row">
                     <div>
                       <div className="option-card-title">{t.label}</div>
                       <div className="option-card-desc">
-                        {t.scopes.join(', ')} ·{' '}
                         {t.lastUsedAt
                           ? `Last used ${formatRelativeTime(t.lastUsedAt)}`
                           : 'Never used'}
@@ -583,12 +612,15 @@ export function SettingsSheet({
                     <button
                       type="button"
                       className="icon-btn"
-                      aria-label={`Revoke ${t.label}`}
+                      aria-label={`Delete ${t.label}`}
                       onClick={() =>
-                        void api.revokeToken(t.id).then(() => {
-                          onToast('Token revoked');
-                          void loadTokens();
-                        })
+                        void api
+                          .revokeToken(t.id)
+                          .then(() => {
+                            onToast('Deleted. Shortcuts with this key no longer work.');
+                            void loadTokens();
+                          })
+                          .catch(() => onToast(NOT_CHANGED))
                       }
                     >
                       <TrashIcon />

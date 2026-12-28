@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ProfileRecord,
   ProviderHealth,
@@ -73,40 +73,40 @@ export function ThreadDrawer({
     }
   });
 
+  // Over the conversation the list behaves like a sheet: it takes the focus and gives it back.
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const drawer = drawerRef.current;
+    const opener = document.activeElement;
+    closeButtonRef.current?.focus();
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape);
+      const now = document.activeElement;
+      const movedOn = now && now !== document.body && !drawer?.contains(now);
+      if (!movedOn && opener instanceof HTMLElement) opener.focus();
+    };
+  }, [open, onClose]);
+
   const projectProfiles = useMemo(
     () => profiles.filter((p) => p.kind === 'project'),
     [profiles]
   );
 
-  const visibleThreads = useMemo(() => {
-    const filtered =
-      filter === 'active'
-        ? threads.filter(
-            (t) =>
-              t.unreadCount > 0 ||
-              isRunActive(t.activeRunStatus) ||
-              t.hasPendingDecision ||
-              t.activeRunStatus === 'paused_on_error'
-          )
-        : threads;
-
-    return filtered.slice().sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return b.updatedAt - a.updatedAt;
-    });
-  }, [threads, filter]);
-
-  const activeAttentionCount = useMemo(
-    () =>
-      threads.filter(
-        (t) =>
-          t.unreadCount > 0 ||
-          isRunActive(t.activeRunStatus) ||
-          t.hasPendingDecision ||
-          t.activeRunStatus === 'paused_on_error'
-      ).length,
-    [threads]
+  // The open conversation is on screen, so nothing in it is new.
+  const unread = (t: ThreadSummary) => t.unreadCount > 0 && t.id !== activeThreadId;
+  const attention = threads.filter(
+    (t) => unread(t) || isRunActive(t.activeRunStatus) || t.hasPendingDecision
   );
+  const visibleThreads = (filter === 'active' ? attention : threads).slice().sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return b.updatedAt - a.updatedAt;
+  });
 
   const healthByProvider = useMemo(() => {
     const map = new Map(providers.map((p) => [p.provider, p]));
@@ -132,8 +132,13 @@ export function ThreadDrawer({
         aria-hidden="true"
       />
       <aside
+        ref={drawerRef}
         className={open ? 'thread-drawer open' : 'thread-drawer'}
-        aria-label="Threads"
+        aria-label="Conversations"
+        onBlur={(e) => {
+          const next = e.relatedTarget;
+          if (open && next && !e.currentTarget.contains(next)) onClose();
+        }}
       >
         <div className="drawer-header">
           <div className="brand-lockup">
@@ -147,10 +152,11 @@ export function ThreadDrawer({
             <span>AI-Collab</span>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             className="icon-btn mobile-only"
             onClick={onClose}
-            aria-label="Close drawer"
+            aria-label="Close conversations"
           >
             <CloseIcon />
           </button>
@@ -167,27 +173,27 @@ export function ThreadDrawer({
               }}
             >
               <PlusIcon />
-              New Thread
+              New conversation
             </button>
           </div>
 
           {projectProfiles.length > 0 && (
             <select
-              aria-label="Project profile for new thread"
+              aria-label="Background notes for the new conversation"
               className="profile-select-inline"
               value={newThreadProfileId}
               onChange={(e) => setNewThreadProfileId(e.target.value)}
             >
-              <option value="">No project profile</option>
+              <option value="">No background notes</option>
               {projectProfiles.map((p) => (
                 <option key={p.id} value={p.id}>
-                  Profile: {p.name}
+                  Notes: {p.name}
                 </option>
               ))}
             </select>
           )}
 
-          <div className="segmented-control" role="tablist" aria-label="Filter threads">
+          <div className="segmented-control" role="tablist" aria-label="Which conversations to show">
             <button
               type="button"
               role="tab"
@@ -204,8 +210,8 @@ export function ThreadDrawer({
               className={filter === 'active' ? 'segmented-btn active' : 'segmented-btn'}
               onClick={() => setFilter('active')}
             >
-              Active / Unread
-              {activeAttentionCount > 0 ? ` (${activeAttentionCount})` : ''}
+              Active or new
+              {attention.length > 0 ? ` (${attention.length})` : ''}
             </button>
           </div>
         </div>
@@ -214,12 +220,12 @@ export function ThreadDrawer({
           {visibleThreads.length === 0 ? (
             <div className="settings-card">
               <div className="option-card-title">
-                {filter === 'active' ? 'All caught up' : 'No threads yet'}
+                {filter === 'active' ? 'All caught up' : 'No conversations yet'}
               </div>
               <div className="option-card-desc">
                 {filter === 'active'
-                  ? 'No unread, running, or pending-decision threads.'
-                  : `Start a new thread to ask ${joinNames(
+                  ? 'Nothing is new, running or waiting for you.'
+                  : `Start one to ask ${joinNames(
                       agents.map((id) => AGENT_META[id].name),
                       'or'
                     )}.`}
@@ -263,9 +269,14 @@ export function ThreadDrawer({
                           value={editingTitle}
                           onChange={(e) => setEditingTitle(e.target.value)}
                           onBlur={() => commitRename(thread.id)}
+                          onKeyDown={(e) => {
+                            if (e.key !== 'Escape') return;
+                            e.stopPropagation();
+                            setEditingId(null);
+                          }}
                           autoFocus
                           maxLength={120}
-                          aria-label="Rename thread"
+                          aria-label="Rename conversation"
                         />
                       </form>
                     ) : (
@@ -277,22 +288,40 @@ export function ThreadDrawer({
                           onClose();
                         }}
                       >
-                        {thread.unreadCount > 0 && (
-                          <span className="unread-dot" aria-label="Unread updates" />
+                        {unread(thread) && (
+                          <span className="unread-dot" role="img" aria-label="New" />
                         )}
                         <span className="thread-item-title">
-                          {thread.title || 'Untitled Thread'}
+                          {thread.title || 'Untitled conversation'}
                         </span>
                       </button>
                     )}
+                  </div>
 
+                  <div className="thread-item-meta">
+                    <span>{formatRelativeTime(thread.updatedAt)}</span>
+                    {thread.activeRunStatus === 'waiting_steer' ? (
+                      <span className="status-chip decision">Check the plan</span>
+                    ) : (
+                      isRunActive(thread.activeRunStatus) &&
+                      thread.activeRunStatus !== 'paused_on_error' && (
+                        <span className="status-chip running">Running</span>
+                      )
+                    )}
+                    {thread.hasPendingDecision && (
+                      <span className="status-chip decision">Your decision</span>
+                    )}
+                    {thread.activeRunStatus === 'paused_on_error' && (
+                      <span className="status-chip paused">Paused</span>
+                    )}
+                    {unread(thread) && <span>New</span>}
                     {!isEditing && (
                       <div className="thread-item-actions">
                         <button
                           type="button"
                           className="icon-btn icon-btn-sm"
                           onClick={() => onPinThread(thread)}
-                          aria-label={thread.pinned ? 'Unpin thread' : 'Pin thread'}
+                          aria-label={thread.pinned ? 'Unpin conversation' : 'Pin conversation'}
                           title={thread.pinned ? 'Unpin' : 'Pin'}
                         >
                           <PinIcon filled={thread.pinned} />
@@ -304,7 +333,7 @@ export function ThreadDrawer({
                             setEditingId(thread.id);
                             setEditingTitle(thread.title);
                           }}
-                          aria-label="Rename thread"
+                          aria-label="Rename conversation"
                           title="Rename"
                         >
                           <EditIcon />
@@ -313,31 +342,13 @@ export function ThreadDrawer({
                           type="button"
                           className="icon-btn icon-btn-sm"
                           onClick={() => onDeleteThread(thread)}
-                          aria-label="Delete thread"
+                          aria-label="Delete conversation"
                           title="Delete"
                         >
                           <TrashIcon />
                         </button>
                       </div>
                     )}
-                  </div>
-
-                  <div className="thread-item-meta">
-                    <span>{formatRelativeTime(thread.updatedAt)}</span>
-                    {thread.activeRunStatus === 'waiting_steer' ? (
-                      <span className="status-chip decision">Check the plan</span>
-                    ) : (
-                      isRunActive(thread.activeRunStatus) && (
-                        <span className="status-chip running">Running</span>
-                      )
-                    )}
-                    {thread.hasPendingDecision && (
-                      <span className="status-chip decision">Needs Decision</span>
-                    )}
-                    {thread.activeRunStatus === 'paused_on_error' && (
-                      <span className="status-chip paused">Paused</span>
-                    )}
-                    {thread.unreadCount > 0 && <span>{thread.unreadCount} new</span>}
                   </div>
                 </div>
               );
@@ -354,13 +365,13 @@ export function ThreadDrawer({
               onClose();
             }}
           >
-            Context Profiles ({profiles.length})
+            About you and your projects
           </button>
 
           {showA2hs && (
             <div className="ios-a2hs-tip">
               <div className="ios-a2hs-tip-head">
-                <span>Install on iPhone</span>
+                <span>Put it on your Home Screen</span>
                 <button
                   type="button"
                   className="card-action-btn"
@@ -377,8 +388,8 @@ export function ThreadDrawer({
                 </button>
               </div>
               <span>
-                Tap Safari&apos;s Share button, then <strong>Add to Home Screen</strong> for full
-                standalone mode &amp; push alerts.
+                Tap Safari&apos;s Share button, then <strong>Add to Home Screen</strong>. It opens
+                like an app and can send you notifications.
               </span>
             </div>
           )}

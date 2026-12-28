@@ -39,7 +39,7 @@ export function TopBar({
         type="button"
         className="icon-btn mobile-only"
         onClick={onOpenDrawer}
-        aria-label="Open threads drawer"
+        aria-label="Open conversations"
       >
         <MenuIcon />
       </button>
@@ -70,7 +70,7 @@ export function TopBar({
           type="button"
           className="pill-btn desktop-only"
           onClick={onOpenPhoneQr}
-          aria-label="Continue on Phone QR"
+          aria-label="Continue on your phone"
         >
           <PhoneQrIcon />
           <span>Phone</span>

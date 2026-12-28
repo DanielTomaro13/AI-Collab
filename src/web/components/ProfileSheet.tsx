@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
 import { api } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';
+import { SwitchRow } from './Choices.js';
 import { CloseIcon, TrashIcon } from './Icons.js';
 
 interface ProfileSheetProps {
@@ -9,6 +10,7 @@ interface ProfileSheetProps {
   profiles: ProfileRecord[];
   activeThreadProfileId: string | null;
   activeThreadUseUserProfile: boolean;
+  hasConversation: boolean;
   onClose: () => void;
   onProfilesChanged: () => Promise<void>;
   onUpdateThreadProfile: (profileId: string | null, useUserProfile: boolean) => Promise<void>;
@@ -20,6 +22,7 @@ export function ProfileSheet({
   profiles,
   activeThreadProfileId,
   activeThreadUseUserProfile,
+  hasConversation,
   onClose,
   onProfilesChanged,
   onUpdateThreadProfile,
@@ -58,19 +61,19 @@ export function ProfileSheet({
           name: name.trim(),
           contentMd: contentMd.slice(0, maxChars),
         });
-        onToast('Profile updated');
+        onToast('Saved');
       } else {
         await api.createProfile({
           name: name.trim(),
           kind,
           contentMd: contentMd.slice(0, maxChars),
         });
-        onToast('Profile created');
+        onToast('Saved');
       }
       resetForm();
       await onProfilesChanged();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to save profile');
+      onToast(err instanceof Error ? err.message : 'Could not save that. Try again.');
     } finally {
       setSaving(false);
     }
@@ -80,10 +83,10 @@ export function ProfileSheet({
     try {
       await api.deleteProfile(id);
       if (editingId === id) resetForm();
-      onToast('Profile deleted');
+      onToast('Deleted');
       await onProfilesChanged();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to delete profile');
+      onToast(err instanceof Error ? err.message : 'Could not delete that. Try again.');
     }
   };
 
@@ -104,48 +107,44 @@ export function ProfileSheet({
     >
       <div className="sheet-header">
         <h2 id="profile-sheet-title" className="sheet-title">
-          Context Profiles
+          About you and your projects
         </h2>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close profiles">
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
           <CloseIcon />
         </button>
       </div>
 
       <div className="sheet-body">
         <p className="option-card-desc">
-          Stored strictly inside your local AI-Collab SQLite DB—zero leakage into standalone Claude,
-          Grok, Antigravity or ChatGPT apps.
+          Short notes the agents read together with your messages. They are kept on your Mac and are
+          not saved in your Claude, Grok, Antigravity or ChatGPT account settings.
         </p>
 
-        {/* Active Thread Binding */}
-        <div className="settings-card">
-          <div className="field-label">Active Thread Context</div>
-          <label className="settings-row">
-            <span>Include User Default Profile</span>
-            <input
-              type="checkbox"
+        {hasConversation && (
+          <div className="settings-card">
+            <h3 className="card-heading">In this conversation</h3>
+            <SwitchRow
+              title="Use the notes about me"
               checked={activeThreadUseUserProfile}
-              onChange={(e) =>
-                void onUpdateThreadProfile(activeThreadProfileId, e.target.checked)
-              }
+              onChange={(on) => void onUpdateThreadProfile(activeThreadProfileId, on)}
             />
-          </label>
-          <select
-            aria-label="Project profile for current thread"
-            className="field-input"
-            value={activeThreadProfileId ?? ''}
-            onChange={(e) =>
-              void onUpdateThreadProfile(e.target.value || null, activeThreadUseUserProfile)
-            }
-          >
-            <option value="">No project profile attached</option>
-            {projectProfiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </div>
+            <select
+              aria-label="Project notes for this conversation"
+              className="field-input"
+              value={activeThreadProfileId ?? ''}
+              onChange={(e) =>
+                void onUpdateThreadProfile(e.target.value || null, activeThreadUseUserProfile)
+              }
+            >
+              <option value="">No project notes</option>
+              {projectProfiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Existing Profiles */}
         {profiles.length > 0 && (
@@ -156,7 +155,7 @@ export function ProfileSheet({
                   <div>
                     <div className="option-card-title">{p.name}</div>
                     <span className="role-pill">
-                      {p.kind === 'user_default' ? 'User Default' : 'Project Brief'}
+                      {p.kind === 'user_default' ? 'About you' : 'Project'}
                     </span>
                   </div>
                   <div className="top-bar-actions">
@@ -181,7 +180,7 @@ export function ProfileSheet({
         {/* Create / Edit Form */}
         <form onSubmit={handleSave} className="settings-card">
           <div className="option-card-title">
-            {editingId ? 'Edit Profile' : 'New Profile'}
+            {editingId ? 'Edit notes' : 'New notes'}
           </div>
 
           <div className="field-group">
@@ -193,7 +192,7 @@ export function ProfileSheet({
               type="text"
               className="field-input"
               maxLength={80}
-              placeholder="e.g. Personal Preferences or AI-Collab Repo"
+              placeholder="For example: My online shop"
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
@@ -202,21 +201,23 @@ export function ProfileSheet({
 
           {!editingId && (
             <div className="field-group">
-              <span className="field-label">Kind</span>
+              <span className="field-label">What are they about?</span>
               <div className="segmented-control">
                 <button
                   type="button"
+                  aria-pressed={kind === 'project'}
                   className={kind === 'project' ? 'segmented-btn active' : 'segmented-btn'}
                   onClick={() => setKind('project')}
                 >
-                  Project (4k)
+                  A project
                 </button>
                 <button
                   type="button"
+                  aria-pressed={kind === 'user_default'}
                   className={kind === 'user_default' ? 'segmented-btn active' : 'segmented-btn'}
                   onClick={() => setKind('user_default')}
                 >
-                  User Default (2k)
+                  Me
                 </button>
               </div>
             </div>
@@ -224,7 +225,7 @@ export function ProfileSheet({
 
           <div className="field-group">
             <div className="field-label">
-              <span>Context Markdown</span>
+              <span>Notes</span>
               <span>
                 {contentMd.length} / {maxChars}
               </span>
@@ -232,7 +233,8 @@ export function ProfileSheet({
             <textarea
               className="field-textarea"
               maxLength={maxChars}
-              placeholder="Concise stack, preferences, constraints..."
+              aria-label="Notes"
+              placeholder="What the agents should always know"
               value={contentMd}
               onChange={(e) => setContentMd(e.target.value)}
               required
@@ -241,11 +243,11 @@ export function ProfileSheet({
 
           <div className="turn-followups">
             <button type="submit" className="btn-primary" disabled={saving}>
-              {saving ? 'Saving…' : editingId ? 'Update Profile' : 'Create Profile'}
+              {saving ? 'Saving…' : 'Save'}
             </button>
             {editingId && (
               <button type="button" className="btn-secondary" onClick={resetForm}>
-                Cancel Edit
+                Cancel
               </button>
             )}
           </div>

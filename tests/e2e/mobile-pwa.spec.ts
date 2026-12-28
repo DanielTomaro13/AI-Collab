@@ -103,7 +103,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expect(askGrokBtn).toBeVisible();
 
     // 3. Segmented `All / Agent` tabs on Parallel turn
-    const parallelTabs = feed.getByRole('tablist', { name: 'Filter parallel responses' });
+    const parallelTabs = feed.getByRole('tablist', { name: 'Whose answers to show' });
     await expect(parallelTabs.getByRole('tab', { name: /^All/i })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -143,7 +143,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await debateStrip.click();
     await expect(debateStrip).toHaveAttribute('aria-expanded', 'true');
 
-    const councilTabs = feed.getByRole('tablist', { name: 'Filter council agents' });
+    const councilTabs = feed.getByRole('tablist', { name: 'Whose texts to show' });
     await expect(councilTabs).toBeVisible();
     await councilTabs.getByRole('tab', { name: /Grok/i }).click();
     await expect(councilTabs.getByRole('tab', { name: /Grok/i })).toHaveAttribute(
@@ -160,7 +160,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.getByRole('button', { name: 'Open Room Brief' }).click();
     const briefDialog = page.locator('dialog[aria-labelledby="brief-sheet-title"]');
     await expect(briefDialog).toBeVisible();
-    const briefTextarea = briefDialog.getByRole('textbox', { name: 'Room Brief Markdown' });
+    const briefTextarea = briefDialog.getByRole('textbox', { name: 'Room Brief' });
     await expect(briefTextarea).toHaveValue(/Locked Decisions/i);
     await briefDialog.getByRole('button', { name: 'Save Brief' }).click();
     await expect(briefDialog).toBeHidden();
@@ -204,7 +204,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
       page.getByRole('button', { name: 'Send prompt' }),
       page.getByRole('button', { name: 'Open Room Brief' }),
       page.getByRole('button', { name: 'Open Settings' }),
-      page.getByRole('button', { name: 'Open threads drawer' }),
+      page.getByRole('button', { name: 'Open conversations' }),
     ];
 
     for (const locator of tapTargets) {
@@ -251,7 +251,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.goto('/');
 
     await expect(page.getByRole('heading', { name: 'Just ask' })).toBeVisible();
-    await expect(page.getByText('Just ask — Auto picks the best model or coordinates the team.')).toBeVisible();
+    await expect(page.getByText('Auto picks the best agent for your question, or puts the whole team on it.')).toBeVisible();
     await expect(page.locator('button.mode-pill-btn')).toContainText('Auto');
     await expect(page.getByRole('group', { name: 'Select AI agents' })).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveAttribute(
@@ -348,7 +348,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await stubProviderHealth(page, []);
     await page.goto('/');
     await expect(page.locator('button.mode-pill-btn')).toBeEnabled();
-    await expect(page.getByRole('status').filter({ hasText: /No providers are ready/i })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /No agent is ready/ })).toBeVisible();
     await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
     await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
     await expectNoHorizontalOverflow(page);

@@ -104,7 +104,7 @@ describe('"I\'ve logged in, try again"', () => {
         onDraftChange: () => {},
         onOpenModeSheet: () => {},
         onSend: async () => true,
-        onSteer: async () => {},
+        onSteer: async () => true,
         onStopRun: () => {},
         onReconnectProvider,
         onToast: () => {},

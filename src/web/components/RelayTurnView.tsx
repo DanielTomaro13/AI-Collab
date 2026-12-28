@@ -6,6 +6,7 @@ import type {
   RunRecord,
 } from '../../shared/types.js';
 import { AGENT_META } from '../lib/format.js';
+import { plainDetail } from '../lib/readable.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 
@@ -63,11 +64,11 @@ export function RelayTurnView({
       {run.status === 'paused_on_error' && (
         <div className="relay-paused-bar" role="alert">
           <div className="option-card-title">
-            Relay paused on error{run.errorMessage ? `: ${run.errorMessage}` : ''}
+            This step did not work
           </div>
           <div className="option-card-desc">
-            Retry the failed step or skip it and hand off the previous step&apos;s output to the
-            next agent.
+            {plainDetail(run.errorMessage)} Retry it, or leave it out and go on with what the step
+            before it wrote.
           </div>
           <div className="relay-paused-actions">
             <button
@@ -75,14 +76,14 @@ export function RelayTurnView({
               className="btn-primary"
               onClick={() => onResumeRelay(run.id, 'retry')}
             >
-              Retry Step
+              Retry this step
             </button>
             <button
               type="button"
               className="btn-secondary"
               onClick={() => onResumeRelay(run.id, 'skip')}
             >
-              Skip &amp; Continue
+              Leave it out
             </button>
           </div>
         </div>

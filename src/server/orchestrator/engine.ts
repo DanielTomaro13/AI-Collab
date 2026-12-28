@@ -3884,7 +3884,7 @@ export class OrchestrationEngine {
     if (participants.length === 0) {
       await this.finalizeRunAndPostProcess(handle, 'failed', {
         errorCode: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        errorMessage: 'No healthy providers remain for this collaborative run.',
+        errorMessage: 'No agent is ready to work in the team.',
       });
       return;
     }
@@ -4686,7 +4686,7 @@ export class OrchestrationEngine {
     if (healthy.length < 2) {
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'Escalating to a collaborative team needs at least two healthy providers.',
+        message: 'A team needs at least two agents that are ready.',
         status: 422,
         retryable: false,
         actionHint: getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),

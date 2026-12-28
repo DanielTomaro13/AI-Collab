@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type {
   AttachmentInput,
   CouncilConfig,
@@ -231,7 +232,7 @@ function addActivity(message: MessageRecord, activity?: ToolActivity, citation?:
 }
 
 const TAILSCALE_HTTPS_ACCESS_HINT =
-  'Open the Tailscale HTTPS URL for this Mac (https://<your-mac>.<your-tailnet>.ts.net) instead of http://127.0.0.1:8787. This origin is missing Tailscale-User-Login, so pairing cannot succeed here.';
+  'Open the Tailscale address of your Mac instead: https://<your-mac>.<your-tailnet>.ts.net.';
 
 export function App() {
   // Auth state
@@ -267,6 +268,7 @@ export function App() {
   const [providers, setProviders] = useState<ProviderHealth[]>([]);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [servingOfflineCache, setServingOfflineCache] = useState(false);
+  const [threadLoad, setThreadLoad] = useState<'loading' | 'ready' | 'failed'>('ready');
   const [access, setAccess] = useState<AccessOverview | null>(null);
   const [accessFailed, setAccessFailed] = useState(false);
   const [usage, setUsage] = useState<UsageOverview | null>(null);
@@ -296,6 +298,7 @@ export function App() {
   // Connection & UI Sheets
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
@@ -316,6 +319,12 @@ export function App() {
   const healthDefaultsAppliedRef = useRef(false);
   const escalateLockRef = useRef(false);
   const activeRunRef = useRef<RunRecord | null>(null);
+  const latestSeqRef = useRef(0);
+  /** The conversation whose content is on screen, which can lag behind the address. */
+  const shownThreadIdRef = useRef<string | null>(null);
+  /** True while the content on screen came from this device instead of the Mac. */
+  const staleSnapshotRef = useRef(false);
+  const readUpToRef = useRef<{ threadId: string; seq: number } | null>(null);
   const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const shellReloadLockRef = useRef(false);
   /** Resolves to false when the latest change to a conversation's choices could not be saved. */
@@ -323,7 +332,14 @@ export function App() {
   const providersRef = useRef<ProviderHealth[]>([]);
   providersRef.current = providers;
   activeThreadIdRef.current = activeThreadId;
+  latestSeqRef.current = latestSeq;
   const mode = intentToRunMode(intent);
+
+  // An open sheet covers everything outside it, so messages are shown inside it meanwhile.
+  const [toastHost, setToastHost] = useState<Element | null>(null);
+  useEffect(() => {
+    setToastHost(document.querySelector('dialog[open]'));
+  });
 
   const pushToast = useCallback(
     (message: string, opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }) => {
@@ -537,8 +553,8 @@ export function App() {
   );
 
   // Initial Auth + QR Fragment Exchange
-  const checkAuthAndBootstrap = useCallback(async () => {
-    setAuthLoading(true);
+  const checkAuthAndBootstrap = useCallback(async (quiet = false) => {
+    if (!quiet) setAuthLoading(true);
     setAuthAccessError(null);
     try {
       // Check #token=... QR pairing fragment and strip immediately from URL/history
@@ -556,7 +572,7 @@ export function App() {
           await api.pairWithToken(token);
         } catch (err) {
           setPairingError(
-            err instanceof Error ? err.message : 'QR pairing token invalid or expired.'
+            err instanceof Error ? err.message : 'This code is no longer valid. Make a new one on your Mac.'
           );
         } finally {
           setPairingInProgress(false);
@@ -596,15 +612,25 @@ export function App() {
   }, [checkAuthAndBootstrap]);
 
   // Refresh threads, providers, profiles
+  const refreshCountRef = useRef(0);
   const refreshThreads = useCallback(async () => {
+    refreshCountRef.current += 1;
+    const count = refreshCountRef.current;
     try {
       const list = await api.listThreads();
+      // An answer from before the connection was lost says nothing about now
+      if (count !== refreshCountRef.current) return;
       setThreads(list);
-      setServingOfflineCache(false);
+      setServingOfflineCache(staleSnapshotRef.current);
+      if (!activeThreadIdRef.current) setConnectionState('connected');
       void saveCachedThreadsList(list);
 
-      // Update app badge with total unread count
-      const totalUnread = list.reduce((sum, t) => sum + (t.unreadCount || 0), 0);
+      // Update app badge with total unread count, without the conversation that is being read
+      const readingId = document.visibilityState === 'visible' ? activeThreadIdRef.current : null;
+      const totalUnread = list.reduce(
+        (sum, t) => sum + (t.id === readingId ? 0 : t.unreadCount || 0),
+        0
+      );
       if (typeof navigator !== 'undefined' && 'setAppBadge' in navigator) {
         const nav = navigator as Navigator & {
           setAppBadge?: (n?: number) => Promise<void>;
@@ -616,7 +642,13 @@ export function App() {
           void nav.clearAppBadge?.().catch(() => {});
         }
       }
-    } catch {
+    } catch (err) {
+      if (count !== refreshCountRef.current) return;
+      // In a conversation the event stream reports the connection.
+      const noAnswer = !(err instanceof ApiClientError) || err.status === 0;
+      if (noAnswer && !activeThreadIdRef.current) {
+        setConnectionState(navigator.onLine ? 'unreachable' : 'offline');
+      }
       const cached = await loadCachedThreadsList();
       if (cached) {
         setThreads(cached);
@@ -737,6 +769,11 @@ export function App() {
     async (threadId: string): Promise<number> => {
       try {
         const data = await api.getThread(threadId);
+        // The owner may have moved on to another conversation meanwhile.
+        if (activeThreadIdRef.current !== threadId) return data.latestSeq;
+        shownThreadIdRef.current = threadId;
+        staleSnapshotRef.current = false;
+        setThreadLoad('ready');
         setActiveThread(data.thread);
         setRuns((data.runs ?? []).map(normalizeRunRecord));
         setRounds(data.rounds ?? []);
@@ -772,6 +809,7 @@ export function App() {
           latestSeq: data.latestSeq,
         });
 
+        readUpToRef.current = { threadId, seq: data.latestSeq };
         if (data.latestSeq > data.thread.lastReadSeq) {
           void api.markThreadRead(threadId, data.latestSeq).catch(() => {});
           setThreads((prev) =>
@@ -782,12 +820,20 @@ export function App() {
         }
         return data.latestSeq;
       } catch (err) {
+        if (activeThreadIdRef.current !== threadId) return 0;
         if (err instanceof ApiClientError && err.status === 404) {
           navigateToThread(null, true);
           return 0;
         }
+        // Whatever is on screen by now is newer than the copy on this device.
+        if (shownThreadIdRef.current === threadId) return latestSeqRef.current;
         const cached = await loadCachedThreadSnapshot(threadId);
+        if (activeThreadIdRef.current !== threadId) return 0;
+        staleSnapshotRef.current = true;
+        setPlanWait(null);
+        setThreadLoad(cached ? 'ready' : 'failed');
         if (cached) {
+          shownThreadIdRef.current = threadId;
           setActiveThread(cached.thread);
           setRuns((cached.runs ?? []).map(normalizeRunRecord));
           setRounds(cached.rounds ?? []);
@@ -918,9 +964,6 @@ export function App() {
           }
           if (ev.type === 'run.completed' || ev.type === 'run.interrupted') {
             void refreshThreads();
-            if (activeThreadId) {
-              void api.markThreadRead(activeThreadId, ev.seq).catch(() => {});
-            }
           }
           break;
         }
@@ -1056,7 +1099,7 @@ export function App() {
             typeof p.appliedTo === 'string' &&
             p.appliedTo !== 'queued'
           ) {
-            pushToast(`Steer applied to ${p.appliedTo}`);
+            pushToast('Your note was passed on.');
           }
           break;
         }
@@ -1102,6 +1145,9 @@ export function App() {
           const thread = p.thread as ThreadRecord | undefined;
           if (thread) {
             setActiveThread(thread);
+          } else if (typeof p.title === 'string') {
+            const title = p.title;
+            setActiveThread((prev) => (prev ? { ...prev, title } : prev));
           }
           void refreshThreads();
           break;
@@ -1263,7 +1309,7 @@ export function App() {
           break;
       }
     },
-    [activeThreadId, pushToast, refreshThreads]
+    [pushToast, refreshThreads]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle
@@ -1273,7 +1319,9 @@ export function App() {
       streamRef.current = null;
     }
 
-    if (!canViewApp || !activeThreadId) {
+    if (!canViewApp || !activeThreadId || shownThreadIdRef.current !== activeThreadId) {
+      shownThreadIdRef.current = null;
+      staleSnapshotRef.current = false;
       setActiveThread(null);
       setRuns([]);
       setRounds([]);
@@ -1281,8 +1329,10 @@ export function App() {
       setWorkItems([]);
       setLatestSeq(0);
       setCustomRelay([]);
-      return;
+      setPlanWait(null);
+      setThreadLoad(canViewApp && activeThreadId ? 'loading' : 'ready');
     }
+    if (!canViewApp || !activeThreadId) return;
 
     let cancelled = false;
 
@@ -1298,7 +1348,14 @@ export function App() {
             streamRef.current?.updateSeq(seq);
           });
         },
-        onStateChange: setConnectionState,
+        onStateChange: (state) => {
+          setConnectionState(state);
+          if (state !== 'connected' || !staleSnapshotRef.current) return;
+          staleSnapshotRef.current = false;
+          shownThreadIdRef.current = null;
+          void loadThreadSnapshot(activeThreadId).then((seq) => streamRef.current?.updateSeq(seq));
+          void refreshThreads();
+        },
       });
     });
 
@@ -1307,7 +1364,41 @@ export function App() {
       streamRef.current?.close();
       streamRef.current = null;
     };
-  }, [canViewApp, canUseLiveSession, activeThreadId, loadThreadSnapshot, applySseEvent]);
+  }, [
+    canViewApp,
+    canUseLiveSession,
+    activeThreadId,
+    loadThreadSnapshot,
+    applySseEvent,
+    refreshThreads,
+  ]);
+
+  // Without an open event stream nothing else notices that the connection changed.
+  const offlineStart = Boolean(authStatus?.offlineCache);
+  useEffect(() => {
+    if (!canViewApp || (canUseLiveSession && activeThreadId)) return;
+    const check = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (offlineStart) void checkAuthAndBootstrap(true);
+      else void refreshThreads();
+    };
+    if (!offlineStart) check();
+    window.addEventListener('online', check);
+    window.addEventListener('offline', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.removeEventListener('online', check);
+      window.removeEventListener('offline', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [
+    canViewApp,
+    canUseLiveSession,
+    activeThreadId,
+    offlineStart,
+    checkAuthAndBootstrap,
+    refreshThreads,
+  ]);
 
   // Keep ThreadEventStream sequence synced with snapshot latestSeq
   useEffect(() => {
@@ -1336,6 +1427,33 @@ export function App() {
     return current;
   }, [runs]);
   activeRunRef.current = activeRun;
+
+  // What was on screen when a run ended counts as read, with the events that follow its end.
+  const readableSeq =
+    canUseLiveSession && !activeRun && activeThread?.id === activeThreadId ? latestSeq : 0;
+  useEffect(() => {
+    if (!activeThreadId || readableSeq === 0) return;
+    let timer: number | undefined;
+    const markRead = () => {
+      window.clearTimeout(timer);
+      const done = readUpToRef.current;
+      if (document.visibilityState === 'hidden') return;
+      if (done?.threadId === activeThreadId && done.seq >= readableSeq) return;
+      timer = window.setTimeout(() => {
+        readUpToRef.current = { threadId: activeThreadId, seq: readableSeq };
+        void api
+          .markThreadRead(activeThreadId, readableSeq)
+          .then(() => refreshThreads())
+          .catch(() => {});
+      }, 150);
+    };
+    markRead();
+    document.addEventListener('visibilitychange', markRead);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', markRead);
+    };
+  }, [activeThreadId, readableSeq, refreshThreads]);
 
   useEffect(() => {
     setFullscreenItem(null);
@@ -1494,12 +1612,22 @@ export function App() {
     }
     const exists = chosenAgents.includes(id);
     if (exists && chosenAgents.length === 1) {
-      pushToast('At least 1 agent must remain selected');
+      pushToast('At least one agent has to stay on.');
       return;
     }
     const next = exists ? chosenAgents.filter((a) => a !== id) : [...chosenAgents, id];
     setSelectedAgents(next);
     void persistThreadDefaults({ defaultAgents: next });
+  };
+
+  const showCreatedThread = (thread: ThreadRecord) => {
+    shownThreadIdRef.current = thread.id;
+    setActiveThread(thread);
+    setRuns([]);
+    setRounds([]);
+    setMessages([]);
+    setWorkItems([]);
+    setLatestSeq(0);
   };
 
   const handleCreateThread = async (profileId: string | null) => {
@@ -1514,18 +1642,18 @@ export function App() {
         ...(activeThreadId ? NEW_CONVERSATION : newChoices),
       });
       setNewChoices({ ...NEW_CONVERSATION });
-      setActiveThread(thread);
+      showCreatedThread(thread);
       writeStoredIntent(thread.id, intent);
       navigateToThread(thread.id);
       await refreshThreads();
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not create thread');
+      pushToast(err instanceof Error ? err.message : 'Could not start a conversation. Try again.');
     }
   };
 
   const handleSend = async (prompt: string, attachments: AttachmentInput[]): Promise<boolean> => {
     if (authStatus?.offlineCache && !authStatus.authenticated) {
-      pushToast('Read-only offline cache — reconnect to send a prompt');
+      pushToast('You are offline. You can read, but not send.');
       return false;
     }
     setSending(true);
@@ -1545,8 +1673,11 @@ export function App() {
         });
         targetThreadId = created.id;
         setNewChoices({ ...NEW_CONVERSATION });
-        setActiveThread(created);
+        showCreatedThread(created);
         writeStoredIntent(created.id, intent);
+        // The text moves along, so it is still there if the message cannot be sent.
+        writeDraft(created.id, draft);
+        writeDraft(null, '');
         navigateToThread(created.id);
         void refreshThreads();
       }
@@ -1597,7 +1728,8 @@ export function App() {
 
       const res = await api.startRun(targetThreadId, startInput, generateIdempotencyKey());
 
-      handleDraftChange('');
+      writeDraft(targetThreadId, '');
+      if (activeThreadIdRef.current === targetThreadId) setDraft('');
 
       setRuns((prev) =>
         prev.some((r) => r.id === res.run.id) ? prev : [...prev, normalizeRunRecord(res.run)]
@@ -1608,14 +1740,14 @@ export function App() {
       return true;
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 409 && activeThreadId) {
-        pushToast('Another run is already active — attaching to live stream');
+        pushToast('An answer is already being written here. Send this when it is done.');
         void loadThreadSnapshot(activeThreadId);
       } else if (err instanceof ApiClientError) {
         pushToast(err.actionHint ? `${err.message} — ${err.actionHint}` : err.message, {
           durationMs: 6000,
         });
       } else {
-        pushToast('Failed to send prompt');
+        pushToast('Could not send your message. Try again.');
       }
       return false;
     } finally {
@@ -1623,13 +1755,19 @@ export function App() {
     }
   };
 
-  const handleSteer = async (text: string) => {
-    if (!activeRun) return;
+  const handleSteer = async (text: string): Promise<boolean> => {
+    if (!activeRun) return false;
     try {
-      await api.interjectRun(activeRun.id, text);
-      pushToast('Steer queued');
+      const { appliedTo } = await api.interjectRun(activeRun.id, text);
+      pushToast(
+        appliedTo === 'next_round'
+          ? 'Note saved. The agents see it with your next message.'
+          : 'Note added. The agents see it in the next step.'
+      );
+      return true;
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not queue steer');
+      pushToast(err instanceof Error ? err.message : 'Could not send your note. Try again.');
+      return false;
     }
   };
 
@@ -1637,9 +1775,9 @@ export function App() {
     if (!activeRun) return;
     try {
       await api.stopRun(activeRun.id);
-      pushToast('Stopping active run…');
+      pushToast('Stopping…');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to stop run');
+      pushToast(err instanceof Error ? err.message : 'Could not stop it. Try again.');
     }
   };
 
@@ -1664,14 +1802,14 @@ export function App() {
       setRuns((prev) =>
         prev.some((r) => r.id === res.run.id) ? prev : [...prev, normalizeRunRecord(res.run)]
       );
-      pushToast('Escalated to the team');
+      pushToast('The whole team is working on it now.');
     } catch (err) {
       if (err instanceof ApiClientError) {
         pushToast(err.actionHint ? `${err.message} — ${err.actionHint}` : err.message, {
           durationMs: 6000,
         });
       } else {
-        pushToast(err instanceof Error ? err.message : 'Could not escalate to team');
+        pushToast(err instanceof Error ? err.message : 'Could not ask the team. Try again.');
       }
     } finally {
       escalateLockRef.current = false;
@@ -1694,7 +1832,7 @@ export function App() {
     }, 5000);
     pendingDeleteTimers.current.set(thread.id, timer);
 
-    pushToast(`Deleted "${thread.title || 'Untitled Thread'}"`, {
+    pushToast(`Deleted "${thread.title || 'Untitled conversation'}"`, {
       durationMs: 5000,
       actionLabel: 'Undo',
       onAction: () => {
@@ -1703,7 +1841,7 @@ export function App() {
           window.clearTimeout(t);
           pendingDeleteTimers.current.delete(thread.id);
           setThreads((prev) => [thread, ...prev]);
-          pushToast('Thread restored');
+          pushToast('It is back.');
         }
       },
     });
@@ -1719,7 +1857,7 @@ export function App() {
       setActiveThread(res.thread);
       pushToast('Room Brief saved');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not save brief');
+      pushToast(err instanceof Error ? err.message : 'Could not save the brief. Try again.');
     } finally {
       setBriefSaving(false);
     }
@@ -1735,19 +1873,19 @@ export function App() {
       const res = await api.updateBrief(activeThreadId, merged);
       setPreviousBriefMd(prev);
       setActiveThread(res.thread);
-      pushToast('Applied to Room Brief', {
+      pushToast('Added to the Room Brief', {
         durationMs: 6000,
         actionLabel: 'Undo',
         onAction: () => {
           void api.updateBrief(activeThreadId, prev).then((r) => {
             setActiveThread(r.thread);
             setPreviousBriefMd(null);
-            pushToast('Brief patch undone');
+            pushToast('Taken out again');
           });
         },
       });
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not apply brief patch');
+      pushToast(err instanceof Error ? err.message : 'Could not add that. Try again.');
     }
   };
 
@@ -1772,7 +1910,7 @@ export function App() {
     setAccess(null);
     setUsage(null);
     setNewChoices({ ...NEW_CONVERSATION });
-    pushToast('Signed out and wiped local cache');
+    pushToast('Signed out. Your conversations were removed from this device.');
   };
 
   if (authLoading) {
@@ -1786,7 +1924,7 @@ export function App() {
             width={64}
             height={64}
           />
-          <p className="option-card-desc">Connecting to AI-Collab…</p>
+          <p className="option-card-desc">Connecting to your Mac…</p>
         </div>
       </main>
     );
@@ -1812,6 +1950,46 @@ export function App() {
 
   const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !activeRun);
 
+  const notifications = (
+    <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
+      {showSwUpdateToast && (
+        <div className="toast-item">
+          <span>There is a new version</span>
+          <button
+            type="button"
+            className="toast-action-btn"
+            onClick={() => {
+              if (waitingSw) {
+                waitingSw.postMessage({ type: 'SKIP_WAITING' });
+                return;
+              }
+              window.location.reload();
+            }}
+          >
+            Reload
+          </button>
+        </div>
+      )}
+      {toasts.map((t) => (
+        <div key={t.id} className="toast-item">
+          <span>{t.message}</span>
+          {t.actionLabel && t.onAction && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              onClick={() => {
+                t.onAction?.();
+                setToasts((prev) => prev.filter((item) => item.id !== t.id));
+              }}
+            >
+              {t.actionLabel}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="app-shell">
       <ThreadDrawer
@@ -1820,14 +1998,14 @@ export function App() {
         activeThreadId={activeThreadId}
         profiles={profiles}
         providers={providers}
-        onClose={() => setDrawerOpen(false)}
+        onClose={closeDrawer}
         onSelectThread={(id) => navigateToThread(id)}
         onCreateThread={(profileId) => void handleCreateThread(profileId)}
         onPinThread={(t) =>
           void api
             .updateThread(t.id, { pinned: !t.pinned })
             .then(() => refreshThreads())
-            .catch(() => pushToast('Could not update pin'))
+            .catch(() => pushToast('Could not save that. Nothing was changed.'))
         }
         onRenameThread={(id, title) =>
           void api
@@ -1836,7 +2014,7 @@ export function App() {
               if (updated.id === activeThreadId) setActiveThread(updated);
               return refreshThreads();
             })
-            .catch(() => pushToast('Could not rename thread'))
+            .catch(() => pushToast('Could not save that. Nothing was changed.'))
         }
         onDeleteThread={handleDeleteThreadWithUndo}
         onOpenProfiles={() => setProfileSheetOpen(true)}
@@ -1844,13 +2022,13 @@ export function App() {
 
       <div className="main-pane">
         <TopBar
-          title={activeThread?.title || 'AI-Collab'}
+          title={currentThread?.title || 'AI-Collab'}
           hasBrief={Boolean(activeThread?.briefMd?.trim())}
           connectionState={connectionState}
           onOpenDrawer={() => setDrawerOpen(true)}
           onOpenBrief={() => {
             if (!activeThreadId) {
-              pushToast('Start a thread first to edit its Room Brief');
+              pushToast('Ask something first. The brief belongs to a conversation.');
               return;
             }
             setBriefSheetOpen(true);
@@ -1869,15 +2047,17 @@ export function App() {
         {connectionState === 'offline' && (
           <div className="status-banner danger" role="status">
             <span>
-              No internet connection{servingOfflineCache ? ' — showing cached threads' : ''}.
+              No internet connection.
+              {servingOfflineCache && ' You see what was saved on this device.'}
             </span>
           </div>
         )}
         {connectionState === 'unreachable' && (
           <div className="status-banner warning" role="status">
             <span>
-              Mac unreachable (sleeping or Tailscale off)
-              {servingOfflineCache || authStatus?.offlineCache ? ' — read-only offline cache' : ''}.
+              Your Mac cannot be reached. It may be asleep, or Tailscale is off.
+              {(servingOfflineCache || authStatus?.offlineCache) &&
+                ' You see what was saved on this device.'}
             </span>
             <button
               type="button"
@@ -1897,6 +2077,12 @@ export function App() {
         )}
 
         <Feed
+          load={threadLoad}
+          onReload={() => {
+            if (!activeThreadId) return;
+            setThreadLoad('loading');
+            void loadThreadSnapshot(activeThreadId);
+          }}
           runs={runs}
           rounds={rounds}
           messages={messages}
@@ -1919,33 +2105,33 @@ export function App() {
           onProceedRun={(runId) =>
             void api
               .proceedRun(runId)
-              .then(() => pushToast('Proceeding to Round 2 with completed drafts'))
+              .then(() => pushToast('Going on with the drafts that are done.'))
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not proceed early')
+                pushToast(err instanceof Error ? err.message : 'Could not go on. Try again.')
               )
           }
           onAddCouncilRound={(runId) =>
             void api
               .addCouncilRound(runId)
-              .then(() => pushToast('Starting another council round…'))
+              .then(() => pushToast('Starting one more round…'))
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not add round')
+                pushToast(err instanceof Error ? err.message : 'Could not start a round. Try again.')
               )
           }
           onSynthesizeRun={(runId) =>
             void api
               .synthesizeRun(runId)
-              .then(() => pushToast('Running synthesis…'))
+              .then(() => pushToast('Writing the final answer…'))
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not start synthesis')
+                pushToast(err instanceof Error ? err.message : 'Could not start that. Try again.')
               )
           }
           onPromoteToCouncil={(runId) =>
             void api
               .promoteToCouncil(runId, { councilConfig })
-              .then(() => pushToast('Promoted answers into Council Round 2 critique'))
+              .then(() => pushToast('The agents now check each other’s answers.'))
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not promote to council')
+                pushToast(err instanceof Error ? err.message : 'Could not start that. Try again.')
               )
           }
           onAddAgentToRun={(runId, agentId) =>
@@ -1953,7 +2139,7 @@ export function App() {
               .addAgentToRun(runId, agentId)
               .then(() => pushToast(`Asking ${AGENT_META[agentId].name}…`))
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not add agent')
+                pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
               )
           }
           onEscalateToTeam={(runId) => void handleEscalateToTeam(runId)}
@@ -1961,18 +2147,18 @@ export function App() {
             void api
               .resumeRelay(runId, action)
               .then(() =>
-                pushToast(action === 'retry' ? 'Retrying relay step…' : 'Skipping step…')
+                pushToast(action === 'retry' ? 'Trying the step again…' : 'Going on without this step…')
               )
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not resume relay')
+                pushToast(err instanceof Error ? err.message : 'Could not go on. Try again.')
               )
           }
           onRetryMessage={(msgId, viaApi) =>
             void api
               .retryMessage(msgId, viaApi ? { transportOverride: 'api' } : undefined)
-              .then(() => pushToast(viaApi ? 'Retrying via API…' : 'Retrying…'))
+              .then(() => pushToast(viaApi ? 'Trying again with the paid API…' : 'Trying again…'))
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Retry failed')
+                pushToast(err instanceof Error ? err.message : 'Could not try again.')
               )
           }
           onCancelAgent={(runId, agentId) =>
@@ -1980,7 +2166,7 @@ export function App() {
               .stopRun(runId, agentId)
               .then(() => pushToast(`Stopped ${AGENT_META[agentId].name}`))
               .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not stop agent')
+                pushToast(err instanceof Error ? err.message : 'Could not stop it. Try again.')
               )
           }
           onToggleStar={(msgId, starred) => {
@@ -1996,9 +2182,9 @@ export function App() {
           onResolveDecision={async (msgId, optionId) => {
             try {
               await api.resolveDecision(msgId, optionId);
-              pushToast('Decision recorded');
+              pushToast('Saved. The agents will keep to it.');
             } catch (err) {
-              pushToast(err instanceof Error ? err.message : 'Could not resolve decision');
+              pushToast(err instanceof Error ? err.message : 'Could not save that. Try again.');
             }
           }}
           onApplyBrief={(patch) => void handleApplyBriefPatch(patch)}
@@ -2006,15 +2192,14 @@ export function App() {
         />
 
         {/* Thumb-Zone Bottom Dock */}
-        <section ref={dockRef} className="bottom-dock" aria-label="Agent controls and composer">
+        <section ref={dockRef} className="bottom-dock" aria-label="Write a message">
           <div className="dock-inner">
-            {showsAgentPicker(intent) && (
+            {showsAgentPicker(intent) && !activeRun && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
                 providers={providers}
                 mentionOverride={mentionOverride}
                 usage={usage}
-                disabled={Boolean(activeRun)}
                 singleSelect={intent === 'single'}
                 onToggleAgent={handleToggleAgent}
               />
@@ -2025,7 +2210,7 @@ export function App() {
               draft={draft}
               intent={intent}
               quality={quality}
-              selectedAgents={mentionOverride ?? chosenAgents}
+              selectedAgents={nextAgents}
               providers={providers}
               activeRun={activeRun}
               sending={sending || Boolean(authStatus?.offlineCache && !authStatus.authenticated)}
@@ -2119,16 +2304,17 @@ export function App() {
         profiles={profiles}
         activeThreadProfileId={activeThread?.profileId ?? null}
         activeThreadUseUserProfile={activeThread?.useUserProfile ?? true}
+        hasConversation={activeThreadId !== null}
         onClose={() => setProfileSheetOpen(false)}
         onProfilesChanged={refreshProfiles}
         onUpdateThreadProfile={async (profileId, useUserProfile) => {
           if (!activeThreadId) return;
-          const updated = await api.updateThread(activeThreadId, {
-            profileId,
-            useUserProfile,
-          });
-          setActiveThread(updated);
-          pushToast('Thread profile updated');
+          try {
+            const updated = await api.updateThread(activeThreadId, { profileId, useUserProfile });
+            setActiveThread(updated);
+          } catch {
+            pushToast('Could not save that. Nothing was changed.');
+          }
         }}
         onToast={(msg) => pushToast(msg)}
       />
@@ -2159,44 +2345,7 @@ export function App() {
         onToast={(msg) => pushToast(msg)}
       />
 
-      {/* Toast Stack + Deferred Service Worker Update Toast */}
-      <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
-        {showSwUpdateToast && (
-          <div className="toast-item">
-            <span>New version available</span>
-            <button
-              type="button"
-              className="toast-action-btn"
-              onClick={() => {
-                if (waitingSw) {
-                  waitingSw.postMessage({ type: 'SKIP_WAITING' });
-                  return;
-                }
-                window.location.reload();
-              }}
-            >
-              Reload
-            </button>
-          </div>
-        )}
-        {toasts.map((t) => (
-          <div key={t.id} className="toast-item">
-            <span>{t.message}</span>
-            {t.actionLabel && t.onAction && (
-              <button
-                type="button"
-                className="toast-action-btn"
-                onClick={() => {
-                  t.onAction?.();
-                  setToasts((prev) => prev.filter((item) => item.id !== t.id));
-                }}
-              >
-                {t.actionLabel}
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+      {toastHost ? createPortal(notifications, toastHost) : notifications}
     </div>
   );
 }

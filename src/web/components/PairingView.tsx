@@ -35,7 +35,7 @@ export function PairingView({
     e.preventDefault();
     const cleaned = pin.replace(/\s+/g, '');
     if (cleaned.length < 6) {
-      setError('Enter the 6-digit pairing PIN from your Mac.');
+      setError('Type in the 6-digit PIN from your Mac.');
       return;
     }
 
@@ -48,13 +48,13 @@ export function PairingView({
       if (err instanceof ApiClientError) {
         if (err.code === ERROR_CODES.AUTH_PIN_LOCKED) {
           setError(
-            'PIN locked after 5 failed attempts. Run `npm run auth:pair` on your Mac to generate a fresh pairing code.'
+            'That was wrong 5 times, so this PIN no longer works. Run npm run auth:pair on your Mac for a new one.'
           );
         } else {
           setError(err.message);
         }
       } else {
-        setError('Could not complete pairing. Verify your Mac is reachable over Tailscale.');
+        setError('Could not connect. Check that your Mac is on and Tailscale is running on both devices.');
       }
     } finally {
       setSubmitting(false);
@@ -73,27 +73,27 @@ export function PairingView({
             height={64}
           />
           <h1 id="pairing-title" className="sheet-title">
-            {accessDenied ? 'Open Tailscale HTTPS' : 'Pair this Device'}
+            {accessDenied ? 'Open your Tailscale address' : 'Connect this device'}
           </h1>
           <p className="option-card-desc">
             {accessDenied
-              ? 'This origin cannot complete Tailscale identity checks, so pairing is unavailable here.'
+              ? 'This address does not go through Tailscale, so you cannot sign in here.'
               : pairingInProgress
-                ? 'Verifying your one-time QR pairing token…'
-                : 'Scan the QR code from your Mac or enter the 6-digit pairing PIN.'}
+                ? 'Checking the code…'
+                : 'Scan the QR code on your Mac, or type in the 6-digit PIN it shows.'}
           </p>
         </div>
 
         {accessDenied && (
           <div className="error-box" role="alert">
-            <span className="error-box-title">Tailscale HTTPS required</span>
+            <span className="error-box-title">Wrong address</span>
             <span>{accessDeniedMessage}</span>
           </div>
         )}
 
         {!accessDenied && (error || initialError) && (
           <div className="error-box" role="alert">
-            <span className="error-box-title">Pairing Error</span>
+            <span className="error-box-title">That did not work</span>
             <span>{error || initialError}</span>
           </div>
         )}
@@ -107,7 +107,7 @@ export function PairingView({
         {!accessDenied && !pairingInProgress && (
           <form onSubmit={handleSubmit} className="field-group">
             <label htmlFor="pairing-pin" className="field-label">
-              6-Digit Pairing PIN
+              6-digit PIN
             </label>
             <input
               id="pairing-pin"
@@ -125,7 +125,7 @@ export function PairingView({
             />
 
             <label htmlFor="device-label" className="field-label">
-              Device Name
+              Name of this device
             </label>
             <input
               id="device-label"
@@ -138,7 +138,7 @@ export function PairingView({
             />
 
             <button type="submit" className="btn-primary" disabled={submitting}>
-              {submitting ? 'Pairing…' : 'Pair Device'}
+              {submitting ? 'Connecting…' : 'Connect'}
             </button>
           </form>
         )}
@@ -148,13 +148,12 @@ export function PairingView({
             <>
               On your phone or Mac, open{' '}
               <code>https://&lt;your-mac&gt;.&lt;your-tailnet&gt;.ts.net</code> after running{' '}
-              <code>tailscale serve --bg http://127.0.0.1:8787</code>. Do not use{' '}
-              <code>http://127.0.0.1:8787</code> for remote or Tailscale-authenticated access.
+              <code>tailscale serve --bg http://127.0.0.1:8787</code> on the Mac.
             </>
           ) : (
             <>
-              On your Mac, run <code>npm run auth:pair</code> or open Settings → Devices &amp; Pairing
-              to generate a QR code or PIN.
+              To get a code, open Settings → Phone &amp; Devices in AI-Collab on your Mac, or run{' '}
+              <code>npm run auth:pair</code> there.
             </>
           )}
         </p>

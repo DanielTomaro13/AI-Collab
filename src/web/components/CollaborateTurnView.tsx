@@ -15,7 +15,7 @@ import {
   parseTeamPlan,
 } from '../lib/format.js';
 import { collectCitations } from '../lib/access.js';
-import { visibleText } from '../lib/readable.js';
+import { plainDetail, visibleText } from '../lib/readable.js';
 import { buildTeamReviews, buildTeamSections, summarizeTeamwork } from '../lib/team.js';
 import { SourceList } from './AnswerExtras.js';
 import { DecisionCardView } from './DecisionCardView.js';
@@ -147,8 +147,7 @@ export function CollaborateTurnView({
     <div className="cards-stack">
       {run.status === 'completed_degraded' && !unfinishedMerge && (
         <div className="attachment-warning" role="status">
-          Team finished with partial availability
-          {run.errorMessage ? ` (${run.errorMessage})` : ''}.
+          Not every agent could take part. {plainDetail(run.errorMessage)}
         </div>
       )}
 
@@ -156,7 +155,7 @@ export function CollaborateTurnView({
         <div className="attachment-warning" role="status">
           {run.status === 'aborted'
             ? 'Stopped before there was an answer.'
-            : `The team could not finish.${run.errorMessage ? ` ${run.errorMessage}` : ''}`}
+            : `The team could not finish. ${plainDetail(run.errorMessage) ?? ''}`}
         </div>
       )}
 

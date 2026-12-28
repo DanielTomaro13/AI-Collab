@@ -29,6 +29,8 @@ import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 
 interface FeedProps {
+  load: 'loading' | 'ready' | 'failed';
+  onReload: () => void;
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
@@ -63,6 +65,8 @@ const FINISHED_WORDS: Partial<Record<RunRecord['status'], string>> = {
 };
 
 export function Feed({
+  load,
+  onReload,
   runs,
   rounds,
   messages,
@@ -91,6 +95,8 @@ export function Feed({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
   const lastTopRef = useRef(0);
+  /** The run whose finished answer was put at its top: the rest below it is not news. */
+  const placedRunRef = useRef<string | null>(null);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
   const turns = useMemo(
@@ -178,22 +184,30 @@ export function Feed({
     const top = answer.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
     if (el.scrollHeight - (el.scrollTop + top) <= el.clientHeight) return;
     pinnedRef.current = false;
+    placedRunRef.current = latestRunId;
     el.scrollTop += top;
   }, [latestRunId, latestStatus, latestRun?.mode]);
 
+  const empty = turns.length === 0;
   useEffect(() => {
+    if (empty) {
+      pinnedRef.current = true;
+      setHasUnseenBelow(false);
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      return;
+    }
     followEnd();
-    if (!pinnedRef.current && turns.length > 0) setHasUnseenBelow(true);
-  }, [contentSignature, turns.length, followEnd]);
+    if (!pinnedRef.current && placedRunRef.current !== latestRunId) setHasUnseenBelow(true);
+  }, [contentSignature, empty, latestRunId, followEnd]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el || empty || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(followEnd);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [followEnd]);
+  }, [empty, followEnd]);
 
   const agents = listAvailableAgents(providers);
   const defaultAgents = selectDefaultAgentsFromHealth(providers);
@@ -209,7 +223,19 @@ export function Feed({
         {announcement}
       </span>
       <div className="feed-inner">
-        {turns.length === 0 ? (
+        {empty && load === 'loading' ? (
+          <p className="feed-loading" role="status">
+            Loading the conversation…
+          </p>
+        ) : empty && load === 'failed' ? (
+          <section className="empty-state">
+            <h2>This conversation could not be loaded</h2>
+            <p>It is stored on your Mac. It opens by itself once your Mac can be reached.</p>
+            <button type="button" className="btn-secondary" onClick={onReload}>
+              Try again
+            </button>
+          </section>
+        ) : empty ? (
           <section className="empty-state">
             <img
               src="/icons/icon.svg"
@@ -219,9 +245,9 @@ export function Feed({
               height={64}
             />
             <h2>Just ask</h2>
-            <p>Just ask — Auto picks the best model or coordinates the team.</p>
+            <p>Auto picks the best agent for your question, or puts the whole team on it.</p>
 
-            <div className="readiness-strip" aria-label="Agent readiness">
+            <div className="readiness-strip" role="group" aria-label="Your agents">
               {agents.map((id) => {
                 const h = healthMap.get(id);
                 const badge = getProviderChipBadge(h);
@@ -241,24 +267,24 @@ export function Feed({
                 className="preset-card"
                 onClick={() => onApplyPreset('council', defaultAgents)}
               >
-                <span className="preset-card-title">Work It Out (Council)</span>
-                <span className="preset-card-sub">Drafts → critique → verdict</span>
+                <span className="preset-card-title">Work It Out</span>
+                <span className="preset-card-sub">They draft, criticise and settle on one answer</span>
               </button>
               <button
                 type="button"
                 className="preset-card"
                 onClick={() => onApplyPreset('parallel', defaultAgents)}
               >
-                <span className="preset-card-title">Ask Everyone (Parallel)</span>
-                <span className="preset-card-sub">Compare the answers yourself</span>
+                <span className="preset-card-title">Ask Everyone</span>
+                <span className="preset-card-sub">Compare their answers yourself</span>
               </button>
               <button
                 type="button"
                 className="preset-card"
                 onClick={() => onApplyPreset('relay', defaultAgents)}
               >
-                <span className="preset-card-title">Relay Handoff</span>
-                <span className="preset-card-sub">Draft → Critique → Refine</span>
+                <span className="preset-card-title">Relay</span>
+                <span className="preset-card-sub">One writes, the next one improves it</span>
               </button>
             </div>
           </section>
@@ -298,7 +324,7 @@ export function Feed({
 
               {turn.interjections.map((inj) => (
                 <div key={inj.id} className="interjection-pill">
-                  <span className="interjection-label">Steer Note</span>
+                  <span className="interjection-label">Your note</span>
                   <span>{inj.content}</span>
                 </div>
               ))}
@@ -388,7 +414,7 @@ export function Feed({
           className="live-updates-pill"
           onClick={() => scrollToBottom(true)}
         >
-          ↓ Live updates
+          ↓ New text
         </button>
       )}
     </main>

@@ -1,7 +1,7 @@
 {
   "name": "AI-Collab",
   "short_name": "AI-Collab",
-  "description": "Private multi-agent orchestration harness for Antigravity, Claude, Grok and ChatGPT.",
+  "description": "Ask Antigravity, Claude, Grok and ChatGPT together, privately on your own Mac.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
@@ -38,7 +38,7 @@
     {
       "name": "New Council",
       "short_name": "Council",
-      "description": "Start a 3-agent Work It Out council debate",
+      "description": "The agents work out one answer together",
       "url": "/?preset=council",
       "icons": [
         {
@@ -51,7 +51,7 @@
     {
       "name": "Ask Everyone",
       "short_name": "Everyone",
-      "description": "Ask all agents in parallel",
+      "description": "Ask all agents and compare their answers",
       "url": "/?preset=all3",
       "icons": [
         {

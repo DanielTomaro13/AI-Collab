@@ -646,11 +646,11 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
   if (healthy.length === 0) {
     throw new AppError({
       code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-      message: 'No healthy providers are available to route this prompt.',
+      message: 'No agent is ready to answer.',
       status: 422,
       retryable: false,
       actionHint:
-        'Connect or re-login at least one CLI (claude, agy, grok, or codex), wait for quota reset, or run `npm run doctor` on your Mac.',
+        'Log in to at least one agent on your Mac, or wait until a limit resets. `npm run doctor` shows what is missing.',
     });
   }
 
