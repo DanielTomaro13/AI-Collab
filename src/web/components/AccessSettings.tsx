@@ -3,7 +3,7 @@ import type { AccessLimitPatch, AccessOverview, AgentAccess } from '../../shared
 import type { ProviderId } from '../../shared/types.js';
 import { BLOCK_REASONS } from '../lib/access.js';
 import { AGENT_META } from '../lib/format.js';
-import { ADD_FOLDER_COMMAND } from './AccessSheet.js';
+import { ADD_FOLDER_COMMAND, NEVER_COMMANDS } from './AccessSheet.js';
 import { AgentMark } from './AgentMark.js';
 import { SwitchRow } from './Choices.js';
 import { FolderIcon } from './Icons.js';
@@ -20,7 +20,28 @@ interface AccessSettingsProps {
 const SWITCHES: ReadonlyArray<{ key: keyof AgentAccess; title: string }> = [
   { key: 'web', title: 'Web search' },
   { key: 'files', title: 'Project files' },
+  { key: 'changes', title: 'Suggest file changes' },
 ];
+
+type AgentEntry = AccessOverview['agents'][number];
+
+/** An agent that cannot open files gets their text from the app, which is still the owner's to allow. */
+const asText = ({ supported }: AgentEntry) => !supported.files && supported.changes;
+
+function canSwitch(entry: AgentEntry, key: keyof AgentAccess): boolean {
+  return entry.supported[key] || (key === 'files' && asText(entry));
+}
+
+function hintFor(entry: AgentEntry, key: keyof AgentAccess): string | undefined {
+  if (!canSwitch(entry, key)) return BLOCK_REASONS.connection;
+  if (key === 'files' && asText(entry)) {
+    return 'It cannot open the folder. Where changes are on, the app sends it files as text.';
+  }
+  if (key === 'changes') {
+    return entry.limit.files ? 'In a copy. You see every change and decide.' : 'Works only with “Project files” on.';
+  }
+  return undefined;
+}
 
 /** The owner's limits: what each agent may use at most, in any conversation. */
 export function AccessSettings({
@@ -58,12 +79,13 @@ export function AccessSettings({
     <>
       <p className="settings-intro">
         Choose what each agent may use at most. Every new conversation starts with chat only, and
-        you switch things on there. Agents can never run commands or change files.
+        you switch things on there. {NEVER_COMMANDS}
       </p>
 
       {overview.agents
         .filter((entry) => agents.includes(entry.provider))
-        .map(({ provider, limit, supported }) => (
+        .map((entry) => ({ entry, provider: entry.provider, limit: entry.limit }))
+        .map(({ entry, provider, limit }) => (
           <section
             key={provider}
             className="settings-card"
@@ -78,9 +100,9 @@ export function AccessSettings({
                 key={key}
                 title={title}
                 context={AGENT_META[provider].name}
-                hint={supported[key] ? undefined : BLOCK_REASONS.connection}
-                checked={limit[key] && supported[key]}
-                disabled={!supported[key] || saving === provider}
+                hint={hintFor(entry, key)}
+                checked={limit[key] && canSwitch(entry, key)}
+                disabled={!canSwitch(entry, key) || saving === provider}
                 onChange={(on) => change(provider, { [key]: on })}
               />
             ))}
@@ -102,15 +124,20 @@ export function AccessSettings({
               <li key={project.id} className="folder-row">
                 <FolderIcon size={18} />
                 <span className="option-card-title">{project.name}</span>
-                {!project.available && (
-                  <span className="option-card-desc">Not found on the Mac any more</span>
-                )}
+                <span className="option-card-desc">
+                  {!project.available
+                    ? 'Not found on the Mac any more'
+                    : project.changes
+                      ? 'Changes can be suggested'
+                      : 'Agents can only read it'}
+                </span>
               </li>
             ))}
           </ul>
         )}
         <span className="option-card-desc">
-          Folders are added on the Mac with <code>{ADD_FOLDER_COMMAND}</code>.
+          Folders are added on the Mac with <code>{ADD_FOLDER_COMMAND}</code>. To allow changes in one,
+          use <code>npm run projects -- changes &lt;name&gt; on</code> there.
         </span>
       </section>
     </>

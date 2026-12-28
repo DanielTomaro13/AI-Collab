@@ -1,14 +1,16 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
-import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import type { Citation, RunAccessSnapshot, RunAgentAccess, TurnAccess } from '../../shared/access.js';
 import { endedEarly } from '../../shared/again.js';
 import { briefHas } from '../../shared/brief.js';
+import type { FileRef } from '../../shared/changes.js';
 import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   CouncilConfigSchema,
   CritiqueVerdictSchema,
+  PROVIDER_IDS,
   SynthesisVerdictSchema,
   TeamPlanSchema,
   TeamReviewSchema,
@@ -40,15 +42,16 @@ import {
   type TeamPlanSubtask,
   type TeamReview,
   type ThreadRecord,
+  type TokenUsage,
   type WorkItemRecord,
 } from '../../shared/types.js';
 import { describeFirstBack, whyNotReady } from '../../shared/readiness.js';
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
 import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
-import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
+import { accessInRun, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
-import type { ChangeService } from '../changes/types.js';
+import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { withoutAutoApi } from '../adapters/without-auto-api.js';
@@ -119,6 +122,19 @@ import {
   routePrompt,
 } from './router.js';
 import { describeJobs } from './saved-team.js';
+import {
+  addUsage,
+  COPY_TO_COME,
+  describeResult,
+  joinTexts,
+  mergeUsage,
+  MIN_ROUND_MS,
+  partsOwning,
+  RunCopy,
+  untilStopped,
+  wantedFiles,
+  withoutBlocks,
+} from './run-changes.js';
 import { TurnBill } from './spend.js';
 import {
   collectQuestions,
@@ -143,6 +159,7 @@ import {
   formatTeamGoal,
   maxTeamParts,
   moveExtraParts,
+  moveFileParts,
   resolveDependencies,
   runInDependencyOrder,
   sectionsNamedIn,
@@ -198,6 +215,26 @@ const MAX_ARGUMENT_FIT_ATTEMPTS = 5;
  * SIGTERM -> SIGKILL grace period, so even a child that ignores SIGTERM is normally gone first.
  */
 const THREAD_DELETE_SETTLE_MS = DEFAULT_KILL_GRACE_MS + 1_000;
+function asRunAccess(access: TurnAccess | undefined): RunAgentAccess {
+  return {
+    web: access?.web ?? false,
+    files: Boolean(access?.projectDir),
+    changes: access?.changes ?? false,
+    ...(access?.text ? { text: true } : {}),
+  };
+}
+
+/** Whether an agent with `own` rights can take over from one with these. */
+function canDoWorkOf(own: RunAgentAccess | undefined, other: RunAgentAccess | undefined): boolean {
+  const reads = (access: RunAgentAccess | undefined) => Boolean(access?.files || access?.text);
+  return (!other?.web || Boolean(own?.web)) && (!reads(other) || reads(own)) && (!other?.changes || Boolean(own?.changes));
+}
+
+/** A work item does not hold which files its part changes. */
+function plannedPart(work: TeamWork, item: WorkItemRecord): Pick<TeamPlanSubtask, 'title' | 'instructions' | 'files'> {
+  return work.plan.subtasks.find((part) => part.id === item.subtaskId) ?? item;
+}
+
 /** Messages whose prompt asks for a machine-readable trailer, which is never shown. */
 const TRAILER_MESSAGE_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'critique',
@@ -374,11 +411,13 @@ interface ActiveRunHandle {
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
   userInitiatedAgent: ProviderId | null;
   noAutoApi: boolean;
+  /** Where its agents read the project and suggest changes. */
+  copy: RunCopy;
   completion: Promise<void>;
 }
 
 /** The part of a run that every prompt built for it needs, also after the run has ended. */
-type RunNotes = Pick<ActiveRunHandle, 'runId' | 'triggerPrompt' | 'userSteers'>;
+type RunNotes = Pick<ActiveRunHandle, 'runId' | 'triggerPrompt' | 'userSteers' | 'copy'>;
 type RunRef = Pick<ActiveRunHandle, 'runId' | 'threadId'>;
 
 interface BackgroundWork {
@@ -405,6 +444,9 @@ interface AgentTurn {
 
 /** One message of a finished run, prepared to be written again. */
 interface RetryTurn extends AgentTurn {
+  /** Set where the message that is written again could suggest file changes. */
+  mayChange?: boolean;
+  part?: Pick<TeamPlanSubtask, 'title' | 'instructions' | 'files'>;
   round?: RunRoundRecord;
   adoptSources?: boolean;
   attachments?: AttachmentRecord[];
@@ -444,6 +486,8 @@ interface AgentStreamOutcome<TVerdict = unknown> {
   rawText: string;
   cleanText: string;
   parsedVerdict: TVerdict | null;
+  /** The versions of changed files that the agent was sent whole. */
+  whole?: readonly FileRef[];
   errorCode?: string;
   errorMessage?: string;
   resetsAtMs?: number;
@@ -880,6 +924,8 @@ export class OrchestrationEngine {
     if (activeBeforeRoute) {
       throw new RunConflictError(activeBeforeRoute.id);
     }
+    const access = this.snapshotAccess(thread.id, PROVIDER_IDS, opts.access);
+    this.assertFolderFree(thread.id, access);
 
     this.titles.nameAfterQuestion(thread, rawContent);
 
@@ -919,6 +965,7 @@ export class OrchestrationEngine {
                 : thread.defaultAgents)
             : opts.selectedAgents,
         hasAttachments: Boolean(pictures),
+        prefer: PROVIDER_IDS.filter((id) => access?.agents[id]?.changes),
       },
     );
 
@@ -1543,8 +1590,11 @@ export class OrchestrationEngine {
       throw new RunConflictError(active.id);
     }
     this.assertDailyBudget([existing.agentId], this.attachmentsOf(run) !== undefined, opts?.forceApiFallback);
+    this.assertFolderFree(run.threadId, run.configSnapshot.access as RunAccessSnapshot | undefined);
 
-    const rebuilt = this.buildRetryTurn(existing, run, thread);
+    const controller = new AbortController();
+    const copy = this.newCopy(run, controller.signal);
+    const rebuilt = this.buildRetryTurn(existing, run, thread, copy);
     const releaseLock = this.holdBackgroundTurnLock(run);
     let scheduled = false;
 
@@ -1589,7 +1639,6 @@ export class OrchestrationEngine {
         status: 'streaming',
       });
 
-      const controller = new AbortController();
       this.backgroundControllers.add(controller);
 
       const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
@@ -1618,6 +1667,9 @@ export class OrchestrationEngine {
             forceApiFallback: opts?.forceApiFallback,
             userInitiated: true,
             retriedFromMessageId: existing.id,
+            copy,
+            mayChange: rebuilt.mayChange,
+            part: rebuilt.part,
           });
           await rebuilt.finished?.(outcome, {
             signal: controller.signal,
@@ -1637,6 +1689,7 @@ export class OrchestrationEngine {
               );
               const allDone = run.selectedAgents.every((a) => completedAgents.has(a));
               if (allDone || run.status === 'failed') {
+                if (copy.isOpen) await copy.end();
                 this.repo.updateRunStatus(run.id, allDone ? 'completed' : 'completed_degraded', {
                   errorCode: null,
                   errorMessage: null,
@@ -1646,6 +1699,7 @@ export class OrchestrationEngine {
             }
           }
         } finally {
+          if (copy.isOpen) await copy.end();
           this.backgroundControllers.delete(controller);
           releaseLock({ announce: true });
         }
@@ -1742,6 +1796,7 @@ export class OrchestrationEngine {
       });
 
       const controller = new AbortController();
+      const copy = this.newCopy(run, controller.signal);
       this.backgroundControllers.add(controller);
 
       const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
@@ -1760,8 +1815,10 @@ export class OrchestrationEngine {
             signal: controller.signal,
             tracer,
             userInitiated: true,
+            copy,
           });
         } finally {
+          if (copy.isOpen) await copy.end();
           this.backgroundControllers.delete(controller);
           releaseLock({ announce: true });
         }
@@ -2389,6 +2446,11 @@ export class OrchestrationEngine {
     return deletion;
   }
 
+  /** True from the moment a conversation is being deleted. Nothing new may begin in it then. */
+  isDeleting(threadId: string): boolean {
+    return this.threadDeletions.has(threadId);
+  }
+
   private async stopThreadWork(threadId: string): Promise<void> {
     // During shutdown everything has already been told to stop and the database closes soon.
     const deadline = Date.now() + (this.shuttingDown ? 0 : THREAD_DELETE_SETTLE_MS);
@@ -2488,6 +2550,7 @@ export class OrchestrationEngine {
     const tracer = this.traceStore.createRunTracer(opts.run.id, {
       threadId: opts.run.threadId,
     });
+    const abortController = new AbortController();
     const handle: ActiveRunHandle = {
       runId: opts.run.id,
       threadId: opts.run.threadId,
@@ -2498,7 +2561,7 @@ export class OrchestrationEngine {
       relayConfig: [...opts.relayConfig],
       triggerPrompt: opts.triggerPrompt,
       attachments: opts.attachments ?? this.attachmentsOf(opts.run),
-      abortController: new AbortController(),
+      abortController,
       messageAbortControllers: new Map(),
       r1AgentControllers: new Map(),
       r1CompletedAgents: new Set(),
@@ -2529,11 +2592,32 @@ export class OrchestrationEngine {
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
       noAutoApi: opts.noAutoApi ?? false,
+      copy: this.newCopy(opts.run, abortController.signal),
       completion: Promise.resolve(),
     };
 
     this.activeRuns.set(opts.run.id, handle);
     return handle;
+  }
+
+  private newCopy(run: RunRecord, signal: AbortSignal): RunCopy {
+    return new RunCopy({
+      service: this.changes,
+      runId: run.id,
+      threadId: run.threadId,
+      snapshot: run.configSnapshot.access as RunAccessSnapshot | undefined,
+      getProject: (id) => this.repo.getProject(id),
+      signal,
+      tell: (message) => this.publishNotice({ runId: run.id, threadId: run.threadId }, message),
+      logger: this.logger,
+    });
+  }
+
+  /** Makes the copy before a prompt says what the agents can do with it. */
+  private async openCopyFor(handle: ActiveRunHandle, agents: readonly ProviderId[]): Promise<void> {
+    if (!handle.copy.isOn || !agents.some((id) => this.usesFolder(handle.runId, id))) return;
+    // A stopped run is ended by whoever goes on with it.
+    await untilStopped(handle.copy.open(), handle.abortController.signal).catch(() => {});
   }
 
   /** Never rejects: nothing awaits `handle.completion` while a run is simply left to finish. */
@@ -2554,6 +2638,7 @@ export class OrchestrationEngine {
     } catch (err) {
       await this.failRun(handle, err);
     } finally {
+      if (handle.copy.isOpen) await handle.copy.end();
       this.persistHandleNextRoundSteers(handle);
       handle.phase = 'done';
       // The same run may have been started again while its notifications were sent.
@@ -2564,6 +2649,7 @@ export class OrchestrationEngine {
 
   private async failRun(handle: ActiveRunHandle, err: unknown): Promise<void> {
     try {
+      if (handle.copy.isOpen) await handle.copy.end();
       if (this.isThreadGone(handle.threadId)) {
         this.logger.debug('run_ended_after_thread_deleted', {
           runId: handle.runId,
@@ -2650,12 +2736,13 @@ export class OrchestrationEngine {
     if (!LIMIT_ERROR_CODES.has(only.errorCode ?? '')) return null;
 
     const { agentId } = only;
-    const mayUse = (id: ProviderId) => this.teamAccess(handle.runId, [id])[id]!;
-    const had = mayUse(agentId);
+    const access = this.repo.getRun(handle.runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    const mayUse = (id: ProviderId) => this.accessIfChosen(handle.runId, id);
     const standIn = await pickStandIn({ config: this.config, repo: this.repo, adapters: this.adapters }, route, {
       prompt: handle.triggerPrompt,
       hasAttachments: Boolean(handle.attachments?.length),
-      hasSameAccess: (id) => (mayUse(id).web || !had.web) && (mayUse(id).files || !had.files),
+      hasSameAccess: (id) => canDoWorkOf(mayUse(id), mayUse(agentId)),
+      prefer: PROVIDER_IDS.filter((id) => mayUse(id).changes),
     });
     const run = this.repo.getRun(handle.runId);
     if (!standIn || !run || handle.abortController.signal.aborted) return null;
@@ -2667,7 +2754,6 @@ export class OrchestrationEngine {
       provider: standIn,
       insteadOf: { agent: agentId, why: 'limit', ...(untilMs ? { untilMs } : {}) },
     };
-    const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
     const updated = this.repo.updateRunAgents(run.id, [standIn], {
       ...run.configSnapshot,
       ...(access ? { access: { ...access, agents: { ...access.agents, [standIn]: mayUse(standIn) } } } : {}),
@@ -2743,6 +2829,8 @@ export class OrchestrationEngine {
         signal: handle.abortController.signal,
         tracer: handle.tracer,
         neverPaid,
+        // Several answers at once would all change the same files in their own way.
+        mayChange: handle.selectedAgents.length === 1,
       });
     };
 
@@ -3708,7 +3796,7 @@ export class OrchestrationEngine {
           lead,
           participants,
           nonce,
-          access: this.teamAccess(handle.runId, participants),
+          access: this.teamAccess(handle, participants),
           allowSolo: handle.routeDecision?.source === 'llm',
           maxParts: maxTeamParts(participants.length),
           shares: Object.fromEntries(participants.map((id) => [id, shareOf(id, this.repo)])),
@@ -3745,20 +3833,36 @@ export class OrchestrationEngine {
     return { lead: standIn, outcome: await attempt(standIn), failed: [lead] };
   }
 
+  /** Gives parts that change files to agents that may, and tells the user which parts moved. */
+  private giveFilesToAble(
+    handle: ActiveRunHandle,
+    subtasks: TeamPlanSubtask[],
+    participants: readonly ProviderId[],
+  ): TeamPlanSubtask[] {
+    const access = this.teamAccess(handle, participants);
+    const able = firstInLine(participants.filter((id) => access[id]?.changes), this.repo);
+    const { subtasks: next, moved } = moveFileParts(subtasks, able);
+    for (const { from, to, title } of moved) {
+      const [name, other] = [PROVIDER_DISPLAY_NAMES[from], PROVIDER_DISPLAY_NAMES[to]];
+      this.publishNotice(handle, `${name} cannot change files here, so ${other} does "${title}" instead.`);
+    }
+    return next;
+  }
+
   /** Keeps agents that should do less at one part, and tells the user which parts moved. */
   private spreadParts(
-    run: RunRef,
+    run: RunRef & Pick<ActiveRunHandle, 'copy'>,
     subtasks: TeamPlanSubtask[],
     participants: readonly ProviderId[],
   ): TeamPlanSubtask[] {
     const withShare = (share: WorkShare) => participants.filter((id) => shareOf(id, this.repo) === share);
-    const access = this.teamAccess(run.runId, participants);
+    const access = this.teamAccess(run, participants);
     const { subtasks: next, moved } = moveExtraParts(subtasks, {
       spared: withShare('less'),
       takers: [...withShare('more'), ...withShare('normal')],
-      canReplace: (taker, owner) =>
-        (!access[owner]?.web || Boolean(access[taker]?.web)) &&
-        (!access[owner]?.files || Boolean(access[taker]?.files)),
+      canReplace: (taker, owner, part) =>
+        // Only a part that changes files needs somebody who may do that.
+        canDoWorkOf(access[taker], { ...access[owner]!, changes: Boolean(part.files?.length && access[owner]?.changes) }),
     });
     for (const from of new Set(moved.map((m) => m.from))) {
       const changes = moved
@@ -4019,6 +4123,7 @@ export class OrchestrationEngine {
     const stoppedMessageId = part.messageId;
     const status = stoppedMessageId ? 'reassigned' : 'pending';
     const { work, participants } = team;
+    this.letIn(handle, owner);
     const updated = this.changeOwner(work, item, owner, status);
     if (!participants.includes(owner)) participants.push(owner);
     this.eventBus.publish({
@@ -4159,6 +4264,8 @@ export class OrchestrationEngine {
     // Fresh for every turn, because teammates may be given what this one writes.
     const nonce = generateNonce();
     const about = revision && { item, items: work.items, patches: revision.patches };
+    const { files } = plannedPart(work, item);
+    const changesFiles = notes.copy.isOn && this.teamAccess(notes, [owner])[owner]?.changes === true;
     const peers = [
       ...inputs.map((s) => ({
         label: `${s.item.owner}_${s.item.subtaskId}`,
@@ -4166,7 +4273,7 @@ export class OrchestrationEngine {
       })),
       ...(revision?.reviews ?? []).map((r) => ({
         label: `${r.agentId}_review`,
-        text: withSources(formatReview(r, about), r.citations),
+        text: withSources(formatReview(r, about, notes.copy.isOn), r.citations),
       })),
       ...(unfinished
         ? [
@@ -4193,7 +4300,7 @@ export class OrchestrationEngine {
         fenceWithNonce(
           'your_subtask',
           nonce,
-          `${item.title}\nRole: ${item.role}\n\n${item.instructions}${revision ? '\n\nRevision round: return the full corrected section.' : ''}`,
+          `${item.title}\nRole: ${item.role}\n\n${item.instructions}${changesFiles && files?.length ? `\n\nFiles to change: ${files.join(', ')}` : ''}${revision ? '\n\nRevision round: return the full corrected section.' : ''}`,
         ),
         fenceWithNonce('teammate_roles', nonce, roles.join('\n')),
         ...(missingInputs.length > 0
@@ -4225,6 +4332,7 @@ export class OrchestrationEngine {
       hasOthersDraft: Boolean(revision && revision.draft.item.owner !== owner),
       hasOpenQuestions: Boolean(work.plan.questions?.length),
       hasNotes: teamNotes !== '',
+      ...(changesFiles ? { changesFiles } : {}),
       // After the reviews there is no time left for questions.
       ...(revision
         ? {}
@@ -4283,6 +4391,7 @@ export class OrchestrationEngine {
   ): AgentTurn {
     const nonce = generateNonce();
     const authors = [...new Set(sections.map((s) => s.item.owner))];
+    const own = this.teamAccess(notes, [reviewer])[reviewer];
     const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
     const teamNotes = formatTeamNotes(sections, work.questions);
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
@@ -4313,8 +4422,9 @@ export class OrchestrationEngine {
           nonce,
           agentId: reviewer,
           authors,
-          access: this.teamAccess(notes.runId, authors),
+          access: this.teamAccess(notes, authors),
           hasNotes: teamNotes !== '',
+          ...(notes.copy.hasChanges && (own?.files || own?.text) ? { checksFiles: true } : {}),
         }),
         nonce,
       ),
@@ -4341,7 +4451,7 @@ export class OrchestrationEngine {
       texts: [
         ...sections.map((s) => withSources(s.text, s.citations)),
         ...openPatches.map((p) => p.patch),
-        ...reviews.map((r) => withSources(formatReview(r), r.citations)),
+        ...reviews.map((r) => withSources(formatReview(r, undefined, notes.copy.isOn), r.citations)),
       ],
       fence: (texts) => {
         const patchTexts = texts.slice(sections.length);
@@ -4363,9 +4473,10 @@ export class OrchestrationEngine {
     const systemPrompt = buildTeamConvergeSystemPrompt({
       nonce,
       participants: inputs.participants,
-      access: this.teamAccess(notes.runId, inputs.participants),
+      access: this.teamAccess(notes, inputs.participants),
       hasNotes: teamNotes !== '',
       hasOpenQuestions: Boolean(inputs.plan.questions?.length),
+      ...(notes.copy.hasChanges ? { hasChangedFiles: true } : {}),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
@@ -4564,6 +4675,7 @@ export class OrchestrationEngine {
       });
       return this.streamMessageWithAdapter<SynthesisVerdict>({
         ...(opts.handle ? { handle: opts.handle } : {}),
+        copy: run.copy,
         runId: run.runId,
         threadId: run.threadId,
         roundId: round.id,
@@ -4591,6 +4703,22 @@ export class OrchestrationEngine {
       outcome = await attempt(writer);
     }
     return outcome;
+  }
+
+  /** The parts that problems in files go back to, as long as their agents may still change files. */
+  private partsWithFileProblems(
+    handle: ActiveRunHandle,
+    work: TeamWork,
+    sections: readonly TeamSection[],
+    reviews: readonly TeamReview[],
+  ): Set<string> {
+    const paths = handle.copy.isOn ? reviews.flatMap((review) => (review.files ?? []).map(({ path }) => path)) : [];
+    if (paths.length === 0) return new Set();
+    const access = this.teamAccess(handle, dedupeProviders(sections.map(({ item }) => item.owner)));
+    const parts = sections
+      .filter(({ item }) => access[item.owner]?.changes)
+      .map(({ item }) => ({ ...item, files: plannedPart(work, item).files ?? [] }));
+    return partsOwning(paths, handle.copy.changed, parts);
   }
 
   private recordFinalAnswer(run: RunRef, outcome: AgentStreamOutcome<SynthesisVerdict>): void {
@@ -4626,6 +4754,7 @@ export class OrchestrationEngine {
       moderatorAgent: pickLead(participants, this.repo),
     });
     const planRound = this.openTeamRound(handle, 1, 'team_plan');
+    await this.openCopyFor(handle, participants);
     const {
       lead,
       outcome: planOutcome,
@@ -4655,7 +4784,9 @@ export class OrchestrationEngine {
       const { subtasks } = this.fallbackTeamPlan(participants, handle.triggerPrompt);
       plan = { ...plan, subtasks };
     }
+    if (!handle.copy.isOn) plan = { ...plan, subtasks: plan.subtasks.map(({ files: _files, ...part }) => part) };
     if (plan.execution === 'team' && participants.length > 1) {
+      if (handle.copy.isOn) plan = { ...plan, subtasks: this.giveFilesToAble(handle, plan.subtasks, participants) };
       plan = { ...plan, subtasks: this.spreadParts(handle, plan.subtasks, participants) };
     }
     let dependencies = resolveDependencies(withUniqueRoles(withUniqueIds(plan.subtasks)));
@@ -4698,6 +4829,8 @@ export class OrchestrationEngine {
       );
     }
     if (isTeam() && this.shouldCheckPlan(handle, thread, plan)) {
+      // The user can take long, and the folder may change meanwhile.
+      if (handle.copy.isOpen) await handle.copy.close();
       const outcome = await this.waitForPlanAnswer(handle, plan, workItems, participants);
       if (outcome.by === 'stopped' || handle.abortController.signal.aborted) {
         for (const item of workItems) this.repo.updateWorkItem(item.id, { status: 'skipped' });
@@ -4711,6 +4844,7 @@ export class OrchestrationEngine {
         this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
       }
       this.repo.updateRunStatus(handle.runId, 'running');
+      await this.openCopyFor(handle, participants);
       this.eventBus.publish({
         threadId: handle.threadId,
         runId: handle.runId,
@@ -4726,7 +4860,9 @@ export class OrchestrationEngine {
 
     if (!isTeam()) {
       const planned = plan.soloAgent && participants.includes(plan.soloAgent) ? plan.soloAgent : lead;
-      const [soloAgent = planned] = await this.usableAgents([planned, ...participants]);
+      const access = this.teamAccess(handle, participants);
+      const alike = access[planned]?.changes ? participants.filter((id) => access[id]?.changes) : [];
+      const [soloAgent = planned] = await this.usableAgents([planned, ...alike, ...participants]);
       handle.phase = 'converge';
       const soloRound = this.repo.createRound({
         runId: handle.runId,
@@ -4760,6 +4896,7 @@ export class OrchestrationEngine {
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
+        mayChange: true,
       });
       if (handle.abortController.signal.aborted || soloOutcome.aborted) {
         return this.finishStoppedTeam(handle, soloRound);
@@ -4837,6 +4974,8 @@ export class OrchestrationEngine {
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
+        mayChange: true,
+        part: plannedPart(work, item),
       });
     };
 
@@ -4904,8 +5043,11 @@ export class OrchestrationEngine {
     const reassigned = new Set<number>();
     const failedAgents = new Set<ProviderId>(failedPlanners);
     /** The lead takes a failed part over, unless others are to do more of the work. */
-    const pickReplacement = (able: readonly ProviderId[]): ProviderId | undefined => {
-      const willing = firstInLine(able, this.repo);
+    const pickReplacement = (able: readonly ProviderId[], index: number): ProviderId | undefined => {
+      const access = this.teamAccess(handle, able);
+      const changesFiles = Boolean(plannedPart(work, workItems[index]!).files?.length);
+      const fit = changesFiles ? able.filter((id) => access[id]?.changes) : [];
+      const willing = firstInLine(fit.length > 0 ? fit : able, this.repo);
       return willing.includes(lead) ? lead : willing[0];
     };
     const reassign = (
@@ -4952,7 +5094,7 @@ export class OrchestrationEngine {
         const failedOwners = new Set(
           results.flatMap((r) => (r && !r.ok ? [r.item.owner] : [])),
         );
-        const target = pickReplacement(participants.filter((p) => !failedOwners.has(p)));
+        const target = pickReplacement(participants.filter((p) => !failedOwners.has(p)), index);
         if (target) await reassign(index, result.item.owner, target);
       },
     });
@@ -4969,7 +5111,7 @@ export class OrchestrationEngine {
         if (!failed || failed.ok || reassigned.has(index)) continue;
         const from = failed.item.owner;
         const others = able.filter((id) => id !== from);
-        await reassign(index, from, pickReplacement(others) ?? from);
+        await reassign(index, from, pickReplacement(others, index) ?? from);
       }
     }
 
@@ -5038,6 +5180,9 @@ export class OrchestrationEngine {
           verdictSchema: undefined,
         });
         const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema);
+        if (outcome.ok && extracted.verdict) {
+          handle.copy.recordReview(agentId, outcome.whole ?? [], extracted.verdict);
+        }
         return {
           agentId,
           ok: outcome.ok,
@@ -5086,9 +5231,11 @@ export class OrchestrationEngine {
     const hasFindings = parsedReviews.some(
       (r) => r.criticalGap || r.gaps.length > 0 || r.patchedSections.length > 0,
     );
-    const revise =
+    const reviseTexts =
       hasFindings && (plan.needsRevisionRound || parsedReviews.some((r) => r.criticalGap));
-    if (revise && !handle.abortController.signal.aborted) {
+    // Nobody but the owner looks at a file again after this, so every problem in one is worth a try.
+    const fixFiles = this.partsWithFileProblems(handle, work, completedSpecialists, parsedReviews);
+    if ((reviseTexts || fixFiles.size > 0) && !handle.abortController.signal.aborted) {
       handle.phase = 'revision';
       const revisionItems = completedSpecialists.map((r) => r.item);
       const namedBy = (review: TeamReview) =>
@@ -5098,9 +5245,9 @@ export class OrchestrationEngine {
       // A critical gap that names no section could be anywhere, so every section is revised.
       const everywhere = parsedReviews.some((r) => r.criticalGap && namedBy(r).length === 0);
       const wanted = everywhere ? new Set<string>() : named.size > 0 ? named : patched;
-      const targets = results.flatMap((r, index) =>
-        r?.ok && (wanted.size === 0 || wanted.has(r.item.id)) ? [index] : [],
-      );
+      const isWanted = (id: string) =>
+        fixFiles.has(id) || (reviseTexts && (wanted.size === 0 || wanted.has(id)));
+      const targets = results.flatMap((r, index) => (r?.ok && isWanted(r.item.id) ? [index] : []));
       const revisionRound = this.openTeamRound(handle, nextRound++, 'team_revision');
       unfinished.clear();
       // A revised section may be the input of another one, so the order still holds here.
@@ -5262,6 +5409,8 @@ export class OrchestrationEngine {
       mode: 'collaborate',
       routing: 'manual',
       selectedAgents: healthy,
+      // The question may name the one agent that has answered it.
+      fixedAgents: true,
       quality: source.quality,
       priorAnswerContext: prior
         ? `${PROVIDER_DISPLAY_NAMES[prior.agentId ?? 'claude']} previously answered:\n\n${withSources(prior.content, prior.citations)}`
@@ -5450,6 +5599,7 @@ export class OrchestrationEngine {
           quality: handle.quality,
         });
 
+        if (handle.copy.isOpen) await handle.copy.end();
         handle.settled = true;
         this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
           currentRound: stepNumber,
@@ -5672,6 +5822,12 @@ export class OrchestrationEngine {
     sources?: readonly Citation[];
     /** True for a final answer, which lists the links it was given next to its own. */
     adoptSources?: boolean;
+    /** For a turn without a handle. */
+    copy?: RunCopy;
+    /** True where the agent may suggest file changes. Everybody else only reads. */
+    mayChange?: boolean;
+    /** The part that is worked on, which says which files the agent needs. */
+    part?: Pick<TeamPlanSubtask, 'title' | 'instructions' | 'files'>;
   }): Promise<AgentStreamOutcome<TVerdict>> {
     const msgController = new AbortController();
     const onParentAbort = () => msgController.abort();
@@ -5696,10 +5852,14 @@ export class OrchestrationEngine {
     const readinessBefore = readiness();
     let startMs = Date.now();
     let waitsForPlace = false;
+    /** Rounds that ended well. More than one only where files are changed. */
+    let rounds = 0;
     const onQueue = (waiting: boolean) => {
       const at = Date.now();
-      waitsForPlace = waiting;
-      if (!waiting) startMs = at;
+      if (rounds === 0) {
+        waitsForPlace = waiting;
+        if (!waiting) startMs = at;
+      }
       this.repo.updateMessagePlace(opts.message.id, waiting, at);
       this.eventBus.publish({
         threadId: opts.threadId,
@@ -5716,10 +5876,7 @@ export class OrchestrationEngine {
     let thinking = '';
     let ttftMs: number | undefined;
     let firstTokenEmitted = false;
-    let inputTokens: number | undefined;
-    let outputTokens: number | undefined;
-    let cachedTokens: number | undefined;
-    let costUsd: number | undefined;
+    const usage: TokenUsage[] = [];
     const bill = new TurnBill(opts.agentId);
     let succeeded = false;
     let errorCode: string | undefined;
@@ -5728,7 +5885,15 @@ export class OrchestrationEngine {
     let resetsAtMs: number | undefined;
     let recorder: TurnRecorder | null = null;
     let folder: { path: string | null; name: string | null } = { path: null, name: null };
-    const trailers = TRAILER_MESSAGE_KINDS.has(opts.message.kind) ? new TrailerFilter() : null;
+    const hidesTrailers = TRAILER_MESSAGE_KINDS.has(opts.message.kind);
+    const copy = opts.copy ?? opts.handle?.copy;
+    let turn: ChangeTurn | null = null;
+    /** What the round that is going on has written, and how much of it is shown. */
+    let answer = '';
+    let shown = '';
+    let thought = '';
+    const whole: FileRef[] = [];
+    let changesKept = false;
 
     const adapterSpan = opts.tracer.startSpan('adapter.spawn', {
       kind: 'client',
@@ -5758,151 +5923,254 @@ export class OrchestrationEngine {
           !this.adapters.getCapabilities(opts.agentId).supportsImages &&
           this.adapters.hasApiFallback(opts.agentId);
         const overApi = Boolean(opts.forceApiFallback || needsImageApiFallback);
-        const { access, projectName } = this.turnAccess(opts.runId, opts.agentId, overApi);
-        folder = { path: access?.projectDir ?? null, name: projectName };
-        recorder = new TurnRecorder({
-          secretGuardMode: this.config.secretGuardMode,
-          projectDir: folder.path,
-        });
-        const baseRequest: AdapterTurnRequest = {
-          runId: opts.runId,
-          threadId: opts.threadId,
-          provider: opts.agentId,
-          systemPrompt: prependTurnFacts(this.withJobs(opts), {
-            now: new Date(),
-            web: access?.web ?? false,
-            projectName,
-            hasAttachedFiles: hasAttachedFiles(opts.prompt),
-            hasSources: (opts.sources?.length ?? 0) > 0,
-          }),
-          prompt: opts.prompt,
-          ...(access ? { access } : {}),
-          quality: opts.quality,
-          attachments: opts.attachments,
-          maxOutputTokens: this.config.maxOutputTokens,
-          maxBudgetUsd: this.config.maxRunCostUsd,
-          wallTimeoutMs: this.config.wallTimeoutMs,
-          stallTimeoutMs: this.config.stallTimeoutMs,
-          signal: msgController.signal,
-        };
+        if (copy?.isOn && !overApi && this.usesFolder(opts.runId, opts.agentId)) {
+          await untilStopped(copy.open(), msgController.signal);
+          startMs = Date.now();
+        }
+        let userInitiated = Boolean(opts.userInitiated);
+        let followUp: FollowUp | null = null;
+        let cameFromApi = false;
+        let mayThink = withoutBlocks('');
+        const rights = { changes: false, text: false };
 
-        // Run `before_adapter_call` intercept hook
-        const hookRes = await this.hooks.runBeforeAdapterCall({
-          runId: opts.runId,
-          threadId: opts.threadId,
-          roundIndex: opts.roundIndex,
-          roundKind: opts.roundKind,
-          provider: opts.agentId,
-          request: baseRequest,
-        });
-
-        if (hookRes.action === 'veto') {
-          errorCode = hookRes.code;
-          errorMessage = hookRes.message;
-          retryable = Boolean(hookRes.retryable);
-        } else {
-          const finalRequest = hookRes.context.request;
-          let userInitiated = Boolean(opts.userInitiated);
-          if (opts.handle?.userInitiatedAgent === opts.agentId) {
-            userInitiated = true;
-            opts.handle.userInitiatedAgent = null;
-          }
-
-          for await (const ev of this.adapters.streamTurn({
-            request: finalRequest,
-            messageId: opts.message.id,
-            forceApiFallback: overApi,
-            neverPaid: opts.neverPaid,
-            userInitiated,
-            noAutoApi: opts.handle?.noAutoApi,
-            onQueue,
-          })) {
-            bill.add(ev);
-            if (ev.type === 'thinking_delta') {
-              if (ev.text) {
-                thinking += ev.text;
-                this.eventBus.bufferDelta({
-                  threadId: opts.threadId,
-                  runId: opts.runId,
-                  roundId: opts.roundId,
-                  messageId: opts.message.id,
-                  agentId: opts.agentId,
-                  kind: 'thinking',
-                  text: ev.text,
-                });
-              }
-            } else if (ev.type === 'text_delta') {
-              if (ev.text) {
-                if (!firstTokenEmitted) {
-                  firstTokenEmitted = true;
-                  ttftMs = Date.now() - startMs;
-                  opts.tracer.emit('adapter.first_token', {
-                    parentSpanId: adapterSpan.spanId,
-                    attributes: { provider: opts.agentId, ttftMs },
-                  });
-                }
-                content += ev.text;
-                this.eventBus.bufferDelta({
-                  threadId: opts.threadId,
-                  runId: opts.runId,
-                  roundId: opts.roundId,
-                  messageId: opts.message.id,
-                  agentId: opts.agentId,
-                  kind: 'content',
-                  text: trailers ? trailers.push(ev.text) : ev.text,
-                });
-              }
-            } else if (ev.type === 'activity' || ev.type === 'citation') {
-              this.recordTurnSource(opts, recorder, ev);
-            } else if (ev.type === 'rate_limit') {
-              opts.tracer.emit('adapter.rate_limit', {
-                parentSpanId: adapterSpan.spanId,
-                attributes: {
-                  provider: opts.agentId,
-                  status: ev.status,
-                  rateLimitType: ev.rateLimitType ?? null,
-                  resetsAtMs: ev.resetsAtMs ?? null,
-                },
+        try {
+          for (;;) {
+            // Asked again before every round, because the owner can lower a limit at any time.
+            const { access, projectName } = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir);
+            const changes = opts.mayChange === true && access?.changes === true;
+            const sentTexts = access?.text === true;
+            if (!followUp) {
+              folder = { path: access?.projectDir ?? null, name: projectName };
+              recorder = new TurnRecorder({
+                secretGuardMode: this.config.secretGuardMode,
+                projectDir: folder.path,
               });
-              if (ev.status === 'limited') {
-                this.eventBus.publish({
-                  threadId: opts.threadId,
-                  runId: opts.runId,
-                  type: 'provider.status',
-                  payload: {
+              Object.assign(rights, { changes, text: sentTexts });
+              if (copy && (changes || sentTexts)) {
+                turn = copy.startTurn({
+                  messageId: opts.message.id,
+                  agent: opts.agentId,
+                  changes,
+                  asText: sentTexts,
+                  may: () =>
+                    !msgController.signal.aborted &&
+                    this.turnAccess(opts.runId, opts.agentId, overApi, copy.dir).access?.changes === true,
+                });
+                if (turn) mayThink = withoutBlocks(turn.rules);
+              }
+            } else if ((rights.changes && !changes) || (rights.text && !sentTexts)) {
+              break;
+            }
+
+            const isTimed = followUp !== null && this.config.wallTimeoutMs > 0;
+            const wallTimeoutMs = this.config.wallTimeoutMs - (isTimed ? Date.now() - startMs : 0);
+            if (isTimed && wallTimeoutMs < MIN_ROUND_MS) break;
+            const prompt: string = followUp ? `${opts.prompt}\n\n${followUp.prompt}` : opts.prompt;
+            const room =
+              this.roomForTexts(opts.agentId, prompt, turn?.rules ?? '') - Buffer.byteLength(followUp?.projectText ?? '');
+            if (followUp && room < 0) break;
+            const reads = Boolean(access?.projectDir || sentTexts);
+            const material =
+              copy?.dir && reads && (!followUp || sentTexts)
+                ? copy.material(
+                    {
+                      agent: opts.agentId,
+                      asText: sentTexts,
+                      wanted: wantedFiles(copy.changed, opts.agentId, opts.part?.files),
+                      mentionedIn: [this.questionOf(opts.runId), opts.part?.title, opts.part?.instructions]
+                        .filter(Boolean)
+                        .join('\n'),
+                    },
+                    room,
+                  )
+                : null;
+            const projectText = [material?.text, followUp?.projectText].filter(Boolean).join('\n\n');
+            const baseRequest: AdapterTurnRequest = {
+              runId: opts.runId,
+              threadId: opts.threadId,
+              provider: opts.agentId,
+              systemPrompt: prependTurnFacts(this.withJobs(opts), {
+                now: new Date(),
+                web: access?.web ?? false,
+                projectName,
+                ...(changes ? { changes } : {}),
+                ...(sentTexts ? { sentTexts } : {}),
+                hasAttachedFiles: hasAttachedFiles(opts.prompt),
+                hasSources: (opts.sources?.length ?? 0) > 0,
+              }),
+              prompt,
+              ...(projectText ? { projectText } : {}),
+              ...(turn?.rules ? { changeRules: turn.rules } : {}),
+              // The paid API would only answer the question a second time.
+              ...(followUp ? { planOnly: true } : {}),
+              ...(access ? { access } : {}),
+              quality: opts.quality,
+              attachments: opts.attachments,
+              maxOutputTokens: this.config.maxOutputTokens,
+              maxBudgetUsd: this.config.maxRunCostUsd,
+              wallTimeoutMs,
+              stallTimeoutMs: this.config.stallTimeoutMs,
+              signal: msgController.signal,
+            };
+
+            // Run `before_adapter_call` intercept hook
+            const hookRes = await this.hooks.runBeforeAdapterCall({
+              runId: opts.runId,
+              threadId: opts.threadId,
+              roundIndex: opts.roundIndex,
+              roundKind: opts.roundKind,
+              provider: opts.agentId,
+              request: baseRequest,
+            });
+
+            if (hookRes.action === 'veto') {
+              errorCode = hookRes.code;
+              errorMessage = hookRes.message;
+              retryable = Boolean(hookRes.retryable);
+              break;
+            }
+            if (opts.handle?.userInitiatedAgent === opts.agentId) {
+              userInitiated = true;
+              opts.handle.userInitiatedAgent = null;
+            }
+
+            answer = '';
+            shown = '';
+            thought = '';
+            let ended = false;
+            let used: TokenUsage = {};
+            const trailers = hidesTrailers ? new TrailerFilter() : null;
+            const send = (kind: 'content' | 'thinking', text: string) =>
+              this.eventBus.bufferDelta({
+                threadId: opts.threadId,
+                runId: opts.runId,
+                roundId: opts.roundId,
+                messageId: opts.message.id,
+                agentId: opts.agentId,
+                kind,
+                text,
+              });
+
+            for await (const ev of this.adapters.streamTurn({
+              request: hookRes.context.request,
+              messageId: opts.message.id,
+              forceApiFallback: overApi,
+              neverPaid: opts.neverPaid,
+              userInitiated,
+              noAutoApi: opts.handle?.noAutoApi,
+              onQueue,
+            })) {
+              bill.add(ev);
+              if (ev.type === 'init') {
+                // Whoever answers over the API was not told how to change files.
+                cameFromApi = ev.transport === 'api';
+              } else if (ev.type === 'thinking_delta') {
+                if (ev.text) {
+                  const text = mayThink.push(ev.text);
+                  send('thinking', text && !thought.trim() && thinking.trim() ? `\n\n${text}` : text);
+                  thought += ev.text;
+                }
+              } else if (ev.type === 'text_delta') {
+                if (ev.text) {
+                  if (!firstTokenEmitted) {
+                    firstTokenEmitted = true;
+                    ttftMs = Date.now() - startMs;
+                    opts.tracer.emit('adapter.first_token', {
+                      parentSpanId: adapterSpan.spanId,
+                      attributes: { provider: opts.agentId, ttftMs },
+                    });
+                  }
+                  answer += ev.text;
+                  const visible = turn && !cameFromApi ? turn.show(ev.text) : ev.text;
+                  const text = trailers ? trailers.push(visible) : visible;
+                  send('content', content.trim() && text.trim() && !shown.trim() ? `\n\n${text.trimStart()}` : text);
+                  shown += visible;
+                }
+              } else if (ev.type === 'activity' || ev.type === 'citation') {
+                this.recordTurnSource(opts, recorder, ev);
+              } else if (ev.type === 'rate_limit') {
+                opts.tracer.emit('adapter.rate_limit', {
+                  parentSpanId: adapterSpan.spanId,
+                  attributes: {
                     provider: opts.agentId,
-                    status: 'limited',
-                    rateLimitType: ev.rateLimitType,
-                    resetsAtMs: ev.resetsAtMs,
-                    message: ev.message,
+                    status: ev.status,
+                    rateLimitType: ev.rateLimitType ?? null,
+                    resetsAtMs: ev.resetsAtMs ?? null,
                   },
                 });
+                if (ev.status === 'limited') {
+                  this.eventBus.publish({
+                    threadId: opts.threadId,
+                    runId: opts.runId,
+                    type: 'provider.status',
+                    payload: {
+                      provider: opts.agentId,
+                      status: 'limited',
+                      rateLimitType: ev.rateLimitType,
+                      resetsAtMs: ev.resetsAtMs,
+                      message: ev.message,
+                    },
+                  });
+                }
+              } else if (ev.type === 'usage') {
+                used = mergeUsage(used, ev.usage);
+                usage[rounds] = used;
+              } else if (ev.type === 'done') {
+                if (ev.fullText && ev.fullText.length >= answer.length) {
+                  answer = ev.fullText;
+                }
+                if (ev.thinking && ev.thinking.length >= thought.length) {
+                  thought = ev.thinking;
+                }
+                if (ev.ttftMs !== undefined && rounds === 0) ttftMs = ev.ttftMs;
+                if (ev.usage) {
+                  used = mergeUsage(used, ev.usage);
+                  usage[rounds] = used;
+                }
+                ended = true;
+                if (!turn) succeeded = true;
+              } else if (ev.type === 'error') {
+                errorCode = ev.code;
+                errorMessage = ev.message;
+                retryable = ev.retryable;
+                resetsAtMs = ev.resetsAtMs;
               }
-            } else if (ev.type === 'usage') {
-              inputTokens = ev.usage.inputTokens ?? inputTokens;
-              outputTokens = ev.usage.outputTokens ?? outputTokens;
-              cachedTokens = ev.usage.cachedTokens ?? cachedTokens;
-              costUsd = ev.usage.costUsd ?? costUsd;
-            } else if (ev.type === 'done') {
-              if (ev.fullText && ev.fullText.length >= content.length) {
-                content = ev.fullText;
-              }
-              if (ev.thinking && ev.thinking.length >= thinking.length) {
-                thinking = ev.thinking;
-              }
-              if (ev.ttftMs !== undefined) ttftMs = ev.ttftMs;
-              if (ev.usage) {
-                inputTokens = ev.usage.inputTokens ?? inputTokens;
-                outputTokens = ev.usage.outputTokens ?? outputTokens;
-                cachedTokens = ev.usage.cachedTokens ?? cachedTokens;
-                costUsd = ev.usage.costUsd ?? costUsd;
-              }
-              succeeded = true;
-            } else if (ev.type === 'error') {
-              errorCode = ev.code;
-              errorMessage = ev.message;
-              retryable = ev.retryable;
-              resetsAtMs = ev.resetsAtMs;
+            }
+
+            if (!turn) {
+              whole.push(...(material && !cameFromApi ? material.whole : []));
+              break;
+            }
+            if (!ended || errorCode || msgController.signal.aborted) break;
+            if (material && !cameFromApi) whole.push(...material.whole);
+            const taken = cameFromApi ? { shown: mayThink.whole(answer), followUp: null } : this.takeRound(turn, answer, shown, opts);
+            content = joinTexts(content, taken.shown);
+            thinking = joinTexts(thinking, mayThink.whole(thought));
+            rounds += 1;
+            succeeded = true;
+            if (!taken.followUp) break;
+            followUp = taken.followUp;
+          }
+        } catch (err) {
+          // A further round never spoils the answer that is there already.
+          if (rounds === 0 || msgController.signal.aborted) throw err;
+          errorCode = ERROR_CODES.INTERNAL_ERROR;
+        }
+
+        if (turn && copy && succeeded && !cameFromApi && !msgController.signal.aborted) {
+          const result = await copy.commit(turn, opts.agentId, msgController.signal);
+          changesKept = result.changed.length > 0;
+          recorder?.addChanges(result.activity);
+          // An answer of nothing but blocks has no words of its own.
+          if (!(hidesTrailers ? stripTrailerBlocks(content) : content).trim()) {
+            content = [describeResult(result), content.trim()].filter(Boolean).join('\n\n');
+          }
+          if (!content) {
+            succeeded = false;
+            if (!errorCode) {
+              errorCode = ERROR_CODES.MODEL_NO_ANSWER;
+              errorMessage = `${PROVIDER_DISPLAY_NAMES[opts.agentId]} asked for files but did not write an answer.`;
+              retryable = true;
             }
           }
         }
@@ -5925,6 +6193,25 @@ export class OrchestrationEngine {
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
 
+    if (rounds === 0) {
+      content = turn ? shown : answer;
+      thinking = turn ? withoutBlocks(turn.rules).whole(thought) : thought;
+    } else if (msgController.signal.aborted && !changesKept) {
+      succeeded = false;
+    } else if (succeeded && errorCode) {
+      // Only a further round went wrong. The answer before it is good.
+      this.publishNotice(
+        opts,
+        `${PROVIDER_DISPLAY_NAMES[opts.agentId]} could not finish a second try at its file changes, so you see its first answer.`,
+      );
+      errorCode = undefined;
+      errorMessage = undefined;
+      retryable = false;
+      resetsAtMs = undefined;
+    }
+    const { inputTokens, outputTokens, cachedTokens } = addUsage(usage.filter(Boolean));
+    let { costUsd } = addUsage(usage.filter(Boolean));
+
     content = withoutFolderPath(content, folder.path, folder.name);
     thinking = withoutFolderPath(thinking, folder.path, folder.name);
 
@@ -5945,7 +6232,7 @@ export class OrchestrationEngine {
       latencyMs,
       estimatedCostUsd: costUsd ?? null,
     };
-    const displayText = trailers ? stripTrailerBlocks(content) : content;
+    const displayText = hidesTrailers ? stripTrailerBlocks(content) : content;
     const usedSources = (text: string) => ({
       citations:
         opts.adoptSources && text.trim()
@@ -6076,6 +6363,7 @@ export class OrchestrationEngine {
         rawText: content,
         cleanText,
         parsedVerdict,
+        whole,
       };
     }
 
@@ -6161,6 +6449,12 @@ export class OrchestrationEngine {
     );
   }
 
+  /** A conversation holds suggested changes to one folder at a time. */
+  private assertFolderFree(threadId: string, access: RunAccessSnapshot | undefined): void {
+    const folder = access?.changes && access.projectId ? this.repo.getProject(access.projectId) : undefined;
+    if (folder?.changes) this.changes.assertMayUse(threadId, folder);
+  }
+
   private mixesWebAndFiles(run: RunRecord): boolean {
     const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
     return access !== undefined && mixesWebAndFiles(access);
@@ -6191,11 +6485,43 @@ export class OrchestrationEngine {
     );
   }
 
+  private takeRound(
+    turn: ChangeTurn,
+    answer: string,
+    shown: string,
+    run: RunRef,
+  ): ReturnType<ChangeTurn['take']> {
+    try {
+      return turn.take(answer);
+    } catch (err) {
+      this.logger.warn('file_changes_unreadable', { runId: run.runId, error: err instanceof Error ? err.name : 'unknown' });
+      return { shown, followUp: null };
+    }
+  }
+
+  /** How many bytes of file texts can come with this prompt. */
+  private roomForTexts(agent: ProviderId, prompt: string, rules: string): number {
+    if (agent !== 'antigravity' || this.adapters.getConfiguredTransport('antigravity') !== 'cli-oneshot') return Infinity;
+    return MAX_ARGUMENT_PROMPT_BYTES - Buffer.byteLength(prompt) - Buffer.byteLength(rules);
+  }
+
+  private questionOf(runId: string): string {
+    const id = this.repo.getRun(runId)?.triggerMsgId;
+    return (id && this.repo.getMessage(id)?.content) || '';
+  }
+
+  /** Whether the agent would read the copy of the project folder, and so whether one is needed. */
+  private usesFolder(runId: string, agent: ProviderId): boolean {
+    const { access } = this.turnAccess(runId, agent, false, COPY_TO_COME);
+    return Boolean(access?.projectDir || access?.changes || access?.text);
+  }
+
   /** What the agent may use on the turn that starts now, checked against the owner's current limits. */
   private turnAccess(
     runId: string,
     agent: ProviderId,
     overApi: boolean,
+    copyDir: string | null = null,
   ): { access: TurnAccess | undefined; projectName: string | null } {
     const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
     // The API adapters have no tools, whatever the agent's own CLI could do.
@@ -6207,8 +6533,9 @@ export class OrchestrationEngine {
           config: this.config,
           snapshot,
           agent,
+          copyDir,
         });
-    return { access, projectName: access?.projectDir ? (snapshot?.projectName ?? '') : null };
+    return { access, projectName: access?.projectDir || access?.text ? (snapshot?.projectName ?? '') : null };
   }
 
   /** Puts what the owner's saved team says about jobs before the prompt of the turn. */
@@ -6247,16 +6574,29 @@ export class OrchestrationEngine {
   }
 
   /** What each of these agents can use in the run, for the teammates who plan and judge its work. */
-  private teamAccess(runId: string, agents: readonly ProviderId[]): Partial<Record<ProviderId, AgentAccess>> {
+  private teamAccess(
+    run: Pick<ActiveRunHandle, 'runId' | 'copy'>,
+    agents: readonly ProviderId[],
+  ): Partial<Record<ProviderId, RunAgentAccess>> {
     return Object.fromEntries(
-      agents.map((id) => {
-        const { access } = this.turnAccess(runId, id, false);
-        return [
-          id,
-          { web: access?.web ?? false, files: Boolean(access?.projectDir), changes: access?.changes ?? false },
-        ];
-      }),
+      agents.map((id) => [id, asRunAccess(this.turnAccess(run.runId, id, false, run.copy.expectedDir).access)]),
     );
+  }
+
+  /** What an agent may use that takes over in this run, under the owner's limits of now. */
+  private accessIfChosen(runId: string, agent: ProviderId): RunAgentAccess {
+    const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    if (!snapshot) return asRunAccess(undefined);
+    return accessInRun({ repo: this.repo, adapters: this.adapters, config: this.config, snapshot, agent });
+  }
+
+  /** An agent that the user puts on a part of a running team may do there what the conversation allows. */
+  private letIn(handle: ActiveRunHandle, agent: ProviderId): void {
+    const run = this.repo.getRun(handle.runId);
+    const access = run?.configSnapshot.access as RunAccessSnapshot | undefined;
+    if (!run || !handle.copy.isOn || !access || access.agents[agent]) return;
+    const agents = { ...access.agents, [agent]: this.accessIfChosen(handle.runId, agent) };
+    this.repo.updateRunAgents(run.id, run.selectedAgents, { ...run.configSnapshot, access: { ...access, agents } });
   }
 
   /** Stores and announces one thing an agent used, so a reload in the middle of a turn shows it too. */
@@ -6618,7 +6958,12 @@ export class OrchestrationEngine {
    * Rebuilds the prompt a message was written from. A step whose prompt cannot be rebuilt is
    * refused, because an answer to anything else would look like a retry and not be one.
    */
-  private buildRetryTurn(existing: MessageRecord, run: RunRecord, thread: ThreadRecord): RetryTurn {
+  private buildRetryTurn(
+    existing: MessageRecord,
+    run: RunRecord,
+    thread: ThreadRecord,
+    copy: RunCopy,
+  ): RetryTurn {
     const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
     const runMessages = this.repo.listMessagesByRun(run.id);
@@ -6631,6 +6976,7 @@ export class OrchestrationEngine {
       runId: run.id,
       triggerPrompt,
       userSteers: this.loadRunSteers(run.id),
+      copy,
     };
 
     if (TEAM_STEP_KINDS.has(existing.kind) || (run.mode === 'collaborate' && round?.roundKind === 'direct')) {
@@ -6778,6 +7124,8 @@ export class OrchestrationEngine {
       prompt: assembled.prompt,
       sources: [],
       attachments,
+      // One of several answers only reads, and so does an agent that was asked later.
+      mayChange: run.selectedAgents.length === 1 && run.selectedAgents[0] === existing.agentId,
     };
   }
 
@@ -6838,10 +7186,11 @@ export class OrchestrationEngine {
     if (existing.kind === 'reply') {
       return {
         ...this.buildSoloTurn(notes, thread, agentId, run.quality),
+        mayChange: true,
         finished: async (outcome) => {
           if (!outcome.ok) return;
           const status = run.status === 'completed_degraded' ? run.status : 'completed';
-          await this.finishRetriedRun(run, round, outcome, status);
+          await this.finishRetriedRun(run, round, outcome, status, notes.copy);
         },
       };
     }
@@ -6876,6 +7225,8 @@ export class OrchestrationEngine {
       }
       return {
         ...this.buildSubtaskTurn(notes, thread, team, item, agentId, inputs),
+        mayChange: true,
+        part: planned ?? item,
         started: (message) => this.startSubtask(ref, item, message),
         finished: (outcome) => {
           const ok = outcome.ok && outcome.cleanText.trim().length > 0;
@@ -6903,6 +7254,8 @@ export class OrchestrationEngine {
       return {
         ...this.buildReviewTurn(notes, thread, team, drafts, agentId),
         finished: (outcome) => {
+          const review = outcome.ok && parseTeamReviewSafe(outcome.message.parsedVerdictJson);
+          if (review) notes.copy.recordReview(agentId, outcome.whole ?? [], review);
           if (outcome.ok) this.suggestNewFinalAnswer(ref);
         },
       };
@@ -6952,7 +7305,7 @@ export class OrchestrationEngine {
                 (ev.payload.round as RunRoundRecord | undefined)?.id === round?.id,
             );
         const status = wasWhole && outcome.agentId === agentId ? 'completed' : 'completed_degraded';
-        await this.finishRetriedRun(run, round, outcome, status);
+        await this.finishRetriedRun(run, round, outcome, status, notes.copy);
       },
     };
   }
@@ -7089,7 +7442,9 @@ export class OrchestrationEngine {
     round: RunRoundRecord | undefined,
     outcome: AgentStreamOutcome,
     status: 'completed' | 'completed_degraded',
+    copy: RunCopy,
   ): Promise<void> {
+    if (copy.isOpen) await copy.end();
     const ref: RunRef = { runId: run.id, threadId: run.threadId };
     if (round) {
       const { id: roundId, roundIndex, roundKind } = round;
@@ -7264,6 +7619,7 @@ export class OrchestrationEngine {
       hasPendingDecision?: boolean;
     },
   ): Promise<void> {
+    if (handle.copy.isOpen) await handle.copy.end();
     this.finalizeRun(handle, status, extra);
 
     await this.hooks.emitOnRunComplete({

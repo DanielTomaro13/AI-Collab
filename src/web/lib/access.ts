@@ -55,13 +55,20 @@ export function findProject(
       name: 'Project folder',
       // Until the list has loaded nothing is known to be wrong with it.
       available: overview === null,
-      changes: false,
+      changes: overview === null,
     }
   );
 }
 
-/** The state of a conversation in a few words, such as `Web` or `Reads: shop`. */
+/** Changes are switched on here, and the folder is still open for them on the Mac. */
+export const mayChange = (choices: ConversationChoices, project: ProjectSummary | null): boolean =>
+  choices.changeFiles && project !== null && project.changes;
+
+/** The state of a conversation in a few words, such as `Web`, `Reads: shop` or `Changes: shop`. */
 export function describeChoices(choices: ConversationChoices, project: ProjectSummary | null): string {
+  if (project && mayChange(choices, project)) {
+    return choices.webAccess ? `Web + changes: ${project.name}` : `Changes: ${project.name}`;
+  }
   if (choices.webAccess && project) return `Web + ${project.name}`;
   if (choices.webAccess) return 'Web';
   if (project) return `Reads: ${project.name}`;
@@ -75,6 +82,10 @@ export interface AgentAccessState {
   agentId: ProviderId;
   web: AccessBlock;
   files: AccessBlock;
+  /** Only while changes are switched on in the conversation. */
+  changes?: AccessBlock;
+  /** It cannot open files. The app sends it their text instead. */
+  filesAsText?: boolean;
 }
 
 function firstBlock(chosen: boolean, limit: boolean, supported: boolean): AccessBlock {
@@ -94,11 +105,17 @@ export function describeAgentAccess(
     const entry = overview.agents.find((a) => a.provider === agentId);
     const limit = entry?.limit ?? none;
     const supported = entry?.supported ?? none;
-    const files = firstBlock(project !== null, limit.files, supported.files);
+    const changing = mayChange(choices, project);
+    const filesAsText = changing && !supported.files && supported.changes;
+    const inFolder = (block: AccessBlock): AccessBlock =>
+      block === null && !project?.available ? 'folder' : block;
+    const files = inFolder(firstBlock(project !== null, limit.files, supported.files || filesAsText));
     return {
       agentId,
       web: firstBlock(choices.webAccess, limit.web, supported.web),
-      files: files === null && !project?.available ? 'folder' : files,
+      files,
+      ...(changing ? { changes: firstBlock(true, limit.changes, supported.changes) ?? files } : {}),
+      ...(filesAsText ? { filesAsText } : {}),
     };
   });
 }
@@ -117,8 +134,8 @@ export function readRunAccess(run: RunRecord): string | null {
   const name = typeof snapshot.projectName === 'string' ? snapshot.projectName : null;
   if (!snapshot.web && !name) return null;
   return describeChoices(
-    { ...NEW_CONVERSATION, webAccess: Boolean(snapshot.web) },
-    name ? { id: '', name, available: true, changes: false } : null,
+    { ...NEW_CONVERSATION, webAccess: Boolean(snapshot.web), changeFiles: snapshot.changes === true },
+    name ? { id: '', name, available: true, changes: true } : null,
   );
 }
 
@@ -163,10 +180,12 @@ export function collectCitations(messages: readonly MessageRecord[]): Citation[]
 export interface ActivitySummary {
   searches: string[];
   files: string[];
+  /** Files it changed, added or deleted in the copy. */
+  changed: string[];
   /** Folders or patterns the agent looked through. */
   lookups: string[];
   other: string[];
-  problems: Array<{ text: string; outcome: 'refused' | 'failed' }>;
+  problems: Array<{ text: string; outcome: 'refused' | 'failed'; note?: string }>;
 }
 
 const TRIED: Record<ToolActivity['kind'], string> = {
@@ -189,12 +208,21 @@ export function summarizeActivity(activity: readonly ToolActivity[] | undefined)
   return {
     searches: unique(used('web_search').map((a) => a.detail ?? 'the web')),
     files: unique(used('read_file').map((a) => a.detail ?? 'a file')),
+    changed: unique(used('change_file').map((a) => a.detail ?? 'a file')),
     lookups: unique(used('list_files', 'search_files').map((a) => a.detail ?? 'the project folder')),
     other: unique(used('other').map((a) => a.detail ?? 'another tool')),
     problems: list.flatMap((a) =>
       a.outcome === 'used'
         ? []
-        : [{ outcome: a.outcome, text: a.detail ? `${TRIED[a.kind]}: ${a.detail}` : TRIED[a.kind] }],
+        : [
+            {
+              outcome: a.outcome,
+              text: a.detail ? `${TRIED[a.kind]}: ${a.detail}` : TRIED[a.kind],
+              ...(a.kind === 'change_file' && a.outcome === 'failed'
+                ? { note: 'The change did not fit, so the file stayed as it was.' }
+                : {}),
+            },
+          ],
     ),
   };
 }
@@ -213,6 +241,8 @@ export function describeLatestActivity(message: MessageRecord | null): string | 
       return detail ? `Looking in the files for ${detail}` : 'Searching the files';
     case 'list_files':
       return detail ? `Looking through ${detail}` : 'Looking through the files';
+    case 'change_file':
+      return detail ? `Changing ${detail}` : 'Changing a file';
     default:
       return detail ? `Using ${detail}` : null;
   }

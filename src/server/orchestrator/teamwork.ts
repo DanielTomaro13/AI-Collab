@@ -46,6 +46,7 @@ export function maxTeamParts(participants: number): number {
 const MAX_TITLE_CHARS = 160;
 const MAX_INSTRUCTIONS_CHARS = 4000;
 const MAX_DEPENDENCIES = 8;
+const MAX_FILES_PER_PART = 40;
 
 /** Keeps `max` parts. The last of them also takes over what the lead planned beyond that. */
 export function foldExtraParts(subtasks: readonly TeamPlanSubtask[], max: number): TeamPlanSubtask[] {
@@ -68,8 +69,10 @@ export function foldExtraParts(subtasks: readonly TeamPlanSubtask[], max: number
   ];
   const own = namesOf([last]);
   const orders = [last.instructions, ...extra.map((part) => `Also write "${part.title}": ${part.instructions}`)];
+  const files = [...new Set([last, ...extra].flatMap((part) => part.files ?? []))].slice(0, MAX_FILES_PER_PART);
   const whole: TeamPlanSubtask = {
     ...last,
+    ...(files.length > 0 ? { files } : {}),
     title: truncateHeadTail([last, ...extra].map((part) => part.title).join(' + '), MAX_TITLE_CHARS),
     instructions: truncateHeadTail(orders.join('\n\n'), MAX_INSTRUCTIONS_CHARS),
     dependsOn: relink([last, ...extra].flatMap((part) => part.dependsOn))
@@ -95,7 +98,7 @@ export function moveExtraParts(
   opts: {
     spared: readonly ProviderId[];
     takers: readonly ProviderId[];
-    canReplace: (taker: ProviderId, owner: ProviderId) => boolean;
+    canReplace: (taker: ProviderId, owner: ProviderId, part: TeamPlanSubtask) => boolean;
   },
 ): { subtasks: TeamPlanSubtask[]; moved: MovedPart[] } {
   const next = [...subtasks];
@@ -103,13 +106,34 @@ export function moveExtraParts(
   const partsOf = (id: ProviderId) => next.filter((s) => s.owner === id);
   for (const from of opts.spared) {
     const [, ...extra] = partsOf(from).sort((a, b) => a.instructions.length - b.instructions.length);
-    const able = opts.takers.filter((id) => opts.canReplace(id, from));
-    if (able.length === 0) continue;
     for (const part of next.filter((s) => extra.includes(s))) {
+      const able = opts.takers.filter((id) => opts.canReplace(id, from, part));
+      if (able.length === 0) continue;
       const to = able.reduce((a, b) => (partsOf(b).length < partsOf(a).length ? b : a));
       next[next.indexOf(part)] = { ...part, owner: to };
       moved.push({ title: part.title, from, to });
     }
+  }
+  return { subtasks: next, moved };
+}
+
+/**
+ * Hands parts that change files to agents that may do that. `able` comes in order of preference, and
+ * the first of those with the fewest parts gets the next one.
+ */
+export function moveFileParts(
+  subtasks: readonly TeamPlanSubtask[],
+  able: readonly ProviderId[],
+): { subtasks: TeamPlanSubtask[]; moved: MovedPart[] } {
+  const next = [...subtasks];
+  const moved: MovedPart[] = [];
+  if (able.length === 0) return { subtasks: next, moved };
+  const load = (id: ProviderId) => next.filter((s) => s.owner === id).length;
+  for (const [index, part] of next.entries()) {
+    if (!part.files?.length || able.includes(part.owner)) continue;
+    const to = able.reduce((a, b) => (load(b) < load(a) ? b : a));
+    next[index] = { ...part, owner: to };
+    moved.push({ title: part.title, from: part.owner, to });
   }
   return { subtasks: next, moved };
 }
@@ -424,7 +448,7 @@ export function formatTeamGoal(plan: TeamPlan, leftOut: readonly string[] = []):
 /**
  * Renders one review for another agent, structured findings first. With `about`, it keeps
  * only what concerns that section: gaps that name just other sections are left out, and the
- * section's own patches are included.
+ * section's own patches are included. `withFiles` adds what was found in changed files.
  */
 export function formatReview(
   entry: TeamReviewEntry,
@@ -433,6 +457,7 @@ export function formatReview(
     items: readonly WorkItemRecord[];
     patches: readonly AttributedPatch[];
   },
+  withFiles = false,
 ): string {
   const { review } = entry;
   const parts = [`Reviewer: ${PROVIDER_DISPLAY_NAMES[entry.agentId]}`];
@@ -455,6 +480,9 @@ export function formatReview(
       ? about.patches.filter((p) => p.reviewer === entry.agentId && p.itemId === about.item.id)
       : [];
     for (const p of patches) parts.push(`Proposed patch for your section:\n${p.patch}`);
+    if (withFiles && review.files?.length) {
+      parts.push(`Problems in files:\n${review.files.map((f) => `- ${f.path}: ${f.problem}`).join('\n')}`);
+    }
   }
   const prose = entry.prose.trim();
   if (prose) parts.push(`Comments:\n${prose}`);

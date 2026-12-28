@@ -7,13 +7,16 @@ import {
   type AccessBlock,
   type ConversationChoices,
 } from '../lib/access.js';
+import { openFolderCommand } from '../lib/changes.js';
 import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { AgentMark } from './AgentMark.js';
 import { SwitchRow } from './Choices.js';
-import { BlockedIcon, CheckIcon, CloseIcon, FolderIcon, GlobeIcon } from './Icons.js';
+import { BlockedIcon, CheckIcon, CloseIcon, EditIcon, FolderIcon, GlobeIcon } from './Icons.js';
 
 export const ADD_FOLDER_COMMAND = 'npm run projects -- add <folder>';
+export const NEVER_COMMANDS =
+  'Agents can never run commands. Only the app writes to your folder, and only after your yes.';
 
 interface AccessSheetProps {
   open: boolean;
@@ -23,6 +26,10 @@ interface AccessSheetProps {
   /** The agents that may answer the next message. */
   agents: ProviderId[];
   autoPicks: boolean;
+  /** One agent or the team answers next. With several answers side by side nobody changes files. */
+  canWrite: boolean;
+  /** ChatGPT is set up, which cannot open files itself. */
+  hasChatGpt: boolean;
   answering: boolean;
   onChange: (patch: Partial<ConversationChoices>) => void;
   onOpenSettings: () => void;
@@ -37,6 +44,8 @@ export function AccessSheet({
   loadFailed,
   agents,
   autoPicks,
+  canWrite,
+  hasChatGpt,
   answering,
   onChange,
   onOpenSettings,
@@ -50,6 +59,12 @@ export function AccessSheet({
   if (chosenProject && !projects.some((p) => p.id === chosenProject.id)) projects.push(chosenProject);
   const states = overview ? describeAgentAccess(overview, agents, choices) : [];
   const nothingOn = !choices.webAccess && !chosenProject;
+  const chatGpt = overview?.agents.find((a) => a.provider === 'codex');
+  const sendsText =
+    hasChatGpt && chatGpt !== undefined && !chatGpt.supported.files && chatGpt.supported.changes && chatGpt.limit.files;
+  // A yes for one folder is no yes for another one.
+  const chooseFolder = (workspaceId: string | null) =>
+    onChange({ workspaceId, ...(choices.changeFiles ? { changeFiles: false } : {}) });
 
   return (
     <dialog
@@ -92,7 +107,7 @@ export function AccessSheet({
               type="radio"
               name="project-folder"
               checked={!chosenProject}
-              onChange={() => onChange({ workspaceId: null })}
+              onChange={() => chooseFolder(null)}
             />
             <span className="option-card-title">None</span>
           </label>
@@ -103,7 +118,7 @@ export function AccessSheet({
                 name="project-folder"
                 checked={project.id === choices.workspaceId}
                 disabled={!project.available}
-                onChange={() => onChange({ workspaceId: project.id })}
+                onChange={() => chooseFolder(project.id)}
               />
               <FolderIcon size={18} />
               <span className="choice-row-text">
@@ -120,6 +135,35 @@ export function AccessSheet({
             </p>
           )}
         </fieldset>
+
+        {chosenProject?.available && (
+          <div className="change-files-choice">
+            <SwitchRow
+              title="Suggest file changes"
+              hint={
+                chosenProject.changes ? (
+                  `Agents work on a copy of “${chosenProject.name}”. You see every change and decide.`
+                ) : (
+                  <>
+                    Allow it on the Mac first: <code>{openFolderCommand(chosenProject.name)}</code>
+                  </>
+                )
+              }
+              icon={<EditIcon size={20} />}
+              checked={choices.changeFiles && chosenProject.changes}
+              disabled={!chosenProject.changes}
+              onChange={(changeFiles) => onChange({ changeFiles })}
+            />
+            {chosenProject.changes && sendsText && (
+              <p className="option-card-desc">
+                ChatGPT cannot open the folder. The app sends it the files it needs as text.
+              </p>
+            )}
+            {chosenProject.changes && choices.changeFiles && !canWrite && (
+              <p className="notice-box">To get changes, ask one AI or the team.</p>
+            )}
+          </div>
+        )}
 
         {choices.webAccess && chosenProject && (
           <p className="notice-box">
@@ -149,7 +193,8 @@ export function AccessSheet({
                   <span className="agent-name-tag">{AGENT_META[state.agentId].name}</span>
                   <span className="access-agent-states">
                     <AccessState label="Web search" block={state.web} />
-                    <AccessState label="Files" block={state.files} />
+                    <AccessState label="Files" block={state.files} yes={state.filesAsText ? 'as text' : 'yes'} />
+                    {state.changes !== undefined && <AccessState label="Changes" block={state.changes} />}
                   </span>
                 </li>
               ))}
@@ -161,7 +206,7 @@ export function AccessSheet({
         </section>
 
         <p className="option-card-desc">
-          Agents can never run commands or change files.
+          {NEVER_COMMANDS}
           {answering && ' The answer being written now keeps what it started with.'}
         </p>
       </div>
@@ -176,13 +221,13 @@ export function AccessSheet({
   );
 }
 
-function AccessState({ label, block }: { label: string; block: AccessBlock }) {
+function AccessState({ label, block, yes = 'yes' }: { label: string; block: AccessBlock; yes?: string }) {
   if (block === 'not_chosen') return null;
   return (
     <span className={block ? 'access-state blocked' : 'access-state allowed'}>
       {block ? <BlockedIcon size={14} /> : <CheckIcon size={14} />}
       <span>
-        {label}: {block ? BLOCK_REASONS[block] : 'yes'}
+        {label}: {block ? BLOCK_REASONS[block] : yes}
       </span>
     </span>
   );

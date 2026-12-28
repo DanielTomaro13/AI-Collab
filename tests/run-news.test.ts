@@ -39,6 +39,15 @@ describe('the line on the lock screen', () => {
     expect(describeRunNews(ended(patch))).toBe(text);
   });
 
+  it('adds how many files wait, but not to a failure or a plan', () => {
+    expect(describeRunNews(ended({}), 30)).toBe('The team is done. 30 files are waiting for you.');
+    expect(describeRunNews(ended({ consensus: 'majority', hasPendingDecision: true }), 1)).toBe(
+      'The team is done. A decision waits for you. 1 file is waiting for you.',
+    );
+    expect(describeRunNews(ended({ status: 'waiting_steer' }), 2)).toBe("Your team's plan is ready to check");
+    expect(describeRunNews(ended({ status: 'failed' }), 2)).toBe('It did not work. Open the app to try again.');
+  });
+
   it('keeps for a day, or as long as the plan waits', () => {
     const now = 1_000_000;
     expect(newsLifetimeSeconds(ended({}), now)).toBe(86_400);

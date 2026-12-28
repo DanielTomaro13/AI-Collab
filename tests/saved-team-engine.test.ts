@@ -14,6 +14,7 @@ import type { ProviderId, RouteDecision, RunRecord, ThreadRecord } from '../src/
 import type { SearchAnswer } from '../src/shared/search.js';
 import type { MessageForLater } from '../src/shared/waiting.js';
 import type { WorkloadOverview } from '../src/shared/workload.js';
+import { bootChanges, change } from './changes-engine.js';
 import { bootEngine, closeAll, type Call } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -70,6 +71,21 @@ describe('jobs reach the right agents', () => {
     // What the owner wrote is an instruction and stands with the rules, never among the material.
     expect(calls.some((c) => c.prompt.includes('JOB_'))).toBe(false);
     expect(run.configSnapshot.team).toEqual(thread.team);
+  });
+
+  it('an agent that suggests file changes reads its job, also when it repairs them', async () => {
+    const t = await bootChanges();
+    const team = teamOf({ mode: 'parallel' });
+    const thread = t.conversation({ defaultMode: 'parallel', defaultAgents: MEMBERS });
+    new SavedTeamStore(t.server.repo.db).choose(thread.id, team);
+    t.h.script = (call) =>
+      change(call, 'src/cart.js', t.calls.length === 1 ? 'text that is not there' : 'export const cart = [];', 'export const cart = [1];');
+    const run = await t.start(thread.id, 'parallel', { selectedAgents: ['claude'] });
+    expect((await t.finish(run.id)).status).toBe('completed');
+
+    expect(t.calls).toHaveLength(2);
+    for (const call of t.calls) expect(jobsIn(call)).toEqual(['claude']);
+    expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[1]');
   });
 
   it('Work It Out: drafts and critiques read their own job, the final answer all of them', async () => {

@@ -120,10 +120,11 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-const SERVER_ENTRY_RE = /(?:^|[\s/])src\/server\/index\.(?:js|ts)(?:\s|$)/;
+/** The server, or the command that writes to project folders while no server runs. */
+const SERVER_ENTRY_RE = /(?:^|[\s/])(?:src\/server\/index|scripts\/projects)\.(?:js|ts)(?:\s|$)/;
 
 /**
- * The PID of the AI-Collab server that holds the lock file, or null when none is running. After a
+ * The PID of the AI-Collab program that holds the lock file, or null when none is running. After a
  * power loss the lock stays behind and its PID can by now belong to any other program.
  */
 export async function findRunningServer(lockPath: string): Promise<number | null> {

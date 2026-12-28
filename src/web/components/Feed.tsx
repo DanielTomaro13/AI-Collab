@@ -13,6 +13,7 @@ import type {
 import type { AccessOverview } from '../../shared/access.js';
 import { readRunTeam, type SavedTeam } from '../../shared/saved-teams.js';
 import { endedEarly } from '../../shared/again.js';
+import type { ChangeSet } from '../../shared/changes.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
@@ -34,6 +35,7 @@ import { describeWriter, type FoundMessage } from '../lib/find.js';
 import { useFoundMessage } from '../lib/found-message.js';
 import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
+import { ChangesCard, type ChangeCardActions } from './ChangesCard.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import { BrokenConversation, BrokenTurn, ErrorBoundary } from './ErrorBoundary.js';
@@ -51,7 +53,7 @@ import { TryAgain } from './TryAgain.js';
 import { UnsentAnswers } from './UnsentAnswers.js';
 
 /** What the owner can do inside of one turn. */
-interface TurnActions {
+interface TurnActions extends ChangeCardActions {
   onExpand: (item: FullscreenContent) => void;
   onProceedRun: (runId: string) => void;
   onAddCouncilRound: (runId: string) => void;
@@ -87,6 +89,10 @@ interface FeedProps extends TurnActions {
   pictures: AttachmentInfo[];
   workItems: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
+  /** Changes to files that agents suggest in this conversation. */
+  changeSets?: ChangeSet[];
+  /** False while nothing can be loaded or decided. */
+  changesOnline?: boolean;
   providers: ProviderHealth[];
   escalatingRunId?: string | null;
   planWait?: PlanWait | null;
@@ -137,6 +143,9 @@ interface TurnBlockProps extends TurnActions {
   pictures?: AttachmentInfo[];
   workItems: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
+  /** The changes of this run. */
+  changeSets?: ChangeSet[];
+  changesOnline: boolean;
   providers: ProviderHealth[];
   planWait: PlanWait | null;
   briefMd?: string;
@@ -152,6 +161,8 @@ const TurnBlock = memo(function TurnBlock({
   pictures,
   workItems,
   teamQuestions,
+  changeSets,
+  changesOnline,
   providers,
   planWait,
   briefMd,
@@ -179,6 +190,9 @@ const TurnBlock = memo(function TurnBlock({
   onToggleStar,
   onResolveDecision,
   onApplyBrief,
+  onOpenChanges,
+  onUndoChanges,
+  onRecoverChanges,
   onToast,
 }: TurnBlockProps) {
   const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
@@ -323,6 +337,19 @@ const TurnBlock = memo(function TurnBlock({
         ))
       )}
 
+      {changeSets?.map((set) => (
+        <ErrorBoundary key={set.id} fallback={null} drawn={set}>
+          <ChangesCard
+            set={set}
+            isRest={set.status === 'open' && changeSets.some((other) => other.status === 'applied')}
+            online={changesOnline}
+            onOpenChanges={onOpenChanges}
+            onUndoChanges={onUndoChanges}
+            onRecoverChanges={onRecoverChanges}
+          />
+        </ErrorBoundary>
+      ))}
+
       {turn.run && turn.run.mode !== 'parallel' && escalateAvailable && endedEarly(turn.run.status) && (
         <TryAgain run={turn.run} messages={turn.messages} onTryAgain={onTryAgain} />
       )}
@@ -372,6 +399,8 @@ const FeedView = memo(function FeedView({
   pictures,
   workItems,
   teamQuestions,
+  changeSets,
+  changesOnline = false,
   providers,
   escalatingRunId,
   planWait,
@@ -422,6 +451,16 @@ const FeedView = memo(function FeedView({
     }
     return byMessage;
   }, [pictures]);
+
+  const changesOf = useMemo(() => {
+    const byRun = new Map<string, ChangeSet[]>();
+    // What still waits comes last, next to the message box.
+    const inOrder = [...(changeSets ?? [])].sort(
+      (a, b) => Number(a.status === 'open') - Number(b.status === 'open') || a.number - b.number,
+    );
+    for (const set of inOrder) byRun.set(set.runId, [...(byRun.get(set.runId) ?? []), set]);
+    return byRun;
+  }, [changeSets]);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -711,6 +750,8 @@ const FeedView = memo(function FeedView({
                 pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
                 workItems={workItems}
                 teamQuestions={teamQuestions}
+                changeSets={changesOf.get(turn.run?.id ?? '')}
+                changesOnline={changesOnline}
                 providers={providers}
                 planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
                 briefMd={briefMd}

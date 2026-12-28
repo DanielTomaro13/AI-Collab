@@ -29,15 +29,33 @@ interface PlanCardProps {
   onStop: () => void;
 }
 
+const accessOf = (run: RunRecord) => run.configSnapshot.access as RunAccessSnapshot | undefined;
+
+type Part = TeamPlan['subtasks'][number];
+
+/** The part changes files, and this agent may not do that. */
+const cannotChange = (run: RunRecord, part: Part, id: ProviderId) =>
+  Boolean(part.files?.length && accessOf(run)?.changes && !accessOf(run)?.agents[id]?.changes);
+
+/** Which files a part changes, or that its agent cannot do that. */
+function describeFiles(run: RunRecord, part: Part, id: ProviderId): string | null {
+  if (!part.files?.length || !accessOf(run)?.changes) return null;
+  if (cannotChange(run, part, id)) {
+    return `${AGENT_META[id].name} cannot change files. This part is about ${part.files.join(', ')}.`;
+  }
+  return `Will change: ${part.files.join(', ')}`;
+}
+
 /** What the conversation allows but this agent cannot use. */
 function missingAccess(run: RunRecord, id: ProviderId): string {
-  const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
+  const access = accessOf(run);
   if (!access) return '';
   const own = access.agents[id];
   const noWeb = access.web && !own?.web;
-  const noFiles = access.projectId !== null && !own?.files;
+  const seesFiles = own?.files || own?.text;
+  const noFiles = access.projectId !== null && !seesFiles;
   if (!noWeb && !noFiles) return '';
-  if (!own?.web && !own?.files) return 'chat only';
+  if (!own?.web && !seesFiles) return 'chat only';
   return noWeb ? 'no web' : 'no files';
 }
 
@@ -159,6 +177,7 @@ export function PlanCard({ run, plan, agents, wait, onDecide, onHold, onStop }: 
             ...(after.length > 0 ? [`after ${after.join(', ')}`] : []),
             missingAccess(run, owner),
           ];
+          const files = describeFiles(run, subtask, owner);
           return (
             <li key={subtask.id} className={isRemoved ? 'plan-item removed' : 'plan-item'}>
               <div className="plan-item-head">
@@ -168,6 +187,11 @@ export function PlanCard({ run, plan, agents, wait, onDecide, onHold, onStop }: 
                   <span className="option-card-desc">
                     {isRemoved ? 'Left out' : facts.filter(Boolean).join(' · ')}
                   </span>
+                  {!isRemoved && files && (
+                    <span className={cannotChange(run, subtask, owner) ? 'plan-item-files blocked' : 'plan-item-files'}>
+                      {files}
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="plan-item-controls">
@@ -186,7 +210,12 @@ export function PlanCard({ run, plan, agents, wait, onDecide, onHold, onStop }: 
                     >
                       {options.map((id) => {
                         // The line above says it for the chosen agent, whose name has little room here.
-                        const missing = id === owner ? '' : missingAccess(run, id);
+                        const missing =
+                          id === owner
+                            ? ''
+                            : cannotChange(run, subtask, id)
+                              ? 'cannot change files'
+                              : missingAccess(run, id);
                         return (
                           <option key={id} value={id}>
                             {missing ? `${AGENT_META[id].name} (${missing})` : AGENT_META[id].name}

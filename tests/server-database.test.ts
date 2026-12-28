@@ -28,10 +28,10 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** The migrations before 006, plus any extra files. */
-function migrationsUpTo5(extra: Record<string, string> = {}): string {
+/** The migrations before 006 or another one, plus any extra files. */
+function migrationsUpTo5(extra: Record<string, string> = {}, before = '006'): string {
   const folder = fs.mkdtempSync(path.join(dir, 'migrations-'));
-  for (const file of fs.readdirSync(MIGRATIONS).filter((name) => name < '006')) {
+  for (const file of fs.readdirSync(MIGRATIONS).filter((name) => name < before)) {
     fs.copyFileSync(path.join(MIGRATIONS, file), path.join(folder, file));
   }
   for (const [name, sql] of Object.entries(extra)) fs.writeFileSync(path.join(folder, name), sql);
@@ -135,9 +135,45 @@ describe('a copy before the database is upgraded', () => {
     expect(listBackups()).toEqual([]);
     open(dbPath, (client) => expect(versions(client)).not.toContain('006_workload.sql'));
 
-    statfs.mockReturnValue({ bavail: size * 4, bsize: 1 } as unknown as ReturnType<typeof fs.statfsSync>);
+    // The search index of three short messages needs next to nothing on top of that.
+    statfs.mockReturnValue({ bavail: size * 4 + 1000, bsize: 1 } as unknown as ReturnType<typeof fs.statfsSync>);
     new DbClient(dbPath).close();
     expect(listBackups()).toHaveLength(1);
+  });
+
+  it('asks for enough room when the texts get a search index, which is larger than they are', () => {
+    const folder = migrationsUpTo5({}, '009');
+    const docs = fs.readdirSync('docs').filter((name) => name.endsWith('.md'));
+    const text = docs.map((name) => fs.readFileSync(path.join('docs', name), 'utf8')).join('\n');
+    const client = new DbClient(dbPath, { migrationsDir: folder });
+    const repo = new Repository(client);
+    const thread = repo.createThread();
+    client.transaction(() => {
+      for (let at = 0; at < 2_000_000; at += 4000) {
+        const content = Buffer.from(text).subarray(at % text.length, (at % text.length) + 4000).toString();
+        repo.createMessage({ threadId: thread.id, role: 'user', kind: 'prompt', content });
+      }
+    });
+    client.close({ checkpointTruncate: true });
+    const size = fs.statSync(dbPath).size;
+
+    const statfs = vi.spyOn(fs, 'statfsSync');
+    statfs.mockReturnValue({ bavail: size * 3, bsize: 1 } as unknown as ReturnType<typeof fs.statfsSync>);
+    let asked = 0;
+    try {
+      new DbClient(dbPath);
+    } catch (err) {
+      asked = Number(/needs about (\d+) MB/.exec((err as Error).message)?.[1]) * 1e6;
+    }
+    expect(asked).toBeGreaterThan(size * 3);
+
+    statfs.mockReturnValue({ bavail: asked, bsize: 1 } as unknown as ReturnType<typeof fs.statfsSync>);
+    const upgraded = new DbClient(dbPath);
+    const files = [dbPath, `${dbPath}-wal`, upgraded.upgradeCopyPath!];
+    const written = files.reduce((sum, file) => sum + fs.statSync(file).size, 0) - size;
+    upgraded.close();
+    expect(written).toBeLessThan(asked);
+    expect(written).toBeGreaterThan(size * 3);
   });
 
   it('names the backup to go back to when the database is damaged', () => {
@@ -224,8 +260,8 @@ describe('npm run db:backup', () => {
 });
 
 /** A process that looks like a running server, or like any other program. */
-async function startProcess(asServer: boolean): Promise<number> {
-  const file = path.join(dir, asServer ? 'dist/src/server/index.js' : 'other.js');
+async function startProcess(asServer: boolean, entry = 'dist/src/server/index.js'): Promise<number> {
+  const file = path.join(dir, asServer ? entry : 'other.js');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, 'setInterval(() => {}, 1000); console.log("up");');
   const child = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -343,6 +379,12 @@ describe('the lock that allows one server per data folder', () => {
     expect(await findRunningServer(lock)).toBe(pid);
     await expect(acquirePidLock(lock)).rejects.toThrow(`PID ${pid}`);
     expect(fs.readFileSync(lock, 'utf8').trim()).toBe(String(pid));
+  });
+
+  it('refuses to start while the command for project folders writes', async () => {
+    const lock = path.join(dir, 'server.pid');
+    fs.writeFileSync(lock, `${await startProcess(true, 'scripts/projects.js')}\n`);
+    await expect(acquirePidLock(lock)).rejects.toThrow('already running');
   });
 
   it('starts when the PID in a leftover lock now belongs to another program', async () => {

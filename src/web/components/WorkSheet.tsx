@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ChangeSet } from '../../shared/changes.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type {
@@ -10,6 +11,7 @@ import type {
   WorkloadOverview,
 } from '../../shared/workload.js';
 import { api } from '../lib/api.js';
+import { filesPerAgent } from '../lib/changes.js';
 import {
   AGENT_META,
   formatClock,
@@ -46,6 +48,8 @@ interface WorkSheetProps {
   open: boolean;
   /** The conversation that is open behind the sheet. */
   threadId: string | null;
+  /** Changes to files in the open conversation. */
+  changeSets?: ChangeSet[];
   /** Changes when a step starts or ends in that conversation. */
   change: string;
   online: boolean;
@@ -97,6 +101,7 @@ export function WorkSheet({ open, onClose, ...screen }: WorkSheetProps) {
 
 function WorkScreen({
   threadId,
+  changeSets = [],
   change,
   online,
   providers,
@@ -166,6 +171,7 @@ function WorkScreen({
         period={period}
         loadedPeriod={loadedPeriod}
         hasThread={threadId !== null}
+        changedFiles={loadedPeriod === 'thread' ? filesPerAgent(changeSets.filter((set) => set.status !== 'undone').flatMap((set) => set.files)) : []}
         available={available}
         onChangePeriod={onChangePeriod}
       />
@@ -430,6 +436,7 @@ function HowMuch({
   period,
   loadedPeriod,
   hasThread,
+  changedFiles,
   available,
   onChangePeriod,
 }: {
@@ -439,6 +446,8 @@ function HowMuch({
   period: Period;
   loadedPeriod: Period;
   hasThread: boolean;
+  /** Only known for the open conversation. */
+  changedFiles: ReturnType<typeof filesPerAgent>;
   available: ProviderId[];
   onChangePeriod: (period: Period) => void;
 }) {
@@ -478,7 +487,10 @@ function HowMuch({
             <WorkAmounts
               amounts={shown}
               measure={measure}
-              describe={(work) => describeWorkOf(work, measure)}
+              describe={(work) => {
+                const files = changedFiles.find((entry) => entry.agent === work.agentId)?.files ?? 0;
+                return describeWorkOf(work, measure, files);
+              }}
             />
             {data.days.length > 1 && <WorkDays key={data.days.length} days={data.days} />}
           </>
@@ -489,9 +501,10 @@ function HowMuch({
 }
 
 /** What the bar does not say: the other measures, what did not work, and the kinds of work. */
-function describeWorkOf(work: AgentWork, measure: Measure): string | null {
+function describeWorkOf(work: AgentWork, measure: Measure, changedFiles: number): string | null {
   if (work.steps === 0 && work.workingMs === 0) return null;
   const others = MEASURES.filter((m) => m !== measure).map((m) => formatAmount(valueOf(work, m), m));
+  if (changedFiles > 0) others.push(`${formatCount(changedFiles, 'file')} changed`);
   if (work.failed > 0) others.push(`${work.failed} did not finish`);
   const kinds = keepUnits(describeKinds(work));
   return others.join(' · ') + (kinds ? `\n${capital(kinds)}` : '');

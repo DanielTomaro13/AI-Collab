@@ -155,6 +155,28 @@ function keepWaitingMessagesUnsent(backup: DbClient): void {
   backup.run('UPDATE waiting_messages SET problem = ? WHERE problem IS NULL', 'An older backup was restored.');
 }
 
+/**
+ * Changes that were being written to a project folder when the backup was made ended long ago. The
+ * files stay as they are now, and what is not in them waits for the owner again.
+ */
+function keepProjectFiles(backup: DbClient): void {
+  if (!backup.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'change_sets'")) return;
+  backup.transaction(() => {
+    backup.run("UPDATE change_sets SET status = 'applied', note_json = NULL WHERE status = 'undoing'");
+    const half = backup.all<{ id: string; thread_id: string }>(
+      "SELECT id, thread_id FROM change_sets WHERE status = 'applying' ORDER BY number",
+    );
+    for (const { id, thread_id: threadId } of half) {
+      const rest = backup.get<{ id: string }>("SELECT id FROM change_sets WHERE thread_id = ? AND status = 'open'", threadId);
+      if (rest) {
+        backup.run('UPDATE changed_files SET set_id = ? WHERE set_id = ?', id, rest.id);
+        backup.run('DELETE FROM change_sets WHERE id = ?', rest.id);
+      }
+      backup.run("UPDATE change_sets SET status = 'open', note_json = NULL, decided_at = NULL WHERE id = ?", id);
+    }
+  });
+}
+
 function unlinkIfExists(filePath: string): void {
   try {
     fs.unlinkSync(filePath);
@@ -236,6 +258,7 @@ async function main(): Promise<void> {
       endedAccess = readEndedAccess(dbPath);
       if (endedAccess) keepAccessEnded(sourceClient, endedAccess);
       keepWaitingMessagesUnsent(sourceClient);
+      keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {
       sourceClient.close();

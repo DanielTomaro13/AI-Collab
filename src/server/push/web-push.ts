@@ -460,11 +460,12 @@ function loadOrGenerateVapidKeys(vapidPath: string): VapidKeyPair {
 export function buildRunCompletePushPayload(
   ctx: OnRunCompleteContext,
   unreadCount: number,
+  waitingFiles = 0,
 ): LockScreenSafePushPayload {
   const safeUnread = Math.max(1, Math.floor(unreadCount));
   return {
     title: 'AI-Collab',
-    body: describeRunNews(ctx),
+    body: describeRunNews(ctx, waitingFiles),
     url: `/t/${encodeURIComponent(ctx.threadId)}`,
     threadId: ctx.threadId,
     badge: safeUnread,
@@ -533,12 +534,12 @@ export class WebPushService {
   /**
    * Sends a strictly lock-screen-safe push notification when an orchestration run finishes.
    */
-  async notifyRunComplete(ctx: OnRunCompleteContext): Promise<{ sent: number; removed: number }> {
+  async notifyRunComplete(ctx: OnRunCompleteContext, waitingFiles = 0): Promise<{ sent: number; removed: number }> {
     if (ctx.status === 'aborted') {
       return { sent: 0, removed: 0 };
     }
     const unreadCount = Math.max(1, this.computeTotalUnreadCount());
-    const payload = buildRunCompletePushPayload(ctx, unreadCount);
+    const payload = buildRunCompletePushPayload(ctx, unreadCount, waitingFiles);
     return this.sendToAll(payload, newsLifetimeSeconds(ctx));
   }
 

@@ -1,3 +1,4 @@
+import type { ChangeSet } from '../../src/shared/changes.js';
 import type { Page } from '@playwright/test';
 import type {
   MessageRecord,
@@ -22,6 +23,8 @@ export interface FakeConversation {
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
   workItems: WorkItemRecord[];
+  /** Read again for every answer, so what the owner did is still there after a reload. */
+  readonly changeSets?: ChangeSet[];
 }
 
 export const THREAD_ID = 'fake-thread';

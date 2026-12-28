@@ -20,7 +20,7 @@ import {
   RoutingPolicySchema,
 } from '../../shared/types.js';
 import { AssignWorkSchema } from '../../shared/workload.js';
-import { assertProjectExists, getAccessOverview } from '../access.js';
+import { assertMayChangeFiles, assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { attachmentInfo, removeAttachmentFiles, saveAttachments } from '../attachments.js';
 import { NO_CHANGES } from '../changes/none.js';
@@ -65,6 +65,7 @@ import {
   securityHeadersMiddleware,
 } from '../security/middleware.js';
 import { registerAgainRoutes } from './again.js';
+import { registerChangeRoutes } from './changes.js';
 import { compressJson } from './compress.js';
 import { registerExportRoutes } from './export.js';
 import { registerSearchRoutes } from './search.js';
@@ -157,6 +158,7 @@ const CreateThreadSchema = z.object({
   useUserProfile: z.boolean().optional(),
   workspaceId: z.string().min(1).max(128).nullable().optional(),
   webAccess: z.boolean().optional(),
+  changeFiles: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
   team: ThreadTeamSchema.nullable().optional(),
 });
@@ -174,6 +176,7 @@ const UpdateThreadSchema = z.object({
   archived: z.boolean().optional(),
   workspaceId: z.string().min(1).max(128).nullable().optional(),
   webAccess: z.boolean().optional(),
+  changeFiles: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
   team: ThreadTeamSchema.nullable().optional(),
 });
@@ -837,8 +840,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   });
 
   // ---------------------------------------------------------------------------
-  // What agents may use. Project folders are added on the Mac only (`npm run projects`),
-  // so there is deliberately no route that takes a path.
+  // What agents may use. Project folders are added and opened for changes on the Mac only
+  // (`npm run projects`), so there is deliberately no route that takes a path or opens a folder.
   // ---------------------------------------------------------------------------
 
   app.get('/api/access', authed, (c) => c.json(getAccessOverview({ repo, adapters, config })));
@@ -863,6 +866,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
+  registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
@@ -956,6 +960,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
         : undefined;
     assertProjectExists(repo, body.workspaceId);
+    assertMayChangeFiles({ repo, changes }, body);
     assertProfileExists(repo, body.profileId);
     const thread = repo.createThread({
       ...body,
@@ -1002,6 +1007,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const id = c.req.param('id');
     const body = guardJobs(await parseJsonBody(c, UpdateThreadSchema), config.secretGuardMode);
     assertProjectExists(repo, body.workspaceId);
+    assertMayChangeFiles({ repo, changes }, body, repo.getThread(id));
     assertProfileExists(repo, body.profileId);
     if (body.team !== undefined) savedTeams.choose(id, body.team);
     const thread = repo.updateThread(id, body);

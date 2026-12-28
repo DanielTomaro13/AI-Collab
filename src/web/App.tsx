@@ -39,6 +39,7 @@ import {
   type ConversationChoices,
 } from './lib/access.js';
 import { choicesOfRun, loadSentFiles, toBoxFile, type BoxChoices, type BoxFile } from './lib/again.js';
+import { askAgainText, forDevice, isWaiting, listMisfits } from './lib/changes.js';
 import {
   ApiClientError,
   ThreadEventStream,
@@ -93,8 +94,9 @@ import {
 import { useSavedTeams } from './lib/use-saved-teams.js';
 import { useTeamsSheet } from './lib/use-teams-sheet.js';
 import { mergeUsageWindows } from './lib/usage.js';
+import { useChanges } from './lib/use-changes.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
-import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
+import { countWorking, describeChange, describeWorkElsewhere, formatCount } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
 import {
   clearCachedConversations,
@@ -112,6 +114,7 @@ import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
 import { AskInstead } from './components/AskInstead.js';
 import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
+import { ChangesSheet } from './components/ChangesSheet.js';
 import { Composer, type PutBack } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
 import type { PlanWait } from './components/PlanCard.js';
@@ -367,6 +370,13 @@ export function App() {
   const [workOpen, setWorkOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [fullscreenItem, setFullscreenItem] = useState<FullscreenContent | null>(null);
+  /** The set of changes that is open, and in it the file. Without one the list is shown. */
+  const [changesOpen, setChangesOpen] = useState<{ setId: string; path: string | null } | null>(null);
+  const closeChanges = useCallback(() => setChangesOpen(null), []);
+  const openChangedFile = useCallback(
+    (path: string | null) => setChangesOpen((prev) => prev && { ...prev, path }),
+    []
+  );
   // Above everything else that follows the history, so that the address is right by then.
   usePanelHistory({
     drawer: { open: drawerOpen, close: closeDrawer },
@@ -379,6 +389,8 @@ export function App() {
     settings: { open: settingsOpen, close: () => setSettingsOpen(false) },
     work: { open: workOpen, close: () => setWorkOpen(false) },
     details: { open: fullscreenItem !== null, close: () => setFullscreenItem(null) },
+    changes: { open: changesOpen !== null, close: closeChanges },
+    changedFile: { open: Boolean(changesOpen?.path), close: () => openChangedFile(null) },
   });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
@@ -457,6 +469,9 @@ export function App() {
     (message: string) => pushToast(message, { durationMs: 6000, once: true }),
     [pushToast]
   );
+
+  const changes = useChanges(activeThreadId, pushToast);
+  const { show: showChanges, reload: reloadChanges, reloadSoon: reloadChangesSoon } = changes;
 
   // Sync URL with History API
   const navigateToThread = useCallback((threadId: string | null, replace = false) => {
@@ -1044,6 +1059,7 @@ export function App() {
         setPictures(cached.attachments ?? []);
         setWorkItems(cached.workItems ?? []);
         setTeamQuestions(cached.teamQuestions ?? []);
+        showChanges(cached.changeSets ?? []);
         setLatestSeq(cached.latestSeq);
         setServingOfflineCache(true);
         return true;
@@ -1070,6 +1086,7 @@ export function App() {
         setPictures(data.attachments ?? []);
         setWorkItems(Array.isArray(data.workItems) ? data.workItems : []);
         setTeamQuestions(data.teamQuestions ?? []);
+        showChanges(data.changeSets ?? []);
         setLatestSeq(data.latestSeq);
         showSetup(data.thread);
         setPlanWait(data.planWaiting ?? null);
@@ -1105,7 +1122,7 @@ export function App() {
         window.clearTimeout(early);
       }
     },
-    [handleThreadGone, showSetup, tellTeam]
+    [handleThreadGone, showChanges, showSetup, tellTeam]
   );
 
   /** The message is out, so its text no longer waits in the prompt box. */
@@ -1470,6 +1487,14 @@ export function App() {
           break;
         }
 
+        case 'changes.updated': {
+          reloadChangesSoon();
+          const changedFiles = p.files;
+          if (typeof changedFiles !== 'number') break;
+          setThreads((prev) => prev.map((t) => (t.id === ev.threadId ? { ...t, changedFiles } : t)));
+          break;
+        }
+
         case 'run.notice': {
           if (typeof p.message === 'string') {
             showNotice(p.message);
@@ -1579,7 +1604,7 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread, showNotice, showSetup]
+    [forgetSentText, liveText, pushToast, refreshThreads, reloadChangesSoon, reloadThread, showNotice, showSetup]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle
@@ -1598,6 +1623,7 @@ export function App() {
       setPictures([]);
       setWorkItems([]);
       setTeamQuestions([]);
+      showChanges([]);
       setLatestSeq(0);
       setCustomRelay([]);
       setPlanWait(null);
@@ -1653,6 +1679,7 @@ export function App() {
     applySseEvent,
     liveText,
     refreshThreads,
+    showChanges,
   ]);
 
   // Keeps the copy on this device up to date, for when the Mac cannot be reached.
@@ -1671,6 +1698,7 @@ export function App() {
         attachments: pictures,
         workItems,
         teamQuestions,
+        changeSets: changes.stored.map(forDevice),
         latestSeq,
       });
     // While agents write, the next change is never far away.
@@ -1694,6 +1722,7 @@ export function App() {
     pictures,
     workItems,
     teamQuestions,
+    changes.stored,
     latestSeq,
   ]);
 
@@ -1809,7 +1838,27 @@ export function App() {
 
   useEffect(() => {
     setFullscreenItem(null);
+    setChangesOpen(null);
   }, [activeThreadId]);
+
+  // Thrown away or applied on another device while it was open here.
+  const openSetIsGone = changesOpen !== null && !changes.sets.some((set) => set.id === changesOpen.setId);
+  useEffect(() => {
+    if (openSetIsGone) closeChanges();
+  }, [openSetIsGone, closeChanges]);
+
+  // What holds the changes back ends with the run, or on the Mac, where nobody reports it.
+  const hasChanges = changes.sets.length > 0;
+  const agentsWork = runs.some((run) => isRunActive(run.status));
+  useEffect(() => {
+    if (!canUseLiveSession || !hasChanges) return;
+    if (!agentsWork) reloadChangesSoon();
+    const look = () => {
+      if (document.visibilityState === 'visible') reloadChangesSoon();
+    };
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [canUseLiveSession, hasChanges, agentsWork, reloadChangesSoon]);
 
   // Messages at the bottom of the screen float above the prompt box, however tall that is.
   const dockRef = useRef<HTMLElement | null>(null);
@@ -1912,7 +1961,10 @@ export function App() {
         }
         show(before);
         onFail?.();
-        pushToast('Could not save that. Nothing was changed.');
+        // Only the Mac knows which of its folders is in the way, and what to do about it.
+        const reason =
+          err instanceof ApiClientError && (err.code === 'CHANGES_WAITING' || err.code === 'CHANGES_CLOSED');
+        pushToast(reason ? err.message : 'Could not save that. Nothing was changed.');
         return false;
       }
     });
@@ -2009,6 +2061,11 @@ export function App() {
       (state) => state.web !== null && state.files !== null
     );
 
+  const canWriteNext =
+    intent === 'team' ||
+    (intent === 'auto' && (mentionOverride?.length ?? 1) === 1) ||
+    ((intent === 'single' || intent === 'parallel') && nextAgents.length === 1);
+
   const applyIntent = useCallback(
     (next: ComposerIntent) => {
       setIntent(next);
@@ -2087,6 +2144,7 @@ export function App() {
     setPictures([]);
     setWorkItems([]);
     setTeamQuestions([]);
+    showChanges([]);
     setLatestSeq(0);
   };
 
@@ -2793,6 +2851,26 @@ export function App() {
   }
 
   const online = connectionState === 'connected' || connectionState === 'reconnecting';
+
+  const canDecideChanges = online && canUseLiveSession && !servingOfflineCache && !gone;
+  const openSet = changes.sets.find((set) => set.id === changesOpen?.setId) ?? null;
+  const openChanges = (setId: string) => {
+    const set = changes.sets.find((s) => s.id === setId);
+    const only = set?.files.length === 1 && set.status === 'open' ? set.files[0]! : null;
+    setChangesOpen({ setId, path: only && isWaiting(only) ? only.path : null });
+    // The folder may have been opened or closed on the Mac meanwhile, which nobody reports.
+    void reloadChanges();
+  };
+  /** Closes the changes and goes on in the message box, after what is typed there already. */
+  const writeAboutChange = (text: string) => {
+    closeChanges();
+    handleDraftChange(draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text);
+    window.setTimeout(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('.composer-textarea');
+      box?.focus();
+      box?.setSelectionRange(box.value.length, box.value.length);
+    }, 0);
+  };
   const retryConnection = () => {
     if (readOnly) {
       void checkAuthAndBootstrap(true);
@@ -2931,6 +3009,19 @@ export function App() {
           workItems={workItems}
           pictures={pictures}
           teamQuestions={teamQuestions}
+          changeSets={changes.sets}
+          changesOnline={canDecideChanges}
+          onOpenChanges={openChanges}
+          onUndoChanges={async (setId) => {
+            const done = await changes.undo(setId);
+            if ('problem' in done) return done.problem;
+            pushToast('Undone. The files are as they were before.');
+            return null;
+          }}
+          onRecoverChanges={async (setId) => {
+            const done = await changes.recover(setId);
+            return 'problem' in done ? done.problem : null;
+          }}
           providers={providers}
           escalatingRunId={escalatingRunId}
           planWait={planWait}
@@ -3229,6 +3320,8 @@ export function App() {
         loadFailed={accessFailed}
         agents={nextAgents}
         autoPicks={intent === 'auto'}
+        canWrite={canWriteNext}
+        hasChatGpt={listAvailableAgents(providers).includes('codex')}
         answering={Boolean(activeRun)}
         onChange={changeChoices}
         onOpenSettings={() => {
@@ -3330,9 +3423,41 @@ export function App() {
         )}
       </FullscreenSheet>
 
+      <ChangesSheet
+        set={openSet}
+        path={changesOpen?.path ?? null}
+        misfits={openSet ? listMisfits(messages, openSet.runId) : []}
+        online={canDecideChanges}
+        loadRows={changes.loadRows}
+        onOpenFile={openChangedFile}
+        onClose={closeChanges}
+        onReload={changes.reloadSoon}
+        onLook={(file, keep) => openSet && changes.look(openSet.id, file, keep)}
+        onApply={async (files) => {
+          if (!openSet) return null;
+          const { folder } = openSet;
+          const done = await changes.apply(openSet.id, files);
+          if ('problem' in done) return done.problem;
+          closeChanges();
+          pushToast(`${formatCount(files.length, 'file')} applied to “${folder}”. You can undo it below the answer.`);
+          return null;
+        }}
+        onThrowAway={async () => {
+          if (!openSet) return null;
+          const done = await changes.discard(openSet.id);
+          if ('problem' in done) return done.problem;
+          closeChanges();
+          pushToast('Thrown away. Your folder stays as it is.');
+          return null;
+        }}
+        onAskForChange={(file) => writeAboutChange(`${file.path}: `)}
+        onAskAgain={(file) => writeAboutChange(askAgainText(file))}
+      />
+
       <WorkSheet
         open={workOpen}
         threadId={activeThreadId}
+        changeSets={changes.stored}
         change={workOpen ? describeChange(messages, workItems) : ''}
         online={online}
         providers={providers}

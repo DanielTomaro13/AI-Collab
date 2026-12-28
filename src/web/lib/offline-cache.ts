@@ -7,6 +7,7 @@ import type {
   ThreadSummary,
   WorkItemRecord,
 } from '../../shared/types.js';
+import type { ChangeSet } from '../../shared/changes.js';
 import type { SavedTeam } from '../../shared/saved-teams.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 
@@ -31,6 +32,8 @@ export interface CachedThreadSnapshot {
   attachments?: AttachmentInfo[];
   workItems?: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
+  /** Only what their cards show, see `forDevice`. */
+  changeSets?: ChangeSet[];
   latestSeq: number;
   cachedAt: number;
 }

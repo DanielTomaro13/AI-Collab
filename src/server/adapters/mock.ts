@@ -9,9 +9,11 @@ import type {
   ProviderHealth,
   ProviderId,
   SynthesisVerdict,
+  TeamPlan,
   TokenUsage,
 } from '../../shared/types.js';
 import type { UsageWindow } from '../../shared/usage.js';
+import { buildChangeBlocks, isSecondTry, planFiles, reviewFiles, withoutProjectText } from './mock-changes.js';
 import { usageLabel } from './usage-readings.js';
 
 export interface MockFaultOptions {
@@ -90,7 +92,7 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
 }
 
 function extractTopicSnippet(prompt: string): string {
-  const cleaned = prompt
+  const cleaned = withoutProjectText(prompt)
     .replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -396,7 +398,7 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
     execution: 'team',
     needsRevisionRound: /\bcollab_critical_gap\b/i.test(req.prompt),
     successCriteria: ['Cover architecture, implementation, and review'],
-    subtasks: [
+    subtasks: planFiles(req, [
       {
         id: 's1',
         title: 'Architecture',
@@ -429,7 +431,7 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
         instructions: 'List the checks that show that the result works.',
         dependsOn: [],
       },
-    ].filter((part) => (team.includes('codex') ? team.includes(part.owner) : part.owner !== 'codex')),
+    ].filter((part) => (team.includes('codex') ? team.includes(part.owner) : part.owner !== 'codex')) as TeamPlan['subtasks']),
     sharedArtifactOutline: ['Architecture', 'Implementation sketch', 'Risk review'],
     // "Ask me if something is unclear" tries out a plan that waits for answers.
     ...(req.systemPrompt.includes('"questions"') && requestSays(req, /\bask me\b/i)
@@ -500,6 +502,7 @@ function buildTeamReviewResponse(provider: ProviderId, req: AdapterTurnRequest):
         patch: `${PROVIDER_DISPLAY_NAMES[provider]}: add an explicit rollback checkpoint before rollout.`,
       },
     ],
+    ...reviewFiles(req),
     confidence: 0.84,
   };
   return [
@@ -778,7 +781,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: opts.supportsImages ?? true,
       supportsJsonSchema: opts.supportsJsonSchema ?? true,
-      access: { web: true, files: true, changes: false },
+      access: { web: true, files: true, changes: true },
       models: {
         fast: models.fast,
         deep: models.deep,
@@ -965,7 +968,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     } else if (typeof this.faultOpts.customResponse === 'string') {
       responseText = this.faultOpts.customResponse;
     } else {
-      const kind = detectPromptKind(req);
+      const kind = detectPromptKind({ ...req, prompt: withoutProjectText(req.prompt) });
       if (kind === 'json_route') {
         responseText = buildRouterJsonResponse(req);
       } else if (kind === 'json_title' || kind === 'json_summary' || kind === 'json_generic') {
@@ -988,6 +991,10 @@ export class MockProviderAdapter implements ProviderAdapter {
         responseText = buildRelayResponse(this.id, req);
       } else {
         responseText = buildDirectResponse(this.id, req);
+      }
+      if (kind === 'team_subtask' || kind === 'team_revision' || kind === 'direct') {
+        const blocks = buildChangeBlocks(this.id, req);
+        if (blocks) responseText = isSecondTry(req) ? blocks : `${responseText}\n\n${blocks}`;
       }
     }
 

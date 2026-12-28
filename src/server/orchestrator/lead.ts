@@ -56,6 +56,12 @@ function rank(provider: ProviderId, readings: AgentReadings): number {
   return (highWindow(provider, readings) ? 10 : 0) + SHARE_ORDER[chosenShare(provider, readings)];
 }
 
+/** Those of `agents` that are in `prefer`, or all of them when none is. */
+export function preferred(agents: readonly ProviderId[], prefer: readonly ProviderId[] = []): ProviderId[] {
+  const first = agents.filter((id) => prefer.includes(id));
+  return first.length > 0 ? first : [...agents];
+}
+
 /** The agents that should be asked first, in the given order. */
 export function firstInLine(agents: readonly ProviderId[], readings: AgentReadings): ProviderId[] {
   const best = Math.min(...agents.map((id) => rank(id, readings)));
@@ -89,9 +95,14 @@ export function isNamed(provider: ProviderId, prompt: string): boolean {
 /** Gives a place in Auto's own team to an agent that is further ahead in line than one that has it. */
 function swapMembers(
   route: RouteDecision,
-  opts: { prompt: string; healthy: readonly ProviderId[]; readings: AgentReadings },
+  opts: {
+    prompt: string;
+    healthy: readonly ProviderId[];
+    prefer?: readonly ProviderId[];
+    readings: AgentReadings;
+  },
 ): { agents: ProviderId[]; why: string | null } {
-  const { healthy, readings } = opts;
+  const { healthy, prefer = [], readings } = opts;
   const order = (id: ProviderId) => rank(id, readings);
   const kept = { agents: route.agents, why: null };
   if (route.policy !== 'auto' || route.source === 'mention') return kept;
@@ -100,6 +111,7 @@ function swapMembers(
     .sort((a, b) => order(a) - order(b));
   const [leaves] = route.agents
     .filter((id) => !isNamed(id, opts.prompt))
+    .filter((id) => !prefer.includes(id) || (joins && prefer.includes(joins)))
     .sort((a, b) => order(b) - order(a));
   if (!joins || !leaves || order(joins) >= order(leaves)) return kept;
 
@@ -121,12 +133,14 @@ export function steerByUsage(
   opts: {
     prompt: string;
     healthy: readonly ProviderId[];
+    /** Agents that are only replaced by one another: see `RoutePromptInput`. */
+    prefer?: readonly ProviderId[];
     readings: AgentReadings;
     /** Picks among the agents that can take the work. */
     pick: (candidates: readonly ProviderId[]) => ProviderId;
   },
 ): RouteDecision {
-  const { readings } = opts;
+  const { prefer = [], readings } = opts;
 
   if (route.outcome === 'team') {
     const { agents, why } = swapMembers(route, opts);
@@ -145,7 +159,9 @@ export function steerByUsage(
   const chosen = route.agents[0];
   if (route.policy !== 'auto' || route.source === 'mention' || !chosen) return route;
   if (shareOf(chosen, readings) !== 'less' || isNamed(chosen, opts.prompt)) return route;
-  const others = opts.healthy.filter((id) => id !== chosen);
+  const others = opts.healthy.filter(
+    (id) => id !== chosen && (!prefer.includes(chosen) || prefer.includes(id)),
+  );
   const willing = others.filter((id) => shareOf(id, readings) !== 'less');
   // Someone who should do less is still better than someone who is about to run out.
   const isHigh = highWindow(chosen, readings) !== null;
