@@ -32,6 +32,7 @@ import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
+import { BrokenConversation, BrokenTurn, ErrorBoundary } from './ErrorBoundary.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
@@ -40,6 +41,7 @@ import { RelayTurnView } from './RelayTurnView.js';
 import { SentFiles } from './SentFiles.js';
 import { SentPictures } from './SentPictures.js';
 import { StandInLine } from './StandInLine.js';
+import { UnsentAnswers } from './UnsentAnswers.js';
 
 /** What the owner can do inside of one turn. */
 interface TurnActions {
@@ -50,7 +52,10 @@ interface TurnActions {
   onPromoteToCouncil: (runId: string) => void;
   onAddAgentToRun: (runId: string, agentId: ProviderId) => void;
   onResumeRelay: (runId: string, action: 'retry' | 'skip') => void;
-  onDecidePlan: (runId: string, decision: PlanDecision) => Promise<void>;
+  onDecidePlan: (runId: string, decision: PlanDecision) => Promise<boolean>;
+  onHoldPlan: (runId: string, asked: boolean) => Promise<void>;
+  onSendNote: (text: string) => Promise<boolean>;
+  onPutInBox: (text: string) => void;
   onStopRun: () => void;
   onEscalateToTeam: (runId: string) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
@@ -76,6 +81,8 @@ interface FeedProps extends TurnActions {
   planWait?: PlanWait | null;
   /** The message to show, after a tap on it in the search. */
   found?: FoundMessage | null;
+  /** What the Room Brief says now. */
+  briefMd?: string;
   onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
 }
 
@@ -116,6 +123,7 @@ interface TurnBlockProps extends TurnActions {
   teamQuestions?: TeamQuestion[];
   providers: ProviderHealth[];
   planWait: PlanWait | null;
+  briefMd?: string;
   escalating: boolean;
   escalateAvailable: boolean;
 }
@@ -128,6 +136,7 @@ const TurnBlock = memo(function TurnBlock({
   teamQuestions,
   providers,
   planWait,
+  briefMd,
   escalating,
   escalateAvailable,
   onExpand,
@@ -138,6 +147,9 @@ const TurnBlock = memo(function TurnBlock({
   onAddAgentToRun,
   onResumeRelay,
   onDecidePlan,
+  onHoldPlan,
+  onSendNote,
+  onPutInBox,
   onStopRun,
   onEscalateToTeam,
   onRetryMessage,
@@ -192,6 +204,7 @@ const TurnBlock = memo(function TurnBlock({
       ))}
 
       {turn.run && <StandInLine run={turn.run} />}
+      {turn.run && <UnsentAnswers run={turn.run} onSendNote={onSendNote} onPutInBox={onPutInBox} />}
 
       {turn.run?.mode === 'collaborate' ? (
         <CollaborateTurnView
@@ -203,11 +216,13 @@ const TurnBlock = memo(function TurnBlock({
           providers={providers}
           planWait={planWait}
           onDecidePlan={onDecidePlan}
+          onHoldPlan={onHoldPlan}
           onStopRun={onStopRun}
           onExpand={onExpand}
           onRetryMessage={onRetryMessage}
           onToggleStar={onToggleStar}
           onResolveDecision={onResolveDecision}
+          briefMd={briefMd}
           onApplyBrief={onApplyBrief}
           onToast={onToast}
         />
@@ -225,6 +240,7 @@ const TurnBlock = memo(function TurnBlock({
           onCancelAgent={onCancelAgent}
           onToggleStar={onToggleStar}
           onResolveDecision={onResolveDecision}
+          briefMd={briefMd}
           onApplyBrief={onApplyBrief}
           onToast={onToast}
         />
@@ -317,6 +333,7 @@ const FeedView = memo(function FeedView({
   escalatingRunId,
   planWait,
   found = null,
+  briefMd,
   onApplyPreset,
   ...actions
 }: FeedProps) {
@@ -328,6 +345,8 @@ const FeedView = memo(function FeedView({
   const toTheEndRef = useRef(false);
   const lastTopRef = useRef(0);
   /** The run whose finished answer was put at its top: the rest below it is not news. */
+  /** The run whose plan was brought into view. */
+  const shownPlanRef = useRef<string | null>(null);
   const placedRunRef = useRef<string | null>(null);
   /** True from then on until the owner scrolls or taps, because cards above it still change height. */
   const holdAnswerRef = useRef(false);
@@ -371,7 +390,8 @@ const FeedView = memo(function FeedView({
   const contentSignature = useMemo(() => {
     let totalLen = 0;
     for (const m of messages) {
-      totalLen += m.content.length + m.thinking.length;
+      // A message without its text only breaks its own turn.
+      totalLen += (m.content ?? '').length + (m.thinking ?? '').length;
     }
     // An error box or a paused run changes what is on screen without any new text.
     const statuses = [...runs, ...messages].map((item) => item.status).join();
@@ -429,8 +449,20 @@ const FeedView = memo(function FeedView({
     return true;
   }, []);
 
-  // A paused run waits for buttons at its end.
-  const needsOwner = latestRun?.status === 'paused_on_error' || latestRun?.status === 'waiting_steer';
+  /** Puts the top of the plan that waits for the owner at the top of the feed. */
+  const showPlanTop = useCallback((smooth = false): boolean => {
+    const el = scrollRef.current;
+    const card = el?.querySelector('.turn-block:last-of-type')?.querySelector('.plan-card');
+    if (!el || !card) return false;
+    const top = el.scrollTop + card.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
+    el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+    if (!smooth) lastTopRef.current = el.scrollTop;
+    return true;
+  }, []);
+
+  // A paused run waits for buttons at its end, a plan is read from its top.
+  const needsOwner = latestRun?.status === 'paused_on_error';
+  const planWaits = latestRun?.status === 'waiting_steer';
 
   /**
    * Shows new text until the question reaches the top of the screen. From there the owner reads
@@ -447,6 +479,13 @@ const FeedView = memo(function FeedView({
     readPosition();
     const el = scrollRef.current;
     if (!el || !pinnedRef.current) return;
+    if (planWaits) {
+      // Once is enough: from there the owner goes through it at their own pace.
+      if (shownPlanRef.current === latestRunId || !showPlanTop()) return;
+      shownPlanRef.current = latestRunId;
+      setHasUnseenBelow(false);
+      return;
+    }
     let target = el.scrollHeight - el.clientHeight;
     const question = el.querySelector('.turn-block:last-of-type');
     if (question && !toTheEndRef.current && !needsOwner) {
@@ -455,7 +494,7 @@ const FeedView = memo(function FeedView({
     }
     if (target > el.scrollTop) el.scrollTop = target;
     lastTopRef.current = el.scrollTop;
-  }, [readPosition, showAnswerTop, needsOwner, keepFound]);
+  }, [readPosition, showAnswerTop, showPlanTop, needsOwner, planWaits, latestRunId, keepFound]);
 
   const handleScroll = () => {
     readPosition();
@@ -500,6 +539,7 @@ const FeedView = memo(function FeedView({
       shownTurnRef.current = lastTurnKey;
       pinnedRef.current = true;
       toTheEndRef.current = false;
+      shownPlanRef.current = null;
       setHasUnseenBelow(false);
       el.scrollTop = 0;
       lastTopRef.current = 0;
@@ -511,9 +551,11 @@ const FeedView = memo(function FeedView({
     follow();
     const below = el.scrollHeight - el.scrollTop - el.clientHeight;
     const placed = keepFound() || placedRunRef.current === latestRunId;
-    const news = working || (!pinnedRef.current && !placed);
+    const news = planWaits
+      ? shownPlanRef.current !== latestRunId
+      : working || (!pinnedRef.current && !placed);
     if (news && below > NEAR_END_PX) setHasUnseenBelow(true);
-  }, [contentSignature, empty, lastTurnKey, latestRunId, working, follow, keepFound, found]);
+  }, [contentSignature, empty, lastTurnKey, latestRunId, working, planWaits, follow, keepFound, found]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
@@ -602,18 +644,24 @@ const FeedView = memo(function FeedView({
           </section>
         ) : (
           turns.map((turn) => (
-            <TurnBlock
+            <ErrorBoundary
               key={turn.key}
-              turn={turn}
-              pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
-              workItems={workItems}
-              teamQuestions={teamQuestions}
-              providers={providers}
-              planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
-              escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
-              escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
-              {...actions}
-            />
+              fallback={<BrokenTurn question={turn.promptMessage?.content} />}
+              drawn={turn}
+            >
+              <TurnBlock
+                turn={turn}
+                pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
+                workItems={workItems}
+                teamQuestions={teamQuestions}
+                providers={providers}
+                planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
+                briefMd={briefMd}
+                escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
+                escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
+                {...actions}
+              />
+            </ErrorBoundary>
           ))
         )}
       </div>
@@ -622,7 +670,7 @@ const FeedView = memo(function FeedView({
         <button
           type="button"
           className="live-updates-pill"
-          onClick={() => scrollToBottom(true)}
+          onClick={() => (planWaits && showPlanTop(true) ? setHasUnseenBelow(false) : scrollToBottom(true))}
         >
           ↓ New text
         </button>
@@ -633,5 +681,9 @@ const FeedView = memo(function FeedView({
 
 /** Typing a message changes the page around the conversation, but not the conversation itself. */
 export function Feed(props: FeedProps) {
-  return <FeedView {...useStableCallbacks(props)} />;
+  return (
+    <ErrorBoundary fallback={<BrokenConversation />} drawn={props.messages}>
+      <FeedView {...useStableCallbacks(props)} />
+    </ErrorBoundary>
+  );
 }

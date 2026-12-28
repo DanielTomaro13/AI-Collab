@@ -23,6 +23,7 @@ import { AccessSettings } from './AccessSettings.js';
 import { AgentMark } from './AgentMark.js';
 import { TabStrip } from './Choices.js';
 import { ConfirmButton } from './ConfirmButton.js';
+import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 import { UsageCard } from './UsageCard.js';
@@ -367,7 +368,11 @@ export function SettingsSheet({
               )}
             </div>
 
-            {usage && <UsageCard usage={usage} agents={available} onRefresh={onRefreshUsage} />}
+            {usage && (
+              <ErrorBoundary fallback={<BrokenPanel />} drawn={usage}>
+                <UsageCard usage={usage} agents={available} onRefresh={onRefreshUsage} />
+              </ErrorBoundary>
+            )}
 
             <div className="turn-followups">
               <ConfirmButton

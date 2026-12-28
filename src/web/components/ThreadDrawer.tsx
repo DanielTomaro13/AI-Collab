@@ -44,6 +44,8 @@ interface ThreadDrawerProps {
   open: boolean;
   threads: ThreadSummary[];
   activeThreadId: string | null;
+  /** Without the Mac: the conversations that are saved on this device. */
+  saved: ReadonlySet<string> | null;
   profiles: ProfileRecord[];
   providers: ProviderHealth[];
   /** False while the Mac cannot be reached. It does the searching and keeps what is archived. */
@@ -65,6 +67,7 @@ export function ThreadDrawer({
   open,
   threads,
   activeThreadId,
+  saved,
   profiles,
   providers,
   online,
@@ -288,11 +291,12 @@ export function ThreadDrawer({
               const age = describeAge(thread);
               const isFirst = i === 0 || describeAge(visibleThreads[i - 1]!) !== age;
               const isSelected = thread.id === activeThreadId;
+              const onlyOnMac = saved !== null && !isSelected && !saved.has(thread.id);
               const row = (
                 <div
                   key={thread.id}
                   role="listitem"
-                  className={isSelected ? 'thread-item active' : 'thread-item'}
+                  className={`thread-item${isSelected ? ' active' : ''}${onlyOnMac ? ' only-on-mac' : ''}`}
                 >
                   <div className="thread-item-top">
                     <button
@@ -314,6 +318,7 @@ export function ThreadDrawer({
 
                   <div className="thread-item-meta">
                     <span>{formatRelativeTime(thread.updatedAt)}</span>
+                    {onlyOnMac && <span>Only on your Mac</span>}
                     {thread.activeRunStatus === 'waiting_steer' ? (
                       <span className="status-chip decision">Check the plan</span>
                     ) : (

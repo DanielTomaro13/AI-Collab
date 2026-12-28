@@ -23,7 +23,8 @@ import type {
   WorkItemRecord,
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
-import { parseMentions } from '../shared/mentions.js';
+import { briefHas } from '../shared/brief.js';
+import { mentionInstead, parseMentions } from '../shared/mentions.js';
 import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
 import type { TeamQuestion } from '../shared/workload.js';
@@ -66,7 +67,9 @@ import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import type { FoundMessage } from './lib/find.js';
 import { saveConversation } from './lib/save-file.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
+import { readPlanDraft, typedAtPlan } from './lib/plan-draft.js';
 import { LiveText } from './lib/live-text.js';
+import { goToPath, usePanelHistory } from './lib/panel-history.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
@@ -79,12 +82,15 @@ import {
   consumePendingThreadId,
   loadCachedThreadSnapshot,
   loadCachedThreadsList,
+  removeCachedThreadSnapshot,
   saveCachedThreadSnapshot,
   saveCachedThreadsList,
 } from './lib/offline-cache.js';
+import { useSavedThreads } from './lib/saved-threads.js';
 import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
+import { AskInstead } from './components/AskInstead.js';
 import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
 import { Composer } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
@@ -295,6 +301,11 @@ export function App() {
         : defaultRelaySteps(selectDefaultAgentsFromHealth(providers)),
     [customRelay, providers]
   );
+  /** Deleted elsewhere while it was open here. It can still be read, and what is sent starts a new one. */
+  const [goneThreadId, setGoneThreadId] = useState<string | null>(null);
+  const gone = goneThreadId !== null && goneThreadId === activeThreadId;
+  /** Whose text is in the message box. Null for the next new conversation. */
+  const draftThreadId = gone ? null : activeThreadId;
   /** For a conversation that does not exist yet. Every new one starts with chat only. */
   const [newChoices, setNewChoices] = useState<ConversationChoices>({ ...NEW_CONVERSATION });
   const [draft, setDraft] = useState<string>(() => readDraft(activeThreadId));
@@ -307,6 +318,10 @@ export function App() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [menuOpen, setMenuOpen] = useState(false);
   const [found, setFound] = useState<FoundMessage | null>(null);
+  const savedThreads = useSavedThreads(
+    threads.length > 0 && (connectionState === 'offline' || connectionState === 'unreachable'),
+    drawerOpen
+  );
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
@@ -319,6 +334,18 @@ export function App() {
   const [workOpen, setWorkOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [fullscreenItem, setFullscreenItem] = useState<FullscreenContent | null>(null);
+  // Above everything else that follows the history, so that the address is right by then.
+  usePanelHistory({
+    drawer: { open: drawerOpen, close: closeDrawer },
+    menu: { open: menuOpen, close: () => setMenuOpen(false) },
+    mode: { open: modeSheetOpen, close: () => setModeSheetOpen(false) },
+    access: { open: accessSheetOpen, close: () => setAccessSheetOpen(false) },
+    brief: { open: briefSheetOpen, close: () => setBriefSheetOpen(false) },
+    profiles: { open: profileSheetOpen, close: () => setProfileSheetOpen(false) },
+    settings: { open: settingsOpen, close: () => setSettingsOpen(false) },
+    work: { open: workOpen, close: () => setWorkOpen(false) },
+    details: { open: fullscreenItem !== null, close: () => setFullscreenItem(null) },
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
   const [shellUpdateAvailable, setShellUpdateAvailable] = useState(false);
@@ -327,6 +354,7 @@ export function App() {
   /** Deleted here. A list that is on its way, or saved on this device, may still have them. */
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const activeThreadIdRef = useRef(activeThreadId);
+  const draftThreadIdRef = useRef(draftThreadId);
   const agentSelectionLockedRef = useRef(false);
   const healthDefaultsAppliedRef = useRef(false);
   const escalateLockRef = useRef(false);
@@ -353,6 +381,7 @@ export function App() {
   const providersRef = useRef<ProviderHealth[]>([]);
   providersRef.current = providers;
   activeThreadIdRef.current = activeThreadId;
+  draftThreadIdRef.current = draftThreadId;
   latestSeqRef.current = latestSeq;
   sendingRef.current = sending;
   const canUseLiveSession = Boolean(authStatus?.authenticated);
@@ -396,14 +425,7 @@ export function App() {
   const navigateToThread = useCallback((threadId: string | null, replace = false) => {
     setActiveThreadId(threadId);
     setFound(null);
-    const targetPath = threadId ? `/t/${encodeURIComponent(threadId)}` : '/';
-    if (window.location.pathname !== targetPath) {
-      if (replace) {
-        window.history.replaceState(null, '', targetPath);
-      } else {
-        window.history.pushState(null, '', targetPath);
-      }
-    }
+    goToPath(threadId ? `/t/${encodeURIComponent(threadId)}` : '/', replace);
   }, []);
 
   // Theme application
@@ -567,8 +589,10 @@ export function App() {
     });
 
     const onPopState = () => {
-      setFound(null);
-      setActiveThreadId(parseThreadIdFromPath(window.location.pathname));
+      const threadId = parseThreadIdFromPath(window.location.pathname);
+      // Closing a panel goes back as well, and stays in the same conversation.
+      setFound((current) => (current?.threadId === threadId ? current : null));
+      setActiveThreadId(threadId);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -598,9 +622,9 @@ export function App() {
   const handleDraftChange = useCallback(
     (value: string) => {
       setDraft(value);
-      writeDraft(activeThreadId, value);
+      writeDraft(draftThreadId, value);
     },
-    [activeThreadId]
+    [draftThreadId]
   );
 
   // Initial Auth + QR Fragment Exchange
@@ -869,9 +893,52 @@ export function App() {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
   }, [canUseLiveSession, settingsOpen, workOpen, refreshUsage]);
 
-  // Load active thread snapshot
+  /** False when nothing was typed there. */
+  const moveTextToNew = useCallback((threadId: string): boolean => {
+    const typed = readDraft(threadId);
+    if (!typed.trim()) return false;
+    const waiting = readDraft(null);
+    writeDraft(null, waiting.trim() ? `${waiting}\n\n${typed}` : typed);
+    writeDraft(threadId, '');
+    if (draftThreadIdRef.current === null) setDraft(readDraft(null));
+    return true;
+  }, []);
+
+  const handleThreadGone = useCallback(
+    (threadId: string) => {
+      void removeCachedThreadSnapshot(threadId);
+      void refreshThreads();
+      if (shownThreadIdRef.current === threadId) {
+        staleSnapshotRef.current = false;
+        setServingOfflineCache(false);
+        setConnectionState('connected');
+        setPlanWait(null);
+        setRuns((prev) =>
+          prev.map((r) => (isRunActive(r.status) ? { ...r, status: 'aborted' } : r))
+        );
+        setMessages((prev) =>
+          prev.map((m) => (m.status === 'streaming' ? { ...m, status: 'aborted' } : m))
+        );
+        setGoneThreadId(threadId);
+        // From here on the box is the one of the next conversation, so its text outlives this page.
+        moveTextToNew(threadId);
+        setDraft(readDraft(null));
+        return;
+      }
+      if (activeThreadIdRef.current === threadId) navigateToThread(null, true);
+      pushToast(
+        moveTextToNew(threadId)
+          ? 'This conversation was deleted. What you typed there waits in a new one.'
+          : 'This conversation was deleted.',
+        { durationMs: 6000 }
+      );
+    },
+    [moveTextToNew, navigateToThread, pushToast, refreshThreads]
+  );
+
+  // Load active thread snapshot. Resolves to null when there is nothing to follow.
   const loadThreadSnapshot = useCallback(
-    async (threadId: string, stillWanted: () => boolean): Promise<number> => {
+    async (threadId: string, stillWanted: () => boolean): Promise<number | null> => {
       let answered = false;
       const showSaved = async (): Promise<boolean> => {
         const cached = await loadCachedThreadSnapshot(threadId);
@@ -946,8 +1013,9 @@ export function App() {
       } catch (err) {
         if (!stillWanted()) return 0;
         if (err instanceof ApiClientError && err.status === 404) {
-          navigateToThread(null, true);
-          return 0;
+          answered = true;
+          handleThreadGone(threadId);
+          return null;
         }
         // Whatever is on screen by now is newer than the copy on this device.
         if (shownThreadIdRef.current === threadId) return latestSeqRef.current;
@@ -961,7 +1029,7 @@ export function App() {
         window.clearTimeout(early);
       }
     },
-    [navigateToThread]
+    [handleThreadGone]
   );
 
   /** The message is out, so its text no longer waits in the prompt box. */
@@ -1360,15 +1428,17 @@ export function App() {
             setWorkItems((prev) => [...prev.filter((item) => item.runId !== runId), ...items]);
           }
           setPlanWait(
-            waiting && typeof p.deadlineMs === 'number'
+            waiting
               ? {
                   runId,
-                  deadlineMs: p.deadlineMs,
+                  deadlineMs: typeof p.deadlineMs === 'number' ? p.deadlineMs : null,
                   participants: p.participants as ProviderId[] | undefined,
                 }
               : null
           );
-          if (!waiting && p.by === 'timeout') {
+          // The list says who waits for the owner, also for the conversation that is open.
+          void refreshThreads();
+          if (!waiting && p.by === 'timeout' && !typedAtPlan(readPlanDraft(runId))) {
             const { questions } = (p.plan ?? {}) as Partial<TeamPlan>;
             pushToast(
               questions?.length
@@ -1457,7 +1527,7 @@ export function App() {
     // could replace newer text with older text, so a reload closes it and opens a new one.
     const stillWanted = () => !cancelled && activeThreadIdRef.current === activeThreadId;
     void loadThreadSnapshot(activeThreadId, stillWanted).then((snapshotSeq) => {
-      if (!stillWanted() || !canUseLiveSession) return;
+      if (snapshotSeq === null || !stillWanted() || !canUseLiveSession) return;
       stream = new ThreadEventStream({
         threadId: activeThreadId,
         initialSeq: snapshotSeq,
@@ -1492,7 +1562,7 @@ export function App() {
 
   // Keeps the copy on this device up to date, for when the Mac cannot be reached.
   useEffect(() => {
-    if (!canUseLiveSession || !activeThread || activeThread.id !== activeThreadId) return;
+    if (!canUseLiveSession || gone || !activeThread || activeThread.id !== activeThreadId) return;
     if (shownThreadIdRef.current !== activeThreadId || staleSnapshotRef.current) return;
     // Without its messages it would look like a conversation that never began.
     if (messages.length === 0) return;
@@ -1520,6 +1590,7 @@ export function App() {
     };
   }, [
     canUseLiveSession,
+    gone,
     activeThreadId,
     activeThread,
     runs,
@@ -1673,7 +1744,7 @@ export function App() {
       councilConfig?: CouncilConfig;
       relayConfig?: RelayStepConfig[];
     }) => {
-      if (!activeThreadId) return;
+      if (!activeThreadId || gone) return;
       try {
         const updated = await api.updateThread(activeThreadId, patch);
         showThread(updated);
@@ -1681,18 +1752,18 @@ export function App() {
         // Non-fatal
       }
     },
-    [activeThreadId, showThread]
+    [activeThreadId, gone, showThread]
   );
 
   const currentThread =
     activeThread?.id === activeThreadId
       ? activeThread
       : (threads.find((t) => t.id === activeThreadId) ?? null);
-  const choices = activeThreadId ? readChoices(currentThread) : newChoices;
+  const choices = activeThreadId && !gone ? readChoices(currentThread) : newChoices;
   const choicesLoading = Boolean(activeThreadId) && !currentThread;
 
   const changeChoices = (patch: Partial<ConversationChoices>) => {
-    if (!activeThreadId) {
+    if (!activeThreadId || gone) {
       setNewChoices((prev) => ({ ...prev, ...patch }));
       return;
     }
@@ -1834,7 +1905,7 @@ export function App() {
     const saved = readDraft(threadId);
     const next = !saved.trim() || saved === text ? text : `${text}\n\n${saved}`;
     writeDraft(threadId, next);
-    if (activeThreadIdRef.current === threadId) setDraft(next);
+    if (draftThreadIdRef.current === threadId) setDraft(next);
   };
 
   const handleSend = async (prompt: string, attachments: AttachmentInput[]): Promise<boolean> => {
@@ -1846,7 +1917,7 @@ export function App() {
     setFound(null);
     // Set right away: opening the new conversation already asks whether this text is on its way.
     sendingRef.current = true;
-    let targetThreadId = activeThreadId;
+    let targetThreadId = draftThreadId;
     // The saved copy stays until the message is out. The box is free for the next thought.
     const text = draft;
     setDraft('');
@@ -1968,7 +2039,9 @@ export function App() {
         return true;
       }
       keepUnsentText(targetThreadId, text);
-      if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
+      if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
+        handleThreadGone(targetThreadId);
+      } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
         pushToast('An answer is already being written here. Send this when it is done.');
         if (activeThreadIdRef.current === targetThreadId) reloadThread();
       } else if (err instanceof ApiClientError) {
@@ -2012,13 +2085,27 @@ export function App() {
     }
   };
 
-  const handleDecidePlan = async (runId: string, decision: PlanDecision) => {
+  const handleHoldPlan = async (runId: string, asked: boolean) => {
+    try {
+      await api.holdPlan(runId);
+      setPlanWait((prev) => (prev?.runId === runId ? { ...prev, deadlineMs: null } : prev));
+    } catch (err) {
+      // The clock is still there to see, and typing on tries again.
+      if (!asked) return;
+      pushToast(err instanceof Error ? err.message : 'Could not do that. Try again.');
+      if (err instanceof ApiClientError && err.status === 409) reloadThread();
+    }
+  };
+
+  const handleDecidePlan = async (runId: string, decision: PlanDecision): Promise<boolean> => {
     try {
       await api.decidePlan(runId, decision);
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not send your answer. Try again.');
       // The plan may have been answered elsewhere, or the time was up.
       if (err instanceof ApiClientError && err.status === 409) reloadThread();
+      return false;
     }
   };
 
@@ -2052,11 +2139,16 @@ export function App() {
     (threadId: string, leaving = false) => {
       window.clearTimeout(pendingDeleteTimers.current.get(threadId));
       pendingDeleteTimers.current.delete(threadId);
-      void api.deleteThread(threadId, leaving).catch((err: unknown) => {
-        if (err instanceof ApiClientError && err.status === 404) return;
-        deletedIdsRef.current.delete(threadId);
-        void refreshThreads();
-      });
+      void api
+        .deleteThread(threadId, leaving)
+        .catch((err: unknown) => {
+          if (!(err instanceof ApiClientError && err.status === 404)) throw err;
+        })
+        .then(() => removeCachedThreadSnapshot(threadId))
+        .catch(() => {
+          deletedIdsRef.current.delete(threadId);
+          void refreshThreads();
+        });
     },
     [refreshThreads]
   );
@@ -2195,6 +2287,10 @@ export function App() {
   const handleApplyBriefPatch = async (briefPatch: string) => {
     if (!activeThreadId) return;
     const prev = activeThread?.briefMd ?? '';
+    if (briefHas(prev, briefPatch)) {
+      pushToast('The Room Brief already says this.');
+      return;
+    }
     const merged = prev.trim()
       ? `${prev.trim()}\n\n${briefPatch.trim()}`
       : briefPatch.trim();
@@ -2224,7 +2320,8 @@ export function App() {
       setMessages((prev) => prev.map((m) => (m.id === messageId ? message : m)));
       if (briefMd !== undefined) {
         setActiveThread((prev) => (prev?.id === message.threadId ? { ...prev, briefMd } : prev));
-        offerBriefUndo(message.threadId, previousBriefMd ?? '');
+        if (briefMd === previousBriefMd) pushToast('The Room Brief already says this.');
+        else offerBriefUndo(message.threadId, previousBriefMd ?? '');
       } else {
         pushToast(action === 'another_round' ? 'One more round has started' : 'Sent to the agents');
       }
@@ -2367,6 +2464,7 @@ export function App() {
         open={drawerOpen}
         threads={threads}
         activeThreadId={activeThreadId}
+        saved={savedThreads}
         profiles={profiles}
         providers={providers}
         onClose={closeDrawer}
@@ -2450,7 +2548,11 @@ export function App() {
           escalatingRunId={escalatingRunId}
           planWait={planWait}
           found={found?.threadId === activeThreadId ? found : null}
+          briefMd={activeThread?.briefMd}
           onDecidePlan={handleDecidePlan}
+          onHoldPlan={handleHoldPlan}
+          onSendNote={handleSteer}
+          onPutInBox={(text) => keepUnsentText(draftThreadId, text)}
           onStopRun={() => void handleStopRun()}
           onApplyPreset={(nextIntent, nextAgents) => {
             agentSelectionLockedRef.current = true;
@@ -2559,9 +2661,29 @@ export function App() {
               />
             )}
 
+            {!activeRun && (mentionOverride || intent === 'single') && (
+              <AskInstead
+                asked={nextAgents}
+                providers={providers}
+                onAsk={(agent) => {
+                  if (!mentionOverride) handleToggleAgent(agent);
+                  else handleDraftChange(mentionInstead(draft, AGENT_META[agent].name.toLowerCase()));
+                }}
+                onReconnect={handleReconnectProvider}
+              />
+            )}
+
+            {gone && (
+              <div className="attachment-warning" role="status">
+                This conversation was deleted on another device or in another window. You can read it
+                here until you leave it. What you send now starts a new conversation.
+              </div>
+            )}
+
             <Composer
               threadId={activeThreadId}
               createdThreadId={createdThreadId}
+              goneThreadId={goneThreadId}
               draft={draft}
               intent={intent}
               quality={quality}

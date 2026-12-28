@@ -211,8 +211,16 @@ test.describe('handing work over', () => {
     await sheet.getByRole('button', { name: /^Give to/ }).click();
     await sheet.getByRole('button', { name: /Antigravity/ }).click();
     await sheet.getByRole('button', { name: 'Give it to Antigravity' }).click();
-    await expect(page.getByText('Antigravity goes on with “Risks and how to handle them” now.')).toBeVisible();
+    await expect(page.getByText('Antigravity takes over “Risks and how to handle them”.')).toBeVisible();
     expect(sent).toEqual([[`/api/runs/${RUN_ID}/work-items/item-s3/assign`, { owner: 'antigravity' }]]);
+
+    // Somebody who is at work already may not begin at once.
+    await sheet.getByRole('button', { name: /^Give to/ }).click();
+    await sheet.getByRole('button', { name: /^ChatGPT/ }).click();
+    await sheet.getByRole('button', { name: 'Give it to ChatGPT' }).click();
+    await expect(
+      page.getByText('ChatGPT takes over “Risks and how to handle them” as soon as a place is free.'),
+    ).toBeVisible();
   });
 
   for (const [status, words] of [

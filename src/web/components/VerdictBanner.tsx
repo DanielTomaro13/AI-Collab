@@ -1,11 +1,14 @@
+import { briefHas } from '../../shared/brief.js';
 import type { SynthesisVerdict } from '../../shared/types.js';
 import { AGENT_META, CONSENSUS_WORDS } from '../lib/format.js';
-import { BriefIcon, CopyIcon, ShareIcon } from './Icons.js';
+import { BriefIcon, CheckIcon, CopyIcon, ShareIcon } from './Icons.js';
 
 interface VerdictBannerProps {
   verdict: SynthesisVerdict;
   synthesisContent: string;
   moderatorLabel: string;
+  /** What the Room Brief says now. */
+  briefMd?: string;
   onApplyBrief?: (briefPatch: string) => void;
   onToast: (msg: string) => void;
 }
@@ -14,6 +17,7 @@ export function VerdictBanner({
   verdict,
   synthesisContent,
   moderatorLabel,
+  briefMd = '',
   onApplyBrief,
   onToast,
 }: VerdictBannerProps) {
@@ -30,6 +34,8 @@ export function VerdictBanner({
       : verdict.consensus === 'majority'
         ? 'filled-accent'
         : 'filled-warning';
+
+  const inBrief = briefHas(briefMd, verdict.brief_patch ?? '');
 
   const dissentAgents = (verdict.dissent_by ?? [])
     .map((id) => AGENT_META[id]?.name ?? id)
@@ -123,11 +129,12 @@ export function VerdictBanner({
         {verdict.brief_patch && onApplyBrief && (
           <button
             type="button"
-            className="pill-btn active"
+            className={inBrief ? 'pill-btn' : 'pill-btn active'}
+            disabled={inBrief}
             onClick={() => onApplyBrief(verdict.brief_patch!)}
           >
-            <BriefIcon />
-            Apply to Brief
+            {inBrief ? <CheckIcon /> : <BriefIcon />}
+            {inBrief ? 'In the Room Brief' : 'Apply to Brief'}
           </button>
         )}
       </div>

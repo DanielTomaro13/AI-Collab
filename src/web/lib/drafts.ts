@@ -1,5 +1,7 @@
 const DRAFT_PREFIX = 'ai_collab_draft_';
 const BRIEF_PREFIX = 'ai_collab_brief_';
+const PLAN_PREFIX = 'ai_collab_plan_';
+const PREFIXES = [DRAFT_PREFIX, BRIEF_PREFIX, PLAN_PREFIX];
 
 /** Text that was written but not sent or saved yet. It stays on this device until then. */
 function read(key: string): string | null {
@@ -36,10 +38,19 @@ export function writeUnsavedBrief(threadId: string, value: string | null): void 
   write(`${BRIEF_PREFIX}${threadId}`, value);
 }
 
+/** What the owner has changed and typed at the team's plan of a run, as JSON. */
+export function readPlanChanges(runId: string): string | null {
+  return read(`${PLAN_PREFIX}${runId}`);
+}
+
+export function writePlanChanges(runId: string, value: string | null): void {
+  write(`${PLAN_PREFIX}${runId}`, value);
+}
+
 export function clearAllDrafts(): void {
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(DRAFT_PREFIX) || key.startsWith(BRIEF_PREFIX)) localStorage.removeItem(key);
+      if (PREFIXES.some((prefix) => key.startsWith(prefix))) localStorage.removeItem(key);
     }
   } catch {
     // Ignore storage errors

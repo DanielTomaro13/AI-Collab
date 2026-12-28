@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { markWords, unmarkWords } from '../lib/find.js';
 import { useSheet } from '../lib/hooks.js';
 import { sanitizeTableHtml } from '../lib/markdown.js';
+import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { CloseIcon, CopyIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
 import { BigPicture } from './SentPictures.js';
@@ -108,7 +109,11 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
             dangerouslySetInnerHTML={{ __html: sanitizedTableHtml }}
           />
         )}
-        {item?.step && children}
+        {item?.step && (
+          <ErrorBoundary fallback={<BrokenPanel />} drawn={item}>
+            {children}
+          </ErrorBoundary>
+        )}
         {item?.kind === 'markdown' && !item.step && (
           <div className="fullscreen-markdown" ref={textRef}>
             {item.markdown?.trim() ? (

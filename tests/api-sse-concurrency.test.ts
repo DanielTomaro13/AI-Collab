@@ -450,6 +450,18 @@ describe('Layer 4: API, SSE, Shortcuts & Concurrency Integration', () => {
     expect(syncFrame.parsed?.payload.latestSeq).toBe(fresh.seq);
   });
 
+  it('tells pages that still show a deleted conversation to load it again', async () => {
+    const thread = await createThread({ title: 'Deleted elsewhere' });
+    const sse = await openSSE(`${server.baseUrl}/api/threads/${thread.id}/events`);
+    const deleted = await apiJson(server.baseUrl, `/api/threads/${thread.id}`, { method: 'DELETE' });
+    expect(deleted.status).toBe(200);
+    await sse.waitFor((ev) => ev.event === 'sync_required');
+    sse.close();
+    await sse.done;
+    const gone = await apiJson(server.baseUrl, `/api/threads/${thread.id}`, { method: 'HEAD' });
+    expect(gone.status).toBe(404);
+  });
+
   // ---------------------------------------------------------------------------
   // 2. Multi-subscriber SSE fan-out & slow-consumer eviction
   // ---------------------------------------------------------------------------

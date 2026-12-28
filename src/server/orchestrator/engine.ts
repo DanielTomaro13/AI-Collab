@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
 import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import { briefHas } from '../../shared/brief.js';
 import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
@@ -547,12 +548,15 @@ type PlanWaitOutcome =
 
 /** A team plan that waits for the user's answer. */
 interface PlanWait {
-  readonly deadlineMs: number;
+  /** When the team starts by itself. Null when it waits for as long as the user needs. */
+  deadlineMs: number | null;
   readonly plan: TeamPlan;
   /** The agents that may own a subtask. */
   readonly participants: ProviderId[];
   /** An answer is being checked. The deadline waits for it, because the user was in time. */
   answering: boolean;
+  /** Takes the deadline away. */
+  readonly hold: () => void;
   /** Ends the wait. Only the first call counts. */
   readonly settle: (outcome: PlanWaitOutcome) => void;
 }
@@ -2257,13 +2261,15 @@ export class OrchestrationEngine {
     if (effect.kind === 'brief') {
       const briefMd = this.extendedBrief(thread, effect.text);
       const resolved = this.recordDecision(msg, option);
-      this.repo.updateBrief(thread.id, briefMd);
-      this.eventBus.publish({
-        threadId: thread.id,
-        runId: msg.runId,
-        type: 'brief.updated',
-        payload: { threadId: thread.id, briefMd, sourceMessageId: msg.id },
-      });
+      if (briefMd !== thread.briefMd) {
+        this.repo.updateBrief(thread.id, briefMd);
+        this.eventBus.publish({
+          threadId: thread.id,
+          runId: msg.runId,
+          type: 'brief.updated',
+          payload: { threadId: thread.id, briefMd, sourceMessageId: msg.id },
+        });
+      }
       return { ...resolved, action: 'apply_brief', briefMd, previousBriefMd: thread.briefMd };
     }
 
@@ -2303,8 +2309,12 @@ export class OrchestrationEngine {
     return resolved;
   }
 
-  /** The room brief with a model's text added whole. It goes to every agent from then on. */
+  /**
+   * The room brief with a model's text added whole, or as it was when it already has that text. It
+   * goes to every agent from then on.
+   */
   private extendedBrief(thread: ThreadRecord, added: string): string {
+    if (briefHas(thread.briefMd, added)) return thread.briefMd;
     const brief = thread.briefMd.trim();
     const next = brief ? `${brief}\n\n${added}` : added;
     if (added.length > BRIEF_PATCH_MAX_CHARS || next.length > ROOM_BRIEF_MAX_CHARS) {
@@ -3763,7 +3773,10 @@ export class OrchestrationEngine {
     return planCheck === 'always' || handle.quality === 'deep' || Boolean(plan.questions?.length);
   }
 
-  /** Waits until the user answers, the deadline passes or the run is stopped, whichever is first. */
+  /**
+   * Waits until the user answers, the deadline passes or the run is stopped, whichever is first.
+   * Once the user has begun to answer there is no deadline.
+   */
   private waitForPlanAnswer(
     handle: ActiveRunHandle,
     plan: TeamPlan,
@@ -3783,6 +3796,10 @@ export class OrchestrationEngine {
         plan,
         participants,
         answering: false,
+        hold: () => {
+          clearTimeout(timer);
+          wait.deadlineMs = null;
+        },
         settle: (outcome) => {
           if (handle.planWait !== wait) return;
           handle.planWait = null;
@@ -3822,12 +3839,32 @@ export class OrchestrationEngine {
   /** The plan of this conversation that waits for an answer, for a page that was just loaded. */
   getPlanWaiting(
     threadId: string,
-  ): { runId: string; deadlineMs: number; participants: ProviderId[] } | null {
+  ): { runId: string; deadlineMs: number | null; participants: ProviderId[] } | null {
     for (const { runId, threadId: owner, planWait } of this.activeRuns.values()) {
       if (owner !== threadId || !planWait) continue;
       return { runId, deadlineMs: planWait.deadlineMs, participants: [...planWait.participants] };
     }
     return null;
+  }
+
+  /** The user is busy with the plan, so the team does not start before the answer. */
+  holdPlan(runId: string): void {
+    const handle = this.activeRuns.get(runId);
+    const wait = handle?.planWait;
+    if (!handle || !wait) throw this.planNotWaiting(runId, handle);
+    if (wait.deadlineMs === null) return;
+    wait.hold();
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId,
+      type: 'team.plan.waiting',
+      payload: {
+        plan: wait.plan,
+        workItems: this.repo.listWorkItemsByRun(runId),
+        deadlineMs: null,
+        participants: wait.participants,
+      },
+    });
   }
 
   /** The user's answer to a waiting team plan. */
@@ -3883,7 +3920,7 @@ export class OrchestrationEngine {
         note = await this.guardNote(run, answers, { planDecision: decision.action });
       } catch (err) {
         wait.answering = false;
-        if (Date.now() >= wait.deadlineMs) wait.settle({ by: 'timeout' });
+        if (wait.deadlineMs !== null && Date.now() >= wait.deadlineMs) wait.settle({ by: 'timeout' });
         throw err;
       }
       // Stop does not wait for the check above.
