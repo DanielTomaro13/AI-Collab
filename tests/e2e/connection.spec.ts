@@ -210,7 +210,8 @@ test.describe('Without the Mac', () => {
             json: { error: { code: 'AUTH_UNPAIRED', message: 'Pair this device first.' } },
           }),
     );
-    await openDrawer(page);
+    // The app asks for the conversations again. It may have noticed by itself before that.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
   }
 
