@@ -59,10 +59,17 @@ test.describe('One conversation at a time', () => {
     const created = await request.post('/api/threads', { data: { title: 'Not seen on this phone yet' } });
     const { thread } = (await created.json()) as { thread: { id: string } };
     const api = `**/api/threads/${thread.id}`;
-    await page.route(api, (route) => route.abort());
+    let reachable = false;
+    let tries = 0;
+    await page.route(api, (route) => {
+      tries += 1;
+      return reachable ? route.continue() : route.abort();
+    });
     await page.goto(`/t/${thread.id}`);
+    // The page tries once more by itself when its event stream opens
+    await expect.poll(() => tries).toBeGreaterThan(1);
     await expect(page.getByRole('heading', { name: 'This conversation could not be loaded' })).toBeVisible();
-    await page.unroute(api);
+    reachable = true;
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(page.getByRole('heading', { name: 'Just ask' })).toBeVisible();
     await expect(title(page)).toHaveText('Not seen on this phone yet');

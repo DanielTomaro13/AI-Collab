@@ -332,7 +332,7 @@ test.describe('Agents and their limits', () => {
     await page.route('**/api/usage**', (route) => route.fulfill({ json: { providers: [] } }));
     await page.goto('/');
     await expect(page.locator('.feed-container, main').getByText('Grok', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('ChatGPT')).toHaveCount(1); // only in the closed Settings sheet
+    await expect(page.locator('.main-pane').getByText('ChatGPT')).toHaveCount(0);
     await page.locator('button.mode-pill-btn').click();
     const mode = page.locator('dialog[aria-labelledby="mode-sheet-title"]');
     await expect(mode.getByText('Pick Antigravity, Claude or Grok')).toBeVisible();
