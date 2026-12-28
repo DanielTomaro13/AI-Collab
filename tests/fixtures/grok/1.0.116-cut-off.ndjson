@@ -1,0 +1,6 @@
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"thought","data":"Short question."}
+{"type":"text","data":"WAL mode lets readers "}
+{"type":"text","data":"keep going while a writer appends."}
+{"type":"error","message":"Internal error: {\n  \"message\": \"response truncated by max_tokens\",\n  \"error_kind\": \"max_tokens_truncation\"\n}","cwd":"/sandbox"}

@@ -15,22 +15,25 @@ import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
 import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import { cliReadiness, LoginCheck } from './login-check.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
   runNdjsonProcess,
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
+import { apiHttpError, apiModelId, howReplyEnded } from './api-replies.js';
 import { grokAccessEnv, grokAccessRuleArgs, grokAccessTools, grokLimitsRejected, GrokToolReader } from './grok-access.js';
 import {
   blankApiReply,
   blankCliReply,
   mentionsHttp401,
   modelNoAnswer,
+  ranOutOfTime,
   thinkingTokensIn,
   UnreadEventTally,
 } from './reply-checks.js';
-import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
+import { asRecord, parseJsonRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
 
 const XAI_CHAT_COMPLETIONS_URL = 'https://api.x.ai/v1/chat/completions';
 
@@ -59,7 +62,8 @@ const INCOMPLETE_STOP_REASONS = new Set([
   'hook_stopped',
 ]);
 
-const UNKNOWN_MODEL_RE = /unknown model id|couldn't set model/i;
+/** The first two come from the CLI, the last one from xAI, about a model that the account does not have. */
+const UNKNOWN_MODEL_RE = /unknown model id|couldn't set model|\bmodel\b.* does not exist/i;
 
 export interface GrokParseOptions {
   hasStreamedText?: boolean;
@@ -83,20 +87,6 @@ function normalizeResetTimestampMs(raw: unknown): number | undefined {
     if (Number.isFinite(parsed) && parsed > 0) {
       return parsed;
     }
-  }
-  return undefined;
-}
-
-function parseRetryAfterMs(headerVal: string | null): number | undefined {
-  if (!headerVal) return undefined;
-  const trimmed = headerVal.trim();
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Date.now() + Math.ceil(seconds * 1000);
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs) && dateMs > Date.now()) {
-    return dateMs;
   }
   return undefined;
 }
@@ -144,12 +134,20 @@ function extractGrokUsage(raw: unknown, costUsd?: unknown): TokenUsage | null {
   };
 }
 
+/** The sentence inside `Internal error: {"message": …}`, without the technical list that follows it. */
+function readableGrokError(text: string): string {
+  const [, json] = /^(?:Error: )?Internal error: (\{[\s\S]*\})$/.exec(text) ?? [];
+  const message = json && parseJsonRecord(json)?.message;
+  return typeof message === 'string' && message ? message.split('\n\n  Model:')[0]!.trim() : text;
+}
+
 function classifyGrokCliError(
   text: string,
   resetsAtMs?: number,
 ): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
-  const clean = text.trim() || 'Grok CLI returned an error.';
-  if (/\bmax_tokens_truncation\b/.test(clean)) {
+  const raw = text.trim() || 'Grok CLI returned an error.';
+  const clean = readableGrokError(raw);
+  if (/\bmax_tokens_truncation\b/.test(raw)) {
     return {
       code: ERROR_CODES.MODEL_NO_ANSWER,
       message: 'Grok reached its output limit before finishing its answer.',
@@ -157,7 +155,7 @@ function classifyGrokCliError(
     };
   }
   if (
-    mentionsHttp401(clean) ||
+    mentionsHttp401(raw) ||
     /\b(not logged in|grok login|unauthorized|invalid api key|authentication|token expired|session expired)\b/i.test(
       clean,
     )
@@ -169,8 +167,8 @@ function classifyGrokCliError(
     };
   }
   if (
-    /\b(rate[_\s-]?limit|usage limit|quota|limit reached|too many requests|RESOURCE_EXHAUSTED|429)\b/i.test(
-      clean,
+    /\b(rate[_\s-]?limit(?:_error|_exceeded)?|usage limit|quota|limit reached|too many requests|RESOURCE_EXHAUSTED|429)\b/i.test(
+      raw,
     )
   ) {
     return {
@@ -179,6 +177,9 @@ function classifyGrokCliError(
       retryable: false,
       ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
     };
+  }
+  if (UNKNOWN_MODEL_RE.test(clean)) {
+    return { code: ERROR_CODES.CLI_MODEL_UNAVAILABLE, message: clean, retryable: false };
   }
   return {
     code: ERROR_CODES.CLI_EXIT_NONZERO,
@@ -469,6 +470,9 @@ export function parseGrokNdjsonLine(
         const noAnswer = modelNoAnswer('Grok', stopReason);
         if (noAnswer) events.push(noAnswer);
       }
+    } else {
+      const cutShort = modelNoAnswer('Grok', stopReason, true);
+      if (cutShort) events.push(cutShort);
     }
     return events;
   }
@@ -520,17 +524,32 @@ function buildGrokStdinPayload(req: AdapterTurnRequest): string {
  * Set on every run. Grok would otherwise also load the hooks, MCP servers, rules and skills that
  * the owner keeps for other assistants, and let the model use tools on xAI's servers.
  */
-const GROK_CLOSED_ENV: Record<string, string> = {
+export const GROK_CLOSED_ENV: Record<string, string> = {
   GROK_SUBAGENTS: '0',
   GROK_MEMORY: '0',
   GROK_WEB_FETCH: '0',
   GROK_BACKEND_SEARCH: '0',
+  // Extra model calls for titles and summaries that nobody sees. One for a first title stays.
+  GROK_TITLE_REFRESH: '0',
+  GROK_SESSION_RECAP: '0',
+  GROK_TURN_SUMMARY: '0',
   ...Object.fromEntries(
     ['CLAUDE', 'CURSOR', 'CODEX'].flatMap((other) =>
       ['SKILLS', 'RULES', 'AGENTS', 'MCPS', 'HOOKS'].map((part) => [`GROK_${other}_${part}_ENABLED`, '0']),
     ),
   ),
 };
+
+/** Grok writes every turn to disk and has no switch for that. The conversation belongs in one place. */
+function removeGrokSessions(grokHomeDir: string, logger?: Logger): void {
+  for (const home of [grokHomeDir, path.join(grokHomeDir, 'access')]) {
+    try {
+      fs.rmSync(path.join(home, 'sessions'), { recursive: true, force: true });
+    } catch (err) {
+      logger?.warn('grok_sessions_not_removed', { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+}
 
 /**
  * Arguments for one headless turn. Without access, `--deny '*'` refuses every tool call whatever
@@ -580,10 +599,13 @@ export class GrokCliAdapter implements ProviderAdapter {
   private readonly logger?: Logger;
   /** Model settings the CLI refused, by setting name, until that model works again. */
   private readonly unknownModels = new Map<string, string>();
+  private readonly login: LoginCheck;
+  private runningTurns = 0;
 
   constructor(config: AppConfig, logger?: Logger) {
     this.config = config;
     this.logger = logger;
+    this.login = new LoginCheck('grok', config.providers.grok.bin);
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: false,
@@ -597,7 +619,7 @@ export class GrokCliAdapter implements ProviderAdapter {
 
   async healthCheck(): Promise<ProviderHealth> {
     const bin = this.config.providers.grok.bin;
-    let grokHomeEnv: Record<string, string> | undefined;
+    let grokHomeEnv: Record<string, string>;
     try {
       const grokHome = ensureIsolatedGrokHome(this.config.paths.grokHomeDir, this.logger);
       grokHomeEnv = { GROK_HOME: grokHome, GROK_SUBAGENTS: '0' };
@@ -605,9 +627,11 @@ export class GrokCliAdapter implements ProviderAdapter {
       grokHomeEnv = { GROK_SUBAGENTS: '0' };
     }
 
-    const probe = await probeCliBinary(bin, { extraEnv: grokHomeEnv });
+    const extraEnv = { ...this.config.cliEnv.grok, ...grokHomeEnv };
+    const [probe, login] = await Promise.all([probeCliBinary(bin, { extraEnv }), this.login.ask(extraEnv)]);
+    const readiness = cliReadiness('grok', probe, login);
     const detail =
-      probe.error ??
+      readiness.detail ??
       [...this.unknownModels]
         .map(([setting, model]) => `${setting}: the Grok CLI does not know "${model}".`)
         .join(' ');
@@ -615,16 +639,15 @@ export class GrokCliAdapter implements ProviderAdapter {
       provider: 'grok',
       enabled: true,
       transport: 'cli-oneshot',
-      ready: probe.found && !probe.error,
       cliBinary: probe.resolvedPath ?? bin,
       ...(probe.version ? { cliVersion: probe.version } : {}),
-      authStatus: probe.found ? 'ok' : 'missing',
       circuitState: 'closed',
       resetsAtMs: null,
       cooldownUntilMs: null,
       hasApiFallback: Boolean(this.config.providers.grok.apiKey),
       capabilities: this.capabilities,
       lastCheckedAt: Date.now(),
+      ...readiness,
       ...(detail ? { detail } : {}),
     };
   }
@@ -675,6 +698,9 @@ export class GrokCliAdapter implements ProviderAdapter {
       return;
     }
 
+    // What a turn left behind that was cut off, for example by a restart of the server.
+    if (this.runningTurns === 0) removeGrokSessions(grokHomeDir, this.logger);
+
     const spawnOpts = { resolvedBinary, sandboxDir, grokHomeDir, startedAt: Date.now() };
     const setting =
       req.modelOverride !== undefined
@@ -683,25 +709,35 @@ export class GrokCliAdapter implements ProviderAdapter {
           ? 'GROK_MODEL_DEEP'
           : 'GROK_MODEL_FAST';
 
-    const refusal = yield* this.runOnce(req, runtimeOpts, { ...spawnOpts, model });
-    if (refusal === null) return;
+    this.runningTurns += 1;
+    try {
+      const refusal = yield* this.runOnce(req, runtimeOpts, { ...spawnOpts, model });
+      if (refusal === null) return;
 
-    this.unknownModels.set(setting, model);
-    this.logger?.warn('grok_unknown_model', { model, setting, retryingWith: 'the CLI default' });
+      this.unknownModels.set(setting, model);
+      this.logger?.warn('grok_unknown_model', { model, setting, retryingWith: 'the CLI default' });
 
-    let answered = false;
-    for await (const ev of this.runOnce(req, runtimeOpts, spawnOpts)) {
-      if (ev.type === 'text_delta') answered = true;
-      if (ev.type === 'error' && ev.code === ERROR_CODES.CLI_EXIT_NONZERO && !answered) {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_MODEL_UNAVAILABLE,
-          message: `The Grok CLI does not know the model "${model}" (set by ${setting}), and its default model failed too: ${ev.message}`,
-          retryable: false,
-        };
-        continue;
+      let answered = false;
+      for await (const ev of this.runOnce(req, runtimeOpts, spawnOpts)) {
+        if (ev.type === 'text_delta') answered = true;
+        if (
+          ev.type === 'error' &&
+          (ev.code === ERROR_CODES.CLI_EXIT_NONZERO || ev.code === ERROR_CODES.CLI_MODEL_UNAVAILABLE) &&
+          !answered
+        ) {
+          yield {
+            type: 'error',
+            code: ERROR_CODES.CLI_MODEL_UNAVAILABLE,
+            message: `The Grok CLI does not know the model "${model}" (set by ${setting}), and its default model failed too: ${ev.message}`,
+            retryable: false,
+          };
+          continue;
+        }
+        yield ev;
       }
-      yield ev;
+    } finally {
+      this.runningTurns -= 1;
+      if (this.runningTurns === 0) removeGrokSessions(grokHomeDir, this.logger);
     }
   }
 
@@ -787,6 +823,7 @@ export class GrokCliAdapter implements ProviderAdapter {
       provider: 'grok',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
       extraEnv: {
+        ...this.config.cliEnv.grok,
         GROK_HOME: grokHomeDir,
         ...GROK_CLOSED_ENV,
         ...accessEnv,
@@ -864,22 +901,12 @@ export class GrokCliAdapter implements ProviderAdapter {
       }
 
       if (ev.terminationReason === 'wall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `Grok CLI exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'wall', wallTimeoutMs);
         return null;
       }
 
       if (ev.terminationReason === 'stall_timeout') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `Grok CLI stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'stall', stallTimeoutMs);
         return null;
       }
 
@@ -999,8 +1026,8 @@ export class GrokApiAdapter implements ProviderAdapter {
       supportsImages: true,
       supportsJsonSchema: true,
       models: {
-        fast: config.providers.grok.models.fast,
-        deep: config.providers.grok.models.deep,
+        fast: apiModelId(config.providers.grok, { quality: 'fast' }),
+        deep: apiModelId(config.providers.grok, { quality: 'deep' }),
       },
     };
   }
@@ -1036,12 +1063,7 @@ export class GrokApiAdapter implements ProviderAdapter {
     }
 
     const startedAt = Date.now();
-    const rawModel =
-      req.modelOverride ??
-      (req.quality === 'deep'
-        ? this.config.providers.grok.models.deep
-        : this.config.providers.grok.models.fast);
-    const model = SafeModelIdSchema.parse(rawModel);
+    const model = apiModelId(this.config.providers.grok, req);
 
     const messages: Array<Record<string, unknown>> = [];
     if (req.systemPrompt.trim().length > 0) {
@@ -1147,36 +1169,7 @@ export class GrokApiAdapter implements ProviderAdapter {
 
       if (!response.ok) {
         const bodyText = await response.text().catch(() => '');
-        const resetsAtMs = parseRetryAfterMs(response.headers.get('retry-after'));
-
-        if (response.status === 401 || response.status === 403) {
-          yield {
-            type: 'error',
-            code: ERROR_CODES.API_AUTH_INVALID,
-            message: `xAI API authentication failed (HTTP ${response.status}).`,
-            retryable: false,
-          };
-          return;
-        }
-
-        if (response.status === 429) {
-          const isQuota = /quota|credit|billing|insufficient/i.test(bodyText);
-          yield {
-            type: 'error',
-            code: isQuota ? ERROR_CODES.API_QUOTA_EXCEEDED : ERROR_CODES.API_RATE_LIMITED,
-            message: `xAI API rate-limited request (HTTP 429).`,
-            retryable: !isQuota,
-            ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
-          };
-          return;
-        }
-
-        yield {
-          type: 'error',
-          code: ERROR_CODES.API_UPSTREAM_ERROR,
-          message: `xAI API error (HTTP ${response.status}).`,
-          retryable: response.status >= 500,
-        };
+        yield apiHttpError('xAI', response, bodyText, /quota|credit|billing|insufficient/i);
         return;
       }
 
@@ -1198,6 +1191,7 @@ export class GrokApiAdapter implements ProviderAdapter {
       let fullText = '';
       let thinking = '';
       let stopReason = '';
+      let closed = false;
       let ttftMs: number | undefined;
       let usage: TokenUsage = {};
 
@@ -1215,6 +1209,7 @@ export class GrokApiAdapter implements ProviderAdapter {
 
           if (!rawLine.startsWith('data:')) continue;
           const payload = rawLine.slice(5).trim();
+          if (payload === '[DONE]') closed = true;
           if (!payload || payload === '[DONE]') continue;
 
           let parsed: unknown;
@@ -1271,6 +1266,15 @@ export class GrokApiAdapter implements ProviderAdapter {
         yield blankApiReply('xAI', stopReason);
         return;
       }
+      const ending = howReplyEnded('xAI', { text: fullText, stopReason, closed }, req, this.config);
+      if (ending.error) {
+        yield ending.error;
+        return;
+      }
+      if (ending.note) {
+        fullText += ending.note;
+        yield { type: 'text_delta', text: ending.note };
+      }
 
       yield {
         type: 'done',
@@ -1291,21 +1295,11 @@ export class GrokApiAdapter implements ProviderAdapter {
         return;
       }
       if (timeoutReason === 'wall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_WALL,
-          message: `xAI API exceeded wall-clock timeout (${wallTimeoutMs}ms).`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'wall', wallTimeoutMs);
         return;
       }
       if (timeoutReason === 'stall') {
-        yield {
-          type: 'error',
-          code: ERROR_CODES.CLI_TIMEOUT_STALL,
-          message: `xAI API stalled without output for ${stallTimeoutMs}ms.`,
-          retryable: true,
-        };
+        yield ranOutOfTime('Grok', 'stall', stallTimeoutMs);
         return;
       }
       yield {

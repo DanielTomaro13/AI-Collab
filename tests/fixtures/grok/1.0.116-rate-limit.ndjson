@@ -1,0 +1,3 @@
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"error","message":"rate_limit_error: You have used up your limit.","cwd":"/sandbox"}

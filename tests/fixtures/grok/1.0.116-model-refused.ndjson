@@ -1,0 +1,3 @@
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"available_commands","tools":[],"commands":["compact","always-approve","context","session-info","feedback","goal"]}
+{"type":"error","message":"Internal error: {\n  \"message\": \"API error (status 404 Not Found): invalid_request_error: The model stand-in does not exist or your team does not have access to it.\\n\\n  Model:     standin\\n  Auth:      ApiKey\\n  Version:   1.0.116\\n  Available: grok-4.6, grok-4.5, standin\",\n  \"http_status\": 404\n}","cwd":"/sandbox"}

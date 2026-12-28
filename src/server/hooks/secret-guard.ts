@@ -5,24 +5,19 @@ import type {
   BeforeTurnMutation,
   InterceptHookResult,
 } from './registry.js';
+import { findPemKeys, isSample, SECRET_FORMATS, type SecretFormat } from './secret-patterns.js';
 
 export const SECRET_GUARD_MODES = ['block', 'redact', 'warn', 'off'] as const;
 export type SecretGuardMode = (typeof SECRET_GUARD_MODES)[number];
 export const SecretGuardModeSchema = z.enum(SECRET_GUARD_MODES);
 
-export const SECRET_TYPES = [
-  'anthropic_key',
-  'openai_project_key',
-  'openai_key',
-  'xai_key',
-  'google_api_key',
-  'github_pat',
-  'github_oauth',
-  'github_fine_grained_pat',
-  'aws_access_key',
-  'pem_private_key',
-] as const;
-export type SecretType = (typeof SECRET_TYPES)[number];
+export type SecretType = (typeof SECRET_FORMATS)[number]['type'] | 'pem_private_key';
+
+/** What to call each kind in a message to the owner. */
+export const SECRET_LABELS = {
+  pem_private_key: 'private key',
+  ...Object.fromEntries(SECRET_FORMATS.map((f) => [f.type, f.label])),
+} as Record<SecretType, string>;
 
 export interface SecretMatch {
   type: SecretType;
@@ -38,100 +33,7 @@ export interface SecretScanResult {
   types: SecretType[];
 }
 
-interface SecretPatternRule {
-  type: SecretType;
-  regex: RegExp;
-}
-
-const PEM_BEGIN_REGEX = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
-const PEM_END_REGEX = /-----END [A-Z ]*PRIVATE KEY-----/g;
-
-/**
- * Ordered from most-specific to least-specific so prefixes like `sk-ant-` and
- * `sk-proj-` are classified accurately before generic `sk-` keys.
- * All patterns are strictly linear-time (no nested quantifiers).
- */
-const SECRET_RULES: readonly SecretPatternRule[] = [
-  {
-    type: 'anthropic_key',
-    regex: /(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{10,}/g,
-  },
-  {
-    type: 'openai_project_key',
-    regex: /(?<![A-Za-z0-9_-])sk-proj-[A-Za-z0-9_-]{12,}/g,
-  },
-  {
-    type: 'openai_key',
-    regex: /(?<![A-Za-z0-9_-])sk-(?!ant-|proj-)[A-Za-z0-9_-]{20,}/g,
-  },
-  {
-    type: 'xai_key',
-    regex: /(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{12,}/g,
-  },
-  {
-    type: 'google_api_key',
-    regex: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{20,}/g,
-  },
-  {
-    type: 'github_pat',
-    regex: /(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{20,}/g,
-  },
-  {
-    type: 'github_oauth',
-    regex: /(?<![A-Za-z0-9_-])gho_[A-Za-z0-9]{20,}/g,
-  },
-  {
-    type: 'github_fine_grained_pat',
-    regex: /(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{20,}/g,
-  },
-  {
-    type: 'aws_access_key',
-    regex: /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/g,
-  },
-];
-
-function scanPemPrivateKeys(text: string): SecretMatch[] {
-  const matches: SecretMatch[] = [];
-  const beginRe = new RegExp(PEM_BEGIN_REGEX.source, 'g');
-  let cursor = 0;
-
-  while (cursor < text.length) {
-    beginRe.lastIndex = cursor;
-    const beginMatch = beginRe.exec(text);
-    if (!beginMatch) {
-      break;
-    }
-
-    const start = beginMatch.index;
-    const afterBegin = start + beginMatch[0].length;
-
-    const endRe = new RegExp(PEM_END_REGEX.source, 'g');
-    endRe.lastIndex = afterBegin;
-    const endMatch = endRe.exec(text);
-
-    // Ensure no second BEGIN marker appears before the END marker.
-    const nextBeginRe = new RegExp(PEM_BEGIN_REGEX.source, 'g');
-    nextBeginRe.lastIndex = afterBegin;
-    const nextBegin = nextBeginRe.exec(text);
-
-    const end =
-      endMatch && (!nextBegin || endMatch.index < nextBegin.index)
-        ? endMatch.index + endMatch[0].length
-        : afterBegin;
-
-    matches.push({
-      type: 'pem_private_key',
-      start,
-      end,
-      length: end - start,
-      redactionTag: '[REDACTED:pem_private_key]',
-    });
-
-    cursor = end;
-  }
-
-  return matches;
-}
+const redactionTag = (type: SecretType): string => `[REDACTED:${type}]`;
 
 /**
  * Scans text for accidentally pasted API keys, tokens, and PEM private keys.
@@ -142,21 +44,17 @@ export function scanForSecrets(text: string): SecretScanResult {
     return { hasSecrets: false, matches: [], types: [] };
   }
 
-  const rawMatches: SecretMatch[] = [...scanPemPrivateKeys(text)];
+  const rawMatches: SecretMatch[] = [];
+  const add = (type: SecretType, start: number, end: number): void =>
+    void rawMatches.push({ type, start, end, length: end - start, redactionTag: redactionTag(type) });
 
-  for (const rule of SECRET_RULES) {
-    const re = new RegExp(rule.regex.source, 'g');
-    let match: RegExpExecArray | null;
-    while ((match = re.exec(text)) !== null) {
-      const start = match.index;
-      const end = start + match[0].length;
-      rawMatches.push({
-        type: rule.type,
-        start,
-        end,
-        length: end - start,
-        redactionTag: `[REDACTED:${rule.type}]`,
-      });
+  for (const { start, end } of findPemKeys(text)) add('pem_private_key', start, end);
+  for (const format of SECRET_FORMATS as readonly (SecretFormat & { type: SecretType })[]) {
+    for (const match of text.matchAll(format.regex)) {
+      const secret = match.groups?.secret ?? match[0];
+      if (isSample(secret) || (format.looksReal && !format.looksReal(secret))) continue;
+      const start = match.index + match[0].lastIndexOf(secret);
+      add(format.type, start, start + secret.length);
     }
   }
 
@@ -238,15 +136,13 @@ export function createSecretGuardHook(mode: SecretGuardMode): SecretGuardHookFn 
       return { action: 'allow' };
     }
 
-    const typeList = scan.types.join(', ');
-    const count = scan.matches.length;
-    const plural = count === 1 ? 'secret' : 'secrets';
+    const found = [...new Set(scan.types.map((type) => SECRET_LABELS[type]))].join(', ');
 
     if (validatedMode === 'block') {
       return {
         action: 'veto',
         code: ERROR_CODES.SECRET_DETECTED,
-        message: `Blocked outbound prompt: detected ${count} potential ${plural} (${typeList}).`,
+        message: `This text seems to contain a secret (${found}), so it was not sent.`,
         status: 422,
         retryable: false,
         actionHint: getActionHint(ERROR_CODES.SECRET_DETECTED),
@@ -258,13 +154,13 @@ export function createSecretGuardHook(mode: SecretGuardMode): SecretGuardHookFn 
       return {
         action: 'allow',
         prompt: redactedText,
-        notice: `Redacted ${count} potential ${plural} (${typeList}) before sending to providers.`,
+        notice: `This text seemed to contain a secret (${found}). AI-Collab took it out before sending.`,
       };
     }
 
     return {
       action: 'allow',
-      notice: `Warning: detected ${count} potential ${plural} (${typeList}) in outbound prompt.`,
+      notice: `This text seems to contain a secret (${found}). It was sent as it is.`,
     };
   };
 }

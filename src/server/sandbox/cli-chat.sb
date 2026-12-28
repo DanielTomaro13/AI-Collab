@@ -224,3 +224,16 @@
   (require-all
     (subpath (param "SANDBOX_DIR"))
     (regex #"/antigravity-[0-9a-f]+(/\.agents(/.*)?)?$")))
+
+;;    ~/.claude also belongs to the Claude Code that the owner uses. The CLI
+;;    writes its login and records there, but not the files that decide what
+;;    those other sessions do and which commands they start.
+(deny file-write*
+  (subpath (string-append (param "HOME_DIR") "/.claude/hooks"))
+  (subpath (string-append (param "HOME_DIR") "/.claude/commands"))
+  (subpath (string-append (param "HOME_DIR") "/.claude/agents"))
+  (subpath (string-append (param "HOME_DIR") "/.claude/skills"))
+  (literal (string-append (param "HOME_DIR") "/.claude/CLAUDE.md"))
+  (require-all
+    (subpath (string-append (param "HOME_DIR") "/.claude"))
+    (regex #"/\.claude/settings[^/]*\.json$")))

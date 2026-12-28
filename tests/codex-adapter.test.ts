@@ -406,12 +406,19 @@ describe('Codex start', () => {
     expect(fs.readdirSync(config.paths.sandboxDir)).toEqual([]);
   });
 
-  it('is not stopped for being silent, because the CLI prints whole messages only', async () => {
+  it('may be silent for longer than others, because the CLI prints whole messages only', async () => {
     const { turn } = setup({
       script: `const late = ${JSON.stringify(recorded('basic').join('\n') + '\n')}; setTimeout(() => process.stdout.write(late), 900);`,
     });
-    const events = await turn({ stallTimeoutMs: 300 });
+    const events = await turn({ stallTimeoutMs: 700 });
     expect(only(events, 'done')).toHaveLength(1);
+  });
+
+  it('is stopped when it stays silent, long before the limit for a whole answer', async () => {
+    const { turn } = setup({ script: 'setTimeout(() => {}, 60000);' });
+    expect(only(await turn({ stallTimeoutMs: 150 }), 'error')).toMatchObject([
+      { code: ERROR_CODES.CLI_TIMEOUT_STALL, retryable: true },
+    ]);
   });
 
   it('ends the CLI when the run is stopped or takes too long', async () => {

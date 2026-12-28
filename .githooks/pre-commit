@@ -50,7 +50,8 @@ while IFS= read -r file; do
 done <<< "$staged_files"
 
 # 2. Scan staged added lines for secrets, personal paths, and real *.ts.net hostnames
-secret_regex='(sk-ant-[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,}|-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----)'
+# The same formats as in src/server/hooks/secret-patterns.ts; tests/secret-guard.test.ts compares them.
+secret_regex='(sk-ant-[A-Za-z0-9_-]{8,}|sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-(or-v1-)?[A-Za-z0-9]{32,}|xai-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{16,}|GOCSPX-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9]{16,}|gl(pat|ptt|dt|rt|cbt|ft|soat|oas)-[A-Za-z0-9_-]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|xox[abeoprs]-[0-9]{5,}[A-Za-z0-9-]{10,}|xapp-[0-9]-[A-Z0-9]+-[A-Za-z0-9-]{10,}|hooks\.slack\.com/(services|workflows)/T[A-Z0-9]{6,}/|(sk|rk)_(live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/]{24,}|npm_[A-Za-z0-9]{30,}|tskey-[a-z]+-[A-Za-z0-9]{8,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|pypi-[A-Za-z0-9_-]{50,}|dckr_(pat|oat)_[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY( BLOCK)?-----)'
 path_regex='(/Users/|/home/)'
 ts_net_regex='[A-Za-z0-9<>-][A-Za-z0-9_<>.-]*\.ts\.net'
 

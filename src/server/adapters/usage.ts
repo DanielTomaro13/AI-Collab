@@ -105,7 +105,7 @@ async function runCommand(deps: AskPlanDeps, opts: CommandOptions): Promise<Comm
     runId: `usage-${opts.provider}`,
     provider: opts.provider,
     cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(binary),
-    extraEnv: { ...noBrowserEnv(sandboxDir), ...opts.env },
+    extraEnv: { ...config.cliEnv[opts.provider], ...noBrowserEnv(sandboxDir), ...opts.env },
     wallTimeoutMs: timeoutMs,
     stallTimeoutMs: timeoutMs,
     maxStdoutBytes: MAX_REPORT_BYTES,

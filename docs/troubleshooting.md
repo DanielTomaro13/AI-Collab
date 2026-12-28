@@ -150,7 +150,7 @@ After logging in, do any one of these in the app:
 - Send a new prompt to that provider only (pick it as the single model, or `@mention` it).
 - Open **Settings → Agent Status** and tap **I've logged in, try again**. When no provider is ready, the same button is above the message box.
 
-Retry and the new prompt start the CLI once to check the login: if it works, the provider is back in use everywhere, and if it does not, the provider stays paused. The button puts the provider back in use straight away, so an expired login shows up again on its next message. `npm run doctor` checks that the CLI is installed, not that it is logged in (for ChatGPT it checks both).
+Retry and the new prompt start the CLI once to check the login: if it works, the provider is back in use everywhere, and if it does not, the provider stays paused. The button puts the provider back in use straight away, so an expired login shows up again on its next message. `npm run doctor` shows for Claude, Grok and ChatGPT whether somebody is signed in. Antigravity has no command that AI-Collab can ask, so only its next message shows it.
 
 **Grok does not know the configured model:** model names change between CLI versions. Grok then answers with the CLI's default model, and **Settings → Agent Status** names the setting to change. Run `grok models` for the current names, set `GROK_MODEL_FAST` and `GROK_MODEL_DEEP` in `.env`, and restart AI-Collab.
 
@@ -160,6 +160,7 @@ Retry and the new prompt start the CLI once to check the login: if it works, the
 - **"Your ChatGPT plan's limit is used up":** wait for the reset time shown, or ask another agent. AI-Collab never switches ChatGPT to a paid API.
 - **"Your ChatGPT plan does not include Codex":** the account that is signed in cannot use the Codex CLI. Sign in with another account, or change the plan at OpenAI.
 - **A model name is refused:** set `CODEX_MODEL_FAST` and `CODEX_MODEL_DEEP` to `default` in `.env` and restart AI-Collab.
+- **Nothing for a few minutes, then an answer:** its CLI prints whole messages. It is stopped after 6 minutes without output (three times `STALL_TIMEOUT_MS`).
 - **"This version of the Codex CLI does not accept AI-Collab's safety settings":** the CLI is older or newer than AI-Collab expects. Update both. AI-Collab does not start it with fewer settings, because it could then reach your files.
 - **It cannot read a project folder:** that is on purpose, see [ChatGPT in the adapters guide](adapters.md#chatgpt-the-codex-cli). Ask another agent instead.
 
@@ -172,7 +173,7 @@ Retry and the new prompt start the CLI once to check the login: if it works, the
 **Why it happens:** macOS Seatbelt (`/usr/bin/sandbox-exec`) **cannot nest**. If you run AI-Collab inside an already-sandboxed IDE terminal, CI runner, or container, calling `sandbox-exec` inside it exits `71`.
 
 **Fix:**
-- **In development / nested IDE shells:** Set `SANDBOX_MODE=auto` in `.env`. `probeSeatbelt()` detects exit `71` and gracefully falls back to unsandboxed execution while logging a notice.
+- **In development / nested IDE shells:** Set `SANDBOX_MODE=auto` in `.env`. AI-Collab then runs the CLIs without the sandbox when it does not work. It writes a warning to the log (`sandbox_unavailable`), and **Settings → Agent Status** says so for each agent.
 - **In production (`launchd` on your Mac):** Keep `SANDBOX_MODE=strict` (LaunchAgents run outside IDE sandboxes, so Seatbelt works normally and enforces full isolation).
 - **Check Seatbelt directly:**
   ```bash

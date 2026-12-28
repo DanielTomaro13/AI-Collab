@@ -128,6 +128,12 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
     }
     case ERROR_CODES.API_KEY_MISSING:
       return `There is no API key for ${name}. Add it to .env on your Mac, or use your subscription.`;
+    case ERROR_CODES.API_AUTH_INVALID:
+      return `Check the API key for ${name} in .env on your Mac, then restart AI-Collab.`;
+    case ERROR_CODES.API_QUOTA_EXCEEDED:
+      return `Add credit or raise the limit in your ${name} API account, or ask another agent.`;
+    case ERROR_CODES.VALIDATION_ERROR:
+      return `${name} did not accept this message. If it is very long, shorten it or start a new conversation.`;
     case ERROR_CODES.API_RATE_LIMITED:
       return `${name} is getting too many requests. Wait a moment, then tap Retry.`;
     case ERROR_CODES.CLI_PARSE_ERROR:
@@ -136,7 +142,14 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
       if (provider === 'codex') {
         return 'Set CODEX_MODEL_FAST and CODEX_MODEL_DEEP in .env to `default`, or to models your ChatGPT plan offers, then restart AI-Collab.';
       }
-      return `The configured model name is not one ${name} knows. Run \`grok models\` on your Mac, set GROK_MODEL_FAST and GROK_MODEL_DEEP in .env to names it lists, then restart AI-Collab.`;
+      if (provider === 'grok') {
+        return 'The configured model name is not one Grok knows. Run `grok models` on your Mac, set GROK_MODEL_FAST and GROK_MODEL_DEEP in .env to names it lists, then restart AI-Collab. For the paid API, set GROK_API_MODEL_FAST and GROK_API_MODEL_DEEP.';
+      }
+      if (provider) {
+        const prefix = provider.toUpperCase();
+        return `The configured model name is not one ${name} knows, or your account does not include it. Correct ${prefix}_MODEL_FAST and ${prefix}_MODEL_DEEP in .env, or ${prefix}_API_MODEL_FAST and ${prefix}_API_MODEL_DEEP for the paid API, then restart AI-Collab.`;
+      }
+      return 'Correct the model names in .env, then restart AI-Collab.';
     case ERROR_CODES.MODEL_NO_ANSWER:
       return `${name} stopped before writing an answer. Tap Retry or reword the message. If an API reply ran out of room, raise MAX_OUTPUT_TOKENS in .env, then restart AI-Collab.`;
     case ERROR_CODES.CLI_TIMEOUT_STALL:
@@ -146,7 +159,7 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
     case ERROR_CODES.BUDGET_EXCEEDED:
       return 'Your spending limit is reached. To allow more, raise MAX_RUN_COST_USD or MAX_DAILY_COST_USD in .env on your Mac.';
     case ERROR_CODES.SECRET_DETECTED:
-      return 'Your message looked like it contained an API key or private key and was blocked before leaving your Mac.';
+      return 'Take it out and send the text again. If it is not a real key or password, change it a little. SECRET_GUARD_MODE in .env sets what happens with such text.';
     default:
       return 'Tap Retry. If it keeps happening, run `npm run doctor` on your Mac.';
   }

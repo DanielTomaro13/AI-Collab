@@ -59,7 +59,7 @@ export function blankCliReply(
 }
 
 /** Stop reasons, in any provider's wording, that come from the request and not from the service. */
-const OUTPUT_LIMIT_REASONS = new Set(['max_tokens', 'length']);
+const OUTPUT_LIMIT_REASONS = new Set(['max_tokens', 'length', 'model_context_window_exceeded']);
 const DECLINED_REASONS = new Set([
   'refusal',
   'content_filter',
@@ -70,19 +70,25 @@ const DECLINED_REASONS = new Set([
   'spii',
 ]);
 
+export function stoppedAtOutputLimit(stopReason: string): boolean {
+  return OUTPUT_LIMIT_REASONS.has(stopReason.toLowerCase());
+}
+
 /**
- * The error for a model that gave no answer text and said why, or null when `stopReason` does
- * not explain it. The provider itself worked, so this never counts against its circuit.
+ * The error for a model that did not finish its answer and said why, or null when `stopReason`
+ * does not explain it. The provider itself worked, so this never counts against its circuit.
  */
 export function modelNoAnswer(
   displayName: string,
   stopReason: string,
+  hasText = false,
 ): Extract<AdapterEvent, { type: 'error' }> | null {
-  const reason = stopReason.toLowerCase();
-  const message = OUTPUT_LIMIT_REASONS.has(reason)
-    ? `${displayName} reached its output limit before writing an answer.`
-    : DECLINED_REASONS.has(reason)
-      ? `${displayName} declined to answer and gave no text.`
+  const message = stoppedAtOutputLimit(stopReason)
+    ? `${displayName} reached its output limit before ${hasText ? 'the answer was complete' : 'writing an answer'}.`
+    : DECLINED_REASONS.has(stopReason.toLowerCase())
+      ? hasText
+        ? `${displayName} declined to go on, so the answer is incomplete.`
+        : `${displayName} declined to answer and gave no text.`
       : null;
   return message === null
     ? null
@@ -102,6 +108,32 @@ export function blankApiReply(
       retryable: true,
     }
   );
+}
+
+function inWords(ms: number): string {
+  const [count, unit] = ms >= 120_000 ? [Math.round(ms / 60_000), 'minutes'] : [Math.round(ms / 1000), 'seconds'];
+  return `${count} ${count === 1 ? unit.slice(0, -1) : unit}`;
+}
+
+/** The error for an answer that was ended by the limit on silence, or by the one on the whole answer. */
+export function ranOutOfTime(
+  displayName: string,
+  limit: 'wall' | 'stall',
+  limitMs: number,
+): Extract<AdapterEvent, { type: 'error' }> {
+  return limit === 'wall'
+    ? {
+        type: 'error',
+        code: ERROR_CODES.CLI_TIMEOUT_WALL,
+        message: `${displayName} was stopped after ${inWords(limitMs)}, the longest an answer may take.`,
+        retryable: true,
+      }
+    : {
+        type: 'error',
+        code: ERROR_CODES.CLI_TIMEOUT_STALL,
+        message: `${displayName} was stopped because it sent nothing for ${inWords(limitMs)}.`,
+        retryable: true,
+      };
 }
 
 /** Takes folder names of the Mac out of a message that a CLI wrote. */

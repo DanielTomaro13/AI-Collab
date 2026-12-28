@@ -142,15 +142,17 @@ describe('Backend audit regressions', () => {
         if (url.includes('anthropic.com')) {
           return sseResponse([
             'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude API hello"}}',
+            'data: {"type":"message_stop"}',
           ]);
         }
         if (url.includes('x.ai') || url.includes('api.x.ai')) {
           return sseResponse([
             'data: {"choices":[{"delta":{"content":"Grok API hello"}}]}',
+            'data: [DONE]',
           ]);
         }
         return sseResponse([
-          'data: {"candidates":[{"content":{"parts":[{"text":"Gemini API hello"}]}}]}',
+          'data: {"candidates":[{"content":{"parts":[{"text":"Gemini API hello"}]},"finishReason":"STOP"}]}',
         ]);
       }),
     );
@@ -187,6 +189,7 @@ describe('Backend audit regressions', () => {
       vi.fn(async () =>
         sseResponse([
           'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Fallback API reply"}}',
+          'data: {"type":"message_stop"}',
         ]),
       ),
     );

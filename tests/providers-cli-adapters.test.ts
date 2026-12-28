@@ -221,7 +221,9 @@ describe('Grok streaming-json parsing', () => {
           message: expect.stringContaining(message),
         },
       ]);
-      expect(parseGrokNdjsonLine(line, { hasStreamedText: true })).toEqual([]);
+      expect(parseGrokNdjsonLine(line, { hasStreamedText: true })).toMatchObject([
+        { type: 'error', code: ERROR_CODES.MODEL_NO_ANSWER, message: expect.stringContaining('complete') },
+      ]);
     }
   });
 
@@ -367,17 +369,17 @@ describe('CLI turn that exits cleanly without an answer', () => {
       claude: {
         key: 'ANTHROPIC_API_KEY',
         empty: [{ type: 'message_start', message: { usage: { input_tokens: 3 } } }],
-        text: [{ type: 'content_block_delta', delta: { type: 'text_delta', text: 'ok' } }],
+        text: [{ type: 'content_block_delta', delta: { type: 'text_delta', text: 'ok' } }, { type: 'message_stop' }],
       },
       antigravity: {
         key: 'GEMINI_API_KEY',
         empty: [{ candidates: [{ finishReason: 'STOP' }] }],
-        text: [{ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }],
+        text: [{ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }],
       },
       grok: {
         key: 'XAI_API_KEY',
         empty: [{ choices: [{ delta: { reasoning_content: 'hm' } }] }],
-        text: [{ choices: [{ delta: { content: 'ok' } }] }],
+        text: [{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }],
       },
     };
     try {
@@ -515,19 +517,19 @@ describe('model that ends its reply without an answer', () => {
     expect(errorsOf(await turn())).toMatchObject([{ code: ERROR_CODES.MODEL_NO_ANSWER }]);
     expect(registry.peekCircuit('antigravity')).toEqual({ allowed: true, state: 'half_open' });
 
-    reply({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+    reply({ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] });
     expect(doneOf(await turn())?.fullText).toBe('ok');
     expect(registry.peekCircuit('antigravity').state).toBe('closed');
   });
 
-  it('keeps an answer that was cut short after some text', async () => {
+  it('keeps an answer that was cut short after some text, and says that it is incomplete', async () => {
     const { turn } = setup('antigravity', '', API_KEYS);
     reply({
       candidates: [{ content: { parts: [{ text: 'Half an ans' }] }, finishReason: 'MAX_TOKENS' }],
     });
     const events = await turn();
     expect(errorsOf(events)).toEqual([]);
-    expect(doneOf(events)?.fullText).toBe('Half an ans');
+    expect(doneOf(events)?.fullText).toMatch(/^Half an ans\n\n_The answer stops here because/);
   });
 
   it('does not pause Grok after declined or cut-off CLI turns', async () => {
@@ -742,7 +744,7 @@ describe('Grok model names', () => {
 
     writeFakeCli(root, 'grok', grokWithModels(argvLog, ['grok-new'], 'ok();'));
     expect(doneOf(await turn())?.fullText).toBe('answer');
-    expect((await registry.getHealth('grok', true)).detail).toBeUndefined();
+    expect((await registry.getHealth('grok', true)).detail).not.toMatch(/GROK_MODEL/);
   });
 
   it('gives the second attempt only what is left of the time limit', async () => {

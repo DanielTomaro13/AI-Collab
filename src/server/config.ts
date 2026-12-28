@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { SafeModelIdSchema, type ProviderId } from '../shared/types.js';
+import { readCliEnv, type CliEnv } from './adapters/cli-env.js';
 
 export type ConfiguredTransport = 'cli' | 'api' | 'mock';
 export type SandboxMode = 'strict' | 'auto' | 'off';
@@ -19,6 +20,8 @@ export interface ProviderConfig {
     deep: string;
     fallback?: string;
   };
+  /** Model names for the paid API, where they are set apart from those of the CLI. */
+  apiModels?: { fast?: string; deep?: string };
   apiKey: string | null;
 }
 
@@ -56,6 +59,8 @@ export interface AppConfig {
 
   defaultTransport: ConfiguredTransport;
   providers: Record<ProviderId, ProviderConfig>;
+  /** Proxy, certificate and sign-in settings that each CLI gets. */
+  cliEnv: CliEnv;
 
   autoApiFallback: boolean;
   maxConcurrentChildren: number;
@@ -171,6 +176,11 @@ const OptionalNonEmptyStringSchema = z.preprocess((val) => {
   return typeof val === 'string' ? val.trim() : val;
 }, z.string().min(1).optional());
 
+const OptionalModelIdSchema = z.preprocess(
+  (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+  SafeModelIdSchema.optional(),
+);
+
 const SafeBinarySchema = z
   .string()
   .trim()
@@ -214,18 +224,24 @@ const EnvSchema = z.object({
   CLAUDE_MODEL_FAST: SafeModelIdSchema.default('sonnet'),
   CLAUDE_MODEL_DEEP: SafeModelIdSchema.default('opus'),
   CLAUDE_FALLBACK_MODEL: SafeModelIdSchema.default('sonnet'),
+  CLAUDE_API_MODEL_FAST: OptionalModelIdSchema,
+  CLAUDE_API_MODEL_DEEP: OptionalModelIdSchema,
   ANTHROPIC_API_KEY: OptionalNonEmptyStringSchema,
 
   ANTIGRAVITY_TRANSPORT: OptionalTransportSchema,
   ANTIGRAVITY_BIN: SafeBinarySchema.default('agy'),
   ANTIGRAVITY_MODEL_FAST: SafeModelIdSchema.default('gemini-4-hydrogen-low'),
   ANTIGRAVITY_MODEL_DEEP: SafeModelIdSchema.default('gemini-4-hydrogen-high'),
+  ANTIGRAVITY_API_MODEL_FAST: OptionalModelIdSchema,
+  ANTIGRAVITY_API_MODEL_DEEP: OptionalModelIdSchema,
   GEMINI_API_KEY: OptionalNonEmptyStringSchema,
 
   GROK_TRANSPORT: OptionalTransportSchema,
   GROK_BIN: SafeBinarySchema.default('grok'),
   GROK_MODEL_FAST: SafeModelIdSchema.default('grok-4.5'),
   GROK_MODEL_DEEP: SafeModelIdSchema.default('grok-4.6'),
+  GROK_API_MODEL_FAST: OptionalModelIdSchema,
+  GROK_API_MODEL_DEEP: OptionalModelIdSchema,
   XAI_API_KEY: OptionalNonEmptyStringSchema,
 
   CODEX_TRANSPORT: z.preprocess(
@@ -242,9 +258,11 @@ const EnvSchema = z.object({
   CONTEXT_BUDGET_TOKENS: z.coerce.number().int().min(1000).max(500000).default(24000),
   MAX_RUN_COST_USD: z.coerce.number().min(0).max(1000).default(2.0),
   MAX_DAILY_COST_USD: z.coerce.number().min(0).max(10000).default(10.0),
-  MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(131072).default(4096),
-  WALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(180000),
-  STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
+  // Current models think before they answer, and the APIs count that against this limit too.
+  MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(131072).default(32_000),
+  // Silence is what tells a stuck answer from a long one, so the total only has to end the rest.
+  WALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(900_000),
+  STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(120_000),
   // A subscription CLI needs a few seconds to start before it can answer.
   ROUTER_TIMEOUT_MS: z.coerce.number().int().min(200).max(15000).default(8000),
   ROUTER_LLM_ENABLED: BooleanEnvSchema.default(true),
@@ -396,6 +414,7 @@ export function loadConfig(
         deep: env.CLAUDE_MODEL_DEEP,
         fallback: env.CLAUDE_FALLBACK_MODEL,
       },
+      apiModels: { fast: env.CLAUDE_API_MODEL_FAST, deep: env.CLAUDE_API_MODEL_DEEP },
       apiKey: env.ANTHROPIC_API_KEY ?? null,
     },
     antigravity: {
@@ -406,6 +425,7 @@ export function loadConfig(
         fast: env.ANTIGRAVITY_MODEL_FAST,
         deep: env.ANTIGRAVITY_MODEL_DEEP,
       },
+      apiModels: { fast: env.ANTIGRAVITY_API_MODEL_FAST, deep: env.ANTIGRAVITY_API_MODEL_DEEP },
       apiKey: env.GEMINI_API_KEY ?? null,
     },
     grok: {
@@ -416,6 +436,7 @@ export function loadConfig(
         fast: env.GROK_MODEL_FAST,
         deep: env.GROK_MODEL_DEEP,
       },
+      apiModels: { fast: env.GROK_API_MODEL_FAST, deep: env.GROK_API_MODEL_DEEP },
       apiKey: env.XAI_API_KEY ?? null,
     },
     codex: {
@@ -448,6 +469,7 @@ export function loadConfig(
 
     defaultTransport,
     providers,
+    cliEnv: readCliEnv(merged),
 
     autoApiFallback: env.AUTO_API_FALLBACK,
     maxConcurrentChildren: env.MAX_CONCURRENT_CHILDREN,

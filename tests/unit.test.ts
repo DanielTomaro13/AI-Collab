@@ -793,7 +793,7 @@ describe('secret-guard hook', () => {
         'anthropic_key',
         'google_api_key',
         'xai_key',
-        'github_pat',
+        'github_token',
         'pem_private_key',
       ]),
     );
@@ -808,7 +808,7 @@ describe('secret-guard hook', () => {
     expect(redactedText).toContain('[REDACTED:anthropic_key]');
     expect(redactedText).toContain('[REDACTED:google_api_key]');
     expect(redactedText).toContain('[REDACTED:xai_key]');
-    expect(redactedText).toContain('[REDACTED:github_pat]');
+    expect(redactedText).toContain('[REDACTED:github_token]');
     expect(redactedText).toContain('[REDACTED:pem_private_key]');
   });
 
@@ -832,7 +832,7 @@ describe('secret-guard hook', () => {
     expect(redactChain.action).toBe('allow');
     if (redactChain.action === 'allow') {
       expect(redactChain.context.prompt).toContain('[REDACTED:anthropic_key]');
-      expect(redactChain.context.prompt).toContain('[REDACTED:github_pat]');
+      expect(redactChain.context.prompt).toContain('[REDACTED:github_token]');
       expect(redactChain.context.prompt).not.toContain(fakeAnthropic);
       expect(redactChain.context.prompt).not.toContain(fakeGithub);
       expect(redactChain.notices.length).toBe(1);
@@ -844,7 +844,7 @@ describe('secret-guard hook', () => {
     expect(warnRes.action).toBe('allow');
     if (warnRes.action === 'allow') {
       expect(warnRes.prompt).toBeUndefined();
-      expect(warnRes.notice).toMatch(/Warning: detected 2 potential secrets/i);
+      expect(warnRes.notice).toMatch(/seems to contain a secret \(Anthropic key, GitHub token\)/);
     }
 
     // off mode
