@@ -11,6 +11,7 @@ import {
 } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
+import { probeSeatbelt } from '../sandbox/seatbelt.js';
 import { AntigravityApiAdapter, AntigravityCliAdapter, parseAgyNdjsonLine } from './antigravity.js';
 import {
   ProviderCircuitBreaker,
@@ -51,6 +52,8 @@ export interface AdapterRegistryOptions {
   circuitBreaker?: ProviderCircuitBreaker;
   circuitBreakerOptions?: CircuitBreakerOptions;
   healthCacheTtlMs?: number;
+  /** Replaces the check whether the macOS sandbox works here (for tests). */
+  probeSandbox?: typeof probeSeatbelt;
   /** Optional custom primary adapters (useful for unit/integration tests). */
   primaryOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
   /** Optional custom API fallback adapters. */
@@ -91,6 +94,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
   private readonly primaryAdapters: Record<ProviderId, ProviderAdapter>;
   private readonly apiFallbackAdapters: Record<ProviderId, ProviderAdapter | null>;
   private readonly healthCache = new Map<ProviderId, HealthCacheEntry>();
+  private readonly probeSandbox: typeof probeSeatbelt;
+  private sandboxNote?: Promise<string | null>;
 
   constructor(opts: AdapterRegistryOptions) {
     this.config = opts.config;
@@ -98,6 +103,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     this.lifecycle = opts.lifecycle;
     this.onRateLimit = opts.onRateLimit;
     this.healthCacheTtlMs = opts.healthCacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS;
+    this.probeSandbox = opts.probeSandbox ?? probeSeatbelt;
 
     this.semaphore =
       opts.semaphore ??
@@ -240,6 +246,10 @@ export class AdapterRegistry implements AdapterRegistryLike {
       base = cached.base;
     } else {
       base = await this.primaryAdapters[provider].healthCheck();
+      if (base.transport === 'cli-oneshot' && base.ready) {
+        const note = await (this.sandboxNote ??= this.checkSandbox());
+        if (note) base = { ...base, detail: [base.detail, note].filter(Boolean).join(' ') };
+      }
       this.healthCache.set(provider, { base, fetchedAt: now });
     }
 
@@ -265,6 +275,17 @@ export class AdapterRegistry implements AdapterRegistryLike {
           ? { lastErrorCode: base.lastErrorCode }
           : {}),
     };
+  }
+
+  /** Says so when CLIs run without the macOS sandbox. It does not change while the server runs. */
+  private async checkSandbox(): Promise<string | null> {
+    const mode = this.config.sandboxMode;
+    if (mode === 'off') return 'Runs without the macOS sandbox, because SANDBOX_MODE is off.';
+    const probe = await this.probeSandbox();
+    // In strict mode a turn is refused with its own message.
+    if (probe.available || mode === 'strict') return null;
+    this.logger?.warn('sandbox_unavailable', { sandboxMode: mode, reason: probe.reason });
+    return 'Runs without the macOS sandbox, which does not work here. `npm run doctor` shows why.';
   }
 
   async getAllHealth(forceRefresh = false): Promise<ProviderHealth[]> {

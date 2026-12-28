@@ -211,6 +211,19 @@ describe('what the macOS sandbox closes for every CLI', () => {
     expect(canWrite(`${HOME}/.gemini/config/hooks.json`, params)).toBe(false);
   });
 
+  it("lets Claude renew its login but not change the owner's own Claude Code settings", () => {
+    const params = paramsFor('claude');
+    for (const file of ['.credentials.json', 'sessions/1.json', 'plugins/store/x.json', 'backups/.claude.json.backup.1']) {
+      expect(canWrite(`${HOME}/.claude/${file}`, params), file).toBe(true);
+    }
+    for (const file of [
+      'settings.json', 'settings.local.json', 'CLAUDE.md', 'hooks', 'hooks/start.sh', 'commands/x.md', 'agents/x.md', 'skills/x/SKILL.md',
+    ]) {
+      expect(canWrite(`${HOME}/.claude/${file}`, params), file).toBe(false);
+      expect(canRead(`${HOME}/.claude/${file}`, params), file).toBe(true);
+    }
+  });
+
   it('keeps the files that limit a CLI closed for writing', () => {
     const grok = paramsFor('grok');
     for (const name of ['config.toml', 'access/config.toml', 'access/guard.cjs']) {

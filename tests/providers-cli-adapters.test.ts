@@ -742,7 +742,7 @@ describe('Grok model names', () => {
 
     writeFakeCli(root, 'grok', grokWithModels(argvLog, ['grok-new'], 'ok();'));
     expect(doneOf(await turn())?.fullText).toBe('answer');
-    expect((await registry.getHealth('grok', true)).detail).toBeUndefined();
+    expect((await registry.getHealth('grok', true)).detail).not.toMatch(/GROK_MODEL/);
   });
 
   it('gives the second attempt only what is left of the time limit', async () => {

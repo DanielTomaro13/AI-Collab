@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { ProviderCircuitRecord } from '../src/server/db/repo.js';
 import { ensureIsolatedCodexHome } from '../src/server/adapters/codex.js';
 import type { CircuitStateStore } from '../src/server/adapters/circuit-breaker.js';
-import { AdapterRegistry } from '../src/server/adapters/registry.js';
+import { AdapterRegistry, type AdapterRegistryOptions } from '../src/server/adapters/registry.js';
 import { loadConfig } from '../src/server/config.js';
 import type { Logger } from '../src/server/logger.js';
 import type { AdapterEvent, AdapterTurnRequest, ProviderId } from '../src/shared/types.js';
@@ -79,7 +79,7 @@ export interface FakeRun {
 export function setupCli(
   provider: ProviderId,
   body: string,
-  opts: { env?: Record<string, string>; side?: string } = {},
+  opts: { env?: Record<string, string>; side?: string; registry?: Partial<AdapterRegistryOptions> } = {},
 ) {
   const root = makeTempDir();
   const bin = path.join(root, `${provider}.cjs`);
@@ -130,7 +130,7 @@ ${body}
   const logs: Array<{ event: string; fields: Record<string, unknown> }> = [];
   const record = (event: string, fields: Record<string, unknown> = {}) => void logs.push({ event, fields });
   const logger = { debug: record, info: record, warn: record, error: record } as unknown as Logger;
-  const registry = new AdapterRegistry({ config, circuitStore: store, logger });
+  const registry = new AdapterRegistry({ config, circuitStore: store, logger, ...opts.registry });
 
   const stream = (req: Partial<AdapterTurnRequest> = {}) =>
     registry.streamTurn({

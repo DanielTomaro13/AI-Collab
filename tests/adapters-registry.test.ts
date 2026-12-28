@@ -20,6 +20,35 @@ const USED_UP =
     },
   ]) + 'process.exitCode = 1;';
 
+describe('Running without the macOS sandbox', () => {
+  const setup = (mode: string, available: boolean) => {
+    const probeSandbox = vi.fn(async () => ({ available, reason: available ? undefined : 'nested' }));
+    return { ...setupCli('claude', '', { env: { SANDBOX_MODE: mode }, registry: { probeSandbox } }), probeSandbox };
+  };
+  const logged = (logs: Array<{ event: string }>) => logs.filter((l) => l.event === 'sandbox_unavailable');
+
+  it('is shown for each agent and logged once', async () => {
+    const { registry, logs, probeSandbox } = setup('auto', false);
+    for (let i = 0; i < 2; i++) {
+      expect(await registry.getHealth('claude', true)).toMatchObject({ ready: true, detail: expect.stringMatching(/without the macOS sandbox/) });
+    }
+    expect(logged(logs)).toEqual([{ event: 'sandbox_unavailable', fields: { sandboxMode: 'auto', reason: 'nested' } }]);
+    expect(probeSandbox).toHaveBeenCalledTimes(1);
+  });
+
+  it('is shown when the owner chose it, too', async () => {
+    const { registry, logs } = setup('off', true);
+    expect((await registry.getHealth('claude')).detail).toMatch(/SANDBOX_MODE is off/);
+    expect(logged(logs)).toEqual([]);
+  });
+
+  it.each([['auto', true], ['strict', true], ['strict', false]] as const)('is not claimed in %s mode when it works: %s', async (mode, available) => {
+    const { registry, logs } = setup(mode, available);
+    expect((await registry.getHealth('claude')).detail).toBeUndefined();
+    expect(logged(logs)).toEqual([]);
+  });
+});
+
 describe('The paid API as a stand-in for a used-up plan', () => {
   function setup(allowed: boolean) {
     const calls: string[] = [];
