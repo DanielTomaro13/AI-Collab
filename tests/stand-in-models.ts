@@ -11,6 +11,11 @@ export interface ScriptedCall {
 type Json = Record<string, unknown>;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
+/** The pieces in which a model sends its answer. */
+const pieces = (answer: string): string[] => answer.match(/[^]{1,700}/gu) ?? [''];
+/** Every text in a request, whatever it is packed into. */
+const textsIn = (value: unknown): string[] =>
+  typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : [];
 const list = (value: unknown): Json[] => (Array.isArray(value) ? (value as Json[]) : []);
 
 /**
@@ -19,6 +24,8 @@ const list = (value: unknown): Json[] => (Array.isArray(value) ? (value as Json[
  */
 export async function startStandInModels() {
   let script: ScriptedCall | null = null;
+  let answer = 'Finished.';
+  let told: string[] = [];
   let results: string[] = [];
   let offered: string[] = [];
   let count = 0;
@@ -50,6 +57,7 @@ export async function startStandInModels() {
       const names = list(body.tools).map((tool) => text(((tool.function as Json | undefined) ?? tool).name ?? tool.type));
       /** The call to make now, or null once its result is back. */
       const next = (back: unknown[]): ScriptedCall | null => {
+        told.push(textsIn(body).join('\n'));
         if (names.length > 0 || script) offered = names;
         if (back.length > 0) results = back.map(text);
         return script && back.length === 0 ? script : null;
@@ -61,18 +69,18 @@ export async function startStandInModels() {
         const block = call
           ? { type: 'tool_use', id, name: call.name, input: {} }
           : { type: 'text', text: '' };
-        const delta = call
-          ? { type: 'input_json_delta', partial_json: JSON.stringify(call.args) }
-          : { type: 'text_delta', text: 'Finished.' };
+        const deltas = call
+          ? [{ type: 'input_json_delta', partial_json: JSON.stringify(call.args) }]
+          : pieces(answer).map((piece) => ({ type: 'text_delta', text: piece }));
         const message = { id: `msg_${count}`, type: 'message', role: 'assistant', model: body.model, stop_sequence: null };
         if (!body.stream) {
-          json(200, { ...message, content: [{ type: 'text', text: 'Finished.' }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 3 } });
+          json(200, { ...message, content: [{ type: 'text', text: answer }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 3 } });
           return;
         }
         events([
           { type: 'message_start', message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 0 } } },
           { type: 'content_block_start', index: 0, content_block: block },
-          { type: 'content_block_delta', index: 0, delta },
+          ...deltas.map((delta) => ({ type: 'content_block_delta', index: 0, delta })),
           { type: 'content_block_stop', index: 0 },
           { type: 'message_delta', delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
           { type: 'message_stop' },
@@ -85,7 +93,9 @@ export async function startStandInModels() {
         const toolCall = call && { index: 0, id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } };
         events(
           [
-            chunk({ role: 'assistant', ...(toolCall ? { tool_calls: [toolCall] } : { content: 'Finished.' }) }, null),
+            ...(toolCall
+              ? [chunk({ role: 'assistant', tool_calls: [toolCall] }, null)]
+              : pieces(answer).map((content) => chunk({ role: 'assistant', content }, null))),
             { ...chunk({}, toolCall ? 'tool_calls' : 'stop'), usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } },
           ],
           'data: [DONE]\n\n',
@@ -96,7 +106,7 @@ export async function startStandInModels() {
           ? typeof call.args === 'string'
             ? { type: 'custom_tool_call', call_id: id, name: call.name, input: call.args }
             : { type: 'function_call', call_id: id, name: call.name, arguments: JSON.stringify(call.args) }
-          : { type: 'message', id: `msg_${count}`, role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'Finished.' }] };
+          : { type: 'message', id: `msg_${count}`, role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: answer }] };
         const usage = { input_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens: 3, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 8 };
         events([
           { type: 'response.created', response: { id: 'resp_1' } },
@@ -114,14 +124,21 @@ export async function startStandInModels() {
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    play(call: ScriptedCall | null) {
+    /** From now on: the tool call that comes first, and the answer after it. */
+    play(call: ScriptedCall | null, says = 'Finished.') {
       script = call;
+      answer = says;
+      told = [];
       results = [];
       offered = [];
     },
     /** The tools that the program last described to its model. */
     get offered() {
       return offered;
+    },
+    /** Everything that the program sent to the model, as plain text. */
+    get told() {
+      return told.join('\n');
     },
     /** What the program told the model about the tool call. */
     get results() {
