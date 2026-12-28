@@ -129,12 +129,19 @@ describe('CLI NDJSON golden fixture parsers', () => {
     const usageEvents = allEvents.filter(
       (e): e is Extract<AdapterEvent, { type: 'usage' }> => e.type === 'usage',
     );
-    expect(usageEvents.some((u) => u.usage.inputTokens === 128 && u.usage.cachedTokens === 64)).toBe(
+    expect(usageEvents.some((u) => u.usage.inputTokens === 192 && u.usage.cachedTokens === 64)).toBe(
       true,
     );
     expect(usageEvents.some((u) => u.usage.outputTokens === 42 && u.usage.costUsd === 0.0021)).toBe(
       true,
     );
+
+    // The figures of a real plan: the CLI puts nearly the whole prompt into its cache.
+    const cached = '{"type":"result","usage":{"input_tokens":2,"cache_creation_input_tokens":1984,"cache_read_input_tokens":0,"output_tokens":3015}}';
+    expect(parseClaudeNdjsonLine(cached)).toContainEqual({
+      type: 'usage',
+      usage: { inputTokens: 1986, outputTokens: 3015, cachedTokens: 0 },
+    });
 
     // Malformed / blank lines are ignored safely
     expect(parseClaudeNdjsonLine('')).toEqual([]);
