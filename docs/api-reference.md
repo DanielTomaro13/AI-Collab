@@ -98,7 +98,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No JSON fields are read, but the `Content-Type: application/json` header is needed. See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/plan` | Answers a team plan that is waiting. Edits must fit the plan and its participants. `answers` and `note` reach every agent as the words of the user. | Body: `{ action: 'approve' \| 'solo', owners?: { [subtaskId]: agent }, remove?: subtaskId[], answers?: { [questionId]: text }, note? }` → `200` `{ ok: true, run }`; `400` for an edit that does not fit, `404` for an unknown run, `409` when no plan is waiting any more |
 | `POST` | `/api/runs/:id/work-items/:itemId/assign` | Gives a `pending` or `running` part of a live team run to another agent. A running turn is stopped, and the new agent gets its text as a draft. The part does not count as failed. Asking for the present owner changes nothing. | Body: `{ owner: agent }` → `202` `{ ok: true, workItem }`; `404` for an unknown part, `409` when the part is finished, the run is over, the plan still waits, or the agent is not available, `402` when a spend limit is reached |
-| `POST` | `/api/runs/:id/add-agent` | **`+ Ask Missing`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
+| `POST` | `/api/runs/:id/add-agent` | **`+ Ask <agent>`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
 | `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `202` `{ ok: true, run }` |
 | `GET` | `/api/runs/:id/trace` | Returns the metadata-only JSONL trace spans for a run (`data/traces/<runId>.jsonl`). | `200` `{ runId, spans: TraceSpan[] }` |
 
@@ -198,7 +198,7 @@ No JSON fields are read. An empty body or `{}` is accepted, but without the head
 | `409` | `VALIDATION_ERROR` | Source status is not `completed` or `completed_degraded` (`Only completed runs can be escalated to a collaborative team.`). |
 | `400` | `VALIDATION_ERROR` | **Single-model precondition failed:** `selectedAgents.length !== 1` (`Escalate is available for completed single-model answers.`). |
 | `409` | `RUN_CONFLICT` | The thread already has an active run (`queued`, `running`, `waiting_steer`, or `paused_on_error`). Envelope includes `activeRunId`. |
-| `422` | `PROVIDER_UNAVAILABLE` | Fewer than two providers are currently routable (`Escalating to a collaborative team needs at least two healthy providers.`). |
+| `422` | `PROVIDER_UNAVAILABLE` | Fewer than two providers are currently routable (`A team needs at least two agents that are ready.`). |
 | `202` | — | New Collaborate run accepted. |
 
 ### Messages & Decision Chips
@@ -306,7 +306,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 {
   "error": {
     "code": "CLI_SUBSCRIPTION_CAP",
-    "message": "Claude reached its rolling five-hour usage window.",
+    "message": "Claude subscription rate limit reached.",
     "provider": "claude",
     "retryable": false,
     "actionHint": "Claude can answer again when its limit resets (Mon 4:15 PM). Until then, ask another agent.",
