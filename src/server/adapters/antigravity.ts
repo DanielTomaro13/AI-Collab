@@ -11,6 +11,7 @@ import {
   type TokenUsage,
 } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
+import type { TurnAccess } from '../../shared/access.js';
 import type { Logger } from '../logger.js';
 import {
   ensureExternalSandboxDir,
@@ -41,6 +42,7 @@ import {
 } from './antigravity-access.js';
 import { ensureAgyWorkspace, withoutFileMentions } from './antigravity-guard.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
+import { describeFolderFiles } from './folder-list.js';
 import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -485,6 +487,11 @@ export function parseAgyNdjsonLine(
   return events;
 }
 
+/** `agy` offers its model no tool that lists files unless it may run commands, which it may not here. */
+function withFileList(systemPrompt: string, access: TurnAccess | undefined): string {
+  return access?.projectDir ? `${systemPrompt}\n\n${describeFolderFiles(access.projectDir)}` : systemPrompt;
+}
+
 /** Versions before 1.6.2 take only the word `true`. An update could change what the limits do. */
 const AGY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
 
@@ -625,7 +632,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         prompt: withoutFileMentions(
           buildAgyPrintPrompt({
             prompt: req.prompt,
-            systemPrompt: withFolderNote(req.systemPrompt, req.access),
+            systemPrompt: withFileList(withFolderNote(req.systemPrompt, req.access), req.access),
           }),
           workspace,
         ),

@@ -7,6 +7,7 @@ import { checkAccess, sandboxProfileProblem } from '../scripts/check-access.js';
 import { AntigravityCliAdapter, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
 import { agyAccessSettings, agyTakesSettings } from '../src/server/adapters/antigravity-access.js';
 import { ensureAgyWorkspace, withoutFileMentions } from '../src/server/adapters/antigravity-guard.js';
+import { describeFolderFiles } from '../src/server/adapters/folder-list.js';
 import { buildClaudeAccessArgs, ClaudeCliAdapter } from '../src/server/adapters/claude.js';
 import { buildGrokCliArgs, GrokCliAdapter } from '../src/server/adapters/grok.js';
 import { ensureGrokAccessHome } from '../src/server/adapters/grok-access.js';
@@ -653,6 +654,27 @@ describe('Antigravity access', () => {
     for (const text of ["import A from '@/components/a'", 'me@example.com', '@types/node', '@claude /help', '@media (min-width: 1px)', '@/no-such-file-here']) {
       expect(withoutFileMentions(text, workspace), text).toBe(text);
     }
+  });
+
+  it('tells agy which files are in the project folder', async () => {
+    const { project } = makeProject();
+    for (const name of ['node_modules/x/index.js', 'two\nlines.txt', '.cache/a.txt']) {
+      fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
+      fs.writeFileSync(path.join(project, name), 'x');
+    }
+    const { turn } = setup('antigravity', echo);
+    const prompt = async (access?: TurnAccess) =>
+      (JSON.parse(answerOf(await turn({ access }))!) as { argv: string[] }).argv.at(-1)!;
+    const open = await prompt({ web: false, projectDir: project });
+    expect(open).toContain('These files are in it:\nREADME.md\nsrc/app.ts\n');
+    expect(open).not.toMatch(/index\.js|lines\.txt|server\.pem|linkfile|a\.txt/);
+    expect(await prompt({ web: true, projectDir: null })).not.toContain('README.md');
+
+    for (let i = 0; i < 400; i += 1) fs.writeFileSync(path.join(project, 'src', `f${i}.ts`), 'x');
+    const some = describeFolderFiles(project);
+    expect(some).toContain('more files than fit here');
+    expect(some.split('\n')).toHaveLength(301);
+    expect(describeFolderFiles(path.join(project, 'missing'))).toBe('The folder has no files that you can open.');
   });
 
   it('understands the event format of the current agy', async () => {
