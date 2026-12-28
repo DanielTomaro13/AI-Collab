@@ -3,11 +3,11 @@ import react from '@vitejs/plugin-react';
 import path from 'node:path';
 
 export default defineConfig({
-  root: path.resolve(__dirname, 'src/web'),
-  publicDir: path.resolve(__dirname, 'src/web/public'),
+  root: path.resolve(import.meta.dirname, 'src/web'),
+  publicDir: path.resolve(import.meta.dirname, 'src/web/public'),
   plugins: [react()],
   build: {
-    outDir: path.resolve(__dirname, 'dist/public'),
+    outDir: path.resolve(import.meta.dirname, 'dist/public'),
     emptyOutDir: true,
     sourcemap: false,
   },
