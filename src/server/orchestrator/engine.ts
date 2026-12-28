@@ -296,6 +296,8 @@ interface ActiveRunHandle {
   planWait: PlanWait | null;
   /** How the wait for the plan ended; null while it lasts and when there was none. */
   planOutcome: PlanWaitOutcome['by'] | null;
+  /** The result is saved. Only notifications are left, and another turn may already use the run. */
+  settled: boolean;
   priorAnswerContext: string | null;
   routeDecision: RouteDecision | null;
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
@@ -727,6 +729,12 @@ export class OrchestrationEngine {
     }
   }
 
+  /** The work of a run that can still be stopped or steered. */
+  private runInProgress(runId: string): ActiveRunHandle | undefined {
+    const handle = this.activeRuns.get(runId);
+    return handle?.settled ? undefined : handle;
+  }
+
   /**
    * Awaits all currently running runs and background tasks (auto-title, compaction, retries).
    */
@@ -1079,7 +1087,7 @@ export class OrchestrationEngine {
    * and flushing all buffered events.
    */
   async stopRun(runId: string, reason = 'user_stop'): Promise<RunRecord> {
-    const handle = this.activeRuns.get(runId);
+    const handle = this.runInProgress(runId);
     if (handle) {
       handle.stoppedByUser = true;
       handle.stopReason = reason;
@@ -1169,7 +1177,7 @@ export class OrchestrationEngine {
    * Cancels a single agent card mid-stream without cancelling sibling agents.
    */
   cancelMessage(runId: string, messageId: string): boolean {
-    const handle = this.activeRuns.get(runId);
+    const handle = this.runInProgress(runId);
     // A finished run has one turn at a time, so the card that streams is the one being retried.
     const ctrl = handle
       ? handle.messageAbortControllers.get(messageId)
@@ -1261,7 +1269,7 @@ export class OrchestrationEngine {
     }
 
     const cleanContent = await this.guardNote(run, trimmed, { interjectionMode: mode });
-    const handle = this.activeRuns.get(runId);
+    const handle = this.runInProgress(runId);
 
     if (mode === 'interrupt') {
       const message = this.saveNote(run, cleanContent);
@@ -2350,6 +2358,7 @@ export class OrchestrationEngine {
       relayStepsLeft: 0,
       planWait: null,
       planOutcome: null,
+      settled: false,
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
@@ -2380,7 +2389,8 @@ export class OrchestrationEngine {
     } finally {
       this.persistHandleNextRoundSteers(handle);
       handle.phase = 'done';
-      this.activeRuns.delete(handle.runId);
+      // The same run may have been started again while its notifications were sent.
+      if (this.activeRuns.get(handle.runId) === handle) this.activeRuns.delete(handle.runId);
       this.eventBus.flush();
     }
   }
@@ -4899,6 +4909,7 @@ export class OrchestrationEngine {
           quality: handle.quality,
         });
 
+        handle.settled = true;
         this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
           currentRound: stepNumber,
           errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
@@ -5630,7 +5641,7 @@ export class OrchestrationEngine {
 
     return ({ announce } = { announce: false }) => {
       if (alreadyActive) return;
-      if (this.activeRuns.has(run.id)) return;
+      if (this.runInProgress(run.id)) return;
       const current = this.repo.getRun(run.id);
       if (!current || current.status !== 'running') return;
       this.repo.updateRunStatus(run.id, previousStatus, {
@@ -6487,6 +6498,7 @@ export class OrchestrationEngine {
       hasPendingDecision?: boolean;
     },
   ): void {
+    handle.settled = true;
     this.repo.updateRunStatus(handle.runId, status, {
       ...(extra?.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
       ...(extra?.errorMessage !== undefined
