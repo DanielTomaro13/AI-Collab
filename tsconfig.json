@@ -16,5 +16,5 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src", "bin", "scripts", "tests", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["src", "bin", "scripts", "bench", "tests", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
 }

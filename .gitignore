@@ -23,6 +23,7 @@ dist/
 coverage/
 playwright-report/
 test-results/
+bench-results/
 
 # Local macOS LaunchAgents & OS/IDE noise
 *.plist
