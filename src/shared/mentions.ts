@@ -2,6 +2,12 @@ import { PROVIDER_IDS, type ProviderId } from './types.js';
 
 const MENTION_REGEX = /(?:^|(?<=[\s([{"']))@(antigravity|claude|grok|codex|chatgpt|all)\b/gi;
 
+/** The same text and length, with fenced code blocks and inline code spans left empty. */
+const blankOutCode = (input: string) =>
+  input
+    .replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length))
+    .replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
+
 export interface ParsedMentions {
   /** Deduplicated agents in order of mention, or null if no valid mentions found */
   mentionedAgents: ProviderId[] | null;
@@ -15,10 +21,7 @@ export interface ParsedMentions {
  * fenced code blocks (``` ... ```), inline code (`...`), and email addresses.
  */
 export function parseMentions(input: string): ParsedMentions {
-  // Strip fenced code blocks and inline code spans before scanning
-  const stripped = input
-    .replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length))
-    .replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
+  const stripped = blankOutCode(input);
 
   const found: ProviderId[] = [];
   const rawMentions: string[] = [];
@@ -47,4 +50,15 @@ export function parseMentions(input: string): ParsedMentions {
     rawMentions,
     hadAll,
   };
+}
+
+/** The same text for another agent: the first mention becomes `name`, the others go away. */
+export function mentionInstead(input: string, name: string): string {
+  const [first, ...others] = [...blankOutCode(input).matchAll(MENTION_REGEX)];
+  if (!first) return input;
+  let text = input;
+  for (const { index, 0: token } of others.reverse()) {
+    text = text.slice(0, index) + text.slice(index + token.length).replace(/^[ \t]+/, '');
+  }
+  return `${text.slice(0, first.index)}@${name}${text.slice(first.index + first[0].length)}`;
 }

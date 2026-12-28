@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderId } from '../../shared/types.js';
+import { copiesDirFor } from '../changes/copies-dir.js';
 
 export const SEATBELT_MODES = ['strict', 'auto', 'off'] as const;
 export type SeatbeltMode = (typeof SEATBELT_MODES)[number];
@@ -23,8 +24,9 @@ export interface WrapWithSeatbeltOptions {
   provider: ProviderId;
   sandboxDir: string;
   appDataDir: string;
-  /** Grok's isolated home when it lives outside `appDataDir`. */
+  /** The isolated homes of Grok and ChatGPT when they live outside `appDataDir`. */
   grokHomeDir?: string;
+  codexHomeDir?: string;
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
@@ -68,6 +70,8 @@ export interface SeatbeltParams extends Record<(typeof PARENT_NAMES)[number], st
   PROVIDER_BINARY: string;
   APP_DATA_DIR: string;
   REPO_DIR: string;
+  /** Copies of project folders, one per run. A turn may read at most its own, as PROJECT_DIR. */
+  COPIES_DIR: string;
   PROJECT_DIR: string;
   /** The folder around the project, whose other contents are closed. */
   PROJECT_PARENT_DIR: string;
@@ -349,10 +353,10 @@ function resolveSiblingDenyDirs(
   provider: ProviderId,
   realAppDataDir: string,
   grokDir: string,
+  codexDir: string,
 ): [string, string, string] {
   const claudeDir = canonicalizePath(path.join(realAppDataDir, 'claude-home'));
   const antigravityDir = canonicalizePath(path.join(realAppDataDir, 'antigravity-home'));
-  const codexDir = canonicalizePath(path.join(realAppDataDir, 'codex-home'));
 
   switch (provider) {
     case 'claude':
@@ -524,6 +528,7 @@ export function buildSeatbeltParams(opts: {
   sandboxDir: string;
   appDataDir: string;
   grokHomeDir?: string;
+  codexHomeDir?: string;
   repoDir: string;
   providerWriteDir: string;
   providerAuthDir?: string;
@@ -545,6 +550,7 @@ export function buildSeatbeltParams(opts: {
   const realAppDataDir = assertSafeParamValue('APP_DATA_DIR', canonicalizePath(opts.appDataDir));
   const realRepoDir = assertSafeParamValue('REPO_DIR', canonicalizePath(opts.repoDir));
   const realGrokHomeDir = canonicalizePath(opts.grokHomeDir ?? path.join(realAppDataDir, 'grok-home'));
+  const realCodexHomeDir = canonicalizePath(opts.codexHomeDir ?? path.join(realAppDataDir, 'codex-home'));
 
   if (
     isEqualOrParentDir(realProviderWriteDir, realAppDataDir) ||
@@ -571,6 +577,7 @@ export function buildSeatbeltParams(opts: {
     opts.provider,
     realAppDataDir,
     realGrokHomeDir,
+    realCodexHomeDir,
   );
   const extra = extraProviderPaths(opts.provider, realHomeDir);
 
@@ -588,6 +595,7 @@ export function buildSeatbeltParams(opts: {
       : realProviderAuthDir,
     APP_DATA_DIR: realAppDataDir,
     REPO_DIR: realRepoDir,
+    COPIES_DIR: assertSafeParamValue('COPIES_DIR', canonicalizePath(copiesDirFor(realSandboxDir))),
     ...projectParams(opts, realHomeDir, realSandboxDir),
     DENY_SIBLING_1: assertSafeParamValue('DENY_SIBLING_1', sibling1),
     DENY_SIBLING_2: assertSafeParamValue('DENY_SIBLING_2', sibling2),

@@ -148,6 +148,13 @@ function keepAccessEnded(backup: DbClient, ended: readonly EndedAccess[]): void 
   );
 }
 
+/** A message that waited when the backup was made may have been sent long ago. */
+function keepWaitingMessagesUnsent(backup: DbClient): void {
+  const kept = backup.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'waiting_messages'");
+  if (!kept) return;
+  backup.run('UPDATE waiting_messages SET problem = ? WHERE problem IS NULL', 'An older backup was restored.');
+}
+
 function unlinkIfExists(filePath: string): void {
   try {
     fs.unlinkSync(filePath);
@@ -228,6 +235,7 @@ async function main(): Promise<void> {
       if (fs.existsSync(dbPath)) keepCurrentDatabase(dbPath, backupsDir);
       endedAccess = readEndedAccess(dbPath);
       if (endedAccess) keepAccessEnded(sourceClient, endedAccess);
+      keepWaitingMessagesUnsent(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {
       sourceClient.close();

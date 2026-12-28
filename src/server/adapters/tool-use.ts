@@ -238,6 +238,8 @@ export class ToolLog {
           : this.shortPath(call.path) !== undefined;
         return wasInside ? null : 'opened a file outside the project';
       }
+      // Changes are only suggested in an answer. No CLI has a tool for them.
+      case 'change_file':
       case 'other':
         return `used a tool (${call.name.slice(0, 60)})`;
     }

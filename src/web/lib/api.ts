@@ -24,7 +24,9 @@ import type {
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ApiErrorEnvelope } from '../../shared/errors.js';
 import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-teams.js';
+import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
 import type { TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 
 export class ApiClientError extends Error {
@@ -212,13 +214,15 @@ export interface ThreadDetailResponse {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
-  /** The pictures the owner sent, without their content. */
+  /** The pictures and text files the owner sent, without their content. */
   attachments?: AttachmentInfo[];
   workItems?: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
   latestSeq: number;
-  /** A team plan that waits for the owner's answer. */
-  planWaiting?: { runId: string; deadlineMs: number; participants?: ProviderId[] } | null;
+  /** A team plan that waits for the owner's answer, with no deadline once the owner is busy with it. */
+  planWaiting?: { runId: string; deadlineMs: number | null; participants?: ProviderId[] } | null;
+  /** The message that the owner left here for later. */
+  waiting?: WaitingMessage | null;
 }
 
 export interface StartRunInput {
@@ -236,6 +240,8 @@ export interface StartRunResponse {
   run: RunRecord;
   promptMessage: MessageRecord;
   deduplicated?: boolean;
+  /** What the owner should know about this message, also sent as `run.notice` events. */
+  notices?: string[];
 }
 
 export interface InterjectResponse {
@@ -372,7 +378,7 @@ export const api = {
   },
 
   // Threads
-  async listThreads(filter?: 'all' | 'active' | 'unread'): Promise<ThreadSummary[]> {
+  async listThreads(filter?: 'all' | 'active' | 'unread' | 'archived'): Promise<ThreadSummary[]> {
     const qs = filter && filter !== 'all' ? `?filter=${encodeURIComponent(filter)}` : '';
     const res = await apiFetch<{ threads: ThreadSummary[] } | ThreadSummary[]>(`/api/threads${qs}`);
     return Array.isArray(res) ? res : res.threads ?? [];
@@ -397,6 +403,11 @@ export const api = {
 
   getThread(threadId: string): Promise<ThreadDetailResponse> {
     return apiFetch(`/api/threads/${encodeURIComponent(threadId)}`);
+  },
+
+  /** What the agents got of a text file. Pictures are loaded by their address instead. */
+  getAttachmentText(attachmentId: string): Promise<string> {
+    return apiFetch(`/api/attachments/${encodeURIComponent(attachmentId)}`);
   },
 
   async updateThread(
@@ -446,24 +457,17 @@ export const api = {
     });
   },
 
-  async exportThreadMarkdown(threadId: string): Promise<string> {
-    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/export`, {
-      credentials: 'same-origin',
-      headers: { Accept: 'text/markdown, text/plain, application/json' },
-    });
-    if (!res.ok) {
-      throw new ApiClientError({
-        code: `HTTP_${res.status}`,
-        message: 'Failed to export thread Markdown.',
-        status: res.status,
-      });
-    }
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      const data = (await res.json()) as { markdown?: string };
-      return data.markdown ?? '';
-    }
-    return res.text();
+  /** The words in titles, questions and answers. With `threadId`, all places in one conversation. */
+  search(query: string, threadId?: string): Promise<SearchAnswer> {
+    const params = new URLSearchParams({ q: query, ...(threadId ? { threadId } : {}) });
+    return apiFetch(`/api/search?${params}`);
+  },
+
+  exportThreadMarkdown(threadId: string): Promise<string> {
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    return apiFetch(
+      `/api/threads/${encodeURIComponent(threadId)}/export?${new URLSearchParams({ timeZone })}`
+    );
   },
 
   // Runs
@@ -504,6 +508,14 @@ export const api = {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/plan`, {
       method: 'POST',
       body: JSON.stringify(decision),
+    });
+  },
+
+  /** The team no longer starts by itself. */
+  holdPlan(runId: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/runs/${encodeURIComponent(runId)}/plan/hold`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   },
 
@@ -550,6 +562,34 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action }),
     });
+  },
+
+  /** Tries a run again that ended early, or asks its question only of `agentId`. */
+  askAgain(runId: string, agentId?: ProviderId): Promise<{ run: RunRecord }> {
+    return apiFetch(`/api/runs/${encodeURIComponent(runId)}/again`, {
+      method: 'POST',
+      body: JSON.stringify({ agentId }),
+    });
+  },
+
+  getWaiting(threadId: string): Promise<{ waiting: WaitingMessage | null }> {
+    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}/waiting`);
+  },
+
+  /** Leaves a message for later. `waiting` is null when it was sent already. */
+  leaveForLater(threadId: string, message: QueueMessage): Promise<{ waiting: WaitingMessage | null }> {
+    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}/waiting`, {
+      method: 'POST',
+      body: JSON.stringify(message),
+    });
+  },
+
+  /** Takes the waiting message away and returns all of it. */
+  takeWaiting(threadId: string, waitingId: string): Promise<{ message: MessageForLater }> {
+    return apiFetch(
+      `/api/threads/${encodeURIComponent(threadId)}/waiting/${encodeURIComponent(waitingId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   escalateToTeam(runId: string): Promise<{ ok: boolean; run: RunRecord }> {
@@ -732,6 +772,25 @@ async function probeServer(): Promise<'ok' | 'unreachable' | 'signed-out'> {
   }
 }
 
+/** A stream does not say why it cannot be opened. Without a clear answer the thread is still there. */
+async function isThreadGone(threadId: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: 'HEAD',
+      signal: controller.signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    return res.status === 404;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export class ThreadEventStream {
   private readonly threadId: string;
   private lastSeq: number;
@@ -866,6 +925,7 @@ export class ThreadEventStream {
       'thread.updated',
       'provider.status',
       'usage.updated',
+      'waiting.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',
@@ -914,6 +974,12 @@ export class ThreadEventStream {
     if (found === 'unreachable') {
       this.setState(navigator.onLine === false ? 'offline' : 'unreachable');
     }
+    if (found === 'ok' && (await isThreadGone(this.threadId))) {
+      // Loading it again tells the page.
+      if (!this.closed) this.opts.onSyncRequired();
+      return;
+    }
+    if (this.closed || this.source) return;
 
     this.connectTimeoutMs = found === 'ok' ? PATIENT_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
 

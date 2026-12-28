@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { markWords, unmarkWords } from '../lib/find.js';
 import { useSheet } from '../lib/hooks.js';
 import { sanitizeTableHtml } from '../lib/markdown.js';
+import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { CloseIcon, CopyIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
 import { BigPicture } from './SentPictures.js';
@@ -15,9 +17,17 @@ interface FullscreenSheetProps {
 
 export function FullscreenSheet({ item, onClose, onToast, children }: FullscreenSheetProps) {
   const dialogRef = useSheet(item !== null);
-  const [wrapLines, setWrapLines] = useState(false);
+  const [wraps, setWraps] = useState({ code: false, file: true });
+  const textKind = item?.kind === 'code' || item?.kind === 'file' ? item.kind : null;
+  const wrapLines = textKind !== null && wraps[textKind];
   const [zoomed, setZoomed] = useState(false);
   useEffect(() => setZoomed(false), [item]);
+  const textRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!item?.terms || !textRef.current) return;
+    markWords(textRef.current, item.terms)?.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+    return unmarkWords;
+  }, [item]);
 
   const sanitizedTableHtml = useMemo(
     () => (item?.kind === 'table' && item.tableHtml ? sanitizeTableHtml(item.tableHtml) : ''),
@@ -56,13 +66,13 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
               Zoom in
             </button>
           )}
-          {item?.kind === 'code' && (
+          {textKind && (
             <>
               <button
                 type="button"
                 className={wrapLines ? 'pill-btn active' : 'pill-btn'}
                 aria-pressed={wrapLines}
-                onClick={() => setWrapLines((w) => !w)}
+                onClick={() => setWraps((w) => ({ ...w, [textKind]: !w[textKind] }))}
               >
                 Wrap lines
               </button>
@@ -84,9 +94,10 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
       </div>
 
       <div className="sheet-body">
-        {item?.kind === 'code' && (
+        {item?.note && <p className="option-card-desc">{item.note}</p>}
+        {textKind && (
           <pre className={wrapLines ? 'fullscreen-code-pre wrap' : 'fullscreen-code-pre'}>
-            <code>{item.codeText ?? ''}</code>
+            <code>{item?.codeText ?? ''}</code>
           </pre>
         )}
         {item?.kind === 'image' && item.imageUrl && (
@@ -98,9 +109,13 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
             dangerouslySetInnerHTML={{ __html: sanitizedTableHtml }}
           />
         )}
-        {item?.step && children}
+        {item?.step && (
+          <ErrorBoundary fallback={<BrokenPanel />} drawn={item}>
+            {children}
+          </ErrorBoundary>
+        )}
         {item?.kind === 'markdown' && !item.step && (
-          <div className="fullscreen-markdown">
+          <div className="fullscreen-markdown" ref={textRef}>
             {item.markdown?.trim() ? (
               <MarkdownView content={item.markdown} onToast={onToast} />
             ) : (

@@ -5,12 +5,13 @@ import {
   effectiveAccess,
   NO_ACCESS,
   type AccessOverview,
-  type AgentAccess,
   type RunAccessSnapshot,
+  type RunAgentAccess,
   type TurnAccess,
 } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
 import { PROVIDER_IDS, type ProviderCapabilities, type ProviderId, type ThreadRecord } from '../shared/types.js';
+import { copiesDirFor } from './changes/copies-dir.js';
 import type { AppConfig } from './config.js';
 import type { Repository } from './db/repo.js';
 
@@ -60,7 +61,7 @@ export function projectPathProblem(
       return 'Hidden folders and Library in your home folder hold logins and app data, so agents cannot read them.';
     }
   }
-  for (const own of [config.dataDir, config.sandboxDir].map(realPath)) {
+  for (const own of [config.dataDir, config.sandboxDir, copiesDirFor(config.sandboxDir)].map(realPath)) {
     if (contains(canonicalPath, own) || contains(own, canonicalPath)) {
       return "The folder holds AI-Collab's own data.";
     }
@@ -103,6 +104,7 @@ export function getAccessOverview(deps: {
       id: p.id,
       name: p.name,
       available: projectPathProblem(p.path, deps.config) === null,
+      changes: p.changes,
     })),
   };
 }
@@ -112,16 +114,17 @@ export function snapshotRunAccess(deps: {
   repo: Repository;
   adapters: CapabilitySource;
   config: AccessConfig;
-  thread: Pick<ThreadRecord, 'webAccess' | 'workspaceId'>;
+  thread: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles'>;
   agents: readonly ProviderId[];
 }): RunAccessSnapshot {
   const project = deps.thread.workspaceId ? deps.repo.getProject(deps.thread.workspaceId) : undefined;
   const usable = project && projectPathProblem(project.path, deps.config) === null ? project : undefined;
+  const changes = deps.thread.changeFiles && usable?.changes === true;
   const agents: RunAccessSnapshot['agents'] = {};
   for (const agent of deps.agents) {
     agents[agent] = effectiveAccess(
       deps.repo.getAccessLimit(agent),
-      { web: deps.thread.webAccess, hasProject: Boolean(usable) },
+      { web: deps.thread.webAccess, hasProject: Boolean(usable), changes },
       deps.adapters.getCapabilities(agent).access ?? NO_ACCESS,
     );
   }
@@ -129,13 +132,14 @@ export function snapshotRunAccess(deps: {
     web: deps.thread.webAccess,
     projectId: usable?.id ?? null,
     projectName: usable?.name ?? null,
+    changes,
     agents,
   };
 }
 
 /**
  * What one agent may use on one turn. A run never gains access after it started, and it loses
- * access at once when the owner lowers a limit or removes the folder.
+ * access at once when the owner lowers a limit, removes the folder or closes it for changes.
  */
 export function resolveTurnAccess(deps: {
   repo: Repository;
@@ -143,15 +147,23 @@ export function resolveTurnAccess(deps: {
   config: AccessConfig;
   snapshot: RunAccessSnapshot | undefined;
   agent: ProviderId;
+  /** The run's copy of the folder. Agents then read it instead of the folder; without it nothing can be changed. */
+  copyDir?: string | null;
 }): TurnAccess | undefined {
   const { snapshot, agent, repo } = deps;
   if (!snapshot) return undefined;
   const project = snapshot.projectId ? repo.getProject(snapshot.projectId) : undefined;
   const projectDir = project && projectPathProblem(project.path, deps.config) === null ? project.path : null;
-  const conversation = { web: snapshot.web, hasProject: projectDir !== null };
-  // An agent added later ("+ Ask agent") was not in the snapshot; the conversation's choices still apply.
-  const granted: AgentAccess =
-    snapshot.agents[agent] ?? { web: snapshot.web, files: snapshot.projectId !== null };
+  const copyDir = projectDir && deps.copyDir ? deps.copyDir : null;
+  const conversation = {
+    web: snapshot.web,
+    hasProject: projectDir !== null,
+    changes: snapshot.changes === true && project?.changes === true && copyDir !== null,
+  };
+  // An agent added later ("+ Ask agent") was not in the snapshot; the conversation's choices still
+  // apply, but it only reads.
+  const granted: RunAgentAccess =
+    snapshot.agents[agent] ?? { web: snapshot.web, files: snapshot.projectId !== null, changes: false };
   const now = effectiveAccess(
     repo.getAccessLimit(agent),
     conversation,
@@ -159,5 +171,8 @@ export function resolveTurnAccess(deps: {
   );
   const web = granted.web && now.web;
   const files = granted.files && now.files;
-  return web || files ? { web, projectDir: files ? projectDir : null } : undefined;
+  const changes = granted.changes === true && now.changes;
+  const text = granted.text === true && now.text === true;
+  if (!web && !files && !changes && !text) return undefined;
+  return { web, projectDir: files ? (copyDir ?? projectDir) : null, changes, ...(text ? { text } : {}) };
 }

@@ -489,7 +489,7 @@ const STATUS_OF_STEP: Record<WorkStep['state'], TeamAgentLiveStatus> = {
   working: 'streaming',
   done: 'done',
   failed: 'error',
-  stopped: 'error',
+  stopped: 'stopped',
 };
 
 /** What each agent of a run does or did, for every kind of run. */
@@ -527,6 +527,12 @@ export function describeRows(
     if (!latest) return { ...base, status: 'waiting', text: 'Waits for its turn' };
     return { ...base, status: STATUS_OF_STEP[latest.state], text: describeWork(own, run.mode, steps) };
   });
+}
+
+/** The parts of a row's agent that come after the one it is at. */
+export function describeLater(titles: readonly string[]): string | null {
+  if (titles.length === 0) return null;
+  return titles.length === 1 ? `then “${titles[0]}”` : `then ${titles.length} more parts`;
 }
 
 export function describeProgress(words: number): string {
@@ -635,6 +641,8 @@ export function formatDay(day: string, style: 'short' | 'date' | 'long' = 'long'
 export interface Helper {
   agentId: ProviderId;
   note: string;
+  /** Works on something already, so a new part may have to wait. */
+  busy: boolean;
 }
 
 export function listHelpers(opts: {
@@ -650,7 +658,7 @@ export function listHelpers(opts: {
       const full = highestWarning(opts.usage, agentId);
       const notes = [busy ? describeDoing(busy) : 'Free now'];
       if (full?.utilization) notes.push(`${toPercent(full.utilization)}% of its limit used`);
-      return { agentId, note: notes.join(' · ') };
+      return { agentId, note: notes.join(' · '), busy: Boolean(busy) };
     });
 }
 

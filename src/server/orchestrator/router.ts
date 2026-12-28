@@ -1,9 +1,18 @@
-import { AppError, ERROR_CODES, getActionHint } from '../../shared/errors.js';
+import { AppError, ERROR_CODES, getActionHint, getLoginCommand } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
+import {
+  describeNoneReady,
+  describeNotReady,
+  isSetUp,
+  whyNotReady,
+} from '../../shared/readiness.js';
+import { TASK_CLASS_LABELS } from '../../shared/routing.js';
+import { nameAgents } from '../../shared/wording.js';
 import {
   PROVIDER_IDS,
   RouteDecisionSchema,
   RouterLlmDecisionSchema,
+  type LeftOut,
   type ProviderHealth,
   type ProviderId,
   type QualityTier,
@@ -17,7 +26,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
-import { steerByUsage } from './lead.js';
+import { firstInLine, isNamed, steerByUsage } from './lead.js';
 import { PROVIDER_DISPLAY_NAMES, extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
 import { TurnBill } from './spend.js';
@@ -221,10 +230,10 @@ function agentAskedFor(prompt: string, healthy: readonly ProviderId[]): Provider
 }
 
 const TEAM_REASONS: Record<RunMode, string> = {
-  council: 'Council requested',
-  parallel: 'Separate answers requested',
-  relay: 'Draft-then-critique requested',
-  collaborate: 'Team collaboration requested',
+  council: 'You asked the agents to work it out',
+  parallel: 'You asked for separate answers',
+  relay: 'You asked for a draft and a critique',
+  collaborate: 'You asked for a team',
 };
 
 /** The model a short message in an ongoing single-model thread should stay with. */
@@ -302,7 +311,7 @@ export function classifyHeuristic(opts: {
 
   if (DEESCALATE_RE.test(prompt)) {
     const provider = pickSpecialistForPrompt(prompt, taskClass, candidates, opts.healthById);
-    return single(provider, 'Quick answer requested', 0.9);
+    return single(provider, 'You asked for a short answer', 0.9);
   }
 
   const askedFor = agentAskedFor(prompt, candidates);
@@ -311,7 +320,7 @@ export function classifyHeuristic(opts: {
   }
 
   if (signals.multiPartBuild && healthy.length >= 2) {
-    return team('Multi-part build task', 0.84);
+    return team('A task with several parts', 0.84);
   }
 
   const sticky = followUpProvider(prompt, candidates, opts.lastRun);
@@ -319,7 +328,7 @@ export function classifyHeuristic(opts: {
     sticky ?? pickSpecialistForPrompt(prompt, taskClass, candidates, opts.healthById);
 
   if (signals.uncertain) {
-    return single(provider, 'Uncertain routing; heuristic fallback', 0.45);
+    return single(provider, TASK_CLASS_LABELS[taskClass], 0.45);
   }
 
   if (sticky) {
@@ -327,23 +336,23 @@ export function classifyHeuristic(opts: {
   }
 
   if (GREETING_RE.test(prompt) && prompt.length <= 80) {
-    return single(provider, 'Short conversational turn', 0.88);
+    return single(provider, 'Short message', 0.88);
   }
   if (TINY_EDIT_RE.test(prompt) && prompt.length <= 200) {
-    return single(provider, 'Tiny edit', 0.88);
+    return single(provider, 'Small change', 0.88);
   }
   if (SHORT_FACT_RE.test(prompt) && prompt.length <= 80) {
-    return single(provider, 'Short factual question', 0.88);
+    return single(provider, 'Short question', 0.88);
   }
 
-  if (signals.textWork) return single(provider, 'Editing or translating supplied text', 0.84);
-  if (taskClass === 'coding') return single(provider, 'Coding task', 0.78);
-  if (signals.aboutPaste) return single(provider, 'Question about pasted code or logs', 0.78);
+  if (signals.textWork) return single(provider, 'Work on your text', 0.84);
+  if (taskClass === 'coding') return single(provider, TASK_CLASS_LABELS.coding, 0.78);
+  if (signals.aboutPaste) return single(provider, 'Question about what you pasted', 0.78);
   if (signals.question || taskClass === 'chat' || taskClass === 'current_events') {
-    return single(provider, 'Focused specialist task', 0.78);
+    return single(provider, TASK_CLASS_LABELS[taskClass], 0.78);
   }
 
-  return single(provider, 'Uncertain routing; heuristic fallback', 0.45);
+  return single(provider, TASK_CLASS_LABELS[taskClass], 0.45);
 }
 
 function filterHealthy(
@@ -363,6 +372,7 @@ function decisionFromAgents(opts: {
   reason: string;
   taskClass: TaskClass;
   confidence: number;
+  leftOut?: LeftOut[];
 }): RouteDecision {
   const unique = [...new Set(opts.agents)];
   const outcome = unique.length <= 1 ? 'single' : 'team';
@@ -390,6 +400,7 @@ function decisionFromAgents(opts: {
     confidence: opts.confidence,
     source: opts.source,
     reason: opts.reason,
+    ...(opts.leftOut?.length ? { leftOut: opts.leftOut } : {}),
   });
   return parsed;
 }
@@ -549,7 +560,7 @@ async function classifyWithLlm(opts: {
     if (scan.hasSecrets && deps.config.secretGuardMode === 'block') {
       throw new AppError({
         code: ERROR_CODES.SECRET_DETECTED,
-        message: 'Blocked outbound prompt: detected potential secrets before routing.',
+        message: 'This text seems to contain a secret, so it was not sent.',
         status: 422,
         retryable: false,
         actionHint: getActionHint(ERROR_CODES.SECRET_DETECTED),
@@ -625,7 +636,7 @@ async function classifyWithLlm(opts: {
                 : 'collaborate'),
       quality: parsed.quality ?? quality,
       source: 'llm',
-      reason: parsed.reason,
+      reason: TASK_CLASS_LABELS[parsed.taskClass],
       taskClass: parsed.taskClass,
       confidence: parsed.confidence,
     });
@@ -635,38 +646,82 @@ async function classifyWithLlm(opts: {
       policy: 'auto',
       quality,
       source: 'heuristic_fallback',
-      reason: heuristic.decision.reason || 'Heuristic fallback after router timeout or parse error',
     });
   }
 }
 
-/** Says what to do when it is one agent that was never set up, instead of "not healthy". */
+/**
+ * Who answers when the agent Auto chose turns out to be at its limit. Only agents that need no paid
+ * API come into question, and nobody when the owner named the agent.
+ */
+export async function pickStandIn(
+  { adapters, repo }: RouterDeps,
+  route: RouteDecision,
+  opts: {
+    prompt: string;
+    hasAttachments: boolean;
+    /** Whether an agent may use as much as the one whose place it takes. */
+    hasSameAccess: (candidate: ProviderId) => boolean;
+  },
+): Promise<ProviderId | null> {
+  const [chosen] = route.agents;
+  if (!chosen || route.policy !== 'auto' || route.source === 'mention' || route.outcome !== 'single') return null;
+  if (isNamed(chosen, opts.prompt)) return null;
+
+  const free = (await listRoutableProviders(adapters)).filter(
+    ({ id, health }) =>
+      id !== chosen &&
+      adapters.getConfiguredTransport(id) !== 'api' &&
+      (!opts.hasAttachments || health.capabilities.supportsImages),
+  );
+  const ids = free.map(({ id }) => id);
+  const equal = ids.filter(opts.hasSameAccess);
+  const candidates = firstInLine(equal.length > 0 ? equal : ids, repo);
+  if (candidates.length === 0) return null;
+  const healthById = new Map(free.map(({ id, health }) => [id, health]));
+  return pickSpecialistForPrompt(opts.prompt, route.taskClass, candidates, healthById);
+}
+
+/** Why agents that were asked for do not take part. One that could answer cannot look at the pictures. */
+async function whyLeftOut(
+  adapters: AdapterRegistryLike,
+  agents: readonly ProviderId[],
+  input: Pick<RoutePromptInput, 'hasAttachments'>,
+): Promise<LeftOut[]> {
+  return Promise.all(
+    agents.map(async (agent) => ({
+      agent,
+      ...(whyNotReady(await adapters.getHealth(agent)) ?? { why: input.hasAttachments ? 'pictures' : 'rest' }),
+    })),
+  );
+}
+
+/** Says why none of the agents that were asked for can answer, and who could do it instead. */
 async function noneAvailableError(
   adapters: AdapterRegistryLike,
-  how: 'mentioned' | 'selected',
   requested: readonly ProviderId[],
+  ready: readonly ProviderId[],
   input: RoutePromptInput,
 ): Promise<AppError> {
-  const only = requested.length === 1 ? requested[0] : undefined;
-  if (only && (await adapters.getHealth(only)).authStatus === 'missing') {
-    return new AppError({
-      code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-      message: `${PROVIDER_DISPLAY_NAMES[only]} is not set up on this Mac.`,
-      status: 422,
-      provider: only,
-      actionHint: getActionHint(ERROR_CODES.CLI_NOT_FOUND, only),
-    });
-  }
+  const leftOut = await whyLeftOut(adapters, requested, input);
+  const instead = ready.length > 0 ? `Ask ${nameAgents(ready, 'or')} instead.` : '';
+  const only = leftOut.length === 1 ? leftOut[0]! : null;
+  const nobodySees = !only && leftOut.every(({ why }) => why === 'pictures');
   return new AppError({
     code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-    message: input.hasAttachments
-      ? `None of the ${how} agents can look at pictures.`
-      : `None of the ${how} agents are healthy enough to route.`,
+    message: nobodySees
+      ? 'None of these agents can look at pictures.'
+      : leftOut.map((one) => `${describeNotReady(one)}.`).join(' '),
     status: 422,
-    actionHint: input.hasAttachments
-      ? 'Choose another agent, or take the pictures out.'
-      : getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),
+    ...(only ? { provider: only.agent } : {}),
+    actionHint: [only && setUpHint(only), instead].filter(Boolean).join(' '),
   });
+}
+
+/** What to do on the Mac. A limit or a break ends by itself. */
+function setUpHint({ agent, why }: LeftOut): string {
+  if (why === 'login') return `Log in with \`${getLoginCommand(agent)}\` on your Mac.`;
+  return why === 'missing' || why === 'broken' ? getActionHint(ERROR_CODES.CLI_NOT_FOUND, agent) : '';
 }
 
 export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Promise<RouteDecision> {
@@ -685,8 +740,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       message: 'No agent is ready to answer.',
       status: 422,
       retryable: false,
-      actionHint:
-        'Log in to at least one agent on your Mac, or wait until a limit resets. `npm run doctor` shows what is missing.',
+      actionHint: describeNoneReady(await deps.adapters.getAllHealth()),
     });
   }
 
@@ -716,9 +770,12 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     });
 
   if (mentions.mentionedAgents && mentions.mentionedAgents.length > 0) {
-    const mentioned = mentions.hadAll ? healthyIds : filterHealthy(mentions.mentionedAgents, healthyIds);
+    const called = mentions.hadAll
+      ? (await deps.adapters.getAllHealth()).filter(isSetUp).map((health) => health.provider)
+      : mentions.mentionedAgents;
+    const mentioned = filterHealthy(called, healthyIds);
     if (mentioned.length === 0) {
-      throw await noneAvailableError(deps.adapters, 'mentioned', mentions.mentionedAgents, input);
+      throw await noneAvailableError(deps.adapters, called, healthyIds, input);
     }
     const outcomeTeam = mentions.hadAll || mentioned.length >= 2;
     // Naming agents says who takes part, not that a way of working chosen for several is off.
@@ -730,13 +787,10 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       mode: outcomeTeam ? teamMode : 'parallel',
       quality,
       source: 'mention',
-      reason: mentions.hadAll
-        ? 'Routed to all healthy mentioned agents'
-        : mentioned.length === 1
-          ? `Honored @${mentioned[0]}`
-          : 'Honored mentioned agents',
+      reason: mentions.hadAll ? 'You asked everybody' : `You asked for ${nameAgents(mentioned)}`,
       taskClass,
       confidence: 1,
+      leftOut: await whyLeftOut(deps.adapters, called.filter((id) => !mentioned.includes(id)), input),
     }));
   }
 
@@ -747,7 +801,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
         : healthyIds;
     const filtered = filterHealthy(requested, healthyIds);
     if (filtered.length === 0) {
-      throw await noneAvailableError(deps.adapters, 'selected', requested, input);
+      throw await noneAvailableError(deps.adapters, requested, healthyIds, input);
     }
     const agents = filtered;
     const mode = input.mode ?? 'parallel';
@@ -757,12 +811,10 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       mode: agents.length === 1 && mode !== 'collaborate' ? 'parallel' : mode,
       quality,
       source: 'manual',
-      reason:
-        filtered.length < requested.length
-          ? 'Manual selection with unhealthy providers filtered out'
-          : 'Manual agent and mode selection',
+      reason: `You chose ${nameAgents(agents)}`,
       taskClass,
       confidence: 1,
+      leftOut: await whyLeftOut(deps.adapters, requested.filter((id) => !agents.includes(id)), input),
     }));
   }
 
@@ -774,7 +826,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       mode: 'parallel',
       quality,
       source: 'single_healthy',
-      reason: `Only ${PROVIDER_DISPLAY_NAMES[only.id]} is connected`,
+      reason: `Only ${PROVIDER_DISPLAY_NAMES[only.id]} is ready right now`,
       taskClass,
       confidence: 1,
     });
@@ -803,7 +855,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
   if (deps.config.secretGuardMode === 'block' && scanForSecrets(input.prompt).hasSecrets) {
     throw new AppError({
       code: ERROR_CODES.SECRET_DETECTED,
-      message: 'Blocked outbound prompt: detected potential secrets before routing.',
+      message: 'This text seems to contain a secret, so it was not sent.',
       status: 422,
       retryable: false,
       actionHint: getActionHint(ERROR_CODES.SECRET_DETECTED),

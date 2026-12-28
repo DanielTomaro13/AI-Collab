@@ -45,6 +45,7 @@ export function fakeThread(overrides: Partial<ThreadRecord> = {}): ThreadRecord 
     lastReadSeq: 0,
     workspaceId: null,
     webAccess: false,
+    changeFiles: false,
     planCheck: 'deep',
     createdAt: Date.now() - 60_000,
     updatedAt: Date.now(),

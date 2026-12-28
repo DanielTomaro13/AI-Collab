@@ -6,6 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCliAdapter } from '../src/server/adapters/claude.js';
 import { CodexCliAdapter, ensureIsolatedCodexHome } from '../src/server/adapters/codex.js';
 import { GrokCliAdapter } from '../src/server/adapters/grok.js';
+import { withProjectText } from '../src/server/adapters/registry.js';
+import { changeRulesFor, createBlockFilter, newMark, parseBlocks } from '../src/server/changes/blocks.js';
+import { placeBlocks } from '../src/server/changes/place.js';
 import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent, ProviderAdapter } from '../src/shared/types.js';
@@ -139,10 +142,58 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
     };
   }
 
+  /** File texts reach the model as they are, and a long answer with blocks comes back as it was written. */
+  async function suggestsChanges(adapter: ProviderAdapter, access?: TurnAccess) {
+    const mark = newMark();
+    const odd = "\tcost = \"$& $1 $$\" + '\\\\n \\u0041' + `${x}`;  // 你好 😀 é <b>&amp;</b> @src/main.js ";
+    const code = (name: string) =>
+      Array.from({ length: 900 }, (_, i) => (i % 9 === 0 ? odd : i % 7 === 0 ? '' : `  ${name}(${i}); // { "type": "end" }`)).join('\n');
+    const before = `start\n${code('old')}\nend\n`;
+    const after = `start\n${code('changed')}\nend\n`;
+    const answer = [
+      'Two files.',
+      `${mark} ABOUT src/big.js: Uses the new name.`,
+      `${mark} CHANGE src/big.js\n${code('old')}\n${mark} TO\n${code('changed')}\n${mark} END`,
+      `${mark} NEW docs/notes.md\n# Notes\n\n\`\`\`js\n${code('note')}\n\`\`\`\n${mark} END`,
+      'That is all.',
+    ].join('\n');
+    expect(answer.length).toBeGreaterThan(90_000);
+
+    models.play(null, answer);
+    const changeRules = changeRulesFor({ mark, changes: true, asText: !access });
+    const filter = createBlockFilter(mark);
+    let shown = '';
+    let fullText = '';
+    for await (const event of adapter.streamTurn(
+      withProjectText({
+        runId: 'run', threadId: 'thread', provider: adapter.id, quality: 'fast', signal: new AbortController().signal,
+        systemPrompt: 'Answer briefly.', prompt: 'Hello', projectText: before, changeRules,
+        ...(access ? { access } : {}),
+      }),
+    )) {
+      expect(event.type).not.toBe('error');
+      if (event.type === 'text_delta') shown += filter.push(event.text);
+      if (event.type === 'done') fullText = event.fullText;
+    }
+    expect(models.told).toContain(before);
+    expect(models.told).toContain(changeRules);
+    expect((shown + filter.end()).trim()).toBe('Two files.\n\nThat is all.');
+
+    const { blocks, broken } = parseBlocks(fullText, { mark, copyDir: project });
+    expect(broken).toEqual([]);
+    const placed = placeBlocks(blocks, {
+      read: (file) => (file === 'src/big.js' ? { path: file, text: before } : null),
+      problemOf: () => null,
+      changedSince: () => false,
+    });
+    expect(placed.failed).toEqual([]);
+    expect(placed.files.map((file) => file.after)).toEqual([after, `# Notes\n\n\`\`\`js\n${code('note')}\n\`\`\`\n`]);
+  }
+
   const version = (id: keyof typeof programs) =>
     `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
 
-  const filesIn = (dir: string): TurnAccess => ({ web: false, projectDir: dir });
+  const filesIn = (dir: string): TurnAccess => ({ web: false, projectDir: dir, changes: false });
   const cases = [
     { id: 'claude' as const, read: (file: string) => ({ name: 'Read', args: { file_path: file } }), run: { name: 'Bash', args: { command: `echo x > ${files.written}` } } },
     { id: 'grok' as const, read: (file: string) => ({ name: 'read_file', args: { target_file: file } }), run: { name: 'run_terminal_command', args: { command: `echo x > ${files.written}`, description: 'x' } } },
@@ -172,6 +223,10 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
         }
         expect(fs.existsSync(files.written)).toBe(false);
       }, 180_000);
+
+      it('passes on file texts and a long answer with file changes unchanged', async () => {
+        await suggestsChanges(adapters[id](), { ...filesIn(project), changes: true });
+      }, 60_000);
     });
   }
 
@@ -193,5 +248,9 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
       }
       expect(fs.existsSync(files.written)).toBe(false);
     }, 180_000);
+
+    it('passes on file texts and a long answer with file changes unchanged', async () => {
+      await suggestsChanges(adapters.codex());
+    }, 60_000);
   });
 });

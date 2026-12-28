@@ -21,7 +21,8 @@ import { collectCitations } from '../lib/access.js';
 import { readPeers } from '../lib/council.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import { useNow } from '../lib/hooks.js';
-import { plainDetail, visibleText } from '../lib/readable.js';
+import { describeMissing } from '../lib/missing.js';
+import { visibleText } from '../lib/readable.js';
 import { TabStrip } from './Choices.js';
 import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -42,6 +43,8 @@ interface CouncilTurnViewProps {
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
   onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
+  /** What the Room Brief says now. */
+  briefMd?: string;
   onApplyBrief: (briefPatch: string) => void;
   onToast: (msg: string) => void;
 }
@@ -63,6 +66,7 @@ export function CouncilTurnView({
   onCancelAgent,
   onToggleStar,
   onResolveDecision,
+  briefMd,
   onApplyBrief,
   onToast,
 }: CouncilTurnViewProps) {
@@ -157,6 +161,7 @@ export function CouncilTurnView({
     !active ||
     critiqueMessages.some((m) => synthesisMessage && m.createdAt > synthesisMessage.createdAt);
   const showTier3 = active || debateExpanded || !synthesisMessage;
+  const missing = describeMissing(run, messages);
 
   /** The verdict, the answer, and only then what is left to decide. */
   const answerTier =
@@ -167,6 +172,7 @@ export function CouncilTurnView({
             verdict={synthesisVerdict}
             synthesisContent={visibleText(synthesisMessage)}
             moderatorLabel={moderatorLabel}
+            briefMd={briefMd}
             onApplyBrief={onApplyBrief}
             onToast={onToast}
           />
@@ -190,6 +196,7 @@ export function CouncilTurnView({
             messageId={synthesisMessage.id}
             card={synthesisVerdict.decision_card}
             briefPatch={synthesisVerdict.brief_patch}
+            briefMd={briefMd}
             mode={run.mode}
             disabled={active}
             onResolve={onResolveDecision}
@@ -318,10 +325,9 @@ export function CouncilTurnView({
         </div>
       )}
 
-      {/* Degraded Warning if partial failure */}
-      {run.status === 'completed_degraded' && (
+      {missing && (
         <div className="attachment-warning" role="status">
-          Not every agent could take part. {plainDetail(run.errorMessage)}
+          {missing}
         </div>
       )}
 

@@ -1,4 +1,5 @@
 import {
+  NOT_READY_REASONS,
   PROVIDER_IDS,
   RouteDecisionSchema,
   TeamPlanSchema,
@@ -14,12 +15,13 @@ import {
   type RunRecord,
   type RunRoundRecord,
   type SynthesisVerdict,
-  type TaskClass,
   type TeamPlan,
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
-import { ERROR_CODES } from '../../shared/errors.js';
+import { describeLeftOut, describeNotReady, isSetUp } from '../../shared/readiness.js';
+import { TASK_CLASS_LABELS } from '../../shared/routing.js';
+import { formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
   workKindOf,
@@ -28,7 +30,9 @@ import {
   type WorkKind,
 } from '../../shared/workload.js';
 import { describeLatestActivity } from './access.js';
-import { countWords, visibleText } from './readable.js';
+import { countWords, plainDetail, visibleText } from './readable.js';
+
+export { isSetUp, joinNames };
 
 export interface AgentMeta {
   id: ProviderId;
@@ -67,12 +71,6 @@ export const AGENT_META: Record<ProviderId, AgentMeta> = {
 /** Who everybody starts with. ChatGPT only appears once it is set up. */
 const USUAL_AGENTS: readonly ProviderId[] = PROVIDER_IDS.filter((id) => id !== 'codex');
 
-export function isSetUp(health: ProviderHealth | undefined): boolean {
-  if (!health?.enabled) return false;
-  if (health.ready) return true;
-  return health.authStatus !== 'missing' && health.lastErrorCode !== ERROR_CODES.CLI_NOT_FOUND;
-}
-
 /** Agents to offer in pickers. Before the first health check these are the usual ones. */
 export function listAvailableAgents(providers: ProviderHealth[]): ProviderId[] {
   if (providers.length === 0) return [...USUAL_AGENTS];
@@ -91,12 +89,6 @@ const RELAY_ROLES = ['Draft', 'Critique', 'Refine'] as const;
 /** The first three agents, each with one of the usual roles. More steps can be added by hand. */
 export function defaultRelaySteps(agents: ProviderId[]): RelayStepConfig[] {
   return RELAY_ROLES.flatMap((role, i) => (agents[i] ? [{ agentId: agents[i], role }] : []));
-}
-
-/** `Claude, Grok or ChatGPT` */
-export function joinNames(names: string[], word: 'and' | 'or' = 'and'): string {
-  if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`;
 }
 
 export const COMPOSER_INTENTS = [
@@ -126,17 +118,6 @@ export const MODE_LABELS: Record<RunMode, { label: string; desc: string }> = {
     label: 'Team',
     desc: 'They plan, share the work, check each other and write one answer',
   },
-};
-
-export const TASK_CLASS_LABELS: Record<TaskClass, string> = {
-  coding: 'Coding task',
-  reasoning: 'Reasoning task',
-  research: 'Research task',
-  current_events: 'Current events',
-  creative: 'Creative task',
-  multimodal: 'Image task',
-  chat: 'Quick chat',
-  other: 'General task',
 };
 
 export const COLLABORATE_PHASES = [
@@ -189,7 +170,18 @@ export function formatRelativeTime(tsMs: number): string {
   if (diffHr < 24) return `${diffHr}h`;
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d`;
-  return new Date(tsMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return formatDay(tsMs);
+}
+
+/** `Dec 3`, with the year when it is not this one. */
+export function formatDay(tsMs: number, now = Date.now()): string {
+  const date = new Date(tsMs);
+  const thisYear = date.getFullYear() === new Date(now).getFullYear();
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: thisYear ? undefined : 'numeric',
+  });
 }
 
 export function formatDurationMs(ms: number | null | undefined): string {
@@ -225,12 +217,6 @@ export function formatCostUsd(cost?: number | null): string {
   if (cost < 0.001) return '<$0.001';
   if (cost < 0.1) return `$${cost.toFixed(3)}`;
   return `$${cost.toFixed(2)}`;
-}
-
-export function formatResetTime(resetsAtMs: number | null | undefined): string {
-  if (!resetsAtMs) return '';
-  const d = new Date(resetsAtMs);
-  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 export function getTransportLabel(transport: string | null | undefined): string {
@@ -269,7 +255,7 @@ export function getProviderChipBadge(health?: ProviderHealth): {
     const until = health.resetsAtMs ?? health.cooldownUntilMs;
     return {
       statusClass: 'cooldown',
-      badgeText: until ? `Resets ${formatResetTime(until)}` : 'Limit reached',
+      badgeText: until ? `Resets ${formatMoment(until)}` : 'Limit reached',
     };
   }
   if (health.circuitState === 'open_infra') {
@@ -280,6 +266,19 @@ export function getProviderChipBadge(health?: ProviderHealth): {
   }
   return { statusClass: 'ready', badgeText: null };
 }
+
+export const CONSENSUS_WORDS = {
+  unanimous: 'Consensus reached',
+  majority: 'Majority verdict',
+  split: 'Split verdict',
+} as const;
+
+/** What an agent did with its own view after it read the others. */
+export const STANCE_WORDS = {
+  kept: 'Kept its view',
+  revised: 'Changed its view',
+  merged: 'Combined both views',
+} as const;
 
 export function parseSynthesisVerdict(json: string | null | undefined): SynthesisVerdict | null {
   if (!json) return null;
@@ -442,6 +441,10 @@ export function composerPillLabel(opts: {
   return MODE_LABELS[intentToRunMode(intent)].label;
 }
 
+/** Words that stored routes used before their reasons were written for people. */
+const INTERNAL_REASON = /heuristic|specialist|conversational|factual|healthy|routing|routed|honored/i;
+
+/** Who Auto gave the question to, and why. Nothing for a choice the owner made. */
 export function formatRoutingBadgeLabel(run: RunRecord): string | null {
   const decision = readRunRouteDecision(run);
   const singleAgent =
@@ -453,11 +456,18 @@ export function formatRoutingBadgeLabel(run: RunRecord): string | null {
   const agentId = singleAgent ?? run.selectedAgents[0];
   if (!agentId) return null;
   const agentName = AGENT_META[agentId]?.name ?? agentId;
-  const detail = decision?.reason?.trim() || (decision ? TASK_CLASS_LABELS[decision.taskClass] : '');
-  if (decision?.policy === 'auto') {
-    return detail ? `Auto → ${agentName} · ${detail}` : `Auto → ${agentName}`;
-  }
-  return detail ? `${agentName} · ${detail}` : `${agentName} · Single model`;
+  if (!decision) return agentName;
+  if (decision.policy !== 'auto' || decision.source === 'mention') return null;
+  const why = INTERNAL_REASON.test(decision.reason) ? TASK_CLASS_LABELS[decision.taskClass] : decision.reason;
+  return `Auto → ${agentName} · ${why}`;
+}
+
+/** Who was asked for but did not answer, and who does it instead. */
+export function describeStandIns(run: RunRecord): string | null {
+  const { leftOut, insteadOf } = readRunRouteDecision(run) ?? {};
+  if (run.selectedAgents.length === 0) return null;
+  if (insteadOf) return `${describeNotReady(insteadOf)}, so ${nameAgents(run.selectedAgents)} answers.`;
+  return leftOut?.length ? describeLeftOut(leftOut, run.selectedAgents, run.mode) : null;
 }
 
 export function shouldShowRoutingBadge(run: RunRecord): boolean {
@@ -512,7 +522,11 @@ export type TeamAgentLiveStatus =
   | 'streaming'
   | 'done'
   | 'reassigned'
-  | 'error';
+  | 'error'
+  /** Its part went to somebody else, and nothing has come in its place yet. */
+  | 'free'
+  /** The owner stopped it. */
+  | 'stopped';
 
 export interface TeamAgentRowModel {
   agentId: ProviderId;
@@ -521,6 +535,8 @@ export interface TeamAgentRowModel {
   status: TeamAgentLiveStatus;
   /** What the agent is doing or has done, as a short sentence. */
   step: string;
+  /** Titles of its other parts that nobody works on yet. */
+  later: string[];
   /** What a waiting agent waits for, otherwise the first line it wrote. */
   snippet: string;
   /** The last thing it searched or read, while it works. */
@@ -568,9 +584,13 @@ function workItemStatusToLive(status: WorkItemRecord['status']): TeamAgentLiveSt
 function messageStatusToLive(status: MessageRecord['status']): TeamAgentLiveStatus {
   if (status === 'streaming') return 'streaming';
   if (status === 'completed') return 'done';
-  if (status === 'error' || status === 'aborted' || status === 'interrupted') return 'error';
+  if (status === 'aborted') return 'stopped';
+  if (status === 'error' || status === 'interrupted') return 'error';
   return 'queued';
 }
+
+const isOpenPart = ({ status }: WorkItemRecord) =>
+  status === 'pending' || status === 'running' || status === 'reassigned';
 
 /** Titles of the inputs a subtask that has not started is still waiting for. */
 function unfinishedInputs(
@@ -583,8 +603,7 @@ function unfinishedInputs(
   return runItems
     .filter(
       (other) =>
-        dependsOn.includes(other.subtaskId) &&
-        (other.status === 'pending' || other.status === 'running' || other.status === 'reassigned')
+        dependsOn.includes(other.subtaskId) && isOpenPart(other)
     )
     .map((other) => other.title);
 }
@@ -675,8 +694,8 @@ function describeRowStep(opts: {
     if (latest?.kind === 'team_converge' || latest?.kind === 'reply') return 'Wrote the final answer';
     return `Finished ${section}`;
   }
+  if (status === 'stopped') return item ? `You stopped its work on ${section}` : 'You stopped it';
   if (status === 'error') {
-    if (latest?.status === 'aborted') return 'Stopped';
     if (latest?.kind === 'team_review') return 'Could not check the work';
     if (latest?.kind === 'team_answer') return 'Could not answer a teammate';
     if (latest?.kind === 'team_converge') return 'Could not write the final answer';
@@ -686,7 +705,7 @@ function describeRowStep(opts: {
       : `Could not finish ${section}`;
   }
   const given = handedOver(latest, runItems);
-  if (given && item?.status !== 'pending') return `Gave “${given.title}” to ${AGENT_META[given.owner].name}`;
+  if (given && status === 'free') return `Gave “${given.title}” to ${AGENT_META[given.owner].name}`;
   return item ? `Next: ${section}` : 'Waiting for the next step';
 }
 
@@ -732,11 +751,15 @@ export function buildTeamAgentRows(opts: {
     if (working.length > 0) status = 'streaming';
     else if (live.length > 0) status = 'waiting';
     else if (waitsFor.length > 0) status = 'waiting';
-    else if (item && (phase === 'plan' || phase === 'specialists')) status = workItemStatusToLive(item.status);
-    else if (handedOver(latest, runItems)) status = 'queued';
+    else if (item && (phase === 'plan' || phase === 'specialists')) {
+      status = workItemStatusToLive(item.status);
+      if (status === 'error' && latest?.status === 'aborted') status = 'stopped';
+    } else if (handedOver(latest, runItems)) status = 'free';
     else if (latest) status = messageStatusToLive(latest.status);
     else if (item) status = workItemStatusToLive(item.status);
 
+    const hasNext = status === 'streaming' || status === 'queued' || live.length > 0;
+    const later = owned.filter((w) => w !== item && !writing.includes(w) && isOpenPart(w)).reverse();
     const kind = latest?.kind;
     const roleLabel =
       kind === 'team_converge' || (planning && agentId === lead)
@@ -763,6 +786,7 @@ export function buildTeamAgentRows(opts: {
         status === 'waiting' && waitsFor.length > 0
           ? `Waiting for ${waitsFor.join(', ')}`
           : firstLineSnippet(text),
+      later: hasNext ? later.map((w) => w.title) : [],
       activity: live.length === 1 ? describeLatestActivity(live[0]!) : null,
       startedAt: working[0]
         ? workStart(working[0])
@@ -897,6 +921,19 @@ export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): Prov
   if (ready.length > 0) return ready;
   const available = listAvailableAgents(providers);
   return available.length > 0 ? available : [...USUAL_AGENTS];
+}
+
+/** Whether a message is the app's own sentence, such as `Grok is at its limit until 9:52 PM.` */
+const saysNotReady = (agent: ProviderId, message: string): boolean =>
+  NOT_READY_REASONS.some((why) => message.startsWith(describeNotReady({ agent, why })));
+
+/** What an agent's program said about a failure. The app's own words are in the headline and the hint already. */
+export function failureDetail(
+  message: Pick<MessageRecord, 'agentId' | 'errorCode' | 'errorDetail'>,
+): string | null {
+  const detail = plainDetail(message.errorDetail);
+  if (!detail || message.errorCode === 'CIRCUIT_OPEN') return null;
+  return message.agentId && saysNotReady(message.agentId, detail) ? null : detail;
 }
 
 /** What went wrong, in a sentence for people. The details follow it. */

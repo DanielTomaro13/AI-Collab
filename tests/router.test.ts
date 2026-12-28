@@ -219,7 +219,7 @@ describe('auto router integration', () => {
       const onlyRun = onlyClaude.body.run as { selectedAgents: ProviderId[]; configSnapshot: { routing: RouteDecision } };
       expect(onlyRun.selectedAgents).toEqual(['claude']);
       expect(onlyRun.configSnapshot.routing.source).toBe('single_healthy');
-      expect(onlyRun.configSnapshot.routing.reason).toBe('Only Claude is connected');
+      expect(onlyRun.configSnapshot.routing.reason).toBe('Only Claude is ready right now');
       await server.engine.waitForIdle();
 
       adapters.claude.setFaultOptions({ ready: false, authStatus: 'missing' });

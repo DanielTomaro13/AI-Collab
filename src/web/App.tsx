@@ -23,17 +23,22 @@ import type {
   WorkItemRecord,
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
-import type { SavedTeam, TeamSettings, ThreadTeam } from '../shared/saved-teams.js';
-import { parseMentions } from '../shared/mentions.js';
+import { briefHas } from '../shared/brief.js';
+import { mentionInstead, parseMentions } from '../shared/mentions.js';
+import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
+import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
   NEW_CONVERSATION,
   describeAgentAccess,
   findProject,
   readChoices,
+  withFolderChange,
   type ConversationChoices,
 } from './lib/access.js';
+import { choicesOfRun, loadSentFiles, toBoxFile, type BoxChoices, type BoxFile } from './lib/again.js';
 import {
   ApiClientError,
   ThreadEventStream,
@@ -43,6 +48,7 @@ import {
   type AccessEnded,
   type AuthStatusResponse,
   type ConnectionState,
+  type StartRunInput,
 } from './lib/api.js';
 import {
   AGENT_META,
@@ -56,6 +62,7 @@ import {
   normalizeRunRecord,
   parseRouteDecision,
   parseSynthesisVerdict,
+  readRunRouteDecision,
   runModeToIntent,
   selectDefaultAgentsFromHealth,
   showsAgentPicker,
@@ -64,8 +71,12 @@ import {
 } from './lib/format.js';
 import { withPeerNames } from './lib/council.js';
 import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
+import type { FoundMessage } from './lib/find.js';
+import { saveConversation } from './lib/save-file.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
+import { readPlanDraft, typedAtPlan } from './lib/plan-draft.js';
 import { LiveText } from './lib/live-text.js';
+import { goToPath, usePanelHistory } from './lib/panel-history.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
@@ -80,7 +91,9 @@ import {
   type TeamSetup,
 } from './lib/saved-teams.js';
 import { useSavedTeams } from './lib/use-saved-teams.js';
+import { useTeamsSheet } from './lib/use-teams-sheet.js';
 import { mergeUsageWindows } from './lib/usage.js';
+import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
 import {
@@ -89,16 +102,20 @@ import {
   consumePendingThreadId,
   loadCachedThreadSnapshot,
   loadCachedThreadsList,
+  removeCachedThreadSnapshot,
   saveCachedThreadSnapshot,
   saveCachedThreadsList,
 } from './lib/offline-cache.js';
+import { useSavedThreads } from './lib/saved-threads.js';
 import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
+import { AskInstead } from './components/AskInstead.js';
 import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
-import { Composer } from './components/Composer.js';
+import { Composer, type PutBack } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
 import type { PlanWait } from './components/PlanCard.js';
+import { ConversationMenu } from './components/ConversationMenu.js';
 import { FullscreenSheet } from './components/FullscreenSheet.js';
 import type { FullscreenContent } from './components/MarkdownView.js';
 import { ModeSheet } from './components/ModeSheet.js';
@@ -111,6 +128,7 @@ import { TeamNote } from './components/TeamNote.js';
 import { TeamsSheet } from './components/TeamsSheet.js';
 import { ThreadDrawer } from './components/ThreadDrawer.js';
 import { TopBar } from './components/TopBar.js';
+import { WaitingLine } from './components/WaitingLine.js';
 import { WorkSheet } from './components/WorkSheet.js';
 import { WorkStepDetails } from './components/WorkStepDetails.js';
 
@@ -291,6 +309,8 @@ export function App() {
   const [accessFailed, setAccessFailed] = useState(false);
   const [usage, setUsage] = useState<UsageOverview | null>(null);
   const [planWait, setPlanWait] = useState<PlanWait | null>(null);
+  const [waiting, setWaiting] = useState<WaitingMessage | null>(null);
+  const waitingAskRef = useRef(0);
   /** Counts up to load the open conversation again and to follow it from there. */
   const [reloadCount, setReloadCount] = useState(0);
   const reloadThread = useCallback(() => setReloadCount((n) => n + 1), []);
@@ -311,10 +331,16 @@ export function App() {
         : defaultRelaySteps(selectDefaultAgentsFromHealth(providers)),
     [customRelay, providers]
   );
+  /** Deleted elsewhere while it was open here. It can still be read, and what is sent starts a new one. */
+  const [goneThreadId, setGoneThreadId] = useState<string | null>(null);
+  const gone = goneThreadId !== null && goneThreadId === activeThreadId;
+  /** Whose text is in the message box. Null for the next new conversation. */
+  const draftThreadId = gone ? null : activeThreadId;
   /** For a conversation that does not exist yet. Every new one starts with chat only. */
   const [newChoices, setNewChoices] = useState<ConversationChoices>({ ...NEW_CONVERSATION });
   const [newTeam, setNewTeam] = useState<ThreadTeam | null>(null);
   const [draft, setDraft] = useState<string>(() => readDraft(activeThreadId));
+  const [putBack, setPutBack] = useState<PutBack | null>(null);
   const [sending, setSending] = useState(false);
   const [createdThreadId, setCreatedThreadId] = useState<string | null>(null);
 
@@ -322,10 +348,15 @@ export function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [found, setFound] = useState<FoundMessage | null>(null);
+  const savedThreads = useSavedThreads(
+    threads.length > 0 && (connectionState === 'offline' || connectionState === 'unreachable'),
+    drawerOpen
+  );
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
-  /** Open with the combination to save, or null for the list. */
-  const [teamsSheet, setTeamsSheet] = useState<{ from: TeamSettings | null } | null>(null);
+  const teamsSheet = useTeamsSheet();
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
   const [briefSaving, setBriefSaving] = useState(false);
   const [previousBrief, setPreviousBrief] = useState<{ threadId: string; briefMd: string } | null>(
@@ -336,6 +367,19 @@ export function App() {
   const [workOpen, setWorkOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [fullscreenItem, setFullscreenItem] = useState<FullscreenContent | null>(null);
+  // Above everything else that follows the history, so that the address is right by then.
+  usePanelHistory({
+    drawer: { open: drawerOpen, close: closeDrawer },
+    menu: { open: menuOpen, close: () => setMenuOpen(false) },
+    mode: { open: modeSheetOpen, close: () => setModeSheetOpen(false) },
+    access: { open: accessSheetOpen, close: () => setAccessSheetOpen(false) },
+    ...teamsSheet.panels,
+    brief: { open: briefSheetOpen, close: () => setBriefSheetOpen(false) },
+    profiles: { open: profileSheetOpen, close: () => setProfileSheetOpen(false) },
+    settings: { open: settingsOpen, close: () => setSettingsOpen(false) },
+    work: { open: workOpen, close: () => setWorkOpen(false) },
+    details: { open: fullscreenItem !== null, close: () => setFullscreenItem(null) },
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
   const [shellUpdateAvailable, setShellUpdateAvailable] = useState(false);
@@ -344,6 +388,7 @@ export function App() {
   /** Deleted here. A list that is on its way, or saved on this device, may still have them. */
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const activeThreadIdRef = useRef(activeThreadId);
+  const draftThreadIdRef = useRef(draftThreadId);
   const agentSelectionLockedRef = useRef(false);
   const healthDefaultsAppliedRef = useRef(false);
   const escalateLockRef = useRef(false);
@@ -373,6 +418,7 @@ export function App() {
   const providersRef = useRef<ProviderHealth[]>([]);
   providersRef.current = providers;
   activeThreadIdRef.current = activeThreadId;
+  draftThreadIdRef.current = draftThreadId;
   latestSeqRef.current = latestSeq;
   sendingRef.current = sending;
   const canUseLiveSession = Boolean(authStatus?.authenticated);
@@ -389,9 +435,16 @@ export function App() {
   });
 
   const pushToast = useCallback(
-    (message: string, opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }) => {
+    (
+      message: string,
+      opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number; once?: boolean }
+    ) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, actionLabel: opts?.actionLabel, onAction: opts?.onAction }]);
+      setToasts((prev) =>
+        opts?.once && prev.some((t) => t.message === message)
+          ? prev
+          : [...prev.slice(-3), { id, message, actionLabel: opts?.actionLabel, onAction: opts?.onAction }]
+      );
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, opts?.durationMs ?? 3500);
@@ -399,17 +452,17 @@ export function App() {
     []
   );
 
+  /** Both the reply to a new message and the live events can bring the same notice. */
+  const showNotice = useCallback(
+    (message: string) => pushToast(message, { durationMs: 6000, once: true }),
+    [pushToast]
+  );
+
   // Sync URL with History API
   const navigateToThread = useCallback((threadId: string | null, replace = false) => {
     setActiveThreadId(threadId);
-    const targetPath = threadId ? `/t/${encodeURIComponent(threadId)}` : '/';
-    if (window.location.pathname !== targetPath) {
-      if (replace) {
-        window.history.replaceState(null, '', targetPath);
-      } else {
-        window.history.pushState(null, '', targetPath);
-      }
-    }
+    setFound(null);
+    goToPath(threadId ? `/t/${encodeURIComponent(threadId)}` : '/', replace);
   }, []);
 
   // Theme application
@@ -573,7 +626,10 @@ export function App() {
     });
 
     const onPopState = () => {
-      setActiveThreadId(parseThreadIdFromPath(window.location.pathname));
+      const threadId = parseThreadIdFromPath(window.location.pathname);
+      // Closing a panel goes back as well, and stays in the same conversation.
+      setFound((current) => (current?.threadId === threadId ? current : null));
+      setActiveThreadId(threadId);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -603,9 +659,9 @@ export function App() {
   const handleDraftChange = useCallback(
     (value: string) => {
       setDraft(value);
-      writeDraft(activeThreadId, value);
+      writeDraft(draftThreadId, value);
     },
-    [activeThreadId]
+    [draftThreadId]
   );
 
   // Initial Auth + QR Fragment Exchange
@@ -913,9 +969,52 @@ export function App() {
     [pushToast]
   );
 
-  // Load active thread snapshot
+  /** False when nothing was typed there. */
+  const moveTextToNew = useCallback((threadId: string): boolean => {
+    const typed = readDraft(threadId);
+    if (!typed.trim()) return false;
+    const waiting = readDraft(null);
+    writeDraft(null, waiting.trim() ? `${waiting}\n\n${typed}` : typed);
+    writeDraft(threadId, '');
+    if (draftThreadIdRef.current === null) setDraft(readDraft(null));
+    return true;
+  }, []);
+
+  const handleThreadGone = useCallback(
+    (threadId: string) => {
+      void removeCachedThreadSnapshot(threadId);
+      void refreshThreads();
+      if (shownThreadIdRef.current === threadId) {
+        staleSnapshotRef.current = false;
+        setServingOfflineCache(false);
+        setConnectionState('connected');
+        setPlanWait(null);
+        setRuns((prev) =>
+          prev.map((r) => (isRunActive(r.status) ? { ...r, status: 'aborted' } : r))
+        );
+        setMessages((prev) =>
+          prev.map((m) => (m.status === 'streaming' ? { ...m, status: 'aborted' } : m))
+        );
+        setGoneThreadId(threadId);
+        // From here on the box is the one of the next conversation, so its text outlives this page.
+        moveTextToNew(threadId);
+        setDraft(readDraft(null));
+        return;
+      }
+      if (activeThreadIdRef.current === threadId) navigateToThread(null, true);
+      pushToast(
+        moveTextToNew(threadId)
+          ? 'This conversation was deleted. What you typed there waits in a new one.'
+          : 'This conversation was deleted.',
+        { durationMs: 6000 }
+      );
+    },
+    [moveTextToNew, navigateToThread, pushToast, refreshThreads]
+  );
+
+  // Load active thread snapshot. Resolves to null when there is nothing to follow.
   const loadThreadSnapshot = useCallback(
-    async (threadId: string, stillWanted: () => boolean): Promise<number> => {
+    async (threadId: string, stillWanted: () => boolean): Promise<number | null> => {
       let answered = false;
       const showSaved = async (): Promise<boolean> => {
         const cached = await loadCachedThreadSnapshot(threadId);
@@ -924,6 +1023,7 @@ export function App() {
         shownThreadIdRef.current = threadId;
         latestSeqRef.current = cached.latestSeq;
         setPlanWait(null);
+        setWaiting(null);
         setThreadLoad('ready');
         const untold = untoldTeamRef.current;
         const thread =
@@ -965,6 +1065,7 @@ export function App() {
         setLatestSeq(data.latestSeq);
         showSetup(data.thread);
         setPlanWait(data.planWaiting ?? null);
+        setWaiting(data.waiting ?? null);
         setServingOfflineCache(false);
 
         readUpToRef.current = { threadId, seq: data.latestSeq };
@@ -980,8 +1081,9 @@ export function App() {
       } catch (err) {
         if (!stillWanted()) return 0;
         if (err instanceof ApiClientError && err.status === 404) {
-          navigateToThread(null, true);
-          return 0;
+          answered = true;
+          handleThreadGone(threadId);
+          return null;
         }
         // Whatever is on screen by now is newer than the copy on this device.
         if (shownThreadIdRef.current === threadId) return latestSeqRef.current;
@@ -995,7 +1097,7 @@ export function App() {
         window.clearTimeout(early);
       }
     },
-    [navigateToThread, showSetup, tellTeam]
+    [handleThreadGone, showSetup, tellTeam]
   );
 
   /** The message is out, so its text no longer waits in the prompt box. */
@@ -1058,6 +1160,8 @@ export function App() {
           const run = p.run as RunRecord | undefined;
           const promptMessage = readRunPromptMessage(p);
           const routeDecision = parseRouteDecision(p.routeDecision);
+          // Something new in an archived conversation brings it back to the list.
+          setActiveThread((prev) => (prev?.archived ? { ...prev, archived: false } : prev));
           if (run) {
             const normalized = normalizeRunRecord(run);
             const nextRun =
@@ -1344,9 +1448,23 @@ export function App() {
           break;
         }
 
+        case 'waiting.updated': {
+          const asked = (waitingAskRef.current += 1);
+          void api
+            .getWaiting(ev.threadId)
+            .then((res) => {
+              const isNewest = waitingAskRef.current === asked;
+              if (isNewest && activeThreadIdRef.current === ev.threadId) setWaiting(res.waiting);
+            })
+            .catch(() => {
+              // The line is right again when the conversation is loaded the next time.
+            });
+          break;
+        }
+
         case 'run.notice': {
           if (typeof p.message === 'string') {
-            pushToast(p.message);
+            showNotice(p.message);
           }
           break;
         }
@@ -1396,15 +1514,17 @@ export function App() {
             setWorkItems((prev) => [...prev.filter((item) => item.runId !== runId), ...items]);
           }
           setPlanWait(
-            waiting && typeof p.deadlineMs === 'number'
+            waiting
               ? {
                   runId,
-                  deadlineMs: p.deadlineMs,
+                  deadlineMs: typeof p.deadlineMs === 'number' ? p.deadlineMs : null,
                   participants: p.participants as ProviderId[] | undefined,
                 }
               : null
           );
-          if (!waiting && p.by === 'timeout') {
+          // The list says who waits for the owner, also for the conversation that is open.
+          void refreshThreads();
+          if (!waiting && p.by === 'timeout' && !typedAtPlan(readPlanDraft(runId))) {
             const { questions } = (p.plan ?? {}) as Partial<TeamPlan>;
             pushToast(
               questions?.length
@@ -1451,7 +1571,7 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread, showSetup]
+    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread, showNotice, showSetup]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle
@@ -1473,6 +1593,7 @@ export function App() {
       setLatestSeq(0);
       setCustomRelay([]);
       setPlanWait(null);
+      setWaiting(null);
       setThreadLoad((prev) =>
         !canViewApp || !activeThreadId ? 'ready' : prev === 'failed' && !opened ? prev : 'loading'
       );
@@ -1493,7 +1614,7 @@ export function App() {
     // could replace newer text with older text, so a reload closes it and opens a new one.
     const stillWanted = () => !cancelled && activeThreadIdRef.current === activeThreadId;
     void loadThreadSnapshot(activeThreadId, stillWanted).then((snapshotSeq) => {
-      if (!stillWanted() || !canUseLiveSession) return;
+      if (snapshotSeq === null || !stillWanted() || !canUseLiveSession) return;
       stream = new ThreadEventStream({
         threadId: activeThreadId,
         initialSeq: snapshotSeq,
@@ -1528,7 +1649,7 @@ export function App() {
 
   // Keeps the copy on this device up to date, for when the Mac cannot be reached.
   useEffect(() => {
-    if (!canUseLiveSession || !activeThread || activeThread.id !== activeThreadId) return;
+    if (!canUseLiveSession || gone || !activeThread || activeThread.id !== activeThreadId) return;
     if (shownThreadIdRef.current !== activeThreadId || staleSnapshotRef.current) return;
     // Without its messages it would look like a conversation that never began.
     if (messages.length === 0) return;
@@ -1556,6 +1677,7 @@ export function App() {
     };
   }, [
     canUseLiveSession,
+    gone,
     activeThreadId,
     activeThread,
     runs,
@@ -1645,6 +1767,10 @@ export function App() {
     return current;
   }, [runs]);
   activeRunRef.current = activeRun;
+  const lastRun = runs.reduce<RunRecord | null>(
+    (last, run) => (last && last.startedAt > run.startedAt ? last : run),
+    null
+  );
 
   // What was on screen when a run ended counts as read, with the events that follow its end.
   const readableSeq =
@@ -1697,16 +1823,16 @@ export function App() {
   const savedTeams = useSavedTeams({
     live: canUseLiveSession,
     allowed: canViewApp,
-    shown: modeSheetOpen || teamsSheet !== null || !activeThreadId,
+    shown: modeSheetOpen || teamsSheet.open || !activeThreadId,
     onToast: pushToast,
   });
 
   // A team chosen on the start screen waits there no longer when another conversation is opened.
   useEffect(() => {
-    if (!activeThreadId || !newTeam) return;
+    if (!draftThreadId || !newTeam) return;
     setNewTeam(null);
     setNewChoices({ ...NEW_CONVERSATION });
-  }, [activeThreadId, newTeam]);
+  }, [draftThreadId, newTeam]);
 
   // Actions
 
@@ -1723,7 +1849,7 @@ export function App() {
       councilConfig?: CouncilConfig;
       relayConfig?: RelayStepConfig[];
     }) => {
-      if (!activeThreadId) return;
+      if (!activeThreadId || gone) return;
       try {
         await tellTeam(activeThreadId);
         const updated = await api.updateThread(activeThreadId, patch);
@@ -1732,20 +1858,21 @@ export function App() {
         // Non-fatal
       }
     },
-    [activeThreadId, showThread, tellTeam]
+    [activeThreadId, gone, showThread, tellTeam]
   );
 
   const currentThread =
     activeThread?.id === activeThreadId
       ? activeThread
       : (threads.find((t) => t.id === activeThreadId) ?? null);
-  const choices = activeThreadId ? readChoices(currentThread) : newChoices;
+  const choices = activeThreadId && !gone ? readChoices(currentThread) : newChoices;
   const choicesLoading = Boolean(activeThreadId) && !currentThread;
-  const teamNow = activeThreadId ? (currentThread?.team ?? null) : newTeam;
+  const teamNow = draftThreadId ? (currentThread?.team ?? null) : newTeam;
   teamNowRef.current = teamNow;
 
-  const changeChoices = (patch: ChoicePatch, onFail?: () => void) => {
-    if (!activeThreadId) {
+  const changeChoices = (wanted: ChoicePatch, onFail?: () => void) => {
+    const patch = withFolderChange(wanted, choices);
+    if (!activeThreadId || gone) {
       setNewChoices((prev) => readChoices({ ...prev, ...patch }));
       if (patch.team !== undefined) setNewTeam(patch.team);
       return;
@@ -1789,7 +1916,7 @@ export function App() {
 
   const showLocal = (setup: Omit<TeamSetup, 'webAccess' | 'workspaceId'>) => {
     setIntent(setup.intent);
-    if (activeThreadId) writeStoredIntent(activeThreadId, setup.intent);
+    if (draftThreadId) writeStoredIntent(draftThreadId, setup.intent);
     setSelectedAgents(setup.agents);
     setQuality(setup.quality);
     setCouncilConfig(setup.councilConfig);
@@ -1844,7 +1971,7 @@ export function App() {
       : intent === 'relay'
         ? [...new Set(relayConfig.map((step) => step.agentId))]
         : intent === 'single'
-          ? chosenAgents.slice(0, 1)
+          ? (teamNow ? selectedAgents : chosenAgents).slice(0, 1)
           : chosenAgents);
   const setup: TeamSetup = {
     intent,
@@ -1856,6 +1983,15 @@ export function App() {
     workspaceId: choices.workspaceId,
   };
   const teamChanged = teamNow !== null && isChanged(teamNow, setup);
+  // Said only once: below for a single agent, and by the last answer when it did without the same one.
+  const teamAbsent =
+    mentionOverride || intent === 'single'
+      ? null
+      : describeAbsent(
+          intent === 'relay' ? nextAgents : selectedAgents,
+          providers,
+          lastRun ? readRunRouteDecision(lastRun)?.leftOut : undefined
+        );
   const chosenProject = findProject(access, choices.workspaceId);
   const accessIneffective =
     access !== null &&
@@ -1920,9 +2056,9 @@ export function App() {
 
   const handleTeamSaved = (team: SavedTeam, isNew: boolean) => {
     const usesIt = teamNow?.id === team.id;
-    if (teamsSheet?.from || (usesIt && !teamChanged)) applyTeam(team);
+    if (teamsSheet.from || (usesIt && !teamChanged)) applyTeam(team);
     pushToast(
-      teamsSheet?.from
+      teamsSheet.from
         ? `Saved. This conversation uses “${team.name}”.`
         : usesIt
           ? teamChanged
@@ -1946,28 +2082,39 @@ export function App() {
     setLatestSeq(0);
   };
 
-  const handleCreateThread = async (profileId: string | null) => {
+  /** Creates a conversation and opens it. `text` moves along from the empty screen. */
+  const openNewThread = async (profileId: string | null, text = ''): Promise<ThreadRecord> => {
     // A team belongs to its conversation. The next one starts plain, or with a team of its own.
-    const plain = Boolean(activeThreadId && teamNow);
+    const plain = Boolean(draftThreadId && teamNow);
+    const thread = await api.createThread({
+      ...(plain
+        ? { defaultAgents: selectDefaultAgentsFromHealth(providers) }
+        : {
+            defaultAgents: selectedAgents,
+            defaultMode: mode,
+            defaultQuality: quality,
+            councilConfig,
+            relayConfig: customRelay,
+          }),
+      profileId,
+      ...(draftThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam }),
+    });
+    setNewChoices({ ...NEW_CONVERSATION });
+    setNewTeam(null);
+    showCreatedThread(thread);
+    writeStoredIntent(thread.id, plain ? 'auto' : intent);
+    if (text) {
+      writeDraft(thread.id, text);
+      writeDraft(null, '');
+      setCreatedThreadId(thread.id);
+    }
+    navigateToThread(thread.id);
+    return thread;
+  };
+
+  const handleCreateThread = async (profileId: string | null) => {
     try {
-      const thread = await api.createThread({
-        ...(plain
-          ? { defaultAgents: selectDefaultAgentsFromHealth(providers) }
-          : {
-              defaultAgents: selectedAgents,
-              defaultMode: mode,
-              defaultQuality: quality,
-              councilConfig,
-              relayConfig: customRelay,
-            }),
-        profileId,
-        ...(activeThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam }),
-      });
-      setNewChoices({ ...NEW_CONVERSATION });
-      setNewTeam(null);
-      showCreatedThread(thread);
-      writeStoredIntent(thread.id, plain ? 'auto' : intent);
-      navigateToThread(thread.id);
+      await openNewThread(profileId);
       await refreshThreads();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not start a conversation. Try again.');
@@ -1979,7 +2126,199 @@ export function App() {
     const saved = readDraft(threadId);
     const next = !saved.trim() || saved === text ? text : `${text}\n\n${saved}`;
     writeDraft(threadId, next);
-    if (activeThreadIdRef.current === threadId) setDraft(next);
+    if (draftThreadIdRef.current === threadId) setDraft(next);
+  };
+
+  /** The message with everything that is chosen for it in the message box. */
+  const startInputFor = (prompt: string, pictures: AttachmentInput[]): StartRunInput => {
+    const attachments = pictures.length > 0 ? pictures : undefined;
+    if (intent === 'auto') return { prompt, routing: 'auto', quality, attachments };
+    if (intent === 'team') {
+      const readyAgents = listReadyProviders(providers);
+      return {
+        prompt,
+        routing: 'manual',
+        mode: 'collaborate',
+        selectedAgents: teamNow || readyAgents.length === 0 ? selectedAgents : readyAgents,
+        quality,
+        attachments,
+      };
+    }
+    if (intent === 'single') {
+      return {
+        prompt,
+        routing: 'manual',
+        mode: 'parallel',
+        selectedAgents: (teamNow ? selectedAgents : chosenAgents).slice(0, 1),
+        quality,
+        attachments,
+      };
+    }
+    return {
+      prompt,
+      routing: 'manual',
+      // With a team the Mac hears of everybody, and says who is missing.
+      selectedAgents: teamNow && !mentionOverride && mode !== 'relay' ? selectedAgents : nextAgents,
+      mode,
+      quality,
+      councilConfig: mode === 'council' ? councilConfig : undefined,
+      relayConfig:
+        mode === 'relay'
+          ? relayConfig.map((step, i) => ({ ...step, role: step.role.trim() || `Step ${i + 1}` }))
+          : undefined,
+      attachments,
+    };
+  };
+
+  /** Fills the message box with a text and what was chosen for it, to be changed and sent. */
+  const putIntoBox = (text: string, chosen: BoxChoices | null, boxFiles: BoxFile[]) => {
+    if (chosen) {
+      agentSelectionLockedRef.current = true;
+      const team = chosen.team ?? null;
+      const agents = team || showsAgentPicker(chosen.intent) ? chosen.agents : selectedAgents;
+      const { webAccess } = chosen;
+      const folderGone = access !== null && !access.projects.some((p) => p.id === chosen.workspaceId);
+      const workspaceId = folderGone ? null : chosen.workspaceId;
+      showLocal({
+        intent: chosen.intent,
+        agents,
+        quality: chosen.quality,
+        councilConfig: chosen.councilConfig ?? councilConfig,
+        relayConfig: chosen.relayConfig ?? customRelay,
+      });
+      changeChoices({
+        defaultMode: intentToRunMode(chosen.intent),
+        defaultQuality: chosen.quality,
+        ...(agents === chosen.agents ? { defaultAgents: agents } : {}),
+        ...(chosen.councilConfig ? { councilConfig: chosen.councilConfig } : {}),
+        ...(chosen.relayConfig ? { relayConfig: chosen.relayConfig } : {}),
+        ...(webAccess !== choices.webAccess ? { webAccess } : {}),
+        ...(workspaceId !== choices.workspaceId ? { workspaceId } : {}),
+        ...(team || teamNow ? { team } : {}),
+      });
+    }
+    setPutBack({ threadId: activeThreadId, text, files: boxFiles });
+  };
+
+  const handleChangeMessage = async (message: MessageRecord, run: RunRecord | null) => {
+    const sent = pictures.filter((p) => p.messageId === message.id);
+    const loaded = await loadSentFiles(sent).catch(() => {
+      pushToast('The pictures and files could not be loaded. Add them again before you send it.');
+      return [];
+    });
+    if (activeThreadIdRef.current !== message.threadId) return;
+    putIntoBox(message.content, run && choicesOfRun(run), loaded);
+  };
+
+  /** Like `startInputFor`, with agents that cannot answer now but may be able to by then. */
+  const laterInputFor = (text: string, pictures: AttachmentInput[]) => {
+    const { prompt, ...input } = startInputFor(text, pictures);
+    const setUp = listAvailableAgents(providers);
+    if (intent === 'team' && !teamNow) input.selectedAgents = setUp;
+    if (intent === 'relay' && relayConfig.length === 0) {
+      input.selectedAgents = setUp;
+      input.relayConfig = defaultRelaySteps(setUp);
+    }
+    return { ...input, content: prompt };
+  };
+  const limitedAgents = agentsAtLimit(laterInputFor(draft, []), providers);
+
+  const laterRef = useRef({ signature: '', id: '' });
+  const handleSendLater = async (
+    text: string,
+    pictures: AttachmentInput[],
+    waitsFor: WaitsFor
+  ): Promise<boolean> => {
+    const message = { ...laterInputFor(text, pictures), waitsFor, agents: waitsFor === 'agents' ? limitedAgents : [] };
+    const typed = draft;
+    try {
+      // What was just switched off must be off before the message is left with what is allowed now.
+      if (savingChoicesRef.current && !(await savingChoicesRef.current)) return false;
+      const threadId = draftThreadId ?? (await openNewThread(null, typed)).id;
+      if (!(await tellTeam(threadId))) {
+        reloadThread();
+        return false;
+      }
+      // The same message left again keeps its id, so the Mac never sends it twice.
+      const signature = JSON.stringify([threadId, message]);
+      if (laterRef.current.signature !== signature) {
+        laterRef.current = { signature, id: generateIdempotencyKey() };
+      }
+      const left = (await api.leaveForLater(threadId, { ...message, id: laterRef.current.id })).waiting;
+      laterRef.current = { signature: '', id: '' };
+      if (waitsFor === 'agents' && readDraft(threadId) === typed) {
+        writeDraft(threadId, '');
+        if (activeThreadIdRef.current === threadId) setDraft('');
+      }
+      if (activeThreadIdRef.current === threadId) setWaiting(left);
+      if (!draftThreadId) void refreshThreads();
+      return true;
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not keep your message for later. Try again.', {
+        durationMs: 6000,
+      });
+      return false;
+    }
+  };
+
+  /** Takes the waiting message away. `then` gets it as it was left. */
+  const takeWaiting = async (then: (putItBack: () => void) => void) => {
+    if (!waiting || !activeThreadId) return;
+    try {
+      const { message } = await api.takeWaiting(activeThreadId, waiting.id);
+      if (activeThreadIdRef.current !== activeThreadId) return;
+      setWaiting(null);
+      then(() =>
+        putIntoBox(
+          message.content,
+          {
+            intent: intentOfMessage(message),
+            agents: message.selectedAgents ?? selectedAgents,
+            quality: message.quality ?? quality,
+            councilConfig: message.councilConfig && { ...councilConfig, ...message.councilConfig },
+            relayConfig: message.relayConfig,
+            team: message.team ?? null,
+            ...choices,
+          },
+          (message.attachments ?? []).map(toBoxFile)
+        )
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not change that. Try again.');
+      if (err instanceof ApiClientError && err.status === 409) reloadThread();
+    }
+  };
+
+  /** One more agent answers the question of a run, next to the others. */
+  const askBeside = (runId: string, agentId: ProviderId) =>
+    void api
+      .addAgentToRun(runId, agentId)
+      .then(() => pushToast(`Asking ${AGENT_META[agentId].name}…`))
+      .catch((err) =>
+        pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
+      );
+
+  /** Tries a run again, or asks its question of one other agent. */
+  const handleAskAgain = async (runId: string, agentId?: ProviderId) => {
+    try {
+      const run = normalizeRunRecord((await api.askAgain(runId, agentId)).run);
+      if (activeThreadIdRef.current !== run.threadId) return;
+      setRuns((prev) =>
+        prev.some((r) => r.id === run.id)
+          ? prev.map((r) => (r.id === run.id ? { ...r, ...run } : r))
+          : [...prev, run]
+      );
+      pushToast(agentId ? `Asking ${AGENT_META[agentId].name}…` : 'Trying again…');
+    } catch (err) {
+      pushToast(
+        err instanceof ApiClientError && err.actionHint
+          ? `${err.message} — ${err.actionHint}`
+          : err instanceof Error
+            ? err.message
+            : 'Could not ask again. Try once more.',
+        { durationMs: 6000 }
+      );
+    }
   };
 
   const handleSend = async (prompt: string, attachments: AttachmentInput[]): Promise<boolean> => {
@@ -1988,9 +2327,10 @@ export function App() {
       return false;
     }
     setSending(true);
+    setFound(null);
     // Set right away: opening the new conversation already asks whether this text is on its way.
     sendingRef.current = true;
-    let targetThreadId = activeThreadId;
+    let targetThreadId = draftThreadId;
     // The saved copy stays until the message is out. The box is free for the next thought.
     const text = draft;
     setDraft('');
@@ -2036,50 +2376,7 @@ export function App() {
         reloadThread();
         return false;
       }
-      const readyAgents = listReadyProviders(providers);
-      const startInput =
-        intent === 'auto'
-          ? {
-              prompt,
-              routing: 'auto' as const,
-              quality,
-              attachments: attachments.length > 0 ? attachments : undefined,
-            }
-          : intent === 'team'
-            ? {
-                prompt,
-                routing: 'manual' as const,
-                mode: 'collaborate' as const,
-                selectedAgents: teamNow || readyAgents.length === 0 ? selectedAgents : readyAgents,
-                quality,
-                attachments: attachments.length > 0 ? attachments : undefined,
-              }
-            : intent === 'single'
-              ? {
-                  prompt,
-                  routing: 'manual' as const,
-                  mode: 'parallel' as const,
-                  selectedAgents: (teamNow ? selectedAgents : chosenAgents).slice(0, 1),
-                  quality,
-                  attachments: attachments.length > 0 ? attachments : undefined,
-                }
-              : {
-                  prompt,
-                  routing: 'manual' as const,
-                  // With a team the Mac says who of it is missing.
-                  selectedAgents: teamNow && !mentionOverride && mode !== 'relay' ? selectedAgents : nextAgents,
-                  mode,
-                  quality,
-                  councilConfig: mode === 'council' ? councilConfig : undefined,
-                  relayConfig:
-                    mode === 'relay'
-                      ? relayConfig.map((step, i) => ({
-                          ...step,
-                          role: step.role.trim() || `Step ${i + 1}`,
-                        }))
-                      : undefined,
-                  attachments: attachments.length > 0 ? attachments : undefined,
-                };
+      const startInput = startInputFor(prompt, attachments);
 
       // The same message tried again keeps its key, so the Mac never answers it twice.
       const signature = JSON.stringify([targetThreadId, startInput]);
@@ -2102,6 +2399,8 @@ export function App() {
 
       sentRef.current = null;
       forgetSentText(sent);
+      // The first events of a new conversation can be over before it is open.
+      res.notices?.forEach((notice) => showNotice(notice));
       // The owner may be reading another conversation by now.
       if (activeThreadIdRef.current !== sent.threadId) return true;
 
@@ -2118,7 +2417,9 @@ export function App() {
         return true;
       }
       keepUnsentText(targetThreadId, text);
-      if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
+      if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
+        handleThreadGone(targetThreadId);
+      } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
         pushToast('An answer is already being written here. Send this when it is done.');
         if (activeThreadIdRef.current === targetThreadId) reloadThread();
       } else if (err instanceof ApiClientError) {
@@ -2162,13 +2463,27 @@ export function App() {
     }
   };
 
-  const handleDecidePlan = async (runId: string, decision: PlanDecision) => {
+  const handleHoldPlan = async (runId: string, asked: boolean) => {
+    try {
+      await api.holdPlan(runId);
+      setPlanWait((prev) => (prev?.runId === runId ? { ...prev, deadlineMs: null } : prev));
+    } catch (err) {
+      // The clock is still there to see, and typing on tries again.
+      if (!asked) return;
+      pushToast(err instanceof Error ? err.message : 'Could not do that. Try again.');
+      if (err instanceof ApiClientError && err.status === 409) reloadThread();
+    }
+  };
+
+  const handleDecidePlan = async (runId: string, decision: PlanDecision): Promise<boolean> => {
     try {
       await api.decidePlan(runId, decision);
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not send your answer. Try again.');
       // The plan may have been answered elsewhere, or the time was up.
       if (err instanceof ApiClientError && err.status === 409) reloadThread();
+      return false;
     }
   };
 
@@ -2202,11 +2517,16 @@ export function App() {
     (threadId: string, leaving = false) => {
       window.clearTimeout(pendingDeleteTimers.current.get(threadId));
       pendingDeleteTimers.current.delete(threadId);
-      void api.deleteThread(threadId, leaving).catch((err: unknown) => {
-        if (err instanceof ApiClientError && err.status === 404) return;
-        deletedIdsRef.current.delete(threadId);
-        void refreshThreads();
-      });
+      void api
+        .deleteThread(threadId, leaving)
+        .catch((err: unknown) => {
+          if (!(err instanceof ApiClientError && err.status === 404)) throw err;
+        })
+        .then(() => removeCachedThreadSnapshot(threadId))
+        .catch(() => {
+          deletedIdsRef.current.delete(threadId);
+          void refreshThreads();
+        });
     },
     [refreshThreads]
   );
@@ -2225,7 +2545,57 @@ export function App() {
     };
   }, [deleteNow]);
 
-  const handleDeleteThreadWithUndo = (thread: ThreadSummary) => {
+  const openFound = (threadId: string, hit: SearchHit | null, terms: string[]) => {
+    navigateToThread(threadId);
+    if (hit) setFound({ threadId, messageId: hit.messageId, terms });
+  };
+
+  const changeThread = async (
+    threadId: string,
+    patch: { title?: string; pinned?: boolean; archived?: boolean }
+  ): Promise<boolean> => {
+    try {
+      showThread(await api.updateThread(threadId, patch));
+      void refreshThreads();
+      return true;
+    } catch {
+      pushToast('Could not save that. Nothing was changed.');
+      return false;
+    }
+  };
+
+  const handleArchiveThread = async ({ id, title, archived }: ThreadRecord) => {
+    if (archived) {
+      if (await changeThread(id, { archived: false })) pushToast('It is back in the list.');
+      return;
+    }
+    const isWorking =
+      isRunActive(threads.find((t) => t.id === id)?.activeRunStatus) ||
+      (activeRun !== null && id === activeThreadId);
+    if (isWorking) {
+      pushToast('Agents are still at work here. Archive it when they are done.');
+      return;
+    }
+    if (!(await changeThread(id, { archived: true }))) return;
+    if (activeThreadIdRef.current === id) navigateToThread(null);
+    pushToast(`Archived "${title || 'Untitled conversation'}"`, {
+      durationMs: 5000,
+      actionLabel: 'Undo',
+      onAction: () => void changeThread(id, { archived: false }),
+    });
+  };
+
+  const handleSaveAsFile = async ({ id, title }: ThreadRecord) => {
+    try {
+      if (await saveConversation(id, title)) pushToast('Saved in your downloads');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not save it. Try again.');
+    }
+  };
+
+  const handleDeleteThreadWithUndo = (thread: ThreadRecord) => {
+    /** Not there when it is archived. */
+    const listed = threads.find((t) => t.id === thread.id);
     // Remove optimistically for 5s Undo window before committing DELETE
     deletedIdsRef.current.add(thread.id);
     setThreads((prev) => prev.filter((t) => t.id !== thread.id));
@@ -2248,7 +2618,9 @@ export function App() {
         window.clearTimeout(t);
         pendingDeleteTimers.current.delete(thread.id);
         deletedIdsRef.current.delete(thread.id);
-        setThreads((prev) => (prev.some((x) => x.id === thread.id) ? prev : [thread, ...prev]));
+        setThreads((prev) =>
+          listed && !prev.some((t) => t.id === listed.id) ? [listed, ...prev] : [...prev]
+        );
         pushToast('It is back.');
       },
     });
@@ -2293,6 +2665,10 @@ export function App() {
   const handleApplyBriefPatch = async (briefPatch: string) => {
     if (!activeThreadId) return;
     const prev = activeThread?.briefMd ?? '';
+    if (briefHas(prev, briefPatch)) {
+      pushToast('The Room Brief already says this.');
+      return;
+    }
     const merged = prev.trim()
       ? `${prev.trim()}\n\n${briefPatch.trim()}`
       : briefPatch.trim();
@@ -2322,7 +2698,8 @@ export function App() {
       setMessages((prev) => prev.map((m) => (m.id === messageId ? message : m)));
       if (briefMd !== undefined) {
         setActiveThread((prev) => (prev?.id === message.threadId ? { ...prev, briefMd } : prev));
-        offerBriefUndo(message.threadId, previousBriefMd ?? '');
+        if (briefMd === previousBriefMd) pushToast('The Room Brief already says this.');
+        else offerBriefUndo(message.threadId, previousBriefMd ?? '');
       } else {
         pushToast(action === 'another_round' ? 'One more round has started' : 'Sent to the agents');
       }
@@ -2466,27 +2843,18 @@ export function App() {
         open={drawerOpen}
         threads={threads}
         activeThreadId={activeThreadId}
+        saved={savedThreads}
         profiles={profiles}
         providers={providers}
         onClose={closeDrawer}
         onSelectThread={(id) => navigateToThread(id)}
         onCreateThread={(profileId) => void handleCreateThread(profileId)}
-        onPinThread={(t) =>
-          void api
-            .updateThread(t.id, { pinned: !t.pinned })
-            .then(() => refreshThreads())
-            .catch(() => pushToast('Could not save that. Nothing was changed.'))
-        }
-        onRenameThread={(id, title) =>
-          void api
-            .updateThread(id, { title })
-            .then((updated) => {
-              showThread(updated);
-              return refreshThreads();
-            })
-            .catch(() => pushToast('Could not save that. Nothing was changed.'))
-        }
+        online={online && !readOnly}
+        isDeleted={(id) => deletedIdsRef.current.has(id)}
+        onPinThread={(t) => void changeThread(t.id, { pinned: !t.pinned })}
+        onArchiveThread={(t) => void handleArchiveThread(t)}
         onDeleteThread={handleDeleteThreadWithUndo}
+        onOpenFound={openFound}
         onOpenProfiles={() => setProfileSheetOpen(true)}
       />
 
@@ -2498,6 +2866,7 @@ export function App() {
           agentsWorking={online ? countWorking(messages) : 0}
           workElsewhere={online ? workElsewhere : null}
           onOpenDrawer={() => setDrawerOpen(true)}
+          onOpenMenu={currentThread ? () => setMenuOpen(true) : undefined}
           onOpenBrief={() => {
             if (!activeThreadId) {
               pushToast('Ask something first. The brief belongs to a conversation.');
@@ -2557,13 +2926,18 @@ export function App() {
           providers={providers}
           escalatingRunId={escalatingRunId}
           planWait={planWait}
+          found={found?.threadId === activeThreadId ? found : null}
+          briefMd={activeThread?.briefMd}
           onDecidePlan={handleDecidePlan}
+          onHoldPlan={handleHoldPlan}
+          onSendNote={handleSteer}
+          onPutInBox={(text) => keepUnsentText(draftThreadId, text)}
           onStopRun={() => void handleStopRun()}
           teams={savedTeams.teams}
           chosenTeamId={teamNow?.id ?? null}
           access={access}
           onChooseTeam={toggleTeam}
-          onOpenTeams={() => setTeamsSheet({ from: null })}
+          onOpenTeams={() => teamsSheet.show()}
           onApplyPreset={(nextIntent, nextAgents) => {
             if (teamNow) changeChoices({ team: null });
             agentSelectionLockedRef.current = true;
@@ -2607,15 +2981,13 @@ export function App() {
                 pushToast(err instanceof Error ? err.message : 'Could not start that. Try again.')
               )
           }
-          onAddAgentToRun={(runId, agentId) =>
-            void api
-              .addAgentToRun(runId, agentId)
-              .then(() => pushToast(`Asking ${AGENT_META[agentId].name}…`))
-              .catch((err) =>
-                pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
-              )
-          }
+          onAddAgentToRun={askBeside}
           onEscalateToTeam={(runId) => void handleEscalateToTeam(runId)}
+          onTryAgain={(runId) => handleAskAgain(runId)}
+          onChangeMessage={(message, run) => void handleChangeMessage(message, run)}
+          onAskOther={(runId, agentId, how) =>
+            how === 'beside' ? askBeside(runId, agentId) : void handleAskAgain(runId, agentId)
+          }
           onResumeRelay={(runId, action) =>
             void api
               .resumeRelay(runId, action)
@@ -2646,6 +3018,7 @@ export function App() {
             setMessages((prev) =>
               prev.map((m) => (m.id === msgId ? { ...m, starred } : m))
             );
+            if (starred) pushToast('From now on the agents prefer this answer to the others.');
             void api.starMessage(msgId, starred).catch(() => {
               setMessages((prev) =>
                 prev.map((m) => (m.id === msgId ? { ...m, starred: !starred } : m))
@@ -2660,14 +3033,28 @@ export function App() {
         {/* Thumb-Zone Bottom Dock */}
         <section ref={dockRef} className="bottom-dock" aria-label="Write a message">
           <div className="dock-inner">
+            {waiting && (
+              <WaitingLine
+                waiting={waiting}
+                providers={providers}
+                readOnly={readOnly}
+                onChange={() => takeWaiting((putItBack) => putItBack())}
+                onCancel={() =>
+                  takeWaiting((putItBack) =>
+                    pushToast('Your message was cancelled.', {
+                      actionLabel: 'Put it back',
+                      onAction: putItBack,
+                      durationMs: 6000,
+                    })
+                  )
+                }
+              />
+            )}
             {teamNow && !activeRun && (
               <TeamNote
                 name={teamNow.name}
                 changed={teamChanged}
-                absent={describeAbsent(
-                  intent === 'relay' ? relayConfig.map((step) => step.agentId) : selectedAgents,
-                  providers
-                )}
+                absent={teamAbsent}
                 onChangeBack={() => applyTeam(teamNow)}
               />
             )}
@@ -2682,10 +3069,32 @@ export function App() {
               />
             )}
 
+            {!activeRun && (mentionOverride || intent === 'single') && (
+              <AskInstead
+                asked={nextAgents}
+                providers={providers}
+                onAsk={(agent) => {
+                  if (!mentionOverride) handleToggleAgent(agent);
+                  else handleDraftChange(mentionInstead(draft, AGENT_META[agent].name.toLowerCase()));
+                }}
+                onReconnect={handleReconnectProvider}
+              />
+            )}
+
+            {gone && (
+              <div className="attachment-warning" role="status">
+                This conversation was deleted on another device or in another window. You can read it
+                here until you leave it. What you send now starts a new conversation.
+              </div>
+            )}
+
             <Composer
               threadId={activeThreadId}
               createdThreadId={createdThreadId}
+              goneThreadId={goneThreadId}
               draft={draft}
+              putBack={putBack}
+              onPutBackDone={() => setPutBack(null)}
               intent={intent}
               teamName={teamNow?.name}
               quality={quality}
@@ -2707,9 +3116,11 @@ export function App() {
               onOpenModeSheet={() => setModeSheetOpen(true)}
               onSend={handleSend}
               onSteer={handleSteer}
+              agentsAtLimit={limitedAgents}
+              onSendLater={waiting ? undefined : handleSendLater}
               onStopRun={() => void handleStopRun()}
               onReconnectProvider={handleReconnectProvider}
-              onToast={(msg) => pushToast(msg)}
+              onToast={pushToast}
             />
           </div>
         </section>
@@ -2739,7 +3150,7 @@ export function App() {
             }}
             onOpenAll={() => {
               setModeSheetOpen(false);
-              setTeamsSheet({ from: null });
+              teamsSheet.show();
             }}
           >
             {teamNow && (
@@ -2760,7 +3171,7 @@ export function App() {
               className="btn-secondary"
               onClick={() => {
                 setModeSheetOpen(false);
-                setTeamsSheet({ from: teamFromSetup(setup, '', teamNow?.jobs) });
+                teamsSheet.show(teamFromSetup(setup, '', teamNow?.jobs));
               }}
             >
               Save as my team
@@ -2792,17 +3203,15 @@ export function App() {
 
       <TeamsSheet
         {...savedTeams}
-        open={teamsSheet !== null}
-        from={teamsSheet?.from ?? null}
+        sheet={teamsSheet}
         chosenId={teamNow?.id ?? null}
         providers={providers}
         access={access}
         onChoose={(team) => {
           applyTeam(team);
-          setTeamsSheet(null);
+          teamsSheet.close();
         }}
         onSaved={handleTeamSaved}
-        onClose={() => setTeamsSheet(null)}
       />
 
       <AccessSheet
@@ -2857,6 +3266,22 @@ export function App() {
           }
         }}
         onToast={(msg) => pushToast(msg)}
+      />
+
+      <ConversationMenu
+        open={menuOpen && currentThread !== null}
+        thread={currentThread}
+        online={online && !readOnly}
+        onClose={() => setMenuOpen(false)}
+        onRename={(title) => currentThread && void changeThread(currentThread.id, { title })}
+        onPin={() =>
+          currentThread && void changeThread(currentThread.id, { pinned: !currentThread.pinned })
+        }
+        onSave={async () => {
+          if (currentThread) await handleSaveAsFile(currentThread);
+        }}
+        onArchive={() => currentThread && void handleArchiveThread(currentThread)}
+        onDelete={() => currentThread && handleDeleteThreadWithUndo(currentThread)}
       />
 
       <SettingsSheet

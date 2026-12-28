@@ -28,7 +28,7 @@ function loadImage(file: File): Promise<HTMLImageElement> {
   });
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
+export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {

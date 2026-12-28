@@ -8,6 +8,7 @@ import type { AppConfig } from '../config.js';
 import type { PushSubscriptionRecord, Repository } from '../db/repo.js';
 import type { OnRunCompleteContext } from '../hooks/registry.js';
 import type { Logger } from '../logger.js';
+import { describeRunNews, newsLifetimeSeconds } from './run-news.js';
 
 export interface VapidKeyPair {
   publicKey: string;
@@ -34,6 +35,8 @@ export type WebPushSender = (
     keys: { p256dh: string; auth: string };
   },
   payload: string,
+  /** `TTL`: for how many seconds the push service keeps trying to deliver it. */
+  options: { TTL: number },
 ) => Promise<void>;
 
 export interface WebPushServiceDeps {
@@ -45,6 +48,9 @@ export interface WebPushServiceDeps {
   /** Disable auto-generating VAPID keys on disk (for tests). */
   disableDiskVapid?: boolean;
 }
+
+/** For a message that is only of use now, such as a test. */
+const DEFAULT_LIFETIME_SECONDS = 300;
 
 const BLOCKED_HOSTNAME_SUFFIXES = [
   '.local',
@@ -456,29 +462,9 @@ export function buildRunCompletePushPayload(
   unreadCount: number,
 ): LockScreenSafePushPayload {
   const safeUnread = Math.max(1, Math.floor(unreadCount));
-  let body = 'Replies ready — Tap to open';
-
-  if (ctx.status === 'waiting_steer') {
-    body = "Your team's plan is ready to check";
-  } else if (ctx.status === 'paused_on_error') {
-    body = 'Relay paused — Tap to retry';
-  } else if (ctx.hasPendingDecision || ctx.consensus === 'split') {
-    body = 'Council split — Decision needed';
-  } else if (ctx.mode === 'council' && ctx.consensus === 'unanimous') {
-    body = 'Council finished — Consensus reached';
-  } else if (ctx.mode === 'council' && ctx.consensus === 'majority') {
-    body = 'Council finished — Majority consensus';
-  } else if (ctx.mode === 'council') {
-    body = 'Council finished — Synthesis ready';
-  } else if (ctx.status === 'failed') {
-    body = 'Run failed — Tap to inspect';
-  } else if (ctx.status === 'completed_degraded') {
-    body = 'Run finished with partial replies';
-  }
-
   return {
     title: 'AI-Collab',
-    body,
+    body: describeRunNews(ctx),
     url: `/t/${encodeURIComponent(ctx.threadId)}`,
     threadId: ctx.threadId,
     badge: safeUnread,
@@ -516,9 +502,9 @@ export class WebPushService {
 
     this.sender =
       deps.sender ??
-      (async (sub, payload) => {
+      (async (sub, payload, { TTL }) => {
         await webpush.sendNotification(sub, payload, {
-          TTL: 300,
+          TTL,
           agent: this.ssrfAgent,
         });
       });
@@ -553,7 +539,21 @@ export class WebPushService {
     }
     const unreadCount = Math.max(1, this.computeTotalUnreadCount());
     const payload = buildRunCompletePushPayload(ctx, unreadCount);
-    return this.sendToAll(payload);
+    return this.sendToAll(payload, newsLifetimeSeconds(ctx));
+  }
+
+  /** A message that was left for later could not be sent. */
+  async notifyNotSent(threadId: string): Promise<{ sent: number; removed: number }> {
+    const unreadCount = Math.max(1, this.computeTotalUnreadCount());
+    return this.sendToAll({
+      title: 'AI-Collab',
+      body: 'Your message was not sent. Tap to see why.',
+      url: `/t/${encodeURIComponent(threadId)}`,
+      threadId,
+      badge: unreadCount,
+      unreadCount,
+      tag: `ai-collab-thread-${threadId}`,
+    });
   }
 
   /**
@@ -563,6 +563,7 @@ export class WebPushService {
   async sendToSubscription(
     sub: PushSubscriptionRecord,
     serializedPayload: string,
+    lifetimeSeconds = DEFAULT_LIFETIME_SECONDS,
   ): Promise<'sent' | 'removed' | 'failed'> {
     const check = await validatePushEndpointWithDns(sub.endpoint, {
       allowUnresolvableDns: this.usesCustomSender,
@@ -590,6 +591,7 @@ export class WebPushService {
           keys: { p256dh: sub.p256dh, auth: sub.auth },
         },
         serializedPayload,
+        { TTL: lifetimeSeconds },
       );
       return 'sent';
     } catch (err) {
@@ -622,6 +624,7 @@ export class WebPushService {
    */
   async sendToAll(
     payload: LockScreenSafePushPayload,
+    lifetimeSeconds = DEFAULT_LIFETIME_SECONDS,
   ): Promise<{ sent: number; removed: number }> {
     if (!this.vapidKeys && !this.sender) {
       return { sent: 0, removed: 0 };
@@ -649,7 +652,7 @@ export class WebPushService {
 
     await Promise.allSettled(
       subscriptions.map(async (sub) => {
-        const outcome = await this.sendToSubscription(sub, serialized);
+        const outcome = await this.sendToSubscription(sub, serialized, lifetimeSeconds);
         if (outcome === 'sent') {
           sent += 1;
         } else if (outcome === 'removed') {

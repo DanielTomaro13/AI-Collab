@@ -336,6 +336,22 @@ export class DbClient {
     return withImmediateTransaction(this.db, fn);
   }
 
+  /**
+   * Runs `fn` in a transaction that is on the disk when this returns, and not only handed to the
+   * system. For a record that must be there after a power cut, before files are changed.
+   */
+  durably<T>(fn: () => T): T {
+    if ((txDepthMap.get(this.db) ?? 0) > 0) {
+      throw new Error('A durable write cannot be part of another transaction.');
+    }
+    this.db.exec('PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;');
+    try {
+      return withImmediateTransaction(this.db, fn);
+    } finally {
+      this.db.exec('PRAGMA synchronous = NORMAL; PRAGMA fullfsync = OFF;');
+    }
+  }
+
   get<T = Record<string, unknown>>(sql: string, ...params: SQLInputValue[]): T | undefined {
     const raw = this.db.prepare(sql).get(...params) as Record<string, unknown> | undefined;
     return normalizeRow<T>(raw);

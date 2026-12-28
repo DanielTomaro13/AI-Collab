@@ -592,7 +592,7 @@ export class CodexCliAdapter implements ProviderAdapter {
       // `--output-schema` exists but accepts only OpenAI's strict subset of JSON Schema.
       supportsJsonSchema: false,
       // The CLI reads files only by running commands, which agents may not do here.
-      access: { web: true, files: false },
+      access: { web: true, files: false, changes: false },
       models: { fast, deep },
     };
   }
@@ -788,6 +788,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
         grokHomeDir: this.config.paths.grokHomeDir,
+        codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: codexHome,
         providerAuthDir: codexHome,

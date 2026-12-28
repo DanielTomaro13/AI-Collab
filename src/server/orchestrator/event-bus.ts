@@ -377,12 +377,24 @@ export class ThreadEventBus {
   }
 
   /**
-   * Disconnects all active SSE subscribers for a specific thread (e.g., thread deleted).
+   * Detaches all live subscribers of a deleted thread. They are asked to load it again first,
+   * which is how a page that still shows it learns that it is gone.
    */
   disconnectThread(threadId: string): void {
     const set = this.subscribers.get(threadId);
     if (!set) return;
     for (const sub of Array.from(set)) {
+      this.enqueueForSubscriber(
+        sub,
+        {
+          seq: sub.lastDeliveredSeq,
+          threadId,
+          type: 'sync_required',
+          payload: { reason: 'thread_deleted' },
+          createdAt: Date.now(),
+        },
+        false,
+      );
       this.evictSubscriber(sub, false);
     }
     this.subscribers.delete(threadId);

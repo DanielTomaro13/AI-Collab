@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { changeRulesFor, createBlockFilter, newMark, parseBlocks } from '../src/server/changes/blocks.js';
 import { getLoginCommand, ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type AdapterEvent, type ProviderId } from '../src/shared/types.js';
 import { answerLines, answerOf, hasEnded, makeTempDir, only, prints, removeTempDirs, setupCli, thoughtsOf } from './adapters-harness.js';
@@ -58,6 +59,37 @@ describe('The start of each CLI', () => {
       expect(fast!.stdin.includes('hello')).toBe(provider !== 'antigravity');
       expect(fast!.argv.join(' ').includes('hello')).toBe(provider === 'antigravity');
       if (provider === 'claude') expect(fast!.systemPrompt).toContain('Answer briefly.');
+    });
+  }
+});
+
+describe('Texts from the project folder', () => {
+  const FILE = [
+    'const cost = "$& $1 $$" + \'\\n \\u0041\' + `${x}`;  ', '\t@media print { @import "./a.css"; }', '<b>&amp;</b> --- %s 你好 😀 é', '', '```', '',
+  ].join('\n');
+
+  for (const provider of PROVIDER_IDS) {
+    it(`${provider}: reach the CLI as they are, and its blocks come back as they were written`, async () => {
+      const mark = newMark();
+      const answer = `One file.\n${mark} NEW a.js\n${FILE}${mark} END\nThat is all.`;
+      const { turn, runs } = setupCli(provider, prints(answerLines(provider, answer)));
+      const changeRules = changeRulesFor({ mark, changes: true, asText: provider === 'codex' });
+      const events = await turn({ projectText: FILE.repeat(400), changeRules });
+
+      const [{ argv, stdin, systemPrompt = '' }] = runs() as [ReturnType<typeof runs>[number]];
+      const received = [systemPrompt, stdin, ...argv].join('\n');
+      expect(received).toContain(changeRules);
+      expect(received).toContain(`${FILE.repeat(400)}\n\nhello`);
+
+      const fullText = answerOf(events)!;
+      expect(parseBlocks(fullText, { mark, copyDir: '' })).toMatchObject({
+        shown: 'One file.\n\nThat is all.',
+        blocks: [{ kind: 'new', path: 'a.js', text: FILE }],
+        broken: [],
+      });
+      const filter = createBlockFilter(mark);
+      const shown = only(events, 'text_delta').map(({ text }) => filter.push(text)).join('') + filter.end();
+      expect(shown.trim()).toBe('One file.\n\nThat is all.');
     });
   }
 });
@@ -369,7 +401,7 @@ ${after}`;
       const home = config.paths.grokHomeDir;
       await turn();
       expect(sessions(home)).toEqual([]);
-      await turn({ access: { web: true, projectDir: null } });
+      await turn({ access: { web: true, projectDir: null, changes: false } });
       expect(sessions(home)).toEqual([]);
       expect(fs.existsSync(path.join(home, 'config.toml'))).toBe(true);
     }

@@ -1,9 +1,11 @@
 import type { AccessOverview } from '../../shared/access.js';
+import { describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import {
   MAX_TEAM_NAME_CHARS,
+  ThreadTeamSchema,
+  jobsOfTeam,
   teamNameKey,
   tidyTeam,
-  type RunTeam,
   type TeamJobs,
   type TeamSettings,
   type ThreadTeam,
@@ -11,6 +13,7 @@ import {
 import {
   PROVIDER_IDS,
   type CouncilConfig,
+  type LeftOut,
   type ProviderHealth,
   type ProviderId,
   type QualityTier,
@@ -22,10 +25,8 @@ import {
 import {
   AGENT_META,
   MODE_LABELS,
-  getProviderChipBadge,
   intentToRunMode,
   joinNames,
-  listReadyProviders,
   type ComposerIntent,
 } from './format.js';
 
@@ -167,30 +168,24 @@ export function describeWho(team: TeamSettings): string {
   return jobs.length > 0 ? jobs.join(' · ') : joinNames(team.agents.map((id) => AGENT_META[id].name));
 }
 
-/** Who of the team cannot answer right now, in one sentence. */
-export function describeAbsent(team: readonly ProviderId[], providers: ProviderHealth[]): string | null {
-  const ready = listReadyProviders(providers);
-  const absent = team.filter((id) => !ready.includes(id));
-  if (providers.length === 0 || absent.length === 0) return null;
-  const why = absent.map((id) => {
-    const { badgeText } = getProviderChipBadge(providers.find((p) => p.provider === id));
-    const limit = `has reached its limit${badgeText?.startsWith('Resets ') ? ` until ${badgeText.slice(7)}` : ''}`;
-    return `${AGENT_META[id].name} ${ABSENT_WORDS[badgeText ?? ''] ?? limit}`;
+/** Who of the team cannot answer right now, in one sentence. `told` is on the screen already. */
+export function describeAbsent(
+  team: readonly ProviderId[],
+  providers: readonly ProviderHealth[],
+  told: readonly LeftOut[] = [],
+): string | null {
+  const members = providers.filter((health) => team.includes(health.provider));
+  const absent = members.flatMap((health): LeftOut[] => {
+    const reason = whyNotReady(health);
+    return reason ? [{ agent: health.provider, ...reason }] : [];
   });
-  const others = team.length - absent.length;
-  if (others === 0) return `${joinNames(why)}.`;
-  return `${joinNames(why)}. ${others === 1 ? 'The other one works' : 'The others work'} without ${
-    absent.length === 1 ? AGENT_META[absent[0]!].name : 'them'
-  }.`;
+  if (absent.every(({ agent, why }) => told.some((one) => one.agent === agent && one.why === why))) return null;
+  const why = joinNames(absent.map((one) => describeNotReady(one)));
+  const others = members.length - absent.length;
+  if (others === 0) return `${why}.`;
+  const then = others === 1 ? 'the other one works' : 'the others work';
+  return `${why}, so ${then} without ${absent.length === 1 ? AGENT_META[absent[0]!.agent].name : 'them'}.`;
 }
-
-const ABSENT_WORDS: Record<string, string> = {
-  '': 'is not ready',
-  Off: 'is switched off',
-  'Log in': 'is not signed in',
-  'Short break': 'takes a short break',
-  'Not ready': 'is not ready',
-};
 
 /** Shortens a text to about `max` characters, at a space when there is one. */
 export function shorten(text: string, max: number): string {
@@ -235,15 +230,17 @@ export function withStepText(step: RelayStepConfig, text: string): RelayStepConf
 // Runs
 // ---------------------------------------------------------------------------
 
-export function readRunTeam(run: RunRecord): RunTeam | null {
-  const team = run.configSnapshot?.team as Partial<RunTeam> | undefined;
-  if (typeof team?.id !== 'string' || typeof team.name !== 'string') return null;
-  return { id: team.id, name: team.name, jobs: team.jobs ?? {} };
+/** The team a question was asked with, as it was then. */
+export function readRunTeam(run: RunRecord): ThreadTeam | null {
+  return ThreadTeamSchema.safeParse(run.configSnapshot?.team).data ?? null;
 }
 
 /** The job an agent had in a run, whatever became of the team since. */
 export function readJob(run: RunRecord, agentId: ProviderId): string | null {
-  if (run.mode !== 'relay') return readRunTeam(run)?.jobs[agentId] ?? null;
+  if (run.mode !== 'relay') {
+    const team = readRunTeam(run);
+    return (team && jobsOfTeam(team)[agentId]) ?? null;
+  }
   const steps = run.configSnapshot?.relayConfig;
   if (!Array.isArray(steps)) return null;
   const jobs = (steps as RelayStepConfig[]).flatMap((s) => (s.agentId === agentId && s.job ? [s.job] : []));

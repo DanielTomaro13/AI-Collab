@@ -14,7 +14,7 @@ import {
 import { useNow } from '../lib/hooks.js';
 import { describeJob } from '../lib/saved-teams.js';
 import { describeTeamStep } from '../lib/team.js';
-import { describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
+import { describeLater, describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { RunWorkView, useRunWork } from './WorkView.js';
 
@@ -86,7 +86,10 @@ function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, workingM
     role: job && row.roleLabel === 'Lead' ? `Lead · ${job}` : (job ?? row.roleLabel),
     status: row.status,
     text: row.step,
-    detail: row.activity ?? (working ? describeProgress(row.wordCount) : null),
+    detail:
+      [row.activity ?? (working ? describeProgress(row.wordCount) : null), describeLater(row.later)]
+        .filter(Boolean)
+        .join(' · ') || null,
     time:
       working && row.startedAt !== null
         ? formatClock(Math.max(0, now - row.startedAt))

@@ -1,0 +1,57 @@
+import { ERROR_CODES } from '../../shared/errors.js';
+import { describeNotReady } from '../../shared/readiness.js';
+import type { LeftOut, RunMode } from '../../shared/types.js';
+import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import type { OnRunCompleteContext } from '../hooks/registry.js';
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+const DONE: Record<RunMode, string> = {
+  parallel: 'The answers are ready',
+  council: 'The agents have worked it out',
+  relay: 'The relay is finished',
+  collaborate: 'The team is done',
+};
+
+const NOT_READY_CODES: Partial<Record<string, LeftOut['why']>> = {
+  [ERROR_CODES.CLI_SUBSCRIPTION_CAP]: 'limit',
+  [ERROR_CODES.API_QUOTA_EXCEEDED]: 'limit',
+  [ERROR_CODES.CLI_AUTH_EXPIRED]: 'login',
+  [ERROR_CODES.CLI_NOT_FOUND]: 'missing',
+  [ERROR_CODES.CIRCUIT_OPEN]: 'rest',
+};
+
+/** Why one agent stopped, when the owner can do something about it or knows how long to wait. */
+function whatStopped({ failedAgent, errorCode, untilMs }: OnRunCompleteContext): string | null {
+  const why = NOT_READY_CODES[errorCode ?? ''];
+  return failedAgent && why ? describeNotReady({ agent: failedAgent, why, untilMs }) : null;
+}
+
+/** One line for the lock screen. Never contains the question, the conversation's name or an answer. */
+export function describeRunNews(ctx: OnRunCompleteContext): string {
+  const { selectedAgents, status, mode } = ctx;
+  if (status === 'waiting_steer') {
+    return ctx.asksQuestions ? 'The team has questions for you' : "Your team's plan is ready to check";
+  }
+  if (status === 'paused_on_error') {
+    const who = ctx.failedAgent ? PROVIDER_DISPLAY_NAMES[ctx.failedAgent] : 'An agent';
+    return `${whatStopped(ctx) ?? `${who} could not do its step`}. Choose how to go on.`;
+  }
+  if (status !== 'completed' && status !== 'completed_degraded') {
+    return whatStopped(ctx) ?? 'It did not work. Open the app to try again.';
+  }
+
+  const [only, another] = selectedAgents;
+  const done = only && !another ? `${PROVIDER_DISPLAY_NAMES[only]} has answered` : DONE[mode];
+  if (ctx.consensus === 'split') {
+    return ctx.hasPendingDecision ? 'The agents disagree. A decision waits for you.' : 'The agents are done, but they disagree';
+  }
+  if (ctx.hasPendingDecision) return `${done}. A decision waits for you.`;
+  return status === 'completed_degraded' ? `${done}, but not everything worked` : done;
+}
+
+/** How long the message may still reach a phone that is off or out of range. */
+export function newsLifetimeSeconds(ctx: OnRunCompleteContext, now = Date.now()): number {
+  if (ctx.status !== 'waiting_steer' || !ctx.untilMs) return DAY_SECONDS;
+  return Math.max(0, Math.round((ctx.untilMs - now) / 1000));
+}

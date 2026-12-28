@@ -10,23 +10,31 @@ import type { ProviderId } from './types.js';
  * 3. what the provider's transport can do (`ProviderCapabilities.access`).
  *
  * Nothing is on in a new conversation, so agents only chat until the owner says otherwise.
- * Running commands and changing files are never offered.
+ * Running commands is never offered. Changes to files are only suggested, in a copy of the folder.
  */
 export interface AgentAccess {
   /** Search the web. Opening arbitrary pages is not included. */
   web: boolean;
   /** Read, list and search files inside the conversation's project folder. */
   files: boolean;
+  /** Suggest file changes. They wait in the app until the owner has seen them and says yes. */
+  changes: boolean;
 }
 
-export const NO_ACCESS: Readonly<AgentAccess> = Object.freeze({ web: false, files: false });
+/** What one agent may use in one run. */
+export interface RunAgentAccess extends AgentAccess {
+  /** The agent cannot open files itself, so the app sends it the texts it needs. */
+  text?: boolean;
+}
+
+export const NO_ACCESS: Readonly<AgentAccess> = Object.freeze({ web: false, files: false, changes: false });
 
 /** The owner's limits until they change them. */
 export const DEFAULT_ACCESS_LIMITS: Readonly<Record<ProviderId, AgentAccess>> = Object.freeze({
-  antigravity: { web: false, files: false },
-  claude: { web: true, files: true },
-  grok: { web: true, files: true },
-  codex: { web: true, files: true },
+  antigravity: { web: false, files: false, changes: false },
+  claude: { web: true, files: true, changes: false },
+  grok: { web: true, files: true, changes: false },
+  codex: { web: true, files: true, changes: false },
 });
 
 export const AccessLimitPatchSchema = z
@@ -39,8 +47,12 @@ export type AccessLimitPatch = z.infer<typeof AccessLimitPatchSchema>;
 /** Passed to an adapter for one turn. Absent means chat only. */
 export interface TurnAccess {
   web: boolean;
-  /** Canonical path of the one folder the agent may read, or null. */
+  /** Canonical path of the one folder the agent may read, or null. The copy, where there is one. */
   projectDir: string | null;
+  /** The agent may suggest file changes in its answer. No CLI ever gets a tool that writes. */
+  changes: boolean;
+  /** The agent gets file texts from the app instead of a folder. */
+  text?: boolean;
 }
 
 /** Stored in a run's `configSnapshot.access` when it starts. */
@@ -48,17 +60,24 @@ export interface RunAccessSnapshot {
   web: boolean;
   projectId: string | null;
   projectName: string | null;
-  agents: Partial<Record<ProviderId, AgentAccess>>;
+  /** Changes were on in the conversation, for a folder that is open for them. Missing in older runs: no. */
+  changes?: boolean;
+  agents: Partial<Record<ProviderId, RunAgentAccess>>;
 }
 
 export function effectiveAccess(
   limit: AgentAccess,
-  conversation: { web: boolean; hasProject: boolean },
+  conversation: { web: boolean; hasProject: boolean; changes?: boolean },
   supported: AgentAccess,
-): AgentAccess {
+): RunAgentAccess {
+  const seesFolder = limit.files && conversation.hasProject;
+  // An agent without file tools can still suggest changes: the app sends it the texts.
+  const inCopy = seesFolder && conversation.changes === true && supported.changes;
   return {
     web: limit.web && conversation.web && supported.web,
-    files: limit.files && conversation.hasProject && supported.files,
+    files: seesFolder && supported.files,
+    changes: inCopy && limit.changes,
+    ...(inCopy && !supported.files ? { text: true } : {}),
   };
 }
 
@@ -68,6 +87,8 @@ export interface ProjectSummary {
   name: string;
   /** False when the folder has been moved, deleted or is no longer allowed. */
   available: boolean;
+  /** Opened on the Mac for suggested changes. */
+  changes: boolean;
 }
 
 export interface AccessOverview {
@@ -90,7 +111,14 @@ export const CitationSchema = z.object({
 });
 export type Citation = z.infer<typeof CitationSchema>;
 
-export const ACTIVITY_KINDS = ['web_search', 'read_file', 'search_files', 'list_files', 'other'] as const;
+export const ACTIVITY_KINDS = [
+  'web_search',
+  'read_file',
+  'search_files',
+  'list_files',
+  'change_file',
+  'other',
+] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 /** One thing an agent used, or tried to use and was refused. */

@@ -9,6 +9,7 @@ import {
   RelayStepConfigSchema,
   RunModeSchema,
   type ProviderId,
+  type RelayStepConfig,
 } from './types.js';
 
 export const MAX_SAVED_TEAMS = 30;
@@ -80,12 +81,37 @@ export const SaveTeamSchema = z.object({
   basedOn: z.number().int().optional(),
 });
 
-/** What a run remembers of the team it was started with. */
-export interface RunTeam {
-  id: string;
-  name: string;
-  /** Also the jobs of agents that could not take part, so that the others can cover them. */
-  jobs: TeamJobs;
+/** Who does what in a team. In a relay the steps say so, and an agent counts with its first one. */
+export function jobsOfTeam(team: Pick<TeamSettings, 'mode' | 'jobs' | 'steps'>): TeamJobs {
+  if (team.mode !== 'relay') return team.jobs;
+  const jobs: TeamJobs = {};
+  for (const { agentId, job } of team.steps) if (job) jobs[agentId] ??= job;
+  return jobs;
+}
+
+/**
+ * Gives the steps of agents that are not ready to others of the team. Best to somebody who did not
+ * write the step before it, because checking one's own text helps little.
+ */
+export function coverMissingSteps(
+  steps: readonly RelayStepConfig[],
+  ready: readonly ProviderId[],
+): { steps: RelayStepConfig[]; standIns: Map<ProviderId, ProviderId[]> } {
+  const team = [...new Set(steps.map((step) => step.agentId))].filter((id) => ready.includes(id));
+  const standIns = new Map<ProviderId, ProviderId[]>();
+  const covered = [...steps];
+  if (team.length === 0) return { steps: covered, standIns };
+  covered.forEach((step, i) => {
+    if (team.includes(step.agentId)) return;
+    const burden = (id: ProviderId) =>
+      covered.filter((other) => other.agentId === id).length +
+      (covered[i - 1]?.agentId === id ? 2 * covered.length : 0) +
+      (covered[i + 1]?.agentId === id ? covered.length : 0);
+    const [standIn] = [...team].sort((a, b) => burden(a) - burden(b));
+    covered[i] = { ...step, agentId: standIn! };
+    standIns.set(step.agentId, [...new Set([...(standIns.get(step.agentId) ?? []), standIn!])]);
+  });
+  return { steps: covered, standIns };
 }
 
 /** Two names are the same when only capitals or spaces differ. */

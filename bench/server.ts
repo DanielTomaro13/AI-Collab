@@ -69,6 +69,10 @@ export function resolveBenchSettings(
   const grokHomeDir = fs.existsSync(grokHome) ? grokHome : null;
   delete env.AI_COLLAB_GROK_HOME_DIR;
   if (grokHomeDir) env.AI_COLLAB_GROK_HOME_DIR = grokHomeDir;
+
+  const codexHome = owner.paths.codexHomeDir;
+  delete env.AI_COLLAB_CODEX_HOME_DIR;
+  if (fs.existsSync(codexHome)) env.AI_COLLAB_CODEX_HOME_DIR = codexHome;
   return { env, grokHomeDir, apiProviders, mockProviders: using('mock') };
 }
 

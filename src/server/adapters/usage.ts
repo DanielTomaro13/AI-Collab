@@ -89,6 +89,7 @@ async function runCommand(deps: AskPlanDeps, opts: CommandOptions): Promise<Comm
     sandboxDir,
     appDataDir: config.paths.dataDir,
     grokHomeDir: config.paths.grokHomeDir,
+    codexHomeDir: config.paths.codexHomeDir,
     repoDir: process.cwd(),
     providerWriteDir: opts.homeDir,
     ...(opts.authDir ? { providerAuthDir: opts.authDir } : {}),

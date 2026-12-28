@@ -598,7 +598,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: true,
-      access: { web: true, files: true },
+      access: { web: true, files: true, changes: false },
       models: {
         fast: config.providers.claude.models.fast,
         deep: config.providers.claude.models.deep,
@@ -634,7 +634,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'Claude CLI chat-only transport cannot receive image attachments.',
+        message: 'Claude cannot look at pictures.',
         retryable: false,
       };
       return;
@@ -720,6 +720,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
         grokHomeDir: this.config.paths.grokHomeDir,
+        codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: claudeHomeDir,
         projectDir: req.access?.projectDir,

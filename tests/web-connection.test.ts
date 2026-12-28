@@ -159,6 +159,14 @@ describe('ThreadEventStream', () => {
     expect(states).toEqual(['unreachable', 'connected']);
   });
 
+  it('has the conversation loaded again, and stops trying, when it is not there any more', async () => {
+    answers['/api/threads/thread'] = json(null, 404);
+    openStream().onerror!();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(syncs).toBe(1);
+    expect(FakeEventSource.all).toHaveLength(1);
+  });
+
   it('waits longer between tries while the Mac does not answer', async () => {
     answers['/api/health'] = noAnswer;
     openStream();

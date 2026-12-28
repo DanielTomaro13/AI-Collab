@@ -5,15 +5,17 @@ import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
   AGENT_META,
+  STANCE_WORDS,
   WAITS_FOR_PLACE,
   describeFailure,
+  failureDetail,
   formatCostUsd,
   formatDurationMs,
   formatTokens,
   getTransportLabel,
   parseCritiqueVerdict,
 } from '../lib/format.js';
-import { plainDetail, visibleText } from '../lib/readable.js';
+import { visibleText } from '../lib/readable.js';
 import { AgentMark } from './AgentMark.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
@@ -34,12 +36,6 @@ interface MessageCardProps {
   onToggleStar?: (messageId: string, nextStarred: boolean) => void;
   onToast: (msg: string) => void;
 }
-
-const STANCE_WORDS = {
-  kept: 'Kept its view',
-  revised: 'Changed its view',
-  merged: 'Combined both views',
-} as const;
 
 /** Commands stand between backticks. */
 function HintText({ text }: { text: string }) {
@@ -72,6 +68,7 @@ export function MessageCard({
   const tokensStr = formatTokens(message.inputTokens, message.outputTokens);
   const costStr = formatCostUsd(message.estimatedCostUsd);
 
+  const detail = failureDetail(message);
   const canRetryViaApi =
     message.status === 'error' &&
     (message.errorCode === ERROR_CODES.CLI_SUBSCRIPTION_CAP ||
@@ -92,7 +89,7 @@ export function MessageCard({
     .join(' ');
 
   return (
-    <article className={cardClasses}>
+    <article className={cardClasses} data-message-id={message.id}>
       <header className="message-card-header">
         <div className="message-card-identity">
           {message.agentId && <AgentMark agentId={message.agentId} size={24} />}
@@ -223,12 +220,12 @@ export function MessageCard({
             <span className="error-box-title">
               {describeFailure(message.errorCode, agentMeta?.name)}
             </span>
-            {plainDetail(message.errorDetail) && <span>{plainDetail(message.errorDetail)}</span>}
+            {detail && <span>{detail}</span>}
             <HintText
               text={getActionHint(
                 message.errorCode ?? 'INTERNAL_ERROR',
                 message.agentId ?? undefined,
-                providerHealth?.resetsAtMs ?? undefined
+                providerHealth?.resetsAtMs ?? providerHealth?.cooldownUntilMs ?? undefined
               )}
             />
             {onRetry && (

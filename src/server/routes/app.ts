@@ -7,8 +7,8 @@ import { z } from 'zod';
 import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
 import { ThreadTeamSchema } from '../../shared/saved-teams.js';
+import { isTextFile, MessageAttachmentsSchema, TEXT_FILE_MIME } from '../../shared/text-files.js';
 import {
-  AttachmentInputSchema,
   CouncilConfigSchema,
   MAX_AGENTS_PER_RUN,
   PlanCheckSchema,
@@ -18,19 +18,20 @@ import {
   RelayStepConfigSchema,
   RunModeSchema,
   RoutingPolicySchema,
-  type MessageRecord,
-  type ThreadRecord,
 } from '../../shared/types.js';
 import { AssignWorkSchema } from '../../shared/workload.js';
 import { assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { attachmentInfo, removeAttachmentFiles, saveAttachments } from '../attachments.js';
+import { NO_CHANGES } from '../changes/none.js';
+import type { ChangeService } from '../changes/types.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
+import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
-import { parseSynthesisVerdictSafe, type OrchestrationEngine } from '../orchestrator/engine.js';
+import type { OrchestrationEngine } from '../orchestrator/engine.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { validatePushEndpointWithDns, type WebPushService } from '../push/web-push.js';
 import {
@@ -53,6 +54,7 @@ import {
   type AuthContext,
   type AuthDeps,
 } from '../security/auth.js';
+import { WaitingMessages } from '../waiting-messages.js';
 import {
   apiBodyLimitMiddleware,
   applySecurityHeaders,
@@ -62,10 +64,14 @@ import {
   privateByDefault,
   securityHeadersMiddleware,
 } from '../security/middleware.js';
+import { registerAgainRoutes } from './again.js';
 import { compressJson } from './compress.js';
+import { registerExportRoutes } from './export.js';
+import { registerSearchRoutes } from './search.js';
 import { guardJobs, registerSavedTeamRoutes } from './saved-teams.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
+import { registerWaitingRoutes } from './waiting.js';
 import { registerWorkloadRoutes } from './workload.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -81,6 +87,7 @@ export interface CreateAppDeps {
   adapters: AdapterRegistryLike;
   eventBus: ThreadEventBus;
   engine: OrchestrationEngine;
+  changes?: ChangeService;
   traceStore: TraceStore;
   pushService: WebPushService;
   logger: Logger;
@@ -96,6 +103,7 @@ export interface CreateAppResult {
   app: Hono<{ Variables: AppVariables }>;
   closeAllStreams: () => number;
   streamRegistry: SessionStreamRegistry;
+  waiting: WaitingMessages;
 }
 
 // =============================================================================
@@ -190,7 +198,7 @@ const StartRunSchema = z
     relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
     routing: RoutingPolicySchema.optional(),
     idempotencyKey: z.string().trim().min(1).max(128).optional(),
-    attachments: z.array(AttachmentInputSchema).max(4).optional(),
+    attachments: MessageAttachmentsSchema.optional(),
     parentTurnId: z.string().min(1).max(128).nullable().optional(),
     forkedFromRunId: z.string().min(1).max(128).nullable().optional(),
   })
@@ -335,70 +343,6 @@ async function parseJsonBody<T extends z.ZodType>(c: Context, schema: T): Promis
   return parsed.data;
 }
 
-/** The question at the end of an answer, its options and what was chosen. */
-function formatDecision(msg: MessageRecord): string[] {
-  const card = parseSynthesisVerdictSafe(msg.parsedVerdictJson)?.decision_card;
-  if (!card) return [];
-  const chosen = card.options.find((o) => o.id === card.resolvedOptionId);
-  return [
-    `**Decision: ${card.prompt.trim()}**`,
-    '',
-    ...card.options.map((o) => `- [${o === chosen ? 'x' : ' '}] ${o.label}${o.description ? `: ${o.description}` : ''}`),
-    '',
-    chosen
-      ? `Chosen: ${card.resolvedLabel ?? chosen.label}${card.resolvedAt ? ` (${new Date(card.resolvedAt).toISOString()})` : ''}`
-      : 'Not decided yet.',
-    '',
-  ];
-}
-
-function formatThreadMarkdownExport(
-  thread: ThreadRecord,
-  messages: readonly MessageRecord[],
-): string {
-  const lines: string[] = [
-    `# ${thread.title}`,
-    '',
-    `- **Thread ID:** \`${thread.id}\``,
-    `- **Default Mode:** ${thread.defaultMode}`,
-    `- **Agents:** ${thread.defaultAgents.join(', ')}`,
-    `- **Exported:** ${new Date().toISOString()}`,
-    '',
-  ];
-
-  if (thread.briefMd.trim().length > 0) {
-    lines.push('## Room Brief', '', thread.briefMd.trim(), '', '---', '');
-  }
-
-  lines.push('## Conversation', '');
-
-  for (const msg of messages) {
-    const timestamp = new Date(msg.createdAt).toISOString();
-    let heading: string;
-    if (msg.role === 'user') {
-      heading = msg.kind === 'interjection' ? `### User Steer (${timestamp})` : `### User (${timestamp})`;
-    } else if (msg.kind === 'synthesis') {
-      heading = `### Synthesis — ${msg.agentId ?? 'Moderator'} (${timestamp})`;
-    } else if (msg.kind === 'critique') {
-      heading = `### Critique — ${msg.agentId ?? 'Agent'} (${timestamp})`;
-    } else if (msg.kind === 'relay_step') {
-      heading = `### Relay (${msg.stepRoleLabel ?? 'Step'}) — ${msg.agentId ?? 'Agent'} (${timestamp})`;
-    } else {
-      heading = `### ${msg.agentId ?? 'Assistant'} (${timestamp})`;
-    }
-
-    lines.push(heading, '');
-    if (msg.content.trim().length > 0) {
-      lines.push(msg.content.trim(), '');
-    } else if (msg.errorCode) {
-      lines.push(`*Error (${msg.errorCode})*`, '');
-    }
-    lines.push(...formatDecision(msg));
-  }
-
-  return `${lines.join('\n')}\n`;
-}
-
 function assertProfileExists(repo: Repository, profileId: string | null | undefined): void {
   if (!profileId || repo.getProfile(profileId)) return;
   throw new AppError({
@@ -440,11 +384,21 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     cliToken,
     getBoundPort,
   } = deps;
+  const changes = deps.changes ?? NO_CHANGES;
 
   const pairingRateLimiter = deps.pairingRateLimiter ?? new PairingRateLimiter();
   const streamRegistry = deps.streamRegistry ?? new SessionStreamRegistry();
   const heartbeatIntervalMs = deps.sseHeartbeatIntervalMs ?? SSE_HEARTBEAT_INTERVAL_MS;
   const publicDir = deps.publicDir ?? path.resolve(process.cwd(), 'dist', 'public');
+  const waiting = new WaitingMessages({
+    config,
+    repo,
+    engine,
+    adapters,
+    eventBus,
+    logger,
+    notifyNotSent: (threadId) => pushService.notifyNotSent(threadId),
+  });
 
   const authDeps: AuthDeps = {
     config,
@@ -906,6 +860,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo });
   const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config });
+  registerSearchRoutes(app, authed, { db: repo.db });
+  registerAgainRoutes(app, authed, { config, repo, engine });
+  registerWaitingRoutes(app, authed, waiting);
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
@@ -986,6 +943,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     const threads = repo.listThreadSummaries({
       includeArchived,
+      onlyArchived: filter === 'archived',
       onlyActiveOrUnread,
     });
     return c.json({ threads });
@@ -1033,8 +991,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       workItems,
       attachments: repo.listAttachmentsByThread(id).map(attachmentInfo),
       teamQuestions: repo.listTeamQuestions(id),
+      changeSets: changes.list(id),
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
+      waiting: waiting.view(id),
     });
   });
 
@@ -1052,6 +1012,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         status: 404,
       });
     }
+    if (body.title) engine.titles.keep(id);
 
     eventBus.publish({
       threadId: id,
@@ -1064,10 +1025,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.delete('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
-    const images = repo.listAttachmentsByThread(id).map((a) => a.storagePath);
+    const files = repo.listAttachmentsByThread(id).map((a) => a.storagePath);
     const deleted = await engine.deleteThread(id);
     eventBus.disconnectThread(id);
-    if (deleted) removeAttachmentFiles(images);
+    if (deleted) removeAttachmentFiles(files);
     if (!deleted) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
@@ -1125,30 +1086,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ ok: true, thread });
   });
 
-  app.get('/api/threads/:id/export', authed, (c) => {
-    const id = c.req.param('id');
-    const thread = repo.getThread(id);
-    if (!thread) {
-      throw new AppError({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Thread not found.',
-        status: 404,
-      });
-    }
-
-    const messages = repo.listMessages(id);
-    const markdown = formatThreadMarkdownExport(thread, messages);
-    const safeSlug =
-      thread.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 48) || thread.id;
-
-    c.header('Content-Type', 'text/markdown; charset=utf-8');
-    c.header('Content-Disposition', `attachment; filename="ai-collab-${safeSlug}.md"`);
-    return c.body(markdown);
-  });
+  registerExportRoutes(app, authed, { repo });
 
   // ---------------------------------------------------------------------------
   // 8. Thread-Scoped SSE Event Stream (Last-Event-ID Replay + Heartbeat)
@@ -1291,8 +1229,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     const content = body.content ?? body.prompt ?? '';
 
-    const attachments = saveAttachments(config.paths.attachmentsDir, body.attachments ?? []);
-    const discardImages = () => removeAttachmentFiles(attachments.map((a) => a.storagePath));
+    const { attachments, notices } = saveAttachments(config.paths.attachmentsDir, body.attachments ?? [], {
+      secretGuardMode: config.secretGuardMode,
+      maxTextBytes: fileTextLimit(config.contextBudgetTokens),
+    });
+    const discardFiles = () => removeAttachmentFiles(attachments.map((a) => a.storagePath));
 
     const result = await engine
       .startRun({
@@ -1305,16 +1246,16 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         relayConfig: body.relayConfig,
         routing: body.routing,
         idempotencyKey,
-        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
         parentTurnId: body.parentTurnId,
         forkedFromRunId: body.forkedFromRunId,
       })
       .catch((err: unknown) => {
-        discardImages();
+        discardFiles();
         throw err;
       });
-    // The earlier request already saved the same images.
-    if (result.deduplicated) discardImages();
+    // The earlier request already saved the same files.
+    if (result.deduplicated) discardFiles();
 
     return c.json(
       {
@@ -1336,11 +1277,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     if (!attachment || !bytes) {
       throw new AppError({
         code: ERROR_CODES.NOT_FOUND,
-        message: 'This image is no longer there.',
+        message: 'This picture or file is no longer there.',
         status: 404,
       });
     }
-    c.header('Content-Type', attachment.mimeType);
+    c.header('Content-Type', isTextFile(attachment) ? `${TEXT_FILE_MIME}; charset=utf-8` : attachment.mimeType);
     c.header('Cache-Control', 'private, no-store');
     return c.body(new Uint8Array(bytes));
   });
@@ -1388,6 +1329,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const decision = await parseJsonBody(c, PlanDecisionSchema);
     const run = await engine.decidePlan(c.req.param('id'), decision);
     return c.json({ ok: true, run });
+  });
+
+  app.post('/api/runs/:id/plan/hold', authed, (c) => {
+    engine.holdPlan(c.req.param('id'));
+    return c.json({ ok: true });
   });
 
   app.post('/api/runs/:id/work-items/:itemId/assign', authed, async (c) => {
@@ -1626,5 +1572,6 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     app,
     closeAllStreams: () => streamRegistry.closeAll(),
     streamRegistry,
+    waiting,
   };
 }

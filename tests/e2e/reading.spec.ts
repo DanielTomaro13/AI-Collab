@@ -228,6 +228,7 @@ test('another conversation opens at its latest question, wherever the last one w
               latestSeq: 1,
               unreadCount: 0,
               hasPendingDecision: false,
+              changedFiles: 0,
               messageCount: 4,
             })),
           },

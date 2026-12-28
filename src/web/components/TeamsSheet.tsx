@@ -1,40 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { AccessOverview } from '../../shared/access.js';
 import { MAX_SAVED_TEAMS, type SavedTeam, type TeamSettings } from '../../shared/saved-teams.js';
 import type { ProviderHealth } from '../../shared/types.js';
-import { generateIdempotencyKey } from '../lib/api.js';
 import { listAvailableAgents, listReadyProviders } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { copyName, emptyTeam, pickSettings, teamIdeas } from '../lib/saved-teams.js';
 import type { SavedTeams } from '../lib/use-saved-teams.js';
+import { newTeam, type TeamsSheetState } from '../lib/use-teams-sheet.js';
 import { CloseIcon, EditIcon, PlusIcon } from './Icons.js';
 import { TeamCard } from './MyTeams.js';
 import { TeamEditor } from './TeamEditor.js';
 
-interface Editing {
-  id: string;
-  team: TeamSettings;
-  /** The saved version that is being changed; without one the team is new. */
-  basedOn?: number;
-}
-
 interface TeamsSheetProps extends SavedTeams {
-  open: boolean;
-  /** What is chosen in the conversation, to be saved as a team. */
-  from: TeamSettings | null;
+  sheet: TeamsSheetState;
   chosenId: string | null;
   providers: ProviderHealth[];
   access: AccessOverview | null;
   onChoose: (team: SavedTeam) => void;
   onSaved: (team: SavedTeam, isNew: boolean) => void;
-  onClose: () => void;
 }
 
-const newTeam = (team: TeamSettings): Editing => ({ id: generateIdempotencyKey(), team });
-
 export function TeamsSheet({
-  open,
-  from,
+  sheet: { open, from, editing, edit, close: onClose },
   teams,
   chosenId,
   providers,
@@ -43,19 +30,13 @@ export function TeamsSheet({
   remove,
   onChoose,
   onSaved,
-  onClose,
 }: TeamsSheetProps) {
   const dialogRef = useSheet(open);
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const editedId = editing?.id;
   const dirtyRef = useRef(false);
-  const edit = (next: Editing | null) => {
-    dirtyRef.current = false;
-    setEditing(next);
-  };
-
   useEffect(() => {
-    if (open) edit(from ? newTeam(from) : null);
-  }, [open, from]);
+    dirtyRef.current = false;
+  }, [open, editedId]);
 
   const full = teams.length >= MAX_SAVED_TEAMS;
   const ideas = teamIdeas(listAvailableAgents(providers)).filter(
@@ -67,7 +48,7 @@ export function TeamsSheet({
     if (!editing) return null;
     const result = await save(editing.id, team, editing.basedOn);
     if (!result.ok) {
-      setEditing((prev) => prev && { ...prev, basedOn: result.basedOn });
+      edit({ ...editing, basedOn: result.basedOn });
       return result.message;
     }
     onSaved(result.team, editing.basedOn === undefined);

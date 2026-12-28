@@ -35,8 +35,8 @@ const OVERVIEW: AccessOverview = {
     agent('antigravity', false, false),
   ],
   projects: [
-    { id: 'shop-id', name: 'shop', available: true },
-    { id: 'old-id', name: 'old site', available: false },
+    { id: 'shop-id', name: 'shop', available: true, changes: false },
+    { id: 'old-id', name: 'old site', available: false, changes: false },
   ],
 };
 
@@ -47,8 +47,8 @@ function agent(
 ): AccessOverview['agents'][number] {
   return {
     provider,
-    limit: { web: allowed, files: allowed },
-    supported: { web: supported, files: supported },
+    limit: { web: allowed, files: allowed, changes: false },
+    supported: { web: supported, files: supported, changes: false },
   };
 }
 

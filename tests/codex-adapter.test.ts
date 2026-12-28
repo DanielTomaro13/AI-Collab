@@ -361,11 +361,11 @@ describe('Codex start', () => {
 
   it('allows web search for a turn that may use the web, and never passes the project folder on', async () => {
     const { turn, runs, root, registry } = setup({ plain: recorded('basic') });
-    await turn({ access: { web: true, projectDir: root } });
-    await turn({ access: { web: false, projectDir: root } });
+    await turn({ access: { web: true, projectDir: root, changes: false } });
+    await turn({ access: { web: false, projectDir: root, changes: false } });
     expect(runs().map((r) => r.argv[r.argv.indexOf('--web-search') + 1])).toEqual(['cached', 'disabled']);
     for (const run of runs()) expect([...run.argv, run.cwd]).not.toContain(fs.realpathSync(root));
-    expect(registry.getCapabilities('codex').access).toEqual({ web: true, files: false });
+    expect(registry.getCapabilities('codex').access).toEqual({ web: true, files: false, changes: false });
   });
 
   it('puts back settings that were changed, and keeps the changed file', async () => {
@@ -601,7 +601,7 @@ describe('ChatGPT that is not set up', () => {
     const { deps } = setup(null);
     await expect(routePrompt(deps, { ...ask, ...input })).rejects.toMatchObject({
       status: 422,
-      message: 'ChatGPT is not set up on this Mac.',
+      message: 'ChatGPT is not set up on your Mac.',
       actionHint: expect.stringContaining('npm run codex:login'),
     });
   });

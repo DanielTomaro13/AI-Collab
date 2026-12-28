@@ -1,5 +1,6 @@
 import { ERROR_CODES } from '../../shared/errors.js';
-import type { CircuitState, ProviderId } from '../../shared/types.js';
+import { describeNotReady } from '../../shared/readiness.js';
+import type { CircuitState, LeftOut, ProviderId } from '../../shared/types.js';
 import type { ProviderCircuitRecord } from '../db/repo.js';
 
 export interface CircuitStateStore {
@@ -8,6 +9,9 @@ export interface CircuitStateStore {
     record: Omit<ProviderCircuitRecord, 'updatedAt'> & { updatedAt?: number },
   ): ProviderCircuitRecord;
 }
+
+const say = (agent: ProviderId, why: LeftOut['why'], untilMs?: number | null) =>
+  `${describeNotReady({ agent, why, untilMs: untilMs ?? undefined })}.`;
 
 export interface CircuitBreakerOptions {
   /** Number of consecutive infra/timeout failures before opening `open_infra` (default: 3). */
@@ -164,7 +168,7 @@ export class ProviderCircuitBreaker {
             allowed: false,
             state: 'half_open',
             code: ERROR_CODES.CIRCUIT_OPEN,
-            message: `Provider ${provider} is currently running a half-open health probe.`,
+            message: say(provider, 'rest'),
             resetsAtMs: current.resetsAtMs,
             cooldownUntilMs: current.cooldownUntilMs,
           };
@@ -181,9 +185,7 @@ export class ProviderCircuitBreaker {
           allowed: false,
           state: 'open_quota',
           code: current.lastErrorCode ?? ERROR_CODES.CLI_SUBSCRIPTION_CAP,
-          message: current.resetsAtMs
-            ? `Provider ${provider} reached its subscription quota window until ${new Date(current.resetsAtMs).toISOString()}.`
-            : `Provider ${provider} reached its subscription quota window.`,
+          message: say(provider, 'limit', current.resetsAtMs),
           resetsAtMs: current.resetsAtMs,
           cooldownUntilMs: current.cooldownUntilMs,
         };
@@ -193,7 +195,7 @@ export class ProviderCircuitBreaker {
           allowed: false,
           state: 'open_auth',
           code: current.lastErrorCode ?? ERROR_CODES.CLI_AUTH_EXPIRED,
-          message: `Provider ${provider} authentication is expired or invalid and requires re-login.`,
+          message: say(provider, 'login'),
           resetsAtMs: null,
           cooldownUntilMs: null,
         };
@@ -203,9 +205,7 @@ export class ProviderCircuitBreaker {
           allowed: false,
           state: 'open_infra',
           code: ERROR_CODES.CIRCUIT_OPEN,
-          message: current.cooldownUntilMs
-            ? `Provider ${provider} circuit is open after repeated failures until ${new Date(current.cooldownUntilMs).toISOString()}.`
-            : `Provider ${provider} circuit is open after repeated failures.`,
+          message: say(provider, 'rest', current.cooldownUntilMs),
           resetsAtMs: null,
           cooldownUntilMs: current.cooldownUntilMs,
         };
@@ -261,9 +261,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'open_quota',
         code: stored.lastErrorCode ?? ERROR_CODES.CLI_SUBSCRIPTION_CAP,
-        message: deadline
-          ? `Provider ${provider} reached its subscription quota window until ${new Date(deadline).toISOString()}.`
-          : `Provider ${provider} reached its subscription quota window.`,
+        message: say(provider, 'limit', deadline),
         resetsAtMs: stored.resetsAtMs,
         cooldownUntilMs: stored.cooldownUntilMs,
       };
@@ -283,7 +281,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'open_auth',
         code: stored.lastErrorCode ?? ERROR_CODES.CLI_AUTH_EXPIRED,
-        message: `Provider ${provider} authentication is expired or invalid and requires re-login.`,
+        message: say(provider, 'login'),
         resetsAtMs: null,
         cooldownUntilMs: null,
       };
@@ -296,7 +294,7 @@ export class ProviderCircuitBreaker {
             allowed: false,
             state: 'half_open',
             code: ERROR_CODES.CIRCUIT_OPEN,
-            message: `Provider ${provider} is already running a half-open recovery probe.`,
+            message: say(provider, 'rest'),
             resetsAtMs: null,
             cooldownUntilMs: stored.cooldownUntilMs,
           };
@@ -323,9 +321,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'open_infra',
         code: ERROR_CODES.CIRCUIT_OPEN,
-        message: stored.cooldownUntilMs
-          ? `Provider ${provider} circuit is open after repeated failures until ${new Date(stored.cooldownUntilMs).toISOString()}.`
-          : `Provider ${provider} circuit is open after repeated failures.`,
+        message: say(provider, 'rest', stored.cooldownUntilMs),
         resetsAtMs: null,
         cooldownUntilMs: stored.cooldownUntilMs,
       };
@@ -337,7 +333,7 @@ export class ProviderCircuitBreaker {
         allowed: false,
         state: 'half_open',
         code: ERROR_CODES.CIRCUIT_OPEN,
-        message: `Provider ${provider} is already running a half-open recovery probe.`,
+        message: say(provider, 'rest'),
         resetsAtMs: null,
         cooldownUntilMs: null,
       };
@@ -352,12 +348,32 @@ export class ProviderCircuitBreaker {
     };
   }
 
+  /** Whether the provider is at a limit that has not reset yet. */
+  private isAtLimit(record: ProviderCircuitRecord | undefined): boolean {
+    if (record?.state !== 'open_quota') return false;
+    const deadline = record.resetsAtMs ?? record.cooldownUntilMs;
+    return deadline === null || this.now() < deadline;
+  }
+
   /**
-   * Records a successful execution, closing the circuit and resetting failures to 0.
+   * Records a successful execution, closing the circuit and resetting failures to 0. A turn that
+   * began at `startedAt` says nothing about a limit or an expired login that was found after that.
    */
-  recordSuccess(provider: ProviderId, mode?: string): ProviderCircuitRecord {
-    this.halfOpenProbeInFlight.delete(provider);
+  recordSuccess(
+    provider: ProviderId,
+    mode?: string,
+    opts: { startedAt?: number } = {},
+  ): ProviderCircuitRecord {
     const existing = this.store.getCircuitState(provider);
+    if (
+      opts.startedAt !== undefined &&
+      existing &&
+      (existing.state === 'open_quota' || existing.state === 'open_auth') &&
+      existing.updatedAt >= opts.startedAt
+    ) {
+      return existing;
+    }
+    this.halfOpenProbeInFlight.delete(provider);
     const nowMs = this.now();
     return this.store.upsertCircuitState({
       provider,
@@ -408,7 +424,7 @@ export class ProviderCircuitBreaker {
    * - `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID`: opens `open_auth` immediately.
    * - Infra / timeout failures: increments `consecutiveFailures`; opens `open_infra`
    *   after threshold (or immediately on a failed `half_open` probe) for 60s. While
-   *   `open_auth`, they change nothing: the login is still unproven.
+   *   `open_auth` or at a limit, they change nothing: a turn from before still failed.
    */
   recordFailure(
     provider: ProviderId,
@@ -444,7 +460,7 @@ export class ProviderCircuitBreaker {
       });
     }
 
-    if (existing?.state === 'open_auth') {
+    if (existing && (existing.state === 'open_auth' || this.isAtLimit(existing))) {
       return existing;
     }
 

@@ -35,6 +35,7 @@ import {
 } from '../lib/work.js';
 import { AgentMark } from './AgentMark.js';
 import { SegmentedChoice } from './Choices.js';
+import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { ChevronIcon, CloseIcon } from './Icons.js';
 import { UsageMeter } from './UsageCard.js';
 import { WorkActions } from './WorkActions.js';
@@ -84,7 +85,11 @@ export function WorkSheet({ open, onClose, ...screen }: WorkSheetProps) {
         </button>
       </div>
       <div className="sheet-body work-screen">
-        {open && <WorkScreen {...screen} period={period} onChangePeriod={setPeriod} />}
+        {open && (
+          <ErrorBoundary fallback={<BrokenPanel />}>
+            <WorkScreen {...screen} period={period} onChangePeriod={setPeriod} />
+          </ErrorBoundary>
+        )}
       </div>
     </dialog>
   );

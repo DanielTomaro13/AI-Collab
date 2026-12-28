@@ -100,6 +100,12 @@ export interface OnRunCompleteContext {
   hasPendingDecision?: boolean;
   consensus?: 'unanimous' | 'majority' | 'split';
   errorCode?: string | null;
+  /** Who could not do its work, when that is one agent. */
+  failedAgent?: ProviderId;
+  /** The plan that waits has questions for the owner. */
+  asksQuestions?: boolean;
+  /** Until when the failed agent rests, or the plan waits. */
+  untilMs?: number;
   timestamp: number;
 }
 

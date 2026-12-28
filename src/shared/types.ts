@@ -183,7 +183,8 @@ export type CouncilConfig = z.infer<typeof CouncilConfigSchema>;
 
 export const AttachmentInputSchema = z.object({
   filename: z.string().min(1).max(200),
-  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+  /** Every text file is sent as `text/plain`. */
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'text/plain']),
   dataBase64: z.string().min(1).max(8 * 1024 * 1024),
   sizeBytes: z.number().int().min(1).max(5 * 1024 * 1024),
 });
@@ -199,11 +200,14 @@ export interface AttachmentRecord {
   createdAt: number;
 }
 
-/** An attached image as clients see it. `GET /api/attachments/:id` returns the image itself. */
+/** A picture or text file as clients see it. `GET /api/attachments/:id` returns the content itself. */
 export type AttachmentInfo = Pick<
   AttachmentRecord,
   'id' | 'messageId' | 'filename' | 'mimeType' | 'sizeBytes'
->;
+> & {
+  /** Set when agents only got the beginning and the end of a long text file. */
+  shortened?: boolean;
+};
 
 export interface ProfileRecord {
   id: string;
@@ -233,6 +237,8 @@ export interface ThreadRecord {
   workspaceId: string | null;
   /** Web search is switched on in this conversation. */
   webAccess: boolean;
+  /** Agents may suggest changes to the files of that folder. */
+  changeFiles: boolean;
   planCheck: PlanCheck;
   /** The saved team that was chosen here, as it was then. */
   team?: ThreadTeam | null;
@@ -247,6 +253,8 @@ export interface ThreadSummary extends ThreadRecord {
   latestSeq: number;
   unreadCount: number;
   hasPendingDecision: boolean;
+  /** Files that wait for the owner's yes. */
+  changedFiles: number;
   messageCount: number;
 }
 
@@ -321,6 +329,8 @@ export const TeamPlanSubtaskSchema = z.object({
   role: z.string().min(1).max(80),
   instructions: z.string().min(1).max(4000),
   dependsOn: z.array(z.string().min(1).max(64)).max(8).default([]),
+  /** Files this part will change, relative to the project folder. Missing in older plans. */
+  files: z.array(z.string().min(1).max(300)).max(40).optional(),
 });
 export type TeamPlanSubtask = z.infer<typeof TeamPlanSubtaskSchema>;
 
@@ -358,6 +368,13 @@ export const TeamReviewSchema = z.object({
     )
     .max(8)
     .default([]),
+  /** Problems in single files that a teammate changed. Missing in older reviews. */
+  files: z
+    .array(z.object({ path: z.string().min(1).max(300), problem: z.string().min(1).max(400) }))
+    .max(40)
+    .optional(),
+  /** Files whose earlier problems are solved in the version this reviewer was sent. */
+  solvedFiles: z.array(z.string().min(1).max(300)).max(40).optional(),
   confidence: z.number().min(0).max(1).optional(),
 });
 export type TeamReview = z.infer<typeof TeamReviewSchema>;
@@ -369,6 +386,18 @@ export const RouteDecisionTeamPlanItemSchema = z.object({
   role: z.string().min(1).max(80),
 });
 export type RouteDecisionTeamPlanItem = z.infer<typeof RouteDecisionTeamPlanItemSchema>;
+
+export const NOT_READY_REASONS = ['limit', 'login', 'rest', 'missing', 'broken', 'pictures'] as const;
+
+/** An agent that was asked for or chosen but does not answer, and why. */
+export const LeftOutSchema = z.object({
+  agent: ProviderIdSchema,
+  why: z.enum(NOT_READY_REASONS),
+  untilMs: z.number().optional(),
+  /** Who does its steps instead, in a relay of a saved team. */
+  standIns: z.array(ProviderIdSchema).max(MAX_AGENTS_PER_RUN).optional(),
+});
+export type LeftOut = z.infer<typeof LeftOutSchema>;
 
 export const RouteDecisionSchema = z.object({
   policy: RoutingPolicySchema,
@@ -382,6 +411,10 @@ export const RouteDecisionSchema = z.object({
   source: RouteSourceSchema,
   reason: z.string().min(1).max(240),
   teamPlan: z.array(RouteDecisionTeamPlanItemSchema).max(8).optional(),
+  /** Agents the owner asked for that cannot take part. */
+  leftOut: z.array(LeftOutSchema).max(MAX_AGENTS_PER_RUN).optional(),
+  /** The agent Auto chose first, when another one answers in its place. */
+  insteadOf: LeftOutSchema.optional(),
 });
 export type RouteDecision = z.infer<typeof RouteDecisionSchema>;
 
@@ -532,6 +565,15 @@ export interface AdapterTurnRequest {
   attachments?: AttachmentRecord[];
   /** What the agent may use on this turn. Absent means chat only. */
   access?: TurnAccess;
+  /**
+   * Texts and differences from the project folder, and the rules for suggesting changes to it. They
+   * are not part of `prompt` and `systemPrompt`, because only the plan's own CLI may get them: the
+   * registry joins them in there and drops them from every turn that goes to the paid API.
+   */
+  projectText?: string;
+  changeRules?: string;
+  /** Never moved to the paid API: when the plan cannot answer, the turn fails. */
+  planOnly?: boolean;
   maxOutputTokens?: number;
   maxBudgetUsd?: number;
   wallTimeoutMs?: number;
@@ -574,6 +616,7 @@ export interface ThreadSSEEvent {
     | 'thread.updated'
     | 'provider.status'
     | 'usage.updated'
+    | 'waiting.updated'
     | 'run.paused'
     | 'run.completed'
     | 'run.interrupted'
@@ -586,6 +629,8 @@ export interface ThreadSSEEvent {
     | 'team.question'
     | 'team.review'
     | 'team.converged'
+    /** `{files}`: how many wait for the owner. The page then loads the sets; no text is in an event. */
+    | 'changes.updated'
     | 'sync_required';
   payload: Record<string, unknown>;
   createdAt: number;

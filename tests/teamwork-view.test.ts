@@ -251,6 +251,37 @@ describe('team progress rows', () => {
     });
   });
 
+  it('names a part that has to wait behind another one of the same agent', () => {
+    const items = [item('s1', 'running'), { ...item('s3', 'running', 'claude'), role: 'Skeptic' }];
+    const first = message({ id: 'a', kind: 'subtask', status: 'streaming', stepRoleLabel: 'Specialist', createdAt: 1000 });
+    const waits = message({ id: 'b', kind: 'subtask', status: 'streaming', stepRoleLabel: 'Skeptic', createdAt: 2000, queuedAt: 2000 });
+    expect(rowsFor(items, [first, waits]).claude).toMatchObject({
+      step: 'Writing “Schema design”',
+      later: ['Threat list'],
+    });
+    expect(rowsFor(items, [first, { ...waits, gotPlaceAt: 3000 }]).claude!.later).toEqual([]);
+    expect(rowsFor([item('s1', 'completed'), item('s3', 'running')], [{ ...first, status: 'completed' }]).claude!.later).toEqual([]);
+  });
+
+  it('does not say that a part comes next for the agent that gave it away', () => {
+    const given = message({ id: 'g', agentId: 'grok', kind: 'subtask', status: 'aborted', stepRoleLabel: 'Specialist' });
+    expect(rowsFor([item('s3', 'running', 'claude')], [given]).grok).toMatchObject({
+      status: 'free',
+      step: 'Gave “Threat list” to Claude',
+    });
+    expect(rowsFor([item('s3', 'running', 'claude'), item('s2', 'pending', 'grok')], [given]).grok).toMatchObject({
+      status: 'queued',
+      step: 'Next: “Session store”',
+    });
+  });
+
+  it('tells a part the owner stopped from one that failed', () => {
+    const at = (status: MessageRecord['status']) =>
+      rowsFor([item('s3', 'failed')], [message({ agentId: 'grok', kind: 'subtask', status, stepRoleLabel: 'Specialist' })]).grok;
+    expect(at('aborted')).toMatchObject({ status: 'stopped', step: 'You stopped its work on “Threat list”' });
+    expect(at('error')).toMatchObject({ status: 'error', step: 'Could not finish “Threat list”' });
+  });
+
   it('puts the titles it waits for in quotes', () => {
     expect(rowsFor([item('s1', 'running'), item('s2', 'pending')]).antigravity!.step).toBe('Waiting for “Schema design”');
   });

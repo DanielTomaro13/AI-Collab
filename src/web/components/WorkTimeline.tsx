@@ -22,6 +22,8 @@ const STATUS_WORDS: Record<TeamAgentLiveStatus, string> = {
   done: 'Done',
   reassigned: 'Taking over',
   error: 'Failed',
+  stopped: 'Stopped',
+  free: 'Free',
 };
 
 interface WorkTimelineProps {

@@ -7,6 +7,7 @@ import type {
   ProviderId,
   RunRecord,
 } from '../src/shared/types.js';
+import { readChoices, withFolderChange } from '../src/web/lib/access.js';
 import {
   copyName,
   describeAbsent,
@@ -117,6 +118,24 @@ describe('choosing a team', () => {
   });
 });
 
+describe('suggesting changes to files', () => {
+  it('is off with another folder, and is never part of a team', () => {
+    const choices = readChoices({ workspaceId: 'p1', changeFiles: true });
+    expect(choices.changeFiles).toBe(true);
+    const patch = patchForTeam(team({ workspaceId: 'p2' }), COUNCIL, null);
+    expect(withFolderChange(patch, choices)).toMatchObject({ workspaceId: 'p2', changeFiles: false });
+    const without = patchForTeam(team(), COUNCIL, null);
+    expect(withFolderChange(without, choices)).toMatchObject({ workspaceId: null, changeFiles: false });
+    // The same folder keeps what the owner allowed for it.
+    const same = patchForTeam(team({ workspaceId: 'p1' }), COUNCIL, null);
+    expect(withFolderChange(same, choices)).not.toHaveProperty('changeFiles');
+    expect(withFolderChange({ webAccess: true }, choices)).toEqual({ webAccess: true });
+
+    expect(readChoices(null).changeFiles).toBe(false);
+    expect(TeamSettingsSchema.parse({ ...team(), changeFiles: true })).not.toHaveProperty('changeFiles');
+  });
+});
+
 describe('making a team from what is chosen', () => {
   it('leaves nothing out and gives an unnamed step a name', () => {
     const [, setup] = setupAfter(team(RELAY));
@@ -186,17 +205,30 @@ describe('words about a team', () => {
     expect(describeAbsent(['codex', 'claude'], [health('codex'), health('claude')])).toBeNull();
     expect(describeAbsent(['codex', 'claude'], [])).toBeNull();
     expect(describeAbsent(['codex', 'claude'], [out, health('claude')])).toBe(
-      'ChatGPT is not signed in. The other one works without ChatGPT.',
+      'ChatGPT needs a new login, so the other one works without ChatGPT.',
     );
-    expect(describeAbsent(['codex'], [out, health('claude')])).toBe('ChatGPT is not signed in.');
+    expect(describeAbsent(['codex'], [out, health('claude')])).toBe('ChatGPT needs a new login.');
     const spent = health('codex', { ready: false, circuitState: 'open_quota', resetsAtMs: Date.now() + 3_600_000 });
     expect(describeAbsent(['codex', 'claude'], [spent, health('claude')])).toMatch(
-      /^ChatGPT has reached its limit until .+\. The other one works/,
+      /^ChatGPT is at its limit until .+, so the other one works/,
     );
     const off = health('grok', { enabled: false, ready: false });
-    expect(describeAbsent(['codex', 'grok', 'claude'], [out, off, health('claude')])).toMatch(
-      /^ChatGPT is not signed in and Grok is switched off\. The other one works without them\.$/,
+    expect(describeAbsent(['codex', 'grok', 'claude'], [out, off, health('claude')])).toBe(
+      'ChatGPT needs a new login and Grok is not set up on your Mac, so the other one works without them.',
     );
+  });
+
+  it('does not repeat who was missing when the last answer has just said so', () => {
+    const spent = (untilMs: number) =>
+      [
+        { provider: 'claude', enabled: true, ready: true, authStatus: 'ok', circuitState: 'closed' },
+        { provider: 'grok', enabled: true, ready: false, authStatus: 'ok', circuitState: 'open_quota', resetsAtMs: untilMs },
+      ] as ProviderHealth[];
+    const now = spent(Date.now() + 3_600_000);
+    const team: ProviderId[] = ['claude', 'grok'];
+    expect(describeAbsent(team, now, [{ agent: 'grok', why: 'limit' }])).toBeNull();
+    expect(describeAbsent(team, now, [{ agent: 'grok', why: 'login' }])).toContain('Grok is at its limit');
+    expect(describeAbsent(team, now, [{ agent: 'codex', why: 'limit' }])).toContain('Grok is at its limit');
   });
 
   it('shortens at a space', () => {
@@ -211,7 +243,7 @@ describe('what a run remembers', () => {
 
   it('finds the job of each agent, short', () => {
     const jobs = { claude: 'Checks every number against its source and says clearly what does not fit' };
-    const withTeam = run('collaborate', { team: { id: 't', name: 'News', jobs } });
+    const withTeam = run('collaborate', { team: team({ jobs }) });
     expect(readJob(withTeam, 'claude')).toBe(jobs.claude);
     expect(describeJob(withTeam, 'claude')!.length).toBeLessThanOrEqual(70);
     expect(describeJob(withTeam, 'grok')).toBeNull();

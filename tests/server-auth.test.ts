@@ -584,11 +584,11 @@ describe('the size of a request', () => {
       else req.end('x'.repeat(bytes));
     });
 
-  it('is limited, and larger only where images are sent', async () => {
+  it('is limited, and larger only where pictures and files are sent', async () => {
     expect(await size('/api/threads', 256 * KB)).toBe(401);
     expect(await size('/api/threads', 256 * KB + 1)).toBe(413);
     expect(await size('/api/threads', 256 * KB + 1, false)).toBe(413);
-    expect(await size('/api/threads/x/runs', 6 * KB * KB)).toBe(401);
-    expect(await size('/api/threads/x/runs', 6 * KB * KB + 1)).toBe(413);
+    expect(await size('/api/threads/x/runs', 8 * KB * KB)).toBe(401);
+    expect(await size('/api/threads/x/runs', 8 * KB * KB + 1)).toBe(413);
   });
 });

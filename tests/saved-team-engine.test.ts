@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { SavedTeamStore } from '../src/server/db/saved-teams.js';
-import {
-  coverMissingSteps,
-  describeJobs,
-  describeMissing,
-} from '../src/server/orchestrator/saved-team.js';
+import { describeJobs } from '../src/server/orchestrator/saved-team.js';
 import { buildRelaySystemPrompt } from '../src/server/orchestrator/prompts.js';
-import { TeamSettingsSchema, type RunTeam } from '../src/shared/saved-teams.js';
-import type { ProviderHealth, ProviderId, RunRecord, ThreadRecord } from '../src/shared/types.js';
+import { describeLeftOut } from '../src/shared/readiness.js';
+import {
+  ThreadTeamSchema,
+  TeamSettingsSchema,
+  coverMissingSteps,
+  type ThreadTeam,
+} from '../src/shared/saved-teams.js';
+import type { ProviderId, RouteDecision, RunRecord, ThreadRecord } from '../src/shared/types.js';
+import type { MessageForLater } from '../src/shared/waiting.js';
 import { bootEngine, closeAll, type Call } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -17,6 +20,9 @@ type App = Awaited<ReturnType<typeof bootEngine>>;
 
 const JOBS = { codex: 'JOB_WRITE the text', claude: 'JOB_CHECK every number', grok: 'JOB_NEWS of this week' };
 const MEMBERS: ProviderId[] = ['codex', 'claude', 'grok'];
+
+const teamOf = (team: Record<string, unknown>): ThreadTeam =>
+  ThreadTeamSchema.parse({ id: 'team-0001', name: 'Newsletter', agents: MEMBERS, jobs: JOBS, ...team });
 
 /** A conversation in which the owner has just chosen a saved team. */
 function teamThread(app: App, team: Record<string, unknown>, id = 'team-0001'): ThreadRecord {
@@ -42,6 +48,10 @@ const signOut = (app: App, agent: ProviderId) =>
     authStatus: 'missing',
   });
 
+/** What the page says about those who are missing. */
+const whoIsMissing = (run: RunRecord) =>
+  describeLeftOut((run.configSnapshot.routing as RouteDecision).leftOut ?? [], run.selectedAgents, run.mode);
+
 const notices = (app: App, run: RunRecord) =>
   app.events(run.id, 'run.notice').map((e) => (e.payload as { message: string }).message);
 
@@ -57,7 +67,7 @@ describe('jobs reach the right agents', () => {
     for (const call of calls) expect(jobsIn(call)).toEqual([call.agent]);
     // What the owner wrote is an instruction and stands with the rules, never among the material.
     expect(calls.some((c) => c.prompt.includes('JOB_'))).toBe(false);
-    expect(run.configSnapshot.team).toEqual({ id: 'team-0001', name: 'Newsletter', jobs: JOBS });
+    expect(run.configSnapshot.team).toEqual(thread.team);
   });
 
   it('Work It Out: drafts and critiques read their own job, the final answer all of them', async () => {
@@ -137,7 +147,7 @@ describe('jobs reach the right agents', () => {
   });
 
   it('the plan knows the job of somebody who is missing', () => {
-    const team: RunTeam = { id: 't', name: 'T', jobs: JOBS };
+    const team = teamOf({ mode: 'collaborate' });
     const plan = describeJobs(team, {
       agentId: 'claude',
       kind: 'team_plan',
@@ -170,10 +180,7 @@ describe('what an agent can use stays as it was', () => {
     const [call] = app.of('direct');
     expect(call!.req.access?.web ?? false).toBe(false);
     expect(call!.req.access?.projectDir ?? null).toBeNull();
-    expect(run.configSnapshot).toEqual({
-      ...run.configSnapshot,
-      team: { id: 'team-0001', name: 'Newsletter', jobs },
-    });
+    expect(run.configSnapshot.access).toMatchObject({ web: false, projectId: null });
   });
 });
 
@@ -215,6 +222,126 @@ describe('after the team was changed or deleted', () => {
   });
 });
 
+describe('asking again', () => {
+  const again = (app: App, runId: string, body: unknown = {}) =>
+    app.api<{ run: RunRecord }>(`/api/runs/${runId}/again`, 'POST', body);
+
+  it('Try again takes the team of the question, not the one chosen now', async () => {
+    const app = await bootEngine();
+    const thread = teamThread(app, { mode: 'council' });
+    app.h.fail = (call) => call.phase === 'draft';
+    const first = await app.start(thread.id, 'council', { selectedAgents: MEMBERS });
+    expect((await app.finish(first.id)).status).toBe('failed');
+    app.h.fail = () => false;
+    new SavedTeamStore(app.server.repo.db).choose(
+      thread.id,
+      teamOf({ id: 'team-0002', name: 'Other', mode: 'council', jobs: { claude: 'OTHER_JOB' } }),
+    );
+    app.calls.length = 0;
+
+    const { run } = (await again(app, first.id)).body;
+    expect((await app.finish(run.id)).status).toBe('completed');
+    expect(run.configSnapshot.team).toEqual(first.configSnapshot.team);
+    for (const call of app.of('draft')) expect(jobsIn(call)).toEqual([call.agent]);
+    expect(app.calls.some((call) => call.system.includes('OTHER_JOB'))).toBe(false);
+  });
+
+  it('another agent answers for itself, without a job of the team', async () => {
+    const app = await bootEngine();
+    const thread = teamThread(app, { mode: 'collaborate' });
+    const first = await app.start(thread.id, 'collaborate', { selectedAgents: MEMBERS });
+    await app.finish(first.id);
+    app.calls.length = 0;
+
+    const { run } = (await again(app, first.id, { agentId: 'claude' })).body;
+    await app.finish(run.id);
+    expect(run.configSnapshot.team).toBeUndefined();
+    expect(jobsIn(app.of('direct', 'claude')[0]!)).toEqual([]);
+  });
+
+  it('a question asked without a team stays without one', async () => {
+    const app = await bootEngine();
+    const thread = app.thread();
+    app.h.fail = () => true;
+    const first = await app.start(thread.id, 'parallel', { selectedAgents: ['claude'] });
+    await app.finish(first.id);
+    app.h.fail = () => false;
+    new SavedTeamStore(app.server.repo.db).choose(thread.id, teamOf({ mode: 'parallel' }));
+    const { run } = (await again(app, first.id)).body;
+    await app.finish(run.id);
+    expect(run.configSnapshot.team).toBeUndefined();
+  });
+});
+
+describe('a message that waits', () => {
+  /** Leaves a message while an answer is being written. */
+  async function leave(app: App, thread: ThreadRecord, body: Record<string, unknown> = {}) {
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    app.h.before = ({ prompt }) => (prompt.includes('FIRST') ? held : undefined);
+    const first = await app.start(thread.id, 'parallel', { content: 'FIRST question', selectedAgents: ['claude'] });
+    const { status } = await app.api(`/api/threads/${thread.id}/waiting`, 'POST', {
+      id: 'wait-1',
+      content: 'And now in English',
+      mode: 'parallel',
+      routing: 'manual',
+      selectedAgents: MEMBERS,
+      quality: 'fast',
+      waitsFor: 'answer',
+      ...body,
+    });
+    expect(status).toBe(202);
+    return async () => {
+      finish();
+      await app.finish(first.id);
+    };
+  }
+  const sent = (app: App, thread: ThreadRecord) =>
+    app.waitFor(() => app.server.repo.getRunByIdempotencyKey(thread.id, 'wait-1'), 'the message to be sent');
+
+  it('keeps the team it was left with, whatever becomes of that team', async () => {
+    const app = await bootEngine();
+    const thread = teamThread(app, { mode: 'parallel' });
+    const goOn = await leave(app, thread);
+    const teams = new SavedTeamStore(app.server.repo.db);
+    teams.delete('team-0001');
+    teams.choose(thread.id, teamOf({ id: 'team-0002', mode: 'parallel', jobs: { claude: 'OTHER_JOB' } }));
+    app.calls.length = 0;
+    await goOn();
+
+    const run = await sent(app, thread);
+    await app.finish(run.id);
+    expect(run.configSnapshot.team).toEqual(thread.team);
+    const calls = app.of('direct').filter((call) => call.prompt.includes('in English'));
+    expect(calls).toHaveLength(3);
+    for (const call of calls) expect(jobsIn(call)).toEqual([call.agent]);
+  });
+
+  it('left without a team gets none, also when one is chosen before it is sent', async () => {
+    const app = await bootEngine();
+    const thread = app.thread();
+    const goOn = await leave(app, thread, { team: teamOf({ mode: 'parallel' }) });
+    new SavedTeamStore(app.server.repo.db).choose(thread.id, teamOf({ mode: 'parallel' }));
+    await goOn();
+    const run = await sent(app, thread);
+    await app.finish(run.id);
+    expect(run.configSnapshot.team).toBeUndefined();
+  });
+
+  it('gives the team back when it is changed', async () => {
+    const app = await bootEngine();
+    const thread = teamThread(app, { mode: 'parallel' });
+    const goOn = await leave(app, thread);
+    new SavedTeamStore(app.server.repo.db).choose(thread.id, null);
+    const { body } = await app.api<{ message: MessageForLater }>(
+      `/api/threads/${thread.id}/waiting/wait-1`,
+      'DELETE',
+    );
+    expect(body.message.team).toEqual(thread.team);
+    await goOn();
+  });
+});
+
 describe('when somebody of the team is missing', () => {
   it('the others work and the owner is told who is missing', async () => {
     const app = await bootEngine();
@@ -223,7 +350,9 @@ describe('when somebody of the team is missing', () => {
     const run = await app.start(thread.id, 'collaborate', { selectedAgents: MEMBERS });
     expect(run.selectedAgents).toEqual(['codex', 'claude']);
     await app.finish(run.id);
-    expect(notices(app, run)).toContain('Grok is not signed in, so the team works without Grok.');
+    expect(whoIsMissing(run)).toBe('Grok is not set up on your Mac, so only Claude and ChatGPT take part.');
+    // The page says it from the choice of agents, so there is no second sentence about it.
+    expect(notices(app, run).filter((notice) => notice.includes('Grok'))).toEqual([]);
     expect(app.calls.some((c) => c.agent === 'grok')).toBe(false);
     expect(app.of('plan')[0]!.system).toContain('grok (not taking part this time)');
   });
@@ -237,9 +366,10 @@ describe('when somebody of the team is missing', () => {
     await app.finish(run.id);
     expect(run).toMatchObject({ mode: 'parallel', selectedAgents: ['claude'] });
     expect(app.of('direct')[0]!.system).toContain('answer the whole request yourself');
-    expect(notices(app, run)).toContain(
-      'ChatGPT is not signed in and Grok is not signed in, so Claude works alone this time.',
+    expect(whoIsMissing(run)).toBe(
+      'ChatGPT is not set up on your Mac and Grok is not set up on your Mac, so Claude answers alone.',
     );
+    expect(notices(app, run)).toEqual([]);
   });
 
   it('a relay keeps its step, and somebody else of the team does it', async () => {
@@ -256,7 +386,8 @@ describe('when somebody of the team is missing', () => {
     await app.finish(run.id);
     expect(app.of('relay').map((c) => c.agent)).toEqual(['codex', 'grok', 'grok', 'codex']);
     expect(jobsIn(app.of('relay')[1]!)).toEqual(['claude']);
-    expect(notices(app, run)).toContain("Claude is not signed in, so Grok does Claude's part.");
+    expect(whoIsMissing(run)).toBe('Claude is not set up on your Mac, so Grok does its part.');
+    expect(notices(app, run)).toEqual([]);
     expect(app.server.repo.getThread(thread.id)!.relayConfig[1]!.agentId).toBe('claude');
   });
 
@@ -269,24 +400,5 @@ describe('when somebody of the team is missing', () => {
     expect(steps.map((s) => s.agentId)).toEqual(['claude', 'antigravity', 'codex', 'antigravity']);
     expect(standIns.get('grok')).toEqual(['antigravity']);
     expect(coverMissingSteps([step('grok')], ['claude']).steps).toEqual([step('grok')]);
-  });
-
-  it('says why in plain words', () => {
-    const health = (provider: ProviderId, patch: Partial<ProviderHealth>) =>
-      ({ provider, enabled: true, authStatus: 'ok', circuitState: 'closed', ...patch }) as ProviderHealth;
-    const say = (missing: ProviderId[], ...list: ProviderHealth[]) =>
-      describeMissing({ missing, working: ['claude', 'codex'], health: list });
-    expect(say([])).toEqual([]);
-    expect(say(['grok'], health('grok', { enabled: false }))).toEqual([
-      'Grok is switched off, so the team works without Grok.',
-    ]);
-    expect(
-      say(
-        ['grok', 'antigravity'],
-        health('grok', { circuitState: 'open_quota' }),
-        health('antigravity', { circuitState: 'open_auth' }),
-      ),
-    ).toEqual(['Grok has reached its limit and Antigravity is not signed in, so the team works without them.']);
-    expect(say(['grok'])).toEqual(['Grok is not ready, so the team works without Grok.']);
   });
 });

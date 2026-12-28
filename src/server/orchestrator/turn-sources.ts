@@ -16,10 +16,13 @@ const MAX_LABEL_CHARS = 300;
 export const WEB_AND_FILES_NOTICE =
   'This run can use both the web and your project files. Words from the files could end up in web searches.';
 
+export const WEB_AND_ATTACHED_NOTICE =
+  'This run can use the web. Words from the files you added could end up in web searches.';
+
 /** True when text from the project folder can reach a search query, directly or through a teammate. */
 export function mixesWebAndFiles(access: RunAccessSnapshot): boolean {
   const agents = Object.values(access.agents);
-  return agents.some((a) => a.web) && agents.some((a) => a.files);
+  return agents.some((a) => a.web) && agents.some((a) => a.files || a.text);
 }
 
 /** Puts lists of links together: each address once, with or without a last slash, in the order given. */

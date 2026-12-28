@@ -6,24 +6,40 @@ import type {
   QualityTier,
   RunRecord,
 } from '../../shared/types.js';
+import type { WaitsFor } from '../../shared/waiting.js';
+import type { BoxFile } from '../lib/again.js';
+import {
+  isTextFile,
+  isTextFileName,
+  MAX_FILE_TEXT_BYTES,
+  MAX_TEXT_FILES,
+  TEXT_FILE_ACCEPT,
+} from '../../shared/text-files.js';
 import {
   AGENT_META,
   composerPillLabel,
   isRunActive,
   joinNames,
-  listAvailableAgents,
   noReadyProviders,
   type ComposerIntent,
 } from '../lib/format.js';
+import { describeNoneReady } from '../../shared/readiness.js';
 import { resizeImageFile } from '../lib/image-resize.js';
 import { pictureNote } from '../lib/pictures.js';
-import { CloseIcon, PhotoIcon, SendIcon, StopIcon } from './Icons.js';
+import { readTextFile } from '../lib/text-files.js';
+import { describeReturn } from '../lib/waiting.js';
+import { ClockIcon, CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 
-interface PendingAttachment {
+interface PendingAttachment extends BoxFile {
   id: string;
-  attachment: AttachmentInput;
-  previewUrl: string;
+}
+
+/** A message that goes into the box again, in place of what is there. */
+export interface PutBack {
+  threadId: string | null;
+  text: string;
+  files: BoxFile[];
 }
 
 /** What was added to a conversation but not sent yet. */
@@ -39,7 +55,11 @@ interface ComposerProps {
   threadId: string | null;
   /** The conversation that the last message from an empty screen created. */
   createdThreadId: string | null;
+  /** A conversation that was deleted. What waits in it goes into the next one that is created. */
+  goneThreadId?: string | null;
   draft: string;
+  putBack?: PutBack | null;
+  onPutBackDone?: () => void;
   intent: ComposerIntent;
   /** The saved team that is chosen here. */
   teamName?: string;
@@ -57,10 +77,20 @@ interface ComposerProps {
   onOpenModeSheet: () => void;
   onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<boolean>;
   onSteer: (text: string) => Promise<boolean>;
+  /** The agents that this message could wait for, because they are at their limit. */
+  agentsAtLimit?: ProviderId[];
+  /** Leaves the message for later. Absent while one waits already. */
+  onSendLater?: (
+    text: string,
+    attachments: AttachmentInput[],
+    waitsFor: WaitsFor
+  ) => Promise<boolean>;
   onStopRun: () => void;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, opts?: { actionLabel?: string; onAction?: () => void }) => void;
 }
+
+const newFileId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 function isCoarsePointer(): boolean {
   if (typeof window === 'undefined') return false;
@@ -82,8 +112,11 @@ function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string
 
 export function Composer({
   threadId,
+  goneThreadId = null,
   createdThreadId,
   draft,
+  putBack,
+  onPutBackDone,
   intent,
   teamName,
   quality,
@@ -97,6 +130,8 @@ export function Composer({
   onOpenModeSheet,
   onSend,
   onSteer,
+  agentsAtLimit = [],
+  onSendLater,
   onStopRun,
   onReconnectProvider,
   onToast,
@@ -118,21 +153,19 @@ export function Composer({
     [change, place]
   );
   const [submittingSteer, setSubmittingSteer] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const running = isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
-  const picturesNote =
-    attachments.length > 0 ? pictureNote(intent, selectedAgents, providers) : null;
+  const textFiles = attachments.map((a) => a.attachment).filter(isTextFile);
+  const pictureCount = attachments.length - textFiles.length;
+  const picturesNote = pictureCount > 0 ? pictureNote(intent, selectedAgents, providers) : null;
+  const longFiles =
+    textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
   const pillLabel = teamName ?? composerPillLabel({ intent, providers, selectedAgents });
   const noneReady = noReadyProviders(providers);
-  const agentNames = joinNames(
-    listAvailableAgents(providers).map((id) => AGENT_META[id].name),
-    'or'
-  );
-  const noneReadyText = agentNames
-    ? `No agent is ready. Check ${agentNames} on your Mac, then try again.`
-    : 'No agent is ready. Set one up on your Mac, then try again.';
+  const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
 
   // The first message creates the conversation. What was added to it moves there, whether or not the
   // message got through.
@@ -141,10 +174,11 @@ export function Composer({
   useLayoutEffect(() => {
     const before = placeRef.current;
     placeRef.current = place;
-    if (before !== 'new' || place !== createdThreadId || place === movedToRef.current) return;
+    if (before !== 'new' && before !== goneThreadId) return;
+    if (place !== createdThreadId || place === movedToRef.current) return;
     movedToRef.current = place;
-    setUnsent(({ new: moved, ...rest }) => (moved ? { ...rest, [place]: moved } : rest));
-  }, [place, createdThreadId]);
+    setUnsent(({ [before]: moved, ...rest }) => (moved ? { ...rest, [place]: moved } : rest));
+  }, [place, createdThreadId, goneThreadId]);
 
   // A note that was not sent before the answer was ready becomes the next message.
   useEffect(() => {
@@ -152,6 +186,29 @@ export function Composer({
     onDraftChange(steerText);
     setSteerText('');
   }, [running, steerText, draft, onDraftChange, setSteerText]);
+
+  useEffect(() => {
+    if (!putBack || putBack.threadId !== threadId) return;
+    const fill = (text: string, files: PendingAttachment[]) => {
+      if (running) setSteerText(text);
+      else onDraftChange(text);
+      change(place, () => ({ attachments: files }));
+    };
+    fill(
+      putBack.text,
+      putBack.files.map((file) => ({ ...file, id: newFileId() }))
+    );
+    const wasThere = currentValue.trim() && currentValue.trim() !== putBack.text.trim();
+    if (wasThere || attachments.length > 0) {
+      onToast('What you had written was replaced.', {
+        actionLabel: 'Undo',
+        onAction: () => fill(currentValue, attachments),
+      });
+    }
+    textareaRef.current?.focus();
+    onPutBackDone?.();
+    // Only for something new to put back: what is in the box changes with every letter.
+  }, [putBack]);
 
   // As tall as its text. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
@@ -171,22 +228,28 @@ export function Composer({
     e.target.value = '';
     if (files.length === 0) return;
 
-    const remaining = Math.max(0, MAX_PICTURES - attachments.length);
-    if (files.length > remaining) {
-      onToast(`You can add up to ${MAX_PICTURES} pictures to a message.`);
+    const isPicture = (file: File) => file.type.startsWith('image/') && !isTextFileName(file.name);
+    const pictures = files.filter(isPicture).slice(0, Math.max(0, MAX_PICTURES - pictureCount));
+    const texts = files
+      .filter((file) => !isPicture(file))
+      .slice(0, Math.max(0, MAX_TEXT_FILES - textFiles.length));
+    if (pictures.length + texts.length < files.length) {
+      onToast(
+        `You can add up to ${MAX_PICTURES} pictures and ${MAX_TEXT_FILES} text files to a message.`
+      );
     }
 
-    for (const file of files.slice(0, remaining)) {
+    for (const file of [...pictures, ...texts]) {
       try {
-        const resized = await resizeImageFile(file);
         const added = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          attachment: resized.attachment,
-          previewUrl: resized.previewUrl,
+          id: newFileId(),
+          ...(isPicture(file)
+            ? await resizeImageFile(file)
+            : { attachment: await readTextFile(file) }),
         };
         change(place, (before) => ({ attachments: [...before.attachments, added] }));
       } catch (err) {
-        onToast(err instanceof Error ? err.message : 'Could not attach image.');
+        onToast(err instanceof Error ? err.message : `"${file.name}" could not be added.`);
       }
     }
   };
@@ -222,15 +285,34 @@ export function Composer({
       cleaned,
       attachments.map((a) => a.attachment)
     );
-    if (!sent) return;
+    if (sent) dropPictures(attachments);
+  };
+
+  const dropPictures = (gone: PendingAttachment[]) =>
     setUnsent((prev) =>
       Object.fromEntries(
         Object.entries(prev).map(([at, was]) => [
           at,
-          { ...was, attachments: was.attachments.filter((a) => !attachments.includes(a)) },
+          { ...was, attachments: was.attachments.filter((a) => !gone.includes(a)) },
         ])
       )
     );
+
+  const handleSendLater = async () => {
+    if (!onSendLater) return;
+    setLeaving(true);
+    try {
+      const left = await onSendLater(
+        currentValue.trim(),
+        attachments.map((a) => a.attachment),
+        running ? 'answer' : 'agents'
+      );
+      if (!left) return;
+      if (running) setSteerText('');
+      dropPictures(attachments);
+    } finally {
+      setLeaving(false);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -241,6 +323,27 @@ export function Composer({
       void handleSubmit();
     }
   };
+
+  const canSendLater =
+    onSendLater &&
+    Boolean(currentValue.trim()) &&
+    !readOnly &&
+    !sending &&
+    (running ? !pausedOnError : agentsAtLimit.length > 0);
+
+  const modePill = (
+    <button
+      type="button"
+      className="mode-pill-btn"
+      onClick={onOpenModeSheet}
+      aria-haspopup="dialog"
+      aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
+    >
+      <span className={teamName ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
+      {quality === 'deep' && <span className="role-pill">Deep</span>}
+      <span aria-hidden="true">▾</span>
+    </button>
+  );
 
   const idlePlaceholder = sending
     ? 'Sending your message…'
@@ -257,12 +360,22 @@ export function Composer({
           : undefined
       }
     >
-      {!running && attachments.length > 0 && (
-        <div className="composer-attachments">
+      {attachments.length > 0 && (
+        <div className={attachments.length > 2 ? 'composer-attachments many' : 'composer-attachments'}>
           {attachments.map((att) => (
             <div key={att.id} className="attachment-chip">
-              <img src={att.previewUrl} alt={att.attachment.filename} className="attachment-thumb" />
-              <span>{att.attachment.filename.slice(0, 18)}</span>
+              {att.previewUrl ? (
+                <img
+                  src={att.previewUrl}
+                  alt={att.attachment.filename}
+                  className="attachment-thumb"
+                />
+              ) : (
+                <span className="attachment-thumb attachment-file-icon">
+                  <FileIcon />
+                </span>
+              )}
+              <span className="attachment-name">{att.attachment.filename}</span>
               <button
                 type="button"
                 className="icon-btn attachment-remove-btn"
@@ -277,9 +390,15 @@ export function Composer({
               </button>
             </div>
           ))}
-          {picturesNote && (
+          {(running || picturesNote) && (
             <div className="attachment-warning" role="status">
-              {picturesNote}
+              {running ? 'Pictures and files go with your next message, not with a note.' : picturesNote}
+            </div>
+          )}
+          {longFiles && (
+            <div className="attachment-warning" role="status">
+              That is a lot of text. The agents will only get the beginning and the end of long
+              files.
             </div>
           )}
         </div>
@@ -289,6 +408,23 @@ export function Composer({
         <div className="attachment-warning composer-provider-warning" role="status">
           {noneReadyText}
           <ProviderReconnect providers={providers} onReconnect={onReconnectProvider} />
+        </div>
+      )}
+
+      {canSendLater && (
+        <div className="send-later">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={leaving}
+            onClick={() => void handleSendLater()}
+          >
+            <ClockIcon />
+            {running
+              ? 'Send when this answer is done'
+              : `Send when ${describeReturn(agentsAtLimit, providers)}`}
+          </button>
+          {running && modePill}
         </div>
       )}
 
@@ -307,21 +443,7 @@ export function Composer({
 
         <div className="composer-toolbar">
           <div className="composer-choices">
-            {!running && (
-              <button
-                type="button"
-                className="mode-pill-btn"
-                onClick={onOpenModeSheet}
-                aria-haspopup="dialog"
-                aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
-              >
-                <span className={teamName ? 'mode-pill-label team-name' : 'mode-pill-label'}>
-                  {pillLabel}
-                </span>
-                {quality === 'deep' && <span className="role-pill">Deep</span>}
-                <span aria-hidden="true">▾</span>
-              </button>
-            )}
+            {!running && modePill}
             {accessControl}
           </div>
 
@@ -365,16 +487,16 @@ export function Composer({
                   type="button"
                   className="icon-btn composer-photo-btn"
                   onClick={() => fileInputRef.current?.click()}
-                  aria-label="Attach photo or screenshot"
-                  title="Attach photo or screenshot"
-                  disabled={attachments.length >= MAX_PICTURES}
+                  aria-label="Add a picture or text file"
+                  title="Add a picture or text file"
+                  disabled={pictureCount >= MAX_PICTURES && textFiles.length >= MAX_TEXT_FILES}
                 >
-                  <PhotoIcon />
+                  <PaperclipIcon />
                 </button>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept={`image/*,text/*,application/json,${TEXT_FILE_ACCEPT}`}
                   multiple
                   className="hidden-file-input"
                   aria-hidden="true"

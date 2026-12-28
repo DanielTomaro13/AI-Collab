@@ -242,7 +242,7 @@ describe('Backend audit regressions', () => {
       apiFallbackOverrides: { claude: api },
     });
 
-    const request = { ...turnRequest('claude'), access: { web: true, projectDir: '/srv/shop' } };
+    const request = { ...turnRequest('claude'), access: { web: true, projectDir: '/srv/shop', changes: false } };
     // The first turn moves to the API when the subscription is used up, the second starts there.
     for (const turns of [1, 2]) {
       for await (const _ of registry.streamTurn({ request })) void _;

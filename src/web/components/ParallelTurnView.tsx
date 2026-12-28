@@ -5,7 +5,7 @@ import type {
   ProviderId,
   RunRecord,
 } from '../../shared/types.js';
-import { AGENT_META, isRunActive, listAvailableAgents } from '../lib/format.js';
+import { AGENT_META, isRunActive, listAvailableAgents, readRunRouteDecision } from '../lib/format.js';
 import { AgentMark } from './AgentMark.js';
 import { TabStrip } from './Choices.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -29,9 +29,17 @@ interface ParallelTurnViewProps {
   onToast: (msg: string) => void;
 }
 
+/** The card of an agent whose place another one took is left out: a line above says what happened. */
+function withoutReplaced(run: RunRecord, messages: MessageRecord[]): MessageRecord[] {
+  const replaced = readRunRouteDecision(run)?.insteadOf?.agent;
+  if (!replaced) return messages;
+  const first = messages.find((m) => m.agentId === replaced && m.status === 'error');
+  return messages.filter((m) => m !== first);
+}
+
 export function ParallelTurnView({
   run,
-  messages,
+  messages: allMessages,
   providers,
   escalating,
   escalateAvailable,
@@ -46,6 +54,7 @@ export function ParallelTurnView({
 }: ParallelTurnViewProps) {
   const [selectedTab, setSelectedTab] = useState<'all' | ProviderId>('all');
   const active = isRunActive(run.status);
+  const messages = useMemo(() => withoutReplaced(run, allMessages), [run, allMessages]);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -122,7 +131,7 @@ export function ParallelTurnView({
         ))}
       </div>
 
-      <WorkStrip run={run} messages={messages} onExpand={onExpand} />
+      <WorkStrip run={run} messages={allMessages} onExpand={onExpand} />
 
       {/* Zero-Waste Follow-Up Escalations */}
       {!active && (

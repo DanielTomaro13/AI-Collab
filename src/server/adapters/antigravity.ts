@@ -501,7 +501,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: true,
-      access: { web: true, files: true },
+      access: { web: true, files: true, changes: false },
       models: {
         fast: config.providers.antigravity.models.fast,
         deep: config.providers.antigravity.models.deep,
@@ -553,7 +553,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'Antigravity CLI chat-only transport cannot receive image attachments.',
+        message: 'Antigravity cannot look at pictures.',
         retryable: false,
       };
       return;
@@ -638,6 +638,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
         grokHomeDir: this.config.paths.grokHomeDir,
+        codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: agyHomeDir,
         projectDir: req.access?.projectDir,

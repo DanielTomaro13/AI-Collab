@@ -401,7 +401,7 @@ test.describe('Checking the plan', () => {
         web: true,
         projectId: 'p1',
         projectName: 'shop',
-        agents: { claude: { web: true, files: true }, grok: { web: true, files: false } },
+        agents: { claude: { web: true, files: true, changes: false }, grok: { web: true, files: false, changes: false } },
       },
     });
     await expect(card.getByLabel('Who does “Budget”').locator('option')).toHaveText([

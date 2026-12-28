@@ -19,7 +19,7 @@ export interface CliCheck {
 }
 
 const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'tests', 'fixtures');
-const FULL_ACCESS = { web: true, projectDir: '/project' };
+const FULL_ACCESS = { web: true, projectDir: '/project', changes: false };
 
 /** Every command line that the adapters use, with and without web search and project files. */
 const COMMAND_LINES: Record<ProviderId, () => string[][]> = {

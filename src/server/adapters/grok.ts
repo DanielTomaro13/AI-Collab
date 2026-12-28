@@ -622,7 +622,7 @@ export class GrokCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: false,
-      access: { web: true, files: true },
+      access: { web: true, files: true, changes: false },
       models: {
         fast: config.providers.grok.models.fast,
         deep: config.providers.grok.models.deep,
@@ -673,7 +673,7 @@ export class GrokCliAdapter implements ProviderAdapter {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: 'Grok CLI chat-only transport cannot receive image attachments.',
+        message: 'Grok cannot look at pictures.',
         retryable: false,
       };
       return;
@@ -787,6 +787,7 @@ export class GrokCliAdapter implements ProviderAdapter {
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
         grokHomeDir: this.config.paths.grokHomeDir,
+        codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: grokHomeDir,
         projectDir: req.access?.projectDir,

@@ -229,8 +229,9 @@ describe('live provider routing and collaborate edge cases', () => {
       expect(run.mode).toBe('collaborate');
       expect(snap.body.rounds.some((r) => r.roundKind === 'team_plan')).toBe(true);
       expect(run.status === 'completed' || run.status === 'completed_degraded').toBe(true);
-      const notices = server.repo.getEventsAfter(thread.id, 0).filter((e) => e.type === 'run.notice');
-      expect(notices.some((e) => String(e.payload.message ?? '').includes('solo plan'))).toBe(true);
+      // The page says who is missing: "… so only Claude takes part."
+      const { routing } = run.configSnapshot as { routing: RouteDecision };
+      expect(routing.leftOut?.map((a) => a.agent)).toEqual(expect.arrayContaining(['antigravity', 'grok']));
     } finally {
       await server.shutdown();
     }

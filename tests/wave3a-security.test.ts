@@ -270,9 +270,11 @@ describe('Wave 3A routing, auth, and collaborate bounds', () => {
       const run = server.repo.getRun(started.body.run.id)!;
       const items = server.repo.listWorkItemsByRun(run.id);
       expect(items).toHaveLength(3);
-      const plan = JSON.parse(run.planJson ?? '{}') as { subtasks: unknown[] };
+      const plan = JSON.parse(run.planJson ?? '{}') as { subtasks: { title: string }[] };
       expect(plan.subtasks).toHaveLength(3);
-      expect(run.status).toBe('completed_degraded');
+      // The last one takes over the other five, so the plan is done completely.
+      expect(plan.subtasks[2]!.title.split(' + ')).toHaveLength(6);
+      expect(run.status).toBe('completed');
     } finally {
       await server.shutdown();
     }
@@ -544,7 +546,8 @@ describe('Wave 3A SQLite backup and restore', () => {
       '002_active_run_paused.sql',
     ]);
     expect(restored002.migrate()).toEqual(['003_collaborate.sql', '004_access_usage_projects.sql', '005_messages_created_index.sql',
-        '006_workload.sql', '007_waiting_for_a_place.sql', '011_saved_teams.sql']);
+        '006_workload.sql', '007_waiting_for_a_place.sql', '008_file_changes.sql', '009_search.sql',
+        '010_waiting_messages.sql', '011_saved_teams.sql']);
     try {
       expect(new Repository(restored002).getThread(oldThread.id)?.title).toBe('Pre Wave 1');
       expect(restored002.all('PRAGMA foreign_key_check')).toEqual([]);
