@@ -104,3 +104,47 @@ describe('a page that is open during a run', () => {
     expect(announced(t, run)).toEqual(run);
   });
 });
+
+describe('a server that is gone all at once', () => {
+  /** Starts on the data of a server that is still open and never got to close anything. */
+  const restart = (t: Engine) => bootEngine({ root: t.root });
+
+  it('closes everything that was open and says so', async () => {
+    const t = await bootEngine();
+    t.h.before = ({ phase }) => (phase === 'review' ? never() : undefined);
+    const { id } = await t.start(t.thread().id, 'collaborate');
+    await t.waitFor(() => t.of('review').length === 3, 'the reviews');
+    const next = await restart(t);
+    expect(next.server.repo.getRun(id)).toMatchObject({
+      status: 'interrupted',
+      errorMessage: 'AI-Collab restarted before the answer was finished.',
+    });
+    expect(next.server.repo.listRounds(id).map((r) => r.status)).toEqual(['completed', 'completed', 'interrupted']);
+    expect(next.messages(id, 'team_review').map((m) => m.status)).toEqual(['interrupted', 'interrupted', 'interrupted']);
+    expect(next.events(id, 'run.interrupted')).toHaveLength(1);
+  });
+
+  it.each(['completed', 'completed_degraded'] as const)(
+    'leaves a run %s that only repeated one step',
+    async (status) => {
+      const t = await bootEngine();
+      if (status === 'completed_degraded') t.h.fail = ({ phase, agent }) => phase === 'subtask' && agent === 'grok';
+      const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+      expect(run.status).toBe(status);
+      t.h.before = () => never();
+      const [review] = t.messages(run.id, 'team_review');
+      const again = await t.server.engine.retryMessage(review!.id);
+      expect(t.server.repo.getRun(run.id)!.status).toBe('running');
+
+      const { repo } = (await restart(t)).server;
+      const { status: after, finishedAt, errorMessage, artifactMd } = repo.getRun(run.id)!;
+      expect({ status: after, finishedAt, errorMessage, artifactMd }).toEqual({
+        status,
+        finishedAt: run.finishedAt,
+        errorMessage: run.errorMessage,
+        artifactMd: 'MERGED ANSWER',
+      });
+      expect(repo.getMessage(again.id)!.status).toBe('interrupted');
+    },
+  );
+});

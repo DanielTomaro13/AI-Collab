@@ -1002,10 +1002,15 @@ export function App() {
           break;
         }
 
+        case 'run.interrupted':
+          // The server was gone and closed everything that was open, so all of it is read again.
+          reloadThread();
+          void refreshThreads();
+          break;
+
         case 'run.degraded':
         case 'run.paused':
-        case 'run.completed':
-        case 'run.interrupted': {
+        case 'run.completed': {
           const run = p.run as RunRecord | undefined;
           const status = (p.status as RunRecord['status'] | undefined) ?? run?.status;
           const runId = (p.runId as string | undefined) ?? ev.runId ?? run?.id;
@@ -1039,18 +1044,13 @@ export function App() {
                       status,
                       errorMessage:
                         typeof p.errorMessage === 'string' ? p.errorMessage : r.errorMessage,
-                      finishedAt:
-                        ev.type === 'run.completed' || ev.type === 'run.interrupted'
-                          ? Date.now()
-                          : r.finishedAt,
+                      finishedAt: ev.type === 'run.completed' ? Date.now() : r.finishedAt,
                     }
                   : r
               )
             );
           }
-          if (ev.type === 'run.completed' || ev.type === 'run.interrupted') {
-            void refreshThreads();
-          }
+          if (ev.type === 'run.completed') void refreshThreads();
           break;
         }
 
@@ -1339,7 +1339,7 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads]
+    [forgetSentText, liveText, pushToast, refreshThreads, reloadThread]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle

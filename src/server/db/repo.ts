@@ -1440,7 +1440,8 @@ export class Repository {
   /**
    * Transitions any prior-boot non-terminal runs (`queued`, `running`, `waiting_steer`)
    * to `interrupted`, marks their in-flight rounds and streaming messages `interrupted`
-   * (preserving partial text), and appends `run.interrupted` events atomically.
+   * (preserving partial text), and appends `run.interrupted` events atomically. A run that had
+   * ended and only repeated one step goes back to how it ended.
    */
   reconcileStaleRunsOnBoot(currentBootId: string): ReconcileBootResult {
     return this.db.transaction(() => {
@@ -1457,18 +1458,24 @@ export class Repository {
       const appendedEvents: ThreadSSEEvent[] = [];
 
       for (const row of staleRows) {
+        const end = this.endBeforeRepeatedStep(row.id) ?? {
+          status: 'interrupted' as const,
+          errorCode: row.error_code ?? 'INTERNAL_ERROR',
+          errorMessage:
+            row.error_message ??
+            (row.status === 'waiting_steer'
+              ? 'AI-Collab restarted while the plan was waiting for your answer. Send your message again.'
+              : 'AI-Collab restarted before the answer was finished.'),
+          finishedAt: now,
+        };
         this.db.run(
           `UPDATE runs
-           SET status = 'interrupted',
-               error_code = COALESCE(error_code, 'INTERNAL_ERROR'),
-               error_message = COALESCE(error_message, CASE status
-                 WHEN 'waiting_steer'
-                 THEN 'AI-Collab restarted while the plan was waiting for your answer. Send your message again.'
-                 ELSE 'Server restarted before run completed'
-               END),
-               finished_at = ?
+           SET status = ?, error_code = ?, error_message = ?, finished_at = ?
            WHERE id = ?`,
-          now,
+          end.status,
+          end.errorCode,
+          end.errorMessage,
+          end.finishedAt,
           row.id,
         );
 
@@ -1520,19 +1527,24 @@ export class Repository {
         });
         appendedEvents.push(event);
 
-        interruptedRuns.push(
-          mapRun({
-            ...row,
-            status: 'interrupted',
-            error_code: row.error_code ?? 'INTERNAL_ERROR',
-            error_message: row.error_message ?? 'Server restarted before run completed',
-            finished_at: now,
-          }),
-        );
+        interruptedRuns.push(this.getRun(row.id)!);
       }
 
       return { interruptedRuns, interruptedMessageIds, appendedEvents };
     });
+  }
+
+  /** How a run had ended, when no round of it is open again. Then only one step was repeated. */
+  private endBeforeRepeatedStep(
+    runId: string,
+  ): Pick<RunRecord, 'status' | 'errorCode' | 'errorMessage' | 'finishedAt'> | null {
+    if (this.listRounds(runId).some((r) => r.status === 'pending' || r.status === 'running')) {
+      return null;
+    }
+    const last = this.listEventsForRun(runId).findLast(
+      ({ type }) => type === 'run.completed' || type === 'run.interrupted',
+    );
+    return last?.type === 'run.completed' ? ((last.payload.run as RunRecord | undefined) ?? null) : null;
   }
 
   createRound(input: CreateRoundInput): RunRoundRecord {
