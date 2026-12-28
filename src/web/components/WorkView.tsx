@@ -9,7 +9,6 @@ import {
   describeRows,
   describeLength,
   describeWork,
-  endOf,
   formatCount,
   formatSpan,
   measureRun,

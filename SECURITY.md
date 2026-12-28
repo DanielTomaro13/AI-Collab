@@ -52,7 +52,7 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 - Remote sessions require **both** layers simultaneously:
   1. **Layer 1 — Tailscale Identity:** A single-valued `Tailscale-User-Login` header matching `TAILSCALE_ALLOWED_LOGINS` (trusted only when connected over loopback from Tailscale Serve).
   2. **Layer 2 — Paired Session Cookie:** An opaque 256-bit `__Host-ai_collab_session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`) stored as a SHA-256 hash in local SQLite (`data/ai-collab.db`).
-- Device pairing uses single-use, short-TTL (2–5 minute) 256-bit QR fragment tokens (stripped immediately via `history.replaceState`) or manual PINs with **hard invalidation after 5 failed attempts** and constant-time comparison.
+- Device pairing uses single-use, short-lived (5 minutes) 256-bit QR fragment tokens (stripped immediately via `history.replaceState`) or manual PINs with **hard invalidation after 5 failed attempts** and constant-time comparison.
 - iOS Shortcuts / Action Button automation (`POST /api/shortcuts/ask`) requires Layer 1 Tailscale Identity **and** a dedicated, revocable SHA-256-hashed scoped bearer token restricted strictly to thread/run creation (never admin, export, or token management).
 - `AI_COLLAB_DEV_NO_AUTH=true` is strictly for local `dev:mock` testing on loopback and must never be enabled for Tailscale or remote access.
 
@@ -117,4 +117,4 @@ Before hosting AI-Collab for daily mobile use:
 3. Confirm `AI_COLLAB_DEV_NO_AUTH=false`, `ALLOW_NON_LOOPBACK=false`, and `SANDBOX_MODE=strict` (under `launchd`).
 4. Confirm `TAILSCALE_ALLOWED_LOGINS` is restricted exclusively to your own Tailscale login.
 5. Before you give agents access to files or web search, and after updating a CLI, run `npm run doctor -- --check-access` and confirm that every line passes.
-6. Periodically audit paired devices and automation tokens via the Settings UI or `npm run auth:revoke`.
+6. Look through the paired devices and automation tokens in Settings now and then. `npm run auth:revoke` signs out every device at once.

@@ -37,7 +37,7 @@ interface ExecResult {
 }
 
 const MIN_NODE_MAJOR = 22;
-const MIN_NODE_MINOR = 13;
+const MIN_NODE_MINOR = 16;
 const LAUNCHD_LABEL = 'com.ai-collab.server';
 
 function parseNodeVersion(raw: string): { major: number; minor: number; patch: number } {

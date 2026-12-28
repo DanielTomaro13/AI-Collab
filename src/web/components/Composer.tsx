@@ -12,7 +12,6 @@ import {
   isRunActive,
   joinNames,
   listAvailableAgents,
-  listReadyProviders,
   noReadyProviders,
   type ComposerIntent,
 } from '../lib/format.js';
@@ -117,7 +116,6 @@ export function Composer({
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
   const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
-  const readyAgents = listReadyProviders(providers);
   const noneReady = noReadyProviders(providers);
   const agentNames = joinNames(
     listAvailableAgents(providers).map((id) => AGENT_META[id].name),

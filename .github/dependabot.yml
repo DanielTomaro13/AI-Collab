@@ -8,6 +8,10 @@ updates:
     labels:
       - "dependencies"
       - "npm"
+    ignore:
+      # These types follow the oldest Node version the app supports, so newer functions are noticed.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

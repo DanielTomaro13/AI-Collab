@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
 import { api } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';

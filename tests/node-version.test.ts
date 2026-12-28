@@ -5,16 +5,21 @@ import { expect, it } from 'vitest';
 
 const read = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, '..', file), 'utf8');
 
-it('checks the code against the types of the oldest supported Node', () => {
+it('names the same oldest Node version wherever it is checked', () => {
   const pkg = JSON.parse(read('package.json')) as {
     engines: { node: string };
     devDependencies: Record<string, string>;
   };
-  const [, major] = /^>=(\d+)\.\d+\.0$/.exec(pkg.engines.node) ?? [];
-  expect(major).toBeDefined();
+  const [, major, minor] = /^>=(\d+)\.(\d+)\.0$/.exec(pkg.engines.node) ?? [];
+  expect(minor).toBeDefined();
 
   // The types must be those of the oldest version, or a function it lacks passes the type check.
   expect(pkg.devDependencies['@types/node']).toMatch(new RegExp(`^\\^${major}\\.`));
+  expect(read('scripts/doctor.ts')).toContain(`MIN_NODE_MAJOR = ${major};\nconst MIN_NODE_MINOR = ${minor};`);
+  for (const script of ['scripts/setup.sh', 'scripts/install-launchd.sh']) {
+    expect(read(script)).toContain(`"\${NODE_MAJOR}" -eq ${major} ] && [ "\${NODE_MINOR}" -lt ${minor} ]`);
+    expect(read(script)).toContain(`requires >= v${major}.${minor}.0`);
+  }
 });
 
 it('has the database functions that arrived with the oldest supported version', () => {
