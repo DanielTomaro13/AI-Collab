@@ -1,11 +1,9 @@
 /* AI-Collab Service Worker — Static Shell Only (NEVER caches /api/* or SSE) */
-const SHELL_CACHE = 'ai-collab-shell-v4';
+const SHELL_CACHE = 'ai-collab-shell-v5';
 const NAV_DB_NAME = 'ai-collab-nav';
 const NAV_STORE = 'nav';
 
 const PRECACHE_URLS = [
-  '/',
-  '/index.html',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
@@ -52,6 +50,8 @@ self.addEventListener('install', (event) => {
     caches
       .open(SHELL_CACHE)
       .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then(() => fetch('/', { cache: 'no-store' }))
+      .then(storeShell)
       .catch(() => undefined)
   );
   // Intentionally do NOT call skipWaiting() automatically — deferred update toast triggers SKIP_WAITING
@@ -88,6 +88,48 @@ self.addEventListener('message', (event) => {
   }
 });
 
+// A sleeping Mac does not refuse the request, so without a limit the screen stays empty.
+const NAVIGATION_WAIT_MS = 2500;
+
+async function savedShell() {
+  return (await caches.match('/index.html')) || (await caches.match('/'));
+}
+
+async function cachedShell() {
+  return (await savedShell()) || new Response('Offline', { status: 503, statusText: 'Offline' });
+}
+
+async function openShell(fromNetwork) {
+  const late = new Promise((resolve) => setTimeout(resolve, NAVIGATION_WAIT_MS));
+  try {
+    const res = await Promise.race([fromNetwork, late]);
+    // Tailscale answers with an error page of its own while the app is not running.
+    if (res && res.status < 500) return res;
+    return (await savedShell()) || res || (await fromNetwork);
+  } catch {
+    return cachedShell();
+  }
+}
+
+// A page is only worth keeping together with the scripts it asks for. Saving a newer page alone
+// would leave nothing that can start without the server.
+async function storeShell(res) {
+  if (!res.ok || res.type !== 'basic') return;
+  const cache = await caches.open(SHELL_CACHE);
+  const html = await res.clone().text();
+  const assets = [...new Set(html.match(/\/assets\/[A-Za-z0-9._-]+/g) || [])];
+  const missing = [];
+  for (const asset of assets) {
+    if (!(await cache.match(asset))) missing.push(asset);
+  }
+  try {
+    await cache.addAll(missing);
+    await cache.put('/index.html', res);
+  } catch {
+    // Keep the saved page and scripts that still fit together
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -100,41 +142,26 @@ self.addEventListener('fetch', (event) => {
   const accept = req.headers.get('accept') || '';
   if (accept.includes('text/event-stream')) return;
 
-  // SPA navigation requests: network-first with HTTP cache bypass, fallback to cached shell
-  if (req.mode === 'navigate') {
+  // The update checker asks for the page itself and must see what the server has now.
+  if (req.mode !== 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
     event.respondWith(
       fetch(req, { cache: 'no-store' })
         .then((res) => {
-          if (res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(SHELL_CACHE).then((c) => c.put('/index.html', copy)).catch(() => {});
-          }
+          event.waitUntil(storeShell(res.clone()));
           return res;
         })
-        .catch(async () => {
-          const cached = (await caches.match('/index.html')) || (await caches.match('/'));
-          return cached || new Response('Offline', { status: 503, statusText: 'Offline' });
-        })
+        .catch(() => cachedShell())
     );
     return;
   }
 
-  // Fresh HTML fetches used by the in-app update checker
-  if (url.pathname === '/' || url.pathname === '/index.html') {
-    event.respondWith(
-      fetch(req, { cache: 'no-store' })
-        .then((res) => {
-          if (res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(SHELL_CACHE).then((c) => c.put('/index.html', copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(async () => {
-          const cached = (await caches.match('/index.html')) || (await caches.match('/'));
-          return cached || new Response('Offline', { status: 503, statusText: 'Offline' });
-        })
+  // Opening the app: the server's page when it answers soon, the saved one when it does not.
+  if (req.mode === 'navigate') {
+    const fromNetwork = fetch(req, { cache: 'no-store' });
+    event.waitUntil(
+      fromNetwork.then((res) => storeShell(res.clone())).catch(() => undefined)
     );
+    event.respondWith(openShell(fromNetwork));
     return;
   }
 

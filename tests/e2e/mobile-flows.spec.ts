@@ -77,7 +77,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     expect(res.ok()).toBeTruthy();
     expect(res.headers()['cache-control'] ?? '').toMatch(/no-store|no-cache/i);
     const body = await res.text();
-    expect(body).toContain("const SHELL_CACHE = 'ai-collab-shell-v4'");
+    expect(body).toContain("const SHELL_CACHE = 'ai-collab-shell-v5'");
     expect(body).toContain("cache: 'no-store'");
     expect(body).toContain("req.mode === 'navigate'");
     expect(body).toContain('SKIP_WAITING');
@@ -85,6 +85,7 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     expect(body).not.toContain("ai-collab-shell-v1");
     expect(body).not.toContain("ai-collab-shell-v2");
     expect(body).not.toContain("ai-collab-shell-v3");
+    expect(body).not.toContain("ai-collab-shell-v4");
     expect(body).toContain("contentType.startsWith('text/html')");
   });
 
