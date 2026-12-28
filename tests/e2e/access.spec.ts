@@ -454,3 +454,19 @@ test('the access button works the same in a conversation the server already know
     .click();
   await expect.poll(() => body).toEqual({ planCheck: 'always' });
 });
+
+test('signing out takes a second tap', async ({ page }) => {
+  let signedOut = 0;
+  await page.route('**/api/auth/logout', (route) => {
+    signedOut += 1;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: /settings/i }).first().click();
+  const settings = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
+  await settings.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(settings.getByRole('button', { name: 'Tap again to sign out' })).toBeVisible();
+  expect(signedOut).toBe(0);
+  await settings.getByRole('button', { name: 'Tap again to sign out' }).click();
+  await expect.poll(() => signedOut).toBe(1);
+});

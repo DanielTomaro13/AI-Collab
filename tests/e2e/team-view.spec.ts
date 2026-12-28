@@ -278,8 +278,8 @@ test('a council never shows the raw verdicts while they are being written', asyn
 });
 
 test.describe('Checking the plan', () => {
-  async function openWaitingPlan(page: Page) {
-    await openFake(page, teamConversation({ runs: [fakeRun({ planJson: null })] }));
+  async function openWaitingPlan(page: Page, configSnapshot: Record<string, unknown> = {}) {
+    await openFake(page, teamConversation({ runs: [fakeRun({ planJson: null, configSnapshot })] }));
     await emit(page, 'team.plan.waiting', {
       plan: PLAN,
       workItems: fakeWorkItems({}),
@@ -325,6 +325,23 @@ test.describe('Checking the plan', () => {
     const progress = page.locator('section[aria-label="Team progress"]');
     await expect(progress).toContainText('Step 2 of 4');
     await expect(progress).not.toContainText('Risks and how to handle them');
+  });
+
+  test('the list of agents says who cannot use what the conversation allows', async ({ page }) => {
+    const card = await openWaitingPlan(page, {
+      access: {
+        web: true,
+        projectId: 'p1',
+        projectName: 'shop',
+        agents: { claude: { web: true, files: true }, grok: { web: true, files: false } },
+      },
+    });
+    await expect(card.getByLabel('Who does “Budget”').locator('option')).toHaveText([
+      'Antigravity (no web search, no files)',
+      'Claude',
+      'Grok (no files)',
+      'ChatGPT (no web search, no files)',
+    ]);
   });
 
   test('one AI can answer instead, and the run can be stopped', async ({ page }) => {

@@ -145,7 +145,8 @@ describe('benchmark runs with failing or missing providers', () => {
       starting.child.kill('SIGINT');
       await sleep(30);
       starting.child.kill('SIGINT');
-      expect(await starting.ended).toBe(130);
+      // The second signal can also end a command that is already leaving. What counts is the folder.
+      expect([130, null]).toContain(await starting.ended);
       await sleep(200);
       expect(leftovers(), `after ${delayMs} ms`).toEqual([]);
     }

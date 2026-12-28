@@ -248,7 +248,7 @@ function buildCliInvocation(
         prompt,
         limits: { settingsPath: writeAgyAccessSettings(agyHomeDir, undefined, sandboxDir) },
       }),
-      extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
+      extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
       providerWriteDir: agyHomeDir,
     };
   }

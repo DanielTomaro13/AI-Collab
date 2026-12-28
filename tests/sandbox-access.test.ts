@@ -227,9 +227,19 @@ describe('what the macOS sandbox closes for every CLI', () => {
       expect(canWrite(`${WRITE_DIRS.codex}/${name}`, codex), name).toBe(true);
     }
     expect(canWrite(`${WRITE_DIRS.grok}/access/sessions/x`, grok)).toBe(true);
-    const limits = `${WRITE_DIRS.antigravity}/ai-collab-limits-0a1b2c3d4e5f.json`;
-    expect(canWrite(limits, paramsFor('antigravity'))).toBe(false);
-    expect(canRead(limits, paramsFor('antigravity'))).toBe(true);
+    const agy = paramsFor('antigravity');
+    const workspace = `${agy.SANDBOX_DIR}/antigravity-0a1b2c3d4e5f`;
+    for (const file of [
+      `${WRITE_DIRS.antigravity}/ai-collab-limits-0a1b2c3d4e5f.json`,
+      `${WRITE_DIRS.antigravity}/ai-collab-guard.cjs`,
+      workspace,
+      `${workspace}/.agents`,
+      `${workspace}/.agents/hooks.json`,
+    ]) {
+      expect(canWrite(file, agy), file).toBe(false);
+      expect(canRead(file, agy), file).toBe(true);
+    }
+    expect(canWrite(`${workspace}/notes.txt`, agy)).toBe(true);
   });
 });
 

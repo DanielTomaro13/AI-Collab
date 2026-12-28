@@ -7,9 +7,10 @@ import { withoutPaths } from './reply-checks.js';
 import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolStep } from './tool-use.js';
 
 /**
- * How Antigravity is limited. No `agy` program was available while this was written: the flags,
- * the rule format and the order "deny, then ask, then allow" come from its changelog. Everything
- * here is therefore built to stop with a message when `agy` does not do what is expected.
+ * How Antigravity is limited: rules in a settings file, a check before every tool call
+ * (`antigravity-guard.ts`), and a look at what its events report. No `agy` program was available
+ * while this was written; flags and formats come from its changelog and public documentation.
+ * Everything here is therefore built to stop with a message when `agy` does something else.
  */
 
 /** The first version whose changelog names `--settings`. Older ones start in Default mode anyway. */
@@ -39,34 +40,31 @@ export function agyAccessSettings(
   const folder = access?.projectDir ?? null;
   // In a rule these characters could stand for other folders too.
   if (folder && /[*?[\]{}()\\,\p{Cc}]/u.test(folder)) throw new Error(AGY_FOLDER_NAME_MESSAGE);
-  const insideAndBelow = (dir: string, name: string): string[] => [
-    `read_file(${dir}/${name})`,
-    `read_file(${dir}/**/${name})`,
-  ];
+  // A rule for a folder covers everything in it. Apart from a lone `*` there are no wildcards, and agy
+  // skips rules it does not know, such as one for web search. The check before each call covers those.
   return {
     // Default mode. In Auto mode agy decides for itself what it runs and reads.
     agentMode: '',
     permissions: {
       allow: [
-        ...(folder ? [`read_file(${folder})`, `read_file(${folder}/**)`] : []),
-        ...(access?.web ? ['search_web(*)'] : []),
+        ...(folder ? [`read_file(${folder})`] : []),
       ],
       ask: [],
       deny: [
         'command(*)',
+        'unsandboxed(*)',
         'write_file(*)',
         'mcp(*)',
-        'mcp(*/*)',
         'read_url(*)',
         'execute_url(*)',
-        ...(access?.web ? [] : ['search_web(*)']),
+        'download_url(*)',
         ...(folder
           ? [
               // The working folder is open by default, and other turns keep their prompt files there.
               `read_file(${sandboxDir})`,
-              `read_file(${sandboxDir}/**)`,
-              ...SECRET_FILE_NAMES.flatMap((name) => insideAndBelow(folder, name)),
-              ...SECRET_FOLDER_NAMES.flatMap((name) => insideAndBelow(folder, `${name}/**`)),
+              ...[...SECRET_FILE_NAMES, ...SECRET_FOLDER_NAMES]
+                .filter((name) => !name.includes('*'))
+                .map((name) => `read_file(${folder}/${name})`),
             ]
           : ['read_file(*)']),
       ],
@@ -138,7 +136,8 @@ const KIND_PATTERNS: ReadonlyArray<[RegExp, ActivityKind]> = [
   [/grep|find|glob|search/i, 'search_files'],
   [/list/i, 'list_files'],
 ];
-const ACTS_RE = /url|browser|fetch|command|terminal|shell|exec|write|edit|replace|create|delete|mcp|subagent|workflow/i;
+const ACTS_RE =
+  /url|browser|fetch|command|terminal|shell|exec|write|edit|replace|create|delete|mcp|subagent|workflow|schedule|generate_image/i;
 const TEXT_STEP_RE =
   /^(user_input|(agent|model|assistant)?_?(response|message|thought|thinking|reasoning)|assistant)$/i;
 
@@ -149,13 +148,13 @@ const REFUSED_RE = /denied|refused|rejected|not permitted|not allowed|permission
 const MAX_REFUSAL_CHARS = 600;
 
 const callOf = (step: Record<string, unknown>): Record<string, unknown> =>
-  asRecord(step.tool_call) ?? asRecord(step.tool_use) ?? asRecord(step.tool) ?? step;
+  asRecord(step.tool_info) ?? asRecord(step.tool_call) ?? asRecord(step.tool_use) ?? asRecord(step.tool) ?? step;
 
 function toolName(step: Record<string, unknown>): string | null {
   const stepType = asText(step.step_type) ?? '';
   if (TEXT_STEP_RE.test(stepType)) return null;
   const call = callOf(step);
-  const named = asText(call.tool_name) ?? asText(call.toolName) ?? asText(call.name) ?? asText(step.tool);
+  const named = asText(call.tool_name) ?? asText(call.toolName) ?? asText(call.name) ?? asText(step.tool_name) ?? asText(step.tool);
   if (named) return named;
   const known = [/tool/i, ACTS_RE, ...KIND_PATTERNS.map(([re]) => re)];
   return known.some((re) => re.test(stepType)) ? stepType : null;
@@ -187,7 +186,8 @@ function describeInput(step: Record<string, unknown>): Pick<ToolCall, 'path' | '
 }
 
 function outputText(step: Record<string, unknown>): string {
-  return [step.output, step.result, step.tool_output, step.tool_result, step.content, step.text, step.error]
+  const info = asRecord(step.tool_info);
+  return [info?.output, info?.error, step.output, step.result, step.tool_output, step.tool_result, step.content, step.text, step.error]
     .filter((v) => v !== undefined && v !== null)
     .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))
     .join('\n');
@@ -223,7 +223,7 @@ export class AgyToolReader {
       this.sawRefusal = true;
       return [{ type: 'call', call: { ...call, outcome: 'refused' } }];
     }
-    if (FAILED_RE.test(state) || step.error) return [{ type: 'call', call: { ...call, outcome: 'failed' } }];
+    if (FAILED_RE.test(state) || step.error || asRecord(step.tool_info)?.error) return [{ type: 'call', call: { ...call, outcome: 'failed' } }];
     if (!output) {
       this.unproven.push(call);
       return [];

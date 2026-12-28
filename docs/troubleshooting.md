@@ -210,7 +210,7 @@ Retry and the new prompt start the CLI once to check the login: if it works, the
 4. **Missing `Escalate to Team →`:** The button appears only on a completed single-model Parallel turn when at least two providers are ready. Multi-agent Parallel, Council, Relay, and Collaborate turns do not show it.
 5. **Looking for the drafts during a live Collaborate run:** Live progress is the **Team progress** card. **How the team did it** appears only after the run finishes, under the unified **Team answer**.
 6. **A team shows its plan and nothing happens:** It waits for you. Tap **Start**, or wait until the countdown ends. Turn this off under **Check the team's plan first** in the mode sheet.
-6. After a UI rebuild, also rule out a stale PWA cache (Section 1).
+7. After a UI rebuild, also rule out a stale PWA cache (Section 1).
 
 ---
 

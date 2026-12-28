@@ -217,4 +217,7 @@
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/guard.cjs"))
   (require-all
     (subpath (param "PROVIDER_WRITE_DIR"))
-    (regex #"/ai-collab-limits-[0-9a-f]+\.json$")))
+    (regex #"/ai-collab-(limits-[0-9a-f]+\.json|guard\.cjs)$"))
+  (require-all
+    (subpath (param "SANDBOX_DIR"))
+    (regex #"/antigravity-[0-9a-f]+(/\.agents(/.*)?)?$")))

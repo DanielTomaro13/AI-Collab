@@ -100,7 +100,11 @@ Claude Code and Grok also put a file into the prompt themselves when the text na
   - If `agy` rejects a flag or the file, or its first event reports Auto mode, the turn ends with `SANDBOX_ERROR` and the fix.
   - A folder whose name contains brackets, a comma, `*`, `?` or a backslash gets no access, because the name would change the meaning of a rule.
   - A file tool that does not report a full path ends the turn, because nothing shows that it stayed in the folder.
-  - No `agy` was available while this was written. The flags, the version numbers and the rule names `command`, `read_file`, `write_file`, `mcp` and `execute_url` come from its changelog. It does not say that `search_web` and `read_url` work as rules, which wildcards file rules accept, whether a headless run adds files that the text names with an `@`, or how the fields in its tool events are called, so the parser accepts several names.
+  - The rules in the settings file only use actions that `agy` knows: `command`, `unsandboxed`, `read_file`, `write_file`, `read_url`, `execute_url`, `download_url` and `mcp`. It skips others, so there is no rule for web search. A rule for a folder covers everything below it, and `*` only works on its own.
+  - `antigravity-guard.ts` covers what the rules cannot. `agy` runs `ai-collab-guard.cjs` before every tool call (`PreToolUse`). The script lets `finish` through, `search_web` when web search is on, and the file, list and search tools when every path they name exists inside the project folder, links followed, and does not hold secrets. It refuses everything else, including calls it cannot read, because `agy` would let a call through if the script failed.
+  - The hook is registered in `.agents/hooks.json` in an empty working folder, `antigravity-<hash>` in the sandbox folder, one per set of limits. Your own Antigravity settings are not changed. The Seatbelt profile keeps the script and the hook file closed for writing.
+  - `withoutFileMentions()` puts a space after an `@` in front of a path that exists, so the prompt never pulls in a file by itself.
+  - No `agy` was available while this was written. Flags, rules, the hook format and the event fields come from its changelog and public documentation. Run `npm run doctor -- --check-access` with the real program before you switch its access on.
 
 `ToolLog` in `tool-use.ts` is shared by the three adapters:
 

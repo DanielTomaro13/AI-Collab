@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { RunAccessSnapshot } from '../../shared/access.js';
 import type { PlanDecision, ProviderId, RunRecord, TeamPlan } from '../../shared/types.js';
 import { AGENT_META, formatClock } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
@@ -21,6 +22,18 @@ interface PlanCardProps {
   deadlineMs: number | null;
   onDecide: (runId: string, decision: PlanDecision) => Promise<void>;
   onStop: () => void;
+}
+
+/** What the conversation allows but this agent cannot use, as an addition to its name. */
+function missingAccess(run: RunRecord, id: ProviderId): string {
+  const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
+  if (!access) return '';
+  const own = access.agents[id];
+  const missing = [
+    ...(access.web && !own?.web ? ['no web search'] : []),
+    ...(access.projectId && !own?.files ? ['no files'] : []),
+  ];
+  return missing.length > 0 ? ` (${missing.join(', ')})` : '';
 }
 
 /** The team waits here until the owner agrees with who does what, or the time is up. */
@@ -114,6 +127,7 @@ export function PlanCard({ run, plan, agents, deadlineMs, onDecide, onStop }: Pl
                       {options.map((id) => (
                         <option key={id} value={id}>
                           {AGENT_META[id].name}
+                          {missingAccess(run, id)}
                         </option>
                       ))}
                     </select>

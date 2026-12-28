@@ -29,7 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agents are told today's date and whether they can search the web or read files, and are asked to say what needs checking when they cannot.
 - Auto asks Claude first to classify a prompt, puts at most three agents on a team, and sends images to an agent that can see them without a paid API.
 - When the lead cannot write a team's final answer, another agent writes it.
-- Antigravity starts in Default mode with limits from AI-Collab. Versions before 1.5.8 can chat but cannot get access; run `agy update`.
+- Antigravity starts in Default mode with limits from AI-Collab, and a script checks each of its tool calls. Versions before 1.5.8 can chat but cannot get access; run `agy update`.
+- `npm run doctor` checks that macOS accepts the sandbox profile.
+- Signing out takes a second tap.
 - A turn stops with an error when a CLI reports that it did something the turn does not allow.
 - Grok no longer loads hooks, MCP servers, rules, and skills that were set up for other tools.
 - **Auto routing:** a team starts only when you ask the agents as a group (for example "as a council", "work together on", "ask the others") or set a build task with several distinct parts. Topic words, lists, length, and pasted code, logs or quotes no longer start one. When routing is uncertain and the classifier is off, slow or fails, one model answers.
@@ -46,7 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Retrying a team's final answer, a part, a revision, a review, or a relay step sends that step's real prompt, and a successful retry of the final answer updates the run. Retrying a plan is refused with an explanation.
-- Retries and added agents can be stopped, and attachments are sent again with them.
+- Retries and added agents can be stopped, attachments are sent again with them, and they follow the daily limit for paid API use. A retried team or council step gets the same material as the first time. For a team run made before this update, sending the message again works better than retrying its final answer.
+- A Claude service that is overloaded no longer pauses Claude.
+- The first message of a conversation is kept when sending fails.
+- The price of Gemini and xAI API answers includes their thinking.
 - Answers from your subscriptions no longer count towards `MAX_RUN_COST_USD` and `MAX_DAILY_COST_USD`; the price shown on them is only an estimate. Paid API use now counts towards both, estimated from the tokens used.
 - Plans, reviews, and verdicts are never shown as raw data, also not while an answer is being written.
 - The conversation keeps following new text while several agents write at once.
@@ -62,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Antigravity CLI adapter now matches `agy` 1.6.4: `--print-timeout <N>s`, prompt via `--print=<prompt>` (safe for leading `-`), stdin closed immediately, and NDJSON parsing of `event`-keyed `init` / `step_update` (`text_delta`, `usage`) / `result` (`status`, `response`, `usage`) frames without duplicating streamed text.
 
 ### Security
+- Files that a message names with an `@` follow the limits of the turn for every agent.
+- More kinds of key and password files stay closed.
 - On a Mac, the CLIs can no longer read shell histories, Docker and package logins, browser profiles, cloud drives, or the Pictures, Movies, and Music folders. Each CLI can read only its own login.
 
 ## [0.1.0] - 2026-12-25

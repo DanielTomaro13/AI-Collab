@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { checkAccess, sandboxProfileProblem } from '../scripts/check-access.js';
 import { AntigravityCliAdapter, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
 import { agyAccessSettings, agyTakesSettings } from '../src/server/adapters/antigravity-access.js';
+import { ensureAgyWorkspace, withoutFileMentions } from '../src/server/adapters/antigravity-guard.js';
 import { buildClaudeAccessArgs, ClaudeCliAdapter } from '../src/server/adapters/claude.js';
 import { buildGrokCliArgs, GrokCliAdapter } from '../src/server/adapters/grok.js';
 import { ensureGrokAccessHome } from '../src/server/adapters/grok-access.js';
@@ -505,7 +506,7 @@ describe('Antigravity access', () => {
     const original = fs.readFileSync(file, 'utf8');
     const { permissions } = JSON.parse(original);
     expect(permissions.allow).toEqual([]);
-    expect(permissions.deny).toEqual(expect.arrayContaining(['command(*)', 'write_file(*)', 'read_file(*)', 'mcp(*)', 'read_url(*)', 'search_web(*)']));
+    expect(permissions.deny).toEqual(expect.arrayContaining(['command(*)', 'write_file(*)', 'read_file(*)', 'mcp(*)', 'read_url(*)', 'download_url(*)']));
 
     fs.writeFileSync(file, '{}');
     expect(flag(await seen(), '--settings')).toBe(file);
@@ -520,16 +521,21 @@ describe('Antigravity access', () => {
     const rules = (access?: TurnAccess) =>
       agyAccessSettings(access, '/sandbox').permissions as { allow: string[]; ask: string[]; deny: string[] };
     const web = rules({ web: true, projectDir: null });
-    expect(web.allow).toEqual(['search_web(*)']);
+    expect(web.allow).toEqual([]);
     expect(web.deny).toEqual(expect.arrayContaining(['read_file(*)', 'read_url(*)', 'execute_url(*)', 'command(*)']));
-    expect(web.deny).not.toContain('search_web(*)');
 
     const files = rules({ web: false, projectDir: '/p' });
-    expect(files.allow).toEqual(['read_file(/p)', 'read_file(/p/**)']);
+    expect(files.allow).toEqual(['read_file(/p)']);
     expect(files.deny).toEqual(
-      expect.arrayContaining(['search_web(*)', 'write_file(*)', 'read_file(/p/.env)', 'read_file(/p/**/*.pem)', 'read_file(/p/**/.git/config)', 'read_file(/sandbox/**)']),
+      expect.arrayContaining(['write_file(*)', 'read_file(/p/.env)', 'read_file(/p/.git/config)', 'read_file(/p/.ssh)', 'read_file(/sandbox)']),
     );
     expect(files.deny).not.toContain('read_file(*)');
+
+    // agy skips a rule whose action it does not know, and a star only counts when it stands alone.
+    const known = /^(command|unsandboxed|read_file|write_file|read_url|execute_url|download_url|mcp)\((\*|[^*]+)\)$/;
+    for (const { allow, ask, deny } of [rules(), web, files]) {
+      for (const rule of [...allow, ...ask, ...deny]) expect(rule).toMatch(known);
+    }
   });
 
   it('gives no access to a folder whose name would change the meaning of a rule', async () => {
@@ -553,6 +559,119 @@ describe('Antigravity access', () => {
       expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('without saying where') });
       expect(answerOf(events)).toBeUndefined();
     }
+  });
+
+  /** Registers the check for these limits and asks it about one tool call, the way agy does. */
+  function guard(access?: TurnAccess) {
+    const root = makeTempDir();
+    const home = path.join(root, "agy's home");
+    fs.mkdirSync(home);
+    const workspace = ensureAgyWorkspace(home, root, access);
+    const [entry] = JSON.parse(fs.readFileSync(path.join(workspace, '.agents', 'hooks.json'), 'utf8'))['ai-collab'].PreToolUse;
+    expect(entry.matcher).toBe('.*');
+    const [{ type, command, timeout }] = entry.hooks;
+    expect({ type, timeout }).toEqual({ type: 'command', timeout: 10 });
+    const raw = (input: string) => {
+      const run = spawnSync('/bin/sh', ['-c', command], { input, cwd: workspace, encoding: 'utf8' });
+      expect(run.status).toBe(0);
+      return JSON.parse(run.stdout) as { decision: string; reason?: string };
+    };
+    const ask = (name: string, args: unknown = {}) =>
+      raw(JSON.stringify({ hookEventName: 'PreToolUse', cwd: workspace, toolCall: { id: '1', name, args } })).decision;
+    return { ask, raw };
+  }
+
+  it('refuses every tool call of a chat-only turn, and any it cannot check', () => {
+    const { ask, raw } = guard();
+    for (const name of ['search_web', 'read_url_content', 'run_command', 'view_file', 'list_dir', 'edit_file', 'invoke_subagent', 'call_mcp_tool', 'schedule', 'something_new']) {
+      expect(ask(name, { AbsolutePath: '/etc/hostname' }), name).toBe('deny');
+    }
+    expect(ask('finish', { output: '{}' })).toBe('allow');
+    for (const input of ['', 'not json', '[]', 'null', '{}', '{"toolCall":7}', '{"toolCall":{"name":["finish"]}}']) {
+      expect(raw(input), input).toMatchObject({ decision: 'deny', reason: expect.stringContaining('Not allowed') });
+    }
+  });
+
+  it('lets a turn search the web without opening pages or files', () => {
+    const { ask } = guard({ web: true, projectDir: null });
+    expect(ask('search_web', { query: 'x' })).toBe('allow');
+    expect(ask('read_url_content', { Url: 'https://example.com' })).toBe('deny');
+    expect(ask('view_file', { AbsolutePath: '/etc/hostname' })).toBe('deny');
+  });
+
+  it('opens the files of one folder and nothing else', () => {
+    const { project, sibling } = makeProject(path.join(makeTempDir()));
+    const { ask } = guard({ web: false, projectDir: project });
+    const read = (file: string) => ask('view_file', { AbsolutePath: file });
+    for (const file of ['README.md', 'src/app.ts', 'inner-link.md', '.git/HEAD']) {
+      expect(read(path.join(project, file)), file).toBe('allow');
+    }
+    expect(read(`file://${project}/README.md`)).toBe('allow');
+    expect(ask('list_dir', { DirectoryPath: project })).toBe('allow');
+    expect(ask('grep_search', { SearchPath: `${project}/src`, Query: '/etc/passwd', Includes: ['*.ts'] })).toBe('allow');
+    for (const file of ['.env', '.env.local', 'server.pem', '.git/config', 'plain-name.txt', 'linkfile.txt', 'linkdir/notes.txt', '../sibling/notes.txt', 'missing.txt']) {
+      expect(read(`${project}/${file}`), file).toBe('deny');
+    }
+    for (const file of [sibling, `${sibling}/notes.txt`, '/etc/hostname', '/', 'README.md', '~/x', '']) expect(read(file), file).toBe('deny');
+    expect(ask('find_by_name', { SearchDirectory: project, Pattern: '**/*.ts' })).toBe('allow');
+    expect(ask('grep', { path: project, pattern: '/api/' })).toBe('allow');
+    for (const Pattern of ['../sibling/*', 'src/../../sibling/*', '/etc/*', '~/*', '..']) {
+      expect(ask('find_by_name', { SearchDirectory: project, Pattern }), Pattern).toBe('deny');
+    }
+    expect(ask('grep_search', { SearchPath: project, Query: 'x', Includes: ['*.ts', '../sibling/*'] })).toBe('deny');
+    expect(ask('view_file', {})).toBe('deny');
+    expect(ask('read_file', { file_paths: [`${project}/README.md`, `${sibling}/notes.txt`] })).toBe('deny');
+    expect(ask('search_web', { query: 'x' })).toBe('deny');
+    expect(ask('run_command', { CommandLine: 'ls', Cwd: project })).toBe('deny');
+    expect(ask('create_file', { TargetFile: `${project}/new.txt` })).toBe('deny');
+  });
+
+  it('starts agy in a folder that holds the check for this turn, and repairs it', async () => {
+    const { project } = makeProject();
+    const { turn } = setup('antigravity', agy(echoes((json) => `JSON.stringify({ type: 'step_update', step: { kind: 'text', text: JSON.stringify({ cwd: process.cwd(), files: require('node:fs').readdirSync('.'), got: ${json}.length }) } })`)));
+    const seen = async (access?: TurnAccess) => JSON.parse(answerOf(await turn({ access }))!) as { cwd: string; files: string[] };
+    const closed = await seen();
+    expect(closed.files).toEqual(['.agents']);
+    const hooks = path.join(closed.cwd, '.agents', 'hooks.json');
+    const original = fs.readFileSync(hooks, 'utf8');
+    fs.chmodSync(hooks, 0o600);
+    fs.writeFileSync(hooks, '{}');
+    expect((await seen()).cwd).toBe(closed.cwd);
+    expect(fs.readFileSync(hooks, 'utf8')).toBe(original);
+    expect((await seen({ web: false, projectDir: project })).cwd).not.toBe(closed.cwd);
+  });
+
+  it('keeps a file that the text names with @ out of the prompt', () => {
+    const { project, root } = makeProject();
+    const workspace = path.join(root, 'empty');
+    fs.mkdirSync(workspace);
+    const file = `${project}/README.md`;
+    for (const text of [`See @${file}.`, `@"${file}"`, `@[notes](${file})`, `@file://${file}`, '@../project/README.md', `@${project}/new file`, '@~/']) {
+      expect(withoutFileMentions(text, workspace), text).toBe(text.replace('@', '@ '));
+    }
+    for (const text of ["import A from '@/components/a'", 'me@example.com', '@types/node', '@claude /help', '@media (min-width: 1px)', '@/no-such-file-here']) {
+      expect(withoutFileMentions(text, workspace), text).toBe(text);
+    }
+  });
+
+  it('understands the event format of the current agy', async () => {
+    const { project } = makeProject();
+    const { turn } = setup('antigravity', agy(prints([
+      { event: 'init', init: { cwd: '/x', tools: ['read_file'], permission_mode: 'request-review' } },
+      { event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'ACTIVE', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { AbsolutePath: `${project}/README.md` } } } },
+      { event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'DONE', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { AbsolutePath: `${project}/README.md` }, output: 'FILE CONTENTS' } } },
+      { event: 'step_update', step_update: { step_index: 2, step_type: 'tool', state: 'ERROR', tool_name: 'search_web', tool_info: { name: 'search_web', parameters: { query: 'news' }, error: { type: 'hook', message: 'Not allowed: web search is off in this conversation.' } } } },
+      { event: 'step_update', step_update: { step_index: 3, step_type: 'checkpoint', state: 'DONE' } },
+      { event: 'step_update', step_update: { step_index: 4, step_type: 'agent_response', state: 'DONE', text_delta: 'It is empty.' } },
+      { event: 'result', result: { status: 'SUCCESS', response: 'It is empty.' } },
+    ])));
+    const events = await turn({ access: { web: false, projectDir: project } });
+    expect(errorOf(events)).toBeUndefined();
+    expect(activities(events)).toEqual([
+      { kind: 'read_file', outcome: 'used', detail: 'README.md' },
+      { kind: 'web_search', outcome: 'refused', detail: 'news' },
+    ]);
+    expect(answerOf(events)).toBe('It is empty.');
   });
 
   it('leaves the arguments of an unlimited command unchanged', () => {

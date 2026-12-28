@@ -20,6 +20,7 @@ import {
 import { useSheet } from '../lib/hooks.js';
 import { AccessSettings } from './AccessSettings.js';
 import { AgentMark } from './AgentMark.js';
+import { ConfirmButton } from './ConfirmButton.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 import { UsageCard } from './UsageCard.js';
@@ -440,13 +441,12 @@ export function SettingsSheet({
               >
                 Save this conversation as a file
               </button>
-              <button
-                type="button"
+              <ConfirmButton
                 className="btn-danger"
-                onClick={() => void onSignOut()}
-              >
-                Sign out
-              </button>
+                label="Sign out"
+                confirmLabel="Tap again to sign out"
+                onConfirm={() => void onSignOut()}
+              />
             </div>
           </>
         )}
@@ -494,10 +494,11 @@ export function SettingsSheet({
               <div className="settings-row">
                 <span className="option-card-title">Connected devices ({sessions.length})</span>
                 {sessions.length > 0 && (
-                  <button
-                    type="button"
+                  <ConfirmButton
                     className="pill-btn"
-                    onClick={() =>
+                    label="Sign out all"
+                    confirmLabel="Tap again to sign out all"
+                    onConfirm={() =>
                       void api
                         .revokeAllSessions()
                         .then(() => {
@@ -506,9 +507,7 @@ export function SettingsSheet({
                         })
                         .catch(() => onToast(NOT_CHANGED))
                     }
-                  >
-                    Sign out all
-                  </button>
+                  />
                 )}
               </div>
 

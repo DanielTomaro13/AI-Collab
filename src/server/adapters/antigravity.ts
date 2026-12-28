@@ -39,6 +39,7 @@ import {
   isAgyToolStep,
   writeAgyAccessSettings,
 } from './antigravity-access.js';
+import { ensureAgyWorkspace, withoutFileMentions } from './antigravity-guard.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
 import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
 
@@ -613,19 +614,24 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     }
 
     let wrapped;
+    let workspace: string;
     try {
       const agyHomeDir = ensureIsolatedProviderDir(
         this.config.paths.antigravityHomeDir,
         'antigravity',
       );
+      workspace = ensureAgyWorkspace(agyHomeDir, sandboxDir, req.access);
       // Strictly uses `agy --print=<prompt>` one-shot CLI — NEVER calls Antigravity.app ConversationService.
       const cliArgs = buildAgyCliArgs({
         model,
         printTimeoutSec,
-        prompt: buildAgyPrintPrompt({
-          prompt: req.prompt,
-          systemPrompt: withFolderNote(req.systemPrompt, req.access),
-        }),
+        prompt: withoutFileMentions(
+          buildAgyPrintPrompt({
+            prompt: req.prompt,
+            systemPrompt: withFolderNote(req.systemPrompt, req.access),
+          }),
+          workspace,
+        ),
         ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
         limits: {
           settingsPath: withSettings ? writeAgyAccessSettings(agyHomeDir, req.access, sandboxDir) : null,
@@ -683,7 +689,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     for await (const ev of runNdjsonProcess({
       command: wrapped.command,
       args: wrapped.args,
-      cwd: sandboxDir,
+      cwd: workspace,
       prompt: '',
       runId: req.runId,
       messageId: runtimeOpts?.messageId,

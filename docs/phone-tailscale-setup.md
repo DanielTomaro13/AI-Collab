@@ -142,7 +142,7 @@ During a Collaborate run, the feed shows a live **Team progress** card (`aria-la
 AI-Collab automatically generates a `0600` VAPID keypair in `data/vapid.json` on first boot (override contact metadata via `VAPID_SUBJECT=mailto:owner@example.invalid` in `.env`).
 
 1. Open the installed **Home Screen** AI-Collab PWA (on iOS 16.4+, Web Push works **only** when launched from the Home Screen icon, not inside a Safari tab).
-2. Open **Settings → General → Lock-Screen-Safe Push Alerts** and tap **Enable Push**, then grant permission.
+2. Open **Settings → General → Notifications** and tap **Turn on**, then grant permission.
 3. Tap **Send Test Notification** to confirm delivery.
 
 **Lock-Screen Privacy:** Push payloads never include your prompt or AI responses—only short status alerts such as *"Council finished — Consensus reached"*, *"Council split — Decision needed"*, or *"Relay paused — Tap to retry"*. On iOS, tapping a push uses an IndexedDB `pendingThreadId` handoff so cold-booting the PWA still opens `/t/<threadId>` directly.
