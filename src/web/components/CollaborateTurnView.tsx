@@ -208,14 +208,16 @@ export function CollaborateTurnView({
         </div>
       )}
 
-      {unfinishedMerge && (
+      {!convergeMessage && run.artifactMd && (
         <div className="attachment-warning" role="status">
           The final merge{' '}
-          {unfinishedMerge.status === 'streaming'
-            ? 'is running again. Until it finishes, this'
-            : unfinishedMerge.status === 'error'
-              ? 'failed, so this'
-              : 'was stopped, so this'}{' '}
+          {!unfinishedMerge
+            ? 'never started, so this'
+            : unfinishedMerge.status === 'streaming'
+              ? 'is running again. Until it finishes, this'
+              : unfinishedMerge.status === 'error'
+                ? 'failed, so this'
+                : 'was stopped, so this'}{' '}
           is the team&apos;s work before it was merged. Details are under “How the team did it”.
         </div>
       )}

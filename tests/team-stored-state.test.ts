@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { RunRecord, TeamPlan, WorkItemRecord } from '../src/shared/types.js';
+import { buildTeamSections, withPartEvent } from '../src/web/lib/team.js';
+import { bootEngine, closeAll, fenced, review, teamPlan } from './engine-harness.js';
+
+afterEach(closeAll);
+
+type Engine = Awaited<ReturnType<typeof bootEngine>>;
+
+const never = () => new Promise<void>(() => {});
+const stored = (t: Engine, run: RunRecord) => t.server.repo.listWorkItemsByRun(run.id);
+const byPart = (items: WorkItemRecord[]) =>
+  Object.fromEntries(items.map((i) => [i.subtaskId, [i.owner, i.status, i.messageId]]));
+
+/** The parts of a run on a page that has been open since the start. */
+const onScreen = (t: Engine, run: RunRecord) =>
+  t.server.repo
+    .listEventsForRun(run.id)
+    .reduce<WorkItemRecord[]>(
+      (items, { type, payload }) =>
+        type === 'team.plan'
+          ? (payload.workItems as WorkItemRecord[])
+          : type.startsWith('team.subtask.')
+            ? withPartEvent(items, type, payload)
+            : items,
+      [],
+    );
+
+/** What the last announcement that the run is over says about it. */
+const announced = (t: Engine, run: RunRecord) => t.events(run.id, 'run.completed').at(-1)!.payload.run as RunRecord;
+
+describe('a page that is open during a run', () => {
+  it('ends with the same parts as one that is loaded afterwards', async () => {
+    const t = await bootEngine();
+    t.h.script = (call) =>
+      call.phase === 'review' && call.agent === 'grok'
+        ? review({ criticalGap: true, gaps: ['s1 forgets the deposit'] })
+        : undefined;
+    t.h.before = ({ phase, agent }) => (phase === 'revision' && agent === 'claude' ? never() : undefined);
+    t.h.fail = ({ phase, agent }) => phase === 'revision' && agent === 'grok';
+    const run = await t.start(t.thread().id, 'collaborate');
+    const s1 = await t.waitFor(
+      () => t.of('revision', 'claude').length > 0 && stored(t, run).find((i) => i.subtaskId === 's1'),
+      'the correction',
+    );
+    expect(byPart(onScreen(t, run))).toEqual(byPart(stored(t, run)));
+    // The new agent fails, so the part goes back to the one who wrote the text that stays.
+    await t.server.engine.assignWorkItem(run.id, s1.id, 'grok');
+    await t.finish(run.id);
+    expect(byPart(stored(t, run)).s1!.slice(0, 2)).toEqual(['claude', 'completed']);
+    expect(byPart(onScreen(t, run))).toEqual(byPart(stored(t, run)));
+  });
+
+  it('hears who leads now and what is stored of a run that was stopped', async () => {
+    const t = await bootEngine();
+    t.h.fail = ({ phase, agent }) => phase === 'plan' && agent === 'claude';
+    t.h.before = ({ phase }) => (phase === 'review' ? never() : undefined);
+    const { id } = await t.start(t.thread().id, 'collaborate');
+    await t.waitFor(() => t.of('review').length > 0, 'the reviews');
+    await t.api(`/api/runs/${id}/stop`, 'POST', {});
+    const run = await t.finish(id);
+    expect(run.status).toBe('aborted');
+    expect(run.artifactMd).toContain('SUBTASK_');
+    expect(t.events(id, 'team.plan')[0]!.payload.lead).toBe(run.moderatorAgent);
+    expect(announced(t, run)).toEqual(run);
+  });
+});

@@ -6927,7 +6927,7 @@ export class OrchestrationEngine {
     },
   ): void {
     handle.settled = true;
-    this.repo.updateRunStatus(handle.runId, status, {
+    const run = this.repo.updateRunStatus(handle.runId, status, {
       ...(extra?.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
       ...(extra?.errorMessage !== undefined
         ? {
@@ -6952,6 +6952,8 @@ export class OrchestrationEngine {
           : {}),
         ...(extra?.errorCode ? { errorCode: extra.errorCode } : {}),
         ...(extra?.errorMessage ? { errorMessage: extra.errorMessage } : {}),
+        // What the run stored on its way has to be on an open page as well.
+        ...(run ? { run } : {}),
       },
     });
 
