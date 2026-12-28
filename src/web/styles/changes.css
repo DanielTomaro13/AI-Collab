@@ -1,0 +1,592 @@
+/* Changes that agents suggest to files: the card below an answer, and the sheet to go through them */
+
+/* The card ------------------------------------------------------------------------------------- */
+
+.changes-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.changes-card.waiting {
+  border: 2px solid var(--accent);
+}
+
+.changes-card p {
+  margin: 0;
+}
+
+.changes-card-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: calc(15.5 * var(--px));
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.changes-card-title svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.changes-agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.changes-agents li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(14 * var(--px));
+  font-weight: 600;
+}
+
+.changes-card-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.changes-card-buttons .btn-primary {
+  flex: 1 1 auto;
+}
+
+.changes-card-buttons:empty {
+  display: none;
+}
+
+.changes-problem,
+.changes-blocked {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: calc(13.5 * var(--px));
+  overflow-wrap: anywhere;
+}
+
+.changes-problem {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.changes-blocked {
+  background: var(--warning-soft);
+}
+
+.changes-blocked code {
+  display: block;
+  margin-top: 6px;
+  user-select: all;
+}
+
+/* The second tap ------------------------------------------------------------------------------- */
+
+.second-tap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+}
+
+.second-tap p {
+  margin: 0;
+}
+
+.second-tap:focus {
+  outline: none;
+}
+
+.second-tap-question {
+  font-size: calc(15.5 * var(--px));
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.second-tap-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.second-tap-buttons button {
+  flex: 1 1 auto;
+}
+
+/* The sheet ------------------------------------------------------------------------------------ */
+
+@media (min-width: 900px) {
+  dialog.sheet-dialog.changes-dialog {
+    width: min(920px, 94vw);
+    height: min(900px, 92dvh);
+    margin: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+  }
+}
+
+.changes-dialog .sheet-title {
+  flex: 1 1 auto;
+}
+
+.changes-back svg {
+  transform: rotate(90deg);
+}
+
+.changes-place {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.changes-body {
+  gap: 14px;
+  overscroll-behavior: contain;
+}
+
+.changes-body p {
+  margin: 0;
+}
+
+.changes-body :is(h3, p)[tabindex='-1']:focus {
+  outline: none;
+}
+
+.changes-foot {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.changes-foot > p {
+  margin: 0;
+}
+
+.changes-foot > .option-card-desc {
+  text-align: center;
+}
+
+.changes-foot > button {
+  min-height: 48px;
+}
+
+/* The list ------------------------------------------------------------------------------------- */
+
+.changes-untested {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  font-size: calc(14 * var(--px));
+}
+
+.changes-far {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: calc(16 * var(--px));
+}
+
+.changes-far progress {
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-3);
+}
+
+.changes-far progress::-webkit-progress-bar {
+  background: var(--bg-surface-3);
+}
+
+.changes-far progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.changes-far progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.change-list ul,
+.changes-more ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.change-list .work-part-title {
+  margin: 0 0 4px;
+}
+
+.change-list li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.change-list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 4px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.change-list-row:hover:not(:disabled) {
+  background: var(--bg-surface-2);
+}
+
+.change-list-row > .work-row-open {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+.change-list-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.change-list-name {
+  font-size: calc(15 * var(--px));
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.change-list-folder,
+.change-list-facts {
+  font-size: calc(13 * var(--px));
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.change-list-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+
+.change-amount {
+  font-variant-numeric: tabular-nums;
+}
+
+.change-list-sign {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: calc(13.5 * var(--px));
+  color: var(--warning-ink);
+  overflow-wrap: anywhere;
+}
+
+.change-list-sign > span {
+  min-width: 0;
+}
+
+.change-list-sign svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.change-owner {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+}
+
+.change-owner.good {
+  border-radius: 50%;
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.change-owner-empty {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.changes-more {
+  font-size: calc(13.5 * var(--px));
+  overflow-wrap: anywhere;
+}
+
+.changes-more summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.changes-more summary::before {
+  content: '›';
+  margin-right: 8px;
+  font-weight: 700;
+}
+
+.changes-more[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.changes-more > div {
+  margin-top: 10px;
+}
+
+.changes-more li {
+  padding: 2px 0 2px 12px;
+}
+
+.changes-throw {
+  align-self: flex-start;
+  min-height: 44px;
+}
+
+/* One file ------------------------------------------------------------------------------------- */
+
+.change-file-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.change-file-name {
+  margin: 0;
+  font-size: calc(17 * var(--px));
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.change-file-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: calc(13.5 * var(--px));
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.change-answer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(13.5 * var(--px));
+  font-weight: 600;
+}
+
+.change-answer.good {
+  color: var(--success-ink);
+}
+
+.change-answer svg,
+.change-said svg {
+  flex-shrink: 0;
+}
+
+.change-said,
+.change-sign {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: calc(14 * var(--px));
+  overflow-wrap: anywhere;
+}
+
+.change-said > span,
+.change-sign > span {
+  min-width: 0;
+}
+
+.change-said svg {
+  margin-top: 2px;
+  color: var(--success-ink);
+}
+
+.change-sign {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.change-sign.strong {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  font-weight: 600;
+}
+
+.change-sign svg {
+  flex-shrink: 0;
+}
+
+.change-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -8px;
+}
+
+.change-block {
+  overflow: hidden;
+  border-radius: var(--radius-sm, 8px);
+}
+
+.change-block.removed {
+  background: var(--danger-soft);
+}
+
+.change-block.added {
+  background: var(--success-soft);
+}
+
+.change-block-title {
+  padding: 6px 8px 2px;
+  font-size: calc(12.5 * var(--px));
+  font-weight: 700;
+}
+
+.removed > .change-block-title,
+.removed .change-mark {
+  color: var(--danger-ink);
+}
+
+.added > .change-block-title,
+.added .change-mark {
+  color: var(--success-ink);
+}
+
+.change-row {
+  display: grid;
+  grid-template-columns: minmax(2.6em, auto) 1.7em minmax(0, 1fr);
+  padding: 1px 8px 1px 0;
+  font-family: var(--font-mono);
+  font-size: calc(13 * var(--px));
+  line-height: 1.5;
+}
+
+.change-line {
+  padding-right: 4px;
+  color: var(--text-muted);
+  font-size: calc(11 * var(--px));
+  line-height: calc(19.5 * var(--px));
+  text-align: right;
+  user-select: none;
+}
+
+.change-mark {
+  font-weight: 700;
+  text-align: center;
+  user-select: none;
+}
+
+.change-text {
+  min-width: 0;
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+}
+
+.change-part {
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.change-hidden {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--warning-ink);
+  color: var(--bg-surface);
+  unicode-bidi: isolate;
+}
+
+.change-whole {
+  margin: 6px 0;
+  font-family: var(--font-sans, inherit);
+  white-space: normal;
+}
+
+.change-skipped,
+.change-end {
+  padding: 6px 8px;
+  font-size: calc(12.5 * var(--px));
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.change-skipped {
+  border-block: 1px dashed var(--border-subtle);
+}
+
+.change-answers {
+  display: flex;
+  gap: 8px;
+}
+
+.change-answers button {
+  flex: 1 1 auto;
+  min-height: 48px;
+  padding: 0 10px;
+}
+
+.change-answers .change-good {
+  flex: 2 1 auto;
+}
+
+.change-answers [aria-pressed='true'] {
+  border-color: var(--border-strong);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* The switch and the plan ---------------------------------------------------------------------- */
+
+.change-files-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.change-files-choice code {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.plan-item-files {
+  display: block;
+  font-size: calc(13 * var(--px));
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.plan-item-files.blocked {
+  color: var(--warning-ink);
+}

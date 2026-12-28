@@ -125,7 +125,8 @@ export function ThreadDrawer({
   // The open conversation is on screen, so nothing in it is new.
   const unread = (t: ThreadSummary) => t.unreadCount > 0 && t.id !== activeThreadId;
   const attention = threads.filter(
-    (t) => unread(t) || isRunActive(t.activeRunStatus) || t.hasPendingDecision
+    (t) =>
+      unread(t) || isRunActive(t.activeRunStatus) || t.hasPendingDecision || t.changedFiles > 0
   );
   const listed =
     filter === 'archived'
@@ -332,6 +333,11 @@ export function ThreadDrawer({
                     {thread.hasPendingDecision && (
                       <span className="status-chip decision">Your decision</span>
                     )}
+                    {thread.changedFiles > 0 &&
+                      (!isRunActive(thread.activeRunStatus) ||
+                        thread.activeRunStatus === 'paused_on_error') && (
+                        <span className="status-chip decision">Check changes</span>
+                      )}
                     {thread.activeRunStatus === 'paused_on_error' && (
                       <span className="status-chip paused">Paused</span>
                     )}
