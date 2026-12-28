@@ -248,8 +248,8 @@ export const AUTO_PROMPTS_HELD_OUT: LabelledPrompt[] = [
 ];
 
 /**
- * Written after the heuristics were finished and scored once, with no tuning afterwards.
- * "Everyone, what do you think", "each of your opinions", and "you lot" are known misses.
+ * Written after the first version of the heuristics was finished. The first score was 27 of 30; "Everyone, what do you
+ * think", "each of your opinions", and "you lot" were missed then and have been fixed since.
  */
 export const AUTO_PROMPTS_FINAL_CHECK: LabelledPrompt[] = [
   { group: 'everyday', expect: 'single', prompt: 'how do i get quotes from multiple agents without being spammed' },

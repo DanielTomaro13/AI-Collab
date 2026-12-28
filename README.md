@@ -147,11 +147,11 @@ Auto only considers providers that are enabled, `ready`, authenticated (`authSta
 
 Auto answers with one model unless the prompt clearly calls for a team, because a team run takes several model calls and **`Escalate to Team →`** is one tap away:
 
-- **You ask the agents as a group.** "Work together on…", "have the team…" (Collaborate); "as a council…", "debate this", "ask the others what they think", "get everyone's view" (Council); "compare your answers side by side", "an answer from each of you" (Parallel); "draft then critique" (Relay). This also works as a short follow-up.
+- **You ask the agents as a group.** "Work together on…", "have the agents write…", "have the team…" (Collaborate); "answer as a council: …", "debate this", "ask the others what they think", "get everyone's view", "second opinion please" (Council); "compare your answers side by side", "an answer from each of you" (Parallel); "draft then critique" (Relay). This also works as a short follow-up.
 - **The task is a build with several distinct parts**, such as a schema, an API, a UI, and a deployment, or "design and implement a … service".
-- **Not a reason for a team:** topic words (council tax, a debate, architecture, trade-offs), lists, length, or anything inside pasted code, logs, quotes, or text you ask Auto to edit or translate.
+- **Not a reason for a team:** topic words (council tax, a debate, architecture, trade-offs), "everyone" or "models" about other people and things ("can everyone take ibuprofen?"), lists, length, or anything inside pasted code, logs, quotes, or text you ask Auto to edit or translate.
 
-Long briefs, hints such as "let's work together", and text in non-Latin scripts go to the Fast-LLM classifier. If it is off, slow, or fails, one model answers.
+Long briefs, hints such as "let's work together", a pasted message that addresses a group of its own, and text in non-Latin scripts go to the Fast-LLM classifier. If it is off, slow, or fails, one model answers. Short follow-ups in any other language stay with the previous model unless they mention the other models or working together.
 
 Focused coding, critique, and current-events prompts prefer Claude or Grok; research and image-capable multimodal prompts prefer Antigravity when that provider's `supportsImages` capability is true. Short follow-ups stay with the previous single-model agent when that agent is still healthy. Secret-guard runs **before** any router LLM call.
 

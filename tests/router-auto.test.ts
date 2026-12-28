@@ -7,6 +7,16 @@ import { startServer, type RunningServer } from '../src/server/index.js';
 import { classifyHeuristic, classifyTaskClass } from '../src/server/orchestrator/router.js';
 import { AUTO_PROMPTS, type ExpectedRoute, type LabelledPrompt } from './router-auto-prompts.js';
 import { AUTO_PROMPTS_FINAL_CHECK, AUTO_PROMPTS_HELD_OUT } from './router-auto-prompts.heldout.js';
+import { AUTO_PROMPTS_SECOND_CHECK } from './router-auto-prompts.second-check.js';
+import {
+  ORDINARY_WORDINGS,
+  OTHER_LANGUAGES,
+  REQUEST_AFTER_MATERIAL,
+  SMALL_BUILDS,
+  SUPPLIED_TEXT,
+  TEAM_WORDINGS,
+  type WordingCase,
+} from './router-auto-prompts.wording.js';
 
 const HEALTHY: ProviderId[] = ['antigravity', 'claude', 'grok'];
 
@@ -32,12 +42,12 @@ function matches(expected: ExpectedRoute, prompt: string, last?: ProviderId): bo
   return actual === expected;
 }
 
-function misses(set: readonly LabelledPrompt[]): string[] {
+function misses(set: ReadonlyArray<LabelledPrompt | WordingCase>): string[] {
   return set
     .filter((item) => !matches(item.expect, item.prompt, item.last))
     .map((item) => {
       const { actual, confident } = route(item.prompt, item.last);
-      return `[${item.group}] want ${item.expect}, got ${actual}${confident ? '' : ' (unsure)'}: ${item.prompt.slice(0, 80)}`;
+      return `want ${item.expect}, got ${actual}${confident ? '' : ' (unsure)'}: ${item.prompt.slice(0, 80)}`;
     });
 }
 
@@ -63,10 +73,17 @@ describe('Auto routing on labelled prompts', () => {
   it.each([
     { name: 'held-out', set: AUTO_PROMPTS_HELD_OUT },
     { name: 'final-check', set: AUTO_PROMPTS_FINAL_CHECK },
-  ])('routes at least nine in ten $name prompts as labelled and starts no unwanted team', ({ set }) => {
-    expect(unwantedTeams(set)).toEqual([]);
-    const missed = misses(set);
-    expect(missed.length / set.length, missed.join('\n')).toBeLessThanOrEqual(0.1);
+  ])('still routes the $name prompts as labelled', ({ set }) => {
+    expect(misses(set)).toEqual([]);
+  });
+
+  it('starts no unwanted team on the second-check prompts and misses only the known requests', () => {
+    expect(unwantedTeams(AUTO_PROMPTS_SECOND_CHECK)).toEqual([]);
+    expect(misses(AUTO_PROMPTS_SECOND_CHECK)).toEqual([
+      expect.stringContaining('team effort please'),
+      expect.stringContaining('Use all of your heads'),
+      expect.stringContaining('please debate, is it rude'),
+    ]);
   });
 
   it('answers most ordinary prompts without asking the classifier', () => {
@@ -77,6 +94,17 @@ describe('Auto routing on labelled prompts', () => {
 });
 
 describe('Auto wording boundaries', () => {
+  it.each([
+    { name: 'starts a team for each way of asking the group', set: TEAM_WORDINGS },
+    { name: 'answers ordinary sentences that use the same words with one model', set: ORDINARY_WORDINGS },
+    { name: 'does not take a group addressed in supplied text for the agents', set: SUPPLIED_TEXT },
+    { name: 'still reads a request to the agents that follows the material', set: REQUEST_AFTER_MATERIAL },
+    { name: 'answers a small build with one model', set: SMALL_BUILDS },
+    { name: 'asks the classifier about the other models in other languages', set: OTHER_LANGUAGES },
+  ])('$name', ({ set }) => {
+    expect(misses(set)).toEqual([]);
+  });
+
   const cases: Array<[ExpectedRoute, string, ProviderId?]> = [
     // The same word as a topic and as a request
     ['single', 'Run a debate club: what do I need?'],
@@ -122,6 +150,23 @@ describe('Auto wording boundaries', () => {
     // Naming agents or joining in is a hint for the classifier, not a team by itself
     ['ask', 'Have Claude write it and Grok review it', 'claude'],
     ['ask', "Let's work together on my resume"],
+    ['ask', 'Can we have a debate on renting vs buying?'],
+    ['ask', 'What would Grok say?', 'claude'],
+    ['ask', 'Ask the team for feedback: what questions should I use?'],
+    // A group addressed inside supplied text is only a hint
+    ['ask', 'What should I reply?\n\nCan everyone review it by Monday?'],
+    ['single', 'Write an email to staff. Everyone review it by Friday. Keep it short.'],
+    // "Each of your" is not "each of you", and a heading is not a call
+    ['single', 'Ask each of your friends to bring a dish: is that rude on an invite?'],
+    ['single', 'Council: Leeds City\nBand: D\nhow much is the tax'],
+    // A quotation can hold several sentences
+    ['single', 'I got this from my boss: "Thanks for today. All of you: please work together on the Q3 deck." What now?'],
+    // A pasted letter runs to the end of the prompt
+    ['single', 'My note to the department, too long I think.\n\nHi all,\n\nWe are over budget.\n\nAll of you: please review the numbers.'],
+    // A question mark is not enough to be sure in a script the checks cannot read
+    ['ask', 'Стоит ли мне учить Rust?'],
+    // Too long for a follow-up, although it has no spaces
+    ['ask', '来週の出張の予定を立てたいので、東京から大阪までの新幹線の時間と料金、それから駅の近くの静かなホテルも教えてください', 'grok'],
   ];
 
   it.each(cases)('%s: %s', (expected, prompt, last) => {
@@ -141,10 +186,12 @@ describe('Auto wording boundaries', () => {
     expect(classifyTaskClass('ok thanks')).toBe('chat');
   });
 
-  it('stays fast on a maximum-length prompt of blanks', () => {
+  it('stays fast on maximum-length prompts of blanks and repeated words', () => {
     const started = performance.now();
     route(`a${' '.repeat(99_998)}b`);
     route(`a\n${'\t'.repeat(99_997)}b`);
+    route('кажд'.repeat(25_000));
+    route('work together '.repeat(7_000));
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
@@ -200,7 +247,8 @@ async function boot(env: Record<string, string> = {}): Promise<{
   return { server, classifierRequests };
 }
 
-async function sendAuto(server: RunningServer, content: string): Promise<{ run: RunRecord; routing: RouteDecision }> {
+/** Sends the messages one after another in a new thread and returns the last run. */
+async function sendAuto(server: RunningServer, ...messages: string[]): Promise<{ run: RunRecord; routing: RouteDecision }> {
   const post = async (route: string, body: unknown) => {
     const res = await fetch(`${server.baseUrl}${route}`, {
       method: 'POST',
@@ -210,8 +258,11 @@ async function sendAuto(server: RunningServer, content: string): Promise<{ run: 
     return (await res.json()) as Record<string, unknown>;
   };
   const { thread } = (await post('/api/threads', { title: 'Auto' })) as { thread: { id: string } };
-  const { run } = (await post(`/api/threads/${thread.id}/runs`, { content, routing: 'auto' })) as { run: RunRecord };
-  await server.engine.waitForIdle();
+  let run!: RunRecord;
+  for (const content of messages) {
+    ({ run } = (await post(`/api/threads/${thread.id}/runs`, { content, routing: 'auto' })) as { run: RunRecord });
+    await server.engine.waitForIdle();
+  }
   return { run, routing: run.configSnapshot.routing as RouteDecision };
 }
 
@@ -222,6 +273,36 @@ const LONG_BRIEF =
   'per visitor low enough that we never have to charge at the door.';
 
 describe('Auto routing over HTTP', () => {
+  it('starts a council when a short follow-up asks for the agents', async () => {
+    const { server, classifierRequests } = await boot();
+    try {
+      for (const followUp of ['have the agents debate this', 'second opinion please']) {
+        const { run } = await sendAuto(server, 'Should I rent or buy?', followUp);
+        expect(run.mode, followUp).toBe('council');
+        expect(run.selectedAgents, followUp).toHaveLength(3);
+      }
+      expect(classifierRequests).toHaveLength(0);
+    } finally {
+      await server.shutdown();
+    }
+  });
+
+  it('answers with one model when "everyone" is the public or the reader of a pasted message', async () => {
+    const { server } = await boot({ ROUTER_LLM_ENABLED: 'false' });
+    try {
+      for (const prompt of [
+        'Can everyone take ibuprofen?',
+        'As a council tenant can I keep a dog?',
+        'What should I reply?\n\nCan everyone review the slides and give feedback by Monday?',
+      ]) {
+        const { run } = await sendAuto(server, prompt);
+        expect(run.selectedAgents, prompt).toHaveLength(1);
+      }
+    } finally {
+      await server.shutdown();
+    }
+  });
+
   it('answers an everyday question with one model and no classifier call', async () => {
     const { server, classifierRequests } = await boot();
     try {

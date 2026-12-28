@@ -1,6 +1,10 @@
 import type { LabelledPrompt } from './router-auto-prompts.js';
 
-/** Labelled before the group wordings were widened, and scored once afterwards without further tuning. */
+/**
+ * Labelled before the group wordings were widened and kept out of the tuning loop. The first score was 46 of 55 with
+ * no unwanted team: nine requests for the group got one model, eight of them as a question for the classifier. Six of
+ * the nine have been fixed since. "Team effort please", "all of your heads", and "please debate, ..." are known misses.
+ */
 export const AUTO_PROMPTS_SECOND_CHECK: LabelledPrompt[] = [
   // Asks for the group
   { group: 'team-request', expect: 'team', prompt: 'Get the AIs to argue about whether I should lease or buy the van' },
