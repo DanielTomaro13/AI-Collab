@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { keepAttachmentsAfterRestore } from '../src/server/attachments.js';
 import { findRunningServer } from '../src/server/boot.js';
 import { loadConfig } from '../src/server/config.js';
 import { backupDatabase, backupTimestamp, ensureBackupsDir } from '../src/server/db/backup.js';
@@ -194,6 +195,7 @@ async function main(): Promise<void> {
       sourceClient.close();
     }
 
+    keepAttachmentsAfterRestore(config.paths.attachmentsDir);
     cleanupSqliteSidecars(dbPath);
     fs.renameSync(restoredTmp, dbPath);
 

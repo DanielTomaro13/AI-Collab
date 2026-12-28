@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { removeUnreferencedAttachments } from '../src/server/attachments.js';
 import { acquirePidLock, findRunningServer } from '../src/server/boot.js';
 import { backupDatabase, DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
@@ -274,6 +275,24 @@ describe('npm run db:restore', () => {
     const [kept] = listBackups();
     expect(fs.readFileSync(path.join(backupsDir, kept!), 'utf8')).toContain('just some text');
     expect(modeOf(path.join(backupsDir, kept!))).toBe(0o600);
+  });
+
+  it('gives images that the restored database does not know time to be needed again', () => {
+    createVersion5();
+    const good = path.join(dir, 'good.db');
+    open(dbPath, (client) => backupDatabase(client.db, good));
+    const images = path.join(dir, 'attachments');
+    const image = path.join(images, `${crypto.randomUUID()}.png`);
+    fs.mkdirSync(images);
+    fs.writeFileSync(image, 'x');
+    fs.utimesSync(image, 1, 1);
+
+    expect(script('restore-db', ['--from', good, '--yes'])).toMatchObject({ status: 0 });
+    const client = new DbClient(dbPath);
+    const repo = new Repository(client);
+    expect(removeUnreferencedAttachments(images, repo)).toBe(0);
+    expect(removeUnreferencedAttachments(images, repo, Date.now() + 8 * 86_400_000)).toBe(1);
+    client.close();
   });
 });
 

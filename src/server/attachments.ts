@@ -90,6 +90,15 @@ export function removeUnreferencedAttachments(
   return removed;
 }
 
+/** Starts the time above again for every image, because a restore can leave many without a row. */
+export function keepAttachmentsAfterRestore(attachmentsDir: string, nowMs = Date.now()): void {
+  if (!fs.existsSync(attachmentsDir)) return;
+  for (const entry of fs.readdirSync(attachmentsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !STORED_FILE_RE.test(entry.name)) continue;
+    fs.utimesSync(path.join(attachmentsDir, entry.name), nowMs / 1000, nowMs / 1000);
+  }
+}
+
 /** What a client may know about an image. Where it is stored stays here. */
 export function attachmentInfo({ id, messageId, filename, mimeType, sizeBytes }: AttachmentRecord): AttachmentInfo {
   return { id, messageId, filename, mimeType, sizeBytes };
