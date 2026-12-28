@@ -2,10 +2,10 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import path from 'node:path';
 import { emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
 import { expectSavedOnDevice } from './saved.js';
+import { json, startProxy, type Proxy } from './servers.js';
 
 const TINY_PNG = path.resolve('tests/e2e/fixtures/tiny.png');
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
-const isApi = (url: URL) => url.pathname.startsWith('/api/');
 
 async function send(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
@@ -13,8 +13,8 @@ async function send(page: Page, text: string): Promise<void> {
 }
 
 /** Asks on the real server, waits for the answer and names the conversation after the question. */
-async function ask(page: Page, text: string): Promise<string> {
-  await page.goto('/');
+async function ask(page: Page, text: string, url = '/'): Promise<string> {
+  await page.goto(url);
   await send(page, text);
   await expect(page.locator('.message-card-footer')).toBeVisible();
   await expect(composer(page)).toBeVisible();
@@ -202,25 +202,33 @@ test.describe('Room Brief', () => {
 });
 
 test.describe('Without the Mac', () => {
+  let proxy: Proxy;
+  test.beforeEach(async ({ baseURL }) => {
+    proxy = await startProxy(baseURL!);
+  });
+  test.afterEach(async () => {
+    await proxy.stop();
+  });
+
+  const api =
+    (instead: ReturnType<Proxy['instead']>): Proxy['instead'] =>
+    (path) =>
+      path.startsWith('/api/') ? instead : null;
+
   async function signOut(page: Page, accessEnded: string): Promise<void> {
-    await page.route(isApi, (route) =>
-      new URL(route.request().url()).pathname === '/api/auth/status'
-        ? route.fulfill({ json: { authenticated: false, accessEnded } })
-        : route.fulfill({
-            status: 401,
-            json: { error: { code: 'AUTH_UNPAIRED', message: 'Pair this device first.' } },
-          }),
-    );
+    const refused = json(401, { error: { code: 'AUTH_UNPAIRED', message: 'Pair this device first.' } });
+    proxy.instead = (path) =>
+      path === '/api/auth/status' ? json(200, { authenticated: false, accessEnded }) : api(refused)(path);
     // The app asks for the conversations again. It may have noticed by itself before that.
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
   }
 
   test('a Mac that never answers does not keep the saved conversations away', async ({ page }) => {
-    await ask(page, 'Something to read on the train');
+    await ask(page, 'Something to read on the train', proxy.url);
     await expect(page.locator('.message-card .markdown-body')).toContainText('Claude');
     await expectSavedOnDevice(page);
-    await page.route(isApi, () => new Promise(() => {}));
+    proxy.instead = api('hang');
     await page.reload();
     await expect(page.locator('.user-bubble')).toContainText('on the train', { timeout: 5000 });
     // The answer came after the conversation was opened, and is here as well.
@@ -231,7 +239,7 @@ test.describe('Without the Mac', () => {
     });
     await composer(page).fill('For later');
     await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
-    await page.unroute(isApi);
+    proxy.instead = () => null;
     await page.getByRole('button', { name: 'Retry' }).click();
     await expect(page.locator('.status-banner')).toHaveCount(0);
     await expect(composer(page)).toHaveValue('For later');
@@ -241,22 +249,21 @@ test.describe('Without the Mac', () => {
   test('a device that was signed out shows the sign-in and keeps no conversations', async ({
     page,
   }) => {
-    const id = await ask(page, 'Not for everyone');
-    await page.goto('/');
+    const id = await ask(page, 'Not for everyone', proxy.url);
+    await page.goto(proxy.url);
     await expect(composer(page)).toBeVisible();
     await composer(page).fill('Still my text');
     await signOut(page, 'expired');
     await expect(page.getByText('This device was signed out')).toBeVisible();
     await expect(page.getByText(/What you had not sent yet is back/)).toBeVisible();
 
-    await page.unroute(isApi);
-    await page.route(isApi, (route) => route.abort());
-    await page.goto(`/t/${id}`);
+    proxy.instead = api('drop');
+    await page.goto(`${proxy.url}/t/${id}`);
     await expect(page.getByRole('heading', { name: 'Your Mac cannot be reached' })).toBeVisible();
     await expect(page.getByText('Not for everyone')).toHaveCount(0);
 
-    await page.unroute(isApi);
-    await page.goto('/');
+    proxy.instead = () => null;
+    await page.goto(proxy.url);
     await expect(composer(page)).toHaveValue('Still my text');
   });
 
@@ -284,7 +291,7 @@ test.describe('Without the Mac', () => {
   });
 
   test('a device that was removed also forgets what was not sent', async ({ page }) => {
-    await ask(page, 'Not for everyone');
+    await ask(page, 'Not for everyone', proxy.url);
     await composer(page).fill('A thought');
     await page.getByRole('button', { name: 'Open Room Brief' }).click();
     await page.getByRole('textbox', { name: 'Room Brief' }).fill('A plan');
@@ -297,7 +304,7 @@ test.describe('Without the Mac', () => {
     await expect(page.getByText('This device was removed')).toBeVisible();
     await expect.poll(unsent).toEqual([]);
 
-    await page.unroute(isApi);
+    proxy.instead = () => null;
     await page.reload();
     await expect(composer(page)).toHaveValue('');
   });

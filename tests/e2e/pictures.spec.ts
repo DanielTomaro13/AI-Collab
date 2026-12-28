@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { expectSavedOnDevice } from './saved.js';
+import { json, startProxy, type Proxy } from './servers.js';
 
 const PNG = fs.readFileSync('tests/e2e/fixtures/tiny.png');
 const file = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG });
@@ -13,8 +14,16 @@ const tile = (page: Page, name: RegExp) => tiles(page).getByRole('button', { nam
 const loaded = (page: Page, name: RegExp) =>
   tile(page, name).locator('img').evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0));
 
-async function sendPictures(page: Page): Promise<void> {
-  await page.goto('/');
+let proxy: Proxy;
+test.beforeEach(async ({ baseURL }) => {
+  proxy = await startProxy(baseURL!);
+});
+test.afterEach(async () => {
+  await proxy.stop();
+});
+
+async function sendPictures(page: Page, url = '/'): Promise<void> {
+  await page.goto(url);
   await page.locator('input.hidden-file-input').setInputFiles([file('menu.png'), file('street.png')]);
   await expect(page.locator('.attachment-chip')).toHaveCount(2);
   await composer(page).fill('Which of these two places is better');
@@ -58,34 +67,33 @@ test('a question shows the pictures that were sent with it, small and large', as
 });
 
 test('a picture that cannot be shown leaves a quiet note', async ({ page }) => {
-  await sendPictures(page);
+  await sendPictures(page, proxy.url);
   await expect.poll(() => loaded(page, /menu/)).toBeGreaterThan(0);
   const first = await tile(page, /menu/).locator('img').getAttribute('src');
   // One was deleted, the other one is out of reach.
-  await page.route(isPicture, (route) =>
-    route.request().url().endsWith(first!)
-      ? route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Gone.' } } })
-      : route.abort(),
-  );
+  proxy.instead = (path) => {
+    if (path === first) return json(404, { error: { code: 'NOT_FOUND', message: 'Gone.' } });
+    return path.startsWith('/api/attachments/') ? 'drop' : null;
+  };
   await page.reload();
   await expect(tiles(page).getByText('No longer there')).toBeVisible();
   await expect(tiles(page)).toContainText('Picture 1 of 2: menu');
   const retry = tile(page, /^Picture 2 of 2: street.* not loaded\. Try again$/);
   await expect(retry).toHaveText('Not loaded. Tap to try again');
 
-  await page.unroute(isPicture);
+  proxy.instead = () => null;
   await retry.click();
   await expect.poll(() => loaded(page, /^Picture 2 of 2: street/)).toBeGreaterThan(0);
 });
 
 test('without a connection the note stays until the phone is back online', async ({ page }) => {
-  await sendPictures(page);
+  await sendPictures(page, proxy.url);
   await expect.poll(() => loaded(page, /menu/)).toBeGreaterThan(0);
   await expectSavedOnDevice(page);
-  await page.route('**/api/**', (route) => route.abort());
+  proxy.instead = (path) => (path.startsWith('/api/') ? 'drop' : null);
   await page.reload();
   await expect(tile(page, /not loaded/)).toHaveCount(2);
-  await page.unroute('**/api/**');
+  proxy.instead = () => null;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(() => loaded(page, /menu/)).toBeGreaterThan(0);
   await expect(tile(page, /not loaded/)).toHaveCount(0);

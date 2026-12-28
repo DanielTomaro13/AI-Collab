@@ -71,23 +71,37 @@ export async function startSecuredServer(): Promise<SecuredServer> {
   };
 }
 
+/** `hang` leaves the request open, like a Mac that sleeps. `drop` ends the connection. */
+type Instead = { status: number; type: string; body: string } | 'hang' | 'drop' | null;
+
 export interface Proxy {
   url: string;
-  /** Requests stay open without an answer, like with a Mac that sleeps. */
-  hang: boolean;
-  /** Replaces what the server sends for a path. */
-  replace: Record<string, { status: number; type: string; body: string }>;
+  /** What happens instead of asking the server for this path. Null asks the server. */
+  instead: (path: string) => Instead;
   stop: () => Promise<void>;
 }
 
-/** Stands between the browser and the server, so that the server can seem to be gone. */
+export const json = (status: number, body: unknown) => ({
+  status,
+  type: 'application/json',
+  body: JSON.stringify(body),
+});
+
+/**
+ * Stands between the browser and the server, so that the server can seem to be gone. Unlike
+ * `page.route` it also works for WebKit on a busy machine, which now and then loses a request there.
+ */
 export async function startProxy(target: string): Promise<Proxy> {
   const to = new URL(target);
   const server = http.createServer((req, res) => {
-    if (proxy.hang) return;
-    const replaced = proxy.replace[req.url ?? ''];
-    if (replaced) {
-      res.writeHead(replaced.status, { 'content-type': replaced.type }).end(replaced.body);
+    const instead = proxy.instead(req.url ?? '');
+    if (instead === 'hang') return;
+    if (instead === 'drop') {
+      req.socket.destroy();
+      return;
+    }
+    if (instead) {
+      res.writeHead(instead.status, { 'content-type': instead.type }).end(instead.body);
       return;
     }
     const headers = { ...req.headers, host: to.host };
@@ -109,8 +123,7 @@ export async function startProxy(target: string): Promise<Proxy> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const proxy: Proxy = {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    hang: false,
-    replace: {},
+    instead: () => null,
     stop: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

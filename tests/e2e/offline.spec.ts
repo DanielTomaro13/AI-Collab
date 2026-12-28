@@ -41,12 +41,12 @@ async function ask(page: Page, text: string): Promise<void> {
 test('the app opens with the saved conversation while the Mac sleeps', async ({ page }) => {
   await openInstalled(page);
   await ask(page, 'For the train');
-  proxy.hang = true;
+  proxy.instead = () => 'hang';
   await page.reload({ waitUntil: 'commit' });
   await expect(page.locator('.user-bubble')).toContainText('For the train', { timeout: 10_000 });
   await expect(page.locator('.message-card .markdown-body')).toContainText('Claude');
   await expect(page.locator('.status-banner')).toContainText('Your Mac cannot be reached');
-  proxy.hang = false;
+  proxy.instead = () => null;
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.locator('.status-banner')).toHaveCount(0);
 });
@@ -101,11 +101,8 @@ test('a new version that was only half saved does not replace the one that works
 }) => {
   await openInstalled(page);
   const html = await (await page.request.get(`${proxy.url}/`)).text();
-  proxy.replace['/'] = {
-    status: 200,
-    type: 'text/html',
-    body: html.replace(/\/assets\/index-[\w-]+\.js/, '/assets/index-NotThere.js'),
-  };
+  const body = html.replace(/\/assets\/index-[\w-]+\.js/, '/assets/index-NotThere.js');
+  proxy.instead = (path) => (path === '/' ? { status: 200, type: 'text/html', body } : null);
   expect(await page.evaluate(() => fetch('/').then((r) => r.text()))).toContain('NotThere');
   await page.waitForTimeout(500);
   await proxy.stop();
