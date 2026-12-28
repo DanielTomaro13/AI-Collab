@@ -1036,7 +1036,7 @@ export function App() {
               )
             );
           }
-          if (ev.type === 'run.completed' || ev.type === 'run.interrupted') {
+          if (ev.type !== 'run.degraded') {
             void refreshThreads();
           }
           break;

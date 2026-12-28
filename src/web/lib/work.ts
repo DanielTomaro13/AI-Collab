@@ -22,6 +22,7 @@ import { describeLatestActivity } from './access.js';
 import { ApiClientError } from './api.js';
 import {
   AGENT_META,
+  MODE_LABELS,
   formatClock,
   isRunActive,
   joinNames,
@@ -209,8 +210,24 @@ export function barLabel(step: Described, mode: RunMode): string {
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** One sentence on what an agent did in a run: `Made the plan and wrote “Budget”`. */
-export function describeWork(steps: readonly WorkStep[], mode: RunMode): string {
+/** Who went on with a part that was taken from an agent while it wrote. */
+function takerOf(step: WorkStep, all: readonly WorkStep[]): ProviderId | undefined {
+  if (step.state !== 'stopped' || !step.workItemId) return undefined;
+  return all.find(
+    (s) =>
+      s.workItemId === step.workItemId && s.agentId !== step.agentId && s.start >= step.start,
+  )?.agentId;
+}
+
+/**
+ * One sentence on what an agent did in a run: `Made the plan and wrote “Budget”`. With the steps of
+ * the others it also knows who took a part over.
+ */
+export function describeWork(
+  steps: readonly WorkStep[],
+  mode: RunMode,
+  all: readonly WorkStep[] = [],
+): string {
   const did = steps
     .filter((s) => s.state === 'done')
     .map((s) => withTitle(kindWords(s.kind, mode).did, s));
@@ -218,12 +235,19 @@ export function describeWork(steps: readonly WorkStep[], mode: RunMode): string 
   const unfinished = steps.filter((s) => s.state === 'failed' || s.state === 'stopped');
   const worked = (step: WorkStep) =>
     steps.some((s) => s.state === 'done' && s.kind === step.kind && s.title === step.title);
-  const given = [
+  const open = unfinished.filter((s) => !worked(s));
+  for (const step of open) {
+    const taker = takerOf(step, all);
+    if (taker) parts.push(`passed “${step.title}” to ${AGENT_META[taker].name}`);
+  }
+  const missed = [
     ...new Set(
-      unfinished.filter((s) => !worked(s)).map((s) => withTitle(kindWords(s.kind, mode).name, s)),
+      open
+        .filter((s) => !takerOf(s, all))
+        .map((s) => withTitle(kindWords(s.kind, mode).name, s)),
     ),
   ];
-  if (given.length > 0) parts.push(`did not finish ${joinNames(given)}`);
+  if (missed.length > 0) parts.push(`did not finish ${joinNames(missed)}`);
   const tries = unfinished.filter(worked).length;
   const after =
     tries === 0 ? '' : ` after ${tries === 1 ? 'a try' : `${tries} tries`} that did not work`;
@@ -452,11 +476,18 @@ export function describeRows(
   steps: readonly WorkStep[],
   opts: { live: boolean; now: number },
 ): WorkRow[] {
-  const planned = run.mode === 'relay' ? readRelay(run).slice(steps.length) : [];
+  const through = steps.filter((s) => s.state === 'done' || s.state === 'working').length;
+  const planned =
+    run.mode === 'relay' && isRunActive(run.status) ? readRelay(run).slice(through) : [];
   return agentsOfRun(run, steps).map((agentId) => {
     const own = steps.filter((s) => s.agentId === agentId);
     const base = { agentId, role: null, detail: null, time: null };
-    if (!opts.live) return { ...base, status: null, text: describeWork(own, run.mode) };
+    const next = planned.find((s) => s.agentId === agentId);
+    const nextText = `Next: “${next?.role}”`;
+    if (!opts.live) {
+      const text = next && own.length === 0 ? nextText : describeWork(own, run.mode, steps);
+      return { ...base, status: null, text };
+    }
     const working = own.find((s) => s.state === 'working');
     if (working) {
       return {
@@ -469,11 +500,10 @@ export function describeRows(
         time: formatClock(opts.now - working.start),
       };
     }
-    const next = planned.find((s) => s.agentId === agentId);
-    if (next) return { ...base, status: 'waiting', text: `Next: “${next.role}”` };
+    if (next) return { ...base, status: 'waiting', text: nextText };
     const latest = own.at(-1);
     if (!latest) return { ...base, status: 'waiting', text: 'Waits for its turn' };
-    return { ...base, status: STATUS_OF_STEP[latest.state], text: describeWork(own, run.mode) };
+    return { ...base, status: STATUS_OF_STEP[latest.state], text: describeWork(own, run.mode, steps) };
   });
 }
 
@@ -524,25 +554,24 @@ export function describeChange(
   ].join();
 }
 
-const RUN_NAMES: Record<RunMode, string> = {
-  parallel: 'Side by side',
-  council: 'Council',
-  relay: 'Relay',
-  collaborate: 'Team',
-};
-
 /** `Team`, or what the run waits for when it needs the owner. */
 export function describeRun(run: ActiveRun): { mode: string; needsYou: string | null } {
-  const alone = run.mode === 'parallel' && run.steps.length <= 1;
+  const alone = run.mode === 'parallel' && run.agentCount === 1;
   return {
-    mode: alone ? 'One agent' : RUN_NAMES[run.mode],
+    mode: alone ? 'One agent' : MODE_LABELS[run.mode].label,
     needsYou:
       run.status === 'waiting_steer'
         ? 'Waits for you to check the plan'
         : run.status === 'paused_on_error'
-          ? 'Waits for you: a step did not work'
+          ? 'Waits for you: a step did not finish'
           : null,
   };
+}
+
+/** Runs that wait for the owner come first. */
+export function sortRuns(runs: readonly ActiveRun[]): ActiveRun[] {
+  const waits = (run: ActiveRun) => Number(describeRun(run).needsYou !== null);
+  return [...runs].sort((a, b) => waits(b) - waits(a));
 }
 
 /** The kinds of work an agent did, the longest first: `writing 12 min, checking 4 min`. */
@@ -599,12 +628,11 @@ export function listHelpers(opts: {
 export function describeAssignError(err: unknown): string {
   if (err instanceof ApiClientError) {
     if (err.status === 404) return 'This part is not there any more. Nothing was changed.';
-    if (err.status === 409) {
-      return err.code.startsWith('HTTP_')
-        ? 'This part cannot be handed over any more. Nothing was changed.'
-        : err.message;
+    if (err.status === 409 && err.code.startsWith('HTTP_')) {
+      return 'This part cannot be handed over any more. Nothing was changed.';
     }
-    if (err.status === 0) return err.message;
+    // Lost connections, refusals and a spend limit come with words of their own.
+    if ([0, 402, 409].includes(err.status)) return err.message;
   }
   return 'Could not hand this over. Try again.';
 }

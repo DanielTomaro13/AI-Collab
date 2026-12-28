@@ -28,6 +28,7 @@ import {
   formatCount,
   listHelpers,
   MEASURES,
+  sortRuns,
   valueOf,
   type Measure,
 } from '../lib/work.js';
@@ -267,7 +268,8 @@ interface NowProps {
   onDone: () => void;
 }
 
-function Now({ runs, threadId, ...rest }: NowProps) {
+function Now({ runs: unsorted, threadId, ...rest }: NowProps) {
+  const runs = sortRuns(unsorted);
   const now = useNow(runs.length > 0);
   const active = runs.flatMap((run) => run.steps).filter((step) => step.state === 'working');
   const agents = new Set(active.map((step) => step.agentId)).size;
@@ -325,12 +327,19 @@ function RunNow({
         </span>
         <ChevronIcon size={16} className="work-row-open" />
       </button>
-      {needsYou && <p className="work-needs-you">{needsYou}</p>}
+      {needsYou && (
+        <div className="work-needs-you">
+          <span>{needsYou}</span>
+          <button type="button" className="btn-primary" onClick={() => onOpenThread(run.threadId)}>
+            Go there
+          </button>
+        </div>
+      )}
       {run.steps.length === 0 && !needsYou && <p className="option-card-desc">Getting ready</p>}
       {run.steps.length > 0 && (
         <ul className="work-run-steps">
           {run.steps.map((step, i) => (
-            <li key={step.messageId ?? step.workItemId ?? `next-${i}`} data-agent={step.agentId}>
+            <li key={step.workItemId ?? step.messageId ?? `next-${i}`} data-agent={step.agentId}>
               <StepNow
                 step={step}
                 run={run}
@@ -381,7 +390,12 @@ function StepNow({
       <WorkActions
         runId={run.runId}
         agentId={step.agentId}
-        part={step.workItemId ? { id: step.workItemId, title: step.title ?? 'this part' } : null}
+        // While the plan waits, its card is the place to choose who does what.
+        part={
+          step.workItemId && run.status !== 'waiting_steer'
+            ? { id: step.workItemId, title: step.title ?? 'this part' }
+            : null
+        }
         working={working}
         messageId={step.messageId}
         helpers={helpers}

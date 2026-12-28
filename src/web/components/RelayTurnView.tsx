@@ -38,6 +38,8 @@ export function RelayTurnView({
     () => new Map(providers.map((p) => [p.provider, p])),
     [providers]
   );
+  /** A run that waits here waits because of its last step. */
+  const stopped = messages.at(-1)?.status === 'aborted';
 
   return (
     <div className="relay-timeline">
@@ -65,11 +67,11 @@ export function RelayTurnView({
       {run.status === 'paused_on_error' && (
         <div className="relay-paused-bar" role="alert">
           <div className="option-card-title">
-            This step did not work
+            {stopped ? 'This step was stopped' : 'This step did not work'}
           </div>
           <div className="option-card-desc">
-            {plainDetail(run.errorMessage)} Retry it, or leave it out and go on with what the step
-            before it wrote.
+            {!stopped && plainDetail(run.errorMessage)} Retry it, or leave it out and go on with what
+            the step before it wrote.
           </div>
           <div className="relay-paused-actions">
             <button

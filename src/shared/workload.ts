@@ -105,6 +105,8 @@ export interface ActiveRun {
   threadId: string;
   threadTitle: string;
   mode: RunMode;
+  /** How many agents take part, those that are done included. */
+  agentCount: number;
   status: RunStatus;
   startedAt: number;
   steps: ActiveStep[];

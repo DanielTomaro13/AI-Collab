@@ -21,11 +21,13 @@ import {
   describeNext,
   describeRows,
   describeRun,
+  describeWorkElsewhere,
   endOf,
   formatDay,
   formatSpan,
   listHelpers,
   measureRun,
+  sortRuns,
   stackSteps,
   type AgentAmount,
 } from '../src/web/lib/work.js';
@@ -232,6 +234,19 @@ describe('the words', () => {
     ]);
   });
 
+  it('says who took a part over, and does not call that unfinished', () => {
+    const done = run({ status: 'completed' });
+    const steps = buildRunSteps(
+      done,
+      [
+        message('a', 'claude', 0, 5, { stepRoleLabel: 'Budget writer', status: 'aborted' }),
+        message('b', 'grok', 5, 9, { stepRoleLabel: 'Budget writer' }),
+      ],
+      [item('w1', 'grok', 'Budget', { messageId: 'b', status: 'completed' })],
+    );
+    expect(describeRows(done, steps, { live: false, now: at(20) }).map((r) => r.text)).toEqual(['Passed “Budget” to Grok', 'Wrote “Budget”']);
+  });
+
   it('tells a retry that worked from something that never got done', () => {
     const sentence = (...messages: MessageRecord[]) => {
       const done = run({ mode: 'parallel', status: 'completed' });
@@ -254,6 +269,25 @@ describe('the words', () => {
     ]);
   });
 
+  it('says who is next in a relay that waits for the owner, and after a retry', () => {
+    const relayConfig = [{ agentId: 'grok', role: 'Draft' }, { agentId: 'codex', role: 'Check' }, { agentId: 'claude', role: 'Edit' }];
+    const relay = (status: RunRecord['status']) =>
+      run({ mode: 'relay', status, selectedAgents: ['grok', 'codex', 'claude'], configSnapshot: { relayConfig } } as Partial<RunRecord>);
+    const texts = (r: RunRecord, live: boolean, ...more: MessageRecord[]) => {
+      const steps = buildRunSteps(r, [
+        message('a', 'grok', 0, 5, { kind: 'relay_step', stepRoleLabel: 'Draft' }),
+        message('b', 'codex', 5, 5, { kind: 'relay_step', stepRoleLabel: 'Check', status: 'aborted' }),
+        ...more,
+      ]);
+      return Object.fromEntries(describeRows(r, steps, { live, now: at(20) }).map((row) => [row.agentId, row.text]));
+    };
+    expect(texts(relay('paused_on_error'), false)).toEqual({ claude: 'Next: “Edit”', grok: 'Wrote “Draft”', codex: 'Did not finish writing “Check”' });
+    const retry = message('c', 'codex', 12, null, { kind: 'relay_step', stepRoleLabel: 'Check' });
+    expect(texts(relay('running'), true, retry)).toMatchObject({ claude: 'Next: “Edit”', codex: 'Writing “Check”' });
+    // Nobody comes next once it is over.
+    expect(texts(relay('aborted'), false)).not.toHaveProperty('claude');
+  });
+
   it('lists kinds of work by their length', () => {
     const work = { byKind: { part: { steps: 1, workingMs: 2 * MINUTE }, review: { steps: 2, workingMs: 5 * MINUTE }, plan: { steps: 1, workingMs: 0 } } } as unknown as AgentWork;
     expect(describeKinds(work)).toBe('checking 5 min, writing 2 min');
@@ -263,7 +297,22 @@ describe('the words', () => {
     const active = (over: Partial<ActiveRun>) => describeRun({ mode: 'collaborate', status: 'running', steps: [], ...over } as ActiveRun);
     expect(active({ status: 'waiting_steer' }).needsYou).toMatch(/plan/);
     expect(active({ status: 'running' })).toEqual({ mode: 'Team', needsYou: null });
-    expect(active({ mode: 'parallel' }).mode).toBe('One agent');
+    expect(active({ mode: 'parallel', agentCount: 1 }).mode).toBe('One agent');
+    expect(active({ mode: 'parallel', agentCount: 4 }).mode).toBe('Ask Selected');
+  });
+
+  it('puts runs that wait for the owner first and keeps the order of the others', () => {
+    const active = (runId: string, status: ActiveRun['status']) => ({ runId, status, mode: 'relay' }) as ActiveRun;
+    const runs = [active('a', 'running'), active('b', 'paused_on_error'), active('c', 'queued'), active('d', 'waiting_steer')];
+    expect(sortRuns(runs).map((r) => r.runId)).toEqual(['b', 'd', 'a', 'c']);
+  });
+
+  it('knows whether other conversations are at work or wait for the owner', () => {
+    const thread = (id: string, activeRunStatus: ActiveRun['status'] | null) => ({ id, activeRunStatus });
+    expect(describeWorkElsewhere([thread('open', 'running'), thread('b', null)], 'open')).toBeNull();
+    expect(describeWorkElsewhere([thread('open', null), thread('b', 'running')], 'open')).toBe('working');
+    expect(describeWorkElsewhere([thread('b', 'running'), thread('c', 'waiting_steer')], null)).toBe('waiting');
+    expect(describeWorkElsewhere([thread('open', 'paused_on_error')], 'open')).toBeNull();
   });
 
   it('explains why a part could not be handed over', () => {
@@ -271,6 +320,7 @@ describe('the words', () => {
     expect(error(404, 'HTTP_404')).toMatch(/not there any more/);
     expect(error(409, 'HTTP_409')).toMatch(/cannot be handed over any more/);
     expect(error(409, 'RUN_CONFLICT', 'This part is done.')).toBe('This part is done.');
+    expect(error(402, 'BUDGET_EXCEEDED', 'The daily limit is reached.')).toBe('The daily limit is reached.');
     expect(describeAssignError(new Error('boom'))).toBe('Could not hand this over. Try again.');
   });
 
