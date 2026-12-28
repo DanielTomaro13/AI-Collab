@@ -121,6 +121,9 @@ describe('the parts', () => {
     const second = t.of('subtask', 'grok')[0]!;
     expect(second.prompt).toContain('differences in src/cart.js, changed by Claude');
     expect(second.system).toContain('Change only the files that belong to your subtask');
+    // Nothing asks it to call its suggestions changes that were made.
+    expect(second.system).toContain('say in a few plain sentences what you suggest');
+    expect(second.system).not.toContain('what you changed');
     expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[1, 2]');
     expect(t.service.log.filter((entry) => entry === 'open')).toHaveLength(1);
     expect(t.service.log.at(-1)).toBe('close');
