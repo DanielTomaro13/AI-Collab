@@ -79,6 +79,7 @@ import {
   consumePendingThreadId,
   loadCachedThreadSnapshot,
   loadCachedThreadsList,
+  removeCachedThreadSnapshot,
   saveCachedThreadSnapshot,
   saveCachedThreadsList,
 } from './lib/offline-cache.js';
@@ -295,6 +296,9 @@ export function App() {
         : defaultRelaySteps(selectDefaultAgentsFromHealth(providers)),
     [customRelay, providers]
   );
+  /** Deleted elsewhere while it was open here. It can still be read, and what is sent starts a new one. */
+  const [goneThreadId, setGoneThreadId] = useState<string | null>(null);
+  const gone = goneThreadId !== null && goneThreadId === activeThreadId;
   /** For a conversation that does not exist yet. Every new one starts with chat only. */
   const [newChoices, setNewChoices] = useState<ConversationChoices>({ ...NEW_CONVERSATION });
   const [draft, setDraft] = useState<string>(() => readDraft(activeThreadId));
@@ -856,9 +860,44 @@ export function App() {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
   }, [canUseLiveSession, settingsOpen, workOpen, refreshUsage]);
 
-  // Load active thread snapshot
+  const handleThreadGone = useCallback(
+    (threadId: string) => {
+      void removeCachedThreadSnapshot(threadId);
+      void refreshThreads();
+      if (shownThreadIdRef.current === threadId) {
+        staleSnapshotRef.current = false;
+        setServingOfflineCache(false);
+        setConnectionState('connected');
+        setPlanWait(null);
+        setRuns((prev) =>
+          prev.map((r) => (isRunActive(r.status) ? { ...r, status: 'aborted' } : r))
+        );
+        setMessages((prev) =>
+          prev.map((m) => (m.status === 'streaming' ? { ...m, status: 'aborted' } : m))
+        );
+        setGoneThreadId(threadId);
+        return;
+      }
+      const typed = readDraft(threadId);
+      if (typed.trim()) {
+        const saved = readDraft(null);
+        writeDraft(null, saved.trim() ? `${saved}\n\n${typed}` : typed);
+        writeDraft(threadId, '');
+      }
+      navigateToThread(null, true);
+      pushToast(
+        typed.trim()
+          ? 'This conversation was deleted. What you typed there is in the message box.'
+          : 'This conversation was deleted.',
+        { durationMs: 6000 }
+      );
+    },
+    [navigateToThread, pushToast, refreshThreads]
+  );
+
+  // Load active thread snapshot. Resolves to null when there is nothing to follow.
   const loadThreadSnapshot = useCallback(
-    async (threadId: string, stillWanted: () => boolean): Promise<number> => {
+    async (threadId: string, stillWanted: () => boolean): Promise<number | null> => {
       let answered = false;
       const showSaved = async (): Promise<boolean> => {
         const cached = await loadCachedThreadSnapshot(threadId);
@@ -933,8 +972,9 @@ export function App() {
       } catch (err) {
         if (!stillWanted()) return 0;
         if (err instanceof ApiClientError && err.status === 404) {
-          navigateToThread(null, true);
-          return 0;
+          answered = true;
+          handleThreadGone(threadId);
+          return null;
         }
         // Whatever is on screen by now is newer than the copy on this device.
         if (shownThreadIdRef.current === threadId) return latestSeqRef.current;
@@ -948,7 +988,7 @@ export function App() {
         window.clearTimeout(early);
       }
     },
-    [navigateToThread]
+    [handleThreadGone]
   );
 
   /** The message is out, so its text no longer waits in the prompt box. */
@@ -1444,7 +1484,7 @@ export function App() {
     // could replace newer text with older text, so a reload closes it and opens a new one.
     const stillWanted = () => !cancelled && activeThreadIdRef.current === activeThreadId;
     void loadThreadSnapshot(activeThreadId, stillWanted).then((snapshotSeq) => {
-      if (!stillWanted() || !canUseLiveSession) return;
+      if (snapshotSeq === null || !stillWanted() || !canUseLiveSession) return;
       stream = new ThreadEventStream({
         threadId: activeThreadId,
         initialSeq: snapshotSeq,
@@ -1479,7 +1519,7 @@ export function App() {
 
   // Keeps the copy on this device up to date, for when the Mac cannot be reached.
   useEffect(() => {
-    if (!canUseLiveSession || !activeThread || activeThread.id !== activeThreadId) return;
+    if (!canUseLiveSession || gone || !activeThread || activeThread.id !== activeThreadId) return;
     if (shownThreadIdRef.current !== activeThreadId || staleSnapshotRef.current) return;
     // Without its messages it would look like a conversation that never began.
     if (messages.length === 0) return;
@@ -1507,6 +1547,7 @@ export function App() {
     };
   }, [
     canUseLiveSession,
+    gone,
     activeThreadId,
     activeThread,
     runs,
@@ -1660,7 +1701,7 @@ export function App() {
       councilConfig?: CouncilConfig;
       relayConfig?: RelayStepConfig[];
     }) => {
-      if (!activeThreadId) return;
+      if (!activeThreadId || gone) return;
       try {
         const updated = await api.updateThread(activeThreadId, patch);
         showThread(updated);
@@ -1668,18 +1709,18 @@ export function App() {
         // Non-fatal
       }
     },
-    [activeThreadId, showThread]
+    [activeThreadId, gone, showThread]
   );
 
   const currentThread =
     activeThread?.id === activeThreadId
       ? activeThread
       : (threads.find((t) => t.id === activeThreadId) ?? null);
-  const choices = activeThreadId ? readChoices(currentThread) : newChoices;
+  const choices = activeThreadId && !gone ? readChoices(currentThread) : newChoices;
   const choicesLoading = Boolean(activeThreadId) && !currentThread;
 
   const changeChoices = (patch: Partial<ConversationChoices>) => {
-    if (!activeThreadId) {
+    if (!activeThreadId || gone) {
       setNewChoices((prev) => ({ ...prev, ...patch }));
       return;
     }
@@ -1832,14 +1873,14 @@ export function App() {
     setSending(true);
     // Set right away: opening the new conversation already asks whether this text is on its way.
     sendingRef.current = true;
-    let targetThreadId = activeThreadId;
+    let targetThreadId = gone ? null : activeThreadId;
     // The saved copy stays until the message is out. The box is free for the next thought.
     const text = draft;
     setDraft('');
     try {
       // What was just switched off must be off before the message goes out.
       if (savingChoicesRef.current && !(await savingChoicesRef.current)) {
-        keepUnsentText(targetThreadId, text);
+        keepUnsentText(activeThreadId, text);
         return false;
       }
 
@@ -1858,7 +1899,7 @@ export function App() {
         writeStoredIntent(created.id, intent);
         // The text moves along, so it is still there if the message cannot be sent.
         writeDraft(created.id, text);
-        writeDraft(null, '');
+        writeDraft(activeThreadId, '');
         sentRef.current = {
           threadId: created.id,
           prompt,
@@ -1951,8 +1992,10 @@ export function App() {
         sentRef.current = null;
         return true;
       }
-      keepUnsentText(targetThreadId, text);
-      if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
+      keepUnsentText(targetThreadId ?? activeThreadId, text);
+      if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
+        handleThreadGone(targetThreadId);
+      } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
         pushToast('An answer is already being written here. Send this when it is done.');
         if (activeThreadIdRef.current === targetThreadId) reloadThread();
       } else if (err instanceof ApiClientError) {
@@ -2050,6 +2093,7 @@ export function App() {
     (threadId: string, leaving = false) => {
       window.clearTimeout(pendingDeleteTimers.current.get(threadId));
       pendingDeleteTimers.current.delete(threadId);
+      void removeCachedThreadSnapshot(threadId);
       void api.deleteThread(threadId, leaving).catch((err: unknown) => {
         if (err instanceof ApiClientError && err.status === 404) return;
         deletedIdsRef.current.delete(threadId);
@@ -2533,9 +2577,17 @@ export function App() {
               />
             )}
 
+            {gone && (
+              <div className="attachment-warning" role="status">
+                This conversation was deleted on another device or in another window. You can read it
+                here until you leave it. What you send now starts a new conversation.
+              </div>
+            )}
+
             <Composer
               threadId={activeThreadId}
               createdThreadId={createdThreadId}
+              goneThreadId={goneThreadId}
               draft={draft}
               intent={intent}
               quality={quality}

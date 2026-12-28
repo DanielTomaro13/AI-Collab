@@ -39,6 +39,8 @@ interface ComposerProps {
   threadId: string | null;
   /** The conversation that the last message from an empty screen created. */
   createdThreadId: string | null;
+  /** A conversation that was deleted. What waits in it goes into the next one that is created. */
+  goneThreadId?: string | null;
   draft: string;
   intent: ComposerIntent;
   quality: QualityTier;
@@ -80,6 +82,7 @@ function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string
 
 export function Composer({
   threadId,
+  goneThreadId = null,
   createdThreadId,
   draft,
   intent,
@@ -132,10 +135,11 @@ export function Composer({
   useLayoutEffect(() => {
     const before = placeRef.current;
     placeRef.current = place;
-    if (before !== 'new' || place !== createdThreadId || place === movedToRef.current) return;
+    if (before !== 'new' && before !== goneThreadId) return;
+    if (place !== createdThreadId || place === movedToRef.current) return;
     movedToRef.current = place;
-    setUnsent(({ new: moved, ...rest }) => (moved ? { ...rest, [place]: moved } : rest));
-  }, [place, createdThreadId]);
+    setUnsent(({ [before]: moved, ...rest }) => (moved ? { ...rest, [place]: moved } : rest));
+  }, [place, createdThreadId, goneThreadId]);
 
   // A note that was not sent before the answer was ready becomes the next message.
   useEffect(() => {

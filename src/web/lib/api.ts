@@ -719,6 +719,25 @@ async function probeServer(): Promise<'ok' | 'unreachable' | 'signed-out'> {
   }
 }
 
+/** A stream does not say why it cannot be opened. Without a clear answer the thread is still there. */
+async function isThreadGone(threadId: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: 'HEAD',
+      signal: controller.signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    return res.status === 404;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export class ThreadEventStream {
   private readonly threadId: string;
   private lastSeq: number;
@@ -901,6 +920,12 @@ export class ThreadEventStream {
     if (found === 'unreachable') {
       this.setState(navigator.onLine === false ? 'offline' : 'unreachable');
     }
+    if (found === 'ok' && (await isThreadGone(this.threadId))) {
+      // Loading it again tells the page.
+      if (!this.closed) this.opts.onSyncRequired();
+      return;
+    }
+    if (this.closed || this.source) return;
 
     this.connectTimeoutMs = found === 'ok' ? PATIENT_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
 

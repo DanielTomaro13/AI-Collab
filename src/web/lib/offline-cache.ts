@@ -146,6 +146,23 @@ export async function saveCachedThreadSnapshot(
   }
 }
 
+/** A deleted conversation does not stay on the device either. */
+export async function removeCachedThreadSnapshot(threadId: string): Promise<void> {
+  if (!hasIndexedDb()) return;
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      tx.objectStore(STORE_SNAPSHOTS).delete(threadId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function loadCachedThreadSnapshot(
   threadId: string
 ): Promise<CachedThreadSnapshot | null> {
