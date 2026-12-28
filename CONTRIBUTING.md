@@ -1,6 +1,6 @@
 # Contributing to AI-Collab
 
-Thank you for your interest in contributing to **AI-Collab**! This project is built as a clean, security-first local multi-agent CLI orchestration harness with a mobile-first PWA.
+Thank you for your interest in contributing to **AI-Collab**! This project is built as a small, private app that lets several AI programs work together, with a web app made for the phone.
 
 ---
 
@@ -9,7 +9,7 @@ Thank you for your interest in contributing to **AI-Collab**! This project is bu
 You do **not** need API keys, paid subscriptions, Tailscale, or external CLIs installed to develop and test AI-Collab locally.
 
 ### Prerequisites
-- **Node.js `>=22.16.0`** (CI runs Node `25.x`; see [`.nvmrc`](.nvmrc))
+- **Node.js `>=22.16.0`** (CI runs Node `25.x` on Linux and `22.16` on a Mac; see [`.nvmrc`](.nvmrc))
 - **Git**
 - *(Recommended)* [`gitleaks`](https://github.com/gitleaks/gitleaks) for local pre-commit secret scanning (`brew install gitleaks` on macOS)
 
@@ -42,8 +42,11 @@ Run the full local verification suite before opening a pull request:
 | `npm run typecheck` | TypeScript compilation checks across both web (`tsconfig.json`) and server (`tsconfig.server.json`) |
 | `npm test` | Vitest suites: unit tests, NDJSON/Seatbelt/process-tree tests, real `node:sqlite` WAL & crash-recovery tests, API/SSE integration tests, and security regression tests |
 | `npm run test:e2e` | Playwright mobile-viewport E2E tests (`iPhone 15` & `Pixel 7`) against mock adapters. Run `npm run build` first so `GET /` serves the built PWA. First time: `npx playwright install --with-deps chromium` |
+| `PLAYWRIGHT_WEBKIT=1 npx playwright test --project "iPhone 15 (WebKit)"` | The same tests in the engine of Safari. First time: `npx playwright install webkit` |
 | `npm run build` | Production TypeScript server build + Seatbelt/migration assets + Vite PWA bundle |
 | `npm run doctor -- --redact` | Redacted environment, CLI, Seatbelt, SQLite, and Tailscale hygiene checks |
+
+CI also runs the unit tests with the real sandbox on a Mac, installs and removes the login service there, and runs the real programs of the agents against stand-ins for their models. [Tests](docs/architecture.md#9-tests) describes what each run covers.
 
 ---
 

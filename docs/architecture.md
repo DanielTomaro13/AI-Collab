@@ -1,6 +1,8 @@
 # AI-Collab Architecture
 
-AI-Collab is a single-server local **multi-agent CLI orchestration harness** built on Node.js (`>=22.16.0`, built-in `node:sqlite`), Hono, and a mobile-first React/Vite PWA. This guide details the internal layers, state machines, prompt-security defenses, sandboxing, persistence guarantees, and the v2 warm-pool ACP roadmap.
+AI-Collab is one local server that runs several agent CLIs and an app for phone and Mac. It is built on Node.js (`>=22.16.0`, with its own `node:sqlite`), Hono, and a React/Vite PWA. For what the app does, start with the [README](../README.md).
+
+**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
 
 ---
 
@@ -15,7 +17,7 @@ flowchart TB
     end
 
     subgraph Edge["HTTP & Security Edge (src/server/index.ts, routes/)"]
-        Sec["Host / Origin / Sec-Fetch-Site\nTailscale Funnel Block + Body Limit (256 KB)"]
+        Sec["Host / Origin / Sec-Fetch-Site\nTailscale Funnel Block + Body Limit"]
         Auth["Dual-Layer Auth\nTailscale-User-Login AND __Host- Session Cookie\n(or Scoped Bearer / Loopback cli-token)"]
     end
 
@@ -28,7 +30,7 @@ flowchart TB
 
     subgraph Exec["Provider Execution Layer (src/server/adapters/, sandbox/)"]
         Reg["AdapterRegistry\n(Global + Per-Provider Semaphores,\nSQLite Circuit Breakers)"]
-        Adp["ProviderAdapters\n(claude | antigravity | grok | mock)"]
+        Adp["ProviderAdapters\n(claude | antigravity | grok | codex,\neach also as mock)"]
         SB["macOS Seatbelt (sandbox-exec)\n+ ProcessRunner (-pgid reaping)"]
     end
 
@@ -46,12 +48,12 @@ flowchart TB
 ```
 
 ### Layer Responsibilities
-1. **HTTP & Security Edge (`src/server/index.ts`, `src/server/routes/`):** Enforces loopback binding (`127.0.0.1:8787`), rejects `Tailscale-Funnel-Request` (`403`), validates `Host` / `Origin` / `Sec-Fetch-Site`, caps request bodies at `256 KB`, sets strict zero-`'unsafe-inline'` CSP and `Referrer-Policy: no-referrer`, and enforces Dual-Layer Auth.
+1. **HTTP & Security Edge (`src/server/index.ts`, `src/server/routes/`):** Enforces loopback binding (`127.0.0.1:8787`), rejects `Tailscale-Funnel-Request` (`403`), validates `Host` / `Origin` / `Sec-Fetch-Site`, caps request bodies at `256 KB` (`6 MB` for a message, which can hold images), sends the app's files (`static.ts`) and compresses them and large JSON answers, never event streams (`compress.ts`), sets strict zero-`'unsafe-inline'` CSP and `Referrer-Policy: no-referrer`, and enforces Dual-Layer Auth.
 2. **Lifecycle Hooks (`src/server/hooks/`):** Typed in-process intercepting and observer hooks for outbound secret guarding (`secret-guard.ts`), budget/circuit-breaker checks, telemetry, and push notifications.
 3. **Orchestration Engine (`src/server/orchestrator/`):** Executes `parallel`, `council`, `relay`, and `collaborate` workflows, optionally auto-routes prompts across healthy providers, assembles cache-friendly 3-tier context windows, wraps peer outputs in per-run XML nonces, and parses hybrid Markdown + JSON verdict trailers.
 4. **ThreadEventBus (`src/server/orchestrator/event-bus.ts`):** Buffers streaming token deltas (`message.delta`, `message.thinking`) into 60ms `BEGIN IMMEDIATE` transactions (one per thread, so a failed write stays within its thread), flushes synchronously before any structural lifecycle event, drops events for deleted threads, and guarantees zero-gap `Last-Event-ID` SSE replay.
 5. **Adapter & Sandbox Layer (`src/server/adapters/`, `src/server/sandbox/`):** Enforces global (`MAX_CONCURRENT_CHILDREN`, default `6`) and per-provider (`MAX_CONCURRENT_PER_PROVIDER`, default `2`) semaphores, consults SQLite-backed circuit breakers, wraps CLIs in macOS Seatbelt, and manages detached `-pgid` process lifecycles.
-6. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Schema upgrades ship as numbered migrations (`001_init.sql`, `002_active_run_paused.sql`, `003_collaborate.sql`).
+6. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Images are files in `data/attachments/` (`src/server/attachments.ts`). Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
 
 ---
 
@@ -92,28 +94,33 @@ stateDiagram-v2
 
 1. **Parallel (`parallel`):**
    - Spawns all selected agents (`1–4`) concurrently under a single `direct` round.
-   - Supports per-card cancellation (`POST /api/runs/:id/stop` with `{ agentId }`), per-card retry (`POST /api/messages/:id/retry`), zero-waste **`+ Ask Missing`** (`POST /api/runs/:id/add-agent`), and **`Work It Out →`** (`POST /api/runs/:id/promote`) which promotes existing completed Parallel answers directly into Council Round 2 Cross-Critique + Synthesis.
+   - Supports per-card cancellation (`POST /api/runs/:id/stop` with `{ agentId }`), per-card retry (`POST /api/messages/:id/retry`), one more agent with **`+ Ask <agent>`** (`POST /api/runs/:id/add-agent`), and **`Work It Out →`** (`POST /api/runs/:id/promote`) which promotes existing completed Parallel answers directly into Council Round 2 Cross-Critique + Synthesis.
 2. **Council (`council`):**
    - **Round 1 (`independent` — Anti-Anchoring):** Each agent drafts independently without seeing peer responses while streaming live to the user. The run shows a **Go on with 2** button (`POST /api/runs/:id/proceed`) once at least 2 drafts finish.
    - **Steer Gate (`POST /api/runs/:id/interject`):** Allows queueing a user steering note while Round 1 is running without aborting drafts. The `202` response reports `appliedTo` as `'r2' | 'synthesis' | 'next_round' | 'interrupt'`. If Round 1 completes before the steer arrives, the server automatically promotes the steer to `'synthesis'` or `'next_round'`. Collaborate runs use `'specialists' | 'review' | 'converge'` and Relay runs use `'next_step'` instead. `appliedTo` names the next planned phase; every later phase of the run receives it too, in a nonce-fenced `<user_steer>` block that the system prompt marks as the user's own instruction, which overrides the original request where they conflict. In Collaborate a re-run subtask or a revision can come before the planned phase and then sees the note as well; the `steer.applied` event names the phase that actually saw it first.
    - **Round 2 (`critique` — Cross-Critique):** Each surviving agent receives its own `<your_round1_draft>` separated from independently shuffled, XML-nonce-fenced peer proposals (`proposal_A`, `proposal_B`, ...) and evaluates them under an anti-sycophancy rubric. Agents stream normal Markdown prose followed by an optional fenced `ai-collab-verdict` JSON trailer (`CritiqueVerdictSchema`) tallied deterministically by the server.
    - **Synthesis (`synthesis`):** A fresh-context Moderator synthesizes the original prompt, Round 1 drafts, Round 2 critiques, and server-tallied verdict metadata into a Markdown summary plus an optional `ai-collab-verdict` trailer (`SynthesisVerdictSchema`) powering the **Verdict Banner**, **Decision Chips** (`decision_card`), and 1-tap **`Apply to Brief`** (`brief_patch`).
    - **One more round (`rebuttal`):** Each agent receives its original answer (`<your_round1_draft>`), its latest critique (`<your_last_critique>`), every peer's original answer and critiques, and the `<previous_synthesis>` being challenged. The new synthesis is built from the original answers and all critique rounds, labelled `_round1`, `_round2`, `_round4`, and so on; the tally covers the latest critique round only. Critiques are passed on word for word. Because each reviewer's `proposal_A`, `proposal_B` labels are its own, the block of an anonymized critique carries a `labels` attribute that says whom they stand for (`labels="proposal_A=grok; proposal_B=claude"`).
-   - **Optional Lenses:** `balanced` (Balanced Council), `red-team` (Red Team / Skeptic), `architect-pragmatist` (Architect vs Pragmatist), and `fact-check` (Strict Fact-Check).
+   - **Optional lenses:** `balanced` (**Balanced** in the app), `red-team` (**Critical**), `architect-pragmatist` (**Ideal or practical**), and `fact-check` (**Fact check**).
 3. **Relay (`relay`):**
    - Runs a customizable ordered sequence of steps (`relayConfig: [{ agentId, role }]`, e.g., `Draft → Critique → Refine`), passing prior step outputs inside XML-fenced blocks to the next agent. A note sent during a step, or while the run is paused, reaches every following step. If the paused step was the last one and is skipped, no step is left to see the note and the next turn in the thread receives it.
-4. **Collaborate (`collaborate`):**
-   - Auto or manual team execution: Plan & Decompose (`ai-collab-plan`) → specialist `work_items` → attributed cross-review with `ai-collab-review` patches → optional single revision round → converged deliverable with `SynthesisVerdictSchema`.
-   - If the plan says `execution: "solo"` or only one healthy participant remains, the chosen agent (the lead by default) answers once and the run finishes without specialist/review rounds. The planner is offered this only when Auto's classifier guessed that a team was needed; when you pick **Work Together**, ask for the group, or escalate, it is told to plan a team.
-   - Independent subtasks run at the same time. A subtask with `dependsOn` stays `pending` until its inputs finish and then receives their full output. Unknown ids and self-references are dropped, a cycle is opened at its earliest subtask, and a wait ends after two `WALL_TIMEOUT_MS` periods; the subtask is then told which inputs are missing (`<missing_inputs>`), and dropped links are reported in a `run.notice`.
-   - The revision round runs only when a reviewer reported something. It rewrites the sections the gaps name, and each owner receives its own draft plus every named review of it. The lead then receives the goal and success criteria, the sections, each reviewer's full review, and the patches grouped by section and author: sections patched by more than one reviewer are marked `CONFLICT`, patches that match no section are listed separately, and patches for a section revised since are left out.
-   - Partial specialist failure reassigns the work item to the lead or fastest surviving agent and finishes `completed_degraded` instead of stalling.
-   - Steer Gate maps `plan → specialists`, `specialists → specialists` while a subtask is still waiting to start and `→ review` otherwise, and `review`/`revision → converge`. The event says `specialists` or `revision` instead when a re-run subtask or a revision was the first to see the note. On the solo path the note is announced as `converge`. The PWA mode sheet labels this path **Work Together (Team)**. While a Collaborate run is live, the feed shows a **Team progress** card; after completion it shows the unified **Team answer** followed by **How the team did it**, built from stored messages and the stored plan so that it looks the same after a reload. **`Escalate to Team →`** (`POST /api/runs/:id/escalate`) appears on a completed single-model answer when at least two providers are ready.
+4. **Collaborate (`collaborate`), called Team in the app:**
+   - **Rounds:** plan (`ai-collab-plan`), parts (`work_items`), answers (only when an agent asked something), review (`ai-collab-review` patches), revision (only when a reviewer found something), and the final answer with a `SynthesisVerdictSchema` trailer. `run_rounds` are counted as they start, so later rounds have no fixed number.
+   - **Alone after all:** if the plan says `execution: "solo"` or only one healthy participant remains, one agent (the lead by default) answers and the run ends. The planner is offered this only when Auto's classifier guessed that a team was needed. When you pick **Work Together (Team)**, ask for the group, or escalate, it is told to plan a team.
+   - **Parts:** a plan has as many parts as the team has agents at most, but three are always allowed and four is the limit (`maxTeamParts`). After planning, `moveExtraParts` moves extra parts away from agents that should do less and towards those that should do more. A `run.notice` says when an agent has no part.
+   - **Order:** independent parts run at the same time. A part with `dependsOn` stays `pending` until its inputs finish and then receives their full output. Unknown ids and self-references are dropped, a cycle is opened at its earliest part, and a wait ends after two `WALL_TIMEOUT_MS` periods; the part is then told which inputs are missing (`<missing_inputs>`), and dropped links are reported in a `run.notice`.
+   - **Questions for the user** are part of the plan, at most three, each with the assumption that holds without an answer. The planner is asked for them unless the plan check is `never`, and a plan with questions waits even when the check alone would not. Answers are passed on like any other note from the user. The final answer is asked to name the assumptions it rests on.
+   - **Questions between agents** (`team-notes.ts`): a part may end with an `ai-collab-notes` block that holds decisions, assumptions, and one question to a teammate. The server removes the block from the text and stores it with the message. It collects at most three questions, each asked agent answers in one call with its own part at hand (`team_answer`), and reviewers, revisers, and the lead get the result as `<team_notes>`. A question without an answer stays open and does not affect the run.
+   - **Handing a part over** (`POST /api/runs/:id/work-items/:itemId/assign`): the engine keeps the open parts of a live run in memory. It checks the new agent (health, images, spend limits), looks the part up again, changes its owner in the plan and the work item, and stops the turn that is running. The loop that writes the part then starts again with the new agent, which gets the unfinished text as a draft. The part does not count as failed. A part that finished first stays finished, and the request is refused with `409`. The new agent does not have to be a member of the team.
+   - **A part that fails or is stopped** goes once to the lead, or to the first in line among the others, and the run ends `completed_degraded`.
+   - **Revision and final answer:** a revision rewrites the sections that the gaps name, and each owner receives its own draft plus every named review of it. The lead then receives the goal and success criteria, the sections, each reviewer's full review, and the patches grouped by section and author: sections patched by more than one reviewer are marked `CONFLICT`, patches that match no section are listed separately, and patches for a section revised since are left out.
+   - **Notes during a run:** the next planned phase is `plan → specialists`, `specialists → specialists` while a part is still waiting to start and `→ review` otherwise, and `review`/`revision → converge`. The event says `specialists` or `revision` instead when a part that ran again or a revision was the first to see the note. On the solo path the note is announced as `converge`.
+   - **In the app:** a live run shows the **Team progress** card with a time line. Afterwards the **Team answer** comes first, followed by **How the team did it**, built from stored messages and the stored plan so that it looks the same after a reload. **Ask the whole team →** (`POST /api/runs/:id/escalate`) appears on a completed single-model answer when at least two agents are ready.
 5. **Auto router (`routing: "auto"`):**
    - Default one-box path. Honors `@mentions`, skips the classifier when only one provider is healthy, uses a heuristic, and asks a Fast-LLM JSON classifier when the heuristic is unsure (`ROUTER_TIMEOUT_MS`, default `8000`, range `200`–`15000`; disable with `ROUTER_LLM_ENABLED=false`). Secret-guard runs **before** any router LLM call. Routable providers come from live `AdapterRegistry.getAllHealth(true)` plus `ProviderCircuitBreaker`; `supportsImages` and `supportsJsonSchema` steer multimodal picks and classifier selection. With two healthy providers, team runs use those two agents only.
    - `route-signals.ts` reads the prompt after removing code, logs, tables, and quotations. Only a request addressed to the agents as a group or a multi-part build task starts a team; every other outcome, including a classifier timeout, is one model. The classifier gets at most the first 3,000 and last 1,000 characters of a prompt. `tests/router-auto-prompts*.ts` hold the labelled prompts used to measure this; add a prompt there when Auto picks the wrong route.
    - The fallback order is Claude, ChatGPT, Grok, Antigravity, and an Auto team has at most three agents. The classifier is the first agent in that order that supports JSON schemas. `@all` means every agent that is set up and healthy.
-   - `orchestrator/lead.ts` adjusts a route when a plan is above `HIGH_USAGE` (85%) and another healthy agent has room: Auto picks that agent, and a team gets a different lead. The route reason names the limit. Agents the user selected or mentioned are never swapped.
+   - **Less and more** (`orchestrator/lead.ts`): `shareOf` says how much work an agent should get now. It is what the owner chose in **Who does what** (`less`, `normal`, `more`), but always `less` while its plan is above `HIGH_USAGE` (85%). With `less` an agent is not the lead and gets at most one part, as long as others can do the work; with `more` it is the first choice for both. Auto picks another agent for a single answer, can swap a member of its own team, and names the reason. Agents the user selected or mentioned always take part.
 
 ### Access, Plan Check, and Retries
 
@@ -122,6 +129,16 @@ stateDiagram-v2
 - **Plan check:** after `team.plan` a run can go to `waiting_steer` and publish `team.plan.waiting` with a deadline. The wait ends exactly once: by the user's answer, the deadline, or a stop. An answer that arrived before the deadline wins, even if its note is still being checked. The wait lives in memory, so a restart ends the run as `interrupted`.
 - **Retries:** a retry of a team step is rebuilt from the stored plan, the newest version of each part, the reviews, and the user's notes, with the same prompt builders as the run itself. A step that cannot be rebuilt is refused with `409`.
 - **Plan usage:** `adapters/usage-readings.ts` turns what the CLIs report into usage windows, without any I/O. `adapters/usage.ts` stores readings that arrive during subscription turns and, on request, runs the CLIs' own usage commands with the same isolation as turns, one at a time and at most once per five minutes per provider. There is no background polling and no login file is read. A window whose reset time has passed counts as empty until a new reading arrives.
+
+### Who Does What
+
+`src/server/workload.ts` works out who did what from `messages`, `runs`, and `work_items`; the only thing stored for it is the share that the owner chose for each agent.
+
+- **A step is one message of an agent.** It starts at `created_at` and lasts `latency_ms`; while its run goes on, a step that is being written lasts until now. `updated_at` is not used, because a retry, a star, or an edit changes it. A finished message without `latency_ms` is a copy and does not count. A step that a restart left open counts as failed, without time.
+- **Overlaps count once.** `measureWork` in `src/shared/workload.ts` divides the time of overlapping steps of one agent between their kinds of work, so the kinds add up to the total. The server and the app use the same function, so the picture of one run and the totals follow the same rules.
+- **Days** start at midnight in the server's time zone, and a step across midnight is split.
+- Word counts of finished texts are kept in memory, so the first 30-day answer after a start is slower.
+- In the app, `src/web/lib/work.ts` turns messages into steps, a time scale, and sentences, and the `Work*` components draw them. Bar positions are CSS custom properties set through React's `style` object, which the content policy allows. The screen loads again when a step starts or ends in the open conversation, and polls only while it is open and visible: every 5 seconds while agents work, every 30 seconds otherwise.
 
 ### Partial-Failure Matrix
 
@@ -134,8 +151,9 @@ stateDiagram-v2
 | **Council R2** | 1+ critiques fail | Surviving critiques proceed to Synthesis; Moderator is informed which critique(s) are missing. | `completed_degraded` |
 | **Council Synthesis** | Moderator fails | 1 retry → automatic fallback to the next healthy participant (`Synthesized by <Agent> (fallback)`) → if all fail, R1+R2 drafts remain preserved for manual `POST /api/runs/:id/synthesize`. | `completed_degraded` or manual resume |
 | **Relay Step *k*** | Failure at step `k = 1` | No prior handoff exists; terminates with Retry. | `failed` |
-| **Relay Step *k*** | Failure at step `k > 1` | Preserves prior completed steps and emits `run.paused`. User chooses **Retry Step *k*** or **Skip Step *k* & Continue** via `POST /api/runs/:id/relay-resume`. | `paused_on_error` → resumes `running` |
-| **Collaborate specialists** | 1 of *N* subtasks fails | Reassigns the work item once to the lead or fastest surviving agent, emits `team.subtask.reassigned`, and continues. A failed input is reassigned before the subtasks that wait for it start. | `completed_degraded` (or `failed` if every specialist fails) |
+| **Relay Step *k*** | Failure at step `k > 1` | Preserves prior completed steps and emits `run.paused`. The user chooses **Retry this step** or **Leave it out** via `POST /api/runs/:id/relay-resume`. | `paused_on_error` → resumes `running` |
+| **Collaborate plan** | The lead cannot write the plan | One other agent writes it and leads the team. If that fails too, a fixed plan (`fallbackTeamPlan`) is used. | `completed_degraded` |
+| **Collaborate parts** | 1 of *N* parts fails or is stopped | Gives it once to the lead or the first in line among the others, emits `team.subtask.reassigned`, and continues. A failed input is reassigned before the subtasks that wait for it start. | `completed_degraded` (or `failed` if every part fails) |
 | **Collaborate converge** | Lead synthesis fails | Asks the other agents in turn (`run.degraded`, reason `final_answer_fallback`). If all fail, keeps the assembled `artifact_md` as the deliverable and shows it as the **Team answer** with a short notice; the failed card is under **How the team did it**. | `completed_degraded` |
 
 ---
@@ -170,7 +188,7 @@ AI-Collab counters both in `src/server/orchestrator/prompts.ts`:
      ```
      ````
    - The server strips the trailer, normalises it, and validates it with Zod (`CritiqueVerdictSchema` / `SynthesisVerdictSchema`, plus `TeamPlanSchema` / `TeamReviewSchema` for Collaborate), storing verdicts in `messages.parsed_verdict_json`. If a model omits the trailer or writes one that stays invalid, the message is shown as prose only. Every recognised trailer block is removed from the displayed text, valid or not.
-   - Normalising (`src/server/orchestrator/trailer-json.ts`) tolerates trailing commas, comments, single quotes, and unescaped quotation marks; drops `null` and unusable optional fields; maps casing and a fixed list of aliases; shortens over-long strings and lists; and removes invalid list items one by one. Fields that carry a decision are never filled in: a subtask whose `owner` is not exactly a known provider name (`claude`, `grok`, `antigravity`, `agy`, `gemini`, in any casing) is removed, a team plan that loses every subtask it listed is rejected (the run then uses `fallbackTeamPlan` and is marked degraded), and a verdict without a valid `stance` or `consensus` is rejected. Input that is not a JSON object is always rejected.
+   - Normalising (`src/server/orchestrator/trailer-json.ts`) tolerates trailing commas, comments, single quotes, and unescaped quotation marks; drops `null` and unusable optional fields; maps casing and a fixed list of aliases; shortens over-long strings and lists; and removes invalid list items one by one. Fields that carry a decision are never filled in: a subtask whose `owner` is not a known provider name (`claude`, `grok`, `antigravity`, `codex`, or a common other name of theirs such as `gemini` or `chatgpt`, in any casing) is removed, a team plan that loses every subtask it listed is rejected (the run then uses `fallbackTeamPlan` and is marked degraded), and a verdict without a valid `stance` or `consensus` is rejected. Input that is not a JSON object is always rejected.
    - JSON without a trailer tag is accepted only when its required fields are named and valued exactly as in the schema. A tag that is only mentioned, in prose or in quoted source code, is left in the text.
 5. **Prompt Bundle Versioning:**
    - Every run records `prompt_bundle_version` (`PROMPT_BUNDLE_VERSION` + `PROMPT_BUNDLE_HASH`) so prompt regressions can be correlated directly against trace files.
@@ -213,20 +231,21 @@ Implemented in `src/server/sandbox/seatbelt.ts` and `src/server/sandbox/cli-chat
   2. Re-allows writes strictly to `SANDBOX_DIR` (`~/.local/state/ai-collab/sandbox`), `TMP_DIR`, `PROVIDER_WRITE_DIR` (e.g., isolated `data/grok-home` for Grok), the login and state folder of the CLI (`PROVIDER_AUTH_DIR`, `PROVIDER_STATE_DIR`), `/dev/null`, and `/dev/tty`. A project folder is never writable.
   3. Explicitly denies reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.config/gh`, shell and tool histories, personal folders such as `~/Documents` and `~/Desktop`, mail, messages, browser profiles, cloud drives, `APP_DATA_DIR` (`data/ai-collab.db`, `.env`, `cli-token`, `vapid.json`, traces), and `REPO_DIR`.
   4. Re-allows `file-read-metadata` (`stat()`) on the literal `APP_DATA_DIR` container and `file-read*` on `SANDBOX_DIR` and `PROVIDER_WRITE_DIR`.
-  5. Places **last-match-wins** `(deny file-read* ...)` and `(deny file-write* ...)` rules on `DENY_SIBLING_1` to `DENY_SIBLING_3` so sibling providers cannot read or modify each other's config directories (`claude` cannot access `data/grok-home` or `~/.gemini/antigravity-cli`; `grok` cannot access `~/.claude`).
-  6. `PROJECT_DIR` opens the one folder of the turn for reading, without the names listed in `secret-files.ts`. An unused parameter names a path that does not exist. The files that limit a CLI are not writable by it.
-- **Tests:** `tests/sandbox-access.test.ts` evaluates the profile with a small last-match-wins evaluator, because `sandbox-exec` exists only on macOS.
+  5. Denies reads and writes of `DENY_SIBLING_1` to `DENY_SIBLING_3` last, so that sibling providers cannot read or modify each other's config directories (`claude` cannot access `data/grok-home` or `~/.gemini/antigravity-cli`; `grok` cannot access `~/.claude`).
+  6. `PROJECT_DIR` opens the one folder of the turn for reading, without the names listed in `secret-files.ts`. An unused parameter names a path that does not exist.
+  7. The files that limit a CLI are not writable by it. Claude can renew its login in `~/.claude`, but cannot write the settings, hooks, commands, agents, skills, or `CLAUDE.md` there, because the owner's own Claude Code sessions use them.
+- **Which rule decides:** the last one that matches, but only among rules that name the same operation. A rule that names a single operation such as `file-read-data` wins over every rule for `file-read*`, wherever it stands. So every rule about reading names the single operations as well. The [tests](#9-tests) judge the profile the same way.
 - **Safe Parameterization:** All paths are canonicalized with `canonicalizePath()` (it follows links such as `/tmp` → `/private/tmp` and returns the letter case on the disk), validated against control/NUL bytes, and passed via `-D KEY=VALUE` flags to the static `.sb` file—never string-interpolated into `-p`.
 - **Nested Sandbox Handling:** macOS Seatbelt does not nest (running `sandbox-exec` inside an already-sandboxed shell exits `71`). `SANDBOX_MODE` supports:
   - `strict` *(recommended under `launchd`)* — refuses to spawn if `probeSeatbelt()` fails (`SANDBOX_ERROR`).
-  - `auto` *(default for dev)* — probes Seatbelt and gracefully falls back if nested or on non-macOS hosts.
+  - `auto` *(default for dev)* — probes Seatbelt and runs the CLIs without it if it is nested or the host is not a Mac. The log then has `sandbox_unavailable`, and Settings → General says so for each agent.
   - `off` — disables Seatbelt wrapping.
 
 ---
 
 ## 6. Node.js `node:sqlite` WAL & Crash Recovery (`reconcileOnBoot()`)
 
-AI-Collab uses Node's built-in synchronous `node:sqlite` (`DatabaseSync` + `backup`) with zero native C++ build dependencies (`src/server/db/client.ts`):
+AI-Collab uses Node's built-in synchronous `node:sqlite` (`DatabaseSync`) with zero native C++ build dependencies (`src/server/db/client.ts`):
 
 ### SQLite Safeguards
 - **Busy Timeout & Pragmas:** Opens with `{ timeout: 5000 }` (`busy_timeout` defaults to `0` otherwise) and configures:
@@ -239,8 +258,11 @@ AI-Collab uses Node's built-in synchronous `node:sqlite` (`DatabaseSync` + `back
   ```
 - **Re-Entrant `BEGIN IMMEDIATE` Transactions:** `withImmediateTransaction(db, fn)` uses `BEGIN IMMEDIATE` at depth 0 and `SAVEPOINT` / `RELEASE SAVEPOINT` for nested calls, preventing SQLite upgrade deadlocks under concurrent writes.
 - **Row Normalization:** `normalizeRow()` / `normalizeRows()` convert `node:sqlite`'s `[Object: null prototype]` rows into standard plain JS objects.
-- **Checkpointing & WAL-Safe Backups:** Periodic `PRAGMA wal_checkpoint(PASSIVE)`, clean `TRUNCATE` on shutdown, and online snapshots via `node:sqlite`'s `backup()` API (`npm run db:backup`).
-- **Forward-Compatible v2 Schema Seams (`001_init.sql`):** `threads.workspace_id`, `runs.parent_turn_id`, and `runs.forked_from_run_id` are present as nullable columns so future conversation branching and workspace modes require zero breaking migrations.
+- **Checkpoints:** periodic `PRAGMA wal_checkpoint(PASSIVE)` and a clean `TRUNCATE` on shutdown.
+- **Backups (`src/server/db/backup.ts`):** `npm run db:backup` writes a snapshot with `VACUUM INTO` while the server runs. The file is called `.partial` until it is complete.
+- **A copy before every upgrade:** the same function copies a database that holds conversations to `data/backups/before-upgrade-….db` before migrations run, and keeps the newest three. If the copy fails, no migration runs and the server says why. Migrations that rebuild tables need up to four times the used size of the database for a short time, so the free space is checked first.
+- **Images** are written to `data/attachments/` (`0600`) and removed with their conversation. At start, images that have belonged to no message for 7 days are removed.
+- **Room for branches (`001_init.sql`):** `runs.parent_turn_id` can hold the turn that a run branches from. The app does not use it yet. `threads.workspace_id` holds the project folder, and `runs.forked_from_run_id` the run that was handed to the team.
 
 ### Crash & Orphan Process Recovery (`reconcileOnBoot()`)
 Every server start generates a fresh `server_boot_id` and records every spawned child CLI (`pid`, `pgid`, `run_id`, `message_id`, `provider`, `cmd_basename`, `server_boot_id`) in `active_processes`.
@@ -256,7 +278,7 @@ Before binding the HTTP port on boot, `reconcileOnBoot()` runs:
 
 ### Lifecycle Hooks (`src/server/hooks/registry.ts`)
 - **Intercepting / Vetoable Hooks** (sequential, bounded timeout, default 5s):
-  - `before_turn`: Inspects/mutates prompts or vetoes a turn before any adapter is called. Runs the built-in **`secret-guard`** (`src/server/hooks/secret-guard.ts`) which scans for leaked credentials (`sk-ant-*`, `AIza*`, `xai-*`, `ghp_*`, `AKIA*`, PEM private keys, etc.) according to `SECRET_GUARD_MODE` (`block | redact | warn | off`).
+  - `before_turn`: Inspects/mutates prompts or vetoes a turn before any adapter is called. Runs the built-in **`secret-guard`** (`src/server/hooks/secret-guard.ts`) which looks for pasted keys and passwords according to `SECRET_GUARD_MODE` (`block | redact | warn | off`). The formats are in `src/server/hooks/secret-patterns.ts`; the log and the pre-commit check use them too.
   - `before_adapter_call`: Enforces per-run/daily spend caps (`BUDGET_EXCEEDED`), which cover paid API use only; `orchestrator/spend.ts` estimates the price from tokens and adapter pre-flight checks.
   - `after_round`: Inspects round outcomes and attaches metadata.
   - `before_synthesis`: Can adjust Moderator selection or synthesis prompts.
@@ -276,7 +298,45 @@ Before binding the HTTP port on boot, `reconcileOnBoot()` runs:
 
 ---
 
-## 8. v2 Roadmap: Warm-Pool ACP (`@agentclientprotocol/sdk`)
+## 8. The Web App
+
+The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, and `lib/` everything that can be tested without a browser.
+
+- **Opening a conversation** closes the event stream, loads the conversation, and opens a new stream from the sequence number that was loaded. Nothing is missed, and nothing is applied to another conversation.
+- **Without the Mac:** requests have time limits. When the Mac does not answer, the copy in IndexedDB (`offline-cache.ts`, at most 25 conversations) is shown after two seconds. The service worker (`src/web/public/sw.js`) gives the server 2.5 seconds before it opens the saved app, and saves a new page only together with the scripts it needs. The copy is deleted on sign-out, as soon as the server says that the device was signed out, and after 14 days without the Mac.
+- **New text** is collected for 100 ms, and only the turn that changed is drawn (`live-text.ts`).
+- **Sending** keeps one idempotency key per message, so a repeated send does not start a second run.
+- **Critiques** name the agents: `labelMapJson` of the round turns `proposal_A` back into a name. A critique that was repeated saw an order that is not stored, so its letters stay.
+- **Text sizes** are multiples of `--px`, which follows the reader's text size. Bars that are always on screen use `--px-bar`, which grows by at most 35%.
+
+---
+
+## 9. Tests
+
+| Where | What runs |
+| :--- | :--- |
+| `npm test` (Vitest) | Unit and integration tests with the real database, routes, and event stream. The CLIs are small scripts that print what the real ones print, partly from recordings of the real programs (`tests/fixtures/`; there are none of `agy`). |
+| `npm run test:e2e` (Playwright) | The built app against the mock transport, in Chromium at the sizes of an iPhone 15 and a Pixel 7. `PLAYWRIGHT_WEBKIT=1` adds the engine of Safari. |
+| `npm run bench` | Real models, on demand. See the [benchmark guide](benchmark.md). |
+
+**The sandbox** exists only on a Mac. `tests/sandbox-access.test.ts` therefore reads the real profile on any system and judges its rules the way macOS does: rules that name the operation come first, then the rules for the group (`file-read*`), then the default, and within each step the last rule that matches decides. `tests/seatbelt-macos.test.ts` runs the profile through the real `sandbox-exec`. Its second part puts harmless files into the home folder, so it runs only on the throwaway Macs of the CI.
+
+**On GitHub:**
+
+- **CI** (`.github/workflows/ci.yml`), with every push to `main` or a work branch and every pull request:
+  - Linux, Node 25: type check, tests, build, `npm audit`, and Playwright in Chromium.
+  - Mac, Node 22.16 (the oldest supported version): tests with the real sandbox; build; install, start, and remove the login service; and Playwright in WebKit.
+  - A search for secrets and private paths in all files.
+- **Real CLIs** (`.github/workflows/real-clis.yml`), when the adapters, the sandbox, or these tests change, and on demand: a Mac installs the current `claude`, `grok`, `codex`, and `agy` and runs them through the adapters, in the real sandbox and without accounts. Small local servers stand in for the models (`tests/stand-in-models.ts`, `tests/stand-in-gemini.ts`) and ask for tools that the turn does not allow.
+  - Claude and Grok (`tests/real-clis.test.ts`) answer, read a file in the project folder, and get neither a file outside it, a file with passwords, nor a command.
+  - ChatGPT answers and reads no file.
+  - Antigravity (`tests/real-agy.test.ts`) answers, is refused every tool in a chat, reads only in the project folder, searches the web only when that is on, and keeps its limits when it is started in Auto mode. This runs with and without the sandbox.
+
+**Not covered:** real accounts, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.
+
+---
+
+## 10. v2 Roadmap: Warm-Pool ACP (`@agentclientprotocol/sdk`)
 
 In **v1**, AI-Collab executes CLIs via one-shot stateless `spawn` (`transport: 'cli-oneshot'`), which guarantees zero cross-thread state bleed and deterministic `-pgid` process cleanup at the cost of a ~1.5–4s process cold start per call.
 

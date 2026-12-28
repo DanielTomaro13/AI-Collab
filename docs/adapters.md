@@ -67,7 +67,7 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
    - `projectDir` opens the one project folder of a turn for reading, also inside `~/Documents`, without the files in `secret-files.ts`. Its neighbours are closed.
    - Codex and Grok resolve the full path of their settings folder when they start. The `PROVIDER_PARENT_*` parameters allow `stat()`, but no reading, on the folders above it.
    - `npm run doctor` starts a harmless program with the profile on a Mac and reports when macOS does not accept it.
-   - The last rule that matches decides. `tests/sandbox-access.test.ts` evaluates the profile that way for each CLI; extend it when you add a rule or a parameter.
+   - The last rule that matches decides, but only among rules that name the same operation: a rule for `file-read-data` wins over every rule for `file-read*`, wherever it stands. So a new rule about reading has to name the single operations too. `tests/sandbox-access.test.ts` judges the profile this way for each CLI on any system, and `tests/seatbelt-macos.test.ts` runs it on a Mac; extend them when you add a rule or a parameter.
 5. **Detached Process Group Reaping (`-pgid`) & Caps:**
    - Spawns with `detached: true` and registers `{ pid, pgid, runId, provider, cmdBasename }` in SQLite `active_processes` for boot-time crash recovery.
    - Any output counts as progress for the stall timer, so tool use keeps a turn alive.
@@ -119,7 +119,7 @@ Claude Code and Grok also put a file into the prompt themselves when the text na
   - The hook is registered in `.agents/hooks.json` in an empty working folder, `antigravity-<hash>` in the sandbox folder, one per set of limits. Your own Antigravity settings are not changed. The Seatbelt profile keeps the script and the hook file closed for writing.
   - `agy` offers its model no tool that lists files unless it may run commands. `folder-list.ts` therefore adds the paths of up to 300 files to the system prompt of a turn with a folder, without secrets, links, hidden folders and folders such as `node_modules`.
   - `withoutFileMentions()` puts a space after an `@` in front of a path that exists, so the prompt never pulls in a file by itself.
-  - `tests/real-agy.test.ts` runs the real program on a Mac against a stand-in for its model that asks for every tool. It needs no account, so what `agy` does with yours is not covered: run `npm run doctor -- --check-access` with the real program before you switch its access on.
+  - `tests/real-agy.test.ts` runs the real program on a Mac against a stand-in for its model that asks for every tool. It needs no account, so what `agy` does with yours is not covered: run `npm run doctor -- --check-access` with the real program before you switch its access on. `tests/real-clis.test.ts` does the same for Claude, Grok and ChatGPT.
 
 `ToolLog` in `tool-use.ts` is shared by the three adapters:
 
@@ -176,7 +176,7 @@ Every provider's health state is persisted in SQLite (`provider_circuit_state`),
    - The Codex CLI prints the reset time in its message (`try again at 6:15 AM`), which `parseCodexResetMs()` reads. Equivalent `RESOURCE_EXHAUSTED` / quota reset frames from `agy` and `grok` follow the same path (falling back to a 15-minute cooldown if no reset timestamp is supplied).
    - Because `AUTO_API_FALLBACK` defaults to **`false`**, a used-up plan never costs API money by itself. Images are the exception: Claude, Antigravity and Grok cannot take them through their CLIs, so with an API key set, a turn with an image goes through that paid API, with a notice in the run; without a key it is rejected. If an API key is configured, the failed card renders a one-tap **`Retry via API ($)`** button (`POST /api/messages/:id/retry` with `{ transportOverride: "api" }`).
 3. **Auth & Infrastructure Circuit Breakers:**
-   - `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID` immediately opens `open_auth`. It does not close with time, a health refresh, or a restart. Two things close it: a turn the user asked that provider for (**Retry**, **+ Ask Missing**, or a prompt sent only to it) that succeeds, or `POST /api/providers/:id/reset` (the **I've logged in, try again** button). One such turn runs at a time, and another sign-in failure leaves the circuit open. Auto and team runs skip the provider until then.
+   - `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID` immediately opens `open_auth`. It does not close with time, a health refresh, or a restart. Two things close it: a turn the user asked that provider for (**Retry**, **+ Ask …**, or a prompt sent only to it) that succeeds, or `POST /api/providers/:id/reset` (the **I've logged in, try again** button). One such turn runs at a time, and another sign-in failure leaves the circuit open. Auto and team runs skip the provider until then.
    - Consecutive infrastructure/timeout failures (`CLI_TIMEOUT_WALL`, `CLI_TIMEOUT_STALL`, `CLI_EXIT_NONZERO`, `CLI_PARSE_ERROR`, `API_UPSTREAM_ERROR`) increment `consecutive_failures`; after **3** consecutive failures, the breaker opens `open_infra` for **60 seconds**, then permits a single **`half_open`** probe. Any successful turn resets the breaker to `closed`.
    - A turn that ends normally without any answer text is an error, not an empty reply: `CLI_PARSE_ERROR` for a CLI, `API_UPSTREAM_ERROR` for an API. The server log entry `cli_reply_without_text` counts the event types that could not be read.
    - `MODEL_NO_ANSWER` replaces those codes when the API, the Grok CLI or the Codex CLI says why there is no text: the output limit was reached, or the model declined. It does not count against the breaker, because the provider itself worked. Short internal calls (the routing classifier and automatic titles) have a low token limit and can end this way.
@@ -210,7 +210,7 @@ A provider is routable only when all of the following are true:
 
 The classifier call uses `quality: "fast"`, `maxOutputTokens: 200`, `wallTimeoutMs` / `stallTimeoutMs` = `ROUTER_TIMEOUT_MS` (default `8000`), and the router JSON schema. Prompts over 4,000 characters are sent as an excerpt of their start and end. Timeouts and parse failures become `source: "heuristic_fallback"` and are answered by one model.
 
-When only one provider is routable, Auto skips the classifier and returns `source: "single_healthy"`. When two are routable, team outcomes use those two ids only. When all four are, a team that Auto puts together has three: the specialist for the kind of task (Claude for coding, Grok for reasoning and news, Antigravity for research and images), then Claude, ChatGPT, Grok, Antigravity in that order. `@all` and a manual selection use everyone asked for. When zero are routable, `routePrompt` throws `PROVIDER_UNAVAILABLE` (`422`).
+When only one provider is routable, Auto skips the classifier and returns `source: "single_healthy"`. When two are routable, team outcomes use those two ids only. When all four are, a team that Auto puts together has three: the specialist for the kind of task (Claude for coding, Grok for reasoning and news, Antigravity for research and images), then Claude, ChatGPT, Grok, Antigravity in that order. An agent that should do less, or whose plan is nearly used up, can lose its place to another one ([Less and more](architecture.md#collaboration-modes)). `@all` and a manual selection use everyone asked for. When zero are routable, `routePrompt` throws `PROVIDER_UNAVAILABLE` (`422`).
 
 Escalate (`POST /api/runs/:id/escalate`) uses the same `listRoutableProviders()` filter and requires at least two healthy providers.
 
@@ -228,7 +228,7 @@ Both **`agy acp`** and **`grok agent stdio`** already speak **ACP (Agent Client 
 
 ## 7. Contributor Guide: Adding a Provider
 
-Want to add **Ollama**, **OpenRouter**, or another local/cloud model? Follow these 7 steps:
+Want to add **Ollama**, **OpenRouter**, or another local/cloud model? Follow these steps:
 
 ### Step 1 — Register the Provider ID & Config
 1. Add your provider ID (e.g., `'ollama'`) to `PROVIDER_IDS` in `src/shared/types.ts` and `PROVIDER_DISPLAY_NAMES` in `src/server/orchestrator/prompts.ts`.
@@ -250,7 +250,7 @@ Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
 
 ### Step 3 — Wire into `AdapterRegistry` & UI
 1. Register the adapter in `src/server/adapters/registry.ts` (and mock support in `src/server/adapters/mock.ts`).
-2. Add chip label/color tokens in `src/web/components/AgentPickerBar.tsx` and `src/web/components/Icons.tsx`.
+2. Add its name to `AGENT_META` in `src/web/lib/format.ts`, its sign to `src/web/components/AgentMark.tsx`, and its colours to `src/web/styles/app.css`. Other names that models use for it go into `PROVIDER_ALIASES` in `src/server/orchestrator/trailer-json.ts`.
 3. Add a diagnostic check in `scripts/doctor.ts`.
 
 ### Step 4 — Record Scrubbed Golden Fixtures
