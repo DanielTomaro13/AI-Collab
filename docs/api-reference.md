@@ -70,7 +70,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=active\|unread` and optional `?includeArchived=1`. | `200` `{ "threads": ThreadSummary[] }` |
 | `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId? }` → `201` `{ thread }` |
-| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `latestSeq`). Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. See Section 2.1. | `200` `ThreadDetailResponse` |
+| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `teamQuestions`, `planWaiting`, `latestSeq`). Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. See Section 2.1. | `200` `ThreadDetailResponse` |
 | `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }` |
 | `DELETE` | `/api/threads/:id` | Stops the thread's active run and background work (retry, added agent, title, compaction), then deletes the thread and cascades runs, rounds, messages, attachments, and events. Waits at most 4 seconds for a provider that is slow to stop; its late output is discarded. Overlapping deletes share one result. | `200` `{ ok: true }`, or `404` if the thread does not exist |
 | `POST` | `/api/threads/:id/read` | Advances `last_read_seq` for cross-device unread count & app badge sync. If both fields are omitted, marks through `latestSeq`. | Body: `{ lastReadSeq?: number, seq?: number }` → `200` `{ ok: true, thread }` |
@@ -91,7 +91,8 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | `POST` | `/api/runs/:id/synthesize` | Triggers or retries Moderator Synthesis on preserved R1+R2 drafts (optional explicit `moderator`). | Body: `{ moderator? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No request body is required (`{}` is accepted). See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
-| `POST` | `/api/runs/:id/plan` | Answers a team plan that is waiting. Edits must fit the plan and its participants. | Body: `{ action: 'approve' \| 'solo', owners?: { [subtaskId]: agent }, remove?: subtaskId[], note? }` → `200` `{ ok: true, run }`; `400` for an edit that does not fit, `404` for an unknown run, `409` when no plan is waiting any more |
+| `POST` | `/api/runs/:id/plan` | Answers a team plan that is waiting. Edits must fit the plan and its participants. `answers` and `note` reach every agent as the words of the user. | Body: `{ action: 'approve' \| 'solo', owners?: { [subtaskId]: agent }, remove?: subtaskId[], answers?: { [questionId]: text }, note? }` → `200` `{ ok: true, run }`; `400` for an edit that does not fit, `404` for an unknown run, `409` when no plan is waiting any more |
+| `POST` | `/api/runs/:id/work-items/:itemId/assign` | Gives a `pending` or `running` part of a live team run to another agent. A running turn is stopped, and the new agent gets its text as a draft. The part does not count as failed. Asking for the present owner changes nothing. | Body: `{ owner: agent }` → `202` `{ ok: true, workItem }`; `404` for an unknown part, `409` when the part is finished, the run is over, the plan still waits, or the agent is not available, `402` when a spend limit is reached |
 | `POST` | `/api/runs/:id/add-agent` | **`+ Ask Missing`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
 | `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `202` `{ ok: true, run }` |
 | `GET` | `/api/runs/:id/trace` | Returns the metadata-only JSONL trace spans for a run (`data/traces/<runId>.jsonl`). | `200` `{ runId, spans: TraceSpan[] }` |
@@ -128,6 +129,7 @@ Successful `202` body:
 - `configSnapshot.escalateFromRunId` / `priorAnswerContext`: present on runs started by escalate
 - `forkedFromRunId`: source run id when escalated
 - `planWaiting`: `{ runId, deadlineMs, participants }` while a team plan waits for an answer, otherwise `null`
+- `teamQuestions`: `{ id, runId, from, to, question, answer, answerMessageId, createdAt }[]` — what agents asked each other in team runs; `answer` is `null` while it is open or when the answer failed
 - Threads carry `webAccess`, `workspaceId` (a registered project folder), and `planCheck` (`never` \| `deep` \| `always`); all three can be set on create and with `PATCH`
 - Messages carry `activity` (searches, files read, refusals) and `citations` (sources)
 
@@ -162,7 +164,7 @@ Successful `202` body:
 | `messageId` | `string \| null` | Assistant message streaming this subtask. |
 | `createdAt` / `updatedAt` | `number` | Epoch ms. |
 
-`TeamPlan` stored in `planJson`: `{ goal, execution: "solo" \| "team", soloAgent?, needsRevisionRound, successCriteria[], subtasks[{ id, title, owner, role, instructions, dependsOn[] }], sharedArtifactOutline[] }`. `dependsOn` holds only the links the run honours: unknown ids, self-references, and the link that closes a cycle are removed. A work item stays `pending` while its inputs are unfinished.
+`TeamPlan` stored in `planJson`: `{ goal, execution: "solo" \| "team", soloAgent?, needsRevisionRound, successCriteria[], subtasks[{ id, title, owner, role, instructions, dependsOn[] }], questions?[{ id, question, assumption }], sharedArtifactOutline[] }`. A plan has at most one part per agent, but three are always allowed. `questions` (up to 3) are for the user; the ones that were answered are taken out, so what stays is what the team settles by its `assumption`. `dependsOn` holds only the links the run honours: unknown ids, self-references, and the link that closes a cycle are removed. A work item stays `pending` while its inputs are unfinished.
 
 ### 2.2 `POST /api/runs/:id/escalate`
 
@@ -253,18 +255,19 @@ data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","p
 | `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, and `routeDecision`. |
 | `run.routed` | Emitted **before** `run.started`. Payload: `{ routeDecision: RouteDecision, run }`. |
 | `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer stayed unusable after normalisation and the server substituted `fallbackTeamPlan`. |
-| `team.plan.waiting` | The plan waits for the owner. Payload: `{ plan, workItems, deadlineMs, participants }`. |
+| `team.plan.waiting` | The plan waits for the owner, because the conversation asks for it or because the plan has questions (never with `planCheck: 'never'`). Payload: `{ plan, workItems, deadlineMs, participants }`. |
 | `team.plan.approved` | The wait is over. Payload: `{ plan, workItems, by: 'user' \| 'timeout', solo? }`. Removed parts have status `skipped`. |
 | `message.activity` | A streaming agent used something, was refused, or found a source. Payload: `{ messageId, agentId, activity?, citation? }`. |
 | `usage.updated` | A new plan usage reading arrived. Payload: `{ provider, windows }`. |
 | `team.subtask.started` | A specialist subtask began. Payload: `{ workItemId, subtaskId, title, role, owner, agent, status, messageId, revision }` (`revision: true` during the optional revision round). |
 | `team.subtask.done` | A specialist subtask finished. Payload: `{ workItemId, subtaskId, title, role, owner, agent, status, ok, messageId }`. |
-| `team.subtask.reassigned` | A failed specialist work item was reassigned to the lead or the fastest surviving agent. Payload: `{ workItemId, from, to }`. Also emits `run.degraded` with `reason: "specialist_reassigned"`. |
+| `team.subtask.reassigned` | A part changed hands. Payload: `{ workItemId, from, to, … }`. After a failure the server picks the new agent and also emits `run.degraded` with `reason: "specialist_reassigned"`. When the user chose the agent, the payload has `by: 'user'`, `status` (`reassigned` for a part that was being written, `pending` for one that had not started) and `stoppedMessageId`. |
+| `team.question` | An agent asked a teammate something, or got its answer. Payload: `{ question }` as in `teamQuestions`. Sent once with `answer: null` and once more when it is answered. |
 | `team.review` | Cross-review completed and `artifactMd` assembled. Payload: `{ artifactMd, reviews: TeamReview[] }` where `TeamReview` is `{ criticalGap, gaps[], patchedSections[{ section, patch }], confidence? }`. |
 | `team.converged` | Lead produced the unified collaborative deliverable. Success payload: `{ messageId, artifactMd, verdict }`. If converge fails, payload is `{ artifactMd, degraded: true }` and the run finishes `completed_degraded`. |
 | `run.notice` | Informational banner (e.g., secret-guard warning, fallback notice). |
 | `run.degraded` | Run survived partial agent failure (e.g., Council `3→2` or Moderator fallback). |
-| `round.started` | New round began (`direct`, `independent`, `critique`, `rebuttal`, `synthesis`, `relay_step`, `team_plan`, `subtask`, `team_review`, `team_revision`, `team_converge`). |
+| `round.started` | New round began (`direct`, `independent`, `critique`, `rebuttal`, `synthesis`, `relay_step`, `team_plan`, `subtask`, `team_answer`, `team_review`, `team_revision`, `team_converge`). |
 | `round.completed` | Round finished; carries summary counts / verdict tallies. |
 | `message.started` | Agent message card created (`agentId`, `transportMode`, `modelId`, `kind`). |
 | `message.thinking` | Batched (~60ms) reasoning/thinking text delta. |
