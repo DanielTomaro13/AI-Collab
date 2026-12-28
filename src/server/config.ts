@@ -75,7 +75,6 @@ export interface AppConfig {
 
   logLevel: LogLevel;
   traceIncludeContent: boolean;
-  storePromptSnapshots: boolean;
   caffeinateMode: CaffeinateMode;
 
   paths: AppPaths;
@@ -135,8 +134,7 @@ export function parseEnvFile(content: string): Record<string, string> {
         quoted[2] ?? quoted[1]!.replace(/\\(.)/g, (whole, char: string) => ESCAPES[char] ?? whole);
       continue;
     }
-
-    parsed[key] = value;
+    parsed[key] = value.replace(/\s#.*$/, '').trim();
   }
   return parsed;
 }
@@ -257,7 +255,6 @@ const EnvSchema = z.object({
 
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   TRACE_INCLUDE_CONTENT: BooleanEnvSchema.default(false),
-  STORE_PROMPT_SNAPSHOTS: BooleanEnvSchema.default(false),
   CAFFEINATE_MODE: z.enum(['ac', 'always', 'off']).default('ac'),
 });
 
@@ -336,7 +333,6 @@ export function loadConfig(
     'VAPID_SUBJECT',
     'LOG_LEVEL',
     'TRACE_INCLUDE_CONTENT',
-    'STORE_PROMPT_SNAPSHOTS',
     'CAFFEINATE_MODE',
   ];
   for (const key of defaultableKeys) {
@@ -470,7 +466,6 @@ export function loadConfig(
 
     logLevel: env.LOG_LEVEL,
     traceIncludeContent: env.TRACE_INCLUDE_CONTENT,
-    storePromptSnapshots: env.STORE_PROMPT_SNAPSHOTS,
     caffeinateMode: env.CAFFEINATE_MODE,
 
     paths,
