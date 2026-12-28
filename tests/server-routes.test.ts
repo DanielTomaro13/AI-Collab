@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { removeUnreferencedAttachments } from '../src/server/attachments.js';
 import { startServer } from '../src/server/index.js';
 import { createPairingOffer } from '../src/server/security/auth.js';
-import type { AttachmentInfo, MessageRecord, RunRecord, RunRoundRecord } from '../src/shared/types.js';
+import type { SearchAnswer } from '../src/shared/search.js';
+import type { AttachmentInfo, MessageRecord, RunRecord, RunRoundRecord, ThreadSummary } from '../src/shared/types.js';
 import { bootEngine, closeAll, fenced } from './engine-harness.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -153,6 +154,29 @@ describe('requests that name something that does not exist', () => {
     const profile = e.server.repo.createProfile({ name: 'Shop', kind: 'project', contentMd: 'x' });
     expect((await e.api(`/api/threads/${thread.id}`, 'PATCH', { profileId: profile.id })).status).toBe(200);
   });
+});
+
+it('moves a conversation out of the list and back without making it look new', async () => {
+  const e = await bootEngine();
+  const { id } = e.thread({ title: 'Street party' });
+  e.server.repo.db.run('UPDATE threads SET updated_at = 1000 WHERE id = ?', id);
+  const list = async (query = '') =>
+    (await e.api<{ threads: ThreadSummary[] }>(`/api/threads${query}`)).body.threads.map((t) => [t.title, t.updatedAt]);
+  const change = (body: unknown) => e.api(`/api/threads/${id}`, 'PATCH', body);
+
+  await change({ pinned: true, title: 'Party' });
+  expect([await list(), await list('?filter=archived')]).toEqual([[['Party', 1000]], []]);
+  await change({ archived: true });
+  expect([await list(), await list('?filter=archived')]).toEqual([[], [['Party', 1000]]]);
+  const found = await e.api<SearchAnswer>('/api/search?q=party');
+  expect(found.body.conversations).toMatchObject([{ threadId: id, archived: true }]);
+  await change({ archived: false });
+  expect(await list()).toEqual([['Party', 1000]]);
+
+  await change({ archived: true });
+  const run = await e.start(id, 'parallel');
+  await e.finish(run.id);
+  expect((await list()).map(([title]) => title)).toEqual(['Party']);
 });
 
 it('writes the decision and what was chosen into the export', async () => {

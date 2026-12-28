@@ -984,6 +984,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     const threads = repo.listThreadSummaries({
       includeArchived,
+      onlyArchived: filter === 'archived',
       onlyActiveOrUnread,
     });
     return c.json({ threads });
