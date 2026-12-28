@@ -921,6 +921,12 @@ export class OrchestrationEngine {
     const sanitizedPrompt = hookResult.context.prompt;
     const notices = [...hookResult.notices];
 
+    const [only] = selectedAgents;
+    if (routeDecision.source === 'mention' && only && opts.mode && opts.mode !== 'parallel' && mode === 'parallel') {
+      const name = PROVIDER_DISPLAY_NAMES[only];
+      notices.push(`You named only ${name}, so ${name} answers alone this time.`);
+    }
+
     if (mode === 'collaborate' && selectedAgents.length === 1) {
       notices.push(
         `Collaborate needs at least two healthy providers; continuing with a solo plan using ${PROVIDER_DISPLAY_NAMES[selectedAgents[0]!]}.`,
@@ -1497,7 +1503,7 @@ export class OrchestrationEngine {
           });
 
           if (outcome.ok && (run.status === 'completed_degraded' || run.status === 'failed')) {
-            // Check if all selected agents in this parallel run now have a completed reply
+            // One answer is enough for a run that had none; a whole run needs one from every agent
             if (run.mode === 'parallel') {
               const msgs = this.repo.listMessagesByRun(run.id);
               const completedAgents = new Set(
@@ -1506,8 +1512,8 @@ export class OrchestrationEngine {
                   .map((m) => m.agentId!),
               );
               const allDone = run.selectedAgents.every((a) => completedAgents.has(a));
-              if (allDone) {
-                this.repo.updateRunStatus(run.id, 'completed', {
+              if (allDone || run.status === 'failed') {
+                this.repo.updateRunStatus(run.id, allDone ? 'completed' : 'completed_degraded', {
                   errorCode: null,
                   errorMessage: null,
                 });

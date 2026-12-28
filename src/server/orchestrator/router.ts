@@ -37,6 +37,8 @@ const RESEARCH_RE = /\b(research|literature|survey|long[- ]context|sources?)\b/i
 const CREATIVE_RE = /\b(poem|story|creative|brainstorm|slogan)\b/i;
 const IMAGE_RE = /\b(image|photo|screenshot|diagram|picture)\b/i;
 const CRITIQUE_RE = /\b(critique|review this|stress[- ]test)\b/i;
+/** A request that starts by handing itself to somebody: "Ask Grok what it thinks". */
+const HANDED_TO_RE = /^(?:please\s+)?(?:ask|have|let)\s+(\w+)\b/i;
 const REASONING_RE = /\b(why|reason|prove|logic|puzzle|explain)\b/i;
 
 /** Who steps in when the specialist is not available, and who classifies prompts for Auto. */
@@ -205,6 +207,18 @@ function pickSpecialistForPrompt(
   return pickSpecialist(taskClass, healthy, healthById);
 }
 
+/** The one agent that a prompt without an @ asks for by name. Two names are for the classifier to read. */
+function agentAskedFor(prompt: string, healthy: readonly ProviderId[]): ProviderId | null {
+  const asked = HANDED_TO_RE.exec(prompt)?.[1]?.toLowerCase();
+  if (!asked) return null;
+  const named = PROVIDER_IDS.filter((id) =>
+    new RegExp(`\\b${PROVIDER_DISPLAY_NAMES[id]}\\b`, 'i').test(prompt),
+  );
+  const [only] = named;
+  if (named.length !== 1 || !only || PROVIDER_DISPLAY_NAMES[only].toLowerCase() !== asked) return null;
+  return healthy.includes(only) ? only : null;
+}
+
 const TEAM_REASONS: Record<RunMode, string> = {
   council: 'Council requested',
   parallel: 'Separate answers requested',
@@ -288,6 +302,11 @@ export function classifyHeuristic(opts: {
   if (DEESCALATE_RE.test(prompt)) {
     const provider = pickSpecialistForPrompt(prompt, taskClass, candidates, opts.healthById);
     return single(provider, 'Quick answer requested', 0.9);
+  }
+
+  const askedFor = agentAskedFor(prompt, candidates);
+  if (askedFor) {
+    return single(askedFor, `You asked for ${PROVIDER_DISPLAY_NAMES[askedFor]}`, 0.9);
   }
 
   if (signals.multiPartBuild && healthy.length >= 2) {
@@ -685,10 +704,13 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       throw await noneAvailableError(deps.adapters, 'mentioned', mentions.mentionedAgents, input);
     }
     const outcomeTeam = mentions.hadAll || mentioned.length >= 2;
+    // Naming agents says who takes part, not that a way of working chosen for several is off.
+    const choseMode = policy === 'manual' && (input.selectedAgents?.length ?? 0) > 1;
+    const teamMode = (choseMode && input.mode) || 'collaborate';
     return steer(decisionFromAgents({
       policy,
       agents: outcomeTeam ? mentioned : mentioned.slice(0, 1),
-      mode: outcomeTeam ? 'collaborate' : 'parallel',
+      mode: outcomeTeam ? teamMode : 'parallel',
       quality,
       source: 'mention',
       reason: mentions.hadAll

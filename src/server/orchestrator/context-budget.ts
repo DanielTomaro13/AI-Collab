@@ -254,13 +254,16 @@ export function buildCarryoverTurns(opts: {
       run.status !== 'completed' &&
       run.status !== 'completed_degraded' &&
       run.status !== 'aborted' &&
-      run.status !== 'interrupted'
+      run.status !== 'interrupted' &&
+      run.status !== 'failed'
     ) {
       continue;
     }
 
     const turn = buildRunTurn(run, msgsByRun.get(run.id) ?? []);
-    if (turn) turns.push(turn);
+    // A failed run counts once a retry has brought an answer.
+    const isAnswered = turn?.items.some((item) => !item.label.startsWith('User'));
+    if (turn && (isAnswered || run.status !== 'failed')) turns.push(turn);
   }
 
   // Include standalone messages not attached to any run (if newer than summary cutoff)
