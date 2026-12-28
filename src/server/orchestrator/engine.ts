@@ -746,7 +746,7 @@ export class OrchestrationEngine {
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
   private readonly pendingNextRoundSteersByRun = new Map<string, PendingSteer[]>();
   private readonly pausedRelays = new Map<string, RelayPausedState>();
-  private readonly titles: ThreadTitles;
+  readonly titles: ThreadTitles;
   private readonly backgroundControllers = new Set<AbortController>();
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
   private readonly threadDeletions = new Map<string, Promise<boolean>>();
@@ -7136,7 +7136,7 @@ export class OrchestrationEngine {
         }
 
         if (this.shuttingDown || this.repo.db.isClosed) return;
-        this.titles.improve(thread, title, handle.triggerPrompt, handle.runId);
+        this.titles.improve(handle.threadId, title, handle.triggerPrompt, handle.runId);
       } catch (err) {
         this.logger.warn('Auto-title background task failed', {
           threadId: handle.threadId,

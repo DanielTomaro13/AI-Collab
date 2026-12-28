@@ -71,13 +71,19 @@ describe('the title of a conversation', () => {
     const own = t.thread({ title: 'My party' }).id;
     const same = t.thread({ title: NAMED }).id;
     for (const id of [own, same]) await t.finish((await ask(t, id)).id);
-    const renamed = untitled(t);
-    const run = await ask(t, renamed);
-    t.server.repo.renameThread(renamed, 'Twenty guests');
+    expect(asked()).toBe(0);
+    expect([own, same].map((id) => titleOf(t, id))).toEqual(['My party', NAMED]);
+  });
+
+  it.each(['Twenty guests', NAMED])('is not replaced when the owner writes %j meanwhile', async (title) => {
+    const t = await bootEngine();
+    titles(t, 'Street party plan');
+    const id = untitled(t);
+    const run = await ask(t, id);
+    await t.api(`/api/threads/${id}`, 'PATCH', { title });
     await t.finish(run.id);
     await t.server.engine.waitForIdle();
-    expect([own, same, renamed].map((id) => titleOf(t, id))).toEqual(['My party', NAMED, 'Twenty guests']);
-    expect(asked()).toBe(0);
+    expect(titleOf(t, id)).toBe(title);
   });
 });
 

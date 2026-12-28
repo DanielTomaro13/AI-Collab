@@ -1045,6 +1045,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         status: 404,
       });
     }
+    if (body.title) engine.titles.keep(id);
 
     eventBus.publish({
       threadId: id,

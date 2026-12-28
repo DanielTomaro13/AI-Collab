@@ -63,13 +63,18 @@ export class ThreadTitles {
     return thread.title === UNTITLED || this.given.get(thread.id) === thread.title;
   }
 
-  /** Replaces a title that was not changed since. Without a better one, only a missing title is replaced. */
-  improve(before: ThreadRecord, better: string | null, question: string, runId: string): void {
-    this.given.delete(before.id);
-    const now = this.repo.getThread(before.id);
-    const title = better ?? (before.title === UNTITLED ? (titleFromQuestion(question) ?? 'Conversation') : before.title);
-    if (!now || now.title !== before.title || title === now.title) return;
-    this.rename(before.id, title, runId);
+  /** The owner named it, which counts also when the words are the same. */
+  keep(threadId: string): void {
+    this.given.delete(threadId);
+  }
+
+  /** Without a better title, only a missing one is replaced. */
+  improve(threadId: string, better: string | null, question: string, runId: string): void {
+    const thread = this.repo.getThread(threadId);
+    if (!thread || !this.wantsBetterTitle(thread)) return;
+    this.given.delete(threadId);
+    const title = better ?? (thread.title === UNTITLED ? (titleFromQuestion(question) ?? 'Conversation') : thread.title);
+    if (title !== thread.title) this.rename(threadId, title, runId);
   }
 
   private rename(threadId: string, title: string, runId?: string): void {
