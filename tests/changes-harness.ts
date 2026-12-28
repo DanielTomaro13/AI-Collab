@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import { FileChanges } from '../src/server/changes/service.js';
 import type { ChangeResult, ChangeRun } from '../src/server/changes/types.js';
@@ -143,4 +145,17 @@ export async function refusal(work: Promise<unknown> | (() => unknown)): Promise
     return { code, ...(files ? { files: Object.fromEntries(files.map((file) => [file.path, file.why])) } : {}) };
   }
   throw new Error('It was not refused.');
+}
+
+/** Runs a command of the owner on the Mac, `npm run projects -- ...` unless `file` names another one. */
+export function script(root: string, args: string[], port = '0', file = 'scripts/projects.ts'): Promise<{ ok: boolean; said: string }> {
+  return promisify(execFile)(process.execPath, ['--import', 'tsx', file, ...args], {
+    env: {
+      PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, PORT: port,
+      AI_COLLAB_DATA_DIR: path.join(root, 'app/data'), AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
+    },
+  }).then(
+    ({ stdout }) => ({ ok: true, said: stdout }),
+    (err: { stderr: string }) => ({ ok: false, said: err.stderr.replace(/^\(.*\n/gm, '') }),
+  );
 }
