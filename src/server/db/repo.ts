@@ -2148,27 +2148,13 @@ export class Repository {
     return rows.map(mapAttachment);
   }
 
-  listAttachmentsByMessages(messageIds: readonly string[]): Record<string, AttachmentRecord[]> {
-    const grouped: Record<string, AttachmentRecord[]> = {};
-    if (messageIds.length === 0) return grouped;
-
-    const placeholders = messageIds.map(() => '?').join(', ');
+  listAttachmentsByThread(threadId: string): AttachmentRecord[] {
     const rows = this.db.all<AttachmentRow>(
-      `SELECT * FROM attachments WHERE message_id IN (${placeholders}) ORDER BY created_at ASC`,
-      ...messageIds,
+      `SELECT a.* FROM attachments a JOIN messages m ON m.id = a.message_id
+       WHERE m.thread_id = ? ORDER BY a.created_at ASC, a.rowid ASC`,
+      threadId,
     );
-
-    for (const row of rows) {
-      const rec = mapAttachment(row);
-      const bucket = grouped[rec.messageId];
-      if (bucket) {
-        bucket.push(rec);
-      } else {
-        grouped[rec.messageId] = [rec];
-      }
-    }
-
-    return grouped;
+    return rows.map(mapAttachment);
   }
 
   // ---------------------------------------------------------------------------

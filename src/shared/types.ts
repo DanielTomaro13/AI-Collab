@@ -191,6 +191,12 @@ export interface AttachmentRecord {
   createdAt: number;
 }
 
+/** An attached image as clients see it. `GET /api/attachments/:id` returns the image itself. */
+export type AttachmentInfo = Pick<
+  AttachmentRecord,
+  'id' | 'messageId' | 'filename' | 'mimeType' | 'sizeBytes'
+>;
+
 export interface ProfileRecord {
   id: string;
   name: string;

@@ -39,6 +39,7 @@ import {
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
+import { attachmentInfo } from '../attachments.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { HookRegistry } from '../hooks/registry.js';
@@ -647,7 +648,7 @@ function formatTallyBlock(tally: CritiqueTally, roundIndex: number, nonce: strin
   return fenceWithNonce('critique_tally', nonce, lines.join('\n'));
 }
 
-function parseSynthesisVerdictSafe(json: string | null): SynthesisVerdict | null {
+export function parseSynthesisVerdictSafe(json: string | null): SynthesisVerdict | null {
   if (!json) return null;
   try {
     const raw: unknown = JSON.parse(json);
@@ -1010,6 +1011,9 @@ export class OrchestrationEngine {
         content: sanitizedPrompt,
         status: 'completed',
       });
+      for (const attachment of opts.attachments ?? []) {
+        this.repo.createAttachment({ ...attachment, messageId: userMessage.id });
+      }
 
       return { run: createdRun.run, userMessage, deduplicated: false };
     });
@@ -1038,6 +1042,9 @@ export class OrchestrationEngine {
         run: txResult.run,
         userMessage: txResult.userMessage,
         promptMessage: txResult.userMessage,
+        ...(opts.attachments?.length
+          ? { attachments: this.repo.listAttachmentsByMessage(userMsgId).map(attachmentInfo) }
+          : {}),
         routeDecision,
       },
     });
@@ -2349,7 +2356,7 @@ export class OrchestrationEngine {
       councilConfig: opts.councilConfig,
       relayConfig: [...opts.relayConfig],
       triggerPrompt: opts.triggerPrompt,
-      attachments: opts.attachments,
+      attachments: opts.attachments ?? this.attachmentsOf(opts.run),
       abortController: new AbortController(),
       messageAbortControllers: new Map(),
       r1AgentControllers: new Map(),
