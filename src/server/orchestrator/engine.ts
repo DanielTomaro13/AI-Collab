@@ -4834,7 +4834,7 @@ export class OrchestrationEngine {
     if (completedSpecialists.length === 0) {
       await this.finalizeRunAndPostProcess(handle, 'failed', {
         errorCode: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        errorMessage: 'All specialist subtasks failed.',
+        errorMessage: 'None of the agents could do its part.',
       });
       return;
     }
