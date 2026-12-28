@@ -120,7 +120,7 @@ export function WorkStepDetails({
             ? `Next: “${part!.title}”`
             : step.state === 'working'
               ? describeDoing(step, run.mode)
-              : describeWork([step], run.mode)}
+              : describeWork([step], run.mode, steps)}
         </h3>
         <span className={`team-status-pill ${step ? STATE_WORDS[step.state].pill : ''}`}>
           {step ? STATE_WORDS[step.state].text : 'Waiting'}

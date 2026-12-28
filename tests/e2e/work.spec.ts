@@ -208,6 +208,22 @@ test.describe('handing work over', () => {
     expect(sent).toEqual([{ agentId: 'grok', messageId: 'draft-s3' }]);
   });
 
+  test('says who took a part over in the list and in the step', async ({ page }) => {
+    const begun = stepAt('begun', 'grok', 60, 20, { stepRoleLabel: 'Skeptic', status: 'aborted' });
+    const taken = stepAt('draft-s3', 'codex', 40, 20, { stepRoleLabel: 'Skeptic' });
+    await open(page, teamConversation({
+      runs: [fakeRun({ planJson: JSON.stringify(PLAN) })],
+      messages: [...teamConversation().messages, begun, taken],
+      workItems: fakeWorkItems({ s3: 'completed' }, { s3: 'codex' }),
+    }));
+    const passed = 'Passed “Risks and how to handle them” to ChatGPT';
+    await page.locator('.work-how-much-toggle').click();
+    await page.getByText('Every step as a list').click();
+    await expect(page.getByRole('row', { name: /Grok/ })).toContainText(passed);
+    await page.locator('.work-bar[data-agent="grok"], [data-agent="grok"] .work-bar').first().click();
+    await expect(page.getByRole('dialog', { name: 'Grok' }).getByRole('heading', { name: passed })).toBeVisible();
+  });
+
   test('leaves the choice to the plan while the owner checks it, and leads there', async ({ page }) => {
     await open(page, teamAtWork());
     await fakeOtherThread(page);

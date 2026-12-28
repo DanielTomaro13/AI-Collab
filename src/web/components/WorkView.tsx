@@ -148,7 +148,7 @@ function StepTable({
                 <td>
                   {AGENT_META[step.agentId].name}
                   <span className="option-card-desc">
-                    {step.state === 'working' ? 'Working now' : describeWork([step], run.mode)}
+                    {step.state === 'working' ? 'Working now' : describeWork([step], run.mode, steps)}
                     {step.words > 0 && `, ${formatCount(step.words, 'word')}`}
                   </span>
                 </td>
