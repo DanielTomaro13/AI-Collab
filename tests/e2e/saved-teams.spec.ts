@@ -1,6 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { SavedTeam, TeamSettings } from '../../src/shared/saved-teams.js';
-import type { ProviderHealth, ProviderId } from '../../src/shared/types.js';
+import type {
+  ProviderHealth,
+  ProviderId,
+  RouteDecision,
+  RunRecord,
+  ThreadRecord,
+} from '../../src/shared/types.js';
 import { expectSavedOnDevice } from './saved.js';
 import { startProxy } from './servers.js';
 
@@ -32,6 +38,16 @@ async function removeTeams(page: Page): Promise<void> {
 async function saveTeam(page: Page, id: string, team: Partial<Record<keyof TeamSettings, unknown>>) {
   const res = await page.request.put(`/api/teams/${id}`, { data: { team } });
   expect(res.ok()).toBe(true);
+}
+
+/** The real state of the Mac, with one agent changed. */
+async function changeAgent(page: Page, agent: ProviderId, change: Partial<ProviderHealth>) {
+  await page.route('**/api/providers/health**', async (route) => {
+    const { providers } = (await (await route.fetch()).json()) as { providers: ProviderHealth[] };
+    await route.fulfill({
+      json: { providers: providers.map((p) => (p.provider === agent ? { ...p, ...change } : p)) },
+    });
+  });
 }
 
 async function send(page: Page, text: string): Promise<void> {
@@ -211,30 +227,211 @@ test('a relay keeps its steps and what each of them is for', async ({ page }) =>
   });
 });
 
-test('an agent and a folder that are missing are named, and the team works without them', async ({
+test('an agent and a folder that are missing are named once, and the team works without them', async ({
   page,
 }) => {
-  await page.route('**/api/providers/health**', async (route) => {
-    const res = await route.fetch();
-    const { providers } = (await res.json()) as { providers: ProviderHealth[] };
-    const out: ProviderId = 'grok';
-    await route.fulfill({
-      json: {
-        providers: providers.map((p) => (p.provider === out ? { ...p, ready: false, authStatus: 'expired' } : p)),
-      },
-    });
-  });
+  await changeAgent(page, 'grok', { ready: false, authStatus: 'expired' });
   await saveTeam(page, 'newsletter-1', { ...NEWSLETTER, workspaceId: 'folder-that-is-gone' });
   await page.goto('/');
   await onStart(page).getByRole('button', { name: /Newsletter/ }).click();
   await expect(page.getByText('The project folder of this team is not there any more')).toBeVisible();
-  await expect(note(page)).toHaveText('Grok is not signed in. The others work without Grok.');
+  await expect(note(page)).toHaveText('Grok needs a new login, so the others work without Grok.');
   const created = page.waitForRequest((r) => r.url().endsWith('/api/threads') && r.method() === 'POST');
   const started = page.waitForRequest((r) => r.url().endsWith('/runs') && r.method() === 'POST');
   await send(page, 'What goes into the next one?');
   expect((await created).postDataJSON()).toMatchObject({ workspaceId: null, team: { name: 'Newsletter' } });
   // The Mac decides who is ready, so it is told about everybody.
   expect((await started).postDataJSON()).toMatchObject({ selectedAgents: NEWSLETTER.agents });
+
+  // An answer without Grok says the same, so it does not stand there twice.
+  await expect(page.locator('.message-card-footer').last()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send prompt' })).toBeVisible({ timeout: 30_000 });
+  await page.route(/\/api\/threads\/[^/?]+$/, async (route) => {
+    const res = await route.fetch();
+    const conversation = (await res.json()) as { runs?: RunRecord[] };
+    for (const run of conversation.runs ?? []) {
+      run.selectedAgents = run.selectedAgents.filter((id) => id !== 'grok');
+      const routing = run.configSnapshot.routing as RouteDecision;
+      routing.leftOut = [{ agent: 'grok', why: 'login' }];
+    }
+    await route.fulfill({ json: conversation });
+  });
+  await page.reload();
+  await expect(page.locator('.stand-in-line')).toHaveText(
+    'Grok needs a new login, so only Antigravity and Claude take part.',
+  );
+  await expect(pill(page)).toContainText('Newsletter');
+  await expect(note(page)).toHaveCount(0);
+});
+
+test('one agent that is missing is said once, with the others to ask instead', async ({ page }) => {
+  await changeAgent(page, 'claude', { ready: false, authStatus: 'expired' });
+  await saveTeam(page, 'proofreader-1', {
+    name: 'Proofreader',
+    mode: 'parallel',
+    agents: ['claude'],
+    jobs: { claude: 'Finds mistakes and leaves the style alone' },
+  });
+  await page.goto('/');
+  await onStart(page).getByRole('button', { name: /Proofreader/ }).click();
+  await expect(page.getByText('Claude needs a new login')).toHaveCount(1);
+  await page.locator('.ask-instead').getByRole('button', { name: 'Ask Grok' }).click();
+  await expect(page.getByText('Claude needs a new login')).toHaveCount(0);
+  await expect(note(page)).toContainText('Changed for this conversation');
+});
+
+test('a question goes back into the box with the team it was asked with', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await onStart(page).getByRole('button', { name: /Newsletter/ }).click();
+  await send(page, 'What goes into the next one?');
+  await expect(page.locator('.user-bubble-meta')).toContainText('Newsletter');
+  await expect(page.getByRole('button', { name: 'Send prompt' })).toBeVisible({ timeout: 30_000 });
+  await pill(page).click();
+  await modeSheet(page).getByRole('button', { name: /^Auto/ }).click();
+  await modeSheet(page).getByRole('button', { name: 'Done' }).click();
+  await expect(pill(page)).not.toContainText('Newsletter');
+  await removeTeams(page);
+
+  await page.getByRole('button', { name: 'More for this message' }).click();
+  await page
+    .getByRole('dialog', { name: 'Your message' })
+    .getByRole('button', { name: /Change and ask again/ })
+    .click();
+  await expect(composer(page)).toHaveValue('What goes into the next one?');
+  await expect(pill(page)).toContainText('Newsletter');
+  await expect(note(page)).toHaveCount(0);
+  await expect(member(page, 'ChatGPT')).toHaveAttribute('aria-pressed', 'false');
+  await pill(page).click();
+  await expect(modeSheet(page).getByText('The team was deleted, but it stays here.')).toBeVisible();
+  await modeSheet(page).getByRole('button', { name: 'Done' }).click();
+  await member(page, 'Grok').click();
+  await expect(note(page)).toContainText('Changed for this conversation');
+
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(page.locator('.user-bubble-meta')).toHaveCount(2);
+  await expect(page.locator('.user-bubble-meta').last()).toContainText('Newsletter');
+});
+
+test('a message for later keeps its team, also from the start screen', async ({ page }) => {
+  await changeAgent(page, 'claude', {
+    ready: false,
+    circuitState: 'open_quota',
+    resetsAtMs: Date.now() + 3_600_000,
+  });
+  await saveTeam(page, 'proofreader-1', { name: 'Two eyes', mode: 'collaborate', agents: ['claude', 'grok'] });
+  await page.goto('/');
+  await onStart(page).getByRole('button', { name: /Two eyes/ }).click();
+  await composer(page).fill('Please read the invitation');
+  const created = page.waitForRequest((r) => r.url().endsWith('/api/threads') && r.method() === 'POST');
+  const left = page.waitForRequest((r) => r.url().endsWith('/waiting') && r.method() === 'POST');
+  await page.getByRole('button', { name: /^Send when Claude is back/ }).click();
+  expect((await created).postDataJSON()).toMatchObject({ team: { name: 'Two eyes' }, defaultMode: 'collaborate' });
+  expect((await left).postDataJSON()).toMatchObject({ mode: 'collaborate', selectedAgents: ['claude', 'grok'] });
+  // On the Mac nobody is at a limit, so it goes out at once.
+  await expect(page.locator('.user-bubble-meta')).toContainText('Two eyes');
+});
+
+test('a message that waits brings its team back into the box', async ({ page }) => {
+  const team = { ...NEWSLETTER, name: 'Two eyes', mode: 'collaborate', agents: ['claude', 'grok'], id: 'two-eyes-1' };
+  const created = await page.request.post('/api/threads', {
+    data: { title: 'Bakery', defaultMode: 'collaborate', defaultAgents: team.agents, defaultQuality: 'deep', team },
+  });
+  const { thread } = (await created.json()) as { thread: ThreadRecord };
+  const url = `/api/threads/${thread.id}`;
+  const data = { mode: 'collaborate', routing: 'manual', selectedAgents: team.agents, quality: 'fast' };
+  const started = await page.request.post(`${url}/runs`, { data: { ...data, content: 'Plan it', quality: 'deep' } });
+  const { run } = (await started.json()) as { run: RunRecord };
+  const waiting = { ...data, content: 'And what does it cost?', id: 'later-1', waitsFor: 'answer' };
+  expect((await page.request.post(`${url}/waiting`, { data: waiting })).status()).toBe(202);
+  await page.request.patch(url, { data: { team: null, defaultMode: 'parallel' } });
+
+  await page.goto(`/t/${thread.id}`);
+  await page.getByRole('region', { name: 'Message for later' }).getByRole('button', { name: 'Change' }).click();
+  await page.request.post(`/api/runs/${run.id}/stop`, { data: {} });
+  await expect(composer(page)).toHaveValue('And what does it cost?');
+  await expect(pill(page)).toContainText('Two eyes');
+  await expect(member(page, 'Grok')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('back leads from the editor to the list and from there to the conversation', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await send(page, 'Hello');
+  await expect(page.locator('.message-card-footer')).toBeVisible();
+  const url = page.url();
+  const sheet = teamsSheet(page);
+
+  await pill(page).click();
+  await modeSheet(page).getByRole('button', { name: /^(All \d+|Change)$/ }).click();
+  await sheet.getByRole('button', { name: 'Change Newsletter' }).click();
+  await expect(sheet.getByRole('textbox', { name: 'Name' })).toBeVisible();
+  await page.goBack();
+  await expect(sheet.getByRole('button', { name: 'Change Newsletter' })).toBeVisible();
+  await page.goBack();
+  await expect(sheet).toBeHidden();
+  expect(page.url()).toBe(url);
+
+  // From the mode panel the editor opens without the list, and back does not bring it up.
+  await pill(page).click();
+  await modeSheet(page).getByRole('button', { name: /^Ask Selected/ }).click();
+  await modeSheet(page).getByRole('button', { name: 'Save as my team' }).click();
+  await expect(sheet.getByRole('textbox', { name: 'Name' })).toBeVisible();
+  await page.goBack();
+  await expect(sheet).toBeHidden();
+  expect(page.url()).toBe(url);
+
+  // Closed by hand, nothing is left behind that back would have to get through.
+  await pill(page).click();
+  await modeSheet(page).getByRole('button', { name: /^(All \d+|Change)$/ }).click();
+  await sheet.getByRole('button', { name: 'Change Newsletter' }).click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toBeHidden();
+  await page.waitForTimeout(200);
+  await page.goBack();
+  await expect(page.locator('.empty-state')).toBeVisible();
+});
+
+test('a team with another folder switches off suggesting changes to files', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await send(page, 'Hello');
+  await expect(page.locator('.message-card-footer')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send prompt' })).toBeVisible();
+  await page.route(/\/api\/threads\/[^/?]+$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const conversation = (await (await route.fetch()).json()) as { thread: ThreadRecord };
+    Object.assign(conversation.thread, { workspaceId: 'p1', changeFiles: true });
+    return route.fulfill({ json: conversation });
+  });
+  await page.reload();
+  await expect(page.locator('.user-bubble')).toContainText('Hello');
+  await pill(page).click();
+  const changed = page.waitForRequest((r) => r.method() === 'PATCH');
+  await modeSheet(page).getByRole('button', { name: /Newsletter/ }).click();
+  expect((await changed).postDataJSON()).toMatchObject({ workspaceId: null, changeFiles: false });
+});
+
+test('a team chosen where the conversation was deleted goes with the next one', async ({ page, context }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await send(page, 'Hello');
+  await expect(page.locator('.message-card-footer')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send prompt' })).toBeVisible();
+  const path = new URL(page.url()).pathname;
+  const other = await context.newPage();
+  await other.goto(path);
+  await expect(other.locator('.user-bubble')).toContainText('Hello');
+  expect((await page.request.delete(`/api/threads/${path.split('/').pop()}`)).ok()).toBe(true);
+  await expect(other.getByText(/^This conversation was deleted on another device/)).toBeVisible();
+
+  await pill(other).click();
+  await modeSheet(other).getByRole('button', { name: /Newsletter/ }).click();
+  await expect(pill(other)).toContainText('Newsletter');
+  await send(other, 'What goes into the next one?');
+  await expect(other).not.toHaveURL(new RegExp(path));
+  await expect(other.locator('.user-bubble-meta')).toContainText('Newsletter');
+  await expect(pill(other)).toContainText('Newsletter');
 });
 
 test('a change on one device is seen on the other', async ({ page, context }) => {

@@ -957,14 +957,22 @@ export function App() {
     async (threadId: string): Promise<boolean> => {
       const untold = untoldTeamRef.current;
       if (untold?.threadId !== threadId) return true;
-      let accepted = true;
-      await api.updateThread(threadId, untold.patch).catch((err: unknown) => {
-        if (err instanceof ApiClientError && err.status === 0) throw err;
-        accepted = false;
+      const told = () => {
+        if (untoldTeamRef.current === untold) untoldTeamRef.current = null;
+      };
+      try {
+        await api.updateThread(threadId, untold.patch);
+        told();
+        return true;
+      } catch (err) {
+        const status = err instanceof ApiClientError ? err.status : null;
+        if (status === 0) throw err;
+        told();
+        // Deleted meanwhile, which is said where it is noticed.
+        if (status === 404) throw err;
         pushToast('This team could not be used here. Choose it again.');
-      });
-      if (untoldTeamRef.current === untold) untoldTeamRef.current = null;
-      return accepted;
+        return false;
+      }
     },
     [pushToast]
   );
