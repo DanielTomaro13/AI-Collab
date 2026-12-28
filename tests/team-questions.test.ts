@@ -101,6 +101,21 @@ describe('questions between teammates', () => {
     expect(t.of('subtask', 'antigravity')[0]!.prompt).not.toContain('no answer');
   });
 
+  it('are answered for each of four agents, also for the last part', async () => {
+    const t = await bootEngine();
+    const team: ProviderId[] = ['grok', 'antigravity', 'codex', 'claude'];
+    const subtasks = team.map((owner, i) => ({ id: `s${i + 1}`, title: `Part ${i + 1}`, owner, role: 'Role', instructions: 'Do it.', dependsOn: [] }));
+    t.h.script = ({ phase, agent }) => {
+      if (phase === 'plan') return fenced('PLAN', 'ai-collab-plan', teamPlan({ subtasks }));
+      if (phase === 'answer') return `FROM_${agent}`;
+      const next = team[(team.indexOf(agent) + 1) % team.length]!;
+      return phase === 'subtask' ? section('TEXT', { question: { to: next, question: 'WHEN?' } }) : undefined;
+    };
+    const thread = t.thread();
+    await t.finish((await t.start(thread.id, 'collaborate', { selectedAgents: team })).id);
+    expect(questionsOf(t, thread.id).map((q) => q.answer)).toEqual(['FROM_antigravity', 'FROM_codex', 'FROM_claude', 'FROM_grok']);
+  });
+
   it('cost no call when nobody asks', async () => {
     const t = await bootEngine();
     t.h.script = ({ phase, agent }) =>
@@ -252,6 +267,7 @@ describe('questions to the user', () => {
     const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
     expect(t.events(run.id, 'team.plan.waiting')).toEqual([]);
     expect(t.of('plan')[0]!.system).toContain('would really change the work');
+    expect(t.of('plan')[0]!.system).toContain('can stay a blank to fill in');
     expect(t.of('converge')[0]!.system).not.toContain('assumptions');
     expect(JSON.parse(run.planJson!)).not.toHaveProperty('questions');
   });
@@ -271,6 +287,17 @@ describe('reading what agents ask and answer', () => {
     const filter = new TrailerFilter();
     const shown = loose.match(/[^]{1,5}/g)!.map((piece) => filter.push(piece)).join('');
     expect(shown.trim()).toBe('Text');
+  });
+
+  it('takes out the line that only announces the block', () => {
+    // The end of a real part.
+    const real = 'Free posts go on the business profile.\n\n-note block:\n\n```ai-collab-notes\n{"decisions":["240 EUR in all."]}\n```';
+    expect(extractTeamNotes(real)).toEqual({
+      cleanText: 'Free posts go on the business profile.',
+      notes: { decisions: ['240 EUR in all.'], assumptions: [] },
+    });
+    const kept = 'Helper form\n\nNotes:\nSignature:';
+    expect(extractTeamNotes(section(kept, { decisions: ['One'] })).cleanText).toBe(kept);
   });
 
   it('splits a reply by question', () => {

@@ -99,11 +99,16 @@ function normalizeResetTimestampMs(raw: unknown): number | undefined {
 
 function extractUsageFromObject(rawUsage: unknown, costUsd?: unknown): TokenUsage | null {
   const u = asRecord(rawUsage);
-  const inputTokens = u ? asFiniteNumber(u.input_tokens) : undefined;
+  const uncachedTokens = u ? asFiniteNumber(u.input_tokens) : undefined;
   const outputTokens = u ? asFiniteNumber(u.output_tokens) : undefined;
   const cachedTokens = u
     ? asFiniteNumber(u.cache_read_input_tokens ?? u.cached_tokens)
     : undefined;
+  // Claude counts what went through its cache apart, which is nearly the whole prompt. The other CLIs include it.
+  const inputTokens =
+    uncachedTokens === undefined
+      ? undefined
+      : uncachedTokens + (cachedTokens ?? 0) + (asFiniteNumber(u?.cache_creation_input_tokens) ?? 0);
   const thinkingTokens = asFiniteNumber(asRecord(u?.output_tokens_details)?.thinking_tokens);
   const cost = asFiniteNumber(costUsd);
 
