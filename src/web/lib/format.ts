@@ -1,4 +1,5 @@
 import {
+  NOT_READY_REASONS,
   PROVIDER_IDS,
   RouteDecisionSchema,
   TeamPlanSchema,
@@ -885,17 +886,17 @@ export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): Prov
   return available.length > 0 ? available : [...USUAL_AGENTS];
 }
 
-/** Failures that the headline and the hint explain completely. */
-const SAID_BY_HEADLINE = new Set<string>([
-  'CIRCUIT_OPEN',
-  'CLI_SUBSCRIPTION_CAP',
-  'API_QUOTA_EXCEEDED',
-  'CLI_AUTH_EXPIRED',
-]);
+/** Whether a message is the app's own sentence, such as `Grok is at its limit until 9:52 PM.` */
+const saysNotReady = (agent: ProviderId, message: string): boolean =>
+  NOT_READY_REASONS.some((why) => message.startsWith(describeNotReady({ agent, why })));
 
-/** What an agent's program said about a failure, where that adds something. */
-export function failureDetail(message: Pick<MessageRecord, 'errorCode' | 'errorDetail'>): string | null {
-  return SAID_BY_HEADLINE.has(message.errorCode ?? '') ? null : plainDetail(message.errorDetail);
+/** What an agent's program said about a failure. The app's own words are in the headline and the hint already. */
+export function failureDetail(
+  message: Pick<MessageRecord, 'agentId' | 'errorCode' | 'errorDetail'>,
+): string | null {
+  const detail = plainDetail(message.errorDetail);
+  if (!detail || message.errorCode === 'CIRCUIT_OPEN') return null;
+  return message.agentId && saysNotReady(message.agentId, detail) ? null : detail;
 }
 
 /** What went wrong, in a sentence for people. The details follow it. */

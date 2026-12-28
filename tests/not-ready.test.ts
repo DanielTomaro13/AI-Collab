@@ -124,6 +124,9 @@ describe('the card of an agent that has to rest', () => {
     expect(error).toBeUndefined();
     expect(retried).toMatchObject({ errorCode: 'CIRCUIT_OPEN', errorDetail: expect.stringMatching(/^Grok takes a short break until / ) });
     expect(failureDetail(retried!)).toBeNull();
+    const atLimit = { agentId: 'grok', errorCode: 'CLI_SUBSCRIPTION_CAP' } as const;
+    expect(failureDetail({ ...atLimit, errorDetail: 'Grok is at its limit until 9:52 PM.' })).toBeNull();
+    expect(failureDetail({ ...atLimit, errorDetail: 'Your weekly plan is used up.' })).toBe('Your weekly plan is used up.');
     const { cooldownUntilMs } = await t.server.adapters.getHealth('grok');
     expect(getActionHint('CIRCUIT_OPEN', 'grok', cooldownUntilMs!)).toBe(
       `Grok failed several times and takes a short break. Tap Retry after ${formatMoment(cooldownUntilMs!)}, or ask another agent.`,
