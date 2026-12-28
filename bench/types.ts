@@ -50,7 +50,10 @@ export interface BenchTask {
 
 export const ALL_MODES: readonly EntryMode[] = ['single', ...TEAM_MODES];
 
-const MAX_TEAM_SUBTASKS = 3;
+/** The most parts a plan can have: one for each agent, but at least three and at most four. */
+const maxParts = (agents: number) => Math.min(4, Math.max(3, agents));
+/** Agents may put three questions to teammates, and each asked agent answers in one call. */
+const maxAnswerCalls = (agents: number) => Math.min(3, agents);
 
 /** Model calls the app can start for one prompt, counted from its run steps. */
 export function turnCalls(mode: EntryMode, agents: number): CallCount {
@@ -63,11 +66,11 @@ export function turnCalls(mode: EntryMode, agents: number): CallCount {
       // Drafts, critiques, then a synthesis that may be retried once and tried by every other agent.
       return { usual: 2 * agents + 1, max: 3 * agents + 1 };
     case 'collaborate': {
-      const subtasks = Math.min(MAX_TEAM_SUBTASKS, agents);
+      const parts = maxParts(agents);
       return {
-        usual: 1 + 2 * subtasks + 1,
-        // Plan and final step tried by every agent, all but one subtask reassigned, everyone reviews, one full revision.
-        max: 2 * agents + 1 + MAX_TEAM_SUBTASKS + (MAX_TEAM_SUBTASKS - 1) + agents + MAX_TEAM_SUBTASKS,
+        usual: 1 + 2 * Math.min(parts, agents) + 1,
+        // Plan and final step tried by every agent, all but one part reassigned, everyone reviews, one full revision.
+        max: 2 * agents + 1 + parts + (parts - 1) + maxAnswerCalls(agents) + agents + parts,
       };
     }
     case 'auto': {
