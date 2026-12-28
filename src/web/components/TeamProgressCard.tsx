@@ -12,6 +12,7 @@ import {
   type TeamAgentRowModel,
 } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
+import { describeJob } from '../lib/saved-teams.js';
 import { describeTeamStep } from '../lib/team.js';
 import { describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -67,7 +68,7 @@ export function TeamProgressCard({
         run={run}
         work={work}
         rows={rows.map((row) =>
-          toWorkRow(row, now, work.amounts.find((a) => a.agentId === row.agentId)?.workingMs ?? 0),
+          toWorkRow(run, row, now, work.amounts.find((a) => a.agentId === row.agentId)?.workingMs ?? 0),
         )}
         compact
         onExpand={onExpand}
@@ -77,11 +78,12 @@ export function TeamProgressCard({
 }
 
 /** The clock of what an agent does now; when it is through with something, all its time so far. */
-function toWorkRow(row: TeamAgentRowModel, now: number, workingMs: number): WorkRow {
+function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, workingMs: number): WorkRow {
   const working = row.status === 'streaming';
+  const job = describeJob(run, row.agentId);
   return {
     agentId: row.agentId,
-    role: row.roleLabel,
+    role: job && row.roleLabel === 'Lead' ? `Lead · ${job}` : (job ?? row.roleLabel),
     status: row.status,
     text: row.step,
     detail: row.activity ?? (working ? describeProgress(row.wordCount) : null),

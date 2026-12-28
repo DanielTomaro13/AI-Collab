@@ -33,6 +33,7 @@ import {
   type TeamAgentLiveStatus,
 } from './format.js';
 import { countWords, visibleText } from './readable.js';
+import { describeJob } from './saved-teams.js';
 import { buildTeamSections } from './team.js';
 import { highestWarning, toPercent } from './usage.js';
 
@@ -502,7 +503,7 @@ export function describeRows(
     run.mode === 'relay' && isRunActive(run.status) ? readRelay(run).slice(through) : [];
   return agentsOfRun(run, steps).map((agentId) => {
     const own = steps.filter((s) => s.agentId === agentId);
-    const base = { agentId, role: null, detail: null, time: null };
+    const base = { agentId, role: describeJob(run, agentId), detail: null, time: null };
     const next = planned.find((s) => s.agentId === agentId);
     const nextText = `Next: “${next?.role}”`;
     if (!opts.live) {
