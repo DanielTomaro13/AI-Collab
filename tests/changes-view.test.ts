@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { allowChangesCommand } from '../src/shared/access.js';
 import { FILE_REASONS, type ChangedFile, type ChangeSet, type DiffRow } from '../src/shared/changes.js';
 import { ApiClientError } from '../src/web/lib/api.js';
 import {
@@ -18,7 +19,6 @@ import {
   LONG_LINE,
   lookKey,
   nextWaiting,
-  openFolderCommand,
   REASON_WORDS,
   toBlocks,
   withLooks,
@@ -166,9 +166,9 @@ describe('words for changed files', () => {
   });
 
   it('writes the command so that it works for every name of a folder', () => {
-    expect(openFolderCommand('shop')).toBe('npm run projects -- changes shop on');
-    expect(openFolderCommand('my shop')).toBe("npm run projects -- changes 'my shop' on");
-    expect(openFolderCommand("Tom's")).toBe("npm run projects -- changes 'Tom'\\''s' on");
+    expect(allowChangesCommand('shop')).toBe('npm run projects -- changes shop on');
+    expect(allowChangesCommand('my shop')).toBe("npm run projects -- changes 'my shop' on");
+    expect(allowChangesCommand("Tom's")).toBe("npm run projects -- changes 'Tom'\\''s' on");
   });
 
   it('lists what is not in the copy by reason, the most frequent first', () => {

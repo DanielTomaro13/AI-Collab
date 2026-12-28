@@ -81,7 +81,10 @@ export function effectiveAccess(
   };
 }
 
-/** What the owner types on the Mac to open a folder for suggested changes. No route can do it. */
+/**
+ * What the owner types on the Mac to open a folder for suggested changes. No route can do it. It can
+ * only be copied as it is when a name with other characters is in quotes.
+ */
 export function allowChangesCommand(folder: string): string {
   const name = /^[\p{L}\p{N}._-]+$/u.test(folder) ? folder : `'${folder.replaceAll("'", `'\\''`)}'`;
   return `npm run projects -- changes ${name} on`;

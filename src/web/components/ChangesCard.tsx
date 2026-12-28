@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
+import { allowChangesCommand } from '../../shared/access.js';
 import type { ChangeSet } from '../../shared/changes.js';
 import { formatMoment } from '../../shared/wording.js';
-import { describeBlocked, filesPerAgent, isGood, isWaiting, openFolderCommand } from '../lib/changes.js';
+import { describeBlocked, filesPerAgent, isGood, isWaiting } from '../lib/changes.js';
 import { AGENT_META } from '../lib/format.js';
 import { formatCount } from '../lib/work.js';
 import { AgentMark } from './AgentMark.js';
@@ -75,7 +76,7 @@ export function ChangesBlocked({ set }: { set: ChangeSet }) {
   if (!why) return null;
   return (
     <p className="changes-blocked" role="status">
-      {why} {set.blocked === 'folder_closed' && <code>{openFolderCommand(set.folder)}</code>}
+      {why} {set.blocked === 'folder_closed' && <code>{allowChangesCommand(set.folder)}</code>}
     </p>
   );
 }
