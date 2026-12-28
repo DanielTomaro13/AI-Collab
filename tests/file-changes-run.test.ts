@@ -32,7 +32,7 @@ describe('one agent', () => {
 
     const [call, ...more] = t.of('direct');
     expect(more).toHaveLength(0);
-    expect(call!.req.access!.projectDir).toContain(path.join(t.root, 'copies'));
+    expect(call!.req.access!.projectDir).toContain(t.copiesDir);
     expect(call!.system).toContain('You cannot write to them: you suggest changes in your answer');
     expect(call!.system).not.toContain('but you cannot change them');
     const [message] = t.answers(run.id);
@@ -128,7 +128,7 @@ it('hands over to an agent that may change files as well when Auto chose one at 
   expect(ended.status).toBe('completed');
   const [agent] = ended.selectedAgents;
   expect(['antigravity', 'grok']).toContain(agent);
-  expect(t.service.waiting.get(thread.id)!.get('src/cart.js')!.by.map((by) => by.agent)).toEqual([agent]);
+  expect(t.service.waiting(thread.id).get('src/cart.js')!.by.map((by) => by.agent)).toEqual([agent]);
   expect(t.service.log).toEqual(['open', `commit ${agent}`, 'close']);
 });
 
@@ -205,7 +205,7 @@ describe('a second round', () => {
       expect((await t.finish(run.id)).status, close).toBe('completed');
       expect(t.of('direct'), close).toHaveLength(1);
       expect(t.answers(run.id)[0]!.content, close).toBe('Good answer.');
-      expect(t.service.waiting.get(thread.id)!.size, close).toBe(0);
+      expect(t.service.waiting(thread.id).size, close).toBe(0);
       expect(t.notices(run.id), close).toEqual(['Claude may not change files any more, so its changes were not kept.']);
       expect(t.service.openCopies, close).toBe(0);
     }
@@ -265,7 +265,7 @@ describe('the paid API', () => {
     const run = await t.start(thread.id, 'parallel', ONE);
     expect((await t.finish(run.id)).status).toBe('completed');
     expect(requests).toHaveLength(1);
-    expect(t.service.waiting.get(thread.id)!.size).toBe(0);
+    expect(t.service.waiting(thread.id).size).toBe(0);
   });
 
   it('gets the texts of the folder only in the field that the paid API never sees', async () => {
@@ -416,7 +416,7 @@ describe('the copy is gone before the end is announced', () => {
         status: 'aborted',
         content: when === 'second' ? 'Good answer.' : '',
       });
-      expect(t.service.waiting.get(thread.id)?.size ?? 0, when).toBe(0);
+      expect(t.service.waiting(thread.id).size, when).toBe(0);
       allClosed(heard);
       hold.open();
     }

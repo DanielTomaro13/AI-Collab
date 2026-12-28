@@ -102,7 +102,7 @@ describe('the mock agents', () => {
     const say = async (content: string, more: Parameters<typeof t.start>[2] = {}, threadId = t.conversation().id) => {
       const run = await t.start(threadId, 'parallel', { selectedAgents: ['claude'], content, ...more });
       expect((await t.finish(run.id)).status).toMatch(/^completed/);
-      return { run, threadId, files: t.service.waiting.get(threadId)! };
+      return { run, threadId, files: t.service.waiting(threadId) };
     };
     return { t, say };
   }
@@ -140,7 +140,7 @@ describe('the mock agents', () => {
     fs.writeFileSync(path.join(t.projectDir, 'z.txt'), 'z\n');
     const run = await t.start(thread.id, 'collaborate', { content: 'Change the shop and find a problem' });
     expect((await t.finish(run.id)).status).toMatch(/^completed/);
-    const files = t.service.waiting.get(thread.id)!;
+    const files = t.service.waiting(thread.id);
     expect(files.size).toBe(3);
     expect([...files.values()].some(({ findings }) => findings.length > 0)).toBe(true);
     expect(t.of('revision').length).toBeGreaterThan(0);

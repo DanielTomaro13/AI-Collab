@@ -2,10 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessOverview, RunAccessSnapshot } from '../src/shared/access.js';
-import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../src/shared/errors.js';
+import type { ApiErrorEnvelope } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type ProviderId, type RouteDecision, type RunRecord, type ThreadRecord } from '../src/shared/types.js';
 import type { WaitingMessage } from '../src/shared/waiting.js';
-import { NO_CHANGES } from '../src/server/changes/none.js';
 import type { ProjectRecord } from '../src/server/db/repo.js';
 import { classifyHeuristic } from '../src/server/orchestrator/router.js';
 import { bootEngine, closeAll } from './engine-harness.js';
@@ -47,13 +46,6 @@ function addWaiting(t: Server, threadId: string, folder: ProjectRecord): void {
     "INSERT INTO changed_files (set_id, path, kind, after_text, digest) VALUES (?, 'a.js', 'new', 'x', 'd')",
     `set-${threadId}`,
   );
-  // The rule of the service, for as long as nothing implements it.
-  vi.spyOn(NO_CHANGES, 'assertMayUse').mockImplementation((id, project) => {
-    const other = db.get(
-      "SELECT 1 FROM change_sets WHERE thread_id = ? AND status = 'open' AND folder_path <> ?", id, project.path,
-    );
-    if (other) throw new AppError({ code: ERROR_CODES.CHANGES_WAITING, message: 'Changes are still waiting.', status: 409 });
-  });
 }
 
 afterEach(async () => {

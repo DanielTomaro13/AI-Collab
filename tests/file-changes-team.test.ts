@@ -103,7 +103,7 @@ describe('the plan', () => {
     await t.server.engine.decidePlan(run.id, { action: 'approve' });
     expect((await t.finish(run.id)).status).toBe('completed');
     expect(t.service.log.filter((entry) => !entry.startsWith('commit'))).toEqual(['open', 'close', 'open', 'close']);
-    expect(t.service.waiting.get(thread.id)!.size).toBe(2);
+    expect(t.service.waiting(thread.id).size).toBe(2);
   });
 });
 
@@ -161,7 +161,7 @@ describe('the parts', () => {
     await t.waitFor(() => t.of('subtask', 'grok')[0], 'the second part');
     await t.server.engine.stopRun(run.id);
     expect(t.server.repo.getRun(run.id)!.status).toBe('aborted');
-    expect([...t.service.waiting.get(thread.id)!.keys()]).toEqual(['src/cart.js']);
+    expect([...t.service.waiting(thread.id).keys()]).toEqual(['src/cart.js']);
     expect(t.service.openCopies).toBe(0);
   });
 
@@ -177,7 +177,7 @@ describe('the parts', () => {
     await t.server.engine.assignWorkItem(run.id, item.id, 'codex');
     expect((await t.finish(run.id)).status).toMatch(/^completed/);
     expect(t.of('subtask', 'codex')[0]!.system).toMatch(/@@/);
-    const by = t.service.waiting.get(thread.id)!.get('src/total.js')!.by.map(({ agent }) => agent);
+    const by = t.service.waiting(thread.id).get('src/total.js')!.by.map(({ agent }) => agent);
     expect(by).toEqual(['codex']);
     expect(t.service.openCopies).toBe(0);
   });
@@ -207,7 +207,7 @@ describe('the parts', () => {
     };
     const run = await t.start(thread.id, 'collaborate');
     expect((await t.finish(run.id)).status).toMatch(/^completed/);
-    expect(t.service.waiting.get(thread.id)!.size).toBeGreaterThan(0);
+    expect(t.service.waiting(thread.id).size).toBeGreaterThan(0);
   });
 });
 
@@ -242,7 +242,7 @@ describe('the reviews', () => {
     expect(revisions[0]!.prompt).toContain('PROBLEM_TEXT');
     expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[7]');
     // The change does not solve the problem by itself.
-    expect(t.service.waiting.get(thread.id)!.get('src/cart.js')!.findings).toHaveLength(1);
+    expect(t.service.waiting(thread.id).get('src/cart.js')!.findings).toHaveLength(1);
     expect(t.of('converge')[0]!.prompt).toContain('PROBLEM_TEXT');
     expect(t.of('converge')[0]!.system).toContain('never say that something is changed, saved, or tested');
   });
@@ -257,12 +257,14 @@ describe('the reviews', () => {
     });
     const run = await t.start(thread.id, 'collaborate');
     await t.finish(run.id);
-    expect(t.service.waiting.get(thread.id)!.get('src/cart.js')!.findings).toHaveLength(1);
+    expect(t.service.waiting(thread.id).get('src/cart.js')!.findings).toHaveLength(1);
     const old = t.messages(run.id, 'team_review').find((m) => m.agentId === 'grok')!;
     expect((await t.retry(old.id)).message!.status).toBe('completed');
     expect(t.of('review', 'grok')[1]!.prompt).toContain('PROBLEM_TEXT');
     await t.server.engine.waitForIdle();
-    expect(t.service.waiting.get(thread.id)!.get('src/cart.js')!.findings).toEqual([]);
+    expect(t.service.waiting(thread.id).get('src/cart.js')!.findings).toMatchObject([
+      { agent: 'grok', problem: 'PROBLEM_TEXT', solvedBy: 'grok' },
+    ]);
   });
 
   it('do not send a part back whose agent may not change files any more', async () => {

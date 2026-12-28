@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import type { AgentAccess } from '../src/shared/access.js';
 import type { MessageRecord, ProviderId, ThreadRecord } from '../src/shared/types.js';
 import { bootEngine, type Call } from './engine-harness.js';
-import { MemoryChanges } from './memory-changes.js';
+import { watchChanges } from './watched-changes.js';
 
 export const SHOP: Record<string, string> = {
   'src/cart.js': 'export const cart = [];\n// CART_TEXT\n',
@@ -26,16 +27,15 @@ export function newFile(call: Call, file: string, text: string): string {
 
 export const ask = (call: Call, file: string): string => `${markOf(call)} OPEN ${file}`;
 
-/** The engine on mock agents, with a project folder that is open for changes and a service in memory. */
+/** The engine on mock agents, with a project folder that is open for changes and with the real service for changes. */
 export async function bootChanges(opts: Parameters<typeof bootEngine>[0] = {}) {
   const t = await bootEngine(opts);
   for (const [file, text] of Object.entries(SHOP)) {
     fs.mkdirSync(path.dirname(path.join(t.projectDir, file)), { recursive: true });
     fs.writeFileSync(path.join(t.projectDir, file), text);
   }
-  const { repo, engine, adapters } = t.server;
-  const service = new MemoryChanges(path.join(t.root, 'copies'));
-  Object.assign(engine, { changes: service });
+  const { repo, adapters } = t.server;
+  const service = watchChanges(t.server.changes, t.server.db);
   const project = repo.createProject({ name: 'Corner shop', path: t.projectDir });
   repo.setProjectChanges(project.id, true);
   const limit = (agent: ProviderId, access: Partial<AgentAccess> = {}): void =>
@@ -44,6 +44,7 @@ export async function bootChanges(opts: Parameters<typeof bootEngine>[0] = {}) {
   return {
     ...t,
     service,
+    copiesDir: copiesDirFor(t.server.config.sandboxDir),
     /** Hears of an event at the moment when it is announced. */
     listen(threadId: string, heard: (type: string) => void): void {
       const { eventBus } = t.server;

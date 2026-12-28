@@ -84,6 +84,7 @@ export interface RunningServer {
   readonly adapters: AdapterRegistry;
   readonly eventBus: ThreadEventBus;
   readonly engine: OrchestrationEngine;
+  readonly changes: FileChanges;
   readonly pushService: WebPushService;
   readonly reconciliation: BootReconciliationResult;
   readonly app: CreateAppResult['app'];
@@ -546,6 +547,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       adapters: activeAdapters,
       eventBus: activeEventBus,
       engine,
+      changes,
       pushService,
       reconciliation,
       app,
