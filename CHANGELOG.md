@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Prompt benchmark:** `npm run bench` compares providers and modes with drawings, a generated exam and teamwork checks on a temporary server, and writes a readable report. `--server-dir <checkout>` and `--compare` give a before/after comparison of two versions of the app. See `docs/benchmark.md`.
+- **Prompt benchmark:** `npm run bench` compares providers and modes with drawings, a generated exam and teamwork checks on a temporary server, and writes a readable report. `--server-dir <checkout>` and `--compare` give a before/after comparison of two versions of the app. See `docs/benchmark.md`, and `docs/benchmark-results.md` for the first results.
 - An **"I've logged in, try again"** button in Settings → Agent Status, and above the message box when no provider is ready.
 - Collaborate shows the team's assembled work with a short notice when the final merge fails, is stopped, or comes back without an answer.
 - Error codes `MODEL_NO_ANSWER` and `CLI_MODEL_UNAVAILABLE`, and the optional `AI_COLLAB_GROK_HOME_DIR` setting for a Grok login folder outside the data folder.

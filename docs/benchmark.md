@@ -4,6 +4,8 @@
 
 It starts its own server on a free loopback port with a temporary data folder and deletes that folder afterwards, also when you stop it with Ctrl+C or close the terminal. It never opens your `data/` database or the running app. It does use your real CLI logins, so it uses up part of your subscription limits.
 
+See the [results from December 2026](benchmark-results.md) for an example.
+
 ## Quick start
 
 ```bash
