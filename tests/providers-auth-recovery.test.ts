@@ -314,7 +314,9 @@ describe('recovering a provider after logging in again', () => {
     try {
       const retried = await post<{ message: MessageRecord }>(`/api/messages/${failed.id}/retry`);
       expect(await settled(retried.body.message.id)).toMatchObject({ status: 'completed' });
-      expect(server!.repo.getEventsAfter(thread.id, 0).at(-1)?.type).toBe('message.done');
+      // The end of the run may already follow the end of the reply.
+      const latest = server!.repo.getEventsAfter(thread.id, 0).slice(-2).map((e) => e.type);
+      expect(latest).toContain('message.done');
       expect(statusEvents(thread.id)).toHaveLength(1);
     } finally {
       finishCheck();
