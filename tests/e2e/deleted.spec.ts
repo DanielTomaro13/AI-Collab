@@ -62,7 +62,7 @@ test('says so when a link leads to a deleted conversation, and keeps what was ty
   expect(await remove(page, path)).toBe(200);
   await page.goto(path);
   await expect(
-    page.getByText('This conversation was deleted. What you typed there is in the message box.'),
+    page.getByText('This conversation was deleted. What you typed there waits in a new one.'),
   ).toBeVisible();
   await expect(box(page)).toHaveValue('And two about dew');
   await expect(page).toHaveURL(/\/$/);
@@ -81,4 +81,17 @@ test('says it in plain words when the page only learns it from sending', async (
   await expect(note(page)).toBeVisible();
   await expect(box(page)).toHaveValue('One more');
   await expect(page.locator('body')).not.toContainText(path.slice(3));
+});
+
+test('takes the text along when the deleted conversation is left', async ({ page, context }) => {
+  const path = await ask(page, 'Two sentences about wind');
+  const other = await context.newPage();
+  await other.goto(path);
+  await expect(other.locator('.user-bubble')).toContainText('about wind');
+  expect(await remove(page, path)).toBe(200);
+  await expect(note(other)).toBeVisible();
+  await box(other).fill('And two about storms');
+
+  await other.goto('/');
+  await expect(box(other)).toHaveValue('And two about storms');
 });
