@@ -48,12 +48,48 @@ export function blankCliReply(
   };
 }
 
+/** Stop reasons, in any provider's wording, that come from the request and not from the service. */
+const OUTPUT_LIMIT_REASONS = new Set(['max_tokens', 'length']);
+const DECLINED_REASONS = new Set([
+  'refusal',
+  'content_filter',
+  'safety',
+  'recitation',
+  'blocklist',
+  'prohibited_content',
+  'spii',
+]);
+
+/**
+ * The error for a model that gave no answer text and said why, or null when `stopReason` does
+ * not explain it. The provider itself worked, so this never counts against its circuit.
+ */
+export function modelNoAnswer(
+  displayName: string,
+  stopReason: string,
+): Extract<AdapterEvent, { type: 'error' }> | null {
+  const reason = stopReason.toLowerCase();
+  const message = OUTPUT_LIMIT_REASONS.has(reason)
+    ? `${displayName} reached its output limit before writing an answer.`
+    : DECLINED_REASONS.has(reason)
+      ? `${displayName} declined to answer and gave no text.`
+      : null;
+  return message === null
+    ? null
+    : { type: 'error', code: ERROR_CODES.MODEL_NO_ANSWER, message, retryable: true };
+}
+
 /** The error for an API stream that ended normally without any answer text. */
-export function blankApiReply(displayName: string): Extract<AdapterEvent, { type: 'error' }> {
-  return {
-    type: 'error',
-    code: ERROR_CODES.API_UPSTREAM_ERROR,
-    message: `${displayName} API finished without any answer text.`,
-    retryable: true,
-  };
+export function blankApiReply(
+  displayName: string,
+  stopReason: string,
+): Extract<AdapterEvent, { type: 'error' }> {
+  return (
+    modelNoAnswer(displayName, stopReason) ?? {
+      type: 'error',
+      code: ERROR_CODES.API_UPSTREAM_ERROR,
+      message: `${displayName} API finished without any answer text.`,
+      retryable: true,
+    }
+  );
 }

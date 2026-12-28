@@ -985,6 +985,7 @@ export class AntigravityApiAdapter implements ProviderAdapter {
       let buffer = '';
       let fullText = '';
       let thinking = '';
+      let stopReason = '';
       let ttftMs: number | undefined;
       let usage: TokenUsage = {};
 
@@ -1030,9 +1031,13 @@ export class AntigravityApiAdapter implements ProviderAdapter {
             return;
           }
 
+          // Any block reason, OTHER included, means the prompt itself was turned down.
+          if (asRecord(obj.promptFeedback)?.blockReason) stopReason = 'SAFETY';
+
           const candidates = Array.isArray(obj.candidates) ? obj.candidates : [];
           for (const cand of candidates) {
             const c = asRecord(cand);
+            if (typeof c?.finishReason === 'string') stopReason = c.finishReason;
             const content = c ? asRecord(c.content) : null;
             const cParts = content && Array.isArray(content.parts) ? content.parts : [];
             for (const part of cParts) {
@@ -1058,7 +1063,7 @@ export class AntigravityApiAdapter implements ProviderAdapter {
       }
 
       if (fullText.trim().length === 0) {
-        yield blankApiReply('Gemini');
+        yield blankApiReply('Gemini', stopReason);
         return;
       }
 

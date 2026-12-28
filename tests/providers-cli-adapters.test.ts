@@ -7,8 +7,9 @@ import { ensureIsolatedGrokHome, parseGrokNdjsonLine } from '../src/server/adapt
 import { AdapterRegistry } from '../src/server/adapters/registry.js';
 import type { CircuitStateStore } from '../src/server/adapters/circuit-breaker.js';
 import { loadConfig, parseEnvFile } from '../src/server/config.js';
-import type { ProviderCircuitRecord } from '../src/server/db/repo.js';
+import type { ProviderCircuitRecord, Repository } from '../src/server/db/repo.js';
 import type { Logger } from '../src/server/logger.js';
+import { routePrompt } from '../src/server/orchestrator/router.js';
 import { ERROR_CODES, getActionHint } from '../src/shared/errors.js';
 import type {
   AdapterEvent,
@@ -110,7 +111,7 @@ function setup(provider: ProviderId, cliBody: string, env: Record<string, string
     }
     return events;
   };
-  return { root, config, registry, logs, turn };
+  return { root, config, registry, store, logs, turn };
 }
 
 type ErrorEvent = Extract<AdapterEvent, { type: 'error' }>;
@@ -206,12 +207,20 @@ describe('Grok streaming-json parsing', () => {
     );
     expect(hook).toMatchObject({ type: 'error', message: 'Agent stopped by guard' });
 
-    const refusal = '{"type":"end","stopReason":"refusal"}';
-    expect(parseGrokNdjsonLine(refusal)).toMatchObject([
-      { type: 'error', message: expect.stringContaining('declined') },
-    ]);
-    expect(parseGrokNdjsonLine(refusal, { hasStreamedText: true })).toEqual([]);
-    expect(parseGrokNdjsonLine('{"type":"end","stopReason":"max_tokens"}')).toEqual([]);
+    for (const [stopReason, message] of [
+      ['refusal', 'declined'],
+      ['max_tokens', 'output limit'],
+    ] as const) {
+      const line = JSON.stringify({ type: 'end', stopReason });
+      expect(parseGrokNdjsonLine(line)).toMatchObject([
+        {
+          type: 'error',
+          code: ERROR_CODES.MODEL_NO_ANSWER,
+          message: expect.stringContaining(message),
+        },
+      ]);
+      expect(parseGrokNdjsonLine(line, { hasStreamedText: true })).toEqual([]);
+    }
   });
 
   it('classifies the error events the CLI prints for sign-in and usage limits', () => {
@@ -360,7 +369,7 @@ describe('CLI turn that exits cleanly without an answer', () => {
       },
       antigravity: {
         key: 'GEMINI_API_KEY',
-        empty: [{ candidates: [{ finishReason: 'SAFETY' }] }],
+        empty: [{ candidates: [{ finishReason: 'STOP' }] }],
         text: [{ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }],
       },
       grok: {
@@ -401,6 +410,149 @@ describe('CLI turn that exits cleanly without an answer', () => {
     expect(hint).toMatch(/Grok/);
     expect(hint).toMatch(/Retry/);
     expect(hint).toMatch(/update the CLI/i);
+  });
+});
+
+// =============================================================================
+// Reply that stopped before any answer, for a reason the provider gave
+// =============================================================================
+
+describe('model that ends its reply without an answer', () => {
+  const API_KEYS = {
+    AI_COLLAB_DEFAULT_TRANSPORT: 'api',
+    ANTHROPIC_API_KEY: 'placeholder-key',
+    GEMINI_API_KEY: 'placeholder-key',
+    XAI_API_KEY: 'placeholder-key',
+  };
+  const OUT_OF_ROOM: Record<ProviderId, unknown> = {
+    claude: { type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 40 } },
+    antigravity: { candidates: [{ finishReason: 'MAX_TOKENS' }] },
+    grok: { choices: [{ finish_reason: 'length' }] },
+  };
+  const DECLINED: Record<ProviderId, unknown[]> = {
+    claude: [{ type: 'message_delta', delta: { stop_reason: 'refusal' } }],
+    antigravity: [
+      { candidates: [{ finishReason: 'SAFETY' }] },
+      { promptFeedback: { blockReason: 'OTHER' } },
+    ],
+    grok: [{ choices: [{ delta: {}, finish_reason: 'content_filter' }] }],
+  };
+
+  const reply = (...chunks: unknown[]) =>
+    vi.stubGlobal('fetch', async () =>
+      new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join(''), { status: 200 }),
+    );
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  for (const provider of ['claude', 'antigravity', 'grok'] as const) {
+    it(`${provider} API: says why, and does not count against the provider`, async () => {
+      const { turn, registry } = setup(provider, '', API_KEYS);
+      for (const [chunk, message] of [
+        [OUT_OF_ROOM[provider], /output limit/],
+        ...DECLINED[provider].map((c) => [c, /declined/] as const),
+        [OUT_OF_ROOM[provider], /output limit/],
+        [OUT_OF_ROOM[provider], /output limit/],
+      ] as const) {
+        reply(chunk);
+        const events = await turn({ maxOutputTokens: 40 });
+        expect(doneOf(events)).toBeUndefined();
+        expect(errorsOf(events)).toMatchObject([{ code: ERROR_CODES.MODEL_NO_ANSWER }]);
+        expect(errorsOf(events)[0]!.message).toMatch(message);
+      }
+      expect(registry.getCircuitBreaker().getState(provider)).toMatchObject({
+        state: 'closed',
+        consecutiveFailures: 0,
+      });
+    });
+  }
+
+  it('keeps an API provider routable when the routing classifier runs out of room', async () => {
+    const { config, registry } = setup('antigravity', '', API_KEYS);
+    const deps = {
+      config,
+      adapters: registry,
+      repo: { listRuns: () => [] } as unknown as Repository,
+    };
+    let classifierCalls = 0;
+    vi.stubGlobal('fetch', async (url: string) => {
+      expect(url).toContain('generativelanguage');
+      classifierCalls += 1;
+      return new Response(`data: ${JSON.stringify(OUT_OF_ROOM.antigravity)}\n\n`, { status: 200 });
+    });
+    for (let i = 0; i < 4; i += 1) {
+      const decision = await routePrompt(deps, {
+        prompt: 'Tell me about the thing we discussed with the neighbours over dinner last week',
+        threadId: 'thread',
+        quality: 'fast',
+        routing: 'auto',
+      });
+      expect(decision.source).toBe('heuristic_fallback');
+    }
+    expect(classifierCalls).toBe(4);
+    expect(registry.getCircuitBreaker().getState('antigravity')).toMatchObject({
+      state: 'closed',
+      consecutiveFailures: 0,
+    });
+    expect((await registry.getHealth('antigravity')).ready).toBe(true);
+  });
+
+  it('frees the recovery slot, so the next turn can close the circuit', async () => {
+    const { turn, registry, store } = setup('antigravity', '', API_KEYS);
+    store.upsertCircuitState({
+      provider: 'antigravity',
+      mode: 'api',
+      state: 'half_open',
+      cooldownUntilMs: null,
+      resetsAtMs: null,
+      consecutiveFailures: 3,
+      lastErrorCode: ERROR_CODES.API_UPSTREAM_ERROR,
+    });
+    reply(OUT_OF_ROOM.antigravity);
+    expect(errorsOf(await turn())).toMatchObject([{ code: ERROR_CODES.MODEL_NO_ANSWER }]);
+    expect(registry.peekCircuit('antigravity')).toEqual({ allowed: true, state: 'half_open' });
+
+    reply({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+    expect(doneOf(await turn())?.fullText).toBe('ok');
+    expect(registry.peekCircuit('antigravity').state).toBe('closed');
+  });
+
+  it('keeps an answer that was cut short after some text', async () => {
+    const { turn } = setup('antigravity', '', API_KEYS);
+    reply({
+      candidates: [{ content: { parts: [{ text: 'Half an ans' }] }, finishReason: 'MAX_TOKENS' }],
+    });
+    const events = await turn();
+    expect(errorsOf(events)).toEqual([]);
+    expect(doneOf(events)?.fullText).toBe('Half an ans');
+  });
+
+  it('does not pause Grok after declined or cut-off CLI turns', async () => {
+    // The second message is what the CLI prints when the model API stops at its token limit.
+    const cutOff =
+      'Internal error: {\n  "message": "response truncated by max_tokens",\n  "error_kind": "max_tokens_truncation"\n}';
+    for (const [line, exitCode, message] of [
+      [{ type: 'end', stopReason: 'refusal' }, 0, /^Grok declined/],
+      [{ type: 'error', message: cutOff }, 1, /^Grok reached its output limit/],
+    ] as const) {
+      const { turn, registry } = setup('grok', printsLines([line], exitCode));
+      for (let i = 0; i < 3; i += 1) {
+        const errors = errorsOf(await turn());
+        expect(errors).toMatchObject([{ code: ERROR_CODES.MODEL_NO_ANSWER }]);
+        expect(errors[0]!.message).toMatch(message);
+      }
+      expect(registry.getCircuitBreaker().getState('grok')).toMatchObject({
+        state: 'closed',
+        consecutiveFailures: 0,
+      });
+    }
+  });
+
+  it('gives the owner a next step', () => {
+    expect(getActionHint(ERROR_CODES.MODEL_NO_ANSWER, 'antigravity')).toMatch(
+      /Antigravity.*Retry.*MAX_OUTPUT_TOKENS/,
+    );
   });
 });
 
@@ -576,6 +728,39 @@ describe('Grok model names', () => {
     const detail = (await registry.getHealth('grok', true)).detail;
     expect(detail).toMatch(/GROK_MODEL_FAST/);
     expect(detail).toMatch(/GROK_MODEL_DEEP/);
+  });
+
+  it('drops the note once the configured model works again', async () => {
+    const argvLog = path.join(makeTempDir(), 'argv.log');
+    const { root, turn, registry } = setup('grok', grokWithModels(argvLog, [], 'ok();'), {
+      GROK_MODEL_FAST: 'grok-new',
+    });
+    await turn();
+    expect((await registry.getHealth('grok', true)).detail).toMatch(/GROK_MODEL_FAST/);
+
+    writeFakeCli(root, 'grok', grokWithModels(argvLog, ['grok-new'], 'ok();'));
+    expect(doneOf(await turn())?.fullText).toBe('answer');
+    expect((await registry.getHealth('grok', true)).detail).toBeUndefined();
+  });
+
+  it('gives the second attempt only what is left of the time limit', async () => {
+    const argvLog = path.join(makeTempDir(), 'argv.log');
+    const { turn, logs } = setup('grok', grokWithModels(argvLog, [], 'setTimeout(ok, 2500);'), {
+      GROK_MODEL_FAST: 'grok-3-mini',
+      WALL_TIMEOUT_MS: '10000',
+    });
+    // Between the two attempts, move the clock to just before the 10 s limit.
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(
+      () => realNow() + (logs.some((l) => l.event === 'grok_unknown_model') ? 9_900 : 0),
+    );
+    try {
+      const events = await turn();
+      expect(doneOf(events)).toBeUndefined();
+      expect(errorsOf(events)).toMatchObject([{ code: ERROR_CODES.CLI_TIMEOUT_WALL }]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('returns one clear, non-retryable setup error when the CLI default fails too', async () => {

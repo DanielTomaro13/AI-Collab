@@ -911,6 +911,7 @@ export class ClaudeApiAdapter implements ProviderAdapter {
       let buffer = '';
       let fullText = '';
       let thinking = '';
+      let stopReason = '';
       let ttftMs: number | undefined;
       const usage: TokenUsage = {};
 
@@ -966,6 +967,8 @@ export class ClaudeApiAdapter implements ProviderAdapter {
               yield { type: 'usage', usage: { ...usage } };
             }
           } else if (ev.type === 'message_delta') {
+            const reason = asRecord(ev.delta)?.stop_reason;
+            if (typeof reason === 'string') stopReason = reason;
             const u = extractUsageFromObject(ev.usage);
             if (u) {
               Object.assign(usage, u);
@@ -990,7 +993,7 @@ export class ClaudeApiAdapter implements ProviderAdapter {
       }
 
       if (fullText.trim().length === 0) {
-        yield blankApiReply('Claude');
+        yield blankApiReply('Claude', stopReason);
         return;
       }
 

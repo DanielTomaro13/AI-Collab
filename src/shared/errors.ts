@@ -9,6 +9,7 @@ export const ERROR_CODES = {
   CLI_EXIT_NONZERO: 'CLI_EXIT_NONZERO',
   CLI_PARSE_ERROR: 'CLI_PARSE_ERROR',
   CLI_MODEL_UNAVAILABLE: 'CLI_MODEL_UNAVAILABLE',
+  MODEL_NO_ANSWER: 'MODEL_NO_ANSWER',
   SANDBOX_ERROR: 'SANDBOX_ERROR',
   API_KEY_MISSING: 'API_KEY_MISSING',
   API_AUTH_INVALID: 'API_AUTH_INVALID',
@@ -121,6 +122,8 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
       return `${name} replied in a way AI-Collab could not read. Tap Retry. If it keeps happening, update the CLI on your Mac.`;
     case ERROR_CODES.CLI_MODEL_UNAVAILABLE:
       return `The configured model name is not one ${name} knows. Run \`grok models\` on your Mac, set GROK_MODEL_FAST and GROK_MODEL_DEEP in .env to names it lists, then restart AI-Collab.`;
+    case ERROR_CODES.MODEL_NO_ANSWER:
+      return `${name} stopped before writing an answer. Tap Retry or reword the message. If an API reply ran out of room, raise MAX_OUTPUT_TOKENS in .env, then restart AI-Collab.`;
     case ERROR_CODES.CLI_TIMEOUT_STALL:
       return `${name} stopped producing output before finishing. Tap Retry or switch to Fast mode.`;
     case ERROR_CODES.CLI_TIMEOUT_WALL:

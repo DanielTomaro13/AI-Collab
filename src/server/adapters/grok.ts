@@ -20,7 +20,13 @@ import {
   runNdjsonProcess,
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
-import { blankApiReply, blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
+import {
+  blankApiReply,
+  blankCliReply,
+  mentionsHttp401,
+  modelNoAnswer,
+  UnreadEventTally,
+} from './reply-checks.js';
 
 const XAI_CHAT_COMPLETIONS_URL = 'https://api.x.ai/v1/chat/completions';
 
@@ -139,6 +145,13 @@ function classifyGrokCliError(
   resetsAtMs?: number,
 ): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
   const clean = text.trim() || 'Grok CLI returned an error.';
+  if (/\bmax_tokens_truncation\b/.test(clean)) {
+    return {
+      code: ERROR_CODES.MODEL_NO_ANSWER,
+      message: 'Grok reached its output limit before finishing its answer.',
+      retryable: true,
+    };
+  }
   if (
     mentionsHttp401(clean) ||
     /\b(not logged in|grok login|unauthorized|invalid api key|authentication|token expired|session expired)\b/i.test(
@@ -448,13 +461,9 @@ export function parseGrokNdjsonLine(
         '';
       if (finalText.length > 0) {
         events.push({ type: 'text_delta', text: finalText });
-      } else if (stopReason === 'refusal') {
-        events.push({
-          type: 'error',
-          code: ERROR_CODES.CLI_PARSE_ERROR,
-          message: 'Grok declined to answer and gave no text.',
-          retryable: true,
-        });
+      } else {
+        const noAnswer = modelNoAnswer('Grok', stopReason);
+        if (noAnswer) events.push(noAnswer);
       }
     }
     return events;
@@ -1125,6 +1134,7 @@ export class GrokApiAdapter implements ProviderAdapter {
       let buffer = '';
       let fullText = '';
       let thinking = '';
+      let stopReason = '';
       let ttftMs: number | undefined;
       let usage: TokenUsage = {};
 
@@ -1171,6 +1181,7 @@ export class GrokApiAdapter implements ProviderAdapter {
           const choices = Array.isArray(obj.choices) ? obj.choices : [];
           for (const choice of choices) {
             const ch = asRecord(choice);
+            if (typeof ch?.finish_reason === 'string') stopReason = ch.finish_reason;
             const delta = ch ? asRecord(ch.delta) : null;
             if (!delta) continue;
 
@@ -1194,7 +1205,7 @@ export class GrokApiAdapter implements ProviderAdapter {
       }
 
       if (fullText.trim().length === 0) {
-        yield blankApiReply('xAI');
+        yield blankApiReply('xAI', stopReason);
         return;
       }
 

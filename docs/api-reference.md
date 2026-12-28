@@ -301,12 +301,13 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `CLI_EXIT_NONZERO` | Adapter / `502` | Yes | Child CLI exited with non-zero status outside auth/quota patterns. |
 | `CLI_PARSE_ERROR` | Adapter / `502` | Yes | The CLI's output could not be read, or it finished without any answer text. Retry; if it persists, update the CLI. |
 | `CLI_MODEL_UNAVAILABLE` | Adapter / `502` | No | The Grok CLI does not know the configured model, and its default model failed too. Run `grok models`, then set `GROK_MODEL_FAST` / `GROK_MODEL_DEEP`. |
+| `MODEL_NO_ANSWER` | Adapter / `502` | Yes | The provider worked, but the model wrote no answer, or a Grok CLI answer was cut off, because it reached its output limit or declined. Retry or reword; on the API transport, raise `MAX_OUTPUT_TOKENS` if it ran out of room. |
 | `SANDBOX_ERROR` | Adapter / `500` | No | Seatbelt `strict` mode failed (`sandbox-exec` unavailable/nested) or invalid sandbox directory. |
 | `API_KEY_MISSING` | Adapter / `400` | No | API transport requested without the corresponding `*_API_KEY` in `.env`. |
 | `API_AUTH_INVALID` | Adapter / `401` | No | Provider rejected API key (`401`/`403`); opens `open_auth` circuit. |
 | `API_RATE_LIMITED` | Adapter / `429` | Yes | Transient API RPM/TPM throttle (`429`/`529`); honors `Retry-After` (max 1 jittered retry). |
 | `API_QUOTA_EXCEEDED` | Adapter / `402`/`429` | No | Upstream API billing/credit quota exhausted; opens `open_quota`. |
-| `API_UPSTREAM_ERROR` | Adapter / `502` | Yes | Upstream `5xx`, network transport error, or a response without any answer text. |
+| `API_UPSTREAM_ERROR` | Adapter / `502` | Yes | Upstream `5xx`, network transport error, or a response without any answer text or a stated reason. |
 | `CIRCUIT_OPEN` | Pre-flight / `503` | No | Provider circuit breaker is currently open (`open_quota`, `open_infra`, or `open_auth`). |
 | `BUDGET_EXCEEDED` | Hook / `402` | No | `MAX_RUN_COST_USD`, `MAX_DAILY_COST_USD`, or `MAX_OUTPUT_TOKENS` safety cap exceeded. |
 | `SECRET_DETECTED` | Hook / `422` | No | Built-in `secret-guard` detected an API key or PEM private key in the prompt (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. |

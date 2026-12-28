@@ -40,10 +40,14 @@ const AUTH_ERROR_CODES = new Set<string>([
   ERROR_CODES.API_AUTH_INVALID,
 ]);
 
-/** Outcomes that say nothing about the provider's health: the owner stopped, or a setting is wrong. */
+/**
+ * Outcomes that say nothing bad about the provider's health: the owner stopped, a setting is
+ * wrong, or the model gave no answer because of the request's output limit or content.
+ */
 const NEUTRAL_ERROR_CODES = new Set<string>([
   ERROR_CODES.RUN_ABORTED,
   ERROR_CODES.CLI_MODEL_UNAVAILABLE,
+  ERROR_CODES.MODEL_NO_ANSWER,
 ]);
 
 const QUOTA_ERROR_CODES = new Set<string>([
@@ -396,8 +400,8 @@ export class ProviderCircuitBreaker {
 
   /**
    * Records a provider error according to the 3-way circuit classification:
-   * - `RUN_ABORTED` / `CLI_MODEL_UNAVAILABLE`: does not penalize the circuit (only releases
-   *   the probe lock).
+   * - `RUN_ABORTED` / `CLI_MODEL_UNAVAILABLE` / `MODEL_NO_ANSWER`: does not penalize the
+   *   circuit (only releases the probe lock).
    * - `CLI_SUBSCRIPTION_CAP` / `API_QUOTA_EXCEEDED`: opens `open_quota` immediately.
    * - `CLI_AUTH_EXPIRED` / `API_AUTH_INVALID`: opens `open_auth` immediately.
    * - Infra / timeout failures: increments `consecutiveFailures`; opens `open_infra`
