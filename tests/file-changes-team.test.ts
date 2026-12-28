@@ -77,6 +77,26 @@ describe('the plan', () => {
     expect(t.service.textOf(thread.id, 'src/total.js')).toContain('total = 1');
   });
 
+  it.each([
+    ['src/cart.js', 'grok'],
+    [null, 'claude'],
+  ])('that the owner gives to one agent goes to one that may change files, if it is about %s', async (file, agent) => {
+    const t = await bootChanges();
+    for (const id of ['claude', 'codex', 'antigravity'] as const) t.limit(id, { changes: false });
+    const thread = t.conversation({ planCheck: 'always' });
+    const files = file ? [file] : [];
+    t.h.script = (call) => {
+      if (call.phase === 'direct') return file ? `SOLO\n\n${cart(call)}` : 'SOLO';
+      return script(undefined, [part('s1', 'grok', files), part('s2', 'claude')])(call);
+    };
+    const run = await t.start(thread.id, 'collaborate');
+    await t.waitFor(() => t.server.engine.getPlanWaiting(thread.id), 'the plan');
+    await t.server.engine.decidePlan(run.id, { action: 'solo' });
+    expect((await t.finish(run.id)).status).toBe('completed');
+    expect(t.of('direct').map((call) => call.agent)).toEqual([agent]);
+    expect([...t.service.waiting(thread.id).keys()]).toEqual(files);
+  });
+
   it('gives a failed part with files to a stand-in that may change them', async () => {
     const t = await bootChanges();
     t.limit('antigravity', { changes: false });

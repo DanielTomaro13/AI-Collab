@@ -4838,10 +4838,17 @@ export class OrchestrationEngine {
         return this.finishStoppedTeam(handle);
       }
       if (outcome.by === 'user') {
+        const changesFiles = plan.subtasks.some((part) => part.files?.length);
         const edited = this.applyPlanEdits({ plan, dependencies, workItems }, outcome.decision);
         ({ dependencies, workItems, leftOut } = edited);
         plan = withoutAnswered(edited.plan, outcome.decision);
-        if (workItems.length === 0) plan = { ...plan, execution: 'solo', soloAgent: lead };
+        if (workItems.length === 0) {
+          // The plan was about files, so the one agent that is left should be able to change them.
+          const access = this.teamAccess(handle, participants);
+          const able = changesFiles ? participants.filter((id) => access[id]?.changes) : [];
+          const [soloAgent = lead] = able.includes(lead) ? [] : firstInLine(able, this.repo);
+          plan = { ...plan, execution: 'solo', soloAgent };
+        }
         this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
       }
       this.repo.updateRunStatus(handle.runId, 'running');
