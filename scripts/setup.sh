@@ -11,9 +11,9 @@ cd "${REPO_DIR}"
 
 echo "==> AI-Collab Setup"
 
-# 1. Verify Node.js >= 22.13.0
+# 1. Verify Node.js >= 22.16.0
 if ! command -v node >/dev/null 2>&1; then
-  echo "ERROR: Node.js is not installed. Install Node.js >= 22.13.0 (Node 25.x recommended)." >&2
+  echo "ERROR: Node.js is not installed. Install Node.js >= 22.16.0 (Node 25.x recommended)." >&2
   exit 1
 fi
 
@@ -23,8 +23,8 @@ NODE_MAJOR="${NODE_VER_CLEAN%%.*}"
 NODE_REST="${NODE_VER_CLEAN#*.}"
 NODE_MINOR="${NODE_REST%%.*}"
 
-if [ "${NODE_MAJOR}" -lt 22 ] || { [ "${NODE_MAJOR}" -eq 22 ] && [ "${NODE_MINOR}" -lt 13 ]; }; then
-  echo "ERROR: Node.js ${NODE_VER_RAW} is too old. AI-Collab requires >= v22.13.0." >&2
+if [ "${NODE_MAJOR}" -lt 22 ] || { [ "${NODE_MAJOR}" -eq 22 ] && [ "${NODE_MINOR}" -lt 16 ]; }; then
+  echo "ERROR: Node.js ${NODE_VER_RAW} is too old. AI-Collab requires >= v22.16.0." >&2
   exit 1
 fi
 echo "[ok] Node.js ${NODE_VER_RAW}"

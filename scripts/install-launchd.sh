@@ -182,14 +182,14 @@ if [ -z "${NODE_BIN}" ] || [ ! -x "${NODE_BIN}" ]; then
   exit 1
 fi
 
-# Verify Node >= 22.13.0
+# Verify Node >= 22.16.0
 NODE_VER_RAW="$("${NODE_BIN}" -v)"
 NODE_VER_CLEAN="${NODE_VER_RAW#v}"
 NODE_MAJOR="${NODE_VER_CLEAN%%.*}"
 NODE_REST="${NODE_VER_CLEAN#*.}"
 NODE_MINOR="${NODE_REST%%.*}"
-if [ "${NODE_MAJOR}" -lt 22 ] || { [ "${NODE_MAJOR}" -eq 22 ] && [ "${NODE_MINOR}" -lt 13 ]; }; then
-  echo "ERROR: Node.js ${NODE_VER_RAW} is too old. AI-Collab requires >= v22.13.0." >&2
+if [ "${NODE_MAJOR}" -lt 22 ] || { [ "${NODE_MAJOR}" -eq 22 ] && [ "${NODE_MINOR}" -lt 16 ]; }; then
+  echo "ERROR: Node.js ${NODE_VER_RAW} is too old. AI-Collab requires >= v22.16.0." >&2
   exit 1
 fi
 echo "[ok] Stable Node ${NODE_VER_RAW} @ ${NODE_BIN}"
