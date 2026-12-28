@@ -83,6 +83,7 @@ export const ROUND_KINDS = [
   'relay_step',
   'team_plan',
   'subtask',
+  'team_answer',
   'team_review',
   'team_revision',
   'team_converge',
@@ -106,6 +107,7 @@ export const MESSAGE_KINDS = [
   'synthesis',
   'relay_step',
   'subtask',
+  'team_answer',
   'team_review',
   'team_revision',
   'team_converge',
@@ -313,6 +315,17 @@ export const TeamPlanSchema = z.object({
   successCriteria: z.array(z.string().min(1).max(300)).max(8).default([]),
   subtasks: z.array(TeamPlanSubtaskSchema).max(8).default([]),
   sharedArtifactOutline: z.array(z.string().min(1).max(200)).max(12).default([]),
+  /** What the lead would like the owner to settle first, and what the team assumes without an answer. */
+  questions: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(64),
+        question: z.string().min(1).max(300),
+        assumption: z.string().max(300).default(''),
+      }),
+    )
+    .max(3)
+    .optional(),
 });
 export type TeamPlan = z.infer<typeof TeamPlanSchema>;
 
@@ -548,6 +561,7 @@ export interface ThreadSSEEvent {
     | 'team.subtask.started'
     | 'team.subtask.done'
     | 'team.subtask.reassigned'
+    | 'team.question'
     | 'team.review'
     | 'team.converged'
     | 'sync_required';
@@ -563,6 +577,8 @@ export const PlanDecisionSchema = z.object({
   owners: z.record(z.string().min(1).max(64), ProviderIdSchema).optional(),
   /** Subtask ids to leave out. */
   remove: z.array(z.string().min(1).max(64)).max(8).optional(),
+  /** The owner's answers by the id of the plan's question. */
+  answers: z.record(z.string().min(1).max(64), z.string().trim().max(1000)).optional(),
   /** Passed to every agent as a note from the user. */
   note: z.string().trim().max(4000).optional(),
 });
