@@ -287,8 +287,7 @@ export class FileChanges implements ChangeService {
       if (isUnfinished(set)) throw this.notFinished(set);
       if (set.status !== 'open') throw outdated([], 'These changes were put back already.');
       this.assertMayWrite(set);
-      const files = this.chosen(setId, wanted);
-      await this.assertFits(set, files);
+      const files = await this.assertFits(set, this.chosen(setId, wanted));
       const job: SwapJob = {
         folder: set.folderPath, setId, direction: 'apply', steps: files, madeFolders: [], plainDisk: false,
       };
@@ -315,9 +314,10 @@ export class FileChanges implements ChangeService {
         throw outdated([], `This can only be undone for ${CHANGE_LIMITS.keepDays} days.`);
       }
       this.assertMayWrite(set);
-      const files = this.store.files(setId);
+      const reals = await this.readAll(set.folderPath, this.store.files(setId));
+      const files = asTheyAre(reals);
       const changed: FileProblem[] = [];
-      for (const [file, real] of await this.readAll(set.folderPath, files)) {
+      for (const [file, real] of reals) {
         if (real.found === 'refused') changed.push({ path: file.path, why: real.why });
         else if ((real.found === 'text' ? real.text : null) !== file.after) changed.push({ path: file.path, why: 'changed_since' });
       }
@@ -332,6 +332,7 @@ export class FileChanges implements ChangeService {
         if (now?.status !== 'applied') throw gone();
         this.assertMayWrite(now);
         this.store.saveSet({ ...now, status: 'undoing', madeFolders, plainDisk: false, note: null });
+        this.saveModes(setId, files);
       });
       this.tell(set.threadId);
       await this.write({ ...job, madeFolders });
@@ -362,8 +363,11 @@ export class FileChanges implements ChangeService {
     return [...files.values()];
   }
 
-  /** Looks at the rules and the real files. When something is in the way, the waiting changes are renewed first. */
-  private async assertFits(set: StoredSet, files: readonly StoredFile[]): Promise<void> {
+  /**
+   * Looks at the rules and the real files. When something is in the way, the waiting changes are
+   * renewed first. Returns the files as they are to be written.
+   */
+  private async assertFits(set: StoredSet, files: readonly StoredFile[]): Promise<StoredFile[]> {
     const wrong: FileProblem[] = [];
     const lists = new Map<string, Promise<string[]>>();
     const added = new Map<string, string>();
@@ -387,12 +391,13 @@ export class FileChanges implements ChangeService {
       throw outdated(wrong);
     }
 
-    const different = [...(await this.readAll(set.folderPath, files))].filter(
+    const reals = await this.readAll(set.folderPath, files);
+    const different = [...reals].filter(
       ([file, real]) => real.found === 'refused' || (real.found === 'text' ? real.text : null) !== file.before,
     );
     // With its disk gone, no file can be read. That says nothing about the changes.
     this.assertMayWrite(set);
-    if (different.length === 0) return;
+    if (different.length === 0) return asTheyAre(reals);
     const lasting = different.filter(([, real]) => real.found !== 'refused' || !passing(real.why));
     this.saveRenewed(set.id, new Map(lasting.map(([file, real]) => [file.path, real])));
     throw outdated(different.map(([file, real]) => this.nowOf(set.id, file.path, real)));
@@ -419,9 +424,14 @@ export class FileChanges implements ChangeService {
     return made;
   }
 
+  private saveModes(setId: string, files: readonly StoredFile[]): void {
+    for (const { path: name, mode } of files) this.store.saveMode(setId, name, mode);
+  }
+
   /** From here on the set holds only the files that are written. The others wait in a set of their own. */
   private beginApply(set: StoredSet, files: readonly StoredFile[], madeFolders: string[]): void {
     this.store.saveSet({ ...set, status: 'applying', madeFolders, plainDisk: false, note: null, decidedAt: Date.now() });
+    this.saveModes(set.id, files);
     const chosen = new Set(files.map((file) => file.path));
     const others = this.store.infos(set.id).filter((file) => !chosen.has(file.path));
     if (others.length === 0) return;
@@ -706,6 +716,14 @@ export class FileChanges implements ChangeService {
 
 function withoutCopy(problem: CopyProblem): ChangeRun {
   return { ...NO_COPY, problem };
+}
+
+/**
+ * The files with the permissions they have now. The owner may have changed those since the change was
+ * suggested, and a file that is gone after this is made again with what is saved here.
+ */
+function asTheyAre(reals: ReadonlyMap<StoredFile, RealFile>): StoredFile[] {
+  return [...reals].map(([file, real]) => (real.found === 'text' ? { ...file, mode: real.mode } : file));
 }
 
 /**

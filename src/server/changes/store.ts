@@ -208,6 +208,10 @@ export class ChangeStore {
     );
   }
 
+  saveMode(setId: string, path: string, mode: number | null): void {
+    this.db.run('UPDATE changed_files SET mode = ? WHERE set_id = ? AND path = ?', mode, setId, path);
+  }
+
   dropFile(setId: string, path: string): void {
     this.db.run('DELETE FROM changed_files WHERE set_id = ? AND path = ?', setId, path);
   }

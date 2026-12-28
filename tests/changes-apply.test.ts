@@ -431,6 +431,27 @@ describe('undoing', () => {
     expect(c.service.listApplied()).toEqual([]);
   });
 
+  it('gives back the permissions that a deleted file had when the owner said yes', async () => {
+    const old = path.join(shop.path, 'old.html');
+    const mode = (file: string): number => fs.statSync(file).mode & 0o777;
+    const set = await waitingSet();
+    fs.chmodSync(old, 0o600);
+    await c.service.apply(set.id, good(c, set));
+    const added = path.join(shop.path, 'lib/deep/new.js');
+    fs.chmodSync(added, 0o700);
+    const { unlinkSync } = fs;
+    vi.spyOn(fs, 'unlinkSync').mockImplementation((file) => {
+      unlinkSync(file);
+      if (file === added) throw full();
+    });
+    expect(await refusal(c.service.undo(set.id))).toEqual({ code: 'CHANGES_CLOSED' });
+    vi.restoreAllMocks();
+    expect(folder()).toEqual(AFTER);
+    expect(mode(added)).toBe(0o700);
+    await c.service.undo(set.id);
+    expect(mode(old)).toBe(0o600);
+  });
+
   it('does it once, however often it is asked for', async () => {
     const set = await applied();
     const [a, b] = await Promise.all([c.service.undo(set.id), c.service.undo(set.id)]);
