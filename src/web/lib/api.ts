@@ -638,6 +638,8 @@ export interface ThreadEventStreamOptions {
 const STALE_THRESHOLD_MS = 35_000;
 const VISIBILITY_STALE_MS = 20_000;
 const CONNECT_TIMEOUT_MS = 8_000;
+/** Longer than the pause between two heartbeats, for a relay that holds back an empty stream. */
+const PATIENT_CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 4_500;
 
 /** What is behind a lost stream: a hiccup, a Mac that does not answer, or a device it signed out. */
@@ -667,6 +669,7 @@ export class ThreadEventStream {
   private closed = false;
   private reconnectTimer: number | null = null;
   private connectTimer: number | null = null;
+  private connectTimeoutMs = CONNECT_TIMEOUT_MS;
   private stalenessTimer: number | null = null;
   private retryDelayMs = 1000;
   private state: ConnectionState = 'reconnecting';
@@ -737,7 +740,7 @@ export class ThreadEventStream {
     };
 
     // Safari can leave a request to a sleeping Mac open for minutes without an error.
-    this.connectTimer = window.setTimeout(drop, CONNECT_TIMEOUT_MS);
+    this.connectTimer = window.setTimeout(drop, this.connectTimeoutMs);
 
     es.onopen = () => {
       if (this.closed || this.source !== es) return;
@@ -838,6 +841,8 @@ export class ThreadEventStream {
     if (found === 'unreachable') {
       this.setState(navigator.onLine === false ? 'offline' : 'unreachable');
     }
+
+    this.connectTimeoutMs = found === 'ok' ? PATIENT_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
 
     this.clearTimers();
     const delay = this.retryDelayMs;

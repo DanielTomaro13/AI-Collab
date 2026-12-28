@@ -140,6 +140,16 @@ describe('ThreadEventStream', () => {
     expect(states.at(-1)).toBe('unreachable');
   });
 
+  it('waits longer for the stream when the Mac does answer other requests', async () => {
+    openStream();
+    await vi.advanceTimersByTimeAsync(9_500);
+    const second = FakeEventSource.last;
+    expect(FakeEventSource.all).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    second.open();
+    expect(states).toEqual(['connected']);
+  });
+
   it('says that the Mac cannot be reached until it can, not something new with every try', async () => {
     answers['/api/health'] = noAnswer;
     openStream();
