@@ -31,10 +31,12 @@ import {
   type SteerTarget,
   type SynthesisVerdict,
   type TeamPlan,
+  type TeamPlanSubtask,
   type TeamReview,
   type ThreadRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import type { WorkShare } from '../../shared/workload.js';
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -55,7 +57,7 @@ import {
   truncateHeadTail,
 } from './context-budget.js';
 import type { ThreadEventBus } from './event-bus.js';
-import { pickLead } from './lead.js';
+import { firstInLine, pickLead, shareOf, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
   PROMPT_BUNDLE_VERSION,
@@ -101,6 +103,8 @@ import {
   fitTexts,
   formatReview,
   formatTeamGoal,
+  maxTeamParts,
+  moveExtraParts,
   resolveDependencies,
   runInDependencyOrder,
   sectionsNamedIn,
@@ -131,7 +135,6 @@ const UNCONFIGURED_ERROR_CODES = new Set<string>([
 ]);
 
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
-const MAX_COLLAB_WORK_ITEMS = 3;
 /** Subtasks stop waiting for their inputs after this many wall-clock timeouts. */
 const MAX_DEPENDENCY_WAIT_TURNS = 2;
 /** Share of the context budget that earlier turns keep when drafts would otherwise fill it. */
@@ -177,6 +180,11 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
   return `${item.subtaskId} "${item.title}" (${PROVIDER_DISPLAY_NAMES[item.owner]}): ${why}`;
+}
+
+function joinNames(agents: readonly ProviderId[]): string {
+  const names = agents.map((id) => PROVIDER_DISPLAY_NAMES[id]);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
 }
 
 /** Subtasks the planner wrote, including any that were unusable and left out of the plan. */
@@ -3364,7 +3372,7 @@ export class OrchestrationEngine {
   }
 
   private fallbackTeamPlan(participants: readonly ProviderId[], prompt: string): TeamPlan {
-    const agents = participants.slice(0, MAX_COLLAB_WORK_ITEMS);
+    const agents = participants.slice(0, maxTeamParts(participants.length));
     return {
       goal: prompt.slice(0, 240) || 'Collaborative answer',
       execution: agents.length <= 1 ? 'solo' : 'team',
@@ -3381,6 +3389,180 @@ export class OrchestrationEngine {
       })),
       sharedArtifactOutline: agents.map((owner) => `${PROVIDER_DISPLAY_NAMES[owner]} contribution`),
     };
+  }
+
+  private publishNotice(run: RunRef, message: string): void {
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'run.notice',
+      payload: { message },
+    });
+  }
+
+  private openTeamRound(
+    handle: ActiveRunHandle,
+    roundIndex: number,
+    roundKind: RoundKind,
+    facts: Record<string, unknown> = {},
+  ): RunRoundRecord {
+    const { runId, threadId } = handle;
+    const round = this.repo.createRound({ runId, roundIndex, roundKind, status: 'running' });
+    this.repo.updateRunStatus(runId, 'running', { currentRound: roundIndex });
+    this.eventBus.publish({ threadId, runId, type: 'round.started', payload: { round, ...facts } });
+    return round;
+  }
+
+  private closeTeamRound(
+    handle: ActiveRunHandle,
+    round: RunRoundRecord,
+    status: 'completed' | 'failed' | 'aborted',
+  ): void {
+    const { id: roundId, roundIndex, roundKind } = round;
+    this.repo.updateRoundStatus(roundId, status);
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'round.completed',
+      payload: { roundId, roundIndex, roundKind, status },
+    });
+  }
+
+  private async finishStoppedTeam(handle: ActiveRunHandle, round?: RunRoundRecord): Promise<void> {
+    if (round) this.closeTeamRound(handle, round, 'aborted');
+    await this.finalizeRunAndPostProcess(handle, 'aborted', {
+      errorCode: ERROR_CODES.RUN_ABORTED,
+      errorMessage: handle.stopReason ?? 'Run aborted by user',
+    });
+  }
+
+  /**
+   * Has the plan written. When the lead cannot do it one other agent is asked, who then leads the
+   * team, so a single unavailable agent does not cost the run its plan.
+   */
+  private async writeTeamPlan(
+    handle: ActiveRunHandle,
+    thread: ThreadRecord,
+    round: RunRoundRecord,
+    participants: readonly ProviderId[],
+  ): Promise<{ lead: ProviderId; outcome: AgentStreamOutcome; failed: ProviderId[] }> {
+    const nonce = generateNonce();
+    const assembled = this.buildContextForThread(
+      thread,
+      handle.triggerPrompt,
+      handle.runId,
+      undefined,
+      nonce,
+    );
+    handle.needsCompaction = assembled.needsCompaction;
+    const guardedPrior = handle.priorAnswerContext
+      ? applySecretGuardToStoredText(handle.priorAnswerContext, this.config.secretGuardMode).text
+      : '';
+    const priorBlock = guardedPrior ? fenceWithNonce('shared_artifact', nonce, guardedPrior) : '';
+    const { signal } = handle.abortController;
+
+    const attempt = (lead: ProviderId): Promise<AgentStreamOutcome> => {
+      const message = this.repo.createMessage({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'team_plan',
+        agentId: lead,
+        transportMode: this.adapters.getConfiguredTransport(lead),
+        modelId: this.adapters.getCapabilities(lead).models[handle.quality],
+        status: 'streaming',
+      });
+      return this.streamMessageWithAdapter({
+        handle,
+        runId: handle.runId,
+        threadId: handle.threadId,
+        roundId: round.id,
+        roundIndex: round.roundIndex,
+        roundKind: 'team_plan',
+        message,
+        agentId: lead,
+        quality: handle.quality,
+        systemPrompt: buildTeamPlanSystemPrompt({
+          lead,
+          participants,
+          nonce,
+          access: this.teamAccess(handle.runId, participants),
+          allowSolo: handle.routeDecision?.source === 'llm',
+          maxParts: maxTeamParts(participants.length),
+          shares: Object.fromEntries(participants.map((id) => [id, shareOf(id, this.repo)])),
+        }),
+        prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
+        attachments: handle.attachments,
+        signal,
+        tracer: handle.tracer,
+      });
+    };
+
+    const lead = pickLead(participants, this.repo);
+    const outcome = await attempt(lead);
+    const isFinal = outcome.ok || outcome.aborted || signal.aborted;
+    if (isFinal || outcome.errorCode === ERROR_CODES.BUDGET_EXCEEDED) return { lead, outcome, failed: [] };
+    const others = await this.usableAgents(participants.filter((id) => id !== lead));
+    if (others.length === 0 || signal.aborted) return { lead, outcome, failed: [] };
+
+    const standIn = pickLead(others, this.repo);
+    handle.degraded = true;
+    this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: standIn });
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'run.degraded',
+      payload: {
+        reason: 'plan_fallback',
+        failedAgent: lead,
+        fallbackAgent: standIn,
+        message: `${PROVIDER_DISPLAY_NAMES[lead]} could not make the plan, so ${PROVIDER_DISPLAY_NAMES[standIn]} leads the team.`,
+      },
+    });
+    return { lead: standIn, outcome: await attempt(standIn), failed: [lead] };
+  }
+
+  /** Keeps agents that should do less at one part, and tells the user which parts moved. */
+  private spreadParts(
+    run: RunRef,
+    subtasks: TeamPlanSubtask[],
+    participants: readonly ProviderId[],
+  ): TeamPlanSubtask[] {
+    const withShare = (share: WorkShare) => participants.filter((id) => shareOf(id, this.repo) === share);
+    const access = this.teamAccess(run.runId, participants);
+    const { subtasks: next, moved } = moveExtraParts(subtasks, {
+      spared: withShare('less'),
+      takers: [...withShare('more'), ...withShare('normal')],
+      canReplace: (taker, owner) =>
+        (!access[owner]?.web || Boolean(access[taker]?.web)) &&
+        (!access[owner]?.files || Boolean(access[taker]?.files)),
+    });
+    for (const from of new Set(moved.map((m) => m.from))) {
+      const changes = moved
+        .filter((m) => m.from === from)
+        .map((m) => `${PROVIDER_DISPLAY_NAMES[m.to]} does "${m.title}"`);
+      this.publishNotice(run, `${whyLess(from, this.repo)}, so ${changes.join(' and ')} instead.`);
+    }
+    return next;
+  }
+
+  /** The lead writes the plan and the final answer, so only the others can be without work. */
+  private announceIdleAgents(
+    run: RunRef,
+    participants: readonly ProviderId[],
+    lead: ProviderId,
+    items: readonly WorkItemRecord[],
+  ): void {
+    const owners = new Set(items.map((item) => item.owner));
+    const idle = participants.filter((id) => id !== lead && !owners.has(id));
+    if (idle.length === 0) return;
+    this.publishNotice(
+      run,
+      owners.size === 1
+        ? `This plan has no part for ${joinNames(idle)}, who will check the work instead.`
+        : `This plan has no part for ${joinNames(idle)}. The others share the work.`,
+    );
   }
 
   /** The agents that can take a turn now, in the given order. */
@@ -3900,79 +4082,16 @@ export class OrchestrationEngine {
       return;
     }
 
-    const lead = pickLead(participants, this.repo);
-    this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: lead, currentRound: 1 });
-
-    const planRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: 1,
-      roundKind: 'team_plan',
-      status: 'running',
+    this.repo.updateRunStatus(handle.runId, 'running', {
+      moderatorAgent: pickLead(participants, this.repo),
     });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      payload: { round: planRound },
-    });
-
-    const planNonce = generateNonce();
-    const assembled = this.buildContextForThread(
-      thread,
-      handle.triggerPrompt,
-      handle.runId,
-      undefined,
-      planNonce,
-    );
-    handle.needsCompaction = assembled.needsCompaction;
-    const guardedPrior = handle.priorAnswerContext
-      ? applySecretGuardToStoredText(handle.priorAnswerContext, this.config.secretGuardMode).text
-      : '';
-    const priorBlock = guardedPrior ? fenceWithNonce('shared_artifact', planNonce, guardedPrior) : '';
-
-    const planMsg = this.repo.createMessage({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      roundId: planRound.id,
-      role: 'assistant',
-      kind: 'team_plan',
-      agentId: lead,
-      transportMode: this.adapters.getConfiguredTransport(lead),
-      modelId: this.adapters.getCapabilities(lead).models[handle.quality],
-      status: 'streaming',
-    });
-
-    const planOutcome = await this.streamMessageWithAdapter({
-      handle,
-      runId: handle.runId,
-      threadId: handle.threadId,
-      roundId: planRound.id,
-      roundIndex: 1,
-      roundKind: 'team_plan',
-      message: planMsg,
-      agentId: lead,
-      quality: handle.quality,
-      systemPrompt: buildTeamPlanSystemPrompt({
-        lead,
-        participants,
-        nonce: planNonce,
-        access: this.teamAccess(handle.runId, participants),
-        allowSolo: handle.routeDecision?.source === 'llm',
-      }),
-      prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
-      attachments: handle.attachments,
-      signal: handle.abortController.signal,
-      tracer: handle.tracer,
-    });
-
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(planRound.id, 'aborted');
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    const planRound = this.openTeamRound(handle, 1, 'team_plan');
+    const {
+      lead,
+      outcome: planOutcome,
+      failed: failedPlanners,
+    } = await this.writeTeamPlan(handle, thread, planRound, participants);
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, planRound);
 
     const extractedPlan = extractFencedTrailer(planOutcome.rawText, 'ai-collab-plan', TeamPlanSchema);
     let plan: TeamPlan =
@@ -3989,26 +4108,23 @@ export class OrchestrationEngine {
         owner: allowed.has(st.owner) ? st.owner : lead,
       })),
     };
-    if (plan.subtasks.length > MAX_COLLAB_WORK_ITEMS) {
-      plan = { ...plan, subtasks: plan.subtasks.slice(0, MAX_COLLAB_WORK_ITEMS) };
+    const maxParts = maxTeamParts(participants.length);
+    if (plan.subtasks.length > maxParts) {
+      plan = { ...plan, subtasks: plan.subtasks.slice(0, maxParts) };
       handle.degraded = true;
     }
     if (plan.execution === 'team' && plan.subtasks.length === 0) {
       const { subtasks } = this.fallbackTeamPlan(participants, handle.triggerPrompt);
       plan = { ...plan, subtasks };
     }
+    if (plan.execution === 'team' && participants.length > 1) {
+      plan = { ...plan, subtasks: this.spreadParts(handle, plan.subtasks, participants) };
+    }
     let dependencies = resolveDependencies(withUniqueIds(plan.subtasks));
     plan = { ...plan, subtasks: dependencies.subtasks };
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
-    const planRoundStatus = planOutcome.ok ? 'completed' : 'failed';
-    this.repo.updateRoundStatus(planRound.id, planRoundStatus);
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: { roundId: planRound.id, roundIndex: 1, roundKind: 'team_plan', status: planRoundStatus },
-    });
+    this.closeTeamRound(handle, planRound, planOutcome.ok ? 'completed' : 'failed');
 
     let workItems: WorkItemRecord[] = [];
     let leftOut: string[] = [];
@@ -4038,24 +4154,16 @@ export class OrchestrationEngine {
 
     const isTeam = () => plan.execution === 'team' && participants.length > 1 && workItems.length > 0;
     if (isTeam() && dependencies.dropped.length > 0) {
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'run.notice',
-        payload: {
-          message: `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
-        },
-      });
+      this.publishNotice(
+        handle,
+        `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
+      );
     }
     if (isTeam() && this.shouldCheckPlan(handle, thread)) {
       const outcome = await this.waitForPlanAnswer(handle, plan, workItems, participants);
       if (outcome.by === 'stopped' || handle.abortController.signal.aborted) {
         for (const item of workItems) this.repo.updateWorkItem(item.id, { status: 'skipped' });
-        await this.finalizeRunAndPostProcess(handle, 'aborted', {
-          errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
-        });
-        return;
+        return this.finishStoppedTeam(handle);
       }
       if (outcome.by === 'user') {
         const edited = this.applyPlanEdits({ plan, dependencies, workItems }, outcome.decision);
@@ -4116,12 +4224,7 @@ export class OrchestrationEngine {
         tracer: handle.tracer,
       });
       if (handle.abortController.signal.aborted || soloOutcome.aborted) {
-        this.repo.updateRoundStatus(soloRound.id, 'aborted');
-        await this.finalizeRunAndPostProcess(handle, 'aborted', {
-          errorCode: ERROR_CODES.RUN_ABORTED,
-          errorMessage: handle.stopReason ?? 'Run aborted by user',
-        });
-        return;
+        return this.finishStoppedTeam(handle, soloRound);
       }
       this.repo.updateRoundStatus(soloRound.id, soloOutcome.ok ? 'completed' : 'failed');
       if (!soloOutcome.ok) {
@@ -4138,22 +4241,14 @@ export class OrchestrationEngine {
       return;
     }
 
+    this.announceIdleAgents(handle, participants, lead, workItems);
+
     // Phase 2 — specialists: independent subtasks overlap, dependent ones wait for their inputs
     handle.phase = 'specialists';
     handle.waitingSubtasks = workItems.length;
-    const specRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: 2,
-      roundKind: 'subtask',
-      status: 'running',
-    });
-    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 2 });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      payload: { round: specRound },
-    });
+    const specRound = this.openTeamRound(handle, 2, 'subtask');
+    // Later rounds are counted as they come, because not every run has all of them.
+    let nextRound = 3;
 
     const work: TeamWork = { plan, items: workItems, leftOut };
     const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs;
@@ -4229,7 +4324,7 @@ export class OrchestrationEngine {
     const runSubtask = async (index: number, owner: ProviderId): Promise<SpecialistResult> => {
       const result = await runWorkItem(workItems[index]!, owner, {
         roundId: specRound.id,
-        roundIndex: 2,
+        roundIndex: specRound.roundIndex,
         ...inputsFor(index),
       });
       results[index] = result;
@@ -4237,7 +4332,12 @@ export class OrchestrationEngine {
     };
 
     const reassigned = new Set<number>();
-    const failedAgents = new Set<ProviderId>();
+    const failedAgents = new Set<ProviderId>(failedPlanners);
+    /** The lead takes a failed part over, unless others are to do more of the work. */
+    const pickReplacement = (able: readonly ProviderId[]): ProviderId | undefined => {
+      const willing = firstInLine(able, this.repo);
+      return willing.includes(lead) ? lead : willing[0];
+    };
     const reassign = (
       index: number,
       from: ProviderId,
@@ -4283,56 +4383,31 @@ export class OrchestrationEngine {
         const failedOwners = new Set(
           results.flatMap((r) => (r && !r.ok ? [r.item.owner] : [])),
         );
-        const candidates = participants.filter((p) => !failedOwners.has(p));
-        const target = candidates.includes(lead) ? lead : candidates[0];
-        if (target) await reassign(index, item.owner, target);
+        const target = pickReplacement(participants.filter((p) => !failedOwners.has(p)));
+        if (target) await reassign(index, result.item.owner, target);
       },
     });
 
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(specRound.id, 'aborted');
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
 
     const deliverable = () => results.filter((r): r is SpecialistResult => r !== null && r.ok);
     const survivors = deliverable();
     if (survivors.length > 0 && survivors.length < results.length) {
       handle.degraded = true;
-      const fastest = [...survivors].sort((a, b) => a.latencyMs - b.latencyMs)[0]!;
-      const leadSurvived = survivors.some((s) => s.item.owner === lead);
+      const fastestFirst = [...survivors].sort((a, b) => a.latencyMs - b.latencyMs);
+      const able = dedupeProviders(fastestFirst.map((s) => s.item.owner));
       for (const [index, failed] of results.entries()) {
         if (!failed || failed.ok || reassigned.has(index)) continue;
         const from = failed.item.owner;
-        await reassign(index, from, leadSurvived && from !== lead ? lead : fastest.item.owner);
+        const others = able.filter((id) => id !== from);
+        await reassign(index, from, pickReplacement(others) ?? from);
       }
     }
 
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(specRound.id, 'aborted');
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
 
     const completedSpecialists = deliverable();
-    this.repo.updateRoundStatus(specRound.id, completedSpecialists.length > 0 ? 'completed' : 'failed');
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: {
-        roundId: specRound.id,
-        roundIndex: 2,
-        roundKind: 'subtask',
-        status: completedSpecialists.length > 0 ? 'completed' : 'failed',
-      },
-    });
+    this.closeTeamRound(handle, specRound, completedSpecialists.length > 0 ? 'completed' : 'failed');
 
     if (completedSpecialists.length === 0) {
       await this.finalizeRunAndPostProcess(handle, 'failed', {
@@ -4348,19 +4423,7 @@ export class OrchestrationEngine {
     let artifact = assembleArtifact(completedSpecialists, []);
     this.repo.updateRunArtifact(handle.runId, artifact);
 
-    const reviewRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: 3,
-      roundKind: 'team_review',
-      status: 'running',
-    });
-    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 3 });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      payload: { round: reviewRound },
-    });
+    const reviewRound = this.openTeamRound(handle, nextRound++, 'team_review');
 
     const authors = [...new Set(completedSpecialists.map((r) => r.item.owner))];
     const teammates = participants.filter((id) => !authors.includes(id) && !failedAgents.has(id));
@@ -4384,7 +4447,7 @@ export class OrchestrationEngine {
           runId: handle.runId,
           threadId: handle.threadId,
           roundId: reviewRound.id,
-          roundIndex: 3,
+          roundIndex: reviewRound.roundIndex,
           roundKind: 'team_review',
           message: msg,
           agentId,
@@ -4407,25 +4470,7 @@ export class OrchestrationEngine {
       }),
     );
 
-    if (handle.abortController.signal.aborted) {
-      this.repo.updateRoundStatus(reviewRound.id, 'aborted');
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.completed',
-        payload: {
-          roundId: reviewRound.id,
-          roundIndex: 3,
-          roundKind: 'team_review',
-          status: 'aborted',
-        },
-      });
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, reviewRound);
 
     const parsedReviews = reviewOutcomes
       .map((r) => r.review)
@@ -4445,14 +4490,7 @@ export class OrchestrationEngine {
     if (reviewFailed || reviewOutcomes.some((r) => !r.ok || r.review === null)) {
       handle.degraded = true;
     }
-    const reviewRoundStatus = reviewFailed ? 'failed' : 'completed';
-    this.repo.updateRoundStatus(reviewRound.id, reviewRoundStatus);
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: { roundId: reviewRound.id, roundIndex: 3, roundKind: 'team_review', status: reviewRoundStatus },
-    });
+    this.closeTeamRound(handle, reviewRound, reviewFailed ? 'failed' : 'completed');
     this.eventBus.publish({
       threadId: handle.threadId,
       runId: handle.runId,
@@ -4484,19 +4522,7 @@ export class OrchestrationEngine {
       const targets = results.flatMap((r, index) =>
         r?.ok && (wanted.size === 0 || wanted.has(r.item.id)) ? [index] : [],
       );
-      const revisionRound = this.repo.createRound({
-        runId: handle.runId,
-        roundIndex: 4,
-        roundKind: 'team_revision',
-        status: 'running',
-      });
-      this.repo.updateRunStatus(handle.runId, 'running', { currentRound: 4 });
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.started',
-        payload: { round: revisionRound },
-      });
+      const revisionRound = this.openTeamRound(handle, nextRound++, 'team_revision');
       // A revised section may be the input of another one, so the order still holds here.
       await runInDependencyOrder({
         inputs: targets.map((index) =>
@@ -4509,7 +4535,7 @@ export class OrchestrationEngine {
           const current = results[index]!;
           const revised = await runWorkItem(current.item, current.item.owner, {
             roundId: revisionRound.id,
-            roundIndex: 4,
+            roundIndex: revisionRound.roundIndex,
             ...inputsFor(index),
             revision: { draft: current, reviews, patches },
           });
@@ -4523,46 +4549,18 @@ export class OrchestrationEngine {
       openPatches = patches.filter((p) => p.itemId === null || !rewritten.has(p.itemId));
       artifact = assembleArtifact(deliverable(), openPatches);
       this.repo.updateRunArtifact(handle.runId, artifact);
-      const revisionStatus = handle.abortController.signal.aborted ? 'aborted' : 'completed';
-      this.repo.updateRoundStatus(revisionRound.id, revisionStatus);
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.completed',
-        payload: {
-          roundId: revisionRound.id,
-          roundIndex: 4,
-          roundKind: 'team_revision',
-          status: revisionStatus,
-        },
-      });
+      const { aborted } = handle.abortController.signal;
+      this.closeTeamRound(handle, revisionRound, aborted ? 'aborted' : 'completed');
     }
 
-    if (handle.abortController.signal.aborted) {
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
-    }
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle);
 
     // Phase 4 — converge
     handle.phase = 'converge';
     this.announceCollaborateSteers(handle, 'converge');
-    const convergeRoundIndex = revise ? 5 : 4;
-    const convergeRound = this.repo.createRound({
-      runId: handle.runId,
-      roundIndex: convergeRoundIndex,
-      roundKind: 'team_converge',
-      status: 'running',
-    });
-    this.repo.updateRunStatus(handle.runId, 'running', { currentRound: convergeRoundIndex });
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.started',
-      // A later retry of the final answer reads from here whether the rest of the team's work was whole.
-      payload: { round: convergeRound, degraded: handle.degraded },
+    // A later retry of the final answer reads `degraded` to see whether the rest of the work was whole.
+    const convergeRound = this.openTeamRound(handle, nextRound++, 'team_converge', {
+      degraded: handle.degraded,
     });
 
     // Agents that failed earlier in the run are asked last.
@@ -4587,37 +4585,10 @@ export class OrchestrationEngine {
     if (convergeOutcome.agentId !== lead) handle.degraded = true;
 
     if (handle.abortController.signal.aborted || convergeOutcome.aborted) {
-      this.repo.updateRoundStatus(convergeRound.id, 'aborted');
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'round.completed',
-        payload: {
-          roundId: convergeRound.id,
-          roundIndex: convergeRoundIndex,
-          roundKind: 'team_converge',
-          status: 'aborted',
-        },
-      });
-      await this.finalizeRunAndPostProcess(handle, 'aborted', {
-        errorCode: ERROR_CODES.RUN_ABORTED,
-        errorMessage: handle.stopReason ?? 'Run aborted by user',
-      });
-      return;
+      return this.finishStoppedTeam(handle, convergeRound);
     }
 
-    this.repo.updateRoundStatus(convergeRound.id, convergeOutcome.ok ? 'completed' : 'failed');
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'round.completed',
-      payload: {
-        roundId: convergeRound.id,
-        roundIndex: convergeRoundIndex,
-        roundKind: 'team_converge',
-        status: convergeOutcome.ok ? 'completed' : 'failed',
-      },
-    });
+    this.closeTeamRound(handle, convergeRound, convergeOutcome.ok ? 'completed' : 'failed');
 
     if (!convergeOutcome.ok) {
       handle.degraded = true;
@@ -6330,7 +6301,9 @@ export class OrchestrationEngine {
       }
     }
     const removed = all.filter((item) => item.status === 'skipped');
-    const written = parseTeamPlanSafe(messages.find((m) => m.kind === 'team_plan')?.parsedVerdictJson);
+    const written = parseTeamPlanSafe(
+      messages.find((m) => m.kind === 'team_plan' && m.status === 'completed')?.parsedVerdictJson,
+    );
     const reviewed = items.flatMap((item) => (drafts.get(item.id) ?? sections.get(item.id))?.item ?? []);
     return {
       plan,
@@ -6339,7 +6312,7 @@ export class OrchestrationEngine {
       unavailable: (subtaskId) =>
         written
           ? unavailableInputs(
-              { ...written, subtasks: written.subtasks.slice(0, MAX_COLLAB_WORK_ITEMS) },
+              { ...written, subtasks: written.subtasks.slice(0, maxTeamParts(participants.length)) },
               removed.map((item) => item.subtaskId),
               subtaskId,
             )

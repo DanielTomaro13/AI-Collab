@@ -162,14 +162,14 @@ describe('the daily limit for paid API use', () => {
 });
 
 describe('a team whose lead sent no usable plan', () => {
-  it('names only the agents that get a part', async () => {
+  it('gives each of four agents a part', async () => {
     const t = await bootEngine();
     t.h.script = ({ phase }) => (phase === 'plan' ? 'No plan today.' : undefined);
     const selectedAgents = ['claude', 'grok', 'antigravity', 'codex'] as const;
     const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: [...selectedAgents] })).id);
     const plan = JSON.parse(run.planJson!) as ReturnType<typeof teamPlan>;
-    expect(plan.subtasks).toHaveLength(3);
-    expect(plan.sharedArtifactOutline).toHaveLength(3);
+    expect(new Set(plan.subtasks.map((s) => s.owner)).size).toBe(4);
+    expect(plan.sharedArtifactOutline).toHaveLength(4);
   });
 });
 

@@ -1,11 +1,12 @@
 import type { Citation } from '../../shared/access.js';
-import type {
-  PlanDecision,
-  ProviderId,
-  TeamPlan,
-  TeamPlanSubtask,
-  TeamReview,
-  WorkItemRecord,
+import {
+  MAX_AGENTS_PER_RUN,
+  type PlanDecision,
+  type ProviderId,
+  type TeamPlan,
+  type TeamPlanSubtask,
+  type TeamReview,
+  type WorkItemRecord,
 } from '../../shared/types.js';
 import { truncateHeadTail } from './context-budget.js';
 import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
@@ -30,6 +31,50 @@ export function fitTexts(texts: readonly string[], maxTotalChars: number): strin
     left -= lengths[i]!;
   }
   return texts.map((t) => truncateHeadTail(t, Math.max(cap, MIN_SHARED_TEXT_CHARS)));
+}
+
+// =============================================================================
+// Who gets which part
+// =============================================================================
+
+/** A plan may have a part for everyone, and at least three so that a pair can split work finely. */
+export function maxTeamParts(participants: number): number {
+  return Math.min(MAX_AGENTS_PER_RUN, Math.max(3, participants));
+}
+
+export interface MovedPart {
+  title: string;
+  from: ProviderId;
+  to: ProviderId;
+}
+
+/**
+ * Leaves each spared agent the part with the shortest instructions and hands its other parts to
+ * the takers with the fewest parts. Takers come in order of preference; a part that no taker can
+ * do stays where it is.
+ */
+export function moveExtraParts(
+  subtasks: readonly TeamPlanSubtask[],
+  opts: {
+    spared: readonly ProviderId[];
+    takers: readonly ProviderId[];
+    canReplace: (taker: ProviderId, owner: ProviderId) => boolean;
+  },
+): { subtasks: TeamPlanSubtask[]; moved: MovedPart[] } {
+  const next = [...subtasks];
+  const moved: MovedPart[] = [];
+  const partsOf = (id: ProviderId) => next.filter((s) => s.owner === id);
+  for (const from of opts.spared) {
+    const [, ...extra] = partsOf(from).sort((a, b) => a.instructions.length - b.instructions.length);
+    const able = opts.takers.filter((id) => opts.canReplace(id, from));
+    if (able.length === 0) continue;
+    for (const part of next.filter((s) => extra.includes(s))) {
+      const to = able.reduce((a, b) => (partsOf(b).length < partsOf(a).length ? b : a));
+      next[next.indexOf(part)] = { ...part, owner: to };
+      moved.push({ title: part.title, from, to });
+    }
+  }
+  return { subtasks: next, moved };
 }
 
 // =============================================================================

@@ -1,0 +1,231 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { steerByUsage, type AgentReadings } from '../src/server/orchestrator/lead.js';
+import { moveExtraParts } from '../src/server/orchestrator/teamwork.js';
+import type { ProviderId, RouteDecision, TeamPlan } from '../src/shared/types.js';
+import type { WorkShare } from '../src/shared/workload.js';
+import { bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
+
+afterEach(closeAll);
+
+type Engine = Awaited<ReturnType<typeof bootEngine>>;
+
+const FOUR: ProviderId[] = ['antigravity', 'claude', 'grok', 'codex'];
+const part = (id: string, title: string, owner: ProviderId, instructions = `Do ${id}.`) => ({
+  id,
+  title,
+  owner,
+  role: `Role ${id}`,
+  instructions,
+  dependsOn: [],
+});
+
+const planWith = (...subtasks: TeamPlan['subtasks']) =>
+  fenced('PLAN_PROSE', 'ai-collab-plan', teamPlan({ subtasks }));
+const answersPlan = (t: Engine, plan: string) => {
+  t.h.script = ({ phase }) => (phase === 'plan' ? plan : undefined);
+};
+const notices = (t: Engine, runId: string) =>
+  t.events(runId, 'run.notice').map((e) => String(e.payload.message));
+const owners = (t: Engine, runId: string) =>
+  Object.fromEntries(t.server.repo.listWorkItemsByRun(runId).map((i) => [i.title, i.owner]));
+const weekly = (utilization: number) => ({
+  key: 'seven_day',
+  label: 'Week',
+  utilization,
+  resetsAtMs: Date.now() + 86_400_000,
+  updatedAt: Date.now(),
+});
+
+describe('how many parts a team plan has', () => {
+  it('gives four agents a part each', async () => {
+    const t = await bootEngine();
+    answersPlan(
+      t,
+      planWith(
+        part('s1', 'Budget', 'claude'),
+        part('s2', 'Food', 'antigravity'),
+        part('s3', 'Permits', 'grok'),
+        part('s4', 'Music', 'codex'),
+        part('s5', 'Extra', 'claude'),
+      ),
+    );
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: FOUR })).id);
+    expect(owners(t, run.id)).toEqual({ Budget: 'claude', Food: 'antigravity', Permits: 'grok', Music: 'codex' });
+    expect(t.of('plan')[0]!.system).toContain('at most 4 specialist subtasks');
+    expect(notices(t, run.id)).toEqual([]);
+  });
+
+  it('says who has nothing to do, and lets them check the work of a single author', async () => {
+    const t = await bootEngine();
+    answersPlan(t, planWith(part('s1', 'Budget', 'claude'), part('s2', 'Food', 'grok')));
+    const some = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: FOUR })).id);
+    expect(notices(t, some.id)).toEqual([
+      'This plan has no part for Antigravity and ChatGPT. The others share the work.',
+    ]);
+
+    answersPlan(t, planWith(part('s1', 'All of it', 'claude')));
+    const one = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(t.of('plan').at(-1)!.system).toContain('at most 3 specialist subtasks');
+    expect(notices(t, one.id)).toEqual([
+      'This plan has no part for Antigravity and Grok, who will check the work instead.',
+    ]);
+    expect(t.of('review').filter((c) => c.req.runId === one.id).map((c) => c.agent).sort()).toEqual([
+      'antigravity',
+      'grok',
+    ]);
+  });
+});
+
+describe('a planner that cannot be reached', () => {
+  it('is replaced by a teammate, who then leads the team', async () => {
+    const t = await bootEngine();
+    t.h.fail = ({ phase, agent }) => phase === 'plan' && agent === 'claude';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(t.of('plan').map((c) => c.agent)).toEqual(['claude', 'antigravity']);
+    expect(owners(t, run.id)).toEqual({ Budget: 'claude', Food: 'antigravity', Permits: 'grok' });
+    expect(run).toMatchObject({ moderatorAgent: 'antigravity', status: 'completed_degraded' });
+    expect(t.of('converge').map((c) => c.agent)).toEqual(['antigravity']);
+    expect(t.events(run.id, 'run.degraded')[0]!.payload.message).toBe(
+      'Claude could not make the plan, so Antigravity leads the team.',
+    );
+  });
+
+  it('asks only one teammate before the team works without a written plan', async () => {
+    const t = await bootEngine();
+    t.h.fail = ({ phase }) => phase === 'plan';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(t.of('plan')).toHaveLength(2);
+    expect(run.status).toBe('completed_degraded');
+    expect(run.artifactMd).toBe('MERGED ANSWER');
+  });
+});
+
+describe('how much each agent should do', () => {
+  const setShares = (t: Engine, shares: Partial<Record<ProviderId, WorkShare>>) => {
+    for (const [id, share] of Object.entries(shares)) t.server.repo.setWorkShare(id as ProviderId, share);
+  };
+  const reasonOf = (t: Engine, runId: string) =>
+    (t.events(runId, 'run.routed')[0]!.payload.routeDecision as RouteDecision).reason;
+
+  it('keeps an agent that should do less at one small part and out of the lead', async () => {
+    const t = await bootEngine();
+    setShares(t, { claude: 'less' });
+    answersPlan(
+      t,
+      planWith(
+        part('s1', 'Long budget', 'claude', 'A long list of things to work out. '.repeat(5)),
+        part('s2', 'Short note', 'claude'),
+        part('s3', 'Permits', 'grok'),
+      ),
+    );
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(run.moderatorAgent).toBe('antigravity');
+    expect(reasonOf(t, run.id)).toContain('Claude is set to do less, so Antigravity leads');
+    expect(t.of('plan')[0]!.system).toContain('Give claude at most one small subtask');
+    expect(owners(t, run.id)).toEqual({ 'Long budget': 'antigravity', 'Short note': 'claude', Permits: 'grok' });
+    expect(notices(t, run.id)).toEqual([
+      'Claude is set to do less, so Antigravity does "Long budget" instead.',
+    ]);
+  });
+
+  it('lets an agent that should do more lead, unless its plan is nearly used up', async () => {
+    const t = await bootEngine();
+    setShares(t, { grok: 'more' });
+    const eager = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(eager.moderatorAgent).toBe('grok');
+    expect(reasonOf(t, eager.id)).toContain('Grok is set to do more, so it leads');
+    expect(t.of('plan')[0]!.system).toContain('extra or larger subtasks to grok first');
+
+    t.server.repo.upsertUsageWindow('grok', weekly(0.95));
+    const full = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(full.moderatorAgent).toBe('claude');
+    expect(t.of('plan').at(-1)!.system).toContain('Give grok at most one small subtask');
+    expect(t.of('plan').at(-1)!.system).not.toContain('to grok first');
+  });
+
+  it('hands a failed part to an agent that is not to do less', async () => {
+    const t = await bootEngine();
+    setShares(t, { claude: 'less' });
+    t.h.fail = ({ phase, agent }) => phase === 'subtask' && agent === 'antigravity';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(owners(t, run.id).Food).toBe('grok');
+  });
+
+  it('keeps the usual plan and prompt while nothing is set', async () => {
+    const t = await bootEngine();
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(t.of('plan')[0]!.system).not.toMatch(/small subtask|larger subtasks/);
+    expect(run.moderatorAgent).toBe('claude');
+  });
+
+  it('leaves a part where it is when no teammate can use what its owner can', () => {
+    const subtasks = [part('s1', 'A', 'claude'), part('s2', 'B', 'claude', 'Search the web for prices.')];
+    const move = (canReplace: boolean) =>
+      moveExtraParts(subtasks, { spared: ['claude'], takers: ['grok'], canReplace: () => canReplace }).subtasks.map(
+        (s) => s.owner,
+      );
+    expect(move(false)).toEqual(['claude', 'claude']);
+    expect(move(true)).toEqual(['claude', 'grok']);
+  });
+});
+
+describe('who Auto picks', () => {
+  const readings = (
+    shares: Partial<Record<ProviderId, WorkShare>>,
+    used: Partial<Record<ProviderId, number>> = {},
+  ): AgentReadings => ({
+    listUsageWindows: (id) => (used[id] === undefined ? [] : [weekly(used[id])]),
+    getWorkShare: (id) => shares[id] ?? 'normal',
+  });
+  const route = (change: Partial<RouteDecision> = {}): RouteDecision =>
+    ({
+      policy: 'auto',
+      outcome: 'single',
+      provider: 'claude',
+      agents: ['claude'],
+      resolvedMode: 'parallel',
+      reason: 'Coding task',
+      source: 'heuristic',
+      ...change,
+    }) as RouteDecision;
+  const steer = (r: RouteDecision, given: AgentReadings, prompt = 'Fix it') =>
+    steerByUsage(r, { prompt, healthy: FOUR, readings: given, pick: (ids) => ids[0]! });
+
+  it('prefers another agent over one that should do less, but never over a named one', () => {
+    const less = readings({ claude: 'less', antigravity: 'less' });
+    expect(steer(route(), less)).toMatchObject({
+      agents: ['grok'],
+      reason: 'Claude is set to do less, so Grok answers',
+    });
+    expect(steer(route(), less, 'What would Claude say?').agents).toEqual(['claude']);
+    expect(steer(route({ policy: 'manual' }), less).agents).toEqual(['claude']);
+    expect(steer(route({ source: 'mention' }), less).agents).toEqual(['claude']);
+    expect(steer(route(), readings({ antigravity: 'less', claude: 'less', codex: 'less', grok: 'less' }))).toEqual(
+      route(),
+    );
+  });
+
+  const team = (change: Partial<RouteDecision> = {}) =>
+    route({ outcome: 'team', resolvedMode: 'collaborate', agents: ['claude', 'grok', 'codex'], ...change });
+
+  it('gives the places in its own team to the agents that should get the work', () => {
+    const less = steer(team(), readings({ codex: 'less' }));
+    expect(less.agents).toEqual(['antigravity', 'claude', 'grok']);
+    expect(less.reason).toBe('Coding task. ChatGPT is set to do less, so Antigravity joins in place of ChatGPT');
+    const more = steer(team({ agents: ['antigravity', 'grok', 'codex'] }), readings({ claude: 'more' }));
+    expect(more.agents).toContain('claude');
+    expect(more.reason).toContain('Claude is set to do more, so it joins');
+  });
+
+  it('keeps a team that the owner chose or named, whatever the shares say', () => {
+    const less = readings({ codex: 'less' });
+    expect(steer(team({ policy: 'manual' }), less).agents).toEqual(team().agents);
+    expect(steer(team({ source: 'mention' }), less).agents).toEqual(team().agents);
+    expect(steer(team(), less, 'Work together, Claude, Grok and ChatGPT').agents).toEqual(team().agents);
+  });
+
+  it('counts a plan that is nearly used up more than a wish for more', () => {
+    const full = steer(team({ agents: ['antigravity', 'grok', 'codex'] }), readings({ claude: 'more' }, { claude: 0.9 }));
+    expect(full.agents).not.toContain('claude');
+  });
+});
