@@ -339,9 +339,10 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(page).toHaveURL(/\/t\/.+/);
-    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
-
+    // The conversation may already have a title with the same words.
     const feed = page.getByRole('main', { name: 'Conversation feed' });
+    await expect(feed.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+
     await expect(feed.getByRole('button', { name: /Ask the whole team/i })).toHaveCount(0);
     await expect(feed.getByText(/The team needs two agents that are ready/)).toBeVisible();
     await expectNoHorizontalOverflow(page);

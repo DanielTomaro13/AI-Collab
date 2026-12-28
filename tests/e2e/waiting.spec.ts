@@ -130,6 +130,7 @@ test.describe('A message for later', () => {
       id: 'w1',
       text: 'And in English?',
       pictures: 1,
+      files: 1,
       waitsFor: 'agents',
       agents: ['claude'],
       untilMs: null,
@@ -139,7 +140,7 @@ test.describe('A message for later', () => {
     await openFake(page, teamConversation({ runs: [] }));
     await emit(page, 'waiting.updated', {});
     await expect(line(page)).toContainText('Waits until Claude is back');
-    await expect(line(page)).toContainText('1 picture · And in English?');
+    await expect(line(page)).toContainText('1 picture · 1 text file · And in English?');
 
     waiting.problem = 'Claude is signed out.';
     await emit(page, 'waiting.updated', {});
