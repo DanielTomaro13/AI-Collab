@@ -4261,15 +4261,7 @@ export class OrchestrationEngine {
     this.eventBus.flush();
 
     if (isSignedOut() !== wasSignedOut) {
-      this.eventBus.publish({
-        threadId: opts.threadId,
-        runId: opts.runId,
-        type: 'provider.status',
-        payload: {
-          provider: opts.agentId,
-          health: await this.adapters.getHealth(opts.agentId),
-        },
-      });
+      this.publishProviderHealth(opts);
     }
 
     if (msgController.signal.aborted && !succeeded) {
@@ -5000,6 +4992,33 @@ export class OrchestrationEngine {
         });
       } finally {
         this.backgroundControllers.delete(controller);
+      }
+    })();
+
+    this.trackBackgroundTask(task);
+  }
+
+  /** Runs in the background: a health check can start the CLI, and a reply must not wait for it. */
+  private publishProviderHealth(target: {
+    threadId: string;
+    runId: string;
+    agentId: ProviderId;
+  }): void {
+    const task = (async () => {
+      try {
+        const health = await this.adapters.getHealth(target.agentId);
+        if (this.shuttingDown || this.repo.db.isClosed) return;
+        this.eventBus.publish({
+          threadId: target.threadId,
+          runId: target.runId,
+          type: 'provider.status',
+          payload: { provider: target.agentId, health },
+        });
+      } catch (err) {
+        this.logger.warn('Provider status update failed', {
+          provider: target.agentId,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     })();
 

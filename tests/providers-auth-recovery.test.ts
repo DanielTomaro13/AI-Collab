@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ProviderCircuitBreaker,
   type CircuitStateStore,
@@ -247,6 +247,12 @@ describe('recovering a provider after logging in again', () => {
     throw new Error('Message did not settle');
   }
 
+  const statusEvents = (threadId: string): ProviderHealth[] =>
+    server!.repo
+      .getEventsAfter(threadId, 0)
+      .filter((e) => e.type === 'provider.status')
+      .map((e) => (e.payload as { health: ProviderHealth }).health);
+
   /** Runs one direct turn whose login has expired, leaving the provider paused. */
   async function expireLogin(id: ProviderId): Promise<{ thread: ThreadRecord; failed: MessageRecord }> {
     const thread = await newThread();
@@ -282,14 +288,38 @@ describe('recovering a provider after logging in again', () => {
     setLogin('claude', true);
     const retried = await post<{ message: MessageRecord }>(`/api/messages/${failed.id}/retry`);
     await settled(retried.body.message.id);
-    const statuses = server!.repo
-      .getEventsAfter(thread.id, 0)
-      .filter((e) => e.type === 'provider.status')
-      .map((e) => (e.payload as { health: ProviderHealth }).health);
-    expect(statuses).toMatchObject([
-      { provider: 'claude', ready: false, authStatus: 'expired' },
-      { provider: 'claude', ready: true, authStatus: 'ok' },
-    ]);
+    await vi.waitFor(() =>
+      expect(statusEvents(thread.id)).toMatchObject([
+        { provider: 'claude', ready: false, authStatus: 'expired' },
+        { provider: 'claude', ready: true, authStatus: 'ok' },
+      ]),
+    );
+  });
+
+  it('finishes the reply without waiting for the health check behind that notice', async () => {
+    await boot();
+    const { thread, failed } = await expireLogin('claude');
+    await vi.waitFor(() => expect(statusEvents(thread.id)).toHaveLength(1));
+    setLogin('claude', true);
+    const health = await server!.adapters.getHealth('claude');
+    let finishCheck = (): void => {};
+    const check = new Promise<void>((resolve) => {
+      finishCheck = resolve;
+    });
+    vi.spyOn(server!.adapters, 'getHealth').mockImplementation(async () => {
+      await check;
+      return { ...health, ready: true, authStatus: 'ok' };
+    });
+
+    try {
+      const retried = await post<{ message: MessageRecord }>(`/api/messages/${failed.id}/retry`);
+      expect(await settled(retried.body.message.id)).toMatchObject({ status: 'completed' });
+      expect(server!.repo.getEventsAfter(thread.id, 0).at(-1)?.type).toBe('message.done');
+      expect(statusEvents(thread.id)).toHaveLength(1);
+    } finally {
+      finishCheck();
+    }
+    await vi.waitFor(() => expect(statusEvents(thread.id)).toHaveLength(2));
   });
 
   it('a new prompt sent only to that provider is let through, by selection or by @mention', async () => {
@@ -331,6 +361,24 @@ describe('recovering a provider after logging in again', () => {
     expect(replies(res.body.run.id)).toMatchObject([{ errorCode: ERROR_CODES.CLI_AUTH_EXPIRED }]);
     expect(calls()).toBe(1);
     expect(circuitOf('claude')).toBe('open_auth');
+  });
+
+  it('a run whose login expires part-way does not try the provider again', async () => {
+    await boot();
+    setLogin('claude', false);
+    const calls = countCalls('claude');
+    const thread = await newThread();
+    const res = await run(thread.id, {
+      content: 'Plan this, then do it',
+      mode: 'collaborate',
+      selectedAgents: ['claude'],
+    });
+    expect(res.status).toBe(202);
+    expect(replies(res.body.run.id)).toMatchObject([
+      { kind: 'team_plan', errorCode: ERROR_CODES.CLI_AUTH_EXPIRED },
+      { kind: 'reply', errorCode: ERROR_CODES.CLI_AUTH_EXPIRED },
+    ]);
+    expect(calls()).toBe(1);
   });
 
   it('automatic routing and team runs keep skipping it', async () => {

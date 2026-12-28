@@ -119,6 +119,39 @@ describe('"I\'ve logged in, try again"', () => {
     expect(buttons()).toHaveLength(0);
   });
 
+  it('resets the provider from the running app, then shows it as ready', async () => {
+    const calls: string[] = [];
+    const responses: Record<string, unknown> = {
+      'GET /api/auth/status': { authenticated: true },
+      'GET /api/providers/health': [
+        health('claude', 'open_auth'),
+        health('grok', 'open_quota'),
+        health('antigravity', 'open_quota'),
+      ],
+      'POST /api/providers/claude/reset': { ok: true, health: health('claude') },
+    };
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const call = `${init?.method ?? 'GET'} ${url}`;
+      calls.push(call);
+      return new Response(JSON.stringify(responses[call] ?? []), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const { App } = await import('../src/web/App.js');
+    await show(createElement(App));
+    // Settings and the composer both offer it.
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(buttons()).toHaveLength(2);
+    });
+
+    await act(async () => buttons()[0]!.click());
+    expect(calls).toContain('POST /api/providers/claude/reset');
+    expect(buttons()).toHaveLength(0);
+    expect(container.textContent).toContain('Claude is back on');
+  });
+
   it('calls the reset route and returns the fresh health', async () => {
     const { api } = await import('../src/web/lib/api.js');
     const fetchMock = vi.fn(
