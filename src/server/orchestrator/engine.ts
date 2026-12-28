@@ -125,6 +125,7 @@ import {
   attributePatches,
   editPlan,
   fitTexts,
+  foldExtraParts,
   formatReview,
   formatTeamGoal,
   maxTeamParts,
@@ -4502,8 +4503,10 @@ export class OrchestrationEngine {
     const extractedPlan = extractFencedTrailer(planOutcome.rawText, 'ai-collab-plan', TeamPlanSchema);
     let plan: TeamPlan =
       extractedPlan.verdict ?? this.fallbackTeamPlan(participants, handle.triggerPrompt);
-    if (!extractedPlan.verdict || countListedSubtasks(extractedPlan.rawJson) > plan.subtasks.length) {
-      handle.degraded = true;
+    const lost = countListedSubtasks(extractedPlan.rawJson) > plan.subtasks.length;
+    if (!extractedPlan.verdict || lost) handle.degraded = true;
+    if (extractedPlan.verdict && lost) {
+      this.publishNotice(handle, 'A part of the plan could not be read, so the team works without it.');
     }
 
     const allowed = new Set(participants);
@@ -4514,11 +4517,7 @@ export class OrchestrationEngine {
         owner: allowed.has(st.owner) ? st.owner : lead,
       })),
     };
-    const maxParts = maxTeamParts(participants.length);
-    if (plan.subtasks.length > maxParts) {
-      plan = { ...plan, subtasks: plan.subtasks.slice(0, maxParts) };
-      handle.degraded = true;
-    }
+    plan = { ...plan, subtasks: foldExtraParts(plan.subtasks, maxTeamParts(participants.length)) };
     if (plan.execution === 'team' && plan.subtasks.length === 0) {
       const { subtasks } = this.fallbackTeamPlan(participants, handle.triggerPrompt);
       plan = { ...plan, subtasks };
@@ -6809,7 +6808,7 @@ export class OrchestrationEngine {
       unavailable: (subtaskId) =>
         written
           ? unavailableInputs(
-              { ...written, subtasks: written.subtasks.slice(0, maxTeamParts(participants.length)) },
+              { ...written, subtasks: foldExtraParts(written.subtasks, maxTeamParts(participants.length)) },
               removed.map((item) => item.subtaskId),
               subtaskId,
             )

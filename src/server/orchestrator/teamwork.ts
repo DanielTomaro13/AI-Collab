@@ -43,6 +43,42 @@ export function maxTeamParts(participants: number): number {
   return Math.min(MAX_AGENTS_PER_RUN, Math.max(3, participants));
 }
 
+const MAX_TITLE_CHARS = 160;
+const MAX_INSTRUCTIONS_CHARS = 4000;
+const MAX_DEPENDENCIES = 8;
+
+/** Keeps `max` parts. The last of them also takes over what the lead planned beyond that. */
+export function foldExtraParts(subtasks: readonly TeamPlanSubtask[], max: number): TeamPlanSubtask[] {
+  const kept = subtasks.slice(0, max);
+  const extra = subtasks.slice(max);
+  const last = kept.at(-1);
+  if (!last || extra.length === 0) return kept;
+
+  const namesOf = (parts: readonly TeamPlanSubtask[]) =>
+    new Set(parts.flatMap((part) => [normalizeRef(part.id), normalizeRef(part.title)]));
+  const stays = namesOf(kept);
+  const folded = namesOf(extra);
+  const relink = (refs: readonly string[]) => [
+    ...new Set(
+      refs.map((ref) => {
+        const key = normalizeRef(ref);
+        return folded.has(key) && !stays.has(key) ? last.id : ref;
+      }),
+    ),
+  ];
+  const own = namesOf([last]);
+  const orders = [last.instructions, ...extra.map((part) => `Also write "${part.title}": ${part.instructions}`)];
+  const whole: TeamPlanSubtask = {
+    ...last,
+    title: truncateHeadTail([last, ...extra].map((part) => part.title).join(' + '), MAX_TITLE_CHARS),
+    instructions: truncateHeadTail(orders.join('\n\n'), MAX_INSTRUCTIONS_CHARS),
+    dependsOn: relink([last, ...extra].flatMap((part) => part.dependsOn))
+      .filter((ref) => !own.has(normalizeRef(ref)))
+      .slice(0, MAX_DEPENDENCIES),
+  };
+  return kept.map((part) => (part === last ? whole : { ...part, dependsOn: relink(part.dependsOn) }));
+}
+
 export interface MovedPart {
   title: string;
   from: ProviderId;

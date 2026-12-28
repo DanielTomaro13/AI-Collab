@@ -50,9 +50,43 @@ describe('how many parts a team plan has', () => {
       ),
     );
     const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: FOUR })).id);
-    expect(owners(t, run.id)).toEqual({ Budget: 'claude', Food: 'antigravity', Permits: 'grok', Music: 'codex' });
+    expect(owners(t, run.id)).toEqual({
+      Budget: 'claude',
+      Food: 'antigravity',
+      Permits: 'grok',
+      'Music + Extra': 'codex',
+    });
     expect(t.of('plan')[0]!.system).toContain('at most 4 specialist subtasks');
     expect(notices(t, run.id)).toEqual([]);
+  });
+
+  it('hands the parts beyond that to the last one, so that nothing the lead planned is lost', async () => {
+    const t = await bootEngine();
+    const music = { ...part('s4', 'Music', 'claude', 'Find a band.'), dependsOn: ['s1', 's3'] };
+    const food = { ...part('s2', 'Food', 'antigravity'), dependsOn: ['music'] };
+    answersPlan(t, planWith(part('s1', 'Budget', 'claude'), food, part('s3', 'Permits', 'grok'), music));
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+
+    expect(run.status).toBe('completed');
+    const parts = t.server.repo.listWorkItemsByRun(run.id);
+    expect(parts.map((p) => [p.title, p.owner])).toEqual([
+      ['Budget', 'claude'],
+      ['Food', 'antigravity'],
+      ['Permits + Music', 'grok'],
+    ]);
+    expect(t.of('subtask', 'grok')[0]!.prompt).toContain('Also write "Music": Find a band.');
+    const plan = JSON.parse(run.planJson!) as TeamPlan;
+    expect(plan.subtasks.map((s) => s.dependsOn)).toEqual([[], ['s3'], ['s1']]);
+    expect(notices(t, run.id)).toEqual([]);
+  });
+
+  it('says so when a part of the plan cannot be used', async () => {
+    const t = await bootEngine();
+    const many = Array.from({ length: 9 }, (_, i) => part(`s${i + 1}`, `Part ${i + 1}`, 'claude'));
+    answersPlan(t, planWith(...many));
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(run.status).toBe('completed_degraded');
+    expect(notices(t, run.id)[0]).toBe('A part of the plan could not be read, so the team works without it.');
   });
 
   it('has the lead write ChatGPT where the user reads it, and the id only in the JSON', async () => {
