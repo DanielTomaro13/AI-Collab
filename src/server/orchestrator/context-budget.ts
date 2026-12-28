@@ -17,6 +17,8 @@ export const THREAD_SUMMARY_MAX_CHARS = 8000;
 export const DEFAULT_PARALLEL_REPLY_MAX_CHARS = 1600;
 export const DEFAULT_TURN_ITEM_MAX_CHARS = 4000;
 const STEER_MAX_CHARS = 1000;
+/** Stands behind the name of an agent whose answer the user marked with a star. */
+export const PREFERRED_NOTE = '(starred: the user prefers this answer)';
 export const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.75;
 /** Most of the history room an oversized turn has to leave for the turns before it. */
 const OLDER_TURNS_SHARE = 0.5;
@@ -126,7 +128,7 @@ function makeTurn(runId: string | null, startedAt: number, items: CarryoverItem[
  * Selects what a completed run contributes to later turns (Tier 2 Consensus Carryover):
  * - `council`: ONLY user prompt + Final Synthesis (+ any user interjections).
  *   If synthesis is absent (e.g., degraded 2->1 downgrade), falls back to completed replies.
- * - `parallel`: user prompt + starred replies (if any), else all replies (+ interjections).
+ * - `parallel`: user prompt + all replies, starred ones marked as preferred (+ interjections).
  * - `relay`: user prompt + final completed relay step (+ interjections).
  * - `collaborate`: ONLY user prompt + converged final answer (+ interjections).
  */
@@ -149,9 +151,9 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
     answers = replies.length;
     for (const reply of replies) {
       add(
-        `${reply.agentId ?? 'assistant'}${run.mode === 'parallel' && reply.starred ? ' ★' : ''}`,
+        `${reply.agentId ?? 'assistant'}${reply.starred ? ` ${PREFERRED_NOTE}` : ''}`,
         reply.content,
-        answers > 1 ? DEFAULT_PARALLEL_REPLY_MAX_CHARS : DEFAULT_TURN_ITEM_MAX_CHARS,
+        answers > 1 && !reply.starred ? DEFAULT_PARALLEL_REPLY_MAX_CHARS : DEFAULT_TURN_ITEM_MAX_CHARS,
       );
     }
   };
@@ -187,9 +189,7 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
       add(`Relay Final (${finalStep.agentId ?? 'assistant'}${rolePart})`, finalStep.content);
     }
   } else {
-    const replies = completedAssistant.filter((m) => m.kind === 'reply');
-    const starred = replies.filter((m) => m.starred);
-    addReplies(starred.length > 0 ? starred : replies);
+    addReplies(completedAssistant.filter((m) => m.kind === 'reply'));
   }
 
   return items.length > 0 ? makeTurn(run.id, run.startedAt, items, answers) : null;
