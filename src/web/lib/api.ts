@@ -369,7 +369,7 @@ export const api = {
   },
 
   // Threads
-  async listThreads(filter?: 'all' | 'active' | 'unread'): Promise<ThreadSummary[]> {
+  async listThreads(filter?: 'all' | 'active' | 'unread' | 'archived'): Promise<ThreadSummary[]> {
     const qs = filter && filter !== 'all' ? `?filter=${encodeURIComponent(filter)}` : '';
     const res = await apiFetch<{ threads: ThreadSummary[] } | ThreadSummary[]>(`/api/threads${qs}`);
     return Array.isArray(res) ? res : res.threads ?? [];
@@ -443,24 +443,11 @@ export const api = {
     });
   },
 
-  async exportThreadMarkdown(threadId: string): Promise<string> {
-    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/export`, {
-      credentials: 'same-origin',
-      headers: { Accept: 'text/markdown, text/plain, application/json' },
-    });
-    if (!res.ok) {
-      throw new ApiClientError({
-        code: `HTTP_${res.status}`,
-        message: 'Failed to export thread Markdown.',
-        status: res.status,
-      });
-    }
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      const data = (await res.json()) as { markdown?: string };
-      return data.markdown ?? '';
-    }
-    return res.text();
+  exportThreadMarkdown(threadId: string): Promise<string> {
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    return apiFetch(
+      `/api/threads/${encodeURIComponent(threadId)}/export?${new URLSearchParams({ timeZone })}`
+    );
   },
 
   // Runs

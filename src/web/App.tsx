@@ -62,6 +62,7 @@ import {
 } from './lib/format.js';
 import { withPeerNames } from './lib/council.js';
 import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
+import { saveConversation } from './lib/save-file.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { LiveText } from './lib/live-text.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
@@ -86,6 +87,7 @@ import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
 import { Composer } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
 import type { PlanWait } from './components/PlanCard.js';
+import { ConversationMenu } from './components/ConversationMenu.js';
 import { FullscreenSheet } from './components/FullscreenSheet.js';
 import type { FullscreenContent } from './components/MarkdownView.js';
 import { ModeSheet } from './components/ModeSheet.js';
@@ -301,6 +303,7 @@ export function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
@@ -1003,6 +1006,8 @@ export function App() {
           const run = p.run as RunRecord | undefined;
           const promptMessage = readRunPromptMessage(p);
           const routeDecision = parseRouteDecision(p.routeDecision);
+          // Something new in an archived conversation brings it back to the list.
+          setActiveThread((prev) => (prev?.archived ? { ...prev, archived: false } : prev));
           if (run) {
             const normalized = normalizeRunRecord(run);
             const nextRun =
@@ -2049,7 +2054,52 @@ export function App() {
     };
   }, [deleteNow]);
 
-  const handleDeleteThreadWithUndo = (thread: ThreadSummary) => {
+  const changeThread = async (
+    threadId: string,
+    patch: { title?: string; pinned?: boolean; archived?: boolean }
+  ): Promise<boolean> => {
+    try {
+      showThread(await api.updateThread(threadId, patch));
+      void refreshThreads();
+      return true;
+    } catch {
+      pushToast('Could not save that. Nothing was changed.');
+      return false;
+    }
+  };
+
+  const handleArchiveThread = async ({ id, title, archived }: ThreadRecord) => {
+    if (archived) {
+      if (await changeThread(id, { archived: false })) pushToast('It is back in the list.');
+      return;
+    }
+    const isWorking =
+      isRunActive(threads.find((t) => t.id === id)?.activeRunStatus) ||
+      (activeRun !== null && id === activeThreadId);
+    if (isWorking) {
+      pushToast('Agents are still at work here. Archive it when they are done.');
+      return;
+    }
+    if (!(await changeThread(id, { archived: true }))) return;
+    if (activeThreadIdRef.current === id) navigateToThread(null);
+    pushToast(`Archived "${title || 'Untitled conversation'}"`, {
+      durationMs: 5000,
+      actionLabel: 'Undo',
+      onAction: () => void changeThread(id, { archived: false }),
+    });
+  };
+
+  const handleSaveAsFile = async ({ id, title }: ThreadRecord) => {
+    try {
+      if (await saveConversation(id, title)) pushToast('Saved in your downloads');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not save it. Try again.');
+    }
+  };
+
+  const handleDeleteThreadWithUndo = (thread: ThreadRecord) => {
+    /** Not there when it is archived. */
+    const listed = threads.find((t) => t.id === thread.id);
     // Remove optimistically for 5s Undo window before committing DELETE
     deletedIdsRef.current.add(thread.id);
     setThreads((prev) => prev.filter((t) => t.id !== thread.id));
@@ -2072,7 +2122,9 @@ export function App() {
         window.clearTimeout(t);
         pendingDeleteTimers.current.delete(thread.id);
         deletedIdsRef.current.delete(thread.id);
-        setThreads((prev) => (prev.some((x) => x.id === thread.id) ? prev : [thread, ...prev]));
+        setThreads((prev) =>
+          listed && !prev.some((t) => t.id === listed.id) ? [listed, ...prev] : [...prev]
+        );
         pushToast('It is back.');
       },
     });
@@ -2294,21 +2346,8 @@ export function App() {
         onClose={closeDrawer}
         onSelectThread={(id) => navigateToThread(id)}
         onCreateThread={(profileId) => void handleCreateThread(profileId)}
-        onPinThread={(t) =>
-          void api
-            .updateThread(t.id, { pinned: !t.pinned })
-            .then(() => refreshThreads())
-            .catch(() => pushToast('Could not save that. Nothing was changed.'))
-        }
-        onRenameThread={(id, title) =>
-          void api
-            .updateThread(id, { title })
-            .then((updated) => {
-              showThread(updated);
-              return refreshThreads();
-            })
-            .catch(() => pushToast('Could not save that. Nothing was changed.'))
-        }
+        onPinThread={(t) => void changeThread(t.id, { pinned: !t.pinned })}
+        onRenameThread={(id, title) => void changeThread(id, { title })}
         onDeleteThread={handleDeleteThreadWithUndo}
         onOpenProfiles={() => setProfileSheetOpen(true)}
       />
@@ -2321,6 +2360,7 @@ export function App() {
           agentsWorking={online ? countWorking(messages) : 0}
           workElsewhere={online ? workElsewhere : null}
           onOpenDrawer={() => setDrawerOpen(true)}
+          onOpenMenu={currentThread ? () => setMenuOpen(true) : undefined}
           onOpenBrief={() => {
             if (!activeThreadId) {
               pushToast('Ask something first. The brief belongs to a conversation.');
@@ -2604,6 +2644,22 @@ export function App() {
           }
         }}
         onToast={(msg) => pushToast(msg)}
+      />
+
+      <ConversationMenu
+        open={menuOpen && currentThread !== null}
+        thread={currentThread}
+        online={online && !readOnly}
+        onClose={() => setMenuOpen(false)}
+        onRename={(title) => currentThread && void changeThread(currentThread.id, { title })}
+        onPin={() =>
+          currentThread && void changeThread(currentThread.id, { pinned: !currentThread.pinned })
+        }
+        onSave={async () => {
+          if (currentThread) await handleSaveAsFile(currentThread);
+        }}
+        onArchive={() => currentThread && void handleArchiveThread(currentThread)}
+        onDelete={() => currentThread && handleDeleteThreadWithUndo(currentThread)}
       />
 
       <SettingsSheet

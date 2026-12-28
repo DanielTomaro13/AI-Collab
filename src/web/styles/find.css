@@ -1,0 +1,64 @@
+/* ==========================================================================
+   The menu of a conversation
+   ========================================================================== */
+
+.top-bar-title-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  /* The whole height next to the buttons can be tapped, without moving the line below */
+  margin: -10px 0 -4px;
+  padding: 10px 6px 4px 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+}
+
+.top-bar-title-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-bar-title-btn > svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -6px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  text-align: left;
+}
+
+.menu-item > svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--bg-surface-2);
+}
+
+.menu-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.menu-rename {
+  display: flex;
+  gap: 8px;
+}

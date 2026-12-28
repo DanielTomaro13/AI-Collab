@@ -1,5 +1,5 @@
 import type { ConnectionState } from '../lib/api.js';
-import { BriefIcon, MenuIcon, PhoneQrIcon, SettingsIcon } from './Icons.js';
+import { BriefIcon, ChevronIcon, MenuIcon, PhoneQrIcon, SettingsIcon } from './Icons.js';
 import { WorkButton, type WorkElsewhere } from './WorkButton.js';
 
 interface TopBarProps {
@@ -10,6 +10,8 @@ interface TopBarProps {
   agentsWorking: number;
   workElsewhere: WorkElsewhere;
   onOpenDrawer: () => void;
+  /** Only when a conversation is open. */
+  onOpenMenu?: () => void;
   onOpenBrief: () => void;
   onOpenWork: () => void;
   onOpenPhoneQr: () => void;
@@ -36,6 +38,7 @@ export function TopBar({
   agentsWorking,
   workElsewhere,
   onOpenDrawer,
+  onOpenMenu,
   onOpenBrief,
   onOpenWork,
   onOpenPhoneQr,
@@ -53,7 +56,22 @@ export function TopBar({
       </button>
 
       <div className="top-bar-title-wrap">
-        <h1 className="top-bar-title">{title}</h1>
+        <h1 className="top-bar-title">
+          {onOpenMenu ? (
+            <button
+              type="button"
+              className="top-bar-title-btn"
+              aria-haspopup="dialog"
+              title="Rename, save, archive or delete"
+              onClick={onOpenMenu}
+            >
+              <span>{title}</span>
+              <ChevronIcon size={14} />
+            </button>
+          ) : (
+            title
+          )}
+        </h1>
         <div className="top-bar-meta">
           <span className="conn-pill" role="status" aria-live="polite">
             <span className={`conn-dot ${connectionState}`} />
