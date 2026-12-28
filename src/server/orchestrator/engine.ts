@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
+import type { Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
@@ -8,6 +9,7 @@ import {
   SynthesisVerdictSchema,
   TeamPlanSchema,
   TeamReviewSchema,
+  type AdapterEvent,
   type AdapterTurnRequest,
   type AttachmentRecord,
   type CouncilConfig,
@@ -15,6 +17,7 @@ import {
   type DecisionCard,
   type MessageKind,
   type MessageRecord,
+  type PlanDecision,
   type ProviderId,
   type QualityTier,
   type RelayStepConfig,
@@ -24,6 +27,7 @@ import {
   type RunMode,
   type RunPhase,
   type RunRecord,
+  type RunRoundRecord,
   type SteerTarget,
   type SynthesisVerdict,
   type TeamPlan,
@@ -31,6 +35,7 @@ import {
   type ThreadRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
@@ -79,6 +84,7 @@ import {
   fenceTaggedBlock,
   fenceWithNonce,
   generateNonce,
+  prependTurnFacts,
   sanitizeUntrustedModelOutput,
   shufflePeersForReviewer,
   stripTrailerBlocks,
@@ -89,15 +95,29 @@ import { listRoutableProviders, resolveRoutingPolicy, routePrompt } from './rout
 import {
   assembleArtifact,
   attributePatches,
+  editPlan,
   fitTexts,
   formatReview,
   formatTeamGoal,
   resolveDependencies,
   runInDependencyOrder,
   sectionsNamedIn,
+  unknownSubtaskIds,
+  withUniqueIds,
+  type AttributedPatch,
+  type DependencyPlan,
   type TeamReviewEntry,
   type TeamSection,
 } from './teamwork.js';
+import { TrailerFilter } from './trailer-json.js';
+import {
+  TurnRecorder,
+  WEB_AND_FILES_NOTICE,
+  citeAnswer,
+  mixesWebAndFiles,
+  uniteCitations,
+  withSources,
+} from './turn-sources.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 
 const UNCONFIGURED_ERROR_CODES = new Set<string>([
@@ -141,6 +161,19 @@ const FINAL_ANSWER_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'synthesis',
   'team_converge',
 ]);
+
+/** The steps of a Collaborate run that have a prompt of their own. */
+const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
+  'team_plan',
+  'subtask',
+  'team_revision',
+  'team_review',
+  'team_converge',
+]);
+
+function describeMissingInput(item: WorkItemRecord, why: string): string {
+  return `${item.subtaskId} "${item.title}" (${PROVIDER_DISPLAY_NAMES[item.owner]}): ${why}`;
+}
 
 /** Subtasks the planner wrote, including any that were unusable and left out of the plan. */
 function countListedSubtasks(rawPlanJson: string | null): number {
@@ -256,6 +289,9 @@ interface ActiveRunHandle {
   waitingSubtasks: number;
   /** Relay steps after the current one. */
   relayStepsLeft: number;
+  planWait: PlanWait | null;
+  /** How the wait for the plan ended; null while it lasts and when there was none. */
+  planOutcome: PlanWaitOutcome['by'] | null;
   priorAnswerContext: string | null;
   routeDecision: RouteDecision | null;
   /** Provider whose next turn in this run counts as user-initiated. Used once. */
@@ -263,9 +299,51 @@ interface ActiveRunHandle {
   completion: Promise<void>;
 }
 
+/** The part of a run that every prompt built for it needs, also after the run has ended. */
+type RunNotes = Pick<ActiveRunHandle, 'runId' | 'triggerPrompt' | 'userSteers'>;
+type RunRef = Pick<ActiveRunHandle, 'runId' | 'threadId'>;
+
 interface BackgroundWork {
   readonly threadId: string;
   readonly controller: AbortController;
+  /** The finished run that gets another turn (a retry or an added agent), which the user can stop. */
+  readonly runId?: string;
+}
+
+interface FinishedRelayStep {
+  stepIndex: number;
+  agentId: ProviderId;
+  role: string;
+  content: string;
+  citations?: readonly Citation[];
+}
+
+/** The prompts for one agent's turn, and the links that other agents' text in them brings along. */
+interface AgentTurn {
+  systemPrompt: string;
+  prompt: string;
+  sources: Citation[];
+}
+
+/** One message of a finished run, prepared to be written again. */
+interface RetryTurn extends AgentTurn {
+  round?: RunRoundRecord;
+  adoptSources?: boolean;
+  attachments?: AttachmentRecord[];
+  verdictSchema?: z.ZodType<unknown>;
+  transformVerdict?: (verdict: unknown) => unknown;
+  /** Called with the new message just before the agent starts on it. */
+  started?: (message: MessageRecord) => void;
+  /** Puts the result where the run keeps it. */
+  finished?: (outcome: AgentStreamOutcome, retry: RetryContext) => Promise<void> | void;
+}
+
+interface RetryContext {
+  signal: AbortSignal;
+  tracer: RunTracer;
+  guardPrompt: (prompt: string) => Promise<string>;
+  /** False when the user chose how exactly to retry, so nobody else may take over. */
+  standIns: boolean;
 }
 
 interface RelayPausedState {
@@ -273,7 +351,7 @@ interface RelayPausedState {
   threadId: string;
   failedStepIndex: number; // 0-based index into relayConfig
   relayConfig: RelayStepConfig[];
-  completedSteps: Array<{ stepIndex: number; agentId: ProviderId; role: string; content: string }>;
+  completedSteps: FinishedRelayStep[];
   skippedSteps: SkippedRelayStepInfo[];
   triggerPrompt: string;
   quality: QualityTier;
@@ -297,6 +375,7 @@ interface CritiqueResultEntry {
   agentId: ProviderId;
   content: string;
   verdict: CritiqueVerdict | null;
+  citations?: readonly Citation[];
 }
 
 interface CouncilCritique extends CritiqueResultEntry {
@@ -317,14 +396,67 @@ interface SpecialistResult extends TeamSection {
   latencyMs: number;
 }
 
-interface WorkItemTurn {
-  roundId: string;
-  roundIndex: number;
+/** What a subtask is written from, besides the plan. */
+interface SubtaskInputs {
   /** Finished sections this subtask depends on. */
   inputs: TeamSection[];
   /** One line per planned input that is not available. */
   missingInputs: string[];
-  revision?: { draft: string; reviews: Array<{ agentId: ProviderId; text: string }> };
+  revision?: { draft: TeamSection; reviews: TeamReviewEntry[]; patches: AttributedPatch[] };
+}
+
+interface WorkItemTurn extends SubtaskInputs {
+  roundId: string;
+  roundIndex: number;
+}
+
+/** The plan as the team works from it, the same during a run and when a step is retried later. */
+interface TeamWork {
+  plan: TeamPlan;
+  /** The plan's subtasks, in plan order. */
+  items: WorkItemRecord[];
+  /** Titles of the subtasks that the user took out. */
+  leftOut: string[];
+}
+
+/** Everything the final answer is written from. */
+interface MergeInputs extends TeamWork {
+  participants: ProviderId[];
+  sections: TeamSection[];
+  /** Patches for sections that were not revised after the reviews. */
+  openPatches: AttributedPatch[];
+  reviews: TeamReviewEntry[];
+}
+
+/** A finished team run as the database holds it. */
+interface TeamHistory extends TeamWork {
+  /** Everyone who was available when the run started. */
+  participants: ProviderId[];
+  /** The work item that each message was written for. */
+  itemOf: Map<string, WorkItemRecord>;
+  /** By work item: the newest version from before a revision, which is what reviewers read. */
+  drafts: Map<string, TeamSection>;
+  /** By work item: the newest version, revised or not. */
+  sections: Map<string, TeamSection>;
+  reviews: TeamReviewEntry[];
+  patches: AttributedPatch[];
+}
+
+type PlanWaitOutcome =
+  | { by: 'user'; decision: PlanDecision }
+  | { by: 'timeout' }
+  | { by: 'stopped' };
+
+/** A team plan that waits for the user's answer. */
+interface PlanWait {
+  readonly deadlineMs: number;
+  readonly plan: TeamPlan;
+  /** The agents that may own a subtask. */
+  readonly participants: ProviderId[];
+  /** An answer is being checked. The deadline waits for it, because the user was in time. */
+  answering: boolean;
+  /** Ends the wait. Only the first call counts. */
+  readonly settle: (outcome: PlanWaitOutcome) => void;
 }
 
 interface CritiqueTally {
@@ -509,6 +641,22 @@ function parseSynthesisVerdictSafe(json: string | null): SynthesisVerdict | null
     const raw: unknown = JSON.parse(json);
     const res = SynthesisVerdictSchema.safeParse(raw);
     return res.success ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function withDecisionId(verdict: SynthesisVerdict): SynthesisVerdict {
+  const card = verdict.decision_card;
+  return card && !card.id
+    ? { ...verdict, decision_card: { ...card, id: crypto.randomUUID() } }
+    : verdict;
+}
+
+function parseTeamReviewSafe(json: string | null): TeamReview | null {
+  try {
+    const parsed = TeamReviewSchema.safeParse(JSON.parse(json ?? 'null'));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -823,6 +971,7 @@ export class OrchestrationEngine {
           councilConfig,
           relayConfig,
           promptBundleHash: PROMPT_BUNDLE_HASH,
+          access: this.snapshotAccess(opts.threadId, selectedAgents),
           routing: routeDecision,
           ...(opts.escalateFromRunId ? { escalateFromRunId: opts.escalateFromRunId } : {}),
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
@@ -878,6 +1027,9 @@ export class OrchestrationEngine {
 
     if (earlyGuard.notice) {
       notices.unshift(earlyGuard.notice);
+    }
+    if (this.mixesWebAndFiles(txResult.run)) {
+      notices.push(WEB_AND_FILES_NOTICE);
     }
 
     for (const notice of notices) {
@@ -971,7 +1123,24 @@ export class OrchestrationEngine {
       });
     }
 
-    if (existing.status === 'paused_on_error' || existing.status === 'running' || existing.status === 'queued') {
+    const turns = [...this.backgroundTasks].filter(([, work]) => work.runId === runId);
+    if (turns.length > 0) {
+      // A retry or an added agent belongs to a run that had already ended, so the run gets the
+      // status back that it had before.
+      for (const [, work] of turns) work.controller.abort();
+      await Promise.race([
+        Promise.allSettled(turns.map(([task]) => task)),
+        new Promise<void>((resolve) => setTimeout(resolve, 4500)),
+      ]);
+      return this.repo.getRun(runId) ?? existing;
+    }
+
+    if (
+      existing.status === 'paused_on_error' ||
+      existing.status === 'waiting_steer' ||
+      existing.status === 'running' ||
+      existing.status === 'queued'
+    ) {
       this.pausedRelays.delete(runId);
       const updated = this.repo.updateRunStatus(runId, 'aborted', {
         errorCode: ERROR_CODES.RUN_ABORTED,
@@ -998,8 +1167,12 @@ export class OrchestrationEngine {
    */
   cancelMessage(runId: string, messageId: string): boolean {
     const handle = this.activeRuns.get(runId);
-    if (!handle) return false;
-    const ctrl = handle.messageAbortControllers.get(messageId);
+    // A finished run has one turn at a time, so the card that streams is the one being retried.
+    const ctrl = handle
+      ? handle.messageAbortControllers.get(messageId)
+      : this.repo.getMessage(messageId)?.status === 'streaming'
+        ? [...this.backgroundTasks.values()].find((work) => work.runId === runId)?.controller
+        : undefined;
     if (!ctrl) return false;
     ctrl.abort();
     return true;
@@ -1084,40 +1257,11 @@ export class OrchestrationEngine {
       });
     }
 
-    // Run `before_turn` hook (secret-guard) on steers as well
-    const hookRes = await this.hooks.runBeforeTurn({
-      threadId: run.threadId,
-      runId,
-      prompt: trimmed,
-      mode: run.mode,
-      quality: run.quality,
-      selectedAgents: run.selectedAgents,
-      metadata: { interjectionMode: mode },
-    });
-
-    if (hookRes.action === 'veto') {
-      throw new AppError({
-        code: (hookRes.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
-        message: hookRes.message,
-        status: hookRes.status ?? 422,
-        retryable: hookRes.retryable ?? false,
-        actionHint: hookRes.actionHint,
-      });
-    }
-
-    const cleanContent = hookRes.context.prompt;
-    const message = this.repo.createMessage({
-      threadId: run.threadId,
-      runId,
-      role: 'user',
-      kind: 'interjection',
-      content: cleanContent,
-      status: 'completed',
-    });
-
+    const cleanContent = await this.guardNote(run, trimmed, { interjectionMode: mode });
     const handle = this.activeRuns.get(runId);
 
     if (mode === 'interrupt') {
+      const message = this.saveNote(run, cleanContent);
       this.eventBus.publish({
         threadId: run.threadId,
         runId,
@@ -1135,11 +1279,55 @@ export class OrchestrationEngine {
       }
       return { message, appliedTo: 'interrupt' };
     }
+    return this.queueNote(run, cleanContent, handle);
+  }
+
+  /** Runs the `before_turn` hook (secret-guard) on a note, which every agent of the run will read. */
+  private async guardNote(
+    run: RunRecord,
+    note: string,
+    metadata: Record<string, unknown>,
+  ): Promise<string> {
+    const hookRes = await this.hooks.runBeforeTurn({
+      threadId: run.threadId,
+      runId: run.id,
+      prompt: note,
+      mode: run.mode,
+      quality: run.quality,
+      selectedAgents: run.selectedAgents,
+      metadata,
+    });
+    if (hookRes.action === 'veto') {
+      throw new AppError({
+        code: (hookRes.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
+        message: hookRes.message,
+        status: hookRes.status ?? 422,
+        retryable: hookRes.retryable ?? false,
+        actionHint: hookRes.actionHint,
+      });
+    }
+    return hookRes.context.prompt;
+  }
+
+  private saveNote(run: RunRecord, content: string): MessageRecord {
+    return this.repo.createMessage({
+      threadId: run.threadId,
+      runId: run.id,
+      role: 'user',
+      kind: 'interjection',
+      content,
+      status: 'completed',
+    });
+  }
+
+  /** Saves a note and hands it to the next phase that can still use it. */
+  private queueNote(run: RunRecord, content: string, handle?: ActiveRunHandle): InterjectResult {
+    const message = this.saveNote(run, content);
 
     // Steer mode: determine exact target without ever silently dropping!
     // `appliedTo` names the next planned phase; every phase after it sees the note as well. A
     // revision or a re-run that comes first is only known later, and `steer.applied` names it.
-    const steer: PendingSteer = { messageId: message.id, content: cleanContent };
+    const steer: PendingSteer = { messageId: message.id, content };
     let appliedTo: SteerTarget;
     if (
       handle &&
@@ -1172,19 +1360,15 @@ export class OrchestrationEngine {
       appliedTo = 'next_step';
     } else {
       appliedTo = 'next_round';
-      this.persistNextRoundSteer(runId, steer, handle);
+      this.persistNextRoundSteer(run.id, steer, handle);
     }
     if (handle && appliedTo !== 'next_round') handle.userSteers.push(steer);
 
     this.eventBus.publish({
       threadId: run.threadId,
-      runId,
+      runId: run.id,
       type: 'steer.queued',
-      payload: {
-        messageId: message.id,
-        content: cleanContent,
-        appliedTo,
-      },
+      payload: { messageId: message.id, content, appliedTo },
     });
 
     return { message, appliedTo };
@@ -1218,34 +1402,35 @@ export class OrchestrationEngine {
       throw new RunConflictError(active.id);
     }
 
+    const rebuilt = this.buildRetryTurn(existing, run, thread);
     const releaseLock = this.holdBackgroundTurnLock(run);
     let scheduled = false;
 
     try {
-      const rebuilt = this.buildRetryTurn(existing, run, thread);
-      const hookResult = await this.hooks.runBeforeTurn({
-        threadId: thread.id,
-        runId: run.id,
-        prompt: rebuilt.prompt,
-        mode: run.mode,
-        quality: run.quality,
-        selectedAgents: run.selectedAgents,
-        metadata: { retryOfMessageId: existing.id },
-      });
-      if (hookResult.action === 'veto') {
-        throw new AppError({
-          code: (hookResult.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
-          message: hookResult.message,
-          status: hookResult.status ?? 422,
-          retryable: hookResult.retryable ?? false,
-          actionHint: hookResult.actionHint,
+      const guardPrompt = async (prompt: string): Promise<string> => {
+        const hookResult = await this.hooks.runBeforeTurn({
+          threadId: thread.id,
+          runId: run.id,
+          prompt,
+          mode: run.mode,
+          quality: run.quality,
+          selectedAgents: run.selectedAgents,
+          metadata: { retryOfMessageId: existing.id },
         });
-      }
+        if (hookResult.action === 'veto') {
+          throw new AppError({
+            code: (hookResult.code as ErrorCode) ?? ERROR_CODES.VALIDATION_ERROR,
+            message: hookResult.message,
+            status: hookResult.status ?? 422,
+            retryable: hookResult.retryable ?? false,
+            actionHint: hookResult.actionHint,
+          });
+        }
+        return hookResult.context.prompt;
+      };
+      const retryPrompt = await guardPrompt(rebuilt.prompt);
 
       this.assertThreadOpen(thread.id);
-
-      const systemPrompt = rebuilt.systemPrompt;
-      const retryPrompt = hookResult.context.prompt;
 
       const newMsg = this.repo.createMessage({
         threadId: thread.id,
@@ -1266,22 +1451,37 @@ export class OrchestrationEngine {
       this.backgroundControllers.add(controller);
 
       const tracer = this.traceStore.createRunTracer(run.id, { threadId: thread.id });
+      rebuilt.started?.(newMsg);
       const task = (async () => {
         try {
           const outcome = await this.streamMessageWithAdapter({
             runId: run.id,
             threadId: thread.id,
             roundId: existing.roundId,
+            ...(rebuilt.round
+              ? { roundIndex: rebuilt.round.roundIndex, roundKind: rebuilt.round.roundKind }
+              : {}),
             message: newMsg,
             agentId: existing.agentId!,
             quality: run.quality,
-            systemPrompt,
+            systemPrompt: rebuilt.systemPrompt,
             prompt: retryPrompt,
+            sources: rebuilt.sources,
+            adoptSources: rebuilt.adoptSources,
+            attachments: rebuilt.attachments,
+            verdictSchema: rebuilt.verdictSchema,
+            transformVerdict: rebuilt.transformVerdict,
             signal: controller.signal,
             tracer,
             forceApiFallback: opts?.forceApiFallback,
             userInitiated: true,
             retriedFromMessageId: existing.id,
+          });
+          await rebuilt.finished?.(outcome, {
+            signal: controller.signal,
+            tracer,
+            guardPrompt,
+            standIns: !opts?.forceApiFallback,
           });
 
           if (outcome.ok && (run.status === 'completed_degraded' || run.status === 'failed')) {
@@ -1299,16 +1499,17 @@ export class OrchestrationEngine {
                   errorCode: null,
                   errorMessage: null,
                 });
+                this.publishRunSettled(run.id);
               }
             }
           }
         } finally {
           this.backgroundControllers.delete(controller);
-          releaseLock();
+          releaseLock({ announce: true });
         }
       })();
 
-      this.trackBackgroundTask(task, { threadId: thread.id, controller });
+      this.trackBackgroundTask(task, { threadId: thread.id, controller, runId: run.id });
       scheduled = true;
       return newMsg;
     } finally {
@@ -1408,17 +1609,18 @@ export class OrchestrationEngine {
             quality: run.quality,
             systemPrompt,
             prompt: assembled.prompt,
+            attachments: this.attachmentsOf(run),
             signal: controller.signal,
             tracer,
             userInitiated: true,
           });
         } finally {
           this.backgroundControllers.delete(controller);
-          releaseLock();
+          releaseLock({ announce: true });
         }
       })();
 
-      this.trackBackgroundTask(task, { threadId: thread.id, controller });
+      this.trackBackgroundTask(task, { threadId: thread.id, controller, runId: run.id });
       scheduled = true;
       return newMsg;
     } finally {
@@ -1478,6 +1680,7 @@ export class OrchestrationEngine {
       ([agentId, msg]) => ({
         agentId,
         content: msg.content,
+        citations: msg.citations,
       }),
     );
 
@@ -1515,6 +1718,7 @@ export class OrchestrationEngine {
         councilConfig,
         promotedFromRunId: sourceRun.id,
         promptBundleHash: PROMPT_BUNDLE_HASH,
+        access: this.snapshotAccess(thread.id, selectedAgents),
       },
       promptBundleVersion: PROMPT_BUNDLE_VERSION,
       status: 'running',
@@ -1533,6 +1737,15 @@ export class OrchestrationEngine {
         promptMessage: triggerMsg ?? null,
       },
     });
+
+    if (this.mixesWebAndFiles(run)) {
+      this.eventBus.publish({
+        threadId: thread.id,
+        runId: run.id,
+        type: 'run.notice',
+        payload: { message: WEB_AND_FILES_NOTICE },
+      });
+    }
 
     this.copyParallelRepliesAsRound1(run, r1Drafts, latestReplyByAgent);
 
@@ -2122,6 +2335,8 @@ export class OrchestrationEngine {
       userSteers: this.loadRunSteers(opts.run.id),
       waitingSubtasks: 0,
       relayStepsLeft: 0,
+      planWait: null,
+      planOutcome: null,
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision: opts.routeDecision ?? null,
       userInitiatedAgent: opts.userInitiatedAgent ?? null,
@@ -2526,6 +2741,7 @@ export class OrchestrationEngine {
     const r1Drafts: PeerDraftInput[] = succeededR1.map((o) => ({
       agentId: o.agentId,
       content: o.cleanText,
+      citations: o.message.citations,
     }));
 
     // --- Round 2: Cross-Critique ---
@@ -2664,6 +2880,7 @@ export class OrchestrationEngine {
       attributes: { roundIndex, roundKind },
     });
 
+    const sources = uniteCitations(...[...drafts, ...prior.critiques].map((d) => d.citations));
     const r2Outcomes = await Promise.all(
       drafts.map(async (selfDraft) => {
         const reviewerId = selfDraft.agentId;
@@ -2683,7 +2900,7 @@ export class OrchestrationEngine {
         // Each entry pairs a text with the fence it goes into once it has been fitted.
         const entries: Array<{ text: string; fence: (text: string) => string }> = [
           {
-            text: selfDraft.content,
+            text: withSources(selfDraft.content, selfDraft.citations),
             fence: (text) => fenceWithNonce('your_round1_draft', critiqueNonce, text),
           },
         ];
@@ -2691,7 +2908,7 @@ export class OrchestrationEngine {
         if (ownLast) {
           const labels = labelsIn(ownLast);
           entries.push({
-            text: ownLast.content,
+            text: withSources(ownLast.content, ownLast.citations),
             fence: (text) =>
               fenceWithNonce('your_last_critique', critiqueNonce, text, {
                 round: String(ownLast.roundIndex),
@@ -2702,12 +2919,12 @@ export class OrchestrationEngine {
         for (const peer of shuffled.peers) {
           const label = labelOf(peer.agentId);
           entries.push({
-            text: peer.content,
+            text: withSources(peer.content, peer.citations),
             fence: (text) => fencePeerOutput(label, critiqueNonce, text),
           });
           for (const critique of prior.critiques.filter((c) => c.agentId === peer.agentId)) {
             entries.push({
-              text: critique.content,
+              text: withSources(critique.content, critique.citations),
               fence: (text) =>
                 fencePeerOutput(
                   critiqueBlockId(label, critique.roundIndex),
@@ -2770,6 +2987,7 @@ export class OrchestrationEngine {
           verdictSchema: CritiqueVerdictSchema,
           transformVerdict: (verdict) =>
             deanonymizeCritiqueVerdict(verdict, shuffled.labelToAgent, reviewerId),
+          sources,
         });
       }),
     );
@@ -2819,6 +3037,7 @@ export class OrchestrationEngine {
       agentId: o.agentId,
       content: o.cleanText,
       verdict: o.parsedVerdict,
+      citations: o.message.citations,
       roundIndex,
       labelToAgent: roundLabelMap[o.agentId] ?? {},
     }));
@@ -2872,13 +3091,18 @@ export class OrchestrationEngine {
     // Fresh 128-bit nonce specifically for Moderator Synthesis (never disclosed to R1/R2 agents)
     const synthesisNonce = generateNonce();
     const sources = [
-      ...r1Drafts.map((d) => ({ id: `${d.agentId}_round1`, labels: '', text: d.content })),
+      ...r1Drafts.map((d) => ({
+        id: `${d.agentId}_round1`,
+        labels: '',
+        text: withSources(d.content, d.citations),
+      })),
       ...critiques.map((c) => ({
         id: `${c.agentId}_round${c.roundIndex}`,
         labels: this.critiqueLabels(handle, c, (agentId) => agentId),
-        text: c.content,
+        text: withSources(c.content, c.citations),
       })),
     ];
+    const links = uniteCitations(...[...r1Drafts, ...critiques].map((d) => d.citations));
     const initialModerator = this.resolveInitialModerator(handle.councilConfig, participants);
     const synthesisPrompt = this.buildSharedPrompt(handle, thread, synthesisNonce, {
       // Any participant may have to take over from the first moderator.
@@ -2982,18 +3206,9 @@ export class OrchestrationEngine {
         signal: handle.abortController.signal,
         tracer: handle.tracer,
         verdictSchema: SynthesisVerdictSchema,
-        transformVerdict: (verdict) => {
-          if (verdict.decision_card && !verdict.decision_card.id) {
-            return {
-              ...verdict,
-              decision_card: {
-                ...verdict.decision_card,
-                id: crypto.randomUUID(),
-              },
-            };
-          }
-          return verdict;
-        },
+        transformVerdict: withDecisionId,
+        sources: links,
+        adoptSources: true,
       });
     };
 
@@ -3154,6 +3369,498 @@ export class OrchestrationEngine {
     };
   }
 
+  /** The agents that can take a turn now, in the given order. */
+  private async usableAgents(agents: readonly ProviderId[]): Promise<ProviderId[]> {
+    const unique = dedupeProviders(agents);
+    const checks = await Promise.all(unique.map((id) => this.adapters.isUsable(id)));
+    return unique.filter((_, i) => checks[i]!.ok);
+  }
+
+  // --- Checking the plan -----------------------------------------------------
+
+  private shouldCheckPlan(handle: ActiveRunHandle, thread: ThreadRecord): boolean {
+    const { planCheck } = this.repo.getThread(thread.id) ?? thread;
+    return planCheck === 'always' || (planCheck === 'deep' && handle.quality === 'deep');
+  }
+
+  /** Waits until the user answers, the deadline passes or the run is stopped, whichever is first. */
+  private waitForPlanAnswer(
+    handle: ActiveRunHandle,
+    plan: TeamPlan,
+    workItems: readonly WorkItemRecord[],
+    participants: ProviderId[],
+  ): Promise<PlanWaitOutcome> {
+    const { signal } = handle.abortController;
+    const timeoutMs = this.config.planApprovalTimeoutMs;
+    const deadlineMs = Date.now() + timeoutMs;
+    const answer = new Promise<PlanWaitOutcome>((resolve) => {
+      const onStop = () => wait.settle({ by: 'stopped' });
+      const timer = setTimeout(() => {
+        if (!wait.answering) wait.settle({ by: 'timeout' });
+      }, timeoutMs);
+      const wait: PlanWait = {
+        deadlineMs,
+        plan,
+        participants,
+        answering: false,
+        settle: (outcome) => {
+          if (handle.planWait !== wait) return;
+          handle.planWait = null;
+          handle.planOutcome = outcome.by;
+          clearTimeout(timer);
+          signal.removeEventListener('abort', onStop);
+          resolve(outcome);
+        },
+      };
+      handle.planWait = wait;
+      signal.addEventListener('abort', onStop, { once: true });
+    });
+
+    this.repo.updateRunStatus(handle.runId, 'waiting_steer');
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'team.plan.waiting',
+      payload: { plan, workItems, deadlineMs, participants },
+    });
+    // Not awaited: a slow push service must not hold back an answer that is already there.
+    void this.hooks.emitOnRunComplete({
+      runId: handle.runId,
+      threadId: handle.threadId,
+      mode: handle.mode,
+      status: 'waiting_steer',
+      selectedAgents: handle.selectedAgents,
+      durationMs: Date.now() - handle.startedAt,
+      errorCode: null,
+      timestamp: Date.now(),
+    });
+    return answer;
+  }
+
+  /** The plan of this conversation that waits for an answer, for a page that was just loaded. */
+  getPlanWaiting(
+    threadId: string,
+  ): { runId: string; deadlineMs: number; participants: ProviderId[] } | null {
+    for (const { runId, threadId: owner, planWait } of this.activeRuns.values()) {
+      if (owner !== threadId || !planWait) continue;
+      return { runId, deadlineMs: planWait.deadlineMs, participants: [...planWait.participants] };
+    }
+    return null;
+  }
+
+  /** The user's answer to a waiting team plan. */
+  async decidePlan(runId: string, decision: PlanDecision): Promise<RunRecord> {
+    const run = this.repo.getRun(runId);
+    if (!run) {
+      throw new AppError({
+        code: ERROR_CODES.NOT_FOUND,
+        message: `Run "${runId}" not found.`,
+        status: 404,
+      });
+    }
+    const handle = this.activeRuns.get(runId);
+    const wait = handle?.planWait;
+    if (!handle || !wait || wait.answering) throw this.planNotWaiting(runId, handle);
+
+    if (decision.action === 'approve') {
+      const [unknown] = unknownSubtaskIds(wait.plan, decision);
+      if (unknown !== undefined) {
+        throw new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: `The plan has no subtask "${unknown}".`,
+          status: 400,
+        });
+      }
+      const outsider = Object.values(decision.owners ?? {}).find(
+        (owner) => !wait.participants.includes(owner),
+      );
+      if (outsider) {
+        throw new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: `${PROVIDER_DISPLAY_NAMES[outsider]} is not part of this team. Choose ${wait.participants
+            .map((id) => PROVIDER_DISPLAY_NAMES[id])
+            .join(', ')}.`,
+          status: 400,
+        });
+      }
+    }
+
+    if (decision.note) {
+      wait.answering = true;
+      let note: string;
+      try {
+        note = await this.guardNote(run, decision.note, { planDecision: decision.action });
+      } catch (err) {
+        wait.answering = false;
+        if (Date.now() >= wait.deadlineMs) wait.settle({ by: 'timeout' });
+        throw err;
+      }
+      // Stop does not wait for the check above.
+      if (handle.planWait !== wait) throw this.planNotWaiting(runId, handle);
+      this.queueNote(run, note, handle);
+    }
+    wait.settle({ by: 'user', decision });
+    return this.repo.updateRunStatus(runId, 'running') ?? run;
+  }
+
+  /** Changes the plan and its stored work items the way the user asked. */
+  private applyPlanEdits(
+    before: { plan: TeamPlan; dependencies: DependencyPlan; workItems: WorkItemRecord[] },
+    decision: PlanDecision,
+  ): { plan: TeamPlan; dependencies: DependencyPlan; workItems: WorkItemRecord[]; leftOut: string[] } {
+    const { plan, dependencies, kept } = editPlan(before.plan, before.dependencies, {
+      owners: decision.owners,
+      remove: decision.action === 'solo' ? before.plan.subtasks.map((s) => s.id) : decision.remove,
+    });
+    const leftOut = before.workItems.filter((_, i) => !kept.includes(i));
+    for (const item of leftOut) this.repo.updateWorkItem(item.id, { status: 'skipped' });
+    const workItems = kept.map((index, i) => {
+      const item = before.workItems[index]!;
+      return this.repo.updateWorkItem(item.id, { owner: plan.subtasks[i]!.owner }) ?? item;
+    });
+    return { plan, dependencies, workItems, leftOut: leftOut.map((item) => item.title) };
+  }
+
+  /** Says why a plan cannot be answered (any more). */
+  private planNotWaiting(runId: string, handle?: ActiveRunHandle): AppError {
+    const events = this.repo.listEventsForRun(runId);
+    const approved = events.find((ev) => ev.type === 'team.plan.approved');
+    const outcome = handle?.planOutcome ?? approved?.payload.by;
+    let message = 'This run has no plan that waits for your answer.';
+    if (outcome === 'timeout') {
+      message = 'The time to answer was up, so the team already started with the plan as it was.';
+    } else if (outcome === 'user' || handle?.planWait?.answering) {
+      message = 'This plan was already answered.';
+    } else if (events.some((ev) => ev.type === 'team.plan.waiting')) {
+      message = 'This run was stopped, so its plan can no longer be answered.';
+    }
+    return new AppError({ code: ERROR_CODES.RUN_CONFLICT, message, status: 409 });
+  }
+
+  // --- Prompts of the team's steps ---------------------------------------------
+
+  /** The prompt when one agent answers alone after all. */
+  private buildSoloTurn(
+    notes: RunNotes,
+    thread: ThreadRecord,
+    agentId: ProviderId,
+    quality: QualityTier,
+  ): AgentTurn {
+    const nonce = generateNonce();
+    return {
+      systemPrompt: this.withSteerRule(notes, buildDirectSystemPrompt({ agentId, quality }), nonce),
+      prompt: this.buildSharedPrompt(notes, thread, nonce, {
+        readers: [agentId],
+        texts: [],
+        fence: () => [],
+      }),
+      sources: [],
+    };
+  }
+
+  private buildSubtaskTurn(
+    notes: RunNotes,
+    thread: ThreadRecord,
+    work: TeamWork,
+    item: WorkItemRecord,
+    owner: ProviderId,
+    { inputs, missingInputs, revision }: SubtaskInputs,
+  ): AgentTurn {
+    // Fresh for every turn, because teammates may be given what this one writes.
+    const nonce = generateNonce();
+    const about = revision && { item, items: work.items, patches: revision.patches };
+    const peers = [
+      ...inputs.map((s) => ({
+        label: `${s.item.owner}_${s.item.subtaskId}`,
+        text: withSources(s.text, s.citations),
+      })),
+      ...(revision?.reviews ?? []).map((r) => ({
+        label: `${r.agentId}_review`,
+        text: withSources(formatReview(r, about), r.citations),
+      })),
+    ];
+    const draft = revision ? [withSources(revision.draft.text, revision.draft.citations)] : [];
+    const roles = work.items.map((w) => `- ${w.owner}: ${w.role} (${w.title})`);
+    const prompt = this.buildSharedPrompt(notes, thread, nonce, {
+      readers: [owner],
+      before: [
+        fenceWithNonce('work_plan', nonce, JSON.stringify(work.plan, null, 2)),
+        fenceWithNonce(
+          'your_subtask',
+          nonce,
+          `${item.title}\nRole: ${item.role}\n\n${item.instructions}${revision ? '\n\nRevision round: return the full corrected section.' : ''}`,
+        ),
+        fenceWithNonce('teammate_roles', nonce, roles.join('\n')),
+        ...(missingInputs.length > 0
+          ? [
+              fenceWithNonce(
+                'missing_inputs',
+                nonce,
+                missingInputs.map((line) => `- ${line}`).join('\n'),
+              ),
+            ]
+          : []),
+      ],
+      texts: [...peers.map((p) => p.text), ...draft],
+      fence: (texts) =>
+        texts.map((text, i) =>
+          i < peers.length
+            ? fencePeerOutput(peers[i]!.label, nonce, text)
+            : fenceWithNonce('your_draft', nonce, text),
+        ),
+    });
+    const systemPrompt = buildTeamSubtaskSystemPrompt({
+      agentId: owner,
+      role: item.role,
+      nonce,
+      hasInputs: inputs.length + missingInputs.length > 0,
+      revision: Boolean(revision),
+    });
+    return {
+      systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
+      prompt,
+      sources: uniteCitations(
+        ...inputs.map((s) => s.citations),
+        revision?.draft.citations,
+        ...(revision?.reviews ?? []).map((r) => r.citations),
+      ),
+    };
+  }
+
+  private buildReviewTurn(
+    notes: RunNotes,
+    thread: ThreadRecord,
+    work: TeamWork,
+    sections: readonly TeamSection[],
+    reviewer: ProviderId,
+  ): AgentTurn {
+    const nonce = generateNonce();
+    const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
+    const prompt = this.buildSharedPrompt(notes, thread, nonce, {
+      readers: [reviewer],
+      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut))],
+      texts: sections.map((s) => withSources(s.text, s.citations)),
+      fence: (texts) => {
+        const shown = sections.map((s, i) =>
+          s.item.owner === reviewer
+            ? { ...s, text: texts[i]! }
+            : { ...s, text: `(See the peer_output block ${peerLabel(s)}.)` },
+        );
+        return [
+          fenceWithNonce('shared_artifact', nonce, assembleArtifact(shown, [], { forPrompt: true })),
+          ...sections.flatMap((s, i) =>
+            s.item.owner === reviewer ? [] : [fencePeerOutput(peerLabel(s), nonce, texts[i]!)],
+          ),
+        ];
+      },
+    });
+    return {
+      systemPrompt: this.withSteerRule(
+        notes,
+        buildTeamReviewSystemPrompt({ nonce, agentId: reviewer }),
+        nonce,
+      ),
+      prompt,
+      sources: uniteCitations(...sections.map((s) => s.citations)),
+    };
+  }
+
+  private buildMergeTurn(
+    notes: RunNotes,
+    thread: ThreadRecord,
+    inputs: MergeInputs,
+    writer: ProviderId,
+  ): AgentTurn {
+    const { sections, openPatches, reviews } = inputs;
+    const nonce = generateNonce();
+    const prompt = this.buildSharedPrompt(notes, thread, nonce, {
+      readers: [writer],
+      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(inputs.plan, inputs.leftOut))],
+      texts: [
+        ...sections.map((s) => withSources(s.text, s.citations)),
+        ...openPatches.map((p) => p.patch),
+        ...reviews.map((r) => withSources(formatReview(r), r.citations)),
+      ],
+      fence: (texts) => {
+        const patchTexts = texts.slice(sections.length);
+        const reviewTexts = patchTexts.slice(openPatches.length);
+        return [
+          fenceWithNonce(
+            'shared_artifact',
+            nonce,
+            assembleArtifact(
+              sections.map((s, i) => ({ ...s, text: texts[i]! })),
+              openPatches.map((p, i) => ({ ...p, patch: patchTexts[i]! })),
+              { forPrompt: true },
+            ),
+          ),
+          ...reviews.map((r, i) => fencePeerOutput(`${r.agentId}_review`, nonce, reviewTexts[i]!)),
+        ];
+      },
+    });
+    const systemPrompt = buildTeamConvergeSystemPrompt({ nonce, participants: inputs.participants });
+    return {
+      systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
+      prompt,
+      sources: uniteCitations(...[...sections, ...reviews].map((part) => part.citations)),
+    };
+  }
+
+  // --- Subtasks and the final answer ---------------------------------------------
+
+  private describeSubtask(item: WorkItemRecord, owner: ProviderId) {
+    return {
+      workItemId: item.id,
+      subtaskId: item.subtaskId,
+      title: item.title,
+      role: item.role,
+      owner,
+      agent: owner,
+    };
+  }
+
+  private startSubtask(run: RunRef, item: WorkItemRecord, message: MessageRecord): void {
+    const owner = message.agentId ?? item.owner;
+    this.repo.updateWorkItem(item.id, { status: 'running', owner, messageId: message.id });
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'team.subtask.started',
+      payload: {
+        ...this.describeSubtask(item, owner),
+        status: 'running',
+        messageId: message.id,
+        revision: message.kind === 'team_revision',
+      },
+    });
+  }
+
+  /**
+   * Records how a subtask stands after a turn. A failed revision or retry leaves the section that
+   * was there before, so the subtask then stays completed. `item` is its state before the turn.
+   */
+  private finishSubtask(
+    run: RunRef,
+    item: WorkItemRecord,
+    message: MessageRecord,
+    ok: boolean,
+  ): WorkItemRecord {
+    const owner = message.agentId ?? item.owner;
+    const next =
+      ok || item.status !== 'completed'
+        ? { status: ok ? ('completed' as const) : ('failed' as const), owner, messageId: message.id }
+        : { status: item.status, owner: item.owner, messageId: item.messageId };
+    const updated = this.repo.updateWorkItem(item.id, next) ?? { ...item, ...next };
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'team.subtask.done',
+      payload: {
+        ...this.describeSubtask(updated, updated.owner),
+        status: updated.status,
+        ok: updated.status === 'completed',
+        messageId: updated.messageId,
+      },
+    });
+    return updated;
+  }
+
+  /**
+   * Has the final answer written from the team's work. When one agent cannot do it the next one
+   * takes over, so a single unavailable agent does not cost the run its answer.
+   */
+  private async writeFinalAnswer(opts: {
+    run: RunNotes & RunRef & { readonly quality: QualityTier };
+    thread: ThreadRecord;
+    inputs: MergeInputs;
+    round: Pick<RunRoundRecord, 'id' | 'roundIndex'>;
+    /** The agent whose task it is. Anyone else stands in for it. */
+    lead: ProviderId;
+    writers: readonly ProviderId[];
+    attachments?: AttachmentRecord[];
+    signal: AbortSignal;
+    tracer: RunTracer;
+    handle?: ActiveRunHandle;
+    /** The failed message that a stand-in replaces, when the user retried it. */
+    retriedFromMessageId?: string;
+    /** Checks a prompt before it is sent, as a retry does. */
+    guardPrompt?: (prompt: string) => Promise<string>;
+  }): Promise<AgentStreamOutcome<SynthesisVerdict>> {
+    const { run, lead, round } = opts;
+    const attempt = async (writer: ProviderId): Promise<AgentStreamOutcome<SynthesisVerdict>> => {
+      const name = PROVIDER_DISPLAY_NAMES[writer];
+      if (writer !== lead) {
+        this.eventBus.publish({
+          threadId: run.threadId,
+          runId: run.runId,
+          type: 'run.degraded',
+          payload: {
+            reason: 'final_answer_fallback',
+            failedAgent: lead,
+            fallbackAgent: writer,
+            message: `${PROVIDER_DISPLAY_NAMES[lead]} could not write the final answer, so ${name} writes it.`,
+          },
+        });
+      }
+      const turn = this.buildMergeTurn(run, opts.thread, opts.inputs, writer);
+      const prompt = opts.guardPrompt ? await opts.guardPrompt(turn.prompt) : turn.prompt;
+      const message = this.repo.createMessage({
+        threadId: run.threadId,
+        runId: run.runId,
+        roundId: round.id,
+        role: 'assistant',
+        kind: 'team_converge',
+        agentId: writer,
+        transportMode: this.adapters.getConfiguredTransport(writer),
+        modelId: this.adapters.getCapabilities(writer).models[run.quality],
+        stepRoleLabel: writer === lead ? null : `Final answer by ${name} (stand-in)`,
+        status: 'streaming',
+      });
+      return this.streamMessageWithAdapter<SynthesisVerdict>({
+        ...(opts.handle ? { handle: opts.handle } : {}),
+        runId: run.runId,
+        threadId: run.threadId,
+        roundId: round.id,
+        roundIndex: round.roundIndex,
+        roundKind: 'team_converge',
+        message,
+        agentId: writer,
+        quality: run.quality,
+        ...turn,
+        prompt,
+        adoptSources: true,
+        attachments: opts.attachments,
+        signal: opts.signal,
+        tracer: opts.tracer,
+        verdictSchema: SynthesisVerdictSchema,
+        ...(opts.retriedFromMessageId ? { retriedFromMessageId: opts.retriedFromMessageId } : {}),
+      });
+    };
+
+    const [first = lead, ...standIns] = opts.writers;
+    let outcome = await attempt(first);
+    for (const writer of standIns) {
+      const isFinal = outcome.ok || outcome.aborted || opts.signal.aborted;
+      if (isFinal || outcome.errorCode === ERROR_CODES.BUDGET_EXCEEDED) break;
+      outcome = await attempt(writer);
+    }
+    return outcome;
+  }
+
+  private recordFinalAnswer(run: RunRef, outcome: AgentStreamOutcome<SynthesisVerdict>): void {
+    this.repo.updateRunArtifact(run.runId, outcome.cleanText);
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'team.converged',
+      payload: {
+        messageId: outcome.message.id,
+        artifactMd: outcome.cleanText,
+        verdict: outcome.parsedVerdict,
+      },
+    });
+  }
+
   private async executeCollaborate(handle: ActiveRunHandle): Promise<void> {
     handle.phase = 'plan';
     if (await this.failIfThreadMissing(handle)) return;
@@ -3265,7 +3972,7 @@ export class OrchestrationEngine {
       const { subtasks } = this.fallbackTeamPlan(participants, handle.triggerPrompt);
       plan = { ...plan, subtasks };
     }
-    const dependencies = resolveDependencies(plan.subtasks);
+    let dependencies = resolveDependencies(withUniqueIds(plan.subtasks));
     plan = { ...plan, subtasks: dependencies.subtasks };
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
@@ -3278,7 +3985,8 @@ export class OrchestrationEngine {
       payload: { roundId: planRound.id, roundIndex: 1, roundKind: 'team_plan', status: planRoundStatus },
     });
 
-    const workItems: WorkItemRecord[] = [];
+    let workItems: WorkItemRecord[] = [];
+    let leftOut: string[] = [];
     const subtasks =
       plan.execution === 'solo' || participants.length <= 1 ? [] : plan.subtasks;
 
@@ -3300,13 +4008,54 @@ export class OrchestrationEngine {
       threadId: handle.threadId,
       runId: handle.runId,
       type: 'team.plan',
-      payload: { plan, workItems, lead, fallback: !extractedPlan.verdict },
+      payload: { plan, workItems, lead, participants, fallback: !extractedPlan.verdict },
     });
 
-    const runSolo =
-      plan.execution === 'solo' || participants.length <= 1 || workItems.length === 0;
-    if (runSolo) {
-      const soloAgent = plan.soloAgent && participants.includes(plan.soloAgent) ? plan.soloAgent : lead;
+    const isTeam = () => plan.execution === 'team' && participants.length > 1 && workItems.length > 0;
+    if (isTeam() && dependencies.dropped.length > 0) {
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'run.notice',
+        payload: {
+          message: `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
+        },
+      });
+    }
+    if (isTeam() && this.shouldCheckPlan(handle, thread)) {
+      const outcome = await this.waitForPlanAnswer(handle, plan, workItems, participants);
+      if (outcome.by === 'stopped' || handle.abortController.signal.aborted) {
+        for (const item of workItems) this.repo.updateWorkItem(item.id, { status: 'skipped' });
+        await this.finalizeRunAndPostProcess(handle, 'aborted', {
+          errorCode: ERROR_CODES.RUN_ABORTED,
+          errorMessage: handle.stopReason ?? 'Run aborted by user',
+        });
+        return;
+      }
+      if (outcome.by === 'user') {
+        const edited = this.applyPlanEdits({ plan, dependencies, workItems }, outcome.decision);
+        ({ dependencies, workItems, leftOut } = edited);
+        plan =
+          workItems.length > 0 ? edited.plan : { ...edited.plan, execution: 'solo', soloAgent: lead };
+        this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
+      }
+      this.repo.updateRunStatus(handle.runId, 'running');
+      this.eventBus.publish({
+        threadId: handle.threadId,
+        runId: handle.runId,
+        type: 'team.plan.approved',
+        payload: {
+          plan,
+          workItems: this.repo.listWorkItemsByRun(handle.runId),
+          by: outcome.by,
+          solo: !isTeam(),
+        },
+      });
+    }
+
+    if (!isTeam()) {
+      const planned = plan.soloAgent && participants.includes(plan.soloAgent) ? plan.soloAgent : lead;
+      const [soloAgent = planned] = await this.usableAgents([planned, ...participants]);
       handle.phase = 'converge';
       const soloRound = this.repo.createRound({
         runId: handle.runId,
@@ -3325,7 +4074,6 @@ export class OrchestrationEngine {
         modelId: this.adapters.getCapabilities(soloAgent).models[handle.quality],
         status: 'streaming',
       });
-      const soloNonce = generateNonce();
       this.announceCollaborateSteers(handle, 'converge');
       const soloOutcome = await this.streamMessageWithAdapter({
         handle,
@@ -3337,16 +4085,7 @@ export class OrchestrationEngine {
         message: soloMsg,
         agentId: soloAgent,
         quality: handle.quality,
-        systemPrompt: this.withSteerRule(
-          handle,
-          buildDirectSystemPrompt({ agentId: soloAgent, quality: handle.quality }),
-          soloNonce,
-        ),
-        prompt: this.buildSharedPrompt(handle, thread, soloNonce, {
-          readers: [soloAgent],
-          texts: [],
-          fence: () => [],
-        }),
+        ...this.buildSoloTurn(handle, thread, soloAgent, handle.quality),
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
@@ -3374,17 +4113,6 @@ export class OrchestrationEngine {
       return;
     }
 
-    if (dependencies.dropped.length > 0) {
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'run.notice',
-        payload: {
-          message: `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
-        },
-      });
-    }
-
     // Phase 2 — specialists: independent subtasks overlap, dependent ones wait for their inputs
     handle.phase = 'specialists';
     handle.waitingSubtasks = workItems.length;
@@ -3402,10 +4130,7 @@ export class OrchestrationEngine {
       payload: { round: specRound },
     });
 
-    const roleList = workItems
-      .map((w) => `- ${w.owner}: ${w.role} (${w.title})`)
-      .join('\n');
-    const planText = JSON.stringify(plan, null, 2);
+    const work: TeamWork = { plan, items: workItems, leftOut };
     const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs;
 
     const runWorkItem = async (
@@ -3413,23 +4138,8 @@ export class OrchestrationEngine {
       owner: ProviderId,
       turn: WorkItemTurn,
     ): Promise<SpecialistResult> => {
-      const { revision } = turn;
-      // Fresh for every turn, because teammates may be given what this one writes.
-      const nonce = generateNonce();
+      const revision = Boolean(turn.revision);
       this.announceCollaborateSteers(handle, revision ? 'revision' : 'specialists');
-      this.repo.updateWorkItem(item.id, { status: 'running', owner });
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'team.subtask.started',
-        payload: {
-          workItemId: item.id,
-          subtaskId: item.subtaskId,
-          owner,
-          revision: Boolean(revision),
-        },
-      });
-
       const msg = this.repo.createMessage({
         threadId: handle.threadId,
         runId: handle.runId,
@@ -3442,43 +4152,7 @@ export class OrchestrationEngine {
         stepRoleLabel: item.role,
         status: 'streaming',
       });
-      this.repo.updateWorkItem(item.id, { messageId: msg.id });
-
-      const peers = [
-        ...turn.inputs.map((s) => ({
-          label: `${s.item.owner}_${s.item.subtaskId}`,
-          text: s.text,
-        })),
-        ...(revision?.reviews ?? []).map((r) => ({ label: `${r.agentId}_review`, text: r.text })),
-      ];
-      const prompt = this.buildSharedPrompt(handle, thread, nonce, {
-        readers: [owner],
-        before: [
-          fenceWithNonce('work_plan', nonce, planText),
-          fenceWithNonce(
-            'your_subtask',
-            nonce,
-            `${item.title}\nRole: ${item.role}\n\n${item.instructions}${revision ? '\n\nRevision round: return the full corrected section.' : ''}`,
-          ),
-          fenceWithNonce('teammate_roles', nonce, roleList),
-          ...(turn.missingInputs.length > 0
-            ? [
-                fenceWithNonce(
-                  'missing_inputs',
-                  nonce,
-                  turn.missingInputs.map((line) => `- ${line}`).join('\n'),
-                ),
-              ]
-            : []),
-        ],
-        texts: [...peers.map((p) => p.text), ...(revision ? [revision.draft] : [])],
-        fence: (texts) =>
-          texts.map((text, i) =>
-            i < peers.length
-              ? fencePeerOutput(peers[i]!.label, nonce, text)
-              : fenceWithNonce('your_draft', nonce, text),
-          ),
-      });
+      this.startSubtask(handle, item, msg);
 
       const started = Date.now();
       const outcome = await this.streamMessageWithAdapter({
@@ -3491,38 +4165,21 @@ export class OrchestrationEngine {
         message: msg,
         agentId: owner,
         quality: handle.quality,
-        systemPrompt: this.withSteerRule(
-          handle,
-          buildTeamSubtaskSystemPrompt({
-            agentId: owner,
-            role: item.role,
-            nonce,
-            hasInputs: turn.inputs.length + turn.missingInputs.length > 0,
-            revision: Boolean(revision),
-          }),
-          nonce,
-        ),
-        prompt,
+        ...this.buildSubtaskTurn(handle, thread, work, item, owner, turn),
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
       });
       const latencyMs = Date.now() - started;
       const ok = outcome.ok && outcome.cleanText.trim().length > 0;
-      this.repo.updateWorkItem(item.id, { status: ok ? 'completed' : 'failed', owner });
-      this.eventBus.publish({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        type: 'team.subtask.done',
-        payload: {
-          workItemId: item.id,
-          subtaskId: item.subtaskId,
-          owner,
-          ok,
-          messageId: msg.id,
-        },
-      });
-      return { item: this.repo.getWorkItem(item.id) ?? item, ok, text: outcome.cleanText, latencyMs };
+      const finished = this.finishSubtask(handle, item, msg, ok);
+      return {
+        item: finished,
+        ok,
+        text: outcome.cleanText,
+        latencyMs,
+        citations: outcome.message.citations,
+      };
     };
 
     /** Filled in as subtasks finish; `null` until then. */
@@ -3537,11 +4194,8 @@ export class OrchestrationEngine {
         if (result?.ok) {
           inputs.push(result);
         } else {
-          missingInputs.push(
-            `${item.subtaskId} "${item.title}" (${PROVIDER_DISPLAY_NAMES[item.owner]}): ${
-              result ? 'it failed.' : 'it has not finished in time.'
-            }`,
-          );
+          const why = result ? 'it failed.' : 'it has not finished in time.';
+          missingInputs.push(describeMissingInput(item, why));
         }
       }
       return { inputs, missingInputs };
@@ -3567,13 +4221,14 @@ export class OrchestrationEngine {
       handle.degraded = true;
       reassigned.add(index);
       failedAgents.add(from);
-      const workItemId = workItems[index]!.id;
+      const item = workItems[index]!;
+      const workItemId = item.id;
       this.repo.updateWorkItem(workItemId, { owner: to, status: 'reassigned' });
       this.eventBus.publish({
         threadId: handle.threadId,
         runId: handle.runId,
         type: 'team.subtask.reassigned',
-        payload: { workItemId, from, to },
+        payload: { ...this.describeSubtask(item, to), status: 'reassigned', from, to },
       });
       this.eventBus.publish({
         threadId: handle.threadId,
@@ -3688,30 +4343,6 @@ export class OrchestrationEngine {
     const reviewers = authors.length === 1 && teammates.length > 0 ? teammates : authors;
     const reviewOutcomes = await Promise.all(
       reviewers.map(async (agentId) => {
-        const nonce = generateNonce();
-        const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
-        const prompt = this.buildSharedPrompt(handle, thread, nonce, {
-          readers: [agentId],
-          before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(plan))],
-          texts: completedSpecialists.map((s) => s.text),
-          fence: (texts) => {
-            const sections = completedSpecialists.map((s, i) =>
-              s.item.owner === agentId
-                ? { ...s, text: texts[i]! }
-                : { ...s, text: `(See the peer_output block ${peerLabel(s)}.)` },
-            );
-            return [
-              fenceWithNonce(
-                'shared_artifact',
-                nonce,
-                assembleArtifact(sections, [], { forPrompt: true }),
-              ),
-              ...completedSpecialists.flatMap((s, i) =>
-                s.item.owner === agentId ? [] : [fencePeerOutput(peerLabel(s), nonce, texts[i]!)],
-              ),
-            ];
-          },
-        });
         const msg = this.repo.createMessage({
           threadId: handle.threadId,
           runId: handle.runId,
@@ -3733,12 +4364,7 @@ export class OrchestrationEngine {
           message: msg,
           agentId,
           quality: handle.quality,
-          systemPrompt: this.withSteerRule(
-            handle,
-            buildTeamReviewSystemPrompt({ nonce, agentId }),
-            nonce,
-          ),
-          prompt,
+          ...this.buildReviewTurn(handle, thread, work, completedSpecialists, agentId),
           attachments: handle.attachments,
           signal: handle.abortController.signal,
           tracer: handle.tracer,
@@ -3750,6 +4376,8 @@ export class OrchestrationEngine {
           ok: outcome.ok,
           review: extracted.verdict,
           prose: extracted.cleanText,
+          citations: outcome.message.citations,
+          messageId: msg.id,
         };
       }),
     );
@@ -3804,7 +4432,12 @@ export class OrchestrationEngine {
       threadId: handle.threadId,
       runId: handle.runId,
       type: 'team.review',
-      payload: { artifactMd: artifact, reviews: parsedReviews },
+      payload: {
+        artifactMd: artifact,
+        reviews: reviewOutcomes.flatMap(({ agentId, messageId, review }) =>
+          review ? [{ agentId, messageId, ...review }] : [],
+        ),
+      },
     });
 
     // Optional bounded revision (hard cap = 1), only when a reviewer reported something to fix
@@ -3849,17 +4482,16 @@ export class OrchestrationEngine {
           if (handle.abortController.signal.aborted) return;
           const index = targets[position]!;
           const current = results[index]!;
-          const about = { item: current.item, items: revisionItems, patches };
           const revised = await runWorkItem(current.item, current.item.owner, {
             roundId: revisionRound.id,
             roundIndex: 4,
             ...inputsFor(index),
-            revision: {
-              draft: current.text,
-              reviews: reviews.map((r) => ({ agentId: r.agentId, text: formatReview(r, about) })),
-            },
+            revision: { draft: current, reviews, patches },
           });
-          if (revised.ok) results[index] = { ...revised, revised: true };
+          if (revised.ok) {
+            const citations = uniteCitations(current.citations, revised.citations);
+            results[index] = { ...revised, revised: true, citations };
+          }
         },
       });
       const rewritten = new Set(results.flatMap((r) => (r?.revised ? [r.item.id] : [])));
@@ -3892,7 +4524,6 @@ export class OrchestrationEngine {
     // Phase 4 — converge
     handle.phase = 'converge';
     this.announceCollaborateSteers(handle, 'converge');
-    const convergeNonce = generateNonce();
     const convergeRoundIndex = revise ? 5 : 4;
     const convergeRound = this.repo.createRound({
       runId: handle.runId,
@@ -3905,71 +4536,30 @@ export class OrchestrationEngine {
       threadId: handle.threadId,
       runId: handle.runId,
       type: 'round.started',
-      payload: { round: convergeRound },
+      // A later retry of the final answer reads from here whether the rest of the team's work was whole.
+      payload: { round: convergeRound, degraded: handle.degraded },
     });
 
-    const convergeMsg = this.repo.createMessage({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      roundId: convergeRound.id,
-      role: 'assistant',
-      kind: 'team_converge',
-      agentId: lead,
-      transportMode: this.adapters.getConfiguredTransport(lead),
-      modelId: this.adapters.getCapabilities(lead).models[handle.quality],
-      status: 'streaming',
-    });
-
-    const sections = deliverable();
-    const convergePrompt = this.buildSharedPrompt(handle, thread, convergeNonce, {
-      readers: [lead],
-      before: [fenceWithNonce('team_goal', convergeNonce, formatTeamGoal(plan))],
-      texts: [
-        ...sections.map((s) => s.text),
-        ...openPatches.map((p) => p.patch),
-        ...reviews.map((r) => formatReview(r)),
-      ],
-      fence: (texts) => {
-        const patchTexts = texts.slice(sections.length);
-        const reviewTexts = patchTexts.slice(openPatches.length);
-        return [
-          fenceWithNonce(
-            'shared_artifact',
-            convergeNonce,
-            assembleArtifact(
-              sections.map((s, i) => ({ ...s, text: texts[i]! })),
-              openPatches.map((p, i) => ({ ...p, patch: patchTexts[i]! })),
-              { forPrompt: true },
-            ),
-          ),
-          ...reviews.map((r, i) =>
-            fencePeerOutput(`${r.agentId}_review`, convergeNonce, reviewTexts[i]!),
-          ),
-        ];
-      },
-    });
-
-    const convergeOutcome = await this.streamMessageWithAdapter<SynthesisVerdict>({
-      handle,
-      runId: handle.runId,
-      threadId: handle.threadId,
-      roundId: convergeRound.id,
-      roundIndex: convergeRoundIndex,
-      roundKind: 'team_converge',
-      message: convergeMsg,
-      agentId: lead,
-      quality: handle.quality,
-      systemPrompt: this.withSteerRule(
-        handle,
-        buildTeamConvergeSystemPrompt({ nonce: convergeNonce, participants }),
-        convergeNonce,
-      ),
-      prompt: convergePrompt,
+    // Agents that failed earlier in the run are asked last.
+    const others = participants.filter((p) => p !== lead);
+    const writers = await this.usableAgents([
+      lead,
+      ...others.filter((p) => !failedAgents.has(p)),
+      ...others.filter((p) => failedAgents.has(p)),
+    ]);
+    const convergeOutcome = await this.writeFinalAnswer({
+      run: handle,
+      thread,
+      inputs: { ...work, participants, sections: deliverable(), openPatches, reviews },
+      round: convergeRound,
+      lead,
+      writers,
       attachments: handle.attachments,
       signal: handle.abortController.signal,
       tracer: handle.tracer,
-      verdictSchema: SynthesisVerdictSchema,
+      handle,
     });
+    if (convergeOutcome.agentId !== lead) handle.degraded = true;
 
     if (handle.abortController.signal.aborted || convergeOutcome.aborted) {
       this.repo.updateRoundStatus(convergeRound.id, 'aborted');
@@ -4019,17 +4609,7 @@ export class OrchestrationEngine {
       return;
     }
 
-    this.repo.updateRunArtifact(handle.runId, convergeOutcome.cleanText);
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'team.converged',
-      payload: {
-        messageId: convergeOutcome.message.id,
-        artifactMd: convergeOutcome.cleanText,
-        verdict: convergeOutcome.parsedVerdict,
-      },
-    });
+    this.recordFinalAnswer(handle, convergeOutcome);
 
     const finalStatus = handle.degraded ? 'completed_degraded' : 'completed';
     await this.finalizeRunAndPostProcess(handle, finalStatus, {
@@ -4108,7 +4688,7 @@ export class OrchestrationEngine {
       selectedAgents: healthy,
       quality: source.quality,
       priorAnswerContext: prior
-        ? `${PROVIDER_DISPLAY_NAMES[prior.agentId ?? 'claude']} previously answered:\n\n${prior.content}`
+        ? `${PROVIDER_DISPLAY_NAMES[prior.agentId ?? 'claude']} previously answered:\n\n${withSources(prior.content, prior.citations)}`
         : null,
       escalateFromRunId: source.id,
       forkedFromRunId: source.id,
@@ -4123,7 +4703,7 @@ export class OrchestrationEngine {
   private async executeRelaySteps(
     handle: ActiveRunHandle,
     startIndex: number,
-    completedSteps: Array<{ stepIndex: number; agentId: ProviderId; role: string; content: string }>,
+    completedSteps: FinishedRelayStep[],
     skippedSteps: SkippedRelayStepInfo[],
   ): Promise<void> {
     handle.phase = 'relay';
@@ -4193,26 +4773,11 @@ export class OrchestrationEngine {
         attributes: { roundIndex, roundKind: 'relay_step', stepIndex: stepNumber, role: step.role },
       });
 
-      // Fresh 128-bit nonce per Relay step (never reused from earlier steps)
-      const stepNonce = generateNonce();
-      const stepPrompt = this.buildSharedPrompt(handle, thread, stepNonce, {
-        readers: [step.agentId],
-        texts: completedSteps.map((prev) => prev.content),
-        fence: (texts) =>
-          texts.map((text, idx) => {
-            const prev = completedSteps[idx]!;
-            return fenceTaggedBlock(
-              'prior_step',
-              text,
-              {
-                index: String(prev.stepIndex),
-                role: prev.role,
-                agent: prev.agentId,
-                nonce: stepNonce,
-              },
-              { sanitizeUntrusted: true },
-            );
-          }),
+      const turn = this.buildRelayTurn(handle, thread, {
+        steps,
+        index: i,
+        completedSteps,
+        skippedSteps,
       });
       if (i === 0) {
         handle.needsCompaction = this.buildContextForThread(
@@ -4245,18 +4810,8 @@ export class OrchestrationEngine {
         message: msg,
         agentId: step.agentId,
         quality: handle.quality,
-        systemPrompt: this.withSteerRule(
-          handle,
-          buildRelaySystemPrompt({
-            role: step.role,
-            stepIndex: stepNumber,
-            totalSteps: steps.length,
-            nonce: stepNonce,
-            skippedPriorSteps: skippedSteps,
-          }),
-          stepNonce,
-        ),
-        prompt: stepPrompt,
+        ...turn,
+        adoptSources: i === steps.length - 1,
         attachments: i === 0 ? handle.attachments : undefined,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
@@ -4378,6 +4933,7 @@ export class OrchestrationEngine {
         agentId: step.agentId,
         role: step.role,
         content: outcome.cleanText,
+        citations: outcome.message.citations,
       });
     }
 
@@ -4387,6 +4943,48 @@ export class OrchestrationEngine {
     await this.finalizeRunAndPostProcess(handle, finalStatus, {
       assistantSample: lastStep?.content,
     });
+  }
+
+  private buildRelayTurn(
+    notes: RunNotes,
+    thread: ThreadRecord,
+    opts: {
+      steps: readonly RelayStepConfig[];
+      index: number;
+      completedSteps: readonly FinishedRelayStep[];
+      skippedSteps: readonly SkippedRelayStepInfo[];
+    },
+  ): AgentTurn {
+    const { steps, index, completedSteps } = opts;
+    const step = steps[index]!;
+    // Fresh 128-bit nonce per Relay step (never reused from earlier steps)
+    const nonce = generateNonce();
+    const prompt = this.buildSharedPrompt(notes, thread, nonce, {
+      readers: [step.agentId],
+      texts: completedSteps.map((prev) => withSources(prev.content, prev.citations)),
+      fence: (texts) =>
+        texts.map((text, i) => {
+          const prev = completedSteps[i]!;
+          return fenceTaggedBlock(
+            'prior_step',
+            text,
+            { index: String(prev.stepIndex), role: prev.role, agent: prev.agentId, nonce },
+            { sanitizeUntrusted: true },
+          );
+        }),
+    });
+    const systemPrompt = buildRelaySystemPrompt({
+      role: step.role,
+      stepIndex: index + 1,
+      totalSteps: steps.length,
+      nonce,
+      skippedPriorSteps: opts.skippedSteps,
+    });
+    return {
+      systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
+      prompt,
+      sources: uniteCitations(...completedSteps.map((prev) => prev.citations)),
+    };
   }
 
   private reconstructPausedRelayState(run: RunRecord): RelayPausedState {
@@ -4415,6 +5013,7 @@ export class OrchestrationEngine {
           agentId: step.agentId,
           role: step.role,
           content: matching.content,
+          citations: matching.citations,
         });
       }
     }
@@ -4461,6 +5060,10 @@ export class OrchestrationEngine {
     retriedFromMessageId?: string;
     verdictSchema?: z.ZodType<TVerdict>;
     transformVerdict?: (verdict: TVerdict) => TVerdict;
+    /** Links that other agents found and that the prompt hands on. */
+    sources?: readonly Citation[];
+    /** True for a final answer, which lists the links it was given next to its own. */
+    adoptSources?: boolean;
   }): Promise<AgentStreamOutcome<TVerdict>> {
     const msgController = new AbortController();
     const onParentAbort = () => msgController.abort();
@@ -4497,6 +5100,8 @@ export class OrchestrationEngine {
     let errorMessage: string | undefined;
     let retryable = false;
     let resetsAtMs: number | undefined;
+    let recorder: TurnRecorder | null = null;
+    const trailers = TRAILER_MESSAGE_KINDS.has(opts.message.kind) ? new TrailerFilter() : null;
 
     const adapterSpan = opts.tracer.startSpan('adapter.spawn', {
       kind: 'client',
@@ -4522,12 +5127,24 @@ export class OrchestrationEngine {
           Boolean(opts.attachments && opts.attachments.length > 0) &&
           !this.adapters.getCapabilities(opts.agentId).supportsImages &&
           this.adapters.hasApiFallback(opts.agentId);
+        const overApi = Boolean(opts.forceApiFallback || needsImageApiFallback);
+        const { access, projectName } = this.turnAccess(opts.runId, opts.agentId, overApi);
+        recorder = new TurnRecorder({
+          secretGuardMode: this.config.secretGuardMode,
+          projectDir: access?.projectDir ?? null,
+        });
         const baseRequest: AdapterTurnRequest = {
           runId: opts.runId,
           threadId: opts.threadId,
           provider: opts.agentId,
-          systemPrompt: opts.systemPrompt,
+          systemPrompt: prependTurnFacts(opts.systemPrompt, {
+            now: new Date(),
+            web: access?.web ?? false,
+            projectName,
+            hasSources: (opts.sources?.length ?? 0) > 0,
+          }),
           prompt: opts.prompt,
+          ...(access ? { access } : {}),
           quality: opts.quality,
           attachments: opts.attachments,
           maxOutputTokens: this.config.maxOutputTokens,
@@ -4562,7 +5179,7 @@ export class OrchestrationEngine {
           for await (const ev of this.adapters.streamTurn({
             request: finalRequest,
             messageId: opts.message.id,
-            forceApiFallback: Boolean(opts.forceApiFallback || needsImageApiFallback),
+            forceApiFallback: overApi,
             userInitiated,
           })) {
             if (ev.type === 'thinking_delta') {
@@ -4596,9 +5213,11 @@ export class OrchestrationEngine {
                   messageId: opts.message.id,
                   agentId: opts.agentId,
                   kind: 'content',
-                  text: ev.text,
+                  text: trailers ? trailers.push(ev.text) : ev.text,
                 });
               }
+            } else if (ev.type === 'activity' || ev.type === 'citation') {
+              this.recordTurnSource(opts, recorder, ev);
             } else if (ev.type === 'rate_limit') {
               opts.tracer.emit('adapter.rate_limit', {
                 parentSpanId: adapterSpan.spanId,
@@ -4671,9 +5290,14 @@ export class OrchestrationEngine {
     }
 
     const latencyMs = Date.now() - startMs;
-    const displayText = TRAILER_MESSAGE_KINDS.has(opts.message.kind)
-      ? stripTrailerBlocks(content)
-      : content;
+    const displayText = trailers ? stripTrailerBlocks(content) : content;
+    const usedSources = (text: string) => ({
+      citations:
+        opts.adoptSources && text.trim()
+          ? citeAnswer(text, recorder?.citations ?? [], opts.sources ?? [])
+          : (recorder?.citations ?? []),
+      activity: recorder?.activity ?? [],
+    });
 
     // Flush any buffered streaming deltas before finalizing
     this.eventBus.flush();
@@ -4692,6 +5316,7 @@ export class OrchestrationEngine {
           errorDetail: 'Stopped before completion',
           ttftMs: ttftMs ?? null,
           latencyMs,
+          ...usedSources(displayText),
         }) ?? opts.message;
 
       this.eventBus.publish({
@@ -4730,6 +5355,8 @@ export class OrchestrationEngine {
     if (succeeded && !errorCode) {
       let cleanText = displayText;
       let parsedVerdict: TVerdict | null = null;
+      // Stored with the message: the verdict, or the plan or review that the text ended with.
+      let trailer: unknown = null;
 
       if (opts.verdictSchema) {
         const extracted = extractVerdictTrailer(content, opts.verdictSchema);
@@ -4738,10 +5365,19 @@ export class OrchestrationEngine {
           extracted.verdict && opts.transformVerdict
             ? opts.transformVerdict(extracted.verdict)
             : extracted.verdict;
+        trailer = parsedVerdict;
       } else if (opts.message.kind === 'team_plan') {
-        cleanText = extractFencedTrailer(content, 'ai-collab-plan', TeamPlanSchema).cleanText;
+        ({ cleanText, verdict: trailer } = extractFencedTrailer(
+          content,
+          'ai-collab-plan',
+          TeamPlanSchema,
+        ));
       } else if (opts.message.kind === 'team_review') {
-        cleanText = extractFencedTrailer(content, 'ai-collab-review', TeamReviewSchema).cleanText;
+        ({ cleanText, verdict: trailer } = extractFencedTrailer(
+          content,
+          'ai-collab-review',
+          TeamReviewSchema,
+        ));
       }
 
       if (typeof costUsd === 'number' && costUsd > 0) {
@@ -4756,13 +5392,14 @@ export class OrchestrationEngine {
           status: 'completed',
           content: cleanText,
           thinking,
-          parsedVerdictJson: parsedVerdict ? JSON.stringify(parsedVerdict) : null,
+          parsedVerdictJson: trailer ? JSON.stringify(trailer) : null,
           inputTokens: inputTokens ?? null,
           outputTokens: outputTokens ?? null,
           cachedTokens: cachedTokens ?? null,
           ttftMs: ttftMs ?? null,
           latencyMs,
           estimatedCostUsd: costUsd ?? null,
+          ...usedSources(cleanText),
         }) ?? opts.message;
 
       this.eventBus.publish({
@@ -4814,6 +5451,7 @@ export class OrchestrationEngine {
         errorDetail: finalDetail,
         ttftMs: ttftMs ?? null,
         latencyMs,
+        ...usedSources(displayText),
       }) ?? opts.message;
 
     this.eventBus.publish({
@@ -4859,11 +5497,74 @@ export class OrchestrationEngine {
     };
   }
 
+  /** Read when the run is created, because the user can change the switches while it is routed. */
+  private snapshotAccess(
+    threadId: string,
+    agents: readonly ProviderId[],
+  ): RunAccessSnapshot | undefined {
+    const thread = this.repo.getThread(threadId);
+    return (
+      thread &&
+      snapshotRunAccess({
+        repo: this.repo,
+        adapters: this.adapters,
+        config: this.config,
+        thread,
+        agents,
+      })
+    );
+  }
+
+  private mixesWebAndFiles(run: RunRecord): boolean {
+    const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
+    return access !== undefined && mixesWebAndFiles(access);
+  }
+
+  /** What the agent may use on the turn that starts now, checked against the owner's current limits. */
+  private turnAccess(
+    runId: string,
+    agent: ProviderId,
+    overApi: boolean,
+  ): { access: TurnAccess | undefined; projectName: string | null } {
+    const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    // The API adapters have no tools, whatever the agent's own CLI could do.
+    const access = overApi
+      ? undefined
+      : resolveTurnAccess({
+          repo: this.repo,
+          adapters: this.adapters,
+          config: this.config,
+          snapshot,
+          agent,
+        });
+    return { access, projectName: access?.projectDir ? (snapshot?.projectName ?? '') : null };
+  }
+
+  /** Stores and announces one thing an agent used, so a reload in the middle of a turn shows it too. */
+  private recordTurnSource(
+    target: { threadId: string; runId: string; agentId: ProviderId; message: MessageRecord },
+    recorder: TurnRecorder | null,
+    ev: Extract<AdapterEvent, { type: 'activity' | 'citation' }>,
+  ): void {
+    const entry =
+      ev.type === 'activity'
+        ? { activity: recorder?.addActivity(ev.activity) }
+        : { citation: recorder?.addCitation(ev.citation) };
+    if (!recorder || !(entry.activity ?? entry.citation)) return;
+    this.repo.updateMessageSources(target.message.id, recorder);
+    this.eventBus.publish({
+      threadId: target.threadId,
+      runId: target.runId,
+      type: 'message.activity',
+      payload: { messageId: target.message.id, agentId: target.agentId, ...entry },
+    });
+  }
+
   // ===========================================================================
   // Helpers: Context Assembly, Finalization, Auto-Title, Rolling Compaction
   // ===========================================================================
 
-  private holdBackgroundTurnLock(run: RunRecord): () => void {
+  private holdBackgroundTurnLock(run: RunRecord): (opts?: { announce: boolean }) => void {
     const previousStatus = run.status;
     const previousFinishedAt = run.finishedAt;
     const previousErrorCode = run.errorCode;
@@ -4882,7 +5583,7 @@ export class OrchestrationEngine {
       });
     }
 
-    return () => {
+    return ({ announce } = { announce: false }) => {
       if (alreadyActive) return;
       if (this.activeRuns.has(run.id)) return;
       const current = this.repo.getRun(run.id);
@@ -4892,7 +5593,22 @@ export class OrchestrationEngine {
         errorCode: previousErrorCode,
         errorMessage: previousErrorMessage,
       });
+      if (!announce) return;
+      // A page that was loaded meanwhile shows the run as running and has to hear that it is not.
+      this.publishRunSettled(run.id);
     };
+  }
+
+  /** Announces how a finished run stands after another turn in it, with everything that changed. */
+  private publishRunSettled(runId: string, facts: Record<string, unknown> = {}): void {
+    const run = this.repo.getRun(runId);
+    if (!run) return;
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId,
+      type: 'run.completed',
+      payload: { runId, status: run.status, ...facts, run },
+    });
   }
 
   private persistNextRoundSteer(
@@ -4977,8 +5693,8 @@ export class OrchestrationEngine {
   }
 
   /** Adds the rule that makes `<user_steer>` binding, when the user has sent this run a note. */
-  private withSteerRule(handle: ActiveRunHandle, systemPrompt: string, nonce: string): string {
-    return handle.userSteers.length > 0 ? appendUserSteerRule(systemPrompt, nonce) : systemPrompt;
+  private withSteerRule(notes: RunNotes, systemPrompt: string, nonce: string): string {
+    return notes.userSteers.length > 0 ? appendUserSteerRule(systemPrompt, nonce) : systemPrompt;
   }
 
   /** The `labels` attribute for a critique's block; empty when its author used real names. */
@@ -4998,7 +5714,7 @@ export class OrchestrationEngine {
    * user's notes come last.
    */
   private buildSharedPrompt(
-    handle: ActiveRunHandle,
+    notes: RunNotes,
     thread: ThreadRecord,
     nonce: string,
     opts: {
@@ -5014,10 +5730,10 @@ export class OrchestrationEngine {
   ): string {
     const before = opts.before ?? [];
     const after = [...(opts.after ?? [])];
-    if (handle.userSteers.length > 0) {
+    if (notes.userSteers.length > 0) {
       after.push(
         buildUserSteerBlock(
-          handle.userSteers.map((s) => s.content),
+          notes.userSteers.map((s) => s.content),
           nonce,
         ),
       );
@@ -5026,8 +5742,8 @@ export class OrchestrationEngine {
       const assemble = (blocks: string[]) =>
         this.buildContextForThread(
           thread,
-          handle.triggerPrompt,
-          handle.runId,
+          notes.triggerPrompt,
+          notes.runId,
           [...before, ...blocks, ...after],
           nonce,
           budget,
@@ -5067,7 +5783,7 @@ export class OrchestrationEngine {
     synthesis: { content: string; roundIndex: number } | null;
   } {
     const rounds = new Map(this.repo.listRounds(runId).map((r) => [r.id, r]));
-    const answers = new Map<ProviderId, string>();
+    const answers = new Map<ProviderId, PeerDraftInput>();
     const critiques = new Map<string, CouncilCritique>();
     const critiqueAttempts = new Map<string, number>();
     let synthesis: { content: string; roundIndex: number } | null = null;
@@ -5080,7 +5796,11 @@ export class OrchestrationEngine {
       if (m.status !== 'completed' || m.content.trim().length === 0) continue;
 
       if (m.kind === 'reply') {
-        answers.set(m.agentId, m.content);
+        answers.set(m.agentId, {
+          agentId: m.agentId,
+          content: m.content,
+          citations: m.citations,
+        });
       } else if (m.kind === 'synthesis') {
         synthesis = { content: m.content, roundIndex: round?.roundIndex ?? 3 };
       } else if (m.kind === 'critique') {
@@ -5101,6 +5821,7 @@ export class OrchestrationEngine {
           agentId: m.agentId,
           content: m.content,
           verdict,
+          citations: m.citations,
           roundIndex: round?.roundIndex ?? 2,
           labelToAgent,
         });
@@ -5108,7 +5829,7 @@ export class OrchestrationEngine {
     }
 
     return {
-      answers: [...answers].map(([agentId, content]) => ({ agentId, content })),
+      answers: [...answers.values()],
       critiques: [...critiques.values()].sort((a, b) => a.roundIndex - b.roundIndex),
       synthesis,
     };
@@ -5149,11 +5870,13 @@ export class OrchestrationEngine {
         thinking: source?.thinking ?? '',
         status: 'completed',
       });
+      const { citations = [], activity = [] } = source ?? {};
+      this.repo.updateMessageSources(copied.id, { citations, activity });
       this.eventBus.publish({
         threadId: run.threadId,
         runId: run.id,
         type: 'message.done',
-        payload: { message: copied },
+        payload: { message: { ...copied, citations, activity } },
       });
     }
 
@@ -5172,41 +5895,61 @@ export class OrchestrationEngine {
     });
   }
 
-  private buildRetryTurn(
-    existing: MessageRecord,
-    run: RunRecord,
-    thread: ThreadRecord,
-  ): { systemPrompt: string; prompt: string } {
+  /**
+   * Rebuilds the prompt a message was written from. A step whose prompt cannot be rebuilt is
+   * refused, because an answer to anything else would look like a retry and not be one.
+   */
+  private buildRetryTurn(existing: MessageRecord, run: RunRecord, thread: ThreadRecord): RetryTurn {
     const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
     const runMessages = this.repo.listMessagesByRun(run.id);
     const councilConfig = CouncilConfigSchema.parse(
       (run.configSnapshot.councilConfig as Partial<CouncilConfig> | undefined) ?? thread.councilConfig,
     );
+    const round = this.repo.listRounds(run.id).find((r) => r.id === existing.roundId);
+    const attachments = this.attachmentsOf(run);
+
+    if (TEAM_STEP_KINDS.has(existing.kind) || (run.mode === 'collaborate' && round?.roundKind === 'direct')) {
+      const notes: RunNotes = {
+        runId: run.id,
+        triggerPrompt,
+        userSteers: this.loadRunSteers(run.id),
+      };
+      return {
+        ...this.buildTeamRetryTurn(existing, run, thread, notes, round),
+        ...(round ? { round } : {}),
+        attachments,
+      };
+    }
 
     if (existing.kind === 'critique' && existing.agentId) {
-      const drafts: PeerDraftInput[] = [];
-      const latest = new Map<ProviderId, string>();
+      const latest = new Map<ProviderId, PeerDraftInput>();
       for (const m of runMessages) {
         if (m.role === 'assistant' && m.kind === 'reply' && m.status === 'completed' && m.agentId) {
-          latest.set(m.agentId, m.content);
+          const { agentId, content, citations } = m;
+          latest.set(agentId, { agentId, content, citations });
         }
       }
-      for (const [agentId, content] of latest.entries()) {
-        drafts.push({ agentId, content });
-      }
-      const selfDraft = drafts.find((d) => d.agentId === existing.agentId) ?? {
+      const drafts = [...latest.values()];
+      const selfDraft: PeerDraftInput = drafts.find((d) => d.agentId === existing.agentId) ?? {
         agentId: existing.agentId,
         content: '',
       };
       const shuffled = shufflePeersForReviewer(existing.agentId, drafts.length > 0 ? drafts : [selfDraft]);
       const critiqueNonce = generateNonce();
       const volatileBlocks: string[] = [
-        fenceTaggedBlock('your_round1_draft', selfDraft.content, { nonce: critiqueNonce }, { sanitizeUntrusted: true }),
+        fenceTaggedBlock(
+          'your_round1_draft',
+          withSources(selfDraft.content, selfDraft.citations),
+          { nonce: critiqueNonce },
+          { sanitizeUntrusted: true },
+        ),
       ];
       for (const peer of shuffled.peers) {
         const peerLabel = councilConfig.anonymizePeers ? peer.label : peer.agentId;
-        volatileBlocks.push(fencePeerOutput(peerLabel, critiqueNonce, peer.content));
+        volatileBlocks.push(
+          fencePeerOutput(peerLabel, critiqueNonce, withSources(peer.content, peer.citations)),
+        );
       }
       const assembled = this.buildContextForThread(thread, triggerPrompt, run.id, volatileBlocks);
       return {
@@ -5217,16 +5960,25 @@ export class OrchestrationEngine {
           agentId: existing.agentId,
         }),
         prompt: assembled.prompt,
+        sources: uniteCitations(...drafts.map((d) => d.citations)),
+        verdictSchema: CritiqueVerdictSchema,
+        transformVerdict: (verdict) =>
+          deanonymizeCritiqueVerdict(
+            verdict as CritiqueVerdict,
+            shuffled.labelToAgent,
+            shuffled.reviewerId,
+          ),
       };
     }
 
     if (existing.kind === 'synthesis') {
       const r1Drafts: PeerDraftInput[] = [];
-      const r2Critiques: CritiqueResultEntry[] = [];
+      const r2Critiques: PeerDraftInput[] = [];
       for (const m of runMessages) {
         if (m.role !== 'assistant' || m.status !== 'completed' || !m.agentId) continue;
-        if (m.kind === 'reply') r1Drafts.push({ agentId: m.agentId, content: m.content });
-        if (m.kind === 'critique') r2Critiques.push({ agentId: m.agentId, content: m.content, verdict: null });
+        const { agentId, content, citations } = m;
+        if (m.kind === 'reply') r1Drafts.push({ agentId, content, citations });
+        if (m.kind === 'critique') r2Critiques.push({ agentId, content, citations });
       }
       const participants = dedupeProviders([
         ...r1Drafts.map((d) => d.agentId),
@@ -5235,10 +5987,22 @@ export class OrchestrationEngine {
       const synthesisNonce = generateNonce();
       const volatileBlocks: string[] = [];
       for (const draft of r1Drafts) {
-        volatileBlocks.push(fencePeerOutput(`${draft.agentId}_round1`, synthesisNonce, draft.content));
+        volatileBlocks.push(
+          fencePeerOutput(
+            `${draft.agentId}_round1`,
+            synthesisNonce,
+            withSources(draft.content, draft.citations),
+          ),
+        );
       }
       for (const critique of r2Critiques) {
-        volatileBlocks.push(fencePeerOutput(`${critique.agentId}_round2`, synthesisNonce, critique.content));
+        volatileBlocks.push(
+          fencePeerOutput(
+            `${critique.agentId}_round2`,
+            synthesisNonce,
+            withSources(critique.content, critique.citations),
+          ),
+        );
       }
       const assembled = this.buildContextForThread(thread, triggerPrompt, run.id, volatileBlocks);
       return {
@@ -5248,19 +6012,34 @@ export class OrchestrationEngine {
           participants,
         }),
         prompt: assembled.prompt,
+        sources: uniteCitations(...[...r1Drafts, ...r2Critiques].map((d) => d.citations)),
+        adoptSources: true,
+        attachments,
+        verdictSchema: SynthesisVerdictSchema,
+        transformVerdict: (verdict) => withDecisionId(verdict as SynthesisVerdict),
       };
     }
 
     if (existing.kind === 'relay_step' && existing.agentId) {
-      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+      const { steps, indexOf, completedSteps } = this.loadRelaySteps(run);
+      const index = indexOf(existing);
+      if (index < 0) throw this.retryRefused('This step is not part of the relay any more.');
       return {
-        systemPrompt: buildRelaySystemPrompt({
-          role: existing.stepRoleLabel ?? 'Relay',
-          stepIndex: 1,
-          totalSteps: Math.max(1, run.selectedAgents.length),
-          nonce: generateNonce(),
-        }),
-        prompt: assembled.prompt,
+        ...this.buildRelayTurn(
+          { runId: run.id, triggerPrompt, userSteers: this.loadRunSteers(run.id) },
+          thread,
+          {
+            steps,
+            index,
+            completedSteps: completedSteps.filter((s) => s.stepIndex <= index),
+            skippedSteps: steps
+              .slice(0, index)
+              .map((s, i) => ({ stepIndex: i + 1, role: s.role, agentId: s.agentId }))
+              .filter((s) => !completedSteps.some((done) => done.stepIndex === s.stepIndex)),
+          },
+        ),
+        adoptSources: index === steps.length - 1,
+        ...(index === 0 ? { attachments } : {}),
       };
     }
 
@@ -5273,6 +6052,8 @@ export class OrchestrationEngine {
           quality: run.quality,
         }),
         prompt: assembled.prompt,
+        sources: [],
+        attachments,
       };
     }
 
@@ -5283,7 +6064,287 @@ export class OrchestrationEngine {
         quality: run.quality,
       }),
       prompt: assembled.prompt,
+      sources: [],
+      attachments,
     };
+  }
+
+  /** A relay's steps with the newest text of each one that was finished. */
+  private loadRelaySteps(run: RunRecord): {
+    steps: RelayStepConfig[];
+    indexOf: (message: MessageRecord) => number;
+    completedSteps: FinishedRelayStep[];
+  } {
+    const steps = this.reconstructPausedRelayState(run).relayConfig;
+    const stepOfRound = new Map<string, number>();
+    for (const { type, payload } of this.repo.listEventsForRun(run.id)) {
+      const roundId = (payload.round as RunRoundRecord | undefined)?.id;
+      if (type === 'round.started' && roundId && typeof payload.stepIndex === 'number') {
+        stepOfRound.set(roundId, payload.stepIndex - 1);
+      }
+    }
+    const indexOf = (m: MessageRecord) =>
+      stepOfRound.get(m.roundId ?? '') ??
+      steps.findIndex((step) => step.agentId === m.agentId && step.role === m.stepRoleLabel);
+    const finished = new Map<number, FinishedRelayStep>();
+    for (const m of this.repo.listMessagesByRun(run.id)) {
+      const step = m.kind === 'relay_step' && m.status === 'completed' && steps[indexOf(m)];
+      if (!step) continue;
+      const stepIndex = steps.indexOf(step) + 1;
+      const { agentId, role } = step;
+      finished.set(stepIndex, { stepIndex, agentId, role, content: m.content, citations: m.citations });
+    }
+    return {
+      steps,
+      indexOf,
+      completedSteps: [...finished.values()].sort((a, b) => a.stepIndex - b.stepIndex),
+    };
+  }
+
+  private retryRefused(message: string): AppError {
+    return new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 409 });
+  }
+
+  private attachmentsOf(run: RunRecord): AttachmentRecord[] | undefined {
+    const stored = run.triggerMsgId ? this.repo.listAttachmentsByMessage(run.triggerMsgId) : [];
+    return stored.length > 0 ? stored : undefined;
+  }
+
+  // --- Retrying one step of a finished team run ------------------------------------
+
+  /** Rebuilds a team step from the stored plan, sections, reviews and notes of its run. */
+  private buildTeamRetryTurn(
+    existing: MessageRecord,
+    run: RunRecord,
+    thread: ThreadRecord,
+    notes: RunNotes,
+    round: RunRoundRecord | undefined,
+  ): RetryTurn {
+    const agentId = existing.agentId!;
+    const ref: RunRef = { runId: run.id, threadId: run.threadId };
+
+    if (existing.kind === 'reply') {
+      return {
+        ...this.buildSoloTurn(notes, thread, agentId, run.quality),
+        finished: async (outcome) => {
+          if (!outcome.ok) return;
+          const status = run.status === 'completed_degraded' ? run.status : 'completed';
+          await this.finishRetriedRun(run, round, outcome, status);
+        },
+      };
+    }
+    if (existing.kind === 'team_plan') {
+      throw this.retryRefused(
+        'The team already worked from this plan, so it cannot be made again on its own. Send your message again to start over.',
+      );
+    }
+
+    const team = this.loadTeamHistory(run);
+    if (existing.kind === 'subtask' || existing.kind === 'team_revision') {
+      const item = team.itemOf.get(existing.id);
+      const draft = item && team.drafts.get(item.id);
+      if (!item || (existing.kind === 'team_revision' && !draft)) {
+        throw this.retryRefused(
+          'This part cannot be written again, because the plan it belongs to was not saved. Send your message again to start over.',
+        );
+      }
+      const inputs: SubtaskInputs = { inputs: [], missingInputs: [] };
+      const planned = team.plan.subtasks.find((st) => st.id === item.subtaskId);
+      for (const other of team.items) {
+        if (!planned?.dependsOn.includes(other.subtaskId)) continue;
+        const section = team.sections.get(other.id);
+        if (section) inputs.inputs.push(section);
+        else inputs.missingInputs.push(describeMissingInput(other, 'it failed.'));
+      }
+      if (existing.kind === 'team_revision' && draft) {
+        inputs.revision = { draft, reviews: team.reviews, patches: team.patches };
+      }
+      return {
+        ...this.buildSubtaskTurn(notes, thread, team, item, agentId, inputs),
+        started: (message) => this.startSubtask(ref, item, message),
+        finished: (outcome) => {
+          const ok = outcome.ok && outcome.cleanText.trim().length > 0;
+          this.finishSubtask(ref, item, outcome.message, ok);
+          if (ok) this.suggestNewFinalAnswer(ref);
+        },
+      };
+    }
+
+    if (existing.kind === 'team_review') {
+      const drafts = team.items.flatMap((item) => team.drafts.get(item.id) ?? []);
+      if (drafts.length === 0) throw this.retryRefused('There is no finished part to review.');
+      return {
+        ...this.buildReviewTurn(notes, thread, team, drafts, agentId),
+        finished: (outcome) => {
+          if (outcome.ok) this.suggestNewFinalAnswer(ref);
+        },
+      };
+    }
+
+    const sections = team.items.flatMap((item) => team.sections.get(item.id) ?? []);
+    if (sections.length === 0) {
+      throw this.retryRefused('None of the parts were finished, so there is nothing to put together.');
+    }
+    const inputs: MergeInputs = {
+      ...team,
+      sections,
+      openPatches: team.patches.filter((p) => !p.itemId || !team.sections.get(p.itemId)?.revised),
+    };
+    return {
+      ...this.buildMergeTurn(notes, thread, inputs, agentId),
+      adoptSources: true,
+      verdictSchema: SynthesisVerdictSchema,
+      finished: async (first, retry) => {
+        let outcome = first as AgentStreamOutcome<SynthesisVerdict>;
+        const canStandIn = retry.standIns && !outcome.aborted && round;
+        if (!outcome.ok && canStandIn && outcome.errorCode !== ERROR_CODES.BUDGET_EXCEEDED) {
+          const writers = await this.usableAgents(team.participants.filter((p) => p !== agentId));
+          if (writers.length > 0 && !retry.signal.aborted) {
+            outcome = await this.writeFinalAnswer({
+              run: { ...notes, ...ref, quality: run.quality },
+              thread,
+              inputs,
+              round,
+              lead: agentId,
+              writers,
+              attachments: this.attachmentsOf(run),
+              retriedFromMessageId: existing.id,
+              ...retry,
+            });
+          }
+        }
+        if (!outcome.ok) return;
+        const wasWhole = this.repo
+          .listEventsForRun(run.id)
+          .some(
+            (ev) =>
+              ev.type === 'round.started' &&
+              ev.payload.degraded === false &&
+              (ev.payload.round as RunRoundRecord | undefined)?.id === round?.id,
+          );
+        const status = wasWhole && outcome.agentId === agentId ? 'completed' : 'completed_degraded';
+        await this.finishRetriedRun(run, round, outcome, status);
+      },
+    };
+  }
+
+  /** Reads a team run's work back from its stored messages, the newest version of everything. */
+  private loadTeamHistory(run: RunRecord): TeamHistory {
+    let plan: TeamPlan;
+    try {
+      plan = TeamPlanSchema.parse(JSON.parse(run.planJson ?? 'null'));
+    } catch {
+      throw this.retryRefused(
+        'The plan of this run was not saved, so its steps cannot be repeated. Send your message again to start over.',
+      );
+    }
+    const all = this.repo.listWorkItemsByRun(run.id);
+    const items = all.filter((item) => item.status !== 'skipped');
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const itemOf = new Map<string, WorkItemRecord>();
+    const link = (messageId: unknown, workItemId: unknown) => {
+      const item = byId.get(String(workItemId));
+      if (item && typeof messageId === 'string') itemOf.set(messageId, item);
+    };
+    let participants = run.selectedAgents;
+    for (const { type, payload } of this.repo.listEventsForRun(run.id)) {
+      if (type === 'team.plan' && Array.isArray(payload.participants)) {
+        participants = payload.participants as ProviderId[];
+      }
+      if (type === 'team.subtask.started' || type === 'team.subtask.done') {
+        link(payload.messageId, payload.workItemId);
+      }
+    }
+    for (const item of items) link(item.messageId, item.id);
+
+    const drafts = new Map<string, TeamSection>();
+    const sections = new Map<string, TeamSection>();
+    const reviews = new Map<ProviderId, TeamReviewEntry>();
+    for (const m of this.repo.listMessagesByRun(run.id)) {
+      if (!m.agentId || !TEAM_STEP_KINDS.has(m.kind)) continue;
+      if (m.status !== 'completed') continue;
+      const { agentId, citations } = m;
+      const item = itemOf.get(m.id);
+      const text = m.content.trim() ? m.content : null;
+      if (m.kind === 'subtask' && item && text) {
+        const section: TeamSection = { item: { ...item, owner: agentId }, text, citations };
+        drafts.set(item.id, section);
+        sections.set(item.id, section);
+      } else if (m.kind === 'team_revision' && item && text) {
+        sections.set(item.id, {
+          item: { ...item, owner: agentId },
+          text,
+          revised: true,
+          citations: uniteCitations(sections.get(item.id)?.citations, citations),
+        });
+      } else if (m.kind === 'team_review') {
+        const review = parseTeamReviewSafe(m.parsedVerdictJson);
+        if (review || text) reviews.set(agentId, { agentId, review, prose: m.content, citations });
+      }
+    }
+    const reviewed = items.flatMap((item) => drafts.get(item.id)?.item ?? []);
+    return {
+      plan,
+      items,
+      leftOut: all.filter((item) => item.status === 'skipped').map((item) => item.title),
+      participants,
+      itemOf,
+      drafts,
+      sections,
+      reviews: [...reviews.values()],
+      patches: attributePatches([...reviews.values()], reviewed),
+    };
+  }
+
+  /** A part that changed after the final answer was written is not in it yet. */
+  private suggestNewFinalAnswer(run: RunRef): void {
+    const hasAnswer = this.repo
+      .listMessagesByRun(run.runId)
+      .some((m) => m.kind === 'team_converge');
+    if (!hasAnswer) return;
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'run.notice',
+      payload: { message: 'The final answer does not include this new version yet. Retry it to update it.' },
+    });
+  }
+
+  /** Ends a run again, now with the answer that a retry brought. */
+  private async finishRetriedRun(
+    run: RunRecord,
+    round: RunRoundRecord | undefined,
+    outcome: AgentStreamOutcome,
+    status: 'completed' | 'completed_degraded',
+  ): Promise<void> {
+    const ref: RunRef = { runId: run.id, threadId: run.threadId };
+    if (round) {
+      const { id: roundId, roundIndex, roundKind } = round;
+      this.repo.updateRoundStatus(roundId, 'completed');
+      this.eventBus.publish({
+        ...ref,
+        type: 'round.completed',
+        payload: { roundId, roundIndex, roundKind, status: 'completed' },
+      });
+    }
+    const verdict = outcome.parsedVerdict as SynthesisVerdict | null;
+    this.recordFinalAnswer(ref, { ...outcome, parsedVerdict: verdict });
+    this.repo.updateRunStatus(run.id, status, { errorCode: null, errorMessage: null });
+    const facts = {
+      status,
+      durationMs: outcome.message.latencyMs ?? 0,
+      ...(verdict?.consensus ? { consensus: verdict.consensus } : {}),
+      hasPendingDecision: Boolean(verdict?.decision_card && !verdict.decision_card.resolvedOptionId),
+    };
+    this.publishRunSettled(run.id, facts);
+    await this.hooks.emitOnRunComplete({
+      ...ref,
+      ...facts,
+      mode: run.mode,
+      selectedAgents: run.selectedAgents,
+      errorCode: null,
+      timestamp: Date.now(),
+    });
   }
 
   private buildContextForThread(
@@ -5297,7 +6358,11 @@ export class OrchestrationEngine {
     const userProfile = thread.useUserProfile ? this.repo.getUserDefaultProfile() : undefined;
     const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
     const latestSummary = this.repo.getLatestThreadSummary(thread.id);
-    const runs = this.repo.listRuns(thread.id, 100);
+    const current = this.repo.getRun(currentRunId);
+    // A retry in an older run sees the conversation as it was then.
+    const runs = this.repo
+      .listRuns(thread.id, 100)
+      .filter((run) => !current || run.startedAt <= current.startedAt);
     const messages = this.repo.listMessages(thread.id);
 
     return assembleThreadContext({

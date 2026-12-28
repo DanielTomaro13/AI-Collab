@@ -1,4 +1,6 @@
+import type { Citation } from '../../shared/access.js';
 import type {
+  PlanDecision,
   ProviderId,
   TeamPlan,
   TeamPlanSubtask,
@@ -115,6 +117,66 @@ export function resolveDependencies(subtasks: readonly TeamPlanSubtask[]): Depen
   };
 }
 
+/** Makes every subtask id unique, because the user's edits name subtasks by id. */
+export function withUniqueIds(subtasks: readonly TeamPlanSubtask[]): TeamPlanSubtask[] {
+  const taken = new Set<string>();
+  return subtasks.map((subtask) => {
+    let { id } = subtask;
+    for (let n = 2; taken.has(normalizeRef(id)); n++) id = `${subtask.id.slice(0, 60)}-${n}`;
+    taken.add(normalizeRef(id));
+    return id === subtask.id ? subtask : { ...subtask, id };
+  });
+}
+
+/** Subtask ids that the user's edits name but the plan does not have. */
+export function unknownSubtaskIds(plan: TeamPlan, edits: PlanDecision): string[] {
+  const known = new Set(plan.subtasks.map((s) => s.id));
+  return [...Object.keys(edits.owners ?? {}), ...(edits.remove ?? [])].filter((id) => !known.has(id));
+}
+
+export interface EditedPlan {
+  plan: TeamPlan;
+  dependencies: DependencyPlan;
+  /** Index in the original plan of every subtask that is still in the new one. */
+  kept: number[];
+}
+
+/**
+ * Applies the user's edits. A subtask no longer waits for one that was taken out; its owner is
+ * told that this input will not come.
+ */
+export function editPlan(
+  plan: TeamPlan,
+  dependencies: DependencyPlan,
+  edits: Pick<PlanDecision, 'owners' | 'remove'>,
+): EditedPlan {
+  const removed = new Set(edits.remove ?? []);
+  const kept = plan.subtasks.flatMap((s, i) => (removed.has(s.id) ? [] : [i]));
+  const inputs = kept.map((i) =>
+    dependencies.inputs[i]!.map((dep) => kept.indexOf(dep)).filter((dep) => dep >= 0),
+  );
+  const unavailable = kept.map((i) => [
+    ...dependencies.unavailable[i]!,
+    ...dependencies.inputs[i]!.filter((dep) => !kept.includes(dep)).map((dep) => {
+      const { id, title } = plan.subtasks[dep]!;
+      return `${id} "${title}": the user took this subtask out of the plan.`;
+    }),
+  ]);
+  const subtasks = kept.map((i, position) => {
+    const subtask = plan.subtasks[i]!;
+    return {
+      ...subtask,
+      owner: edits.owners?.[subtask.id] ?? subtask.owner,
+      dependsOn: inputs[position]!.map((dep) => plan.subtasks[kept[dep]!]!.id),
+    };
+  });
+  return {
+    plan: { ...plan, subtasks },
+    dependencies: { ...dependencies, subtasks, inputs, unavailable },
+    kept,
+  };
+}
+
 /**
  * Runs one job per index, each as soon as its inputs have settled, so independent jobs
  * overlap. A job stops waiting `waitLimitMs` after the call and then runs without whatever
@@ -162,6 +224,8 @@ export interface TeamSection {
   text: string;
   /** True once the owner rewrote the section in answer to the reviews. */
   revised?: boolean;
+  /** Links the section's author found. */
+  citations?: readonly Citation[];
 }
 
 export interface TeamReviewEntry {
@@ -169,6 +233,8 @@ export interface TeamReviewEntry {
   /** Null when the structured trailer could not be read; `prose` still counts. */
   review: TeamReview | null;
   prose: string;
+  /** Links the reviewer found. */
+  citations?: readonly Citation[];
 }
 
 export interface AttributedPatch {
@@ -231,13 +297,15 @@ export function attributePatches(
   );
 }
 
-export function formatTeamGoal(plan: TeamPlan): string {
+/** `leftOut` names the subtasks the user removed, so nobody reports them as missing. */
+export function formatTeamGoal(plan: TeamPlan, leftOut: readonly string[] = []): string {
   const list = (title: string, entries: readonly string[]) =>
     entries.length > 0 ? [`${title}:\n${entries.map((e) => `- ${e}`).join('\n')}`] : [];
   return [
     `Goal: ${plan.goal}`,
     ...list('Success criteria', plan.successCriteria),
     ...list('Planned outline', plan.sharedArtifactOutline),
+    ...list('Left out because the user removed it from the plan', leftOut),
   ].join('\n\n');
 }
 

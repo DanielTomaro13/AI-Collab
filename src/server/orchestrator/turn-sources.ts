@@ -1,0 +1,122 @@
+import path from 'node:path';
+import {
+  CitationSchema,
+  MAX_ACTIVITY_PER_MESSAGE,
+  MAX_CITATIONS_PER_MESSAGE,
+  ToolActivitySchema,
+  type Citation,
+  type RunAccessSnapshot,
+  type ToolActivity,
+} from '../../shared/access.js';
+import { redactSecrets, scanForSecrets, type SecretGuardMode } from '../hooks/secret-guard.js';
+
+const MAX_LABEL_CHARS = 300;
+
+export const WEB_AND_FILES_NOTICE =
+  'This run can use both the web and your project files. Words from the files could end up in web searches.';
+
+/** True when text from the project folder can reach a search query, directly or through a teammate. */
+export function mixesWebAndFiles(access: RunAccessSnapshot): boolean {
+  const agents = Object.values(access.agents);
+  return agents.some((a) => a.web) && agents.some((a) => a.files);
+}
+
+/** Puts lists of links together: each address once, in the order given. */
+export function uniteCitations(...lists: ReadonlyArray<readonly Citation[] | undefined>): Citation[] {
+  const byUrl = new Map<string, Citation>();
+  for (const citation of lists.flatMap((list) => list ?? [])) {
+    const known = byUrl.get(citation.url);
+    if (!known || (!known.title && citation.title)) byUrl.set(citation.url, citation);
+  }
+  return [...byUrl.values()];
+}
+
+/** True when the text holds this address itself, not only a longer one that starts with it. */
+function namesLink(text: string, url: string): boolean {
+  for (let at = text.indexOf(url); at >= 0; at = text.indexOf(url, at + 1)) {
+    if (!/^(?:[\w/?#&=%~+-]|[.:,;]\w)/.test(text.slice(at + url.length, at + url.length + 2))) return true;
+  }
+  return false;
+}
+
+/**
+ * The links of an answer that was written from other agents' work. The ones its text names come
+ * first, then the ones its author found, so the limit cuts off what matters least.
+ */
+export function citeAnswer(
+  text: string,
+  own: readonly Citation[],
+  given: readonly Citation[],
+): Citation[] {
+  const all = uniteCitations(own, given);
+  const named = all.filter((c) => namesLink(text, c.url));
+  return uniteCitations(named, all).slice(0, MAX_CITATIONS_PER_MESSAGE);
+}
+
+/** An agent's text as another agent receives it: followed by the links its author found. */
+export function withSources(text: string, citations: readonly Citation[] | undefined): string {
+  if (!citations || citations.length === 0 || !text.trim()) return text;
+  const lines = citations.map((c) => {
+    const title = c.title?.replace(/\s+/g, ' ').trim();
+    return title ? `- ${title}: ${c.url}` : `- ${c.url}`;
+  });
+  return `${text}\n\nSources its author found on the web:\n${lines.join('\n')}`;
+}
+
+/** Collects what one turn used. Everything in it comes from a model or a web page, so it is checked. */
+export class TurnRecorder {
+  readonly citations: Citation[] = [];
+  readonly activity: ToolActivity[] = [];
+
+  constructor(
+    private readonly opts: { secretGuardMode: SecretGuardMode; projectDir: string | null },
+  ) {}
+
+  /** Returns the link to show, or null when it is invalid, already known or one too many. */
+  addCitation(raw: unknown): Citation | null {
+    const parsed = CitationSchema.safeParse(this.withShortLabel(raw, 'title'));
+    if (!parsed.success || this.citations.length >= MAX_CITATIONS_PER_MESSAGE) return null;
+    const { url, title } = parsed.data;
+    if (this.citations.some((c) => c.url === url)) return null;
+    if (this.opts.secretGuardMode !== 'off' && scanForSecrets(url).hasSecrets) return null;
+    const label = title && this.guard(title).trim();
+    const citation: Citation = { url, ...(label ? { title: label } : {}) };
+    this.citations.push(citation);
+    return citation;
+  }
+
+  /** Returns the entry to show, or null when it is invalid, already known or one too many. */
+  addActivity(raw: unknown): ToolActivity | null {
+    const parsed = ToolActivitySchema.safeParse(this.withShortLabel(raw, 'detail'));
+    if (!parsed.success || this.activity.length >= MAX_ACTIVITY_PER_MESSAGE) return null;
+    const { kind, outcome } = parsed.data;
+    const detail = parsed.data.detail && this.guard(this.relative(kind, parsed.data.detail)).trim();
+    const entry: ToolActivity = { kind, outcome, ...(detail ? { detail } : {}) };
+    const known = this.activity.some(
+      (a) => a.kind === kind && a.outcome === outcome && a.detail === entry.detail,
+    );
+    if (known) return null;
+    this.activity.push(entry);
+    return entry;
+  }
+
+  private withShortLabel(raw: unknown, key: 'title' | 'detail'): unknown {
+    if (typeof raw !== 'object' || raw === null) return raw;
+    const label = (raw as Record<string, unknown>)[key];
+    return typeof label === 'string' ? { ...raw, [key]: label.slice(0, MAX_LABEL_CHARS) } : raw;
+  }
+
+  private guard(text: string): string {
+    if (this.opts.secretGuardMode === 'off') return text;
+    return redactSecrets(text).redactedText.slice(0, MAX_LABEL_CHARS);
+  }
+
+  /** Adapters report paths inside the project folder; a full path is never stored or shown. */
+  private relative(kind: ToolActivity['kind'], detail: string): string {
+    const { projectDir } = this.opts;
+    const inside = projectDir
+      ? detail.replaceAll(`${projectDir}/`, '').replaceAll(projectDir, '.')
+      : detail;
+    return (kind === 'read_file' || kind === 'list_files') && path.isAbsolute(inside) ? '' : inside;
+  }
+}

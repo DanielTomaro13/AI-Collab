@@ -1006,7 +1006,7 @@ export class Repository {
            SELECT COUNT(*) FROM run_events e
            WHERE e.thread_id = t.id
              AND e.seq > t.last_read_seq
-             AND e.event_type NOT IN ('message.delta', 'message.thinking')
+             AND e.event_type NOT IN ('message.delta', 'message.thinking', 'message.activity')
          ) AS unread_count,
          (
            SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id
@@ -1459,7 +1459,11 @@ export class Repository {
           `UPDATE runs
            SET status = 'interrupted',
                error_code = COALESCE(error_code, 'INTERNAL_ERROR'),
-               error_message = COALESCE(error_message, 'Server restarted before run completed'),
+               error_message = COALESCE(error_message, CASE status
+                 WHEN 'waiting_steer'
+                 THEN 'AI-Collab restarted while the plan was waiting for your answer. Send your message again.'
+                 ELSE 'Server restarted before run completed'
+               END),
                finished_at = ?
            WHERE id = ?`,
           now,
@@ -1470,6 +1474,14 @@ export class Repository {
           `UPDATE run_rounds
            SET status = 'interrupted', finished_at = ?
            WHERE run_id = ? AND status IN ('pending', 'running')`,
+          now,
+          row.id,
+        );
+
+        this.db.run(
+          `UPDATE work_items
+           SET status = CASE status WHEN 'pending' THEN 'skipped' ELSE 'failed' END, updated_at = ?
+           WHERE run_id = ? AND status IN ('pending', 'running', 'reassigned')`,
           now,
           row.id,
         );
@@ -1828,6 +1840,20 @@ export class Repository {
 
       return next;
     });
+  }
+
+  /** Saves what a turn has used so far, while its text is still streaming. */
+  updateMessageSources(
+    id: string,
+    sources: { citations: readonly Citation[]; activity: readonly ToolActivity[] },
+  ): void {
+    this.db.run(
+      'UPDATE messages SET citations_json = ?, activity_json = ?, updated_at = ? WHERE id = ?',
+      sources.citations.length > 0 ? JSON.stringify(sources.citations) : null,
+      sources.activity.length > 0 ? JSON.stringify(sources.activity) : null,
+      Date.now(),
+      id,
+    );
   }
 
   starMessage(id: string, starred: boolean): MessageRecord | undefined {
