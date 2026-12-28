@@ -41,13 +41,20 @@ const command = async (...args: string[]) => {
 };
 
 describe('npm run projects', () => {
+  it('is shown in a form that a shell takes as it is, whatever the folder is called', async () => {
+    for (const name of ['shop', 'Büro-2.0', 'my shop', "it's $HOME `date` \"x\" \\"]) {
+      const words = allowChangesCommand(name).replace('npm run projects --', "printf '%s|'");
+      expect((await promisify(execFile)('sh', ['-c', words])).stdout).toBe(`changes|${name}|on|`);
+    }
+  });
+
   it('opens a folder for changes and closes it, also for an answer that is being written', async () => {
     t.repo.db.run("UPDATE projects SET changes = 0, name = 'my shop' WHERE id = ?", t.shop.id);
     const listed = async () => (await command()).text;
     expect(await listed()).toContain(`my shop\n  ${t.projectDir}\n  Agents can read it.\n`);
 
     // The name may come with or without quotes, as the app shows it.
-    expect(allowChangesCommand('my shop')).toBe('npm run projects -- changes "my shop" on');
+    expect(allowChangesCommand('my shop')).toBe("npm run projects -- changes 'my shop' on");
     const opened = await command('changes', 'my', 'shop', 'on');
     expect(opened).toMatchObject({ ok: true, text: expect.stringContaining('Nothing in the folder changes until you say yes.') });
     expect(t.repo.getProject(t.shop.id)!.changes).toBe(true);

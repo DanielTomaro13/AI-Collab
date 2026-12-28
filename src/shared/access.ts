@@ -83,7 +83,7 @@ export function effectiveAccess(
 
 /** What the owner types on the Mac to open a folder for suggested changes. No route can do it. */
 export function allowChangesCommand(folder: string): string {
-  const name = /^\w[\w.-]*$/.test(folder) ? folder : `"${folder.replace(/["\\$`]/g, '\\$&')}"`;
+  const name = /^[\p{L}\p{N}._-]+$/u.test(folder) ? folder : `'${folder.replaceAll("'", `'\\''`)}'`;
   return `npm run projects -- changes ${name} on`;
 }
 
