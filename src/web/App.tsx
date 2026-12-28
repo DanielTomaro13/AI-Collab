@@ -1353,6 +1353,8 @@ export function App() {
                 }
               : null
           );
+          // The list says who waits for the owner, also for the conversation that is open.
+          void refreshThreads();
           if (!waiting && p.by === 'timeout' && !typedAtPlan(readPlanDraft(runId))) {
             const { questions } = (p.plan ?? {}) as Partial<TeamPlan>;
             pushToast(

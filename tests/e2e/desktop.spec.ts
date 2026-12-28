@@ -1,5 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-import { THREAD_ID, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
+import type { ThreadSummary } from '../../src/shared/types.js';
+import {
+  PLAN,
+  THREAD_ID,
+  emit,
+  fakeMessage,
+  fakeRun,
+  fakeThread,
+  fakeWorkItems,
+  openFake,
+  teamConversation,
+} from './fakes.js';
 
 test.use({
   viewport: { width: 1440, height: 900 },
@@ -72,6 +83,37 @@ test('the list of conversations is always there, and lines stay short enough to 
   const text = (await page.locator('.markdown-body p').first().boundingBox())!;
   expect(text.width).toBeLessThan(760);
   expect(text.width).toBeGreaterThan(520);
+});
+
+test('the list says at once that the open conversation waits for the owner', async ({ page }) => {
+  let activeRunStatus: ThreadSummary['activeRunStatus'] = 'running';
+  await page.route('**/api/threads', (route) =>
+    route.fulfill({
+      json: {
+        threads: [
+          {
+            ...fakeThread(),
+            activeRunId: 'fake-run',
+            activeRunStatus,
+            latestSeq: 1,
+            unreadCount: 0,
+            hasPendingDecision: false,
+            messageCount: 1,
+          },
+        ],
+      },
+    }),
+  );
+  await openFake(page, teamConversation());
+  const row = page.locator('.thread-item').first();
+  await expect(row).toContainText('Running');
+  const plan = { plan: PLAN, workItems: fakeWorkItems({}) };
+  activeRunStatus = 'waiting_steer';
+  await emit(page, 'team.plan.waiting', { ...plan, deadlineMs: Date.now() + 299_000 });
+  await expect(row).toContainText('Check the plan');
+  activeRunStatus = 'running';
+  await emit(page, 'team.plan.approved', { ...plan, by: 'user', solo: false });
+  await expect(row).toContainText('Running');
 });
 
 test('the arrow keys move between tabs', async ({ page }) => {
