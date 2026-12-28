@@ -1,0 +1,103 @@
+import type { Env, Hono, MiddlewareHandler } from 'hono';
+import { z } from 'zod';
+import type { RunAccessSnapshot } from '../../shared/access.js';
+import { endedEarly } from '../../shared/again.js';
+import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import {
+  ProviderIdSchema,
+  type CouncilConfig,
+  type ProviderId,
+  type RelayStepConfig,
+  type RunRecord,
+} from '../../shared/types.js';
+import { copyAttachments, removeAttachmentFiles } from '../attachments.js';
+import type { AppConfig } from '../config.js';
+import type { Repository } from '../db/repo.js';
+import type { OrchestrationEngine, StartRunOptions } from '../orchestrator/engine.js';
+
+const AskAgainSchema = z.object({ agentId: ProviderIdSchema.optional() });
+
+interface AgainDeps {
+  config: AppConfig;
+  repo: Repository;
+  engine: OrchestrationEngine;
+}
+
+function refuse(message: string, status = 409): AppError {
+  return new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status });
+}
+
+/** How the run worked: the same agents, way of working, web search and folder. */
+function sameChoices(run: RunRecord): Partial<StartRunOptions> {
+  const { councilConfig, relayConfig, priorAnswerContext } = run.configSnapshot as {
+    councilConfig?: CouncilConfig;
+    relayConfig?: RelayStepConfig[];
+    priorAnswerContext?: string;
+  };
+  return {
+    mode: run.mode,
+    selectedAgents: run.selectedAgents,
+    councilConfig,
+    ...(run.mode === 'relay' ? { relayConfig } : {}),
+    priorAnswerContext,
+  };
+}
+
+/** Asks the question of `run` once more, of the same agents or only of `agentId`. */
+async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): Promise<RunRecord> {
+  const { config, repo, engine } = deps;
+  const question = run.triggerMsgId ? repo.getMessage(run.triggerMsgId) : undefined;
+  if (!question) throw refuse('The question was not saved. Write it again.');
+
+  const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
+  // Each message keeps its own pictures.
+  const attachments = copyAttachments(
+    config.paths.attachmentsDir,
+    repo.listAttachmentsByMessage(question.id),
+  );
+  try {
+    const started = await engine.startRun({
+      threadId: run.threadId,
+      content: question.content,
+      quality: run.quality,
+      routing: 'manual',
+      fixedAgents: true,
+      ...(agentId ? { mode: 'parallel', selectedAgents: [agentId] } : sameChoices(run)),
+      ...(access ? { access: { web: access.web, projectId: access.projectId } } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+    });
+    return started.run;
+  } catch (err) {
+    removeAttachmentFiles(attachments.map((a) => a.storagePath));
+    throw err;
+  }
+}
+
+/**
+ * `POST /api/runs/:id/again`: tries a run again that ended early, or asks its question of another
+ * agent (`agentId`). A Relay with finished steps goes on after the last one.
+ */
+export function registerAgainRoutes<E extends Env>(
+  app: Hono<E>,
+  authed: MiddlewareHandler,
+  deps: AgainDeps,
+): void {
+  app.post('/api/runs/:id/again', authed, async (c) => {
+    const run = deps.repo.getRun(c.req.param('id'));
+    if (!run) {
+      throw new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'This answer is no longer there.', status: 404 });
+    }
+    const body = AskAgainSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) throw refuse('Unknown agent.', 400);
+    const { agentId } = body.data;
+    if (!agentId && !endedEarly(run.status)) {
+      throw refuse('Only something that was stopped or failed can be tried again.');
+    }
+
+    const goOn = !agentId && deps.engine.canGoOn(run);
+    const next = goOn
+      ? await deps.engine.resumeRelay(run.id, 'retry')
+      : await askAgain(deps, run, agentId);
+    return c.json({ run: next }, 202);
+  });
+}

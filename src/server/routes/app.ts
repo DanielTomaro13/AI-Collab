@@ -61,6 +61,7 @@ import {
   privateByDefault,
   securityHeadersMiddleware,
 } from '../security/middleware.js';
+import { registerAgainRoutes } from './again.js';
 import { compressJson } from './compress.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
@@ -901,6 +902,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo });
+  registerAgainRoutes(app, authed, { config, repo, engine });
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD

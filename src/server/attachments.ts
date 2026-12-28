@@ -61,6 +61,29 @@ export function saveAttachments(
   return saved;
 }
 
+/** Copies images for a message that asks the same again. */
+export function copyAttachments(
+  attachmentsDir: string,
+  stored: readonly AttachmentRecord[],
+): AttachmentRecord[] {
+  let inputs: AttachmentInput[];
+  try {
+    inputs = stored.map(({ filename, mimeType, sizeBytes, storagePath }) => ({
+      filename,
+      mimeType: mimeType as AttachmentInput['mimeType'],
+      sizeBytes,
+      dataBase64: fs.readFileSync(storagePath).toString('base64'),
+    }));
+  } catch {
+    throw new AppError({
+      code: ERROR_CODES.NOT_FOUND,
+      message: 'A picture of this question is no longer there. Write the question again without it.',
+      status: 409,
+    });
+  }
+  return saveAttachments(attachmentsDir, inputs);
+}
+
 /** Best effort: a file that is still there is found by the next sweep. */
 export function removeAttachmentFiles(storagePaths: readonly string[]): void {
   for (const storagePath of storagePaths) {

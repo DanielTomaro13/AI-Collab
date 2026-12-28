@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
 import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import { endedEarly } from '../../shared/again.js';
 import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
@@ -253,6 +254,10 @@ export interface StartRunOptions {
   routing?: RoutingPolicy;
   priorAnswerContext?: string | null;
   escalateFromRunId?: string | null;
+  /** The agents are chosen already, so a name in the text does not choose others. */
+  fixedAgents?: boolean;
+  /** What the question may use, when that is not what the conversation has switched on now. */
+  access?: Pick<RunAccessSnapshot, 'web' | 'projectId'>;
 }
 
 export interface StartRunResult {
@@ -873,7 +878,7 @@ export class OrchestrationEngine {
     // 2. Secret-guard BEFORE any router LLM call, then resolve routing.
     const earlyGuard = applySecretGuardToStoredText(rawContent, this.config.secretGuardMode);
     const routingPrompt = earlyGuard.text;
-    const parsedMentions = parseMentions(routingPrompt);
+    const parsedMentions = parseMentions(opts.fixedAgents ? '' : routingPrompt);
     const qualityHint: QualityTier = opts.quality ?? thread.defaultQuality;
     const routingPolicy = resolveRoutingPolicy({
       routing: opts.routing,
@@ -889,7 +894,7 @@ export class OrchestrationEngine {
     const routeDecision = await routePrompt(
       { config: this.config, repo: this.repo, adapters: this.adapters },
       {
-        prompt: routingPrompt,
+        prompt: opts.fixedAgents ? routingPrompt.replaceAll('@', '') : routingPrompt,
         threadId: opts.threadId,
         quality: qualityHint,
         routing: routingPolicy,
@@ -1069,7 +1074,7 @@ export class OrchestrationEngine {
           councilConfig,
           relayConfig,
           promptBundleHash: PROMPT_BUNDLE_HASH,
-          access: this.snapshotAccess(opts.threadId, selectedAgents),
+          access: this.snapshotAccess(opts.threadId, selectedAgents, opts.access),
           routing: routeDecision,
           ...(opts.escalateFromRunId ? { escalateFromRunId: opts.escalateFromRunId } : {}),
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
@@ -2079,7 +2084,8 @@ export class OrchestrationEngine {
 
   /**
    * Resumes a Relay run in `paused_on_error` state by either retrying the failed step
-   * or skipping it (noting the skipped step in subsequent handoff prompts).
+   * or skipping it (noting the skipped step in subsequent handoff prompts). A Relay that ended
+   * early goes on after its last finished step.
    */
   async resumeRelay(runId: string, action: 'retry' | 'skip'): Promise<RunRecord> {
     const run = this.repo.getRun(runId);
@@ -2091,7 +2097,8 @@ export class OrchestrationEngine {
       });
     }
 
-    if (run.mode !== 'relay' || run.status !== 'paused_on_error') {
+    const paused = run.mode === 'relay' && run.status === 'paused_on_error';
+    if (!paused && !(action === 'retry' && this.canGoOn(run))) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
         message: `Run "${runId}" is not a paused relay run.`,
@@ -2114,7 +2121,7 @@ export class OrchestrationEngine {
       });
     }
 
-    const pausedState = this.reconstructPausedRelayState(run);
+    const pausedState = paused ? this.reconstructPausedRelayState(run) : this.endedRelayState(run);
     this.pausedRelays.delete(runId);
 
     const updated = this.repo.updateRunStatus(run.id, 'running', {
@@ -2122,6 +2129,14 @@ export class OrchestrationEngine {
       errorCode: null,
       errorMessage: null,
     })!;
+    if (!paused) {
+      this.eventBus.publish({
+        threadId: run.threadId,
+        runId: run.id,
+        type: 'run.started',
+        payload: { run: updated },
+      });
+    }
 
     const handle = this.createRunHandle({
       run: updated,
@@ -5416,6 +5431,34 @@ export class OrchestrationEngine {
     };
   }
 
+  /** Whether a relay ended early and has finished steps that need not be written again. */
+  canGoOn(run: RunRecord): boolean {
+    return (
+      run.mode === 'relay' &&
+      endedEarly(run.status) &&
+      this.loadRelaySteps(run).completedSteps.length > 0
+    );
+  }
+
+  /** Where a relay that ended early goes on. Steps that the user left out stay left out. */
+  private endedRelayState(run: RunRecord): RelayPausedState {
+    const { steps, completedSteps } = this.loadRelaySteps(run);
+    const next = Math.min(
+      steps.length,
+      Math.max(run.currentRound, (completedSteps.at(-1)?.stepIndex ?? 0) + 1),
+    );
+    const before = completedSteps.filter((step) => step.stepIndex < next);
+    return {
+      ...this.reconstructPausedRelayState(run),
+      failedStepIndex: next - 1,
+      completedSteps: before,
+      skippedSteps: steps
+        .slice(0, next - 1)
+        .map(({ role, agentId }, i) => ({ stepIndex: i + 1, role, agentId }))
+        .filter((step) => !before.some((done) => done.stepIndex === step.stepIndex)),
+    };
+  }
+
   private reconstructPausedRelayState(run: RunRecord): RelayPausedState {
     const cached = this.pausedRelays.get(run.id);
     if (cached) return cached;
@@ -5961,6 +6004,7 @@ export class OrchestrationEngine {
   private snapshotAccess(
     threadId: string,
     agents: readonly ProviderId[],
+    choice?: StartRunOptions['access'],
   ): RunAccessSnapshot | undefined {
     const thread = this.repo.getThread(threadId);
     return (
@@ -5969,7 +6013,7 @@ export class OrchestrationEngine {
         repo: this.repo,
         adapters: this.adapters,
         config: this.config,
-        thread,
+        thread: choice ? { webAccess: choice.web, workspaceId: choice.projectId } : thread,
         agents,
       })
     );
