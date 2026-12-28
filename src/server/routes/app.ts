@@ -26,6 +26,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import { attachmentInfo, removeAttachmentFiles, saveAttachments } from '../attachments.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
+import { removeFromSearch } from '../db/search.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
@@ -62,6 +63,7 @@ import {
   securityHeadersMiddleware,
 } from '../security/middleware.js';
 import { compressJson } from './compress.js';
+import { registerSearchRoutes } from './search.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
 import { registerWorkloadRoutes } from './workload.js';
@@ -901,6 +903,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo });
+  registerSearchRoutes(app, authed, { db: repo.db });
 
   // ---------------------------------------------------------------------------
   // 6. Profiles CRUD
@@ -1058,6 +1061,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.delete('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
     const images = repo.listAttachmentsByThread(id).map((a) => a.storagePath);
+    await removeFromSearch(repo.db, id);
     const deleted = await engine.deleteThread(id);
     eventBus.disconnectThread(id);
     if (deleted) removeAttachmentFiles(images);

@@ -572,6 +572,7 @@ describe('Layer 5: Security Regression Suite', () => {
         body: JSON.stringify({ label: 'Escalation', scopes: ['shortcuts:ask'] }),
       },
       { method: 'GET', path: `/api/threads/${threadId}/export` },
+      { method: 'GET', path: '/api/search?q=test' },
     ];
 
     for (const check of forbiddenChecks) {
