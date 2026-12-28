@@ -60,6 +60,7 @@ import {
 import { withPeerNames } from './lib/council.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { LiveText } from './lib/live-text.js';
+import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
 import { mergeUsageWindows } from './lib/usage.js';
@@ -325,6 +326,7 @@ export function App() {
   const shellReloadLockRef = useRef(false);
   /** The owner asked for the new version, so nothing holds it back. */
   const updateWantedRef = useRef(false);
+  const justPairedRef = useRef(false);
   const sentRef = useRef<SentMessage | null>(null);
   const sendingRef = useRef(false);
   /** Automatic reloads in a row, so that they become rarer while the Mac has trouble. */
@@ -338,6 +340,8 @@ export function App() {
   activeThreadIdRef.current = activeThreadId;
   latestSeqRef.current = latestSeq;
   sendingRef.current = sending;
+  const canUseLiveSession = Boolean(authStatus?.authenticated);
+  const canViewApp = Boolean(authStatus?.authenticated || authStatus?.offlineCache);
   /** Reading what is saved here, without a Mac that could take or stop anything. */
   const readOnly = Boolean(authStatus?.offlineCache && !authStatus.authenticated);
   readOnlyRef.current = readOnly;
@@ -480,8 +484,7 @@ export function App() {
     };
 
     if (import.meta.env.PROD) {
-      void navigator.serviceWorker
-        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      void registerWorker()
         .then((reg) => {
           swRegistrationRef.current = reg;
           if (reg.waiting) {
@@ -611,6 +614,7 @@ export function App() {
         setPairingInProgress(true);
         try {
           await api.pairWithToken(token);
+          justPairedRef.current = true;
         } catch (err) {
           setPairingError(
             err instanceof Error ? err.message : 'This code is no longer valid. Make a new one on your Mac.'
@@ -651,6 +655,28 @@ export function App() {
     // Signed out on the Mac, or the time of this device was up.
     return onAuthLost(() => void checkAuthAndBootstrap(true));
   }, [checkAuthAndBootstrap]);
+
+  useEffect(() => {
+    if (!canUseLiveSession || !import.meta.env.PROD) return;
+    const justPaired = justPairedRef.current;
+    justPairedRef.current = false;
+    const turnOn = () =>
+      void turnOnPush()
+        .then((problem) => pushToast(problem ?? 'Notifications are on'))
+        .catch(() => pushToast('Could not turn them on. Try again in Settings.'));
+    void renewPush()
+      .then((result) => {
+        if (result !== 'lost' || !justPaired) return;
+        pushToast('Notifications are off on this device.', {
+          durationMs: 12_000,
+          actionLabel: 'Turn on',
+          onAction: turnOn,
+        });
+      })
+      .catch(() => {
+        // The next start tries again
+      });
+  }, [canUseLiveSession, pushToast]);
 
   // Refresh threads, providers, profiles
   const refreshCountRef = useRef(0);
@@ -778,9 +804,6 @@ export function App() {
       // Ignore
     }
   }, []);
-
-  const canUseLiveSession = Boolean(authStatus?.authenticated);
-  const canViewApp = Boolean(authStatus?.authenticated || authStatus?.offlineCache);
 
   useEffect(() => {
     if (!canUseLiveSession) return;
@@ -2161,6 +2184,7 @@ export function App() {
           void checkAuthAndBootstrap();
         }}
         onPaired={() => {
+          justPairedRef.current = true;
           setPairingError(null);
           setAuthAccessError(null);
           void checkAuthAndBootstrap();
