@@ -6,6 +6,7 @@ import {
   cssVars,
   endOf,
   formatSpan,
+  listBegun,
   stackSteps,
   type TimeScale,
   type WorkRow,
@@ -91,7 +92,7 @@ export function WorkTimeline({
       </div>
       <Axis
         scale={scale}
-        unfinished={steps.some((s) => s.state === 'failed' || s.state === 'stopped')}
+        unfinished={listBegun(steps).some((s) => s.state === 'failed' || s.state === 'stopped')}
       />
     </div>
   );
@@ -122,7 +123,7 @@ const Lane = memo(function Lane({
   now,
   live,
 }: Pick<WorkTimelineProps, 'run' | 'steps' | 'scale' | 'now' | 'live'>) {
-  const lines = stackSteps(steps, now);
+  const lines = stackSteps(listBegun(steps), now);
   const until = live ? scale.at(now) : Math.max(0, ...steps.map((s) => scale.at(endOf(s, now))));
   return (
     <span className="work-lane" aria-hidden="true">

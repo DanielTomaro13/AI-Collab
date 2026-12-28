@@ -133,6 +133,8 @@ function makeMessage(overrides: Partial<MessageRecord> = {}): MessageRecord {
     estimatedCostUsd: null,
     citations: [],
     activity: [],
+    queuedAt: null,
+    gotPlaceAt: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,

@@ -1,9 +1,11 @@
 import type { MessageRecord, ProviderHealth, ProviderId } from '../../shared/types.js';
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import type { Citation } from '../../shared/access.js';
+import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
   AGENT_META,
+  WAITS_FOR_PLACE,
   describeFailure,
   formatCostUsd,
   formatDurationMs,
@@ -205,8 +207,14 @@ export function MessageCard({
 
         {message.status === 'streaming' && (
           <div className="streaming-indicator">
-            <span className="streaming-dot" />
-            <span>{activityNow ?? (text ? 'Writing…' : 'Thinking…')}</span>
+            {gotPlace(message) ? (
+              <>
+                <span className="streaming-dot" />
+                <span>{activityNow ?? (text ? 'Writing…' : 'Thinking…')}</span>
+              </>
+            ) : (
+              <span>{WAITS_FOR_PLACE}</span>
+            )}
           </div>
         )}
 

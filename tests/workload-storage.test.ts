@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import { WorkloadService } from '../src/server/workload.js';
 import { MESSAGE_KINDS, ROUND_KINDS } from '../src/shared/types.js';
 import { workKindOf } from '../src/shared/workload.js';
 
@@ -49,7 +50,10 @@ describe('storage for the workload view', () => {
     before.close();
 
     const client = new DbClient(dbPath);
-    expect(client.get('SELECT * FROM messages')).toEqual(row);
+    // Nothing is known about a wait, so the step still counts from the moment it was created.
+    expect(client.get('SELECT * FROM messages')).toEqual({ ...(row as object), queued_at: null, got_place_at: null });
+    const { agents } = new WorkloadService(new Repository(client), () => 5000).getOverview({ threadId: 't', since: 0 });
+    expect(agents.find((a) => a.agentId === 'claude')).toMatchObject({ steps: 1, workingMs: 900 });
     expect(client.get('SELECT * FROM run_rounds')).toEqual(round);
     expect(client.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(client.all('SELECT id FROM attachments')).toHaveLength(1);

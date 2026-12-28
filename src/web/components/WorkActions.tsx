@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProviderId } from '../../shared/types.js';
+import type { ActiveStep } from '../../shared/workload.js';
 import { api } from '../lib/api.js';
 import { AGENT_META } from '../lib/format.js';
 import { describeAssignError, formatCount, type Helper } from '../lib/work.js';
@@ -10,7 +11,7 @@ interface WorkActionsProps {
   agentId: ProviderId;
   /** Set for a part of a team plan: only those can be handed over. */
   part: { id: string; title: string } | null;
-  working: boolean;
+  state: ActiveStep['state'];
   /** What it writes now, so that nothing else the agent does is stopped. */
   messageId?: string | null;
   /** Words written so far, when they are known. */
@@ -27,7 +28,7 @@ export function WorkActions({
   runId,
   agentId,
   part,
-  working,
+  state,
   messageId,
   words = 0,
   helpers,
@@ -48,8 +49,10 @@ export function WorkActions({
   }, [asking]);
 
   const { name } = AGENT_META[agentId];
+  const working = state === 'working';
+  const canStop = state !== 'waiting';
   const canGive = part !== null && helpers.length > 0;
-  if (!canGive && !working) return null;
+  if (!canGive && !canStop) return null;
 
   /** Runs an action that tells in words what came of it. */
   const act = async (action: () => Promise<string>, failed: (err: unknown) => string) => {
@@ -95,7 +98,7 @@ export function WorkActions({
             Give to…
           </button>
         )}
-        {working && (
+        {canStop && (
           <button
             type="button"
             className="pill-btn"
@@ -111,6 +114,7 @@ export function WorkActions({
 
   const soFar =
     words > 0 ? `the ${formatCount(words, 'word')} ${name} wrote so far` : `what ${name} wrote so far`;
+  const without = working ? soFar : 'it';
   const question = {
     who: `Who should do “${part?.title}”?`,
     give: asking.what === 'give' ? `Give “${part?.title}” to ${AGENT_META[asking.to].name}?` : '',
@@ -149,8 +153,10 @@ export function WorkActions({
       {asking.what === 'stop' && (
         <p className="option-card-desc">
           {part
-            ? `The team goes on without ${soFar}. Another agent may take the part over.`
-            : 'The text so far stays, but it will not be finished.'}
+            ? `The team goes on without ${without}. Another agent may take the part over.`
+            : working
+              ? 'The text so far stays, but it will not be finished.'
+              : 'Nothing is written yet.'}
         </p>
       )}
       <div className="work-actions">

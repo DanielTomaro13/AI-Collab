@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { ProviderIdSchema, type MessageKind, type ProviderId, type RunMode, type RunStatus } from './types.js';
+import {
+  ProviderIdSchema,
+  type MessageKind,
+  type MessageRecord,
+  type ProviderId,
+  type RunMode,
+  type RunStatus,
+} from './types.js';
 
 /** What an agent was doing, in the terms the owner sees. */
 export const WORK_KINDS = ['answer', 'plan', 'part', 'question', 'review', 'revision', 'merge'] as const;
@@ -21,6 +28,18 @@ const KIND_OF_MESSAGE: Partial<Record<MessageKind, WorkKind>> = {
 /** Undefined for messages that are no agent's work, such as the owner's prompt. */
 export function workKindOf(kind: MessageKind): WorkKind | undefined {
   return KIND_OF_MESSAGE[kind];
+}
+
+type Place = Pick<MessageRecord, 'queuedAt' | 'gotPlaceAt'>;
+
+/** False while an agent waits for a free place, and for good when it was stopped before it got one. */
+export function gotPlace(message: Place): boolean {
+  return !message.queuedAt || Boolean(message.gotPlaceAt);
+}
+
+/** When the work on a message began: when it was created, or when the agent got its place. */
+export function workStart(message: Place & Pick<MessageRecord, 'createdAt'>): number {
+  return message.gotPlaceAt ?? message.createdAt;
 }
 
 /** Words with a letter or a digit in them, so the signs of Markdown do not count. */
@@ -91,7 +110,8 @@ export interface ActiveStep {
   kind: WorkKind;
   /** Title of the part, or null when the kind says enough. */
   title: string | null;
-  state: 'working' | 'waiting';
+  /** `queued`: it could start, but waits for a free place because too many agents are at work. */
+  state: 'working' | 'queued' | 'waiting';
   startedAt: number | null;
   messageId: string | null;
   /** Set for a part of a team plan: this is what can be handed to another agent. */

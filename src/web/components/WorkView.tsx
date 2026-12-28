@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import type { MessageRecord, RunRecord, WorkItemRecord } from '../../shared/types.js';
-import { AGENT_META, formatClock, isRunActive } from '../lib/format.js';
+import { gotPlace } from '../../shared/workload.js';
+import { AGENT_META, describeQueued, formatClock, isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import {
   agentsOfRun,
@@ -11,6 +12,7 @@ import {
   describeWork,
   formatCount,
   formatSpan,
+  goesOn,
   keepUnits,
   measureRun,
   type AgentAmount,
@@ -27,8 +29,7 @@ import { WorkTimeline } from './WorkTimeline.js';
 export function useRunWork(run: RunRecord, messages: MessageRecord[], workItems?: WorkItemRecord[]) {
   const steps = useMemo(() => buildRunSteps(run, messages, workItems), [run, messages, workItems]);
   // A run that waits for the owner stands still.
-  const live =
-    run.status === 'running' || run.status === 'queued' || steps.some((s) => s.state === 'working');
+  const live = run.status === 'running' || run.status === 'queued' || steps.some(goesOn);
   const clock = useNow(live);
   // The clocks of the phone and the Mac can differ by some seconds.
   const latest = Math.max(run.startedAt, ...steps.map((s) => s.end ?? s.start));
@@ -148,12 +149,16 @@ function StepTable({
                 <td>
                   {AGENT_META[step.agentId].name}
                   <span className="option-card-desc">
-                    {step.state === 'working' ? 'Working now' : describeWork([step], run.mode, steps)}
+                    {step.state === 'working'
+                      ? 'Working now'
+                      : step.state === 'queued'
+                        ? describeQueued(step)
+                        : describeWork([step], run.mode, steps)}
                     {step.words > 0 && `, ${formatCount(step.words, 'word')}`}
                   </span>
                 </td>
-                <td>{formatClock(step.start - start)}</td>
-                <td>{keepUnits(describeLength(step, now))}</td>
+                <td>{gotPlace(step.message) ? formatClock(step.start - start) : '–'}</td>
+                <td>{step.state === 'queued' ? '–' : keepUnits(describeLength(step, now))}</td>
               </tr>
             ))}
           </tbody>

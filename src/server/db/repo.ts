@@ -447,6 +447,8 @@ interface MessageRow {
   estimated_cost_usd: number | null;
   citations_json: string | null;
   activity_json: string | null;
+  queued_at: number | null;
+  got_place_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -691,6 +693,8 @@ function mapMessage(row: MessageRow): MessageRecord {
     estimatedCostUsd: row.estimated_cost_usd,
     citations: safeJsonParse<Citation[]>(row.citations_json, []),
     activity: safeJsonParse<ToolActivity[]>(row.activity_json, []),
+    queuedAt: row.queued_at,
+    gotPlaceAt: row.got_place_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -996,7 +1000,18 @@ export class Repository {
            LIMIT 1
          ) AS active_run_id,
          (
-           SELECT r.status FROM runs r
+           SELECT CASE
+             WHEN r.status = 'running'
+               AND EXISTS (
+                 SELECT 1 FROM messages m WHERE m.run_id = r.id AND m.status = 'streaming'
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM messages m
+                 WHERE m.run_id = r.id AND m.status = 'streaming'
+                   AND (m.queued_at IS NULL OR m.got_place_at IS NOT NULL)
+               )
+             THEN 'queued' ELSE r.status END
+           FROM runs r
            WHERE r.thread_id = t.id
              AND r.status IN ('queued', 'running', 'waiting_steer', 'paused_on_error')
            ORDER BY r.started_at DESC
@@ -1007,7 +1022,9 @@ export class Repository {
            SELECT COUNT(*) FROM run_events e
            WHERE e.thread_id = t.id
              AND e.seq > t.last_read_seq
-             AND e.event_type NOT IN ('message.delta', 'message.thinking', 'message.activity')
+             AND e.event_type NOT IN (
+               'message.delta', 'message.thinking', 'message.activity', 'message.place'
+             )
          ) AS unread_count,
          (
            SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id
@@ -1724,6 +1741,8 @@ export class Repository {
       estimatedCostUsd: null,
       citations: [],
       activity: [],
+      queuedAt: null,
+      gotPlaceAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -1863,6 +1882,16 @@ export class Repository {
 
       return next;
     });
+  }
+
+  /** The agent of this message waits for a free place since `at`, or got one then. */
+  updateMessagePlace(id: string, waiting: boolean, at: number): void {
+    this.db.run(
+      `UPDATE messages SET ${waiting ? 'queued_at' : 'got_place_at'} = ?, updated_at = ? WHERE id = ?`,
+      at,
+      at,
+      id,
+    );
   }
 
   /** Saves what a turn has used so far, while its text is still streaming. */

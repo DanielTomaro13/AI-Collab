@@ -272,8 +272,9 @@ interface NowProps {
 function Now({ runs: unsorted, threadId, ...rest }: NowProps) {
   const runs = sortRuns(unsorted);
   const now = useNow(runs.length > 0);
-  const active = runs.flatMap((run) => run.steps).filter((step) => step.state === 'working');
-  const agents = new Set(active.map((step) => step.agentId)).size;
+  const active = runs.flatMap((run) => run.steps).filter((step) => step.state !== 'waiting');
+  const working = active.filter((step) => step.state === 'working');
+  const agents = new Set(working.map((step) => step.agentId)).size;
   return (
     <section className="work-part work-now" aria-labelledby="work-now">
       <h3 id="work-now" className="work-part-title">
@@ -311,7 +312,7 @@ function RunNow({
   run: ActiveRun;
   here: boolean;
   now: number;
-  /** What agents work on in any conversation. */
+  /** What agents work on in any conversation, or wait for a free place with. */
   active: ActiveStep[];
 }) {
   const { mode, needsYou } = describeRun(run);
@@ -377,7 +378,7 @@ function StepNow({
       <span className="work-run-text">
         <span className="agent-name-tag">{AGENT_META[step.agentId].name}</span>
         <span className="team-agent-row-step">
-          {working ? describeDoing(step, run.mode) : describeNext(step)}
+          {step.state === 'waiting' ? describeNext(step) : describeDoing(step, run.mode)}
         </span>
       </span>
       {working && step.startedAt !== null ? (
@@ -397,7 +398,7 @@ function StepNow({
             ? { id: step.workItemId, title: step.title ?? 'this part' }
             : null
         }
-        working={working}
+        state={step.state}
         messageId={step.messageId}
         helpers={helpers}
         onToast={onToast}

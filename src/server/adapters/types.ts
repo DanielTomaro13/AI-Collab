@@ -28,6 +28,8 @@ export interface StreamWithControlOptions {
   forceApiFallback?: boolean;
   /** The user asked for this provider's turn (Retry, or a prompt sent only to it). */
   userInitiated?: boolean;
+  /** Called with true when the turn has to wait for a free place, and with false when it got one. */
+  onQueue?: (waiting: boolean) => void;
 }
 
 export interface AdapterRegistryLike {

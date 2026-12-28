@@ -232,6 +232,7 @@ export interface ThreadRecord {
 
 export interface ThreadSummary extends ThreadRecord {
   activeRunId: string | null;
+  /** `queued` while every agent of the run waits for a free place. */
   activeRunStatus: RunStatus | null;
   latestSeq: number;
   unreadCount: number;
@@ -451,6 +452,10 @@ export interface MessageRecord {
   citations: Citation[];
   /** What the agent used, or was refused, while answering. */
   activity: ToolActivity[];
+  /** When the agent began to wait because too many were at work. Null when it did not have to. */
+  queuedAt: number | null;
+  /** When that wait ended and the work began. Stays null when it was stopped before. */
+  gotPlaceAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -547,6 +552,7 @@ export interface ThreadSSEEvent {
     | 'round.started'
     | 'round.completed'
     | 'message.started'
+    | 'message.place'
     | 'message.thinking'
     | 'message.delta'
     | 'message.done'

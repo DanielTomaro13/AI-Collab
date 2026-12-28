@@ -20,7 +20,13 @@ import {
   type WorkItemRecord,
 } from '../../shared/types.js';
 import { ERROR_CODES } from '../../shared/errors.js';
-import type { TeamQuestion } from '../../shared/workload.js';
+import {
+  gotPlace,
+  workKindOf,
+  workStart,
+  type TeamQuestion,
+  type WorkKind,
+} from '../../shared/workload.js';
 import { describeLatestActivity } from './access.js';
 import { countWords, visibleText } from './readable.js';
 
@@ -528,6 +534,21 @@ export interface TeamAgentRowModel {
   message: MessageRecord | null;
 }
 
+export const WAITS_FOR_PLACE = 'Waiting for a free place';
+
+/** What comes next, for the kinds of work that have no title. */
+export const NEXT_WORDS: Partial<Record<WorkKind, string>> = {
+  plan: 'the plan',
+  merge: 'the final answer',
+  review: "checking the others' work",
+};
+
+/** `Waiting for a free place. Next: “Budget”` */
+export function describeQueued(step: { kind?: WorkKind; title: string | null }): string {
+  const what = step.title ? `“${step.title}”` : step.kind && NEXT_WORDS[step.kind];
+  return WAITS_FOR_PLACE + (what ? `. Next: ${what}` : '');
+}
+
 function firstLineSnippet(text: string, max = 88): string {
   const line = text
     .split('\n')
@@ -620,7 +641,10 @@ function describeRowStep(opts: {
   messages: MessageRecord[];
 }): string {
   const { agentId, questions, status, item, writing, latest, waitsFor, runItems, messages } = opts;
-  if (status === 'waiting') return `Waiting for ${joinNames(waitsFor.map(quoted))}`;
+  if (status === 'waiting') {
+    if (latest?.status !== 'streaming') return `Waiting for ${joinNames(waitsFor.map(quoted))}`;
+    return describeQueued({ kind: workKindOf(latest.kind), title: writing.at(-1)?.title ?? null });
+  }
   const section = item ? `“${item.title}”` : 'its part';
 
   if (status === 'streaming') {
@@ -692,7 +716,10 @@ export function buildTeamAgentRows(opts: {
   return PROVIDER_IDS.filter((id) => agentIds.has(id)).map((agentId) => {
     const owned = runItems.filter((w) => w.owner === agentId).reverse();
     const own = messages.filter((m) => m.agentId === agentId);
-    const live = own.filter((m) => m.status === 'streaming');
+    const open = own.filter((m) => m.status === 'streaming');
+    const working = open.filter(gotPlace);
+    /** What it works on, or else what is first in line for a free place. */
+    const live = working.length > 0 ? working : open.slice(0, 1);
     const writing = live.flatMap((m) => findPart(m, owned) ?? []);
     const item =
       writing.at(-1) ??
@@ -703,7 +730,8 @@ export function buildTeamAgentRows(opts: {
     const latest = live.at(-1) ?? own.at(-1) ?? null;
 
     let status: TeamAgentLiveStatus = 'queued';
-    if (live.length > 0) status = 'streaming';
+    if (working.length > 0) status = 'streaming';
+    else if (live.length > 0) status = 'waiting';
     else if (waitsFor.length > 0) status = 'waiting';
     else if (item && (phase === 'plan' || phase === 'specialists')) status = workItemStatusToLive(item.status);
     else if (handedOver(latest, runItems)) status = 'queued';
@@ -732,9 +760,16 @@ export function buildTeamAgentRows(opts: {
               : AGENT_META[agentId].name),
       status,
       step: describeRowStep({ agentId, questions, status, item, writing, latest, waitsFor, runItems, messages }),
-      snippet: status === 'waiting' ? `Waiting for ${waitsFor.join(', ')}` : firstLineSnippet(text),
+      snippet:
+        status === 'waiting' && waitsFor.length > 0
+          ? `Waiting for ${waitsFor.join(', ')}`
+          : firstLineSnippet(text),
       activity: live.length === 1 ? describeLatestActivity(live[0]!) : null,
-      startedAt: live[0]?.createdAt ?? (status === 'streaming' ? (item?.updatedAt ?? null) : null),
+      startedAt: working[0]
+        ? workStart(working[0])
+        : status === 'streaming'
+          ? (item?.updatedAt ?? null)
+          : null,
       tookMs: status === 'done' ? (latest?.latencyMs ?? null) : null,
       wordCount: live.reduce((n, m) => n + countWords(visibleText(m)), 0),
       message,

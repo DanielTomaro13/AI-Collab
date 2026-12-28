@@ -73,8 +73,9 @@ export class ProviderSemaphore {
   /**
    * Acquires both a global slot and a slot for `provider`.
    * Resolves to an idempotent `release()` function that MUST be called in a `finally` block.
+   * `onWait` is called when no slot is free, before the wait begins.
    */
-  acquire(provider: ProviderId, signal?: AbortSignal): Promise<() => void> {
+  acquire(provider: ProviderId, signal?: AbortSignal, onWait?: () => void): Promise<() => void> {
     if (signal?.aborted) {
       return Promise.reject(
         new AppError({
@@ -92,6 +93,7 @@ export class ProviderSemaphore {
       return Promise.resolve(this.createReleaser(provider));
     }
 
+    onWait?.();
     return new Promise<() => void>((resolve, reject) => {
       const waiter: Waiter = {
         provider,

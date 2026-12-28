@@ -186,6 +186,8 @@ function buildQueuedSteerMessage(
     estimatedCostUsd: null,
     citations: [],
     activity: [],
+    queuedAt: null,
+    gotPlaceAt: null,
     createdAt: ev.createdAt,
     updatedAt: ev.createdAt,
   };
@@ -1084,6 +1086,20 @@ export function App() {
                 : [...prev, msg]
             );
           }
+          break;
+        }
+
+        case 'message.place': {
+          const { messageId, queuedAt, gotPlaceAt } = p as Partial<
+            Pick<MessageRecord, 'queuedAt' | 'gotPlaceAt'> & { messageId: string }
+          >;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId
+                ? { ...m, queuedAt: queuedAt ?? m.queuedAt, gotPlaceAt: gotPlaceAt ?? m.gotPlaceAt }
+                : m
+            )
+          );
           break;
         }
 

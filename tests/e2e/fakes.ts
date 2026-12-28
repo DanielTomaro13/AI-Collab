@@ -106,6 +106,8 @@ export function fakeMessage(overrides: Partial<MessageRecord>): MessageRecord {
     estimatedCostUsd: null,
     citations: [],
     activity: [],
+    queuedAt: null,
+    gotPlaceAt: null,
     createdAt: Date.now() - 20_000,
     updatedAt: Date.now(),
     ...overrides,
