@@ -1,0 +1,38 @@
+name: Measure (temporary)
+
+on:
+  push:
+    branches: ["claude/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, load: "0" }
+          - { os: macos-latest, load: "1" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16.0"
+          cache: "npm"
+      - run: npm ci && npm run build
+      - run: npx playwright install ${{ matrix.os == 'ubuntu-latest' && '--with-deps' || '' }} webkit
+      - name: Record every step
+        run: |
+          for n in 1 2 3 4; do
+            npx playwright test access built-app connection --project "iPhone 15 (WebKit)" --retries 0 > run.txt 2> steps.txt || true
+            grep -E "✘|^ +[0-9]+ (passed|failed)" run.txt || true
+            grep -vE "locator resolved|visible, enabled|scrolling into|done scrolling" steps.txt | cut -c1-190 | grep -nE -B32 -A6 "\\+([5-9]|[0-9]{2,})s$" | sed 's/^/STEP /' | head -120 || true
+          done
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
+          DEBUG: "pw:api"
+          LOAD: ${{ matrix.load }}
