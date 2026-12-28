@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentAccess, Citation, ToolActivity, TurnAccess } from './access.js';
+import type { ThreadTeam } from './saved-teams.js';
 import type { UsageWindow } from './usage.js';
 
 export const PROVIDER_IDS = ['antigravity', 'claude', 'grok', 'codex'] as const;
@@ -159,9 +160,16 @@ export const SafeModelIdSchema = z
   .max(120)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/, 'Invalid model ID format');
 
+export const MAX_RELAY_STEPS = 6;
+/** Longest job the owner can give an agent in own words. */
+export const MAX_JOB_CHARS = 200;
+
 export const RelayStepConfigSchema = z.object({
   agentId: ProviderIdSchema,
+  /** A short name for the step. */
   role: z.string().min(1).max(60),
+  /** What to do in this step, when the owner wrote it in own words. */
+  job: z.string().trim().min(1).max(MAX_JOB_CHARS).optional(),
 });
 export type RelayStepConfig = z.infer<typeof RelayStepConfigSchema>;
 
@@ -226,6 +234,8 @@ export interface ThreadRecord {
   /** Web search is switched on in this conversation. */
   webAccess: boolean;
   planCheck: PlanCheck;
+  /** The saved team that was chosen here, as it was then. */
+  team?: ThreadTeam | null;
   createdAt: number;
   updatedAt: number;
 }

@@ -1,5 +1,6 @@
 import {
   COUNCIL_LENSES,
+  MAX_RELAY_STEPS,
   type CouncilConfig,
   type PlanCheck,
   type ProviderHealth,
@@ -11,7 +12,6 @@ import type { UsageOverview } from '../../shared/usage.js';
 import {
   AGENT_META,
   LENS_LABELS,
-  MAX_RELAY_STEPS,
   MODE_LABELS,
   defaultRelaySteps,
   joinNames,
