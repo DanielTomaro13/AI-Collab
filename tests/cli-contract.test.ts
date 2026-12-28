@@ -149,6 +149,26 @@ describe('CLI NDJSON golden fixture parsers', () => {
     ]);
   });
 
+  it('does not take an overloaded service for a used-up plan', () => {
+    const errorFor = (result: string) =>
+      parseClaudeNdjsonLine(JSON.stringify({ type: 'result', is_error: true, result }));
+    for (const text of [
+      'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      'API Error: Repeated 529 Overloaded errors',
+    ]) {
+      expect(errorFor(text)).toEqual([
+        expect.objectContaining({
+          code: ERROR_CODES.CLI_EXIT_NONZERO,
+          message: expect.stringMatching(/overloaded right now.*Retry/i),
+          retryable: true,
+        }),
+      ]);
+    }
+    expect(errorFor('You have hit your limit, resets at 5pm')).toEqual([
+      expect.objectContaining({ code: ERROR_CODES.CLI_SUBSCRIPTION_CAP }),
+    ]);
+  });
+
   it('parses tests/fixtures/agy/basic.ndjson across init, reasoning, text, rate_limit, usage, and result', () => {
     const lines = readFixtureLines('agy', 'basic.ndjson');
     const allEvents: AdapterEvent[] = [];
