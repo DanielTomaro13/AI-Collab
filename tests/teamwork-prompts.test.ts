@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MockProviderAdapter } from '../src/server/adapters/mock.js';
-import { startServer, type RunningServer } from '../src/server/index.js';
+import { startServer } from '../src/server/index.js';
 import type { AdapterTurnRequest, ProviderId, RunRecord, TeamPlan } from '../src/shared/types.js';
 
 const PROVIDERS: ProviderId[] = ['antigravity', 'claude', 'grok'];
