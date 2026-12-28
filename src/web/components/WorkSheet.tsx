@@ -383,6 +383,7 @@ function StepNow({
         agentId={step.agentId}
         part={step.workItemId ? { id: step.workItemId, title: step.title ?? 'this part' } : null}
         working={working}
+        messageId={step.messageId}
         helpers={helpers}
         onToast={onToast}
         onDone={onDone}

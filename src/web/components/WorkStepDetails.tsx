@@ -131,11 +131,12 @@ export function WorkStepDetails({
       {step && <UsedList activity={step.message.activity} />}
       {active && (!step || step.state === 'working') && (
         <WorkActions
-          key={step?.id ?? part?.id}
+          key={chosen}
           runId={runId}
           agentId={agentId}
           part={item ? { id: item.id, title: item.title } : null}
           working={step !== undefined}
+          messageId={step?.id}
           words={step?.words}
           helpers={helpers}
           onToast={onToast}

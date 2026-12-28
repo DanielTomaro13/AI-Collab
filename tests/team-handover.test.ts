@@ -169,6 +169,30 @@ describe('giving a part to another agent', () => {
     if (accepted) expect(t.of('subtask', 'grok').at(-1)!.prompt).toContain('SUBTASK_claude');
   });
 
+  it('stops the part that was chosen when an agent writes two at once', async () => {
+    const t = await bootEngine();
+    const plan = teamPlan();
+    plan.subtasks[2]!.owner = 'claude';
+    t.h.script = (call) => (call.phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', plan) : undefined);
+    t.h.before = ({ phase, agent }) => (phase === 'subtask' && agent === 'claude' ? never() : undefined);
+    const run = await t.start(t.thread().id, 'collaborate');
+    const { s1, s3 } = await t.waitFor(
+      () => t.of('subtask', 'claude').length === 2 && parts(t, run.id),
+      'both parts',
+    );
+    const stop = (messageId: string) =>
+      t.api<{ cancelled: boolean; messageId?: string }>(`/api/runs/${run.id}/stop`, 'POST', { agentId: 'claude', messageId });
+    const status = (item: WorkItemRecord | undefined) => t.server.repo.getMessage(item!.messageId!)!.status;
+    expect((await stop(s1!.messageId!)).body).toMatchObject({ cancelled: true, messageId: s1!.messageId });
+    await t.waitFor(() => status(s1) === 'aborted', 'the first part to stop');
+    expect(status(s3)).toBe('streaming');
+    // A second tap does not reach the other part.
+    expect((await stop(s1!.messageId!)).body.cancelled).toBe(false);
+    expect(status(s3)).toBe('streaming');
+    await t.api(`/api/runs/${run.id}/stop`, 'POST', {});
+    await t.finish(run.id);
+  });
+
   it('gives way to stopping the run', async () => {
     const t = await bootEngine();
     await hold(t, 'claude');
