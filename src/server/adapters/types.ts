@@ -39,7 +39,8 @@ export interface AdapterRegistryLike {
   getHealth(provider: ProviderId, forceRefresh?: boolean): Promise<ProviderHealth>;
   getAllHealth(forceRefresh?: boolean): Promise<ProviderHealth[]>;
   isUsable(provider: ProviderId, forceApiFallback?: boolean): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }>;
-  peekCircuit?(provider: ProviderId): { allowed: boolean; state: string };
+  /** Whether the provider rests, why, and until when if that is known. */
+  peekCircuit?(provider: ProviderId): { allowed: boolean; state: string; untilMs?: number };
   streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void>;
   /** Whether this provider can be asked how much of its plan is left. */
   canAskUsage?(provider: ProviderId): boolean;

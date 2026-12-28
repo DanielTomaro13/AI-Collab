@@ -5529,8 +5529,8 @@ export class OrchestrationEngine {
       },
     });
 
-    const isSignedOut = () => this.adapters.peekCircuit?.(opts.agentId).state === 'open_auth';
-    const wasSignedOut = isSignedOut();
+    const readiness = () => JSON.stringify(this.adapters.peekCircuit?.(opts.agentId));
+    const readinessBefore = readiness();
     let startMs = Date.now();
     let waitsForPlace = false;
     const onQueue = (waiting: boolean) => {
@@ -5790,7 +5790,7 @@ export class OrchestrationEngine {
     // Flush any buffered streaming deltas before finalizing
     this.eventBus.flush();
 
-    if (isSignedOut() !== wasSignedOut) {
+    if (readiness() !== readinessBefore) {
       this.publishProviderHealth(opts);
     }
 

@@ -310,9 +310,10 @@ export class AdapterRegistry implements AdapterRegistryLike {
     return windows ? { windows } : { note: 'There are no figures right now.' };
   }
 
-  peekCircuit(provider: ProviderId): { allowed: boolean; state: string } {
+  peekCircuit(provider: ProviderId): { allowed: boolean; state: string; untilMs?: number } {
     const status = this.circuitBreaker.peekStatus(provider);
-    return { allowed: status.allowed, state: status.state };
+    const untilMs = status.resetsAtMs ?? status.cooldownUntilMs;
+    return { allowed: status.allowed, state: status.state, ...(untilMs !== null ? { untilMs } : {}) };
   }
 
   async isUsable(

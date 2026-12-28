@@ -6,7 +6,7 @@ import {
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import type { ProviderCircuitRecord } from '../src/server/db/repo.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import type { ProviderId } from '../src/shared/types.js';
+import type { ProviderHealth, ProviderId } from '../src/shared/types.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
 /** What the app knows about an agent at its limit, and what it does with that. */
@@ -89,5 +89,31 @@ describe('a limit that was found while an older answer was still being written',
     now += 10;
     cb.recordSuccess('grok', undefined, { startedAt: now });
     expect(cb.getState('grok').state).toBe('closed');
+  });
+});
+
+describe('what an open page hears about an agent that has to rest', () => {
+  const heard = (t: Engine, runId: string) =>
+    t.events(runId, 'provider.status').flatMap((e) => (e.payload.health as ProviderHealth | undefined) ?? []);
+
+  it('is the reset time, as soon as the limit is reached', async () => {
+    const t = await bootEngine();
+    const resetsAtMs = Date.now() + 2 * HOUR;
+    atLimit(t, 'claude', resetsAtMs);
+    const run = await t.finish((await ask(t, 'claude')).id);
+    await t.server.engine.waitForIdle();
+    expect(heard(t, run.id)).toMatchObject([{ provider: 'claude', ready: false, resetsAtMs }]);
+  });
+
+  it('is nothing as long as nothing changes, and that it rests after several failures', async () => {
+    const t = await bootEngine();
+    t.h.fail = () => true;
+    const heardOf = [];
+    for (let i = 0; i < 3; i += 1) {
+      const run = await t.finish((await ask(t, 'grok')).id);
+      await t.server.engine.waitForIdle();
+      heardOf.push(heard(t, run.id).map((h) => h.circuitState));
+    }
+    expect(heardOf).toEqual([[], [], ['open_infra']]);
   });
 });
