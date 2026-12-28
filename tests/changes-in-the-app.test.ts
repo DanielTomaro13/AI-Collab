@@ -1,12 +1,11 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DbClient } from '../src/server/db/client.js';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import type { ChangeRows, ChangeSet } from '../src/shared/changes.js';
-import { addProject, good, makeRoot, openChanges, openRun, openSet, readFiles, runWith, suggest, type Edit } from './changes-harness.js';
+import { addProject, good, makeRoot, openChanges, openRun, openSet, readFiles, runWith, script, suggest, type Edit } from './changes-harness.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
 /** Suggested changes in the running app, and the commands on the Mac that go with them. */
@@ -185,17 +184,6 @@ describe('the message when agents are done', () => {
 });
 
 describe('npm run projects', () => {
-  const script = (root: string, args: string[], port = '0', file = 'scripts/projects.ts') =>
-    promisify(execFile)(process.execPath, ['--import', 'tsx', file, ...args], {
-      env: {
-        PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, PORT: port,
-        AI_COLLAB_DATA_DIR: path.join(root, 'app/data'), AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
-      },
-    }).then(
-      ({ stdout }) => ({ ok: true, said: stdout }),
-      (err: { stderr: string }) => ({ ok: false, said: err.stderr.replace(/^\(.*\n/gm, '') }),
-    );
-
   it('lists what was applied and puts it back, also when the conversation is gone', async () => {
     const { root, c, set, thread, shop } = await prepare();
     expect(await script(root, ['applied'])).toEqual({ ok: true, said: 'No changes by agents are in your folders.\n' });
