@@ -652,10 +652,12 @@ async function noneAvailableError(
   return new AppError({
     code: ERROR_CODES.PROVIDER_UNAVAILABLE,
     message: input.hasAttachments
-      ? `None of the ${how} agents can receive image attachments on their current transport.`
+      ? `None of the ${how} agents can look at pictures.`
       : `None of the ${how} agents are healthy enough to route.`,
     status: 422,
-    actionHint: getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),
+    actionHint: input.hasAttachments
+      ? 'Choose another agent, or take the pictures out.'
+      : getActionHint(ERROR_CODES.PROVIDER_UNAVAILABLE),
   });
 }
 
@@ -686,11 +688,11 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
         message:
-          'No connected agent can look at images. Of the CLIs, only ChatGPT takes them.',
+          'None of your agents can look at pictures. Without a paid API, only ChatGPT can.',
         status: 422,
         retryable: false,
         actionHint:
-          'Sign in to ChatGPT with `npm run codex:login` on your Mac, or set an API key for another agent, then send the image again.',
+          'Sign in to ChatGPT with `npm run codex:login` on your Mac, or set an API key for another agent, then send the picture again.',
       });
     }
   }

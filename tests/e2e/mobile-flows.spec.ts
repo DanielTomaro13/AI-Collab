@@ -89,6 +89,23 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     expect(body).toContain("contentType.startsWith('text/html')");
   });
 
+  test('the note at a picture follows the agents that will be asked', async ({ page }) => {
+    await stubProviderHealth(page, ['antigravity', 'claude', 'grok']);
+    await page.goto('/');
+    await page.locator('input.hidden-file-input').setInputFiles(TINY_PNG);
+    await expect(page.locator('.attachment-chip')).toBeVisible();
+    const note = page.locator('.composer-attachments .attachment-warning');
+    await expect(note).toHaveCount(0);
+
+    await chooseComposerIntent(page, /^Work Together/);
+    await expect(note).toHaveText('Claude and Grok cannot look at pictures, so only Antigravity will answer.');
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('@grok what is this');
+    await expect(note).toHaveText(
+      'Grok cannot look at pictures, so this message cannot be sent. Choose Antigravity, or take the pictures out.',
+    );
+    await expectNoHorizontalOverflow(page);
+  });
+
   test('a relay asks the agents of its steps, whoever was chosen for other modes', async ({ page }) => {
     await stubProviderHealth(page, ['antigravity', 'claude', 'grok']);
     await page.goto('/');

@@ -3,14 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import type { ProviderId, RouteDecision, ThreadRecord } from '../src/shared/types.js';
+import type { ProviderHealth, ProviderId, RouteDecision, ThreadRecord } from '../src/shared/types.js';
 import { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
 import {
   classifyHeuristic,
   classifyTaskClass,
   listRoutableProviders,
+  routePrompt,
 } from '../src/server/orchestrator/router.js';
+import type { ComposerIntent } from '../src/web/lib/format.js';
+import { pictureNote } from '../src/web/lib/pictures.js';
 
 const tempDirs: string[] = [];
 
@@ -393,6 +396,112 @@ describe('auto router integration', () => {
       expect(followRun.selectedAgents).toEqual(['grok']);
       expect(followRun.configSnapshot.routing.reason).toMatch(/Follow-up stays with Grok/);
       await server.engine.waitForIdle();
+    } finally {
+      await server.shutdown();
+    }
+  });
+});
+
+/** The app says before sending what the router is going to do with pictures. */
+describe('pictures', () => {
+  const GROK_CLAUDE: ProviderId[] = ['grok', 'claude'];
+  const EVERYONE: ProviderId[] = ['grok', 'claude', 'antigravity'];
+
+  it.each<{
+    what: string;
+    sees: ProviderId[];
+    paid?: ProviderId[];
+    intent: ComposerIntent;
+    agents: ProviderId[];
+    note: string | null;
+    asked: ProviderId[] | 'nobody';
+  }>([
+    {
+      what: 'everybody can look at them',
+      sees: EVERYONE,
+      intent: 'council',
+      agents: GROK_CLAUDE,
+      note: null,
+      asked: GROK_CLAUDE,
+    },
+    {
+      what: 'one of several cannot',
+      sees: ['claude', 'antigravity'],
+      intent: 'parallel',
+      agents: EVERYONE,
+      note: 'Grok cannot look at pictures and will not take part this time.',
+      asked: ['claude', 'antigravity'],
+    },
+    {
+      what: 'one agent is left',
+      sees: ['antigravity'],
+      intent: 'council',
+      agents: EVERYONE,
+      note: 'Grok and Claude cannot look at pictures, so only Antigravity will answer.',
+      asked: ['antigravity'],
+    },
+    {
+      what: 'none of the chosen ones can',
+      sees: ['antigravity'],
+      intent: 'parallel',
+      agents: GROK_CLAUDE,
+      note: 'Grok and Claude cannot look at pictures, so this message cannot be sent. Choose Antigravity, or take the pictures out.',
+      asked: 'nobody',
+    },
+    {
+      what: 'nobody can',
+      sees: [],
+      intent: 'auto',
+      agents: EVERYONE,
+      note: 'Grok, Claude and Antigravity cannot look at pictures, so this message cannot be sent. Take the pictures out first.',
+      asked: 'nobody',
+    },
+    {
+      what: 'one has a paid API for it',
+      sees: ['antigravity'],
+      paid: ['claude'],
+      intent: 'parallel',
+      agents: ['claude', 'antigravity'],
+      note: 'Claude looks at pictures through a paid API, which costs money.',
+      asked: ['claude', 'antigravity'],
+    },
+    {
+      what: 'Auto picks somebody who can',
+      sees: ['antigravity'],
+      intent: 'auto',
+      agents: EVERYONE,
+      note: null,
+      asked: ['antigravity'],
+    },
+  ])('the note tells what happens when $what', async ({ sees, paid = [], intent, agents, note, asked }) => {
+    const { server, adapters } = await boot();
+    try {
+      const providers: ProviderHealth[] = [];
+      server.adapters.hasApiFallback = (id) => paid.includes(id);
+      for (const id of EVERYONE) {
+        adapters[id].capabilities.supportsImages = sees.includes(id);
+        providers.push({ ...(await server.adapters.getHealth(id)), hasApiFallback: paid.includes(id) });
+      }
+      expect(pictureNote(intent, agents, providers)).toBe(note);
+
+      const thread = await createThread(server);
+      const route = routePrompt(
+        { config: server.config, repo: server.repo, adapters: server.adapters },
+        {
+          prompt: 'What is on these pictures?',
+          threadId: thread.id,
+          quality: 'fast',
+          hasAttachments: true,
+          ...(intent === 'auto'
+            ? { routing: 'auto' as const }
+            : { routing: 'manual' as const, mode: intent as 'parallel' | 'council', selectedAgents: agents }),
+        },
+      );
+      if (asked === 'nobody') {
+        await expect(route).rejects.toThrow(/can look at pictures/);
+      } else {
+        expect((await route).agents).toEqual(asked);
+      }
     } finally {
       await server.shutdown();
     }

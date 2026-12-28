@@ -1015,9 +1015,9 @@ export class OrchestrationEngine {
       );
       if (apiImageAgents.length > 0) {
         notices.push(
-          `Image attachments require a vision-capable transport; sending images via API for ${apiImageAgents
+          `Pictures go through the paid API of ${apiImageAgents
             .map((id) => PROVIDER_DISPLAY_NAMES[id])
-            .join(', ')}.`,
+            .join(' and ')}.`,
         );
       }
     }

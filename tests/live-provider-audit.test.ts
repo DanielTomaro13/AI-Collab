@@ -379,7 +379,7 @@ describe('live provider routing and collaborate edge cases', () => {
       );
       expect(started.status).toBe(422);
       expect(started.body.error.code).toBe(ERROR_CODES.PROVIDER_UNAVAILABLE);
-      expect(started.body.error.message).toMatch(/vision-capable|image/i);
+      expect(started.body.error.message).toMatch(/can look at pictures/);
     } finally {
       await server.shutdown();
     }
