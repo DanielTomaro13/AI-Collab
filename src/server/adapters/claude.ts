@@ -52,6 +52,10 @@ const CLAUDE_API_MODEL_ALIASES: Record<string, string> = {
   haiku: 'claude-haiku-4-5',
 };
 
+function claudeEffort(req: Pick<AdapterTurnRequest, 'quality'>): 'high' | 'low' {
+  return req.quality === 'deep' ? 'high' : 'low';
+}
+
 export interface ClaudeParseOptions {
   hasStreamedText?: boolean;
   hasStreamedThinking?: boolean;
@@ -124,11 +128,28 @@ function extractUsageFromObject(rawUsage: unknown, costUsd?: unknown): TokenUsag
   };
 }
 
-function classifyClaudeCliError(
-  text: string,
-  resetsAtMs?: number,
-): { code: string; message: string; retryable: boolean; resetsAtMs?: number } {
+interface ClaudeCliError {
+  code: string;
+  message: string;
+  retryable: boolean;
+  resetsAtMs?: number;
+}
+
+/** The kinds of error the CLI names itself. The others are told apart by their text. */
+const CLAUDE_ERROR_KINDS: Record<string, { code: string; retryable: boolean }> = {
+  authentication_failed: { code: ERROR_CODES.CLI_AUTH_EXPIRED, retryable: false },
+  oauth_org_not_allowed: { code: ERROR_CODES.CLI_AUTH_EXPIRED, retryable: false },
+  billing_error: { code: ERROR_CODES.CLI_SUBSCRIPTION_CAP, retryable: false },
+  invalid_request: { code: ERROR_CODES.VALIDATION_ERROR, retryable: false },
+  model_not_found: { code: ERROR_CODES.CLI_MODEL_UNAVAILABLE, retryable: false },
+  max_output_tokens: { code: ERROR_CODES.MODEL_NO_ANSWER, retryable: true },
+};
+
+function classifyClaudeCliError(text: string, resetsAtMs?: number, kind = ''): ClaudeCliError {
   const clean = text.trim() || 'Claude CLI returned an error.';
+  const named = CLAUDE_ERROR_KINDS[kind];
+  if (named) return { ...named, message: clean };
+  const hints = `${kind} ${clean}`;
   if (
     mentionsHttp401(clean) ||
     /\b(not logged in|please log in|claude (?:auth )?login|authentication_failed|authentication failed|invalid_api_key|oauth|token expired|unauthorized)\b/i.test(
@@ -142,7 +163,7 @@ function classifyClaudeCliError(
     };
   }
   // Too much traffic at Anthropic passes in a minute and has nothing to do with the owner's plan.
-  if (/overloaded|\b529\b/i.test(clean)) {
+  if (/overloaded|\b529\b/i.test(hints)) {
     return {
       code: ERROR_CODES.CLI_EXIT_NONZERO,
       message: 'Claude is overloaded right now. Wait a minute, then tap Retry.',
@@ -151,7 +172,7 @@ function classifyClaudeCliError(
   }
   if (
     /\b(rate[_\s-]?limit|usage limit|five_hour|hit your limit|quota exceeded|limit reached|resets at|429)\b/i.test(
-      clean,
+      hints,
     )
   ) {
     return {
@@ -193,7 +214,29 @@ export function parseClaudeNdjsonLine(
 
   switch (obj.type) {
     case 'system': {
-      if (obj.subtype === 'init' || typeof obj.model === 'string') {
+      const attempt = asFiniteNumber(obj.attempt);
+      if (obj.subtype === 'api_retry') {
+        // The first retry is usually over before anyone has read about it.
+        if (attempt !== undefined && attempt > 1) {
+          const of = asFiniteNumber(obj.max_retries);
+          events.push({
+            type: 'thinking_delta',
+            text: `\n(Claude is not answering yet. Trying again: ${attempt}${of ? ` of ${of}` : ''}.)\n`,
+          });
+        }
+      } else if (obj.subtype === 'model_fallback') {
+        const model = asText(obj.fallback_model);
+        const wanted = asText(obj.original_model);
+        if (model) {
+          events.push(
+            { type: 'init', provider: 'claude', transport: 'cli-oneshot', model },
+            {
+              type: 'thinking_delta',
+              text: `\n(${wanted ?? 'The chosen model'} is not available right now, so ${model} answers instead.)\n`,
+            },
+          );
+        }
+      } else if (obj.subtype === 'init' || typeof obj.model === 'string') {
         events.push({
           type: 'init',
           provider: 'claude',
@@ -273,13 +316,18 @@ export function parseClaudeNdjsonLine(
     }
 
     case 'assistant': {
+      const msg = asRecord(obj.message);
       if (typeof obj.error === 'string' && obj.error.length > 0) {
-        const classified = classifyClaudeCliError(obj.error);
+        // `error` is a short code. What went wrong is in the text of the message.
+        const said = (Array.isArray(msg?.content) ? msg.content : [])
+          .map((block) => asText(asRecord(block)?.text) ?? '')
+          .join('\n')
+          .trim();
+        const classified = classifyClaudeCliError(said || obj.error, undefined, obj.error);
         events.push({ type: 'error', ...classified });
         break;
       }
 
-      const msg = asRecord(obj.message);
       if (msg) {
         const content = msg.content;
         if (Array.isArray(content)) {
@@ -488,6 +536,43 @@ export class ClaudeToolReader {
   }
 }
 
+export interface ClaudeCliArgsOptions {
+  access?: TurnAccess;
+  sandboxDir: string;
+  systemPromptPath: string;
+  model: string;
+  fallbackModel: string;
+  effort: 'high' | 'low';
+  jsonSchema?: Record<string, unknown>;
+}
+
+/** Never contains `--bare`, which would switch from the subscription to an API key. */
+export function buildClaudeCliArgs(opts: ClaudeCliArgsOptions): string[] {
+  return [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--no-session-persistence',
+    '--no-chrome',
+    '--disable-slash-commands',
+    '--strict-mcp-config',
+    '--setting-sources',
+    '',
+    ...buildClaudeAccessArgs(opts.access, opts.sandboxDir),
+    '--system-prompt-file',
+    opts.systemPromptPath,
+    '--model',
+    opts.model,
+    '--effort',
+    opts.effort,
+    '--fallback-model',
+    opts.fallbackModel,
+    ...(opts.jsonSchema ? ['--json-schema', JSON.stringify(opts.jsonSchema)] : []),
+  ];
+}
+
 export class ClaudeCliAdapter implements ProviderAdapter {
   readonly id = 'claude' as const;
   readonly transport = 'cli-oneshot' as const;
@@ -555,7 +640,6 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     const fallbackModel = SafeModelIdSchema.parse(
       providerCfg.models.fallback ?? providerCfg.models.fast,
     );
-    const effort = req.quality === 'deep' ? 'high' : 'low';
 
     const resolvedBinary = resolveBinaryOnPath(providerCfg.bin);
     if (!resolvedBinary) {
@@ -607,33 +691,15 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       // Best-effort on restricted filesystems
     }
 
-    // Exact verified flags — NEVER passes `--bare` in subscription mode!
-    const cliArgs: string[] = [
-      '-p',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--include-partial-messages',
-      '--no-session-persistence',
-      '--no-chrome',
-      '--disable-slash-commands',
-      '--strict-mcp-config',
-      '--setting-sources',
-      '',
-      ...buildClaudeAccessArgs(req.access, sandboxDir),
-      '--system-prompt-file',
+    const cliArgs = buildClaudeCliArgs({
+      access: req.access,
+      sandboxDir,
       systemPromptPath,
-      '--model',
       model,
-      '--effort',
-      effort,
-      '--fallback-model',
       fallbackModel,
-    ];
-
-    if (req.jsonSchema) {
-      cliArgs.push('--json-schema', JSON.stringify(req.jsonSchema));
-    }
+      effort: claudeEffort(req),
+      jsonSchema: req.jsonSchema,
+    });
 
     let wrapped;
     try {
@@ -665,11 +731,14 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     }
 
     let emittedInit = false;
+    let announcedModel = '';
     let fullText = '';
     let thinking = '';
     let ttftMs: number | undefined;
     let usage: TokenUsage = {};
     let hadError = false;
+    /** The answer that fits the requested schema. It can come with other text, which does not. */
+    let structured: string | undefined;
     let limitedResetsAtMs: number | undefined;
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
@@ -704,6 +773,10 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     })) {
       if (ev.type === 'line') {
         const steps = reader.read(ev.line);
+        if (req.jsonSchema && ev.line.includes('"structured_output"')) {
+          const output = parseJsonRecord(ev.line)?.structured_output;
+          if (output !== undefined && output !== null) structured = JSON.stringify(output);
+        }
         const parsedEvents = parseClaudeNdjsonLine(ev.line, {
           hasStreamedText: (fullText + tools.pending).trim().length > 0,
           hasStreamedThinking: thinking.length > 0,
@@ -711,10 +784,11 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         if (parsedEvents.length === 0 && steps.length === 0) unread.add(ev.line);
         for (const pe of parsedEvents) {
           if (pe.type === 'init') {
-            if (!emittedInit) {
-              emittedInit = true;
-              yield pe;
-            }
+            // Announced again only when another model takes over.
+            if (pe.model === announcedModel || (emittedInit && !ev.line.includes('"model_fallback"'))) continue;
+            announcedModel = pe.model;
+            emittedInit = true;
+            yield pe;
           } else if (pe.type === 'text_delta') {
             if (!emittedInit) {
               emittedInit = true;
@@ -740,6 +814,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             }
             yield pe;
           } else if (pe.type === 'error') {
+            // The CLI repeats an error in its last line, with less detail.
+            if (hadError) continue;
             hadError = true;
             const withReset =
               pe.code === ERROR_CODES.CLI_SUBSCRIPTION_CAP &&
@@ -864,7 +940,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       yield* tools.citations(fullText);
       yield {
         type: 'done',
-        fullText,
+        fullText: structured ?? fullText,
         thinking,
         durationMs: ev.durationMs,
         ...(ttftMs !== undefined ? { ttftMs } : {}),
