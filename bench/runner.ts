@@ -1,5 +1,6 @@
 import os from 'node:os';
-import type { ProviderHealth, ProviderId, QualityTier } from '../src/shared/types.js';
+import { ERROR_CODES } from '../src/shared/errors.js';
+import type { MessageRecord, ProviderHealth, ProviderId, QualityTier } from '../src/shared/types.js';
 import type { BenchClient } from './client.js';
 import { Conversation, InfraError, NotTestedError } from './conversation.js';
 import { ProviderGate } from './gate.js';
@@ -122,6 +123,16 @@ function withoutHomeDir(text: string): string {
   return text.replaceAll(os.homedir(), '~');
 }
 
+const MAX_ATTEMPTS = 3;
+
+/** The app paused the provider between the check and the run, so no model was asked. */
+function refusedUnasked(problem: Partial<ItemResult>, messages: readonly MessageRecord[]): boolean {
+  return (
+    problem.errorCode === ERROR_CODES.PROVIDER_UNAVAILABLE &&
+    messages.every((m) => m.role === 'user' || m.errorCode === ERROR_CODES.PROVIDER_UNAVAILABLE)
+  );
+}
+
 export async function runPlan(opts: RunOptions): Promise<ItemResult[]> {
   const { client, plan, availability, signal } = opts;
   const team = readyProviders(availability);
@@ -136,7 +147,7 @@ export async function runPlan(opts: RunOptions): Promise<ItemResult[]> {
     return endedBecause ?? whyNotRunnable(item, team, availability);
   };
 
-  const runItem = async (item: PlannedItem): Promise<ItemResult[]> => {
+  const runItem = async (item: PlannedItem, attempt = 1): Promise<ItemResult[]> => {
     const { task, entry } = item;
     const base = (entryRow: string): ItemResult => ({
       taskId: task.id,
@@ -197,6 +208,7 @@ export async function runPlan(opts: RunOptions): Promise<ItemResult[]> {
     } finally {
       leave();
     }
+    if (attempt < MAX_ATTEMPTS && problem && refusedUnasked(problem, conversation.messages)) return runItem(item, attempt + 1);
 
     for (const message of conversation.messages) {
       if (message.agentId && message.errorCode && PROVIDER_DOWN_CODES.has(message.errorCode)) {
