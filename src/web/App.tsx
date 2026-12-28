@@ -1304,7 +1304,14 @@ export function App() {
             setWorkItems((prev) =>
               prev.map((item) =>
                 item.id === workItemId
-                  ? { ...item, status: 'running', owner: owner ?? item.owner, updatedAt: Date.now() }
+                  ? {
+                      ...item,
+                      status: 'running',
+                      owner: owner ?? item.owner,
+                      // Tells two parts of one agent apart that have the same role.
+                      messageId: typeof p.messageId === 'string' ? p.messageId : item.messageId,
+                      updatedAt: Date.now(),
+                    }
                   : item
               )
             );
