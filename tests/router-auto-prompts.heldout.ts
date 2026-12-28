@@ -2,7 +2,10 @@ import type { LabelledPrompt } from './router-auto-prompts.js';
 
 const lines = (...parts: string[]): string => parts.join('\n');
 
-/** Labelled before the Auto heuristics were changed and kept out of the tuning loop. */
+/**
+ * Labelled before the Auto heuristics were changed and kept out of the tuning loop. The first score was
+ * 44 of 45; the miss, a question mark in a Cyrillic prompt read as a plain question, was then fixed.
+ */
 export const AUTO_PROMPTS_HELD_OUT: LabelledPrompt[] = [
   { group: 'everyday', expect: 'single', prompt: 'who sits on a parish council and are they paid' },
   { group: 'everyday', expect: 'single', prompt: 'What did they argue about in the Lincoln-Douglas debates?' },
@@ -242,4 +245,82 @@ export const AUTO_PROMPTS_HELD_OUT: LabelledPrompt[] = [
   },
 
   { group: 'declined-team', expect: 'single', prompt: "Skip the council, one model is fine. What's the boiling point of ethanol?" },
+];
+
+/**
+ * Written after the heuristics were finished and scored once, with no tuning afterwards.
+ * "Everyone, what do you think", "each of your opinions", and "you lot" are known misses.
+ */
+export const AUTO_PROMPTS_FINAL_CHECK: LabelledPrompt[] = [
+  { group: 'everyday', expect: 'single', prompt: 'how do i get quotes from multiple agents without being spammed' },
+  { group: 'everyday', expect: 'single', prompt: 'I want a job at the council, how do i stand out' },
+  { group: 'everyday', expect: 'single', prompt: 'Can I get a refund from all of the shops that closed?' },
+  { group: 'everyday', expect: 'single', prompt: 'Which is the best architecture podcast?' },
+  { group: 'everyday', expect: 'single', prompt: 'should i debate this with my father in law or let it go' },
+  {
+    group: 'everyday',
+    expect: 'single',
+    prompt: 'my flatmates and i need to split this up fairly: rent 1800, one ensuite, two small rooms',
+  },
+  { group: 'everyday', expect: 'single', prompt: 'Design a 3 day gym split' },
+  { group: 'everyday', expect: 'single', prompt: 'is 6 agents enough for a small call centre' },
+  { group: 'everyday', expect: 'single', prompt: 'have you ever read dune' },
+  { group: 'writing', expect: 'single', prompt: 'write a haiku about teamwork' },
+  {
+    group: 'writing',
+    expect: 'single',
+    prompt: lines(
+      'Can you review this and tell me if the trade-offs section is clear?',
+      '',
+      'We chose Postgres over DynamoDB because our access patterns change weekly.',
+      '',
+      'We will revisit in a year.',
+    ),
+  },
+  {
+    group: 'writing',
+    expect: 'single',
+    prompt: lines(
+      'Rate this pitch out of 10:',
+      '',
+      'All of you waste hours booking courts. We fix that. Everyone, take a seat and try the demo.',
+    ),
+  },
+  { group: 'code', expect: 'single', prompt: 'Work together with my existing nginx config: add gzip and http2' },
+  { group: 'code', expect: 'single', prompt: 'create a kanban app in a single html file' },
+  { group: 'code', expect: 'single', prompt: 'set up eslint and prettier in my repo with tests and ci' },
+  {
+    group: 'logs',
+    expect: 'single',
+    prompt: lines(
+      '10:42:01 GET /health 200',
+      '10:42:05 GET /health 200',
+      '10:42:09 GET /health 503',
+      '10:42:13 GET /health 503',
+      '',
+      'when did it go down',
+    ),
+  },
+  {
+    group: 'translation',
+    expect: 'single',
+    prompt: 'What do all of you guys at the company do on fridays? translate to dutch',
+  },
+  { group: 'follow-up', expect: 'single', last: 'claude', prompt: 'what would the team name be then' },
+  { group: 'follow-up', expect: 'single', last: 'claude', prompt: 'ok do that' },
+  { group: 'follow-up', expect: 'single', last: 'claude', prompt: 'get rid of the intro' },
+  { group: 'follow-up', expect: 'single', last: 'claude', prompt: 'use the first one' },
+  { group: 'follow-up', expect: 'single', last: 'claude', prompt: 'let me see the full version' },
+  { group: 'follow-up', expect: 'single', last: 'grok', prompt: 'can i see the shorter one again' },
+  { group: 'follow-up', expect: 'council', last: 'grok', prompt: 'debate it' },
+  { group: 'follow-up', expect: 'team', last: 'claude', prompt: 'pass this to the whole team' },
+  { group: 'team-request', expect: 'council', prompt: 'Everyone, what do you think about moving to a 4 day week?' },
+  { group: 'team-request', expect: 'council', prompt: 'I want each of your opinions on this: sell or rent out the flat?' },
+  {
+    group: 'team-request',
+    expect: 'collaborate',
+    prompt: 'you lot work together and plan my wedding, budget 9k, 60 guests',
+  },
+  { group: 'team-request', expect: 'council', prompt: 'Hold a council on whether I should drop out of my PhD' },
+  { group: 'team-request', expect: 'collaborate', prompt: 'Collaborate on a 12 month content strategy for a pottery studio.' },
 ];

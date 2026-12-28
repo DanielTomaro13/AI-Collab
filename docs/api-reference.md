@@ -106,7 +106,7 @@ Successful `202` body:
 
 ```json
 {
-  "run": { "id": "run_…", "mode": "collaborate", "selectedAgents": ["claude", "grok"], "planJson": null, "artifactMd": null, "configSnapshot": { "routing": { "policy": "auto", "outcome": "team", "agents": ["claude", "grok"], "resolvedMode": "collaborate", "quality": "fast", "taskClass": "coding", "confidence": 0.84, "source": "heuristic", "reason": "Multi-part architecture task" } } },
+  "run": { "id": "run_…", "mode": "collaborate", "selectedAgents": ["claude", "grok"], "planJson": null, "artifactMd": null, "configSnapshot": { "routing": { "policy": "auto", "outcome": "team", "agents": ["claude", "grok"], "resolvedMode": "collaborate", "quality": "fast", "taskClass": "coding", "confidence": 0.84, "source": "heuristic", "reason": "Multi-part build task" } } },
   "promptMessage": { "id": "msg_…", "kind": "prompt" },
   "userMessage": { "id": "msg_…", "kind": "prompt" },
   "deduplicated": false,
