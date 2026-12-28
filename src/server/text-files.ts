@@ -1,7 +1,8 @@
 import { AppError, ERROR_CODES } from '../shared/errors.js';
-import { isTextFileName, MAX_TEXT_FILE_BYTES, MAX_TEXT_FILES } from '../shared/text-files.js';
+import { isPdfName, isTextFileName, MAX_TEXT_FILE_BYTES, MAX_TEXT_FILES } from '../shared/text-files.js';
 import type { AttachmentInput } from '../shared/types.js';
 import { applySecretGuardToStoredText, type SecretGuardMode } from './hooks/secret-guard.js';
+import { pagesLeft, shortenPdfText } from './pdf-text.js';
 import { isSecretPath } from './sandbox/secret-files.js';
 
 export interface TextFileRules {
@@ -71,6 +72,17 @@ export function shortenText(text: string, maxBytes: number): string {
   return short;
 }
 
+type NamedText = Pick<PreparedTextFile, 'filename' | 'text'>;
+
+/** Of a PDF whole pages are kept where that is possible. */
+function shorten({ filename, text }: NamedText, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  return (isPdfName(filename) && shortenPdfText(text, maxBytes)) || shortenText(text, maxBytes);
+}
+
+/** The pages that the agents get of a PDF, when some are missing. */
+const pagesIn = ({ filename, text }: NamedText): string | null => (isPdfName(filename) ? pagesLeft(text) : null);
+
 const quoted = (names: readonly string[]): string => names.map((name) => `"${name}"`).join(', ');
 
 /**
@@ -82,11 +94,12 @@ export function prepareTextFiles(
   rules: TextFileRules,
 ): { files: PreparedTextFile[]; notices: string[] } {
   if (inputs.length > MAX_TEXT_FILES) {
-    throw refused(`A message can have up to ${MAX_TEXT_FILES} text files.`);
+    throw refused(`A message can have up to ${MAX_TEXT_FILES} files besides pictures.`);
   }
   const notices: string[] = [];
   const whole = inputs.map(({ filename: name, dataBase64 }) => {
-    if (!isTextFileName(name)) throw refused(`"${name}" is not a text file, so it cannot be added.`);
+    const isPdf = isPdfName(name);
+    if (!isPdf && !isTextFileName(name)) throw refused(`"${name}" is not a text file, so it cannot be added.`);
     if (rules.secretGuardMode !== 'off' && isSecretPath(name)) {
       throw new AppError({
         code: ERROR_CODES.SECRET_DETECTED,
@@ -100,6 +113,10 @@ export function prepareTextFiles(
     if (bytes.length > MAX_TEXT_FILE_BYTES) {
       throw refused(`"${name}" is too big. A text file can have up to ${MAX_TEXT_FILE_BYTES / 1024} KB.`);
     }
+    // The app reads a PDF on the device it is added on. This Mac never opens one.
+    if (isPdf && bytes.subarray(0, 1024).includes('%PDF-')) {
+      throw refused(`Only the text of "${name}" can be sent. Add the PDF in the app, which reads it for you.`);
+    }
     const text = decodeText(bytes);
     if (text === null) throw refused(`"${name}" does not hold text, so the agents cannot read it.`);
     if (!text) throw refused(`"${name}" is empty.`);
@@ -110,10 +127,15 @@ export function prepareTextFiles(
 
   const cap = fairCap(whole.map((file) => Buffer.byteLength(file.text)), rules.maxTextBytes);
   const files = whole.map((file) => {
-    const text = shortenText(file.text, cap);
-    return { ...file, text, shortened: text !== file.text };
+    const text = shorten(file, cap);
+    return { ...file, text, shortened: text !== file.text || pagesIn({ ...file, text }) !== null };
   });
-  const long = files.filter((file) => file.shortened).map((file) => file.filename);
+  const long: string[] = [];
+  for (const file of files.filter((f) => f.shortened)) {
+    const pages = pagesIn(file);
+    if (pages) notices.push(`"${file.filename}" is long, so the agents only get ${pages}. Open it to see what they got.`);
+    else long.push(file.filename);
+  }
   if (long.length > 0) {
     notices.push(
       `${quoted(long)} ${long.length > 1 ? 'are' : 'is'} long, so the agents only get the beginning and the end. Open ${long.length > 1 ? 'them' : 'it'} to see what they got.`,
