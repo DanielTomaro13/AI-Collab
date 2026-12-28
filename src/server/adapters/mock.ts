@@ -10,6 +10,8 @@ import type {
   SynthesisVerdict,
   TokenUsage,
 } from '../../shared/types.js';
+import type { UsageWindow } from '../../shared/usage.js';
+import { usageLabel } from './usage-readings.js';
 
 export interface MockFaultOptions {
   delayMs?: number;
@@ -23,6 +25,8 @@ export interface MockFaultOptions {
   customResponse?: string | ((req: AdapterTurnRequest) => string) | null;
   ready?: boolean;
   authStatus?: ProviderHealth['authStatus'];
+  /** Share used, 0 to 1, per limit. Reported with every answer; an empty object reports nothing. */
+  planUsage?: Record<string, number>;
 }
 
 export interface MockAdapterOptions extends MockFaultOptions {
@@ -41,6 +45,19 @@ const DEFAULT_MOCK_MODELS: Record<ProviderId, { fast: string; deep: string }> = 
   grok: { fast: 'mock-grok-fast', deep: 'mock-grok-deep' },
   codex: { fast: 'mock-codex-fast', deep: 'mock-codex-deep' },
 };
+
+const DEFAULT_PLAN_USAGE: Record<ProviderId, Record<string, number>> = {
+  antigravity: { five_hour: 0.18, seven_day: 0.35 },
+  claude: { five_hour: 0.42, seven_day: 0.61 },
+  grok: { seven_day: 0.27 },
+  codex: { five_hour: 0.55, seven_day: 0.3 },
+};
+
+/** Limits end on fixed marks, so that repeated answers report the same window. */
+function nextResetMs(key: string, now = Date.now()): number {
+  const lengthMs = (key.startsWith('five_hour') ? 5 : 7 * 24) * 60 * 60 * 1000;
+  return (Math.floor(now / lengthMs) + 1) * lengthMs;
+}
 
 const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
   antigravity: 'Antigravity',
@@ -732,6 +749,7 @@ export class MockProviderAdapter implements ProviderAdapter {
       customResponse: opts.customResponse ?? null,
       ready: opts.ready ?? true,
       authStatus: opts.authStatus ?? 'ok',
+      planUsage: opts.planUsage,
     };
   }
 
@@ -771,6 +789,21 @@ export class MockProviderAdapter implements ProviderAdapter {
       lastCheckedAt: Date.now(),
       detail: 'Deterministic mock adapter active.',
     };
+  }
+
+  private planUsage(): Array<[key: string, utilization: number, resetsAtMs: number]> {
+    const usage = this.faultOpts.planUsage ?? DEFAULT_PLAN_USAGE[this.id];
+    return Object.entries(usage).map(([key, utilization]) => [key, utilization, nextResetMs(key)]);
+  }
+
+  async readUsage(): Promise<UsageWindow[]> {
+    return this.planUsage().map(([key, utilization, resetsAtMs]) => ({
+      key,
+      label: usageLabel(key),
+      utilization,
+      resetsAtMs,
+      updatedAt: Date.now(),
+    }));
   }
 
   async *streamTurn(req: AdapterTurnRequest): AsyncGenerator<AdapterEvent, void, void> {
@@ -963,6 +996,10 @@ export class MockProviderAdapter implements ProviderAdapter {
         };
         return;
       }
+    }
+
+    for (const [rateLimitType, utilization, resetsAtMs] of this.planUsage()) {
+      yield { type: 'rate_limit', status: 'allowed', rateLimitType, utilization, resetsAtMs };
     }
 
     const inputTokens = Math.max(16, Math.ceil((req.systemPrompt.length + req.prompt.length) / 4));

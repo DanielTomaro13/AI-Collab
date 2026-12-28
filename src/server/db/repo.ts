@@ -35,7 +35,7 @@ import {
   type ToolActivity,
 } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import type { UsageWindow } from '../../shared/usage.js';
+import type { ProviderUsage, UsageWindow } from '../../shared/usage.js';
 import type { DbClient } from './client.js';
 
 // =============================================================================
@@ -1924,6 +1924,28 @@ export class Repository {
        FROM provider_usage WHERE provider = ? ORDER BY window_key`,
       provider,
     );
+  }
+
+  /** For a complete report: limits the provider no longer mentions are forgotten. */
+  replaceUsageWindows(provider: ProviderId, windows: readonly UsageWindow[]): void {
+    this.db.transaction(() => {
+      this.db.run('DELETE FROM provider_usage WHERE provider = ?', provider);
+      for (const window of windows) this.upsertUsageWindow(provider, window);
+    });
+  }
+
+  /** Finished answers and their tokens per provider since a moment. */
+  getProviderTotals(sinceMs: number): Partial<Record<ProviderId, ProviderUsage['last7Days']>> {
+    const rows = this.db.all<ProviderUsage['last7Days'] & { provider: ProviderId }>(
+      `SELECT agent_id AS provider, COUNT(*) AS messages,
+              COALESCE(SUM(input_tokens), 0) AS inputTokens,
+              COALESCE(SUM(output_tokens), 0) AS outputTokens
+       FROM messages
+       WHERE role = 'assistant' AND status = 'completed' AND agent_id IS NOT NULL AND created_at >= ?
+       GROUP BY agent_id`,
+      sinceMs,
+    );
+    return Object.fromEntries(rows.map(({ provider, ...totals }) => [provider, totals]));
   }
 
   resolveDecisionCard(

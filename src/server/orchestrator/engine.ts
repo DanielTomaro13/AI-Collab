@@ -50,6 +50,7 @@ import {
   truncateHeadTail,
 } from './context-budget.js';
 import type { ThreadEventBus } from './event-bus.js';
+import { pickLead } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
   PROMPT_BUNDLE_VERSION,
@@ -86,6 +87,7 @@ import {
   type SkippedRelayStepInfo,
 } from './prompts.js';
 import { listRoutableProviders, resolveRoutingPolicy, routePrompt } from './router.js';
+import { TurnBill } from './spend.js';
 import {
   assembleArtifact,
   attributePatches,
@@ -725,13 +727,17 @@ export class OrchestrationEngine {
       });
     }
 
-    // 4. Daily spend budget check
-    if (this.config.maxDailyCostUsd > 0) {
+    // 4. Daily spend budget check. Paid API use only: it never stops a run that stays on subscriptions.
+    const hasImages = Boolean(opts.attachments && opts.attachments.length > 0);
+    if (
+      this.config.maxDailyCostUsd > 0 &&
+      selectedAgents.some((id) => this.mayUsePaidApi(id, hasImages))
+    ) {
       const daily = this.repo.getDailySpend();
       if (daily.costUsd >= this.config.maxDailyCostUsd) {
         throw new AppError({
           code: ERROR_CODES.BUDGET_EXCEEDED,
-          message: `Daily spend limit ($${this.config.maxDailyCostUsd.toFixed(2)}) reached.`,
+          message: `Daily spend limit ($${this.config.maxDailyCostUsd.toFixed(2)}) for paid API use reached.`,
           status: 402,
           retryable: false,
           actionHint: getActionHint(ERROR_CODES.BUDGET_EXCEEDED),
@@ -3169,7 +3175,7 @@ export class OrchestrationEngine {
       return;
     }
 
-    const lead: ProviderId = participants.includes('claude') ? 'claude' : (participants[0] ?? 'claude');
+    const lead = pickLead(participants, this.repo);
     this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: lead, currentRound: 1 });
 
     const planRound = this.repo.createRound({
@@ -4492,6 +4498,7 @@ export class OrchestrationEngine {
     let outputTokens: number | undefined;
     let cachedTokens: number | undefined;
     let costUsd: number | undefined;
+    const bill = new TurnBill(opts.agentId);
     let succeeded = false;
     let errorCode: string | undefined;
     let errorMessage: string | undefined;
@@ -4510,13 +4517,15 @@ export class OrchestrationEngine {
 
     try {
       // Per-run budget guardrail
+      const hasImages = Boolean(opts.attachments && opts.attachments.length > 0);
       if (
         opts.handle &&
         this.config.maxRunCostUsd > 0 &&
-        opts.handle.runCostUsd >= this.config.maxRunCostUsd
+        opts.handle.runCostUsd >= this.config.maxRunCostUsd &&
+        this.mayUsePaidApi(opts.agentId, hasImages, opts.forceApiFallback)
       ) {
         errorCode = ERROR_CODES.BUDGET_EXCEEDED;
-        errorMessage = `Run spend cap ($${this.config.maxRunCostUsd.toFixed(2)}) exceeded.`;
+        errorMessage = `Run spend cap ($${this.config.maxRunCostUsd.toFixed(2)}) for paid API use exceeded.`;
       } else {
         const needsImageApiFallback =
           Boolean(opts.attachments && opts.attachments.length > 0) &&
@@ -4565,6 +4574,7 @@ export class OrchestrationEngine {
             forceApiFallback: Boolean(opts.forceApiFallback || needsImageApiFallback),
             userInitiated,
           })) {
+            bill.add(ev);
             if (ev.type === 'thinking_delta') {
               if (ev.text) {
                 thinking += ev.text;
@@ -4670,6 +4680,14 @@ export class OrchestrationEngine {
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
 
+    // Stopped and failed API calls are billed too. Subscription turns only show their estimate.
+    const paidUsd = bill.paidUsd;
+    if (paidUsd) {
+      costUsd = paidUsd;
+      this.repo.addSpend(paidUsd);
+      if (opts.handle) opts.handle.runCostUsd += paidUsd;
+    }
+
     const latencyMs = Date.now() - startMs;
     const displayText = TRAILER_MESSAGE_KINDS.has(opts.message.kind)
       ? stripTrailerBlocks(content)
@@ -4742,13 +4760,6 @@ export class OrchestrationEngine {
         cleanText = extractFencedTrailer(content, 'ai-collab-plan', TeamPlanSchema).cleanText;
       } else if (opts.message.kind === 'team_review') {
         cleanText = extractFencedTrailer(content, 'ai-collab-review', TeamReviewSchema).cleanText;
-      }
-
-      if (typeof costUsd === 'number' && costUsd > 0) {
-        this.repo.addSpend(costUsd);
-        if (opts.handle) {
-          opts.handle.runCostUsd += costUsd;
-        }
       }
 
       const finalized =
@@ -5591,12 +5602,14 @@ export class OrchestrationEngine {
    * leave text that must not be stored as if it were complete.
    */
   private async collectFinishedText(request: AdapterTurnRequest): Promise<string | null> {
+    const bill = new TurnBill(request.provider);
     let text = '';
     let finished = false;
     let failed = false;
     let overApi = false;
     let outputTokens = 0;
     for await (const ev of this.adapters.streamTurn({ request })) {
+      bill.add(ev);
       if (ev.type === 'init') {
         overApi = ev.transport === 'api';
       } else if (ev.type === 'text_delta') {
@@ -5611,10 +5624,21 @@ export class OrchestrationEngine {
         outputTokens = ev.usage?.outputTokens ?? outputTokens;
       }
     }
+    if (bill.paidUsd && !this.repo.db.isClosed) this.repo.addSpend(bill.paidUsd);
     // CLI transports do not enforce `maxOutputTokens`, so only an API reply can hit it.
     const hitLimit = overApi && outputTokens >= (request.maxOutputTokens ?? Infinity);
     if (!finished || failed || hitLimit || request.signal.aborted) return null;
     return text.trim() || null;
+  }
+
+  /** Whether a turn may cost money. Turns on a subscription never do, whatever price their CLI estimates. */
+  private mayUsePaidApi(agentId: ProviderId, hasImages: boolean, forced = false): boolean {
+    if (this.adapters.getConfiguredTransport(agentId) === 'api') return true;
+    const sentToApi =
+      forced ||
+      this.config.autoApiFallback ||
+      (hasImages && !this.adapters.getCapabilities(agentId).supportsImages);
+    return sentToApi && this.adapters.hasApiFallback(agentId);
   }
 
   /** Runs in the background: a health check can start the CLI, and a reply must not wait for it. */

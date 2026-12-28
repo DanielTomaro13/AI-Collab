@@ -8,6 +8,7 @@ import { ProviderCircuitBreaker } from './adapters/circuit-breaker.js';
 import type { MockFaultOptions } from './adapters/mock.js';
 import { AdapterRegistry } from './adapters/registry.js';
 import { ProviderSemaphore } from './adapters/semaphore.js';
+import { createUsageRecorder } from './adapters/usage.js';
 import type { ProviderAdapter, ProviderId } from '../shared/types.js';
 import {
   acquirePidLock,
@@ -206,6 +207,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       circuitBreaker,
       primaryOverrides: overrides.primaryAdapterOverrides,
       mockOptions: overrides.mockOptions,
+      onRateLimit: createUsageRecorder({ repo, eventBus, logger }),
       lifecycle: {
         onSpawn: (proc) => {
           try {

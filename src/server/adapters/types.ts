@@ -6,6 +6,7 @@ import type {
   ProviderId,
   TransportMode,
 } from '../../shared/types.js';
+import type { UsageAnswer } from './usage-readings.js';
 
 export interface ActiveProcessRegistration {
   pid: number;
@@ -38,6 +39,9 @@ export interface AdapterRegistryLike {
   isUsable(provider: ProviderId, forceApiFallback?: boolean): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }>;
   peekCircuit?(provider: ProviderId): { allowed: boolean; state: string };
   streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void>;
+  /** Whether this provider can be asked how much of its plan is left. */
+  canAskUsage?(provider: ProviderId): boolean;
+  askUsage?(provider: ProviderId): Promise<UsageAnswer>;
   resetCircuit(provider: ProviderId): void;
   dispose(): Promise<void>;
 }
