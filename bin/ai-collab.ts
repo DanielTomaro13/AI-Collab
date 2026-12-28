@@ -280,6 +280,8 @@ async function streamRunSse(opts: {
       } else if (evType === 'run.notice' || evType === 'run.degraded') {
         const text = String(payload.message ?? payload.reason ?? JSON.stringify(payload));
         process.stderr.write(`\n[notice] ${text}\n`);
+      } else if (evType === 'team.plan.waiting') {
+        process.stderr.write(`\n[waiting] Check the team's plan at: ${opts.deepLink}\n`);
       } else if (evType === 'run.paused') {
         process.stderr.write(`\n[paused] Run paused on error. Continue or retry at: ${opts.deepLink}\n`);
         return true;
@@ -429,6 +431,8 @@ async function main(): Promise<void> {
           defaultAgents: agents,
           defaultMode: mode,
           defaultQuality: args.quality,
+          // The terminal cannot show a team's plan for checking, so the run must not wait for it.
+          planCheck: 'never',
           ...(councilConfig ? { councilConfig } : {}),
           ...(relayConfig ? { relayConfig } : {}),
         }),

@@ -11,6 +11,7 @@ import {
   CouncilConfigSchema,
   MAX_AGENTS_PER_RUN,
   PlanCheckSchema,
+  PlanDecisionSchema,
   ProviderIdSchema,
   QualityTierSchema,
   RelayStepConfigSchema,
@@ -1116,6 +1117,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       messages,
       workItems,
       latestSeq,
+      planWaiting: engine.getPlanWaiting(id),
     });
   });
 
@@ -1459,6 +1461,12 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       },
       202,
     );
+  });
+
+  app.post('/api/runs/:id/plan', authed, async (c) => {
+    const decision = await parseJsonBody(c, PlanDecisionSchema);
+    const run = await engine.decidePlan(c.req.param('id'), decision);
+    return c.json({ ok: true, run });
   });
 
   app.post('/api/runs/:id/proceed', authed, (c) => {

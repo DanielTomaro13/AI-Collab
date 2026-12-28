@@ -682,3 +682,50 @@ export function normalizeTrailer<T>(
   }
   return null;
 }
+
+// =============================================================================
+// Streaming: keeping trailers out of text that is shown while it is written
+// =============================================================================
+
+const TRAILER_OPENING = /^[ \t]*(?:```+|~~~+)[ \t]*(?:json[ \t]+)?ai-collab-/i;
+const FENCE_ONLY = /^[ \t]*(?:```+|~~~+)[ \t]*\r?\n$/;
+
+/** True while an unfinished line can still turn out to open a trailer. */
+function mayOpenTrailer(line: string): boolean {
+  const [, fence = '', rest = ''] = /^[ \t]*(`+|~+|)[ \t]*(.*)$/s.exec(line) ?? [];
+  if (fence.length < 3) return rest === '';
+  const word = rest.toLowerCase();
+  return 'json'.startsWith(word) || 'ai-collab-'.startsWith(word.replace(/^json[ \t]+/, ''));
+}
+
+/**
+ * Splits streamed text into what can be shown at once and what is held back: a trailer block, and
+ * the start of a line for as long as it may open one. Held text is never lost, because the finished
+ * message carries the whole answer.
+ */
+export class TrailerFilter {
+  private line = '';
+  /** Part of the current line is already out, so it cannot open a trailer any more. */
+  private lineShown = false;
+  private inTrailer = false;
+
+  /** Takes the next piece of the stream and returns the text that can be shown now. */
+  push(delta: string): string {
+    let shown = '';
+    for (const part of delta.split(/(?<=\n)/)) {
+      const ends = part.endsWith('\n');
+      this.line += part;
+      if (this.inTrailer) {
+        if (FENCE_ONLY.test(this.line)) this.inTrailer = false;
+      } else if (!this.lineShown && TRAILER_OPENING.test(this.line)) {
+        this.inTrailer = true;
+      } else if (ends || this.lineShown || !mayOpenTrailer(this.line)) {
+        shown += this.line;
+        this.line = '';
+        this.lineShown = !ends;
+      }
+      if (ends) this.line = '';
+    }
+    return shown;
+  }
+}

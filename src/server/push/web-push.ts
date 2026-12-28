@@ -448,7 +448,7 @@ function loadOrGenerateVapidKeys(vapidPath: string): VapidKeyPair {
 }
 
 /**
- * Builds a strictly lock-screen-safe push payload for a finished run.
+ * Builds a strictly lock-screen-safe push payload for a run that finished or waits for the user.
  * NEVER includes user prompt text, thread title, or LLM response content.
  */
 export function buildRunCompletePushPayload(
@@ -458,7 +458,9 @@ export function buildRunCompletePushPayload(
   const safeUnread = Math.max(1, Math.floor(unreadCount));
   let body = 'Replies ready — Tap to open';
 
-  if (ctx.status === 'paused_on_error') {
+  if (ctx.status === 'waiting_steer') {
+    body = "Your team's plan is ready to check";
+  } else if (ctx.status === 'paused_on_error') {
     body = 'Relay paused — Tap to retry';
   } else if (ctx.hasPendingDecision || ctx.consensus === 'split') {
     body = 'Council split — Decision needed';

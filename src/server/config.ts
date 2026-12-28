@@ -68,6 +68,8 @@ export interface AppConfig {
   stallTimeoutMs: number;
   routerTimeoutMs: number;
   routerLlmEnabled: boolean;
+  /** How long a Collaborate run waits for the user to check the plan before it goes on. */
+  planApprovalTimeoutMs: number;
 
   vapidSubject: string;
 
@@ -256,6 +258,8 @@ const EnvSchema = z.object({
   // A subscription CLI needs a few seconds to start before it can answer.
   ROUTER_TIMEOUT_MS: z.coerce.number().int().min(200).max(15000).default(8000),
   ROUTER_LLM_ENABLED: BooleanEnvSchema.default(true),
+  // Bounded on both sides: a plan nobody answers must not hold a conversation for ever.
+  PLAN_APPROVAL_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(3_600_000).default(300_000),
 
   VAPID_SUBJECT: z.string().trim().min(1).default('mailto:owner@example.invalid'),
 
@@ -337,6 +341,7 @@ export function loadConfig(
     'STALL_TIMEOUT_MS',
     'ROUTER_TIMEOUT_MS',
     'ROUTER_LLM_ENABLED',
+    'PLAN_APPROVAL_TIMEOUT_MS',
     'VAPID_SUBJECT',
     'LOG_LEVEL',
     'TRACE_INCLUDE_CONTENT',
@@ -468,6 +473,7 @@ export function loadConfig(
     stallTimeoutMs: env.STALL_TIMEOUT_MS,
     routerTimeoutMs: env.ROUTER_TIMEOUT_MS,
     routerLlmEnabled: env.ROUTER_LLM_ENABLED,
+    planApprovalTimeoutMs: env.PLAN_APPROVAL_TIMEOUT_MS,
 
     vapidSubject: env.VAPID_SUBJECT,
 

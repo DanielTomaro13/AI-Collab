@@ -65,9 +65,13 @@ export class BenchClient {
     return (await this.call<{ providers: ProviderHealth[] }>('GET', route)).providers;
   }
 
-  /** A title is always given, so the app never spends a model call on naming the thread. */
+  /**
+   * A title is always given, so the app never spends a model call on naming the thread. Nobody is
+   * there to check a team's plan during a benchmark, so its runs never wait for that.
+   */
   async createThread(title: string): Promise<string> {
-    return (await this.call<{ thread: ThreadRecord }>('POST', '/api/threads', { title })).thread.id;
+    const body = { title, planCheck: 'never' };
+    return (await this.call<{ thread: ThreadRecord }>('POST', '/api/threads', body)).thread.id;
   }
 
   getThread(threadId: string): Promise<ThreadDetail> {
