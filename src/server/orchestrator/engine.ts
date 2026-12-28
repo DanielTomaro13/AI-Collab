@@ -702,13 +702,14 @@ export class OrchestrationEngine {
     this.adapters = deps.adapters;
     this.eventBus = deps.eventBus;
     this.hooks = deps.hooks ?? new HookRegistry();
+    this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
       deps.traceStore ??
       new TraceStore({
         dataDir: deps.config.dataDir,
         includeContent: deps.config.traceIncludeContent,
+        logger: this.logger,
       });
-    this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.serverBootId = deps.serverBootId ?? crypto.randomUUID();
   }
 

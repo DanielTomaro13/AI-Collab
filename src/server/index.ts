@@ -193,6 +193,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     const traceStore = new TraceStore({
       dataDir: config.dataDir,
       includeContent: config.traceIncludeContent,
+      logger,
     });
 
     // 8. Provider semaphore, circuit breaker & adapter registry

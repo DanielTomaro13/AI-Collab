@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import type { Logger } from '../logger.js';
 
 export const TRACE_SPAN_NAMES = [
   'run.start',
@@ -71,11 +72,13 @@ export interface RunTracerOptions {
   threadId?: string;
   traceId?: string;
   includeContent?: boolean;
+  logger?: Logger;
 }
 
 export interface TraceStoreOptions {
   dataDir: string;
   includeContent?: boolean;
+  logger?: Logger;
   maxFiles?: number;
   maxAgeDays?: number;
 }
@@ -183,8 +186,10 @@ export class RunTracer {
   readonly threadId?: string;
   readonly includeContent: boolean;
 
+  private readonly logger?: Logger;
   private readonly spans: TraceSpan[] = [];
   private fileInitialized = false;
+  private writeFailed = false;
 
   constructor(opts: RunTracerOptions) {
     this.runId = validateRunId(opts.runId);
@@ -192,6 +197,7 @@ export class RunTracer {
     this.filePath = opts.filePath;
     this.threadId = opts.threadId;
     this.includeContent = opts.includeContent ?? false;
+    this.logger = opts.logger;
   }
 
   emit(name: TraceSpanName, opts: EmitSpanOptions = {}): TraceSpan {
@@ -282,20 +288,22 @@ export class RunTracer {
     // Spans are appended synchronously via appendFileSync so no buffered data can be lost on crash.
   }
 
+  /** A trace is only a record: a full disk or a missing folder must not stop the run it describes. */
   private writeSpan(span: TraceSpan): void {
-    const dir = path.dirname(this.filePath);
-    if (!this.fileInitialized) {
-      ensureSecureDir(dir);
-    }
-
-    const line = `${JSON.stringify(span)}\n`;
-    fs.appendFileSync(this.filePath, line, { encoding: 'utf8', mode: 0o600 });
-
-    if (!this.fileInitialized) {
-      fs.chmodSync(this.filePath, 0o600);
+    try {
+      if (!this.fileInitialized) ensureSecureDir(path.dirname(this.filePath));
+      fs.appendFileSync(this.filePath, `${JSON.stringify(span)}\n`, { encoding: 'utf8', mode: 0o600 });
+      if (!this.fileInitialized) fs.chmodSync(this.filePath, 0o600);
       this.fileInitialized = true;
+    } catch (err) {
+      if (!this.writeFailed) logTraceFailure(this.logger, this.runId, err);
+      this.writeFailed = true;
     }
   }
+}
+
+function logTraceFailure(logger: Logger | undefined, runId: string | null, err: unknown): void {
+  logger?.warn('trace_file_failed', { runId, error: err instanceof Error ? err.message : String(err) });
 }
 
 export class TraceStore {
@@ -303,13 +311,24 @@ export class TraceStore {
   readonly includeContent: boolean;
   readonly maxFiles: number;
   readonly maxAgeDays: number;
+  private readonly logger?: Logger;
 
   constructor(opts: TraceStoreOptions) {
     this.tracesDir = path.join(path.resolve(opts.dataDir), 'traces');
     this.includeContent = opts.includeContent ?? false;
     this.maxFiles = Math.max(1, Math.floor(opts.maxFiles ?? 100));
     this.maxAgeDays = Math.max(1, opts.maxAgeDays ?? 14);
-    ensureSecureDir(this.tracesDir);
+    this.logger = opts.logger;
+    this.prepareDir(null);
+  }
+
+  private prepareDir(runId: string | null): void {
+    try {
+      ensureSecureDir(this.tracesDir);
+      this.pruneTraces();
+    } catch (err) {
+      logTraceFailure(this.logger, runId, err);
+    }
   }
 
   getTracePath(runId: string): string {
@@ -326,8 +345,7 @@ export class TraceStore {
     runId: string,
     opts?: { threadId?: string; traceId?: string; includeContent?: boolean },
   ): RunTracer {
-    ensureSecureDir(this.tracesDir);
-    this.pruneTraces();
+    this.prepareDir(runId);
 
     const filePath = this.getTracePath(runId);
     return new RunTracer({
@@ -336,6 +354,7 @@ export class TraceStore {
       threadId: opts?.threadId,
       traceId: opts?.traceId,
       includeContent: opts?.includeContent ?? this.includeContent,
+      logger: this.logger,
     });
   }
 
