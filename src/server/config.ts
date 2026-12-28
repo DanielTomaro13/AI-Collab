@@ -205,6 +205,7 @@ const EnvSchema = z.object({
   ALLOW_NON_LOOPBACK: BooleanEnvSchema.default(false),
   AI_COLLAB_DATA_DIR: z.string().trim().min(1).default('./data'),
   AI_COLLAB_SANDBOX_DIR: z.string().trim().min(1).default('~/.local/state/ai-collab/sandbox'),
+  AI_COLLAB_GROK_HOME_DIR: OptionalNonEmptyStringSchema,
   AI_COLLAB_PUBLIC_URL: PublicUrlSchema,
 
   ALLOWED_HOSTS: z.string().default(''),
@@ -367,7 +368,9 @@ export function loadConfig(
     tracesDir: path.join(dataDir, 'traces'),
     logsDir: path.join(dataDir, 'logs'),
     attachmentsDir: path.join(dataDir, 'attachments'),
-    grokHomeDir: path.join(dataDir, 'grok-home'),
+    grokHomeDir: env.AI_COLLAB_GROK_HOME_DIR
+      ? expandHomeDir(env.AI_COLLAB_GROK_HOME_DIR)
+      : path.join(dataDir, 'grok-home'),
     claudeHomeDir: path.join(dataDir, 'claude-home'),
     antigravityHomeDir: path.join(dataDir, 'antigravity-home'),
     vapidPath: path.join(dataDir, 'vapid.json'),

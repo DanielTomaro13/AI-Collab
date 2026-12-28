@@ -574,6 +574,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         provider: 'antigravity',
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
+        grokHomeDir: this.config.paths.grokHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: ensureIsolatedProviderDir(
           this.config.paths.antigravityHomeDir,

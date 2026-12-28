@@ -28,6 +28,7 @@
     "grok:login": "tsx --disable-warning=ExperimentalWarning scripts/grok-login.ts",
     "db:backup": "tsx --disable-warning=ExperimentalWarning scripts/backup-db.ts",
     "db:restore": "tsx --disable-warning=ExperimentalWarning scripts/restore-db.ts",
+    "bench": "tsx --disable-warning=ExperimentalWarning scripts/bench.ts",
     "deploy:mac": "bash scripts/deploy-mac.sh",
     "fixtures:record": "tsx --disable-warning=ExperimentalWarning scripts/record-fixture.ts",
     "trace:inspect": "tsx --disable-warning=ExperimentalWarning scripts/inspect-trace.ts inspect",
