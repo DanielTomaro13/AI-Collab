@@ -245,7 +245,7 @@ data: {"seq":42,"threadId":"thr_...","runId":"run_...","type":"message.delta","p
 | :--- | :--- |
 | `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, and `routeDecision`. |
 | `run.routed` | Emitted **before** `run.started`. Payload: `{ routeDecision: RouteDecision, run }`. |
-| `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer failed to parse and the server substituted `fallbackTeamPlan`. |
+| `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer stayed unusable after normalisation and the server substituted `fallbackTeamPlan`. |
 | `team.subtask.started` | A specialist subtask began. Payload: `{ workItemId, subtaskId, owner, revision }` (`revision: true` during the optional revision round). |
 | `team.subtask.done` | A specialist subtask finished. Payload: `{ workItemId, subtaskId, owner, ok, messageId }`. |
 | `team.subtask.reassigned` | A failed specialist work item was reassigned to the lead or the fastest surviving agent. Payload: `{ workItemId, from, to }`. Also emits `run.degraded` with `reason: "specialist_reassigned"`. |
