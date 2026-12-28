@@ -89,6 +89,26 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     expect(body).toContain("contentType.startsWith('text/html')");
   });
 
+  test('a relay asks the agents of its steps, whoever was chosen for other modes', async ({ page }) => {
+    await stubProviderHealth(page, ['antigravity', 'claude', 'grok']);
+    await page.goto('/');
+    await chooseComposerIntent(page, /^Ask Selected/);
+    const picked = page.locator('.agent-picker-row button[aria-pressed="true"]');
+    await expect(picked).toHaveCount(3);
+    await picked.first().click();
+    await expect(picked).toHaveCount(2);
+    await chooseComposerIntent(page, /^Relay/);
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('Write a short poem about rain');
+    const started = page.waitForRequest((req) => req.url().endsWith('/runs') && req.method() === 'POST');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    const { selectedAgents, relayConfig } = (await started).postDataJSON() as {
+      selectedAgents: ProviderId[];
+      relayConfig: Array<{ agentId: ProviderId }>;
+    };
+    expect(selectedAgents).toHaveLength(3);
+    expect(selectedAgents).toEqual(relayConfig.map((step) => step.agentId));
+  });
+
   test('Auto image attach keeps the 390px composer aligned and clears chips after send', async ({
     page,
   }) => {

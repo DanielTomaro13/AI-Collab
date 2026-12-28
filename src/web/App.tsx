@@ -1925,7 +1925,7 @@ export function App() {
               : {
                   prompt,
                   routing: 'manual' as const,
-                  selectedAgents: mentionOverride ?? chosenAgents,
+                  selectedAgents: nextAgents,
                   mode,
                   quality,
                   councilConfig: mode === 'council' ? councilConfig : undefined,
