@@ -875,23 +875,8 @@ export class OrchestrationEngine {
       });
     }
 
-    // 4. Daily spend budget check. Paid API use only: it never stops a run that stays on subscriptions.
-    const hasImages = Boolean(opts.attachments && opts.attachments.length > 0);
-    if (
-      this.config.maxDailyCostUsd > 0 &&
-      selectedAgents.some((id) => this.mayUsePaidApi(id, hasImages))
-    ) {
-      const daily = this.repo.getDailySpend();
-      if (daily.costUsd >= this.config.maxDailyCostUsd) {
-        throw new AppError({
-          code: ERROR_CODES.BUDGET_EXCEEDED,
-          message: `Daily spend limit ($${this.config.maxDailyCostUsd.toFixed(2)}) for paid API use reached.`,
-          status: 402,
-          retryable: false,
-          actionHint: getActionHint(ERROR_CODES.BUDGET_EXCEEDED),
-        });
-      }
-    }
+    // 4. Daily spend budget check.
+    this.assertDailyBudget(selectedAgents, Boolean(opts.attachments && opts.attachments.length > 0));
 
     // 5. Execute `before_turn` intercept hook chain (includes secret-guard veto/redact!)
     const hookResult = await this.hooks.runBeforeTurn({
@@ -1407,6 +1392,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active.id);
     }
+    this.assertDailyBudget([existing.agentId], this.attachmentsOf(run) !== undefined, opts?.forceApiFallback);
 
     const rebuilt = this.buildRetryTurn(existing, run, thread);
     const releaseLock = this.holdBackgroundTurnLock(run);
@@ -1550,24 +1536,29 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active.id);
     }
+    this.assertDailyBudget([agentId], this.attachmentsOf(run) !== undefined);
 
-    const releaseLock = this.holdBackgroundTurnLock(run);
+    // Checked before the run counts as running again: a stop meanwhile would find nothing to stop.
+    const usable = await this.adapters.isUsable(agentId);
+    if (!usable.ok && (!usable.code || UNCONFIGURED_ERROR_CODES.has(usable.code))) {
+      throw new AppError({
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: usable.message ?? `Agent "${agentId}" is not configured or unavailable.`,
+        status: 422,
+        provider: agentId,
+        actionHint: getActionHint(usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agentId),
+      });
+    }
+    this.assertThreadOpen(thread.id);
+    const startedMeanwhile = this.repo.getActiveRun(run.threadId);
+    if (startedMeanwhile) {
+      throw new RunConflictError(startedMeanwhile.id);
+    }
+
+    const releaseLock = this.holdBackgroundTurnLock(this.repo.getRun(run.id) ?? run);
     let scheduled = false;
 
     try {
-      const usable = await this.adapters.isUsable(agentId);
-      if (!usable.ok && (!usable.code || UNCONFIGURED_ERROR_CODES.has(usable.code))) {
-        throw new AppError({
-          code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-          message: usable.message ?? `Agent "${agentId}" is not configured or unavailable.`,
-          status: 422,
-          provider: agentId,
-          actionHint: getActionHint(usable.code ?? ERROR_CODES.PROVIDER_UNAVAILABLE, agentId),
-        });
-      }
-
-      this.assertThreadOpen(thread.id);
-
       const existingMsgs = this.repo.listMessagesByRun(runId);
       const alreadyCompleted = existingMsgs.some(
         (m) => m.role === 'assistant' && m.agentId === agentId && m.status === 'completed',
@@ -1709,6 +1700,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active.id);
     }
+    this.assertDailyBudget(sourceRun.selectedAgents, this.attachmentsOf(sourceRun) !== undefined);
 
     const triggerMsg = sourceRun.triggerMsgId ? this.repo.getMessage(sourceRun.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
@@ -1791,6 +1783,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active.id);
     }
+    this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
 
     const thread = this.repo.getThread(run.threadId);
     if (!thread) {
@@ -1904,6 +1897,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active.id);
     }
+    this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
 
     const thread = this.repo.getThread(run.threadId);
     if (!thread) {
@@ -1996,6 +1990,7 @@ export class OrchestrationEngine {
     if (active && active.id !== run.id) {
       throw new RunConflictError(active.id);
     }
+    this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
 
     const thread = this.repo.getThread(run.threadId);
     if (!thread) {
@@ -5919,13 +5914,13 @@ export class OrchestrationEngine {
     );
     const round = this.repo.listRounds(run.id).find((r) => r.id === existing.roundId);
     const attachments = this.attachmentsOf(run);
+    const notes: RunNotes = {
+      runId: run.id,
+      triggerPrompt,
+      userSteers: this.loadRunSteers(run.id),
+    };
 
     if (TEAM_STEP_KINDS.has(existing.kind) || (run.mode === 'collaborate' && round?.roundKind === 'direct')) {
-      const notes: RunNotes = {
-        runId: run.id,
-        triggerPrompt,
-        userSteers: this.loadRunSteers(run.id),
-      };
       return {
         ...this.buildTeamRetryTurn(existing, run, thread, notes, round),
         ...(round ? { round } : {}),
@@ -5948,29 +5943,33 @@ export class OrchestrationEngine {
       };
       const shuffled = shufflePeersForReviewer(existing.agentId, drafts.length > 0 ? drafts : [selfDraft]);
       const critiqueNonce = generateNonce();
-      const volatileBlocks: string[] = [
-        fenceTaggedBlock(
-          'your_round1_draft',
-          withSources(selfDraft.content, selfDraft.citations),
-          { nonce: critiqueNonce },
-          { sanitizeUntrusted: true },
-        ),
-      ];
-      for (const peer of shuffled.peers) {
-        const peerLabel = councilConfig.anonymizePeers ? peer.label : peer.agentId;
-        volatileBlocks.push(
-          fencePeerOutput(peerLabel, critiqueNonce, withSources(peer.content, peer.citations)),
-        );
-      }
-      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id, volatileBlocks);
+      const { peers } = shuffled;
       return {
-        systemPrompt: buildCouncilRound2SystemPrompt({
-          lens: councilConfig.lens,
-          nonce: critiqueNonce,
-          anonymizePeers: councilConfig.anonymizePeers,
-          agentId: existing.agentId,
+        systemPrompt: this.withSteerRule(
+          notes,
+          buildCouncilRound2SystemPrompt({
+            lens: councilConfig.lens,
+            nonce: critiqueNonce,
+            anonymizePeers: councilConfig.anonymizePeers,
+            agentId: existing.agentId,
+          }),
+          critiqueNonce,
+        ),
+        prompt: this.buildSharedPrompt(notes, thread, critiqueNonce, {
+          readers: [existing.agentId],
+          texts: [selfDraft, ...peers].map((d) => withSources(d.content, d.citations)),
+          fence: ([own = '', ...others]) => [
+            fenceWithNonce('your_round1_draft', critiqueNonce, own),
+            ...others.map((text, i) => {
+              const peer = peers[i]!;
+              return fencePeerOutput(
+                councilConfig.anonymizePeers ? peer.label : peer.agentId,
+                critiqueNonce,
+                text,
+              );
+            }),
+          ],
         }),
-        prompt: assembled.prompt,
         sources: uniteCitations(...drafts.map((d) => d.citations)),
         verdictSchema: CritiqueVerdictSchema,
         transformVerdict: (verdict) =>
@@ -5982,48 +5981,37 @@ export class OrchestrationEngine {
       };
     }
 
-    if (existing.kind === 'synthesis') {
-      const r1Drafts: PeerDraftInput[] = [];
-      const r2Critiques: PeerDraftInput[] = [];
-      for (const m of runMessages) {
-        if (m.role !== 'assistant' || m.status !== 'completed' || !m.agentId) continue;
-        const { agentId, content, citations } = m;
-        if (m.kind === 'reply') r1Drafts.push({ agentId, content, citations });
-        if (m.kind === 'critique') r2Critiques.push({ agentId, content, citations });
-      }
-      const participants = dedupeProviders([
-        ...r1Drafts.map((d) => d.agentId),
-        ...r2Critiques.map((c) => c.agentId),
-      ]);
+    if (existing.kind === 'synthesis' && existing.agentId) {
+      const { answers, critiques } = this.loadCouncilHistory(run.id);
+      const participants = dedupeProviders([...answers, ...critiques].map((d) => d.agentId));
       const synthesisNonce = generateNonce();
-      const volatileBlocks: string[] = [];
-      for (const draft of r1Drafts) {
-        volatileBlocks.push(
-          fencePeerOutput(
-            `${draft.agentId}_round1`,
-            synthesisNonce,
-            withSources(draft.content, draft.citations),
-          ),
-        );
-      }
-      for (const critique of r2Critiques) {
-        volatileBlocks.push(
-          fencePeerOutput(
-            `${critique.agentId}_round2`,
-            synthesisNonce,
-            withSources(critique.content, critique.citations),
-          ),
-        );
-      }
-      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id, volatileBlocks);
+      const blocks = [
+        ...answers.map((d) => ({ ...d, id: `${d.agentId}_round1` })),
+        ...critiques.map((c) => ({ ...c, id: `${c.agentId}_round${c.roundIndex}` })),
+      ];
+      const talliedRound = Math.max(2, ...critiques.map((c) => c.roundIndex));
+      const tally = buildCritiqueTally(
+        critiques.filter((c) => c.roundIndex === talliedRound),
+        participants,
+      );
       return {
-        systemPrompt: buildCouncilSynthesisSystemPrompt({
-          lens: councilConfig.lens,
-          nonce: synthesisNonce,
-          participants,
+        systemPrompt: this.withSteerRule(
+          notes,
+          buildCouncilSynthesisSystemPrompt({
+            lens: councilConfig.lens,
+            nonce: synthesisNonce,
+            participants,
+          }),
+          synthesisNonce,
+        ),
+        prompt: this.buildSharedPrompt(notes, thread, synthesisNonce, {
+          readers: [existing.agentId],
+          texts: blocks.map((b) => withSources(b.content, b.citations)),
+          fence: (texts) =>
+            texts.map((text, i) => fencePeerOutput(blocks[i]!.id, synthesisNonce, text)),
+          after: [formatTallyBlock(tally, talliedRound, synthesisNonce)],
         }),
-        prompt: assembled.prompt,
-        sources: uniteCitations(...[...r1Drafts, ...r2Critiques].map((d) => d.citations)),
+        sources: uniteCitations(...blocks.map((b) => b.citations)),
         adoptSources: true,
         attachments,
         verdictSchema: SynthesisVerdictSchema,
@@ -6037,7 +6025,7 @@ export class OrchestrationEngine {
       if (index < 0) throw this.retryRefused('This step is not part of the relay any more.');
       return {
         ...this.buildRelayTurn(
-          { runId: run.id, triggerPrompt, userSteers: this.loadRunSteers(run.id) },
+          notes,
           thread,
           {
             steps,
@@ -6225,14 +6213,16 @@ export class OrchestrationEngine {
           }
         }
         if (!outcome.ok) return;
-        const wasWhole = this.repo
-          .listEventsForRun(run.id)
-          .some(
-            (ev) =>
-              ev.type === 'round.started' &&
-              ev.payload.degraded === false &&
-              (ev.payload.round as RunRoundRecord | undefined)?.id === round?.id,
-          );
+        const wasWhole =
+          run.status === 'completed' ||
+          this.repo
+            .listEventsForRun(run.id)
+            .some(
+              (ev) =>
+                ev.type === 'round.started' &&
+                ev.payload.degraded === false &&
+                (ev.payload.round as RunRoundRecord | undefined)?.id === round?.id,
+            );
         const status = wasWhole && outcome.agentId === agentId ? 'completed' : 'completed_degraded';
         await this.finishRetriedRun(run, round, outcome, status);
       },
@@ -6267,11 +6257,18 @@ export class OrchestrationEngine {
       }
     }
     for (const item of items) link(item.messageId, item.id);
+    const messages = this.repo.listMessagesByRun(run.id);
+    // Events are only kept for some days. After that a message's role says which part it was.
+    for (const m of messages) {
+      if (itemOf.has(m.id) || (m.kind !== 'subtask' && m.kind !== 'team_revision')) continue;
+      const [item, another] = items.filter((i) => i.role === m.stepRoleLabel);
+      if (item && !another) itemOf.set(m.id, item);
+    }
 
     const drafts = new Map<string, TeamSection>();
     const sections = new Map<string, TeamSection>();
     const reviews = new Map<ProviderId, TeamReviewEntry>();
-    for (const m of this.repo.listMessagesByRun(run.id)) {
+    for (const m of messages) {
       if (!m.agentId || !TEAM_STEP_KINDS.has(m.kind)) continue;
       if (m.status !== 'completed') continue;
       const { agentId, citations } = m;
@@ -6293,7 +6290,7 @@ export class OrchestrationEngine {
         if (review || text) reviews.set(agentId, { agentId, review, prose: m.content, citations });
       }
     }
-    const reviewed = items.flatMap((item) => drafts.get(item.id)?.item ?? []);
+    const reviewed = items.flatMap((item) => (drafts.get(item.id) ?? sections.get(item.id))?.item ?? []);
     return {
       plan,
       items,
@@ -6691,6 +6688,20 @@ export class OrchestrationEngine {
     const hitLimit = overApi && outputTokens >= (request.maxOutputTokens ?? Infinity);
     if (!finished || failed || hitLimit || request.signal.aborted) return null;
     return text.trim() || null;
+  }
+
+  /** Paid API use only: the daily limit never stops work that stays on subscriptions. */
+  private assertDailyBudget(agents: readonly ProviderId[], hasImages: boolean, forced = false): void {
+    const limit = this.config.maxDailyCostUsd;
+    if (limit <= 0 || !agents.some((id) => this.mayUsePaidApi(id, hasImages, forced))) return;
+    if (this.repo.getDailySpend().costUsd < limit) return;
+    throw new AppError({
+      code: ERROR_CODES.BUDGET_EXCEEDED,
+      message: `Daily spend limit ($${limit.toFixed(2)}) for paid API use reached.`,
+      status: 402,
+      retryable: false,
+      actionHint: getActionHint(ERROR_CODES.BUDGET_EXCEEDED),
+    });
   }
 
   /** Whether a turn may cost money. Turns on a subscription never do, whatever price their CLI estimates. */
