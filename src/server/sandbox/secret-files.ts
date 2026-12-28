@@ -1,0 +1,81 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Files in a project folder that no agent may read, even when it may read the rest of the folder.
+ * `*` stands for any characters except `/`. `cli-chat.sb` repeats the list for the macOS sandbox,
+ * and a test keeps the two in step.
+ */
+export const SECRET_FILE_NAMES = [
+  '.env',
+  '.env.*',
+  '.envrc',
+  '*.pem',
+  '*.key',
+  '*.p12',
+  '*.pfx',
+  'id_rsa*',
+  'id_dsa*',
+  'id_ecdsa*',
+  'id_ed25519*',
+  '.npmrc',
+  '.netrc',
+  '_netrc',
+  '.pypirc',
+  '.pgpass',
+  '.htpasswd',
+  '.git-credentials',
+  '.credentials',
+  '.credentials.*',
+  'credentials',
+  'credentials.json',
+  'credentials.yml',
+  'credentials.yaml',
+  'credentials.toml',
+  '.git/config',
+] as const;
+
+/** Folders in a project that are closed with everything in them. */
+export const SECRET_FOLDER_NAMES = ['.ssh', '.aws', '.gnupg', '.docker'] as const;
+
+const asPattern = (name: string): string =>
+  name.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*');
+
+/** One regular expression per name, in the subset that JavaScript and the macOS sandbox share. */
+export const SECRET_PATH_PATTERNS: readonly string[] = [
+  ...SECRET_FILE_NAMES.map((name) => `/${asPattern(name)}$`),
+  ...SECRET_FOLDER_NAMES.map((name) => `/${asPattern(name)}(/|$)`),
+];
+
+/** The list as globs that match at any depth, for the CLIs' own deny rules. */
+export const SECRET_GLOBS: readonly string[] = [
+  ...SECRET_FILE_NAMES.map((name) => `**/${name}`),
+  ...SECRET_FOLDER_NAMES.map((name) => `**/${name}/**`),
+];
+
+// Mac file systems usually ignore case, so `.ENV` opens `.env`.
+const SECRET_PATH_RE = new RegExp(SECRET_PATH_PATTERNS.join('|'), 'i');
+
+export function isSecretPath(relativePath: string): boolean {
+  return SECRET_PATH_RE.test(`/${relativePath.split(path.sep).join('/')}`);
+}
+
+/**
+ * Where `target` really is inside `folder`, as a relative path ('' for the folder itself), or null
+ * when it leads outside, does not exist, or is one of the files above. Links are followed first.
+ */
+export function readablePathInside(folder: string, target: string): string | null {
+  if (!path.isAbsolute(target)) return null;
+  let root: string;
+  let real: string;
+  try {
+    root = fs.realpathSync.native(folder);
+    real = fs.realpathSync.native(target);
+  } catch {
+    return null;
+  }
+  const inside = path.relative(root, real);
+  if (inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return null;
+  // A link with an ordinary name can point at a secret file, and the other way round.
+  return isSecretPath(inside) || isSecretPath(path.relative(folder, path.resolve(target))) ? null : inside;
+}
