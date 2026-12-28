@@ -18,6 +18,7 @@ import {
 } from '../lib/format.js';
 import { collectCitations } from '../lib/access.js';
 import type { DecisionProblem } from '../lib/decisions.js';
+import { describeMissing } from '../lib/missing.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
 import { buildTeamReviews, buildTeamSections, summarizeTeamwork } from '../lib/team.js';
 import { SourceList } from './AnswerExtras.js';
@@ -123,6 +124,7 @@ export function CollaborateTurnView({
     sections.length + otherDrafts.length + reviews.length > 0 ||
     planMessages.some((m) => m.status === 'error');
   const hasAnswer = Boolean(convergeMessage || run.artifactMd);
+  const missing = describeMissing(run, messages, runWorkItems);
 
   const moderatorLabel = convergeMessage?.agentId
     ? AGENT_META[convergeMessage.agentId]?.name ?? 'Lead'
@@ -158,9 +160,9 @@ export function CollaborateTurnView({
 
   return (
     <div className="cards-stack">
-      {run.status === 'completed_degraded' && !unfinishedMerge && (
+      {missing && !unfinishedMerge && (
         <div className="attachment-warning" role="status">
-          Not every agent could take part. {plainDetail(run.errorMessage)}
+          {missing}
         </div>
       )}
 

@@ -21,7 +21,8 @@ import { collectCitations } from '../lib/access.js';
 import { readPeers } from '../lib/council.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import { useNow } from '../lib/hooks.js';
-import { plainDetail, visibleText } from '../lib/readable.js';
+import { describeMissing } from '../lib/missing.js';
+import { visibleText } from '../lib/readable.js';
 import { TabStrip } from './Choices.js';
 import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -157,6 +158,7 @@ export function CouncilTurnView({
     !active ||
     critiqueMessages.some((m) => synthesisMessage && m.createdAt > synthesisMessage.createdAt);
   const showTier3 = active || debateExpanded || !synthesisMessage;
+  const missing = describeMissing(run, messages);
 
   /** The verdict, the answer, and only then what is left to decide. */
   const answerTier =
@@ -318,10 +320,9 @@ export function CouncilTurnView({
         </div>
       )}
 
-      {/* Degraded Warning if partial failure */}
-      {run.status === 'completed_degraded' && (
+      {missing && (
         <div className="attachment-warning" role="status">
-          Not every agent could take part. {plainDetail(run.errorMessage)}
+          {missing}
         </div>
       )}
 
