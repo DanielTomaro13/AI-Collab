@@ -52,6 +52,21 @@ export default defineConfig({
         hasTouch: true,
       },
     },
+    // The engine of Safari. It needs `npx playwright install webkit`, so it is opt-in.
+    ...(process.env.PLAYWRIGHT_WEBKIT
+      ? [
+          {
+            name: 'iPhone 15 (WebKit)',
+            use: {
+              browserName: 'webkit' as const,
+              viewport: { width: 390, height: 664 },
+              deviceScaleFactor: 3,
+              isMobile: true,
+              hasTouch: true,
+            },
+          },
+        ]
+      : []),
     {
       name: 'Pixel 7',
       use: {
