@@ -690,7 +690,6 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/shortcuts/ask', requireAutomationToken(authDeps, 'shortcuts:ask'), async (c) => {
     const body = await parseJsonBody(c, ShortcutsAskSchema);
-    const idempotencyKey = c.req.header('idempotency-key')?.trim() || undefined;
 
     const thread = repo.createThread({
       title: body.title,
@@ -702,15 +701,20 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     });
 
     const omitRouting = body.mode === undefined && body.agents === undefined;
-    const result = await engine.startRun({
-      threadId: thread.id,
-      content: body.prompt,
-      selectedAgents: body.agents,
-      mode: body.mode,
-      quality: body.quality,
-      routing: omitRouting ? 'auto' : 'manual',
-      idempotencyKey,
-    });
+    const result = await engine
+      .startRun({
+        threadId: thread.id,
+        content: body.prompt,
+        selectedAgents: body.agents,
+        mode: body.mode,
+        quality: body.quality,
+        routing: omitRouting ? 'auto' : 'manual',
+      })
+      .catch((err: unknown) => {
+        // The caller only sees an error, so no empty conversation may stay behind.
+        repo.deleteThread(thread.id);
+        throw err;
+      });
 
     const baseUrl = config.publicUrl
       ? config.publicUrl.replace(/\/+$/, '')
@@ -984,6 +988,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
         : undefined;
     assertProjectExists(repo, body.workspaceId);
+    assertProfileExists(repo, body.profileId);
     const thread = repo.createThread({
       ...body,
       ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
@@ -1026,6 +1031,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const id = c.req.param('id');
     const body = await parseJsonBody(c, UpdateThreadSchema);
     assertProjectExists(repo, body.workspaceId);
+    assertProfileExists(repo, body.profileId);
     const thread = repo.updateThread(id, body);
     if (!thread) {
       throw new AppError({
