@@ -109,6 +109,23 @@ test('a run that stops and needs the owner is shown without scrolling', async ({
     .toBeLessThanOrEqual(2);
 });
 
+test('a relay step that was stopped is not called a problem', async ({ page }) => {
+  await openFake(
+    page,
+    teamConversation({
+      runs: [fakeRun({ mode: 'relay', status: 'paused_on_error', errorMessage: 'Aborted', selectedAgents: ['claude', 'grok'] })],
+      messages: [
+        ...teamConversation().messages,
+        fakeMessage({ id: 'r1', kind: 'relay_step' }),
+        fakeMessage({ id: 'r2', kind: 'relay_step', agentId: 'grok', status: 'aborted' }),
+      ],
+    }),
+  );
+  const bar = page.locator('.relay-paused-bar');
+  await expect(bar).toContainText('This step was stopped');
+  await expect(bar).not.toContainText('Aborted');
+});
+
 test('a command in a hint looks like something to type', async ({ page }) => {
   await openFake(
     page,
