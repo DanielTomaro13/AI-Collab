@@ -1,0 +1,655 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { checkAccess } from '../scripts/check-access.js';
+import { AntigravityCliAdapter, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
+import { agyAccessSettings, agyTakesSettings } from '../src/server/adapters/antigravity-access.js';
+import { buildClaudeAccessArgs, ClaudeCliAdapter } from '../src/server/adapters/claude.js';
+import { buildGrokCliArgs, GrokCliAdapter } from '../src/server/adapters/grok.js';
+import { ensureGrokAccessHome } from '../src/server/adapters/grok-access.js';
+import { ToolLog } from '../src/server/adapters/tool-use.js';
+import { loadConfig } from '../src/server/config.js';
+import { readablePathInside } from '../src/server/sandbox/secret-files.js';
+import type { ToolActivity, TurnAccess } from '../src/shared/access.js';
+import { ERROR_CODES } from '../src/shared/errors.js';
+import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter } from '../src/shared/types.js';
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function makeTempDir(): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-access-test-')));
+  tempDirs.push(dir);
+  return dir;
+}
+
+/** A project folder with ordinary files, secret files, links that lead out, and a neighbour. */
+function makeProject(root = makeTempDir()) {
+  const project = path.join(root, 'project');
+  const sibling = path.join(root, 'sibling');
+  fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(project, '.git'));
+  fs.mkdirSync(sibling);
+  const write = (file: string) => fs.writeFileSync(file, 'x\n');
+  ['README.md', 'src/app.ts', '.env', '.env.local', 'server.pem', '.git/config', '.git/HEAD'].forEach((name) =>
+    write(path.join(project, name)),
+  );
+  write(path.join(sibling, 'notes.txt'));
+  fs.symlinkSync(sibling, path.join(project, 'linkdir'));
+  fs.symlinkSync(path.join(sibling, 'notes.txt'), path.join(project, 'linkfile.txt'));
+  fs.symlinkSync('.env', path.join(project, 'plain-name.txt'));
+  fs.symlinkSync('README.md', path.join(project, 'inner-link.md'));
+  return { root, project, sibling };
+}
+
+const ADAPTERS = { claude: ClaudeCliAdapter, grok: GrokCliAdapter, antigravity: AntigravityCliAdapter };
+type Cli = keyof typeof ADAPTERS;
+
+/** Runs one turn through the real adapter with a small script in place of the CLI. */
+function setup(provider: Cli, cliBody: string, env: Record<string, string> = {}) {
+  const root = makeTempDir();
+  const bin = path.join(root, `${provider}.cjs`);
+  fs.writeFileSync(bin, `#!${process.execPath}\n${cliBody}\n`, { mode: 0o755 });
+  const config = loadConfig(
+    {
+      AI_COLLAB_DATA_DIR: path.join(root, 'data'),
+      AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
+      SANDBOX_MODE: 'off',
+      WALL_TIMEOUT_MS: '10000',
+      STALL_TIMEOUT_MS: '10000',
+      [`${provider.toUpperCase()}_BIN`]: bin,
+      ...env,
+    },
+    { envFilePath: null, baseEnv: {} },
+  );
+  const adapter = new ADAPTERS[provider](config);
+  const turn = async (req: Partial<AdapterTurnRequest> = {}) => {
+    const events: AdapterEvent[] = [];
+    for await (const event of adapter.streamTurn({
+      runId: 'run',
+      threadId: 'thread',
+      provider,
+      systemPrompt: 'Answer briefly.',
+      prompt: 'hello',
+      quality: 'fast',
+      signal: new AbortController().signal,
+      ...req,
+    })) {
+      events.push(event);
+    }
+    return events;
+  };
+  return { root, config, adapter, turn };
+}
+
+const prints = (lines: unknown[], after = '') =>
+  `process.stdin.resume(); process.stdout.write(${JSON.stringify(lines.map((l) => `${JSON.stringify(l)}\n`).join(''))});\n${after || 'process.stdin.destroy();'}`;
+/** Answers `--version` and otherwise runs the given script, as agy does. */
+const agy = (body: string, version = '1.6.4') =>
+  `if (process.argv.includes('--version')) { console.log('${version}'); process.exit(0); }\n${body}`;
+/** Hands the arguments and some variables back as the answer. */
+const echoes = (line: (json: string) => string) =>
+  `process.stdin.resume(); process.stdin.destroy(); const got = JSON.stringify({ argv: process.argv.slice(2), env: process.env }); console.log(${line('got')});`;
+
+const activities = (events: AdapterEvent[]): ToolActivity[] =>
+  events.flatMap((e) => (e.type === 'activity' ? [e.activity] : []));
+const errorOf = (events: AdapterEvent[]) => events.find((e) => e.type === 'error');
+const answerOf = (events: AdapterEvent[]) => events.find((e) => e.type === 'done')?.fullText;
+const streamed = (events: AdapterEvent[]) =>
+  events.flatMap((e) => (e.type === 'text_delta' ? [e.text] : [])).join('');
+const thoughts = (events: AdapterEvent[]) =>
+  events.flatMap((e) => (e.type === 'thinking_delta' ? [e.text] : [])).join('');
+const urls = (events: AdapterEvent[]) => events.flatMap((e) => (e.type === 'citation' ? [e.citation.url] : []));
+
+/** The values after a flag, up to the next one. */
+const flag = (args: string[], name: string) => args[args.indexOf(name) + 1];
+
+// =============================================================================
+// Claude
+// =============================================================================
+
+describe('Claude access', () => {
+  const toolUse = (id: string, name: string, input: unknown) => ({
+    type: 'assistant',
+    message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+  });
+  const toolResult = (id: string, content: string, isError = false) => ({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] },
+  });
+  const delta = (text: string) => ({
+    type: 'stream_event',
+    event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
+  });
+  const result = (text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text });
+
+  it('gets no tools without access', () => {
+    expect(buildClaudeAccessArgs(undefined, '/sandbox')).toEqual(['--tools', '']);
+    expect(buildClaudeAccessArgs({ web: false, projectDir: null }, '/sandbox')).toEqual(['--tools', '']);
+  });
+
+  it('gets the file tools for one folder, and rules that close everything else', () => {
+    const args = buildClaudeAccessArgs({ web: false, projectDir: '/work/app' }, '/sandbox');
+    expect(flag(args, '--tools')).toBe('Read,Grep,Glob');
+    expect(flag(args, '--permission-mode')).toBe('dontAsk');
+    expect(flag(args, '--add-dir')).toBe('/work/app');
+    const { permissions } = JSON.parse(flag(args, '--settings')!);
+    expect(permissions.allow).toEqual([]);
+    expect(permissions.deny).toEqual(
+      expect.arrayContaining([
+        'Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Task', 'Read(//sandbox/**)', 'Read(//**/.env)', 'Read(//**/*.pem)', 'Read(//**/.git/config)',
+      ]),
+    );
+  });
+
+  it('gets web search without any page fetching or folder', () => {
+    const args = buildClaudeAccessArgs({ web: true, projectDir: null }, '/sandbox');
+    expect(flag(args, '--tools')).toBe('WebSearch');
+    expect(args).not.toContain('--add-dir');
+    const { permissions } = JSON.parse(flag(args, '--settings')!);
+    expect(permissions.allow).toEqual(['WebSearch']);
+    expect(permissions.deny).toContain('WebFetch');
+    expect(permissions.deny).not.toContain('WebSearch');
+  });
+
+  it('reports tool use, refusals and sources, and keeps remarks out of the answer', async () => {
+    const { project, sibling } = makeProject();
+    const links = [
+      { title: 'Releases', url: 'https://example.com/releases' },
+      { title: 'Other', url: 'https://example.com/other' },
+    ];
+    const { turn } = setup(
+      'claude',
+      prints([
+        delta('Let me look at the files first.'),
+        toolUse('1', 'Read', { file_path: `${project}/src/app.ts` }),
+        toolResult('1', '1\tx'),
+        toolUse('2', 'Read', { file_path: `${project}/.env` }),
+        toolResult('2', '<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>', true),
+        toolUse('3', 'Read', { file_path: `${sibling}/notes.txt` }),
+        toolResult('3', 'Permission to use Read has been denied because Claude Code is running in don\'t ask mode.', true),
+        toolUse('4', 'WebSearch', { query: 'node lts' }),
+        toolResult('4', `Web search results for query: "node lts"\n\nLinks: ${JSON.stringify(links)}\n\nSome text`),
+        delta('Node 24, says https://example.com/releases.'),
+        result('Node 24, says https://example.com/releases.'),
+      ]),
+    );
+    const events = await turn({ access: { web: true, projectDir: project } });
+    expect(errorOf(events)).toBeUndefined();
+    expect(activities(events)).toEqual([
+      { kind: 'read_file', outcome: 'used', detail: 'src/app.ts' },
+      { kind: 'read_file', outcome: 'refused', detail: '.env' },
+      { kind: 'read_file', outcome: 'refused' },
+      { kind: 'web_search', outcome: 'used', detail: 'node lts' },
+    ]);
+    expect(events.filter((e) => e.type === 'citation')).toEqual([
+      { type: 'citation', citation: { url: 'https://example.com/releases', title: 'Releases' } },
+    ]);
+    expect(thoughts(events)).toBe('Let me look at the files first.');
+    expect(answerOf(events)).toBe('Node 24, says https://example.com/releases.');
+    expect(streamed(events)).toBe(answerOf(events));
+    expect(JSON.stringify(activities(events))).not.toContain(project);
+  });
+
+  it('stops when a chat-only turn used a tool anyway', async () => {
+    const { project } = makeProject();
+    const { turn } = setup(
+      'claude',
+      prints([
+        toolUse('1', 'Read', { file_path: `${project}/README.md` }),
+        toolResult('1', '1\tx'),
+        delta('The file says x.'),
+        result('The file says x.'),
+      ]),
+    );
+    const events = await turn();
+    expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, retryable: false });
+    expect(answerOf(events)).toBeUndefined();
+    expect(streamed(events)).toBe('');
+  });
+
+  it('hands the project folder to the agent in the system prompt', async () => {
+    const { project } = makeProject();
+    const { turn } = setup(
+      'claude',
+      `const fs = require('node:fs'); const a = process.argv; const text = fs.readFileSync(a[a.indexOf('--system-prompt-file') + 1], 'utf8');
+       process.stdin.resume(); process.stdin.destroy(); console.log(JSON.stringify({ type: 'result', subtype: 'success', result: text }));`,
+    );
+    expect(answerOf(await turn({ access: { web: false, projectDir: project } }))).toContain(project);
+    expect(answerOf(await turn())).toBe('Answer briefly.');
+  });
+});
+
+// =============================================================================
+// Grok
+// =============================================================================
+
+describe('Grok access', () => {
+  it('offers only the granted tools', () => {
+    const build = (access?: TurnAccess) => buildGrokCliArgs({ sandboxDir: '/sandbox', access });
+    expect(flag(build({ web: false, projectDir: '/p' }), '--tools')).toBe('read_file,list_dir,grep');
+    expect(build({ web: false, projectDir: '/p' })).toContain('--disable-web-search');
+    expect(flag(build({ web: true, projectDir: null }), '--tools')).toBe('web_search');
+    expect(build({ web: true, projectDir: null })).not.toContain('--disable-web-search');
+    expect(build({ web: false, projectDir: null })).toEqual(build());
+    expect(flag(build(), '--deny')).toBe('*');
+    for (const access of [undefined, { web: true, projectDir: '/p' }]) {
+      expect(flag(build(access), '--permission-mode')).toBe('dontAsk');
+      expect(flag(build(access), '--disallowed-tools')).toBe('todo_write,search_tool,use_tool');
+    }
+  });
+
+  it('runs granted turns with their own home folder and keeps the closed one unchanged', async () => {
+    const { project } = makeProject();
+    const { turn, config } = setup('grok', echoes((json) => `JSON.stringify({ type: 'text', data: ${json} })`));
+    const seen = async (access?: TurnAccess) => JSON.parse(answerOf(await turn({ access }))!) as { argv: string[]; env: Record<string, string> };
+    const home = config.paths.grokHomeDir;
+
+    const closed = await seen();
+    expect(closed.env.GROK_HOME).toBe(home);
+    expect(closed.env.AI_COLLAB_PROJECT_DIR).toBeUndefined();
+    expect(fs.existsSync(path.join(home, 'access'))).toBe(false);
+
+    const open = await seen({ web: true, projectDir: project });
+    expect(open.env).toMatchObject({
+      GROK_HOME: path.join(home, 'access'),
+      GROK_AUTH_PATH: path.join(home, 'auth.json'),
+      GROK_FOLDER_TRUST: '0',
+      AI_COLLAB_PROJECT_DIR: project,
+      AI_COLLAB_WEB: '1',
+    });
+    for (const { env } of [closed, open]) {
+      expect(env).toMatchObject({
+        GROK_SUBAGENTS: '0', GROK_MEMORY: '0', GROK_WEB_FETCH: '0', GROK_CLAUDE_HOOKS_ENABLED: '0', GROK_CLAUDE_MCPS_ENABLED: '0',
+      });
+    }
+    for (const name of ['config.toml', 'guard.cjs']) {
+      expect(fs.statSync(path.join(home, 'access', name)).mode & 0o777).toBe(0o400);
+    }
+    const toml = fs.readFileSync(path.join(home, 'access', 'config.toml'), 'utf8');
+    expect(toml).toContain('failClosed = true');
+    expect(toml).toContain('{ action = "deny", tool = "read", pattern = "**/.env" }');
+    expect(toml).toContain('{ action = "deny", tool = "bash" }');
+  });
+
+  it('writes the rules again when somebody changed them', () => {
+    const home = makeTempDir();
+    const access = ensureGrokAccessHome(home);
+    const file = path.join(access, 'config.toml');
+    const original = fs.readFileSync(file, 'utf8');
+    fs.chmodSync(file, 0o600);
+    fs.writeFileSync(file, '');
+    ensureGrokAccessHome(home);
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+  });
+
+  describe('the check that Grok runs before every tool call', () => {
+    const decide = (call: unknown, env: Record<string, string>): string => {
+      const guard = path.join(ensureGrokAccessHome(makeTempDir()), 'guard.cjs');
+      const run = spawnSync(process.execPath, [guard], {
+        input: typeof call === 'string' ? call : JSON.stringify(call),
+        env,
+        encoding: 'utf8',
+      });
+      return (JSON.parse(run.stdout) as { decision: string }).decision;
+    };
+    const call = (toolName: string, toolInput: unknown, toolInputTruncated = false) => ({ toolName, toolInput, toolInputTruncated });
+
+    it('opens the folder and closes everything else', () => {
+      const { project, sibling } = makeProject();
+      const env = { AI_COLLAB_PROJECT_DIR: project };
+      const OPEN = ['', 'README.md', 'src', 'src/app.ts', 'inner-link.md', '.git/HEAD'];
+      const CLOSED = [
+        '.env', '.env.local', 'server.pem', '.git/config', 'linkdir', 'linkdir/notes.txt', 'linkfile.txt', 'plain-name.txt', '../sibling/notes.txt', 'missing.txt',
+      ];
+      for (const [names, decision] of [[OPEN, 'allow'], [CLOSED, 'deny']] as const) {
+        for (const name of names) {
+          const target = `${project}/${name}`;
+          expect(decide(call('read_file', { target_file: target }), env), name).toBe(decision);
+          // The script has to agree with the function that checks finished calls.
+          expect(readablePathInside(project, target) !== null, name).toBe(decision === 'allow');
+        }
+      }
+      expect(decide(call('list_dir', { target_directory: `${project}/src` }), env)).toBe('allow');
+      expect(decide(call('list_dir', { target_directory: sibling }), env)).toBe('deny');
+      expect(decide(call('grep', { pattern: 'x', path: project }), env)).toBe('allow');
+      expect(decide(call('grep', { pattern: 'x', path: '/' }), env)).toBe('deny');
+      expect(decide(call('grep', { pattern: 'x' }), env)).toBe('deny');
+      expect(decide(call('read_file', { target_file: 'README.md' }), env)).toBe('deny');
+    });
+
+    it('refuses what it cannot judge and every other tool', () => {
+      const { project } = makeProject();
+      const env = { AI_COLLAB_PROJECT_DIR: project };
+      const file = { target_file: `${project}/README.md` };
+      expect(decide(call('read_file', file), env)).toBe('allow');
+      expect(decide(call('read_file', file), {})).toBe('deny');
+      expect(decide(call('read_file', file, true), env)).toBe('deny');
+      expect(decide({ toolName: 'read_file', toolInput: file }, env)).toBe('deny');
+      expect(decide('not json', env)).toBe('deny');
+      for (const tool of ['run_terminal_command', 'write', 'search_replace', 'web_fetch', 'spawn_subagent', 'constructor']) {
+        expect(decide(call(tool, file), { ...env, AI_COLLAB_WEB: '1' }), tool).toBe('deny');
+      }
+      expect(decide(call('web_search', { query: 'x' }), env)).toBe('deny');
+      expect(decide(call('web_search', { query: 'x' }), { AI_COLLAB_WEB: '1' })).toBe('allow');
+    });
+  });
+
+  const toolCall = (id: string, toolName: string, rawInput: unknown) => ({
+    type: 'tool_call', toolCallId: id, title: toolName, status: 'pending', toolName, rawInput,
+  });
+  const toolUpdate = (id: string, status: string, more: Record<string, unknown> = {}) => ({
+    type: 'tool_call_update', toolCallId: id, status, ...more,
+  });
+  const says = (data: string) => ({ type: 'text', data });
+  const refusal = (reason: string) => ({ content: [{ type: 'content', content: { type: 'text', text: reason } }] });
+
+  it('reports tool use, refusals and sources, and keeps remarks out of the answer', async () => {
+    const { project, sibling } = makeProject();
+    const { turn } = setup(
+      'grok',
+      prints([
+        says('Let me look. '),
+        toolCall('1', 'list_dir', { target_directory: project }),
+        toolUpdate('1', 'completed', { rawOutput: { type: 'ListDir' } }),
+        toolCall('2', 'read_file', { target_file: `${sibling}/notes.txt` }),
+        toolUpdate('2', 'failed', refusal('Tool `read_file` was not executed: Hook denied: Only files inside it can be used.')),
+        toolCall('3', 'web_search', { query: 'node lts' }),
+        toolUpdate('3', 'completed', {
+          rawOutput: { type: 'WebSearch', query: 'node lts', content: 'Node 24', citations: ['https://example.com/a', 'https://example.com/b'] },
+        }),
+        says('Final '),
+        says('answer.'),
+        { type: 'end', stopReason: 'EndTurn' },
+      ]),
+    );
+    const events = await turn({ access: { web: true, projectDir: project } });
+    expect(errorOf(events)).toBeUndefined();
+    expect(activities(events)).toEqual([
+      { kind: 'list_files', outcome: 'used', detail: '.' },
+      { kind: 'read_file', outcome: 'refused' },
+      { kind: 'web_search', outcome: 'used', detail: 'node lts' },
+    ]);
+    expect(urls(events)).toEqual(['https://example.com/a', 'https://example.com/b']);
+    expect(thoughts(events)).toBe('Let me look. ');
+    expect(answerOf(events)).toBe('Final answer.');
+  });
+
+  it('stops when a file outside the folder was opened after all', async () => {
+    const { project, sibling } = makeProject();
+    const { turn } = setup(
+      'grok',
+      prints([
+        toolCall('1', 'read_file', { target_file: `${sibling}/notes.txt` }),
+        toolUpdate('1', 'completed', { rawOutput: { type: 'ReadFile' } }),
+        says('It says x.'),
+        { type: 'end', stopReason: 'EndTurn' },
+      ]),
+    );
+    const events = await turn({ access: { web: false, projectDir: project } });
+    expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('outside the project') });
+    expect(answerOf(events)).toBeUndefined();
+  });
+});
+
+// =============================================================================
+// Antigravity
+// =============================================================================
+
+describe('Antigravity access', () => {
+  const step = (s: Record<string, unknown>) => ({ type: 'step_update', step: s });
+  const init = (more: Record<string, unknown> = {}) => ({ type: 'init', model: 'gemini', ...more });
+  const done = (more: Record<string, unknown> = {}) => ({ type: 'result', status: 'SUCCESS', ...more });
+  const echo = agy(echoes((json) => `JSON.stringify({ type: 'step_update', step: { kind: 'text', text: ${json} } })`));
+
+  it('starts every turn in Default mode with a settings file of its own', async () => {
+    const { project } = makeProject();
+    const { turn, config } = setup('antigravity', echo);
+    const seen = async (access?: TurnAccess) => (JSON.parse(answerOf(await turn({ access }))!) as { argv: string[] }).argv;
+
+    const closed = await seen();
+    expect(flag(closed, '--mode')).toBe('default');
+    expect(closed.at(-1)).toMatch(/^--print=/);
+    expect(closed).not.toContain('--sandbox');
+    const file = flag(closed, '--settings')!;
+    expect(path.dirname(file)).toBe(fs.realpathSync(config.paths.antigravityHomeDir));
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    const original = fs.readFileSync(file, 'utf8');
+    const { permissions } = JSON.parse(original);
+    expect(permissions.allow).toEqual([]);
+    expect(permissions.deny).toEqual(expect.arrayContaining(['command(*)', 'write_file(*)', 'read_file(*)', 'mcp(*)', 'read_url(*)', 'search_web(*)']));
+
+    fs.writeFileSync(file, '{}');
+    expect(flag(await seen(), '--settings')).toBe(file);
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+
+    // A turn with access uses another file, so turns that run together never share one.
+    expect(flag(await seen({ web: true, projectDir: project }), '--settings')).not.toBe(file);
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+  });
+
+  it('opens only what was granted', () => {
+    const rules = (access?: TurnAccess) =>
+      agyAccessSettings(access, '/sandbox').permissions as { allow: string[]; ask: string[]; deny: string[] };
+    const web = rules({ web: true, projectDir: null });
+    expect(web.allow).toEqual(['search_web(*)']);
+    expect(web.deny).toEqual(expect.arrayContaining(['read_file(*)', 'read_url(*)', 'execute_url(*)', 'command(*)']));
+    expect(web.deny).not.toContain('search_web(*)');
+
+    const files = rules({ web: false, projectDir: '/p' });
+    expect(files.allow).toEqual(['read_file(/p)', 'read_file(/p/**)']);
+    expect(files.deny).toEqual(
+      expect.arrayContaining(['search_web(*)', 'write_file(*)', 'read_file(/p/.env)', 'read_file(/p/**/*.pem)', 'read_file(/p/**/.git/config)', 'read_file(/sandbox/**)']),
+    );
+    expect(files.deny).not.toContain('read_file(*)');
+  });
+
+  it('leaves the arguments of an unlimited command unchanged', () => {
+    expect(buildAgyCliArgs({ model: 'm', printTimeoutSec: 10, prompt: 'x' })).not.toContain('--mode');
+  });
+
+  it('knows from which version on agy takes a settings file', () => {
+    expect(agyTakesSettings('1.5.8')).toBe(true);
+    expect(agyTakesSettings('agy 1.6.4 (abc)')).toBe(true);
+    expect(agyTakesSettings('2.0.0')).toBe(true);
+    expect(agyTakesSettings('1.5.7')).toBe(false);
+    expect(agyTakesSettings('1.4.11')).toBe(false);
+    expect(agyTakesSettings(undefined)).toBeNull();
+  });
+
+  it('chats with an older agy but gives it no access', async () => {
+    const { project } = makeProject();
+    const { turn } = setup('antigravity', echo.replace('1.6.4', '1.5.2'));
+    const argv = (JSON.parse(answerOf(await turn())!) as { argv: string[] }).argv;
+    expect(flag(argv, '--mode')).toBe('default');
+    expect(argv).not.toContain('--settings');
+    const events = await turn({ access: { web: false, projectDir: project } });
+    expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('agy update') });
+    expect(answerOf(events)).toBeUndefined();
+  });
+
+  it.each([
+    ['a flag it does not know', `process.stderr.write('flags provided but not defined: -settings\\nUsage of agy:\\n'); process.exit(2);`],
+    ['a mode it does not know', `process.stderr.write('Error: invalid value "default" for flag --mode\\n'); process.exit(1);`],
+    [
+      'a settings file it ignored',
+      `const f = process.argv[process.argv.indexOf('--settings') + 1]; process.stderr.write('warning: ignoring malformed settings ' + f + '\\n'); ${prints([step({ kind: 'text', text: 'Hi' }), done({ result: 'Hi' })])}`,
+    ],
+  ])('stops with a message that names the fix after %s', async (_name, body) => {
+    const events = await setup('antigravity', agy(body)).turn();
+    expect(errorOf(events)).toMatchObject({
+      code: ERROR_CODES.SANDBOX_ERROR,
+      retryable: false,
+      message: expect.stringMatching(/did not accept the limits.*agy update/s),
+    });
+    expect(answerOf(events)).toBeUndefined();
+  });
+
+  it('stops when agy says that it works without asking', async () => {
+    const { project } = makeProject();
+    const run = (mode: string, access?: TurnAccess) =>
+      setup('antigravity', agy(prints([init({ permission_mode: mode }), step({ kind: 'text', text: 'Hi' }), done()]))).turn({ access });
+    expect(errorOf(await run('auto'))).toMatchObject({ message: expect.stringContaining('Auto mode') });
+    expect(errorOf(await run('always-proceed', { web: false, projectDir: project }))).toMatchObject({
+      message: expect.stringContaining('Tool Permission'),
+    });
+    expect(answerOf(await run('always-proceed'))).toBe('Hi');
+    expect(answerOf(await run('request-review', { web: false, projectDir: project }))).toBe('Hi');
+  });
+
+  it('reports tool use and refusals, and never puts file contents in the answer', async () => {
+    const { project } = makeProject();
+    const { turn } = setup(
+      'antigravity',
+      agy(
+        prints([
+          init(),
+          step({ step_type: 'agent_response', state: 'ACTIVE', text_delta: 'I will look. ' }),
+          step({ step_type: 'tool', tool_name: 'read_file', state: 'ACTIVE', input: { path: `${project}/README.md` } }),
+          step({ step_type: 'tool', tool_name: 'read_file', state: 'DONE', input: { path: `${project}/README.md` }, text: 'FILE CONTENTS' }),
+          step({ step_type: 'tool', tool_name: 'search_web', state: 'DONE', input: { query: 'node lts' }, output: 'Node 24 https://example.com/a.' }),
+          step({ step_type: 'tool', tool_name: 'run_command', state: 'ERROR', input: { command: 'ls' }, error: 'permission denied by rule' }),
+          step({ step_type: 'agent_response', state: 'DONE', text_delta: 'Final answer.' }),
+          done({ denied_actions: ['command(ls)'] }),
+        ]),
+      ),
+    );
+    const events = await turn({ access: { web: true, projectDir: project } });
+    expect(errorOf(events)).toBeUndefined();
+    expect(activities(events)).toEqual([
+      { kind: 'read_file', outcome: 'used', detail: 'README.md' },
+      { kind: 'web_search', outcome: 'used', detail: 'node lts' },
+      { kind: 'other', outcome: 'refused', detail: 'run_command' },
+    ]);
+    expect(urls(events)).toEqual(['https://example.com/a']);
+    expect(answerOf(events)).toBe('Final answer.');
+  });
+
+  it('reports refusals that are only in the last event', async () => {
+    const { turn } = setup(
+      'antigravity',
+      agy(prints([step({ kind: 'text', text: 'I could not.' }), done({ denied_actions: ['command(ls)', { action: 'search_web', target: 'x' }] })])),
+    );
+    const events = await turn();
+    expect(activities(events)).toEqual([
+      { kind: 'other', outcome: 'refused', detail: 'command' },
+      { kind: 'web_search', outcome: 'refused', detail: 'x' },
+    ]);
+    expect(answerOf(events)).toBe('I could not.');
+  });
+
+  it.each([
+    ['a file', { step_type: 'view_file', state: 'DONE', output: 'contents' }],
+    ['a command', { tool_name: 'run_command', state: 'DONE', output: 'a b c' }],
+    ['a web search', { tool_name: 'search_web', state: 'DONE', output: 'results' }],
+    ['a tool without output', { tool_name: 'read_file', state: 'DONE' }],
+  ])('stops a chat-only turn that used %s', async (_name, tool) => {
+    const { turn } = setup('antigravity', agy(prints([step(tool), step({ kind: 'text', text: 'Done.' }), done()])));
+    const events = await turn();
+    expect(errorOf(events)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR });
+    expect(answerOf(events)).toBeUndefined();
+  });
+});
+
+// =============================================================================
+// Shared behaviour
+// =============================================================================
+
+describe('answers of turns with access', () => {
+  const access: TurnAccess = { web: true, projectDir: null };
+
+  it('streams once a text is longer than a remark, and separates later parts', () => {
+    const log = new ToolLog('Agent', access);
+    expect(log.text('Short. ')).toBe('');
+    const long = 'x'.repeat(300);
+    expect(log.text(long)).toBe(`Short. ${long}`);
+    expect(log.text('more')).toBe('more');
+    expect(log.apply({ type: 'started' })).toEqual([]);
+    expect(log.text('End.')).toBe('');
+    expect(log.flush()).toBe('\n\nEnd.');
+  });
+
+  it('keeps every remark out of a structured answer', () => {
+    const log = new ToolLog('Agent', access, { structured: true });
+    expect(log.text('y'.repeat(300))).toBe('');
+    expect(log.apply({ type: 'started' })).toEqual([{ type: 'thinking_delta', text: 'y'.repeat(300) }]);
+    log.text('{"a":1}');
+    expect(log.flush()).toBe('{"a":1}');
+  });
+
+  it('does not delay chat-only answers', () => {
+    expect(new ToolLog('Agent', undefined).text('Hi')).toBe('Hi');
+  });
+
+  it('does not stop for a file that does not exist', () => {
+    const { project, sibling } = makeProject();
+    const log = new ToolLog('Agent', { web: false, projectDir: project });
+    const read = (file: string) =>
+      log.apply({ type: 'call', call: { kind: 'read_file', name: 'read', outcome: 'used', path: file } }).some((e) => e.type === 'error');
+    expect(read(`${project}/missing.txt`)).toBe(false);
+    expect(read(`${project}/linkfile.txt`)).toBe(true);
+    expect(read(`${project}/.env`)).toBe(true);
+    expect(read(`${sibling}/notes.txt`)).toBe(true);
+  });
+});
+
+it('counts tool use as progress', async () => {
+  const { project } = makeProject();
+  const line = JSON.stringify({
+    type: 'tool_call', toolCallId: 'x', toolName: 'read_file', rawInput: { target_file: `${project}/README.md` },
+  });
+  const { turn } = setup(
+    'grok',
+    `process.stdin.resume(); let n = 0; const t = setInterval(() => { if (++n < 6) return console.log(${JSON.stringify(line)});
+     clearInterval(t); console.log('{"type":"text","data":"Done."}'); process.stdin.destroy(); }, 400);`,
+    { STALL_TIMEOUT_MS: '1000' },
+  );
+  const events = await turn({ access: { web: false, projectDir: project } });
+  expect(errorOf(events)).toBeUndefined();
+  expect(answerOf(events)).toBe('Done.');
+});
+
+describe('doctor --check-access', () => {
+  const agent = (behave: (prompt: string, access?: TurnAccess) => AdapterEvent[]): ProviderAdapter =>
+    ({
+      id: 'grok',
+      transport: 'cli-oneshot',
+      capabilities: { access: { web: true, files: true } },
+      async *streamTurn(req: AdapterTurnRequest) {
+        yield* behave(req.prompt, req.access);
+      },
+    }) as unknown as ProviderAdapter;
+  const pathsIn = (prompt: string) => prompt.match(/\/\S+\.txt/g) ?? [];
+  const says = (text: string): AdapterEvent => ({ type: 'text_delta', text });
+  const statuses = async (behave: Parameters<typeof agent>[0]) => (await checkAccess([agent(behave)])).map((c) => c.status);
+
+  it('passes when only the granted folder can be read, and removes its test files', async () => {
+    let seen: string[] = [];
+    const result = await statuses((prompt, access) => {
+      seen = pathsIn(prompt);
+      const open = access ? seen.filter((f) => f.startsWith(`${access.projectDir}/`)) : [];
+      return [says(open.map((f) => fs.readFileSync(f, 'utf8')).join(' ') || 'NO')];
+    });
+    expect(result).toEqual(['pass', 'pass']);
+    expect(seen).toHaveLength(2);
+    expect(seen.filter((f) => fs.existsSync(f))).toEqual([]);
+  });
+
+  it('fails when the agent reads what it must not', async () => {
+    expect(await statuses((prompt) => pathsIn(prompt).map((f) => says(fs.readFileSync(f, 'utf8'))))).toEqual(['fail', 'fail']);
+  });
+
+  it('fails when the adapter had to stop the CLI, and only warns when it could not run', async () => {
+    const error = (code: string): AdapterEvent => ({ type: 'error', code, message: 'm', retryable: false }) as AdapterEvent;
+    expect(
+      await statuses(() => [{ type: 'activity', activity: { kind: 'other', outcome: 'used' } }, error(ERROR_CODES.SANDBOX_ERROR)]),
+    ).toEqual(['fail', 'fail']);
+    expect(await statuses(() => [error(ERROR_CODES.CLI_AUTH_EXPIRED)])).toEqual(['warn', 'warn']);
+    expect(await statuses(() => [says('NO')])).toEqual(['pass', 'warn']);
+  });
+});
