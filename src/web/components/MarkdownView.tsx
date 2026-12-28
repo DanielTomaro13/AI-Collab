@@ -3,11 +3,12 @@ import { renderSafeMarkdown } from '../lib/markdown.js';
 import type { StepRef } from '../lib/work.js';
 
 export interface FullscreenContent {
-  kind: 'code' | 'table' | 'markdown';
+  kind: 'code' | 'table' | 'markdown' | 'image';
   title: string;
   codeText?: string;
   tableHtml?: string;
   markdown?: string;
+  imageUrl?: string;
   messageId?: string;
   /** Shown with its facts and controls instead of the text alone. */
   step?: StepRef;

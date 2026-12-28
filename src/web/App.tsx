@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
+  AttachmentInfo,
   AttachmentInput,
   CouncilConfig,
   DecisionOption,
@@ -256,6 +257,7 @@ export function App() {
   const [rounds, setRounds] = useState<RunRoundRecord[]>([]);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [workItems, setWorkItems] = useState<WorkItemRecord[]>([]);
+  const [pictures, setPictures] = useState<AttachmentInfo[]>([]);
   const [teamQuestions, setTeamQuestions] = useState<TeamQuestion[]>([]);
   const [latestSeq, setLatestSeq] = useState(0);
   const [escalatingRunId, setEscalatingRunId] = useState<string | null>(null);
@@ -871,6 +873,7 @@ export function App() {
         setRuns(cached.runs.map(normalizeRunRecord));
         setRounds(cached.rounds);
         setMessages(cached.messages);
+        setPictures(cached.attachments ?? []);
         setWorkItems(cached.workItems ?? []);
         setTeamQuestions(cached.teamQuestions ?? []);
         setLatestSeq(cached.latestSeq);
@@ -895,6 +898,7 @@ export function App() {
         setRuns((data.runs ?? []).map(normalizeRunRecord));
         setRounds(data.rounds ?? []);
         setMessages(data.messages ?? []);
+        setPictures(data.attachments ?? []);
         setWorkItems(Array.isArray(data.workItems) ? data.workItems : []);
         setTeamQuestions(data.teamQuestions ?? []);
         setLatestSeq(data.latestSeq);
@@ -1027,6 +1031,13 @@ export function App() {
             setMessages((prev) =>
               prev.some((m) => m.id === promptMessage.id) ? prev : [...prev, promptMessage]
             );
+            const sentPictures = (p.attachments ?? []) as AttachmentInfo[];
+            if (sentPictures.length > 0) {
+              setPictures((prev) => [
+                ...prev.filter((old) => old.messageId !== promptMessage.id),
+                ...sentPictures,
+              ]);
+            }
             const sent = sentRef.current;
             if (sent?.threadId === ev.threadId && sent.prompt === promptMessage.content) {
               sent.started = true;
@@ -1435,6 +1446,7 @@ export function App() {
       setRuns([]);
       setRounds([]);
       setMessages([]);
+      setPictures([]);
       setWorkItems([]);
       setTeamQuestions([]);
       setLatestSeq(0);
@@ -1504,6 +1516,7 @@ export function App() {
         runs,
         rounds,
         messages,
+        attachments: pictures,
         workItems,
         teamQuestions,
         latestSeq,
@@ -1525,6 +1538,7 @@ export function App() {
     runs,
     rounds,
     messages,
+    pictures,
     workItems,
     teamQuestions,
     latestSeq,
@@ -1800,6 +1814,7 @@ export function App() {
     setRuns([]);
     setRounds([]);
     setMessages([]);
+    setPictures([]);
     setWorkItems([]);
     setTeamQuestions([]);
     setLatestSeq(0);
@@ -2194,6 +2209,7 @@ export function App() {
     setRuns([]);
     setRounds([]);
     setMessages([]);
+    setPictures([]);
     setWorkItems([]);
     setTeamQuestions([]);
     setAccess(null);
@@ -2393,6 +2409,7 @@ export function App() {
           rounds={rounds}
           messages={readableMessages}
           workItems={workItems}
+          pictures={pictures}
           teamQuestions={teamQuestions}
           providers={providers}
           escalatingRunId={escalatingRunId}

@@ -1,4 +1,5 @@
 import type {
+  AttachmentInfo,
   MessageRecord,
   RunRecord,
   RunRoundRecord,
@@ -26,6 +27,7 @@ export interface CachedThreadSnapshot {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  attachments?: AttachmentInfo[];
   workItems?: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
   latestSeq: number;

@@ -980,6 +980,48 @@ button:disabled {
   font-size: calc(11 * var(--px));
 }
 
+/* The boxes have their size before the pictures are there, so nothing moves */
+.sent-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.sent-picture {
+  display: block;
+  width: 88px;
+  height: 88px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.sent-picture:focus-visible {
+  outline-color: currentColor;
+}
+
+.sent-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sent-picture.note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.6);
+  color: inherit;
+  font-size: calc(11 * var(--px));
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+}
+
 .interjection-pill {
   align-self: flex-end;
   max-width: 90%;
@@ -3350,6 +3392,22 @@ select.field-input {
   .card-action-btn {
     padding: 0 8px;
   }
+}
+
+.big-picture {
+  overflow: auto;
+  border-radius: var(--radius-md);
+}
+
+.big-picture img {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.big-picture img.zoomed {
+  width: 250%;
+  max-width: none;
 }
 
 .fullscreen-code-pre {

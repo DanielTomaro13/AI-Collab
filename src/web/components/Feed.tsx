@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AttachmentInfo,
   DecisionOption,
   MessageRecord,
   PlanDecision,
@@ -32,6 +33,7 @@ import { MessageCard } from './MessageCard.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
+import { SentPictures } from './SentPictures.js';
 
 /** What the owner can do inside of one turn. */
 interface TurnActions {
@@ -59,6 +61,8 @@ interface FeedProps extends TurnActions {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  /** Every picture the owner sent in this conversation. */
+  pictures: AttachmentInfo[];
   workItems: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
   providers: ProviderHealth[];
@@ -99,6 +103,7 @@ const FINISHED_WORDS: Partial<Record<RunRecord['status'], string>> = {
 
 interface TurnBlockProps extends TurnActions {
   turn: TurnGroup;
+  pictures?: AttachmentInfo[];
   workItems: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
   providers: ProviderHealth[];
@@ -110,6 +115,7 @@ interface TurnBlockProps extends TurnActions {
 /** One question with everything that was answered to it. */
 const TurnBlock = memo(function TurnBlock({
   turn,
+  pictures,
   workItems,
   teamQuestions,
   providers,
@@ -138,6 +144,7 @@ const TurnBlock = memo(function TurnBlock({
       {turn.promptMessage && (
         <div className="user-bubble-wrap">
           <div className="user-bubble">
+            {pictures && <SentPictures pictures={pictures} onExpand={onExpand} />}
             <div>{turn.promptMessage.content}</div>
             {turn.run && (
               <div className="user-bubble-meta">
@@ -290,6 +297,7 @@ const FeedView = memo(function FeedView({
   runs,
   rounds,
   messages,
+  pictures,
   workItems,
   teamQuestions,
   providers,
@@ -312,6 +320,13 @@ const FeedView = memo(function FeedView({
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
   const turns = useTurns(runs, rounds, messages);
+  const picturesOf = useMemo(() => {
+    const byMessage = new Map<string, AttachmentInfo[]>();
+    for (const picture of pictures) {
+      byMessage.set(picture.messageId, [...(byMessage.get(picture.messageId) ?? []), picture]);
+    }
+    return byMessage;
+  }, [pictures]);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -553,6 +568,7 @@ const FeedView = memo(function FeedView({
             <TurnBlock
               key={turn.key}
               turn={turn}
+              pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
               workItems={workItems}
               teamQuestions={teamQuestions}
               providers={providers}

@@ -1,4 +1,5 @@
 import type {
+  AttachmentInfo,
   AttachmentInput,
   CouncilConfig,
   DecisionOption,
@@ -210,6 +211,8 @@ export interface ThreadDetailResponse {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  /** The pictures the owner sent, without their content. */
+  attachments?: AttachmentInfo[];
   workItems?: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
   latestSeq: number;
