@@ -75,12 +75,27 @@
     Helvetica, Arial, sans-serif;
   --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  /* One pixel at the usual text size. Every text size is a multiple of it, so all text grows with
+     the size that is set in the browser or on the phone. */
+  --px: 0.0625rem;
+  /* In bars that are always on screen the text grows by a third at most, so that the
+     conversation keeps its room */
+  --px-bar: min(var(--px), 1.35px);
+
   --app-height: 100dvh;
   --app-offset-top: 0px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* iPhone and iPad only: the text size from their settings, which is 17px when nobody changed it */
+@supports (-webkit-touch-callout: none) {
+  :root {
+    font: -apple-system-body;
+    --px: calc(1rem / 17);
+  }
 }
 
 :root[data-theme='light'] {
@@ -107,11 +122,15 @@ body {
   overscroll-behavior: none;
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
+}
+
+/* Not on the root: its size is the one that every other size counts from */
+body {
+  font-family: var(--font-sans);
+  font-size: calc(15 * var(--px));
+  line-height: 1.5;
 }
 
 #root {
@@ -125,7 +144,7 @@ input,
 textarea,
 select {
   font-family: inherit;
-  font-size: 16px;
+  font-size: max(16px, calc(16 * var(--px)));
   color: var(--text-primary);
   background: var(--bg-surface-2);
   border: 1px solid var(--border-subtle);
@@ -158,7 +177,7 @@ summary:focus-visible {
 
 button {
   font-family: inherit;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   color: inherit;
   background: transparent;
   border: none;
@@ -328,7 +347,7 @@ button:disabled {
 
 .top-bar-title {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(15 * var(--px));
   font-weight: 650;
   white-space: nowrap;
   overflow: hidden;
@@ -340,7 +359,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -348,10 +367,13 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--px));
   font-weight: 550;
   color: var(--text-secondary);
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .conn-dot {
@@ -388,14 +410,17 @@ button:disabled {
   justify-content: center;
   gap: 6px;
   min-height: 44px;
-  padding: 0 12px;
+  /* Only wraps when it is wider than the whole row, as with large text on a small phone */
+  flex-shrink: 0;
+  max-width: 100%;
+  padding: 4px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 1.25;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
@@ -417,6 +442,13 @@ button:disabled {
   background: var(--accent);
 }
 
+.top-bar,
+.agent-picker-row,
+.composer-toolbar,
+.live-updates-pill {
+  --px: var(--px-bar);
+}
+
 /* ==========================================================================
    Connectivity & Degraded Banners
    ========================================================================== */
@@ -428,7 +460,7 @@ button:disabled {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 500;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -466,7 +498,7 @@ button:disabled {
   align-items: center;
   gap: 9px;
   font-weight: 700;
-  font-size: 16px;
+  font-size: calc(16 * var(--px));
   letter-spacing: -0.02em;
 }
 
@@ -496,7 +528,7 @@ button:disabled {
   background: var(--accent);
   color: var(--accent-text);
   font-weight: 600;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   transition: background 0.15s ease;
 }
 
@@ -516,7 +548,7 @@ button:disabled {
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   font-weight: 600;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 .btn-secondary:hover:not(:disabled) {
@@ -535,7 +567,7 @@ button:disabled {
   background: var(--danger-fill);
   color: #ffffff;
   font-weight: 600;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 .btn-ghost {
@@ -548,7 +580,7 @@ button:disabled {
   border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-weight: 550;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .btn-ghost:hover:not(:disabled) {
@@ -562,15 +594,15 @@ button:disabled {
 }
 
 .drawer-new-row .btn-primary {
-  flex: 1 0 auto;
-  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: min-content;
 }
 
 .profile-select-inline {
   width: 100%;
   min-height: 40px;
   padding: 6px 28px 6px 10px;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 .segmented-control {
@@ -588,7 +620,7 @@ button:disabled {
   min-height: 44px;
   padding: 4px 8px;
   border-radius: 9px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 600;
   color: var(--text-secondary);
   display: inline-flex;
@@ -666,10 +698,13 @@ button:disabled {
 
 .thread-item-title {
   font-weight: 600;
-  font-size: 14px;
-  white-space: nowrap;
+  font-size: calc(14 * var(--px));
+  line-height: 1.35;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .thread-item-actions {
@@ -685,7 +720,7 @@ button:disabled {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -703,7 +738,7 @@ button:disabled {
   gap: 4px;
   padding: 2px 7px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: calc(11 * var(--px));
   font-weight: 650;
   letter-spacing: 0.01em;
 }
@@ -741,7 +776,7 @@ button:disabled {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 10px;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
   display: flex;
   flex-direction: column;
@@ -776,7 +811,7 @@ button:disabled {
 
 .feed-inner {
   width: 100%;
-  max-width: 820px;
+  max-width: 760px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -797,7 +832,7 @@ button:disabled {
   margin: 32px 0;
   text-align: center;
   color: var(--text-secondary);
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   /* Most conversations are there at once; only a slow one says that it is loading */
   animation: appear 0.2s 0.4s both;
 }
@@ -817,7 +852,7 @@ button:disabled {
 
 .empty-state h2 {
   margin: 0;
-  font-size: 21px;
+  font-size: calc(21 * var(--px));
   letter-spacing: -0.02em;
 }
 
@@ -825,7 +860,7 @@ button:disabled {
   margin: 0;
   color: var(--text-secondary);
   max-width: 440px;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 .readiness-strip {
@@ -845,24 +880,17 @@ button:disabled {
   border-radius: var(--radius-pill);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   font-weight: 600;
 }
 
 .preset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  /* Two and two, or below each other when the text is large */
+  grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
   gap: 8px;
   width: 100%;
-  max-width: 520px;
-}
-
-@media (max-width: 519px) {
-  /* Two next to each other, and the third below them over the full width */
-  .preset-card:last-child {
-    grid-column: 1 / -1;
-    min-height: 0;
-  }
+  max-width: 440px;
 }
 
 .preset-card {
@@ -885,13 +913,13 @@ button:disabled {
 }
 
 .preset-card-title {
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   font-weight: 650;
   color: var(--text-primary);
 }
 
 .preset-card-sub {
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -910,8 +938,9 @@ button:disabled {
   background: var(--accent);
   color: #ffffff;
   font-weight: 650;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   box-shadow: var(--shadow-md);
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -936,7 +965,7 @@ button:disabled {
   color: #ffffff;
   padding: 10px 14px;
   border-radius: 16px 16px 4px 16px;
-  font-size: 15px;
+  font-size: calc(15 * var(--px));
   line-height: 1.48;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -948,7 +977,7 @@ button:disabled {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: calc(11 * var(--px));
 }
 
 .interjection-pill {
@@ -958,12 +987,12 @@ button:disabled {
   border: 1px dashed var(--accent);
   border-radius: var(--radius-md);
   padding: 8px 12px;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   color: var(--text-primary);
 }
 
 .interjection-label {
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   font-weight: 650;
   color: var(--accent-ink);
   display: block;
@@ -979,9 +1008,7 @@ button:disabled {
   /* Covers the space above the conversation, or lines of text would show there */
   top: -12px;
   z-index: 12;
-  background: var(--bg-glass);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 10px 12px;
@@ -1004,7 +1031,7 @@ button:disabled {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   font-weight: 600;
 }
 
@@ -1030,7 +1057,7 @@ button:disabled {
 
 .stepper-arrow {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: calc(11 * var(--px));
 }
 
 .verdict-banner {
@@ -1074,7 +1101,7 @@ button:disabled {
   align-items: center;
   gap: 7px;
   font-weight: 700;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 .verdict-meter {
@@ -1104,7 +1131,7 @@ button:disabled {
 
 .verdict-recommendation {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   font-weight: 550;
   color: var(--text-primary);
 }
@@ -1118,7 +1145,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .message-card-body .vs-callout {
@@ -1129,7 +1156,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 700;
   color: var(--warning-ink);
 }
@@ -1139,7 +1166,7 @@ button:disabled {
   padding: 0 12px;
   border-radius: var(--radius-md);
   background: var(--bg-surface-2);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
 }
 
 .verdict-open-questions summary {
@@ -1183,7 +1210,7 @@ button:disabled {
 .decision-card-prompt {
   margin: 0;
   font-weight: 650;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 .decision-options {
@@ -1222,14 +1249,14 @@ button:disabled {
 
 .decision-option-label {
   font-weight: 650;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .decision-option-desc {
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -1237,7 +1264,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 650;
   color: var(--success-ink);
 }
@@ -1254,7 +1281,7 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 600;
   color: var(--text-secondary);
   text-align: left;
@@ -1263,11 +1290,6 @@ button:disabled {
 .debate-strip-btn:hover {
   background: var(--bg-surface-2);
   color: var(--text-primary);
-}
-
-.collapsed-tier {
-  content-visibility: auto;
-  contain-intrinsic-size: 0 220px;
 }
 
 /* ==========================================================================
@@ -1296,7 +1318,7 @@ button:disabled {
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 650;
   white-space: nowrap;
   flex-shrink: 0;
@@ -1420,13 +1442,13 @@ button:disabled {
 
 .agent-name-tag {
   font-weight: 700;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .role-pill {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: calc(11 * var(--px));
   font-weight: 650;
   background: var(--bg-surface-2);
   color: var(--text-secondary);
@@ -1435,7 +1457,7 @@ button:disabled {
 .stance-pill {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: calc(11 * var(--px));
   font-weight: 650;
 }
 
@@ -1470,7 +1492,7 @@ button:disabled {
   min-width: 44px;
   padding: 0 9px;
   border-radius: var(--radius-sm);
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   font-weight: 600;
   color: var(--text-secondary);
   background: transparent;
@@ -1491,7 +1513,7 @@ button:disabled {
   border-radius: var(--radius-sm);
   background: var(--bg-surface-2);
   border: 1px solid var(--border-subtle);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -1507,7 +1529,7 @@ button:disabled {
   margin-top: 8px;
   white-space: pre-wrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -1522,7 +1544,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
   margin-top: 6px;
 }
@@ -1544,7 +1566,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .error-box-title {
@@ -1553,7 +1575,7 @@ button:disabled {
 }
 
 .error-box-hint {
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -1571,7 +1593,7 @@ button:disabled {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--px));
   color: var(--text-muted);
 }
 
@@ -1581,7 +1603,7 @@ button:disabled {
   border-radius: 4px;
   background: var(--bg-surface-3);
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: calc(10.5 * var(--px));
   text-transform: uppercase;
 }
 
@@ -1603,7 +1625,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   font-weight: 700;
   color: var(--text-secondary);
 }
@@ -1617,7 +1639,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   font-weight: 700;
 }
 
@@ -1642,12 +1664,19 @@ button:disabled {
    ========================================================================== */
 
 .markdown-body {
-  font-size: 15px;
+  font-size: calc(15 * var(--px));
   line-height: 1.58;
   color: var(--text-primary);
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+  /* Nothing an agent writes can be drawn outside of its own answer */
+  contain: layout paint;
+}
+
+/* Lines stay short enough to read on a wide screen. Tables and code use all the room. */
+.markdown-body > :not(.table-scroll-wrap, .code-block-wrap) {
+  max-width: 72ch;
 }
 
 .markdown-body > :first-child {
@@ -1693,6 +1722,11 @@ button:disabled {
   margin-top: 4px;
 }
 
+.markdown-body li:has(> .task-mark, > p > .task-mark) {
+  list-style: none;
+  margin-left: -20px;
+}
+
 .markdown-body blockquote {
   margin: 10px 0;
   padding: 6px 12px;
@@ -1734,7 +1768,7 @@ button:disabled {
   padding: 4px 10px;
   background: rgba(255, 255, 255, 0.06);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--px));
   color: #94a3b8;
 }
 
@@ -1755,7 +1789,7 @@ button:disabled {
   min-height: 44px;
   padding: 0 9px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   font-weight: 600;
   color: #cbd5e1;
   background: rgba(255, 255, 255, 0.07);
@@ -1778,7 +1812,7 @@ button:disabled {
   background: transparent;
   padding: 0;
   color: inherit;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   line-height: 1.5;
   white-space: pre;
 }
@@ -1802,14 +1836,18 @@ button:disabled {
 }
 
 .table-scroll-wrap table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
-  min-width: 320px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .table-scroll-wrap th,
 .table-scroll-wrap td {
+  /* A wide table scrolls sideways instead of breaking its words apart */
+  min-width: 5em;
+  max-width: 22em;
+  overflow-wrap: break-word;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-subtle);
   text-align: left;
@@ -1839,7 +1877,7 @@ button:disabled {
 
 .dock-inner {
   width: 100%;
-  max-width: 820px;
+  max-width: 760px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1858,6 +1896,9 @@ button:disabled {
 
 .agent-chip {
   flex: 1 1 auto;
+  /* What is wrong with an agent goes below its name when both do not fit */
+  flex-wrap: wrap;
+  row-gap: 0;
   min-width: 0;
   min-height: 44px;
   padding: 4px 8px;
@@ -1869,7 +1910,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 650;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
@@ -1925,7 +1966,7 @@ button:disabled {
 }
 
 .chip-badge {
-  font-size: 10.5px;
+  font-size: calc(10.5 * var(--px));
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 6px;
@@ -1941,7 +1982,7 @@ button:disabled {
 }
 
 .mention-hint {
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   color: var(--accent-ink);
   font-weight: 600;
   padding: 0 4px;
@@ -1963,7 +2004,7 @@ button:disabled {
   border-radius: var(--radius-md);
   background: var(--bg-surface-2);
   border: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
 }
 
 .attachment-thumb {
@@ -1974,7 +2015,7 @@ button:disabled {
 }
 
 .attachment-warning {
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   color: var(--warning-ink);
   padding: 4px 8px;
   border-radius: var(--radius-sm);
@@ -2036,7 +2077,7 @@ button:disabled {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 650;
   white-space: nowrap;
   overflow: hidden;
@@ -2044,9 +2085,11 @@ button:disabled {
 
 .mode-pill-label,
 .access-chip-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: min-content;
+  /* Two short lines on a small phone or with large text, instead of a cut name */
+  white-space: normal;
+  line-height: 1.15;
+  text-align: left;
 }
 
 .access-chip {
@@ -2061,7 +2104,7 @@ button:disabled {
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 650;
   white-space: nowrap;
   overflow: hidden;
@@ -2103,7 +2146,7 @@ button:disabled {
   border: none;
   background: transparent;
   resize: none;
-  font-size: 16px;
+  font-size: max(16px, calc(16 * var(--px)));
   line-height: 1.4;
   overflow-y: auto;
 }
@@ -2130,7 +2173,7 @@ button:disabled {
   background: var(--accent);
   color: #ffffff;
   font-weight: 700;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2150,7 +2193,7 @@ button:disabled {
   background: var(--danger-fill);
   color: #ffffff;
   font-weight: 700;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2191,7 +2234,7 @@ button:disabled {
 }
 
 .routing-badge-label {
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   font-weight: 650;
   color: var(--text-primary);
   min-width: 0;
@@ -2204,11 +2247,11 @@ button:disabled {
   min-height: 44px;
   flex-shrink: 0;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
 }
 
 .routing-escalate-hint {
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   font-weight: 650;
   color: var(--text-secondary);
   min-height: 44px;
@@ -2239,14 +2282,14 @@ button:disabled {
 
 .team-progress-phase {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(15 * var(--px));
   font-weight: 700;
 }
 
 .team-progress-time,
 .team-agent-row-time,
 .plan-card-countdown {
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
@@ -2280,7 +2323,7 @@ button:disabled {
 }
 
 .team-agent-row-step {
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -2288,7 +2331,7 @@ button:disabled {
 .team-status-pill,
 .outcome-pill {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--px));
   font-weight: 700;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
@@ -2327,7 +2370,7 @@ button:disabled {
 .plan-card-goal,
 .teamwork-goal {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   overflow-wrap: anywhere;
 }
 
@@ -2481,7 +2524,7 @@ button:disabled {
 
 .teamwork-heading {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   font-weight: 700;
 }
 
@@ -2516,12 +2559,12 @@ button:disabled {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
 }
 
 .teamwork-findings h4 {
   margin: 0 0 2px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 700;
 }
 
@@ -2529,7 +2572,7 @@ button:disabled {
   margin: 0;
   padding-left: 18px;
   list-style: disc;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   overflow-wrap: anywhere;
 }
 
@@ -2543,7 +2586,7 @@ button:disabled {
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
@@ -2557,18 +2600,18 @@ button:disabled {
 
 .fold-body {
   padding: 2px 0 6px;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .fold-body .markdown-body {
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 /* What an answer used, and its sources */
 .used-list {
   display: flex;
   flex-direction: column;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -2606,7 +2649,7 @@ button:disabled {
   padding: 0 0 6px 20px;
   list-style: none;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   overflow-wrap: anywhere;
 }
 
@@ -2616,7 +2659,7 @@ button:disabled {
 
 .source-list h4 {
   margin: 0 0 4px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 700;
 }
 
@@ -2644,13 +2687,13 @@ button:disabled {
 }
 
 .source-title {
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   font-weight: 600;
   line-height: 1.35;
 }
 
 .source-host {
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -2725,7 +2768,7 @@ dialog.sheet-dialog.fullscreen-dialog {
 
 .sheet-title {
   margin: 0;
-  font-size: 16px;
+  font-size: calc(16 * var(--px));
   font-weight: 700;
 }
 
@@ -2761,7 +2804,7 @@ dialog.sheet-dialog.fullscreen-dialog {
 }
 
 .field-label {
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 650;
   color: var(--text-secondary);
   display: flex;
@@ -2774,7 +2817,7 @@ dialog.sheet-dialog.fullscreen-dialog {
   min-height: 180px;
   padding: 10px 12px;
   font-family: var(--font-mono);
-  font-size: 16px;
+  font-size: calc(16 * var(--px));
   line-height: 1.48;
   resize: vertical;
 }
@@ -2815,11 +2858,11 @@ select.field-input {
 
 .option-card-title {
   font-weight: 650;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 .option-card-desc {
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -2985,12 +3028,12 @@ select.field-input {
   padding: 10px 12px;
   border-radius: var(--radius-md);
   background: var(--warning-soft);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
 }
 
 .settings-intro {
   margin: 0;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -2999,7 +3042,7 @@ select.field-input {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   font-weight: 650;
 }
 
@@ -3031,7 +3074,7 @@ select.field-input {
   display: flex;
   align-items: flex-start;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   line-height: 1.35;
 }
 
@@ -3051,7 +3094,7 @@ select.field-input {
 .folder-row,
 .agent-status-name {
   display: flex;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -3073,7 +3116,7 @@ select.field-input {
 
 .not-set-up h4 {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 650;
   color: var(--text-secondary);
 }
@@ -3081,7 +3124,7 @@ select.field-input {
 .not-set-up-row {
   display: flex;
   flex-direction: column;
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
 }
 
 /* Subscription use */
@@ -3116,7 +3159,7 @@ select.field-input {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
 }
 
 .usage-meter-value {
@@ -3169,11 +3212,42 @@ select.field-input {
   background: var(--warning);
 }
 
-@media (min-width: 1100px) {
+/* On a wide window several answers stand next to each other, wider than the text around them. The
+   list of conversations takes 296px of the window. */
+@media (min-width: 1200px) {
   .answers-grid {
+    --wide: min(1440px, 100vw - 296px - 56px);
+    width: var(--wide);
+    margin-inline: calc((100% - var(--wide)) / 2);
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
     align-items: start;
+  }
+
+  .answers-grid:has(> :only-child) {
+    width: auto;
+    margin-inline: 0;
+  }
+}
+
+/* Four answers: two and two until all of them fit into one row */
+@media (min-width: 1200px) and (max-width: 1599px) {
+  .answers-grid:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 900px) {
+  .message-card .markdown-body {
+    font-size: calc(16 * var(--px));
+  }
+
+  .answers-grid .markdown-body {
+    font-size: calc(15 * var(--px));
+  }
+
+  .live-updates-pill {
+    left: calc(50% + 148px);
   }
 }
 
@@ -3212,7 +3286,7 @@ select.field-input {
 
   .settings-tabs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(7.5rem, 100%), 1fr));
   }
 }
 
@@ -3245,7 +3319,7 @@ select.field-input {
   color: #e2e8f0;
   border-radius: var(--radius-md);
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   line-height: 1.55;
   overflow: auto;
   flex: 1 1 auto;
@@ -3277,7 +3351,7 @@ select.field-input {
 
 .pin-display {
   font-family: var(--font-mono);
-  font-size: 24px;
+  font-size: calc(24 * var(--px));
   font-weight: 750;
   letter-spacing: 0.2em;
 }
@@ -3306,7 +3380,7 @@ select.field-input {
   background: var(--warning-soft);
   border: 1px solid var(--warning);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   word-break: break-all;
 }
 
@@ -3355,7 +3429,7 @@ select.field-input {
   min-height: 52px;
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 22px;
+  font-size: calc(22 * var(--px));
   letter-spacing: 0.22em;
   padding: 10px 14px;
 }
@@ -3389,7 +3463,7 @@ select.field-input {
   color: #f8fafc;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: var(--shadow-md);
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .toast-action-btn {
@@ -3400,7 +3474,7 @@ select.field-input {
   background: var(--accent);
   color: #ffffff;
   font-weight: 700;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   flex-shrink: 0;
 }
 

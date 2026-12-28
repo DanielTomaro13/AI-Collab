@@ -1,0 +1,277 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+import path from 'node:path';
+import { emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
+
+const TINY_PNG = path.resolve('tests/e2e/fixtures/tiny.png');
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
+const isApi = (url: URL) => url.pathname.startsWith('/api/');
+
+async function send(page: Page, text: string): Promise<void> {
+  await composer(page).fill(text);
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+}
+
+/** Asks on the real server, waits for the answer and names the conversation after the question. */
+async function ask(page: Page, text: string): Promise<string> {
+  await page.goto('/');
+  await send(page, text);
+  await expect(page.locator('.message-card-footer')).toBeVisible();
+  await expect(composer(page)).toBeVisible();
+  const id = new URL(page.url()).pathname.replace('/t/', '');
+  await page.request.patch(`/api/threads/${id}`, { data: { title: text } });
+  return id;
+}
+
+async function openDrawer(page: Page) {
+  await page.getByRole('button', { name: 'Open conversations' }).click();
+  return page.locator('.thread-drawer');
+}
+
+async function openConversation(page: Page, text: string): Promise<void> {
+  await (await openDrawer(page)).locator('.thread-item', { hasText: text }).first().click();
+  await expect(page.locator('.user-bubble').first()).toContainText(text);
+}
+
+/** Lets the server do the work but never delivers its answer. */
+async function loseAnswer(route: Route): Promise<void> {
+  await route.fetch();
+  await route.abort('connectionreset');
+}
+
+test.describe('Sending', () => {
+  test('a message on its way does not touch the conversation opened meanwhile', async ({ page }) => {
+    await ask(page, 'Where do pears grow');
+    await ask(page, 'Where do apples grow');
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/threads/*/runs', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await send(page, 'And plums');
+    await openConversation(page, 'Where do pears grow');
+    await composer(page).fill('Half a thought');
+    const answered = page.waitForResponse('**/api/threads/*/runs');
+    release();
+    await answered;
+    await page.waitForTimeout(300);
+    await expect(composer(page)).toHaveValue('Half a thought');
+    await expect(page.locator('.user-bubble')).toHaveCount(1);
+    await openConversation(page, 'Where do apples grow');
+    await expect(page.locator('.user-bubble')).toHaveCount(2);
+    await expect(composer(page)).toHaveValue('');
+  });
+
+  test('the box is free while a message is on its way, and nothing is lost if it fails', async ({
+    page,
+  }) => {
+    await ask(page, 'Where do apples grow');
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/threads/*/runs', async (route) => {
+      await held;
+      await route.fulfill({ status: 500, json: { error: { code: 'INTERNAL_ERROR', message: 'It broke.' } } });
+    });
+    await send(page, 'And plums');
+    await expect(composer(page)).toHaveValue('');
+    await composer(page).fill('And cherries');
+    release();
+    await expect(page.getByText('It broke.')).toBeVisible();
+    await expect(composer(page)).toHaveValue('And plums\n\nAnd cherries');
+  });
+
+  test('a message whose reply was lost is sent again without a second answer', async ({ page }) => {
+    await page.goto('/');
+    let tries = 0;
+    await page.route('**/api/threads/*/runs', async (route) => {
+      tries += 1;
+      if (tries === 1) await loseAnswer(route);
+      else await route.continue();
+    });
+    await send(page, 'Only once please');
+    await expect.poll(() => tries).toBe(2);
+    await expect(page.locator('.message-card-footer')).toHaveCount(1);
+    await expect(composer(page)).toHaveValue('');
+    await page.reload();
+    await expect(page.locator('.user-bubble')).toHaveCount(1);
+  });
+
+  test('the dots follow when no agent was ready after all', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.readiness-pill .chip-status-dot.ready').first()).toBeVisible();
+    await page.route('**/api/threads/*/runs', (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: { code: 'PROVIDER_UNAVAILABLE', message: 'No agent is ready.' } },
+      }),
+    );
+    await page.route('**/api/providers/health', async (route) => {
+      const { providers } = (await (await route.fetch()).json()) as { providers: object[] };
+      await route.fulfill({ json: { providers: providers.map((p) => ({ ...p, ready: false })) } });
+    });
+    await send(page, 'Hello');
+    await expect(page.locator('.composer-provider-warning')).toContainText('No agent is ready.');
+    await expect(composer(page)).toHaveValue('Hello');
+  });
+
+  test('a picture waits in the conversation it was added to', async ({ page }) => {
+    await ask(page, 'Where do pears grow');
+    await ask(page, 'Where do apples grow');
+    await page.locator('input.hidden-file-input').setInputFiles(TINY_PNG);
+    await expect(page.locator('.attachment-chip')).toBeVisible();
+    await openConversation(page, 'Where do pears grow');
+    await expect(page.locator('.attachment-chip')).toHaveCount(0);
+    await openConversation(page, 'Where do apples grow');
+    await expect(page.locator('.attachment-chip')).toBeVisible();
+  });
+});
+
+test.describe('Deleting', () => {
+  const row = (page: Page, text: string) => page.locator('.thread-item', { hasText: text });
+
+  async function remove(page: Page, text: string): Promise<void> {
+    await row(page, text).getByRole('button', { name: 'Delete conversation' }).click();
+    await expect(row(page, text)).toHaveCount(0);
+  }
+
+  test('a deleted conversation stays away, and Undo brings it back once', async ({ page }) => {
+    const text = `Forget this ${Date.now()}`;
+    await ask(page, text);
+    await openDrawer(page);
+    await remove(page, text);
+    const listed = page.waitForResponse('**/api/threads');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await listed;
+    await page.waitForTimeout(200);
+    await expect(row(page, text)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(row(page, text)).toHaveCount(1);
+  });
+
+  test('closing the app does not bring a deleted conversation back', async ({ page, request }) => {
+    const text = `Forget that ${Date.now()}`;
+    const id = await ask(page, text);
+    await openDrawer(page);
+    await remove(page, text);
+    await page.goto('about:blank');
+    await expect.poll(async () => (await request.get(`/api/threads/${id}`)).status()).toBe(404);
+  });
+});
+
+test.describe('Room Brief', () => {
+  const box = (page: Page) => page.getByRole('textbox', { name: 'Room Brief' });
+  const open = (page: Page) => page.getByRole('button', { name: 'Open Room Brief' }).click();
+
+  test('text that could not be saved is still there', async ({ page }) => {
+    await ask(page, 'Where do apples grow');
+    await open(page);
+    await box(page).fill('Only organic apples');
+    await page.route('**/api/threads/*/brief', (route) => route.abort());
+    await page.getByRole('button', { name: 'Save Brief' }).click();
+    await expect(page.getByText(/Could not reach your Mac/)).toBeVisible();
+    await expect(box(page)).toHaveValue('Only organic apples');
+
+    await page.keyboard.press('Escape');
+    await expect(box(page)).toBeHidden();
+    await page.reload();
+    await open(page);
+    await expect(box(page)).toHaveValue('Only organic apples');
+    await expect(page.getByText('Not saved yet.')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await open(page);
+    await expect(box(page)).toHaveValue('');
+  });
+
+  test('undoing an addition only concerns the conversation it was made in', async ({ page }) => {
+    await ask(page, 'Where do pears grow');
+    await ask(page, 'Where do apples grow');
+    await open(page);
+    await box(page).fill('Only organic apples');
+    await page.getByRole('button', { name: 'Save Brief' }).click();
+    await expect(box(page)).toBeHidden();
+    await openConversation(page, 'Where do pears grow');
+    await open(page);
+    await expect(page.getByRole('button', { name: 'Undo the last addition' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await openConversation(page, 'Where do apples grow');
+    await open(page);
+    await page.getByRole('button', { name: 'Undo the last addition' }).click();
+    await expect(box(page)).toHaveValue('');
+  });
+});
+
+test.describe('Without the Mac', () => {
+  test('a Mac that never answers does not keep the saved conversations away', async ({ page }) => {
+    await ask(page, 'Something to read on the train');
+    await expect(page.locator('.message-card .markdown-body')).toContainText('Claude');
+    await page.route(isApi, () => new Promise(() => {}));
+    await page.reload();
+    await expect(page.locator('.user-bubble')).toContainText('on the train', { timeout: 5000 });
+    // The answer came after the conversation was opened, and is here as well.
+    await expect(page.locator('.message-card .markdown-body')).toContainText('Claude');
+    await expect(page.getByRole('button', { name: 'Stop the answer' })).toHaveCount(0);
+    await expect(page.locator('.status-banner')).toContainText('Your Mac cannot be reached', {
+      timeout: 12_000,
+    });
+    await composer(page).fill('For later');
+    await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
+    await page.unroute(isApi);
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.locator('.status-banner')).toHaveCount(0);
+    await expect(composer(page)).toHaveValue('For later');
+    await expect(page.getByRole('button', { name: 'Send prompt' })).toBeEnabled();
+  });
+
+  test('a device that was signed out shows the sign-in and keeps no conversations', async ({
+    page,
+  }) => {
+    const id = await ask(page, 'Not for everyone');
+    await page.goto('/');
+    await expect(composer(page)).toBeVisible();
+    await composer(page).fill('Still my text');
+    await page.route(isApi, (route) =>
+      new URL(route.request().url()).pathname === '/api/auth/status'
+        ? route.fulfill({ json: { authenticated: false } })
+        : route.fulfill({
+            status: 401,
+            json: { error: { code: 'AUTH_UNPAIRED', message: 'Pair this device first.' } },
+          }),
+    );
+    await openDrawer(page);
+    await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
+
+    await page.unroute(isApi);
+    await page.route(isApi, (route) => route.abort());
+    await page.goto(`/t/${id}`);
+    await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
+    await expect(page.getByText('Not for everyone')).toHaveCount(0);
+
+    await page.unroute(isApi);
+    await page.goto('/');
+    await expect(composer(page)).toHaveValue('Still my text');
+  });
+
+  test('loading again starts a new stream where the loaded text ends', async ({ page }) => {
+    const answer = (content: string, status: 'streaming' | 'completed') =>
+      fakeMessage({ id: 'answer', content, status });
+    const conversation = teamConversation({
+      runs: [fakeRun({ mode: 'parallel', selectedAgents: ['claude'] })],
+      messages: [answer('Start', 'streaming')],
+    });
+    await openFake(page, conversation);
+    await expect(page.getByText('Start', { exact: true })).toBeVisible();
+    await emit(page, 'message.delta', { messageId: 'answer', text: ' and more' });
+    await expect(page.getByText('Start and more')).toBeVisible();
+
+    // The server lost track of what this page knows, so the page loads everything again.
+    const stream = await page.evaluateHandle(() => (window as unknown as { __events: object }).__events);
+    const isSame = () =>
+      page.evaluate((old) => (window as unknown as { __events: object }).__events === old, stream);
+    conversation.messages = [answer('Start and more, complete', 'streaming')];
+    await emit(page, 'sync_required', {});
+    await expect(page.getByText('Start and more, complete')).toBeVisible();
+    await expect.poll(isSame).toBe(false);
+    await emit(page, 'message.delta', { messageId: 'answer', text: ' at last' });
+    await expect(page.getByText('Start and more, complete at last')).toBeVisible();
+  });
+});

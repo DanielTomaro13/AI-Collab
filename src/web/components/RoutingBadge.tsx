@@ -44,7 +44,7 @@ export function RoutingBadge({
           disabled={escalating}
           onClick={() => onEscalate?.(run.id)}
         >
-          {escalating ? 'Asking the team…' : 'Escalate to Team →'}
+          {escalating ? 'Asking the team…' : 'Ask the whole team →'}
         </button>
       )}
       {showEscalateHint && (

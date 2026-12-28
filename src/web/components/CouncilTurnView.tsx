@@ -17,8 +17,10 @@ import {
 import { AgentMark } from './AgentMark.js';
 import { ChevronIcon } from './Icons.js';
 import { collectCitations } from '../lib/access.js';
+import { readPeers } from '../lib/council.js';
 import { useNow } from '../lib/hooks.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
+import { TabStrip } from './Choices.js';
 import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
@@ -89,6 +91,11 @@ export function CouncilTurnView({
     return { r1Messages: r1, critiqueMessages: critiques, synthesisMessage: synth };
   }, [messages]);
 
+  const describeCritique = (msg: MessageRecord) => {
+    const names = Object.values(readPeers(msg, messages, rounds)).map((id) => AGENT_META[id].name);
+    return names.length > 0 ? `Checks ${joinNames(names, 'and')}` : 'Critique';
+  };
+
   const synthesisVerdict = useMemo(
     () => parseSynthesisVerdict(synthesisMessage?.parsedVerdictJson),
     [synthesisMessage?.parsedVerdictJson]
@@ -143,7 +150,112 @@ export function CouncilTurnView({
       ? AGENT_META[run.moderatorAgent].name
       : 'Moderator';
 
+  // Asked for one more round, the answer so far stays above it.
+  const answerFirst =
+    !active ||
+    critiqueMessages.some((m) => synthesisMessage && m.createdAt > synthesisMessage.createdAt);
   const showTier3 = active || debateExpanded || !synthesisMessage;
+
+  /** The verdict, the answer, and only then what is left to decide. */
+  const answerTier =
+    synthesisMessage && (
+      <div className="cards-stack">
+        {synthesisVerdict && (
+          <VerdictBanner
+            verdict={synthesisVerdict}
+            synthesisContent={visibleText(synthesisMessage)}
+            moderatorLabel={moderatorLabel}
+            onApplyBrief={onApplyBrief}
+            onToast={onToast}
+          />
+        )}
+
+        <MessageCard
+          message={synthesisMessage}
+          providerHealth={
+            synthesisMessage.agentId ? healthMap.get(synthesisMessage.agentId) : undefined
+          }
+          isSynthesis
+          citations={collectCitations(messages)}
+          onExpand={onExpand}
+          onRetry={onRetryMessage}
+          onToggleStar={onToggleStar}
+          onToast={onToast}
+        />
+
+        {synthesisVerdict?.decision_card && (
+          <DecisionCardView
+            messageId={synthesisMessage.id}
+            card={synthesisVerdict.decision_card}
+            disabled={active}
+            onResolve={onResolveDecision}
+          />
+        )}
+      </div>
+    );
+
+  /** What each agent wrote, first the drafts and then what they said about them. */
+  const debateTier =
+    showTier3 && (r1Messages.length > 0 || critiqueMessages.length > 0) && (
+      <div className="cards-stack">
+        {participantAgents.length > 1 && (
+          <TabStrip
+            label="Whose texts to show"
+            look="agents"
+            tabs={[
+              { value: 'all', label: 'All' },
+              ...participantAgents.map((id) => ({
+                value: id,
+                label: (
+                  <>
+                    <AgentMark agentId={id} size={20} />
+                    <span>{AGENT_META[id].name}</span>
+                  </>
+                ),
+              })),
+            ]}
+            value={selectedAgentTab}
+            onChange={setSelectedAgentTab}
+          />
+        )}
+
+        {filterByTab(r1Messages).length > 0 && (
+          <div className="cards-stack answers-grid">
+            {filterByTab(r1Messages).map((msg) => (
+              <MessageCard
+                key={msg.id}
+                message={msg}
+                roleOverride="Draft"
+                providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
+                onExpand={onExpand}
+                onRetry={onRetryMessage}
+                onCancelAgent={onCancelAgent}
+                onToggleStar={onToggleStar}
+                onToast={onToast}
+              />
+            ))}
+          </div>
+        )}
+
+        {filterByTab(critiqueMessages).length > 0 && (
+          <div className="cards-stack answers-grid">
+            {filterByTab(critiqueMessages).map((msg) => (
+              <MessageCard
+                key={msg.id}
+                message={msg}
+                roleOverride={describeCritique(msg)}
+                providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
+                onExpand={onExpand}
+                onRetry={onRetryMessage}
+                onCancelAgent={onCancelAgent}
+                onToggleStar={onToggleStar}
+                onToast={onToast}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
 
   return (
     <div className="cards-stack">
@@ -209,42 +321,7 @@ export function CouncilTurnView({
         </div>
       )}
 
-      {/* TIER 1: Synthesis-First Verdict Banner + Decision Card + Synthesis Prose */}
-      {synthesisMessage && (
-        <div className="cards-stack">
-          {synthesisVerdict && (
-            <VerdictBanner
-              verdict={synthesisVerdict}
-              synthesisContent={visibleText(synthesisMessage)}
-              moderatorLabel={moderatorLabel}
-              onApplyBrief={onApplyBrief}
-              onToast={onToast}
-            />
-          )}
-
-          {synthesisVerdict?.decision_card && (
-            <DecisionCardView
-              messageId={synthesisMessage.id}
-              card={synthesisVerdict.decision_card}
-              disabled={active}
-              onResolve={onResolveDecision}
-            />
-          )}
-
-          <MessageCard
-            message={synthesisMessage}
-            providerHealth={
-              synthesisMessage.agentId ? healthMap.get(synthesisMessage.agentId) : undefined
-            }
-            isSynthesis
-            citations={collectCitations(messages)}
-            onExpand={onExpand}
-            onRetry={onRetryMessage}
-            onToggleStar={onToggleStar}
-            onToast={onToast}
-          />
-        </div>
-      )}
+      {answerFirst && answerTier}
 
       {/* Manual Synthesis fallback button if council finished/failed without synthesis */}
       {!active && !synthesisMessage && r1CompletedCount >= 1 && (
@@ -279,73 +356,10 @@ export function CouncilTurnView({
         <RunWorkSection run={run} messages={messages} onExpand={onExpand} />
       )}
 
-      {/* TIER 3: Segmented Agent Tabs + R1 Drafts & R2 Critiques */}
-      {showTier3 && (r1Messages.length > 0 || critiqueMessages.length > 0) && (
-        <div className={debateExpanded ? 'cards-stack' : 'cards-stack collapsed-tier'}>
-          {participantAgents.length > 1 && (
-            <div className="agent-tabs" role="tablist" aria-label="Whose texts to show">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedAgentTab === 'all'}
-                className={selectedAgentTab === 'all' ? 'agent-tab-btn active' : 'agent-tab-btn'}
-                onClick={() => setSelectedAgentTab('all')}
-              >
-                All
-              </button>
-              {participantAgents.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedAgentTab === id}
-                  className={selectedAgentTab === id ? 'agent-tab-btn active' : 'agent-tab-btn'}
-                  onClick={() => setSelectedAgentTab(id)}
-                >
-                  <AgentMark agentId={id} size={20} />
-                  <span>{AGENT_META[id].name}</span>
-                </button>
-              ))}
-            </div>
-          )}
+      {debateTier}
 
-          {filterByTab(critiqueMessages).length > 0 && (
-            <div className="cards-stack">
-              {filterByTab(critiqueMessages).map((msg) => (
-                <MessageCard
-                  key={msg.id}
-                  message={msg}
-                  roleOverride="Critique"
-                  providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
-                  onExpand={onExpand}
-                  onRetry={onRetryMessage}
-                  onCancelAgent={onCancelAgent}
-                  onToggleStar={onToggleStar}
-                  onToast={onToast}
-                />
-              ))}
-            </div>
-          )}
-
-          {filterByTab(r1Messages).length > 0 && (
-            <div className="cards-stack">
-              {filterByTab(r1Messages).map((msg) => (
-                <MessageCard
-                  key={msg.id}
-                  message={msg}
-                  roleOverride="Draft"
-                  providerHealth={msg.agentId ? healthMap.get(msg.agentId) : undefined}
-                  onExpand={onExpand}
-                  onRetry={onRetryMessage}
-                  onCancelAgent={onCancelAgent}
-                  onToggleStar={onToggleStar}
-                  onToast={onToast}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {/* While they work, everything stands in the order it is written */}
+      {!answerFirst && answerTier}
 
       {(active || !synthesisMessage) && (
         <WorkStrip run={run} messages={messages} onExpand={onExpand} />

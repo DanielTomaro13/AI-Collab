@@ -12,6 +12,7 @@ import {
   joinNames,
   listAvailableAgents,
 } from '../lib/format.js';
+import { TabStrip } from './Choices.js';
 import { findOpener } from '../lib/hooks.js';
 import {
   CloseIcon,
@@ -194,27 +195,18 @@ export function ThreadDrawer({
             </select>
           )}
 
-          <div className="segmented-control" role="tablist" aria-label="Which conversations to show">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === 'all'}
-              className={filter === 'all' ? 'segmented-btn active' : 'segmented-btn'}
-              onClick={() => setFilter('all')}
-            >
-              All ({threads.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === 'active'}
-              className={filter === 'active' ? 'segmented-btn active' : 'segmented-btn'}
-              onClick={() => setFilter('active')}
-            >
-              Active or new
-              {attention.length > 0 ? ` (${attention.length})` : ''}
-            </button>
-          </div>
+          <TabStrip
+            label="Which conversations to show"
+            tabs={[
+              { value: 'all', label: `All (${threads.length})` },
+              {
+                value: 'active',
+                label: `Active or new${attention.length > 0 ? ` (${attention.length})` : ''}`,
+              },
+            ]}
+            value={filter}
+            onChange={setFilter}
+          />
         </div>
 
         <div className="drawer-list" role="list">
@@ -238,7 +230,7 @@ export function ThreadDrawer({
                     return (
                       <span key={id} className="readiness-pill">
                         <span className={`chip-status-dot ${badge.statusClass}`} />
-                        <span>{AGENT_META[id].shortName}</span>
+                        <span>{AGENT_META[id].name}</span>
                       </span>
                     );
                   })}

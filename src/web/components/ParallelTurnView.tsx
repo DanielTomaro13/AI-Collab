@@ -7,6 +7,7 @@ import type {
 } from '../../shared/types.js';
 import { AGENT_META, isRunActive, listAvailableAgents } from '../lib/format.js';
 import { AgentMark } from './AgentMark.js';
+import { TabStrip } from './Choices.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { RoutingBadge } from './RoutingBadge.js';
@@ -85,30 +86,24 @@ export function ParallelTurnView({
       />
 
       {participatingAgents.length > 1 && (
-        <div className="agent-tabs" role="tablist" aria-label="Whose answers to show">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedTab === 'all'}
-            className={selectedTab === 'all' ? 'agent-tab-btn active' : 'agent-tab-btn'}
-            onClick={() => setSelectedTab('all')}
-          >
-            All ({answers.length})
-          </button>
-          {participatingAgents.map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={selectedTab === id}
-              className={selectedTab === id ? 'agent-tab-btn active' : 'agent-tab-btn'}
-              onClick={() => setSelectedTab(id)}
-            >
-              <AgentMark agentId={id} size={20} />
-              <span>{AGENT_META[id].name}</span>
-            </button>
-          ))}
-        </div>
+        <TabStrip
+          label="Whose answers to show"
+          look="agents"
+          tabs={[
+            { value: 'all', label: `All (${answers.length})` },
+            ...participatingAgents.map((id) => ({
+              value: id,
+              label: (
+                <>
+                  <AgentMark agentId={id} size={20} />
+                  <span>{AGENT_META[id].name}</span>
+                </>
+              ),
+            })),
+          ]}
+          value={selectedTab}
+          onChange={setSelectedTab}
+        />
       )}
 
       <div className={visibleMessages.length > 1 ? 'cards-stack answers-grid' : 'cards-stack'}>

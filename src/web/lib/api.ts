@@ -59,9 +59,34 @@ export function generateIdempotencyKey(): string {
   return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }
 
+/** A sleeping Mac does not refuse a request, it just never answers. */
+const READ_TIMEOUT_MS = 8_000;
+const CHANGE_TIMEOUT_MS = 30_000;
+/** For requests that ask the programs on the Mac before they answer. */
+const SLOW_TIMEOUT_MS = 60_000;
+
+let authLostListener: (() => void) | null = null;
+
+/** Called when the Mac no longer knows this device: it was signed out there, or its time was up. */
+export function onAuthLost(listener: () => void): () => void {
+  authLostListener = listener;
+  return () => {
+    if (authLostListener === listener) authLostListener = null;
+  };
+}
+
+function unreachable(): ApiClientError {
+  return new ApiClientError({
+    code: 'NETWORK_ERROR',
+    message: 'Could not reach your Mac. Check the connection, then try again.',
+    status: 0,
+    retryable: true,
+  });
+}
+
 async function apiFetch<T>(
   path: string,
-  init: RequestInit = {}
+  { timeoutMs, ...init }: RequestInit & { timeoutMs?: number } = {}
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {
@@ -69,29 +94,36 @@ async function apiFetch<T>(
   }
   headers.set('Accept', 'application/json');
 
+  const isRead = (init.method ?? 'GET') === 'GET';
+  const controller = new AbortController();
+  const waitUpTo = (ms: number) => window.setTimeout(() => controller.abort(), ms);
+  let timer = waitUpTo(timeoutMs ?? (isRead ? READ_TIMEOUT_MS : CHANGE_TIMEOUT_MS));
+
   let res: Response;
+  let isJson = false;
+  let body: unknown;
   try {
     res = await fetch(path, {
       ...init,
       headers,
       credentials: 'same-origin',
+      signal: controller.signal,
     });
+    // The Mac has answered. What follows can be long on a slow connection.
+    window.clearTimeout(timer);
+    timer = waitUpTo(SLOW_TIMEOUT_MS);
+    isJson = (res.headers.get('content-type') || '').includes('application/json');
+    body = res.status === 204 ? undefined : isJson ? await res.json() : await res.text();
   } catch {
-    throw new ApiClientError({
-      code: 'NETWORK_ERROR',
-      message: 'Could not reach your Mac. Check the connection, then try again.',
-      status: 0,
-      retryable: true,
-    });
+    throw unreachable();
+  } finally {
+    window.clearTimeout(timer);
   }
 
-  if (res.status === 204) {
-    return undefined as unknown as T;
-  }
+  // Tailscale answers in place of the app when the app is not running.
+  if (res.status >= 502 && res.status <= 504 && !isJson) throw unreachable();
 
-  const contentType = res.headers.get('content-type') || '';
-  const isJson = contentType.includes('application/json');
-  const body = isJson ? await res.json().catch(() => null) : await res.text().catch(() => '');
+  if (res.status === 401 && !path.startsWith('/api/auth/')) authLostListener?.();
 
   if (!res.ok) {
     const env = (body && typeof body === 'object' ? body : null) as
@@ -223,6 +255,7 @@ export const api = {
     const res = await apiFetch<{ health: ProviderHealth }>(`/api/providers/${provider}/reset`, {
       method: 'POST',
       body: JSON.stringify({}),
+      timeoutMs: SLOW_TIMEOUT_MS,
     });
     return res.health;
   },
@@ -243,7 +276,10 @@ export const api = {
 
   /** `refresh` asks the providers' own programs, which can take a few seconds. */
   async getUsage(refresh = false): Promise<UsageOverview> {
-    const res = await apiFetch<Partial<UsageOverview>>(`/api/usage${refresh ? '?refresh=1' : ''}`);
+    const res = await apiFetch<Partial<UsageOverview>>(
+      `/api/usage${refresh ? '?refresh=1' : ''}`,
+      refresh ? { timeoutMs: SLOW_TIMEOUT_MS } : {}
+    );
     return { providers: res.providers ?? [] };
   },
 
@@ -365,8 +401,12 @@ export const api = {
     return 'thread' in res ? res.thread : res;
   },
 
-  deleteThread(threadId: string): Promise<{ ok: boolean }> {
-    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}`, { method: 'DELETE' });
+  /** `keepalive` lets the request finish while the page is being closed. */
+  deleteThread(threadId: string, keepalive = false): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: 'DELETE',
+      keepalive,
+    });
   },
 
   markThreadRead(threadId: string, lastReadSeq: number): Promise<{ ok: boolean }> {
@@ -413,6 +453,8 @@ export const api = {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(input),
+      // Pictures take their time on a phone connection.
+      ...(input.attachments?.length ? { timeoutMs: SLOW_TIMEOUT_MS } : {}),
     });
   },
 
@@ -620,6 +662,29 @@ export interface ThreadEventStreamOptions {
 
 const STALE_THRESHOLD_MS = 35_000;
 const VISIBILITY_STALE_MS = 20_000;
+const CONNECT_TIMEOUT_MS = 8_000;
+/** Longer than the pause between two heartbeats, for a relay that holds back an empty stream. */
+const PATIENT_CONNECT_TIMEOUT_MS = 20_000;
+const PROBE_TIMEOUT_MS = 4_500;
+
+/** What is behind a lost stream: a hiccup, a Mac that does not answer, or a device it signed out. */
+async function probeServer(): Promise<'ok' | 'unreachable' | 'signed-out'> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  const ask = (path: string) =>
+    fetch(path, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' });
+  try {
+    if (!(await ask('/api/health')).ok) return 'unreachable';
+    const auth = await ask('/api/auth/status');
+    if (auth.status === 403) return 'signed-out';
+    const status = auth.ok ? ((await auth.json()) as Partial<AuthStatusResponse>) : null;
+    return status?.authenticated === false ? 'signed-out' : 'ok';
+  } catch {
+    return 'unreachable';
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 export class ThreadEventStream {
   private readonly threadId: string;
@@ -628,6 +693,8 @@ export class ThreadEventStream {
   private source: EventSource | null = null;
   private closed = false;
   private reconnectTimer: number | null = null;
+  private connectTimer: number | null = null;
+  private connectTimeoutMs = CONNECT_TIMEOUT_MS;
   private stalenessTimer: number | null = null;
   private retryDelayMs = 1000;
   private state: ConnectionState = 'reconnecting';
@@ -642,23 +709,10 @@ export class ThreadEventStream {
     this.startStalenessMonitor();
   }
 
-  public updateSeq(seq: number): void {
-    if (seq > this.lastSeq) {
-      this.lastSeq = seq;
-    }
-  }
-
-  public getLastSeq(): number {
-    return this.lastSeq;
-  }
-
   public close(): void {
     this.closed = true;
     this.unbindLifecycle();
-    if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.clearTimers();
     if (this.stalenessTimer !== null) {
       window.clearInterval(this.stalenessTimer);
       this.stalenessTimer = null;
@@ -667,6 +721,13 @@ export class ThreadEventStream {
       this.source.close();
       this.source = null;
     }
+  }
+
+  private clearTimers(): void {
+    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+    if (this.connectTimer !== null) window.clearTimeout(this.connectTimer);
+    this.reconnectTimer = null;
+    this.connectTimer = null;
   }
 
   private setState(next: ConnectionState): void {
@@ -678,6 +739,7 @@ export class ThreadEventStream {
 
   private connect(): void {
     if (this.closed) return;
+    this.clearTimers();
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.setState('offline');
       return;
@@ -688,13 +750,27 @@ export class ThreadEventStream {
       this.source = null;
     }
 
-    this.setState('reconnecting');
+    // A Mac that did not answer stays "not reachable" until it does. Every new try would
+    // otherwise make the message on screen jump between the two.
+    if (this.state !== 'unreachable') this.setState('reconnecting');
     const url = `/api/threads/${encodeURIComponent(this.threadId)}/events?afterSeq=${this.lastSeq}`;
     const es = new EventSource(url, { withCredentials: true });
     this.source = es;
 
+    const drop = () => {
+      if (this.closed || this.source !== es) return;
+      es.close();
+      this.source = null;
+      void this.handleDisconnect();
+    };
+
+    // Safari can leave a request to a sleeping Mac open for minutes without an error.
+    this.connectTimer = window.setTimeout(drop, this.connectTimeoutMs);
+
     es.onopen = () => {
       if (this.closed || this.source !== es) return;
+      if (this.connectTimer !== null) window.clearTimeout(this.connectTimer);
+      this.connectTimer = null;
       this.lastEventAt = Date.now();
       this.retryDelayMs = 1000;
       this.setState('connected');
@@ -767,12 +843,7 @@ export class ThreadEventStream {
       if (this.state !== 'connected') this.setState('connected');
     });
 
-    es.onerror = () => {
-      if (this.closed || this.source !== es) return;
-      es.close();
-      this.source = null;
-      void this.handleDisconnect();
-    };
+    es.onerror = drop;
   }
 
   private async handleDisconnect(): Promise<void> {
@@ -783,29 +854,23 @@ export class ThreadEventStream {
       return;
     }
 
-    this.setState('reconnecting');
+    if (this.state !== 'unreachable') this.setState('reconnecting');
 
-    // Probe /api/health to distinguish Mac unreachable vs transient SSE drop
-    try {
-      const controller = new AbortController();
-      const t = window.setTimeout(() => controller.abort(), 4500);
-      const res = await fetch('/api/health', {
-        signal: controller.signal,
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
-      window.clearTimeout(t);
-      if (!res.ok) {
-        this.setState('unreachable');
-      }
-    } catch {
+    const found = await probeServer();
+    // Waking up may have opened a new stream in the meantime.
+    if (this.closed || this.source) return;
+    if (found === 'signed-out') {
+      this.close();
+      authLostListener?.();
+      return;
+    }
+    if (found === 'unreachable') {
       this.setState(navigator.onLine === false ? 'offline' : 'unreachable');
     }
 
-    if (this.closed) return;
-    if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
-    }
+    this.connectTimeoutMs = found === 'ok' ? PATIENT_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
+
+    this.clearTimers();
     const delay = this.retryDelayMs;
     this.retryDelayMs = Math.min(12_000, Math.round(this.retryDelayMs * 1.6));
     this.reconnectTimer = window.setTimeout(() => {

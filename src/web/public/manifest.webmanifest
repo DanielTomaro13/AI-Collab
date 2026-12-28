@@ -36,9 +36,9 @@
   ],
   "shortcuts": [
     {
-      "name": "New Council",
-      "short_name": "Council",
-      "description": "The agents work out one answer together",
+      "name": "Work It Out",
+      "short_name": "Work It Out",
+      "description": "They write apart, check each other and settle on one answer",
       "url": "/?preset=council",
       "icons": [
         {
@@ -49,9 +49,9 @@
       ]
     },
     {
-      "name": "Ask Everyone",
-      "short_name": "Everyone",
-      "description": "Ask all agents and compare their answers",
+      "name": "Ask Selected",
+      "short_name": "Ask Selected",
+      "description": "Everyone you pick answers, and you compare",
       "url": "/?preset=all3",
       "icons": [
         {

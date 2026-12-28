@@ -97,6 +97,20 @@ export function visibleText(message: Pick<MessageRecord, 'kind' | 'content' | 's
 
 export { countWords };
 
+/** Puts the names of the agents where a critique says `proposal_A`, but not inside of code. */
+export function namePeers(text: string, names: Record<string, string>): string {
+  const nameOf = (letter: string) => names[`proposal_${letter}`] ?? `Proposal ${letter}`;
+  return text
+    .replace(/`[Pp]roposal[_ ]([A-Z])`/g, (_, letter: string) => nameOf(letter))
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part.replace(/\b[Pp]roposal[_ ]([A-Z])\b/g, (_, letter: string) => nameOf(letter))
+    )
+    .join('');
+}
+
 /** An error message without the JSON some programs put into it; the sentence inside is kept. */
 export function plainDetail(detail: string | null | undefined): string | null {
   if (!detail) return null;

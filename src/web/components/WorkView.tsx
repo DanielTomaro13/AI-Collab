@@ -109,7 +109,7 @@ function summarize(amounts: readonly AgentAmount[]): string {
   const active = amounts.filter((a) => a.workingMs > 0);
   if (active.length === 0) return 'Nobody has started yet';
   return active
-    .map((a) => `${AGENT_META[a.agentId].shortName} ${formatSpan(a.workingMs)}`)
+    .map((a) => `${AGENT_META[a.agentId].name} ${formatSpan(a.workingMs)}`)
     // Breaks between two agents only
     .map((text) => text.replaceAll(' ', '\u00a0'))
     .join(' · ');

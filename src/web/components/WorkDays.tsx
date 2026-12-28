@@ -135,7 +135,7 @@ function DayTable({ days, agents }: { days: Day[]; agents: ProviderId[] }) {
           <th scope="col">All</th>
           {agents.map((id) => (
             <th key={id} scope="col">
-              {AGENT_META[id].shortName}
+              {AGENT_META[id].name}
             </th>
           ))}
         </tr>

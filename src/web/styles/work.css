@@ -98,7 +98,7 @@
 
 /* One line less for each agent where the sentence is short */
 .work-timeline.inline .team-agent-row-step {
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -177,7 +177,7 @@
 .work-bar-label {
   display: none;
   padding: 0 6px;
-  font-size: 11px;
+  font-size: calc(11 * var(--px-bar));
   font-weight: 700;
   line-height: 1;
   white-space: nowrap;
@@ -223,7 +223,7 @@
   position: relative;
   height: 17px;
   margin: 2px 4px 0;
-  font-size: 11px;
+  font-size: calc(11 * var(--px-bar));
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
@@ -250,7 +250,7 @@
 
 .work-note {
   margin: 4px 4px 0;
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   line-height: 1.4;
   color: var(--text-secondary);
 }
@@ -293,7 +293,7 @@
 
 .work-heading {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 700;
 }
 
@@ -330,7 +330,7 @@
 
 .work-sentence {
   margin: 0;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   font-weight: 600;
 }
 
@@ -357,13 +357,13 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   font-variant-numeric: tabular-nums;
 }
 
 .work-amount-share {
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -390,7 +390,7 @@
 .work-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   font-variant-numeric: tabular-nums;
 }
 
@@ -437,7 +437,7 @@
   min-height: 48px;
   padding: 8px 14px;
   border-radius: var(--radius-lg);
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   text-align: left;
 }
 
@@ -489,13 +489,13 @@
 }
 
 .work-facts dt {
-  font-size: 12px;
+  font-size: calc(12 * var(--px));
   color: var(--text-secondary);
 }
 
 .work-facts dd {
   margin: 0;
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   font-weight: 600;
 }
 
@@ -568,7 +568,7 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--px));
   font-weight: 700;
   line-height: 18px;
   text-align: center;
@@ -609,7 +609,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: calc(15 * var(--px));
   font-weight: 700;
 }
 
@@ -618,7 +618,7 @@
   padding: 14px;
   border-radius: var(--radius-md);
   background: var(--bg-surface-2);
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   color: var(--text-secondary);
 }
 
@@ -676,7 +676,7 @@
 }
 
 .work-needs-you {
-  font-size: 13.5px;
+  font-size: calc(13.5 * var(--px));
   font-weight: 600;
   color: var(--warning-ink);
 }
@@ -717,7 +717,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -752,12 +752,12 @@
   display: flex;
   flex-direction: column;
   min-height: 42px;
-  font-size: 13px;
+  font-size: calc(13 * var(--px));
   color: var(--text-secondary);
 }
 
 .work-readout strong {
-  font-size: 14px;
+  font-size: calc(14 * var(--px));
   color: var(--text-primary);
 }
 
@@ -765,7 +765,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 8px;
-  font-size: 11px;
+  font-size: calc(11 * var(--px));
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   border-radius: var(--radius-sm);
@@ -864,7 +864,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
 }
 
