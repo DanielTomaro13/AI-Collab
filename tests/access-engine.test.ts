@@ -340,11 +340,13 @@ describe('sources travel with the work', () => {
     expect(t.messages(run.id, 'team_converge')[0]!.citations).toHaveLength(3);
   });
 
-  it('puts the links that an answer names first when there are too many', () => {
+  it('lists the links that a final answer names, or as many as fit when it names none', () => {
     const many = Array.from({ length: 40 }, (_, i) => ({ url: `https://example.org/page-${i}` }));
-    const cited = citeAnswer('See https://example.org/page-39 for this.', many.slice(0, 2), many);
-    expect(cited).toHaveLength(MAX_CITATIONS_PER_MESSAGE);
-    expect(cited[0]!.url).toBe('https://example.org/page-39');
+    const own = many.slice(4, 6);
+    expect(citeAnswer('See https://example.org/page-39 for this.', own, many)).toEqual([many[39]]);
+    const unnamed = citeAnswer('No links here.', own, many);
+    expect(unnamed).toHaveLength(MAX_CITATIONS_PER_MESSAGE);
+    expect(unnamed.slice(0, 3)).toEqual([...own, many[0]]);
     expect(uniteCitations([{ url: 'https://a.example' }], [{ url: 'https://a.example', title: 'A' }])).toEqual([
       { url: 'https://a.example', title: 'A' },
     ]);

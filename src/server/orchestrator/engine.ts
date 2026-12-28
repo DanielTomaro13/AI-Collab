@@ -118,6 +118,7 @@ import {
   citeAnswer,
   mixesWebAndFiles,
   uniteCitations,
+  withoutFolderPath,
   withSources,
 } from './turn-sources.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
@@ -3938,6 +3939,12 @@ export class OrchestrationEngine {
         lead,
         participants,
         nonce: planNonce,
+        access: Object.fromEntries(
+          participants.map((id) => {
+            const { access } = this.turnAccess(handle.runId, id, false);
+            return [id, { web: access?.web ?? false, files: Boolean(access?.projectDir) }];
+          }),
+        ),
         allowSolo: handle.routeDecision?.source === 'llm',
       }),
       prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
@@ -5108,6 +5115,7 @@ export class OrchestrationEngine {
     let retryable = false;
     let resetsAtMs: number | undefined;
     let recorder: TurnRecorder | null = null;
+    let folder: { path: string | null; name: string | null } = { path: null, name: null };
     const trailers = TRAILER_MESSAGE_KINDS.has(opts.message.kind) ? new TrailerFilter() : null;
 
     const adapterSpan = opts.tracer.startSpan('adapter.spawn', {
@@ -5138,9 +5146,10 @@ export class OrchestrationEngine {
           this.adapters.hasApiFallback(opts.agentId);
         const overApi = Boolean(opts.forceApiFallback || needsImageApiFallback);
         const { access, projectName } = this.turnAccess(opts.runId, opts.agentId, overApi);
+        folder = { path: access?.projectDir ?? null, name: projectName };
         recorder = new TurnRecorder({
           secretGuardMode: this.config.secretGuardMode,
-          projectDir: access?.projectDir ?? null,
+          projectDir: folder.path,
         });
         const baseRequest: AdapterTurnRequest = {
           runId: opts.runId,
@@ -5298,6 +5307,9 @@ export class OrchestrationEngine {
       opts.signal.removeEventListener('abort', onParentAbort);
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
+
+    content = withoutFolderPath(content, folder.path, folder.name);
+    thinking = withoutFolderPath(thinking, folder.path, folder.name);
 
     // Stopped and failed API calls are billed too. Subscription turns only show their estimate.
     const paidUsd = bill.paidUsd;
