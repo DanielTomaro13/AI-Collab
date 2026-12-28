@@ -10,6 +10,7 @@ import {
   openFake,
   teamConversation,
 } from './fakes.js';
+import { expectSavedOnDevice } from './saved.js';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
 const title = (page: Page) => page.locator('.top-bar-title');
@@ -169,6 +170,7 @@ test.describe('Connection', () => {
 
   test('a page opened without a connection signs in by itself when it is back', async ({ page }) => {
     await ask(page, 'Something to read offline');
+    await expectSavedOnDevice(page);
     const network = (url: URL) => url.pathname.startsWith('/api/');
     await page.route(network, (route) => route.abort());
     await page.reload();
@@ -180,6 +182,16 @@ test.describe('Connection', () => {
     await expect(page.getByRole('button', { name: 'Send prompt' })).toBeVisible();
     await send(page, 'And one more');
     await expect(page.locator('.user-bubble')).toHaveCount(2);
+  });
+
+  test('a conversation of which nothing is saved does not look like a new one', async ({ page }) => {
+    await openFake(page, teamConversation({ runs: [], messages: [], workItems: [] }));
+    await expect(page.getByRole('heading', { name: 'Just ask' })).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.route('**/api/**', (route) => route.abort());
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'This conversation could not be loaded' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Just ask' })).toHaveCount(0);
   });
 });
 

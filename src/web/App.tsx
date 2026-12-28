@@ -1471,6 +1471,8 @@ export function App() {
   useEffect(() => {
     if (!canUseLiveSession || !activeThread || activeThread.id !== activeThreadId) return;
     if (shownThreadIdRef.current !== activeThreadId || staleSnapshotRef.current) return;
+    // Without its messages it would look like a conversation that never began.
+    if (messages.length === 0) return;
     const save = () =>
       void saveCachedThreadSnapshot({
         threadId: activeThread.id,
