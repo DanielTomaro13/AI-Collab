@@ -59,12 +59,13 @@ test('the QR code works once, and revoking signs out a phone that is in use', as
   await composer(page).fill('Not sent yet');
   await server.auth('revoke-all');
   await expect(signIn(page)).toBeVisible();
+  await expect(page.getByText('This device was removed')).toBeVisible();
   await expect(page.getByText('What stays on this phone')).toHaveCount(0);
 
   const { pin } = await offer();
   await page.getByLabel('6-digit PIN').fill(pin);
   await page.getByRole('button', { name: 'Connect' }).click();
-  await expect(composer(page)).toHaveValue('Not sent yet');
+  await expect(composer(page)).toHaveValue('');
 });
 
 test.describe('Notifications', () => {

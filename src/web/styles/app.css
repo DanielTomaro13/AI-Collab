@@ -1585,6 +1585,18 @@ button:disabled {
   gap: 8px;
 }
 
+/* Something the owner should know that is not an error */
+.notice-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: calc(13.5 * var(--px));
+}
+
 .message-card-footer {
   padding: 7px 14px;
   border-top: 1px solid var(--border-subtle);

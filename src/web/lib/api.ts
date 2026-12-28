@@ -152,10 +152,16 @@ async function apiFetch<T>(
 // Response Types
 // ============================================================================
 
+/** Why a device that was signed in is not any more: it was removed, or its time was up. */
+export type AccessEnded = 'revoked' | 'expired' | null;
+
 export interface AuthStatusResponse {
   authenticated: boolean;
+  accessEnded?: AccessEnded;
   /** True when the UI is serving IndexedDB snapshots because the live API is unreachable. */
   offlineCache?: boolean;
+  /** True when the Mac does not answer and nothing is saved here, so nobody knows who this is. */
+  noAnswer?: boolean;
   devNoAuth?: boolean;
   tailscaleUser?: string | null;
   sessionId?: string | null;

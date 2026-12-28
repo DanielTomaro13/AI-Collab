@@ -37,6 +37,7 @@ import {
   api,
   generateIdempotencyKey,
   onAuthLost,
+  type AccessEnded,
   type AuthStatusResponse,
   type ConnectionState,
 } from './lib/api.js';
@@ -591,10 +592,16 @@ export function App() {
       return true;
     };
     /** This device may no longer read the conversations, so the copies on it go as well. */
-    const shutOut = async () => {
+    const shutOut = async (accessEnded: AccessEnded = null) => {
       setThreads([]);
       setServingOfflineCache(false);
-      setAuthStatus({ authenticated: false, offlineCache: false });
+      setAuthStatus({ authenticated: false, offlineCache: false, accessEnded });
+      // Whoever has a device that was removed should find nothing. After its time was up it is most
+      // likely still the owner's, who wants to go on with what they had not sent.
+      if (accessEnded === 'revoked') {
+        clearAllDrafts();
+        setDraft('');
+      }
       await clearCachedConversations();
     };
     const early = window.setTimeout(() => {
@@ -627,7 +634,7 @@ export function App() {
       const status = await api.getAuthStatus();
       answered = true;
       if (status.authenticated) setAuthStatus({ ...status, offlineCache: false });
-      else await shutOut();
+      else await shutOut(status.accessEnded);
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 403) {
         answered = true;
@@ -2177,6 +2184,7 @@ export function App() {
   if (!canViewApp) {
     return (
       <PairingView
+        accessEnded={authStatus?.accessEnded ?? null}
         pairingInProgress={pairingInProgress}
         initialError={pairingError}
         accessDeniedMessage={authAccessError}
