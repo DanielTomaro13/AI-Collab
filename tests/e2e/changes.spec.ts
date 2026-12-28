@@ -238,8 +238,7 @@ test.describe('Changes that agents suggest', () => {
     const fake = await open(page, [file('src/a.js', { seen: true }), file('b.js', { seen: true })]);
     await look(page);
     fake.inTheWay = [{ path: 'src/a.js', why: 'changed_since' }];
-    fake.replace(file('src/a.js', { after: 'both\n', state: 'joined' }));
-    // The page still shows what it had loaded before.
+    fake.meanwhile = file('src/a.js', { after: 'both\n', state: 'joined' });
     await button(sheet(page), 'Apply 2 files').click();
     await button(sheet(page), /^Yes, apply/).click();
     await expect(sheet(page).getByRole('alert')).toHaveText(
@@ -248,6 +247,19 @@ test.describe('Changes that agents suggest', () => {
     await expect(row(page, 'a.js')).toContainText('Both versions are joined.');
     await button(page, 'Go on: file 1 of 2').click();
     await expect(sheet(page)).toContainText('Look at it again.');
+  });
+
+  test('the question is taken back when a file changes before the answer', async ({ page }) => {
+    const fake = await open(page, [file('src/a.js', { seen: true }), file('b.js', { seen: true })]);
+    await look(page);
+    await button(sheet(page), 'Apply 2 files').click();
+    await expect(button(sheet(page), /^Yes, apply/)).toBeVisible();
+    fake.replace(file('src/a.js', { after: 'both\n', state: 'joined' }));
+    await emit(page, 'changes.updated', { files: 2 });
+    await expect(button(sheet(page), /^Yes, apply/)).toHaveCount(0);
+    await expect(sheet(page)).toContainText('1 of 2 files looked at');
+    await expect(button(page, 'Go on: file 1 of 2')).toBeVisible();
+    expect(fake.applied).toEqual([]);
   });
 
   test('a clash can be left out, or asked for again in the message box', async ({ page }) => {
@@ -512,6 +524,7 @@ test.describe('Allowing changes', () => {
     const fake = new FakeChanges([file('a.js')]);
     await fake.serve(page);
     const conversation = fake.conversation();
+    let changedFiles = 1;
     await page.route(/\/api\/threads(\?.*)?$/, (route) =>
       route.fulfill({
         json: {
@@ -522,7 +535,7 @@ test.describe('Allowing changes', () => {
               hasPendingDecision: false,
               unreadCount: 0,
               lastRunId: RUN_ID,
-              changedFiles: 1,
+              changedFiles,
             },
           ],
         },
@@ -532,6 +545,7 @@ test.describe('Allowing changes', () => {
     await button(page, 'Open conversations').click();
     const chipOf = page.locator('.thread-drawer .status-chip', { hasText: 'Check changes' });
     await expect(chipOf).toBeVisible();
+    changedFiles = 0;
     await emit(page, 'changes.updated', { files: 0 });
     await expect(chipOf).toHaveCount(0);
   });

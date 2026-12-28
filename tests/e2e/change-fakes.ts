@@ -46,6 +46,8 @@ export class FakeChanges {
   readonly looks: LookAtChange[] = [];
   /** Answers the next apply or undo with these files in the way. */
   inTheWay: FileProblem[] | null = null;
+  /** Somebody on the Mac changes this file at the moment when that is asked. */
+  meanwhile: FakeFile | null = null;
   private texts = new Map<string, FakeFile>();
 
   constructor(files: FakeFile[], overrides: Partial<ChangeSet> = {}) {
@@ -137,6 +139,7 @@ export class FakeChanges {
     if (this.inTheWay && (what === 'apply' || what === 'undo')) {
       const files = this.inTheWay;
       this.inTheWay = null;
+      if (this.meanwhile) this.replace(this.meanwhile);
       return this.refuse(route, 409, 'CHANGES_OUTDATED', 'Some files are in the way.', files);
     }
     if (what === 'apply') {
