@@ -52,3 +52,30 @@ jobs:
       - name: Run it in the Mac sandbox as well
         if: ${{ !cancelled() }}
         run: AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run tests/real-agy.test.ts
+
+  others:
+    name: Claude, Grok and Codex on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the CLIs
+        run: npm install --global @anthropic-ai/claude-code @xai-official/grok @openai/codex
+
+      - name: Run them in the Mac sandbox against a stand-in for their models
+        run: |
+          AI_COLLAB_REAL_CLAUDE="$(command -v claude)" \
+          AI_COLLAB_REAL_GROK="$(command -v grok)" \
+          AI_COLLAB_REAL_CODEX="$(command -v codex)" \
+          npx vitest run tests/real-clis.test.ts
