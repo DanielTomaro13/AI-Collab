@@ -186,6 +186,8 @@ function buildQueuedSteerMessage(
     estimatedCostUsd: null,
     citations: [],
     activity: [],
+    queuedAt: null,
+    gotPlaceAt: null,
     createdAt: ev.createdAt,
     updatedAt: ev.createdAt,
   };

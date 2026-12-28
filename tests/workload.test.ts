@@ -102,6 +102,8 @@ describe('who did how much', () => {
     /** Milliseconds before now. */
     ago: number;
     took?: number | null;
+    /** How long it waited for a free place. Null while it still waits, or when it never got one. */
+    waited?: number | null;
     run?: string;
     thread?: string;
     content?: string;
@@ -133,6 +135,13 @@ describe('who did how much', () => {
       opts.tokens?.[1] ?? null,
       id,
     );
+    if (opts.waited !== undefined) {
+      repo.db.run(
+        'UPDATE messages SET queued_at = created_at, got_place_at = created_at + ? WHERE id = ?',
+        opts.waited,
+        id,
+      );
+    }
     if (opts.activity !== undefined) {
       repo.db.run(
         'UPDATE messages SET activity_json = ? WHERE id = ?',
@@ -210,6 +219,37 @@ describe('who did how much', () => {
     // The retry is a step of its own.
     addStep({ ago: 10 * MINUTE, took: MINUTE });
     expect(of(today(), 'claude')).toMatchObject({ steps: 4, failed: 3, workingMs: 2 * MINUTE });
+  });
+
+  it('counts from the moment the agent got a free place', () => {
+    addStep({ ago: 30 * MINUTE, waited: 10 * MINUTE, took: 5 * MINUTE });
+    // Runs while the one above waits.
+    addStep({ ago: 25 * MINUTE, took: 2 * MINUTE, kind: 'team_review' });
+    const run = addRun({ status: 'running' });
+    addStep({ ago: 9 * MINUTE, waited: 6 * MINUTE, took: null, status: 'streaming', run });
+    expect(of(today(), 'claude')).toMatchObject({
+      steps: 2,
+      workingMs: 10 * MINUTE,
+      byKind: { part: { workingMs: 8 * MINUTE }, review: { workingMs: 2 * MINUTE } },
+    });
+  });
+
+  it('leaves out steps that wait for a free place or never got one', () => {
+    const run = addRun({ status: 'running' });
+    addStep({ ago: 9 * MINUTE, waited: null, took: null, status: 'streaming', run });
+    addStep({ ago: 8 * MINUTE, waited: null, took: 0, status: 'aborted' });
+    addStep({ ago: 7 * MINUTE, waited: null, took: null, status: 'interrupted' });
+    const overview = today();
+    expect(of(overview, 'claude')).toMatchObject({ steps: 0, failed: 0, workingMs: 0, words: 0, byKind: {} });
+    expect(overview.days[0]!.workingMs).toEqual({});
+  });
+
+  it('counts a wait over midnight on the day of the work', () => {
+    const midnight = dayStarts(1, now)[0]!;
+    // Asked for at 23:50, started at 00:10.
+    addStep({ ago: now - midnight + 10 * MINUTE, waited: 20 * MINUTE, took: 5 * MINUTE });
+    expect(service().getOverview({ days: 7 }).days.slice(-2).map((d) => d.workingMs)).toEqual([{}, { claude: 5 * MINUTE }]);
+    expect(of(today(), 'claude')).toMatchObject({ steps: 1, workingMs: 5 * MINUTE });
   });
 
   it('is not moved by a star or an edit', () => {
@@ -321,6 +361,19 @@ describe('who did how much', () => {
 
       repo.updateWorkItem(budget.id, { status: 'completed' });
       expect(today().now[0]!.steps.find((s) => s.title === 'Marketing')!.waitsFor).toEqual([]);
+    });
+
+    it('tells an agent that waits for a free place from one that works', () => {
+      const run = addRun({ status: 'running', plan, lead: 'claude' });
+      const waits = addStep({ ago: 5 * MINUTE, run, waited: null, took: null, status: 'streaming' });
+      addStep({ ago: 5 * MINUTE, run, agent: 'grok', waited: MINUTE, took: null, status: 'streaming' });
+      const { id } = repo.createWorkItem({
+        runId: run, subtaskId: 's1', title: 'Budget', owner: 'claude', role: 'Planner', instructions: '', status: 'running', messageId: waits,
+      });
+      expect(today().now[0]!.steps.slice(0, 2)).toMatchObject([
+        { agentId: 'claude', title: 'Budget', state: 'queued', startedAt: null, messageId: waits, workItemId: id },
+        { agentId: 'grok', state: 'working', startedAt: now - 4 * MINUTE },
+      ]);
     });
 
     it('lists the steps of a relay that come next', () => {

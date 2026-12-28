@@ -11,8 +11,10 @@ import {
 } from '../shared/types.js';
 import {
   countWords,
+  gotPlace,
   measureWork,
   workKindOf,
+  workStart,
   type ActiveRun,
   type ActiveStep,
   type AgentWork,
@@ -34,6 +36,8 @@ export interface AgentStep {
   kind: MessageKind;
   status: MessageStatus;
   createdAt: number;
+  queuedAt: number | null;
+  gotPlaceAt: number | null;
   latencyMs: number | null;
   inputTokens: number;
   outputTokens: number;
@@ -45,6 +49,7 @@ export interface AgentStep {
 
 const STEP_COLUMNS = `
   m.id, m.agent_id AS agentId, m.kind, m.status, m.created_at AS createdAt, m.latency_ms AS latencyMs,
+  m.queued_at AS queuedAt, m.got_place_at AS gotPlaceAt,
   COALESCE(m.input_tokens, 0) AS inputTokens, COALESCE(m.output_tokens, 0) AS outputTokens,
   m.step_role_label AS roleLabel,
   CASE WHEN json_valid(m.activity_json) THEN
@@ -86,20 +91,23 @@ interface MeasuredStep extends AgentStep {
 
 /**
  * When a step ran. Its end comes from how long the answer took: `updated_at` also changes when the
- * owner stars an old answer. An answer that was copied from another run took no time and is no step.
+ * owner stars an old answer. An answer that was copied from another run took no time and is no step,
+ * nor is one whose agent did not get a place yet or never got one.
  */
 function measureStep(step: AgentStep, now: number): MeasuredStep | null {
   const work = workKindOf(step.kind);
   if (!work || !isKnownAgent(step.agentId)) return null;
   if (step.status === 'completed' && step.latencyMs === null) return null;
+  if (!gotPlace(step)) return null;
   const running = step.status === 'streaming' && step.runActive;
-  const end = running ? now : step.createdAt + Math.max(0, step.latencyMs ?? 0);
+  const start = workStart(step);
+  const end = running ? now : start + Math.max(0, step.latencyMs ?? 0);
   return {
     ...step,
     agentId: step.agentId,
     work,
-    start: step.createdAt,
-    end: Math.max(step.createdAt, end),
+    start,
+    end: Math.max(start, end),
     running,
   };
 }
@@ -265,13 +273,14 @@ export function describeActiveSteps(
     const kind = workKindOf(step.kind);
     if (step.status !== 'streaming' || !kind || !isKnownAgent(step.agentId)) return [];
     const item = workItems.find((w) => w.messageId === step.id);
+    const placed = gotPlace(step);
     return [
       {
         agentId: step.agentId,
         kind,
         title: item?.title ?? (run.mode === 'relay' ? step.roleLabel : null),
-        state: 'working',
-        startedAt: step.createdAt,
+        state: placed ? 'working' : 'queued',
+        startedAt: placed ? workStart(step) : null,
         messageId: step.id,
         workItemId: item?.id ?? null,
         waitsFor: [],

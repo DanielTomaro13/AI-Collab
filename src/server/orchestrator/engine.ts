@@ -5516,7 +5516,24 @@ export class OrchestrationEngine {
 
     const isSignedOut = () => this.adapters.peekCircuit?.(opts.agentId).state === 'open_auth';
     const wasSignedOut = isSignedOut();
-    const startMs = Date.now();
+    let startMs = Date.now();
+    let waitsForPlace = false;
+    const onQueue = (waiting: boolean) => {
+      const at = Date.now();
+      waitsForPlace = waiting;
+      if (!waiting) startMs = at;
+      this.repo.updateMessagePlace(opts.message.id, waiting, at);
+      this.eventBus.publish({
+        threadId: opts.threadId,
+        runId: opts.runId,
+        type: 'message.place',
+        payload: {
+          messageId: opts.message.id,
+          agentId: opts.agentId,
+          ...(waiting ? { queuedAt: at } : { gotPlaceAt: at }),
+        },
+      });
+    };
     let content = '';
     let thinking = '';
     let ttftMs: number | undefined;
@@ -5616,6 +5633,7 @@ export class OrchestrationEngine {
             messageId: opts.message.id,
             forceApiFallback: overApi,
             userInitiated,
+            onQueue,
           })) {
             bill.add(ev);
             if (ev.type === 'thinking_delta') {
@@ -5736,7 +5754,7 @@ export class OrchestrationEngine {
       if (opts.handle) opts.handle.runCostUsd += paidUsd;
     }
 
-    const latencyMs = Date.now() - startMs;
+    const latencyMs = waitsForPlace ? 0 : Date.now() - startMs;
     const usageFacts = {
       inputTokens: inputTokens ?? null,
       outputTokens: outputTokens ?? null,

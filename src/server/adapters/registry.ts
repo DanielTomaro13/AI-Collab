@@ -375,7 +375,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
-    const { request, messageId, forceApiFallback, userInitiated } = opts;
+    const { request, messageId, forceApiFallback, userInitiated, onQueue } = opts;
     const provider = request.provider;
     const primary = this.primaryAdapters[provider];
     const apiFallback = this.getApiFallbackAdapter(provider);
@@ -451,8 +451,12 @@ export class AdapterRegistry implements AdapterRegistryLike {
     }
 
     let release: (() => void) | null = null;
+    let waited = false;
     try {
-      release = await this.semaphore.acquire(provider, request.signal);
+      release = await this.semaphore.acquire(provider, request.signal, () => {
+        waited = true;
+        onQueue?.(true);
+      });
     } catch (err) {
       if (!usingApiFallback) {
         this.circuitBreaker.recordFailure(provider, ERROR_CODES.RUN_ABORTED);
@@ -475,6 +479,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     };
 
     try {
+      if (waited) onQueue?.(false);
       const stream = (activeAdapter as RuntimeAwareAdapter).streamTurn(
         activeAdapter === primary ? request : withoutAccess(request),
         runtimeOpts,
