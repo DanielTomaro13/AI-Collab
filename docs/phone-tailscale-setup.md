@@ -93,7 +93,7 @@ The QR code carries a one-time token behind the `#` of the address. The app exch
 
 ## 5. Add it to the Home Screen
 
-Always use the `https://` address from `AI_COLLAB_PUBLIC_URL`, on the Mac too. `http://127.0.0.1:8787` works only on the Mac itself and is not made for signing in.
+Always use the `https://` address from `AI_COLLAB_PUBLIC_URL`, on the Mac too. `http://127.0.0.1:8787` works only on the Mac itself, and not at all once `TAILSCALE_ALLOWED_LOGINS` is set.
 
 **iPhone.** Open the address in **Safari**, connect the phone (section 4), then tap **Share → Add to Home Screen → Add**. Notifications need this step.
 

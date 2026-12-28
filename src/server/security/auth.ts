@@ -10,7 +10,7 @@ import type { Logger } from '../logger.js';
 import { applySecurityHeaders } from './middleware.js';
 
 export const SECURE_SESSION_COOKIE_NAME = '__Host-ai_collab_session';
-export const DEV_SESSION_COOKIE_NAME = 'ai_collab_session';
+export const PLAIN_SESSION_COOKIE_NAME = 'ai_collab_session';
 export const CLI_TOKEN_HEADER = 'x-ai-collab-cli-token';
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -348,14 +348,23 @@ export function isSecureRequest(c: Context, config: AppConfig): boolean {
   return false;
 }
 
+/**
+ * Plain HTTP on the Mac itself never leaves the machine, and Safari throws `Secure` cookies away
+ * there. Every other address needs HTTPS.
+ */
+function usesPlainCookie(c: Context, config: AppConfig): boolean {
+  if (isSecureRequest(c, config)) return false;
+  return config.devNoAuth || (isLoopbackRemoteAddress(c, config) && isStrictlyLoopbackHost(c.req.header('host')));
+}
+
 export function setSessionCookie(
   c: Context,
   rawToken: string,
   config: AppConfig,
   maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000),
 ): void {
-  const useSecureCookie = isSecureRequest(c, config) || !config.devNoAuth;
-  const cookieName = useSecureCookie ? SECURE_SESSION_COOKIE_NAME : DEV_SESSION_COOKIE_NAME;
+  const useSecureCookie = !usesPlainCookie(c, config);
+  const cookieName = useSecureCookie ? SECURE_SESSION_COOKIE_NAME : PLAIN_SESSION_COOKIE_NAME;
 
   setCookie(c, cookieName, rawToken, {
     httpOnly: true,
@@ -367,7 +376,6 @@ export function setSessionCookie(
 }
 
 export function clearSessionCookie(c: Context, config: AppConfig): void {
-  const useSecure = isSecureRequest(c, config) || !config.devNoAuth;
   setCookie(c, SECURE_SESSION_COOKIE_NAME, '', {
     httpOnly: true,
     secure: true,
@@ -376,8 +384,8 @@ export function clearSessionCookie(c: Context, config: AppConfig): void {
     maxAge: 0,
   });
 
-  if (!useSecure || config.devNoAuth) {
-    setCookie(c, DEV_SESSION_COOKIE_NAME, '', {
+  if (usesPlainCookie(c, config) || config.devNoAuth) {
+    setCookie(c, PLAIN_SESSION_COOKIE_NAME, '', {
       httpOnly: true,
       secure: false,
       sameSite: 'Strict',
@@ -390,7 +398,7 @@ export function clearSessionCookie(c: Context, config: AppConfig): void {
 /**
  * Reads the session token strictly from cookies (NEVER URL query strings!).
  * Checks `__Host-ai_collab_session` first, falling back to `ai_collab_session`
- * ONLY on local non-HTTPS dev requests.
+ * ONLY on plain HTTP requests from the Mac itself.
  */
 export function readSessionCookie(c: Context, config: AppConfig): string | null {
   const hostCookie = getCookie(c, SECURE_SESSION_COOKIE_NAME);
@@ -398,8 +406,8 @@ export function readSessionCookie(c: Context, config: AppConfig): string | null 
     return hostCookie.trim();
   }
 
-  if (!isSecureRequest(c, config) && config.devNoAuth) {
-    const devCookie = getCookie(c, DEV_SESSION_COOKIE_NAME);
+  if (usesPlainCookie(c, config)) {
+    const devCookie = getCookie(c, PLAIN_SESSION_COOKIE_NAME);
     if (devCookie && devCookie.trim().length > 0) {
       return devCookie.trim();
     }

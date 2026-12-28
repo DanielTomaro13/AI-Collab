@@ -402,6 +402,23 @@ describe('pairing', () => {
     expect((await send(home, 'GET', '/api/threads', { ...viaTailscale(), cookie: value! })).status).toBe(200);
   });
 
+  it('gives a cookie without Secure only to a browser on the Mac itself', async () => {
+    home = await boot({ TAILSCALE_ALLOWED_LOGINS: '' });
+    const reply = await pair({ pin: offer().pin }, {});
+    expect(reply.status).toBe(200);
+    const [value, ...attributes] = reply.headers['set-cookie']![0]!.split('; ');
+    expect(value).toMatch(/^ai_collab_session=[\w-]{43}$/);
+    expect(attributes.sort()).toEqual(['HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Strict']);
+
+    const list = (headers: Headers) => send(home, 'GET', '/api/threads', { ...headers, cookie: value! });
+    expect((await list({})).status).toBe(200);
+    expect((await list({ host: HOST })).status).toBe(401);
+    expect((await list({ 'x-forwarded-proto': 'https' })).status).toBe(401);
+    const signOut = await post(home, '/api/auth/logout', { cookie: value! });
+    expect(signOut.headers['set-cookie']!.join('\n')).toMatch(/(^|\n)ai_collab_session=; Max-Age=0/);
+    expect((await list({})).status).toBe(401);
+  });
+
   it('works once, and for one device per offer', async () => {
     const first = offer();
     expect((await pair({ token: first.qrToken })).status).toBe(200);

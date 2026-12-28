@@ -51,7 +51,7 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 ### 3. Dual-Layer Authentication (AND, Never OR)
 - Remote sessions require **both** layers simultaneously:
   1. **Layer 1 — Tailscale Identity:** A single-valued `Tailscale-User-Login` header matching `TAILSCALE_ALLOWED_LOGINS` (trusted only when connected over loopback from Tailscale Serve).
-  2. **Layer 2 — Paired Session Cookie:** An opaque 256-bit `__Host-ai_collab_session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`) stored as a SHA-256 hash in local SQLite (`data/ai-collab.db`).
+  2. **Layer 2 — Paired Session Cookie:** An opaque 256-bit `__Host-ai_collab_session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`) stored as a SHA-256 hash in local SQLite (`data/ai-collab.db`). A browser on the Mac itself that opens the plain `http://127.0.0.1` or `http://localhost` address gets an `ai_collab_session` cookie without `Secure` instead, because Safari does not keep a `Secure` cookie there. Such a cookie is refused over HTTPS and for every other address.
 - Device pairing uses single-use, short-lived (5 minutes) 256-bit QR fragment tokens (stripped immediately via `history.replaceState`) or manual PINs with **hard invalidation after 5 failed attempts** and constant-time comparison.
 - iOS Shortcuts / Action Button automation (`POST /api/shortcuts/ask`) requires Layer 1 Tailscale Identity **and** a dedicated, revocable SHA-256-hashed scoped bearer token restricted strictly to thread/run creation (never admin, export, or token management).
 - `AI_COLLAB_DEV_NO_AUTH=true` is strictly for local `dev:mock` testing on loopback and must never be enabled for Tailscale or remote access.
