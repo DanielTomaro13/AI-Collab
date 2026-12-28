@@ -10,6 +10,7 @@ import {
 } from '../../shared/types.js';
 import { truncateHeadTail } from './context-budget.js';
 import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
+import type { TeamNotes } from './team-notes.js';
 
 /** No shared text is trimmed below this, even when the budget is tiny. */
 const MIN_SHARED_TEXT_CHARS = 1000;
@@ -284,6 +285,8 @@ export interface TeamSection {
   revised?: boolean;
   /** Links the section's author found. */
   citations?: readonly Citation[];
+  /** What the author wants teammates to know. */
+  notes?: TeamNotes | null;
 }
 
 export interface TeamReviewEntry {
@@ -364,6 +367,10 @@ export function formatTeamGoal(plan: TeamPlan, leftOut: readonly string[] = []):
     ...list('Success criteria', plan.successCriteria),
     ...list('Planned outline', plan.sharedArtifactOutline),
     ...list('Left out because the user removed it from the plan', leftOut),
+    ...list(
+      'Questions the user did not answer, and what the team assumes instead',
+      (plan.questions ?? []).map((q) => `${q.question} ${q.assumption || 'No assumption was made.'}`),
+    ),
   ].join('\n\n');
 }
 

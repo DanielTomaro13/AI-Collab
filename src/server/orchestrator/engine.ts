@@ -17,6 +17,7 @@ import {
   type DecisionCard,
   type MessageKind,
   type MessageRecord,
+  type PlanCheck,
   type PlanDecision,
   type ProviderId,
   type QualityTier,
@@ -36,7 +37,7 @@ import {
   type ThreadRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
-import type { WorkShare } from '../../shared/workload.js';
+import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -72,6 +73,7 @@ import {
   buildRelaySystemPrompt,
   buildSummarySystemPrompt,
   buildSummaryUserPrompt,
+  buildTeamAnswerSystemPrompt,
   buildTeamConvergeSystemPrompt,
   buildTeamPlanSystemPrompt,
   buildTeamReviewSystemPrompt,
@@ -101,6 +103,19 @@ import {
   routePrompt,
 } from './router.js';
 import { TurnBill } from './spend.js';
+import {
+  collectQuestions,
+  extractTeamNotes,
+  formatPlanAnswers,
+  formatTeamNotes,
+  listQuestions,
+  parseTeamNotes,
+  splitAnswers,
+  unknownQuestionId,
+  withTidyQuestions,
+  withoutAnswered,
+  type AskedQuestion,
+} from './team-notes.js';
 import {
   assembleArtifact,
   attributePatches,
@@ -164,7 +179,10 @@ const TRAILER_MESSAGE_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'critique',
   'synthesis',
   'team_plan',
+  'subtask',
+  'team_answer',
   'team_review',
+  'team_revision',
   'team_converge',
 ]);
 
@@ -178,6 +196,7 @@ const FINAL_ANSWER_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
 const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_plan',
   'subtask',
+  'team_answer',
   'team_revision',
   'team_review',
   'team_converge',
@@ -421,7 +440,13 @@ interface SubtaskInputs {
   inputs: TeamSection[];
   /** One line per planned input that is not available. */
   missingInputs: string[];
-  revision?: { draft: TeamSection; reviews: TeamReviewEntry[]; patches: AttributedPatch[] };
+  revision?: {
+    draft: TeamSection;
+    /** Every section as the reviewers saw it. */
+    sections: readonly TeamSection[];
+    reviews: TeamReviewEntry[];
+    patches: AttributedPatch[];
+  };
   /** What a teammate had written when the user gave this subtask to someone else. */
   unfinished?: UnfinishedDraft;
 }
@@ -459,6 +484,8 @@ interface TeamWork {
   items: WorkItemRecord[];
   /** Titles of the subtasks that the user took out. */
   leftOut: string[];
+  /** What teammates asked each other after their parts were done, with the answers. */
+  questions: TeamQuestion[];
 }
 
 /** Everything the final answer is written from. */
@@ -3530,6 +3557,7 @@ export class OrchestrationEngine {
           allowSolo: handle.routeDecision?.source === 'llm',
           maxParts: maxTeamParts(participants.length),
           shares: Object.fromEntries(participants.map((id) => [id, shareOf(id, this.repo)])),
+          mayAskUser: this.planCheckOf(thread) !== 'never',
         }),
         prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
         attachments: handle.attachments,
@@ -3613,9 +3641,16 @@ export class OrchestrationEngine {
 
   // --- Checking the plan -----------------------------------------------------
 
-  private shouldCheckPlan(handle: ActiveRunHandle, thread: ThreadRecord): boolean {
-    const { planCheck } = this.repo.getThread(thread.id) ?? thread;
-    return planCheck === 'always' || (planCheck === 'deep' && handle.quality === 'deep');
+  /** Read anew each time, because the user can change it while the plan is written. */
+  private planCheckOf(thread: ThreadRecord): PlanCheck {
+    return (this.repo.getThread(thread.id) ?? thread).planCheck;
+  }
+
+  /** A plan that asks the user something waits as well, unless plans are never to wait. */
+  private shouldCheckPlan(handle: ActiveRunHandle, thread: ThreadRecord, plan: TeamPlan): boolean {
+    const planCheck = this.planCheckOf(thread);
+    if (planCheck === 'never') return false;
+    return planCheck === 'always' || handle.quality === 'deep' || Boolean(plan.questions?.length);
   }
 
   /** Waits until the user answers, the deadline passes or the run is stopped, whichever is first. */
@@ -3697,6 +3732,14 @@ export class OrchestrationEngine {
     const wait = handle?.planWait;
     if (!handle || !wait || wait.answering) throw this.planNotWaiting(runId, handle);
 
+    const unknownQuestion = unknownQuestionId(wait.plan, decision);
+    if (unknownQuestion !== undefined) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: `The plan has no question "${unknownQuestion}".`,
+        status: 400,
+      });
+    }
     if (decision.action === 'approve') {
       const [unknown] = unknownSubtaskIds(wait.plan, decision);
       if (unknown !== undefined) {
@@ -3720,11 +3763,12 @@ export class OrchestrationEngine {
       }
     }
 
-    if (decision.note) {
+    const answers = formatPlanAnswers(wait.plan, decision);
+    if (answers) {
       wait.answering = true;
       let note: string;
       try {
-        note = await this.guardNote(run, decision.note, { planDecision: decision.action });
+        note = await this.guardNote(run, answers, { planDecision: decision.action });
       } catch (err) {
         wait.answering = false;
         if (Date.now() >= wait.deadlineMs) wait.settle({ by: 'timeout' });
@@ -3940,6 +3984,13 @@ export class OrchestrationEngine {
     ];
     const draft = revision ? [withSources(revision.draft.text, revision.draft.citations)] : [];
     const roles = work.items.map((w) => `- ${w.owner}: ${w.role} (${w.title})`);
+    const teamNotes = revision
+      ? formatTeamNotes(revision.sections, work.questions)
+      : // Nobody has been asked anything yet.
+        formatTeamNotes(
+          inputs.map((s) => ({ ...s, notes: s.notes && { ...s.notes, question: undefined } })),
+          [],
+        );
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [owner],
       before: [
@@ -3959,6 +4010,7 @@ export class OrchestrationEngine {
               ),
             ]
           : []),
+        ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
       ],
       texts: [...peers.map((p) => p.text), ...draft],
       fence: (texts) =>
@@ -3976,6 +4028,12 @@ export class OrchestrationEngine {
       revision: Boolean(revision),
       hasUnfinished: Boolean(unfinished),
       hasOthersDraft: Boolean(revision && revision.draft.item.owner !== owner),
+      hasOpenQuestions: Boolean(work.plan.questions?.length),
+      hasNotes: teamNotes !== '',
+      // After the reviews there is no time left for questions.
+      ...(revision
+        ? {}
+        : { teammates: dedupeProviders(work.items.map((w) => w.owner)).filter((id) => id !== owner) }),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
@@ -3989,6 +4047,38 @@ export class OrchestrationEngine {
     };
   }
 
+  private buildAnswerTurn(
+    notes: RunNotes,
+    thread: ThreadRecord,
+    work: TeamWork,
+    sections: readonly TeamSection[],
+    questions: readonly TeamQuestion[],
+    agentId: ProviderId,
+  ): AgentTurn {
+    const nonce = generateNonce();
+    const own = sections.filter((s) => s.item.owner === agentId);
+    const prompt = this.buildSharedPrompt(notes, thread, nonce, {
+      readers: [agentId],
+      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut))],
+      texts: own.map((s) => withSources(s.text, s.citations)),
+      fence: (texts) => {
+        const draft = assembleArtifact(
+          own.map((s, i) => ({ ...s, text: texts[i]! })),
+          [],
+          { forPrompt: true },
+        );
+        return draft ? [fenceWithNonce('your_draft', nonce, draft)] : [];
+      },
+      after: [fenceWithNonce('team_questions', nonce, listQuestions(questions, sections))],
+    });
+    const systemPrompt = buildTeamAnswerSystemPrompt({ agentId, nonce, hasOwnPart: own.length > 0 });
+    return {
+      systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
+      prompt,
+      sources: uniteCitations(...own.map((s) => s.citations)),
+    };
+  }
+
   private buildReviewTurn(
     notes: RunNotes,
     thread: ThreadRecord,
@@ -3999,9 +4089,13 @@ export class OrchestrationEngine {
     const nonce = generateNonce();
     const authors = [...new Set(sections.map((s) => s.item.owner))];
     const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
+    const teamNotes = formatTeamNotes(sections, work.questions);
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [reviewer],
-      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut))],
+      before: [
+        fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut)),
+        ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
+      ],
       texts: sections.map((s) => withSources(s.text, s.citations)),
       fence: (texts) => {
         const shown = sections.map((s, i) =>
@@ -4025,6 +4119,7 @@ export class OrchestrationEngine {
           agentId: reviewer,
           authors,
           access: this.teamAccess(notes.runId, authors),
+          hasNotes: teamNotes !== '',
         }),
         nonce,
       ),
@@ -4041,9 +4136,13 @@ export class OrchestrationEngine {
   ): AgentTurn {
     const { sections, openPatches, reviews } = inputs;
     const nonce = generateNonce();
+    const teamNotes = formatTeamNotes(sections, inputs.questions);
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [writer],
-      before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(inputs.plan, inputs.leftOut))],
+      before: [
+        fenceWithNonce('team_goal', nonce, formatTeamGoal(inputs.plan, inputs.leftOut)),
+        ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
+      ],
       texts: [
         ...sections.map((s) => withSources(s.text, s.citations)),
         ...openPatches.map((p) => p.patch),
@@ -4070,6 +4169,8 @@ export class OrchestrationEngine {
       nonce,
       participants: inputs.participants,
       access: this.teamAccess(notes.runId, inputs.participants),
+      hasNotes: teamNotes !== '',
+      hasOpenQuestions: Boolean(inputs.plan.questions?.length),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
@@ -4135,6 +4236,84 @@ export class OrchestrationEngine {
       },
     });
     return updated;
+  }
+
+  /** Has each agent answer what its teammates asked, all its questions in one call. A failed answer stays open. */
+  private async runAnswerRound(
+    handle: ActiveRunHandle,
+    thread: ThreadRecord,
+    work: TeamWork,
+    sections: readonly TeamSection[],
+    asked: readonly AskedQuestion[],
+    roundIndex: number,
+  ): Promise<void> {
+    const round = this.openTeamRound(handle, roundIndex, 'team_answer');
+    work.questions = asked.map((q) => this.repo.createTeamQuestion({ runId: handle.runId, ...q }));
+    for (const question of work.questions) this.announceQuestion(handle, question);
+
+    const answers = await Promise.all(
+      dedupeProviders(asked.map((q) => q.to)).map(async (agentId) => {
+        const questions = work.questions.filter((q) => q.to === agentId);
+        const message = this.repo.createMessage({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          roundId: round.id,
+          role: 'assistant',
+          kind: 'team_answer',
+          agentId,
+          transportMode: this.adapters.getConfiguredTransport(agentId),
+          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+          status: 'streaming',
+        });
+        const outcome = await this.streamMessageWithAdapter({
+          handle,
+          runId: handle.runId,
+          threadId: handle.threadId,
+          roundId: round.id,
+          roundIndex,
+          roundKind: 'team_answer',
+          message,
+          agentId,
+          quality: handle.quality,
+          ...this.buildAnswerTurn(handle, thread, work, sections, questions, agentId),
+          signal: handle.abortController.signal,
+          tracer: handle.tracer,
+        });
+        return this.recordAnswers(handle, questions, outcome);
+      }),
+    );
+    const updated = new Map(answers.flat().map((q) => [q.id, q]));
+    work.questions = work.questions.map((q) => updated.get(q.id) ?? q);
+    const { aborted } = handle.abortController.signal;
+    const isAnswered = work.questions.some((q) => q.answer !== null);
+    this.closeTeamRound(handle, round, aborted ? 'aborted' : isAnswered ? 'completed' : 'failed');
+  }
+
+  private announceQuestion(run: RunRef, question: TeamQuestion): void {
+    this.eventBus.publish({
+      threadId: run.threadId,
+      runId: run.runId,
+      type: 'team.question',
+      payload: { question },
+    });
+  }
+
+  /** Stores the answers in one reply with the questions they belong to. */
+  private recordAnswers(
+    run: RunRef,
+    questions: readonly TeamQuestion[],
+    outcome: AgentStreamOutcome,
+  ): TeamQuestion[] {
+    if (!outcome.ok) return [];
+    const answers = splitAnswers(outcome.cleanText, questions.length);
+    return questions.flatMap((question, i) => {
+      const answer = answers[i];
+      if (!answer) return [];
+      this.repo.answerTeamQuestion(question.id, answer, outcome.message.id);
+      const answered = { ...question, answer, answerMessageId: outcome.message.id };
+      this.announceQuestion(run, answered);
+      return [answered];
+    });
   }
 
   /**
@@ -4287,7 +4466,7 @@ export class OrchestrationEngine {
       plan = { ...plan, subtasks: this.spreadParts(handle, plan.subtasks, participants) };
     }
     let dependencies = resolveDependencies(withUniqueIds(plan.subtasks));
-    plan = { ...plan, subtasks: dependencies.subtasks };
+    plan = withTidyQuestions({ ...plan, subtasks: dependencies.subtasks });
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
     this.closeTeamRound(handle, planRound, planOutcome.ok ? 'completed' : 'failed');
@@ -4325,7 +4504,7 @@ export class OrchestrationEngine {
         `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
       );
     }
-    if (isTeam() && this.shouldCheckPlan(handle, thread)) {
+    if (isTeam() && this.shouldCheckPlan(handle, thread, plan)) {
       const outcome = await this.waitForPlanAnswer(handle, plan, workItems, participants);
       if (outcome.by === 'stopped' || handle.abortController.signal.aborted) {
         for (const item of workItems) this.repo.updateWorkItem(item.id, { status: 'skipped' });
@@ -4334,8 +4513,8 @@ export class OrchestrationEngine {
       if (outcome.by === 'user') {
         const edited = this.applyPlanEdits({ plan, dependencies, workItems }, outcome.decision);
         ({ dependencies, workItems, leftOut } = edited);
-        plan =
-          workItems.length > 0 ? edited.plan : { ...edited.plan, execution: 'solo', soloAgent: lead };
+        plan = withoutAnswered(edited.plan, outcome.decision);
+        if (workItems.length === 0) plan = { ...plan, execution: 'solo', soloAgent: lead };
         this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
       }
       this.repo.updateRunStatus(handle.runId, 'running');
@@ -4416,7 +4595,7 @@ export class OrchestrationEngine {
     // Later rounds are counted as they come, because not every run has all of them.
     let nextRound = 3;
 
-    const work: TeamWork = { plan, items: workItems, leftOut };
+    const work: TeamWork = { plan, items: workItems, leftOut, questions: [] };
     const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs;
     const open = new Map<string, OpenPart>(
       workItems.map((item) => [item.id, { messageId: null, next: null }]),
@@ -4496,6 +4675,7 @@ export class OrchestrationEngine {
         text: outcome.cleanText,
         latencyMs,
         citations: outcome.message.citations,
+        notes: parseTeamNotes(outcome.message.parsedVerdictJson),
       };
     };
 
@@ -4612,6 +4792,16 @@ export class OrchestrationEngine {
         errorMessage: 'All specialist subtasks failed.',
       });
       return;
+    }
+
+    // The phase stays as it is: a note that comes in now is first read by the reviewers.
+    const asked = collectQuestions(
+      completedSpecialists,
+      participants.filter((id) => !failedAgents.has(id)),
+    );
+    if (asked.length > 0) {
+      await this.runAnswerRound(handle, thread, work, completedSpecialists, asked, nextRound++);
+      if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle);
     }
 
     // Phase 3 — cross review
@@ -4735,11 +4925,11 @@ export class OrchestrationEngine {
             roundId: revisionRound.id,
             roundIndex: revisionRound.roundIndex,
             ...inputsFor(index),
-            revision: { draft: current, reviews, patches },
+            revision: { draft: current, sections: completedSpecialists, reviews, patches },
           });
           if (revised.ok) {
             const citations = uniteCitations(current.citations, revised.citations);
-            results[index] = { ...revised, revised: true, citations };
+            results[index] = { ...revised, revised: true, citations, notes: current.notes };
           }
         },
       });
@@ -5577,6 +5767,8 @@ export class OrchestrationEngine {
             ? opts.transformVerdict(extracted.verdict)
             : extracted.verdict;
         trailer = parsedVerdict;
+      } else if (opts.message.kind === 'subtask') {
+        ({ cleanText, notes: trailer } = extractTeamNotes(content));
       } else if (opts.message.kind === 'team_plan') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(
           content,
@@ -6366,7 +6558,8 @@ export class OrchestrationEngine {
         else inputs.missingInputs.push(describeMissingInput(other, 'it failed.'));
       }
       if (existing.kind === 'team_revision' && draft) {
-        inputs.revision = { draft, reviews: team.reviews, patches: team.patches };
+        const drafts = team.items.flatMap((i) => team.drafts.get(i.id) ?? []);
+        inputs.revision = { draft, sections: drafts, reviews: team.reviews, patches: team.patches };
       }
       return {
         ...this.buildSubtaskTurn(notes, thread, team, item, agentId, inputs),
@@ -6375,6 +6568,18 @@ export class OrchestrationEngine {
           const ok = outcome.ok && outcome.cleanText.trim().length > 0;
           this.finishSubtask(ref, item, outcome.message, ok);
           if (ok) this.suggestNewFinalAnswer(ref);
+        },
+      };
+    }
+
+    if (existing.kind === 'team_answer') {
+      const drafts = team.items.flatMap((item) => team.drafts.get(item.id) ?? []);
+      const questions = team.questions.filter((q) => q.to === agentId);
+      if (questions.length === 0) throw this.retryRefused('These questions were not saved.');
+      return {
+        ...this.buildAnswerTurn(notes, thread, team, drafts, questions, agentId),
+        finished: (outcome) => {
+          if (this.recordAnswers(ref, questions, outcome).length > 0) this.suggestNewFinalAnswer(ref);
         },
       };
     }
@@ -6490,7 +6695,12 @@ export class OrchestrationEngine {
       const item = itemOf.get(m.id);
       const text = m.content.trim() ? m.content : null;
       if (m.kind === 'subtask' && item && text) {
-        const section: TeamSection = { item: { ...item, owner: agentId }, text, citations };
+        const section: TeamSection = {
+          item: { ...item, owner: agentId },
+          text,
+          citations,
+          notes: parseTeamNotes(m.parsedVerdictJson),
+        };
         drafts.set(item.id, section);
         sections.set(item.id, section);
       } else if (m.kind === 'team_revision' && item && text) {
@@ -6499,6 +6709,7 @@ export class OrchestrationEngine {
           text,
           revised: true,
           citations: uniteCitations(sections.get(item.id)?.citations, citations),
+          notes: sections.get(item.id)?.notes ?? null,
         });
       } else if (m.kind === 'team_review') {
         const review = parseTeamReviewSafe(m.parsedVerdictJson);
@@ -6514,6 +6725,7 @@ export class OrchestrationEngine {
       plan,
       items,
       leftOut: removed.map((item) => item.title),
+      questions: this.repo.listTeamQuestions(run.threadId).filter((q) => q.runId === run.id),
       unavailable: (subtaskId) =>
         written
           ? unavailableInputs(

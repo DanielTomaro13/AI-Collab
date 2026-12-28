@@ -22,6 +22,7 @@ export type Phase =
   | 'plan'
   | 'subtask'
   | 'revision'
+  | 'answer'
   | 'review'
   | 'converge'
   | 'draft'
@@ -46,6 +47,7 @@ function phaseOf(req: AdapterTurnRequest): Phase {
   if (/specialist on a collaborative team/i.test(system)) {
     return /revision round/i.test(`${system}\n${req.prompt}`) ? 'revision' : 'subtask';
   }
+  if (/answer questions from teammates/i.test(system)) return 'answer';
   if (/cross-reviewing attributed teammate/i.test(system)) return 'review';
   if (/lead synthesizing a collaborative team run/i.test(system)) return 'converge';
   if (/Round 1 of a multi-agent Council/i.test(system)) return 'draft';
@@ -91,6 +93,11 @@ export function review(body: Record<string, unknown> = {}, prose = 'Reads well.'
     confidence: 0.8,
     ...body,
   });
+}
+
+/** A section that ends with notes for the team. */
+export function section(prose: string, notes: Record<string, unknown>): string {
+  return fenced(prose, 'ai-collab-notes', notes);
 }
 
 export const MERGED = fenced('MERGED ANSWER', 'ai-collab-verdict', {
