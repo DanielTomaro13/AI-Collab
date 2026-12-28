@@ -36,6 +36,8 @@ const MAX_PICTURES = 3;
 
 interface ComposerProps {
   threadId: string | null;
+  /** The conversation that the last message from an empty screen created. */
+  createdThreadId: string | null;
   draft: string;
   intent: ComposerIntent;
   quality: QualityTier;
@@ -77,6 +79,7 @@ function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string
 
 export function Composer({
   threadId,
+  createdThreadId,
   draft,
   intent,
   quality,
@@ -125,14 +128,17 @@ export function Composer({
     ? `No agent is ready. Check ${agentNames} on your Mac, then try again.`
     : 'No agent is ready. Set one up on your Mac, then try again.';
 
-  // While the first message of a new conversation is on its way, the conversation gets its name.
+  // The first message creates the conversation. What was added to it moves there, whether or not the
+  // message got through.
   const placeRef = useRef(place);
+  const movedToRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     const before = placeRef.current;
     placeRef.current = place;
-    if (!sending || before !== 'new' || place === 'new') return;
+    if (before !== 'new' || place !== createdThreadId || place === movedToRef.current) return;
+    movedToRef.current = place;
     setUnsent(({ new: moved, ...rest }) => (moved ? { ...rest, [place]: moved } : rest));
-  }, [place, sending]);
+  }, [place, createdThreadId]);
 
   // A note that was not sent before the answer was ready becomes the next message.
   useEffect(() => {

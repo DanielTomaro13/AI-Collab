@@ -286,6 +286,7 @@ export function App() {
   const [newChoices, setNewChoices] = useState<ConversationChoices>({ ...NEW_CONVERSATION });
   const [draft, setDraft] = useState<string>(() => readDraft(activeThreadId));
   const [sending, setSending] = useState(false);
+  const [createdThreadId, setCreatedThreadId] = useState<string | null>(null);
 
   // Connection & UI Sheets
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
@@ -1796,6 +1797,7 @@ export function App() {
           key: generateIdempotencyKey(),
           started: false,
         };
+        setCreatedThreadId(created.id);
         navigateToThread(created.id);
         void refreshThreads();
       }
@@ -2390,6 +2392,7 @@ export function App() {
 
             <Composer
               threadId={activeThreadId}
+              createdThreadId={createdThreadId}
               draft={draft}
               intent={intent}
               quality={quality}

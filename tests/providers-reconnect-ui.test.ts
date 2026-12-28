@@ -94,6 +94,7 @@ describe('"I\'ve logged in, try again"', () => {
     const composer = (providers: ProviderHealth[]) =>
       createElement(Composer, {
         threadId: null,
+      createdThreadId: null,
         draft: 'hello',
         intent: 'auto',
         quality: 'fast',

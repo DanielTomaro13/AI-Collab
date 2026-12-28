@@ -154,6 +154,31 @@ test.describe('Pass 2: PWA, 390px flows, and provider edge cases', () => {
     await expect(page.locator('.attachment-chip')).toHaveCount(1);
   });
 
+  test('a photo stays even when sending fails before the new conversation is on screen', async ({ page }) => {
+    await page.addInitScript(() => {
+      const real = window.fetch;
+      const body = { error: { code: 'INTERNAL_ERROR', message: 'Simulated send failure' } };
+      // Nothing else gets a turn between the new conversation and this answer.
+      const answerAtOnce = Object.assign(
+        new Response(null, { status: 500, headers: { 'content-type': 'application/json' } }),
+        { json: () => Promise.resolve(body) },
+      );
+      window.fetch = (input, init) =>
+        init?.method === 'POST' && /\/runs$/.test(String(input))
+          ? Promise.resolve(answerAtOnce)
+          : real(input, init);
+    });
+    await page.goto('/');
+    await page.locator('input.hidden-file-input').setInputFiles(TINY_PNG);
+    await expect(page.locator('.attachment-chip')).toBeVisible();
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('Keep this photo');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page.getByText(/Simulated send failure/i)).toBeVisible();
+    await expect(page).toHaveURL(/\/t\//);
+    await expect(page.locator('.attachment-chip')).toHaveCount(1);
+    await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveValue('Keep this photo');
+  });
+
   test('steer then Stop mid-collaborate recovers the ready composer', async ({ page }) => {
     const problems = collectConsoleProblems(page);
     await page.goto('/');
