@@ -22,7 +22,7 @@ npm run bench -- --suite exam --modes single
 npm run bench -- --suite teamwork
 ```
 
-Before a run that uses at least one real provider, the command prints the usual and the highest possible number of model calls and asks before it starts. Tasks that need a second provider are left out of the estimate, and skipped, when only one is ready. All suites in all modes with three providers is about 1,000 calls, so start with one suite or add `--limit`. "At most" counts the calls the app itself can start; a CLI may repeat a request internally.
+Before a run that uses at least one real provider, the command prints the usual and the highest possible number of model calls and asks before it starts. Tasks that need a second provider are left out of the estimate, and skipped, when only one is ready. All suites in all modes are about 1,000 calls with three providers and 1,300 with four, so start with one suite or add `--limit`. "At most" counts the calls the app itself can start; a CLI may repeat a request internally.
 
 Results go to `bench-results/<date and time>/`:
 
@@ -60,7 +60,7 @@ A routing check stops the run as soon as the route is known. Routing prompts are
 | --- | --- |
 | `--suite <list>` | `pelican`, `exam`, `teamwork` (default: all) |
 | `--modes <list>` | `single` (every provider alone), `single:<provider>`, `auto`, `parallel`, `council`, `collaborate` (default: all) |
-| `--providers <list>` | `claude`, `grok`, `antigravity` (default: all) |
+| `--providers <list>` | `claude`, `grok`, `antigravity`, `codex` (default: all) |
 | `--runs <n>` | Repeat with new questions from the same seed |
 | `--seed <text>` | The same seed gives the same questions |
 | `--limit <n>` | Only the first n tasks of each suite for each mode |
@@ -105,8 +105,10 @@ The tasks and grading always come from the checkout you run the command in, so b
 
 ## Settings it uses
 
-The temporary server takes over your provider settings from `.env` and the environment, including `CLAUDE_BIN`, `GROK_BIN` and `ANTIGRAVITY_BIN`. It always listens on `127.0.0.1` only and never switches from a subscription to a paid API. A provider that you set to `api` is used and billed as usual, within your `MAX_RUN_COST_USD` and `MAX_DAILY_COST_USD`; reaching the daily limit ends the benchmark. Without such a provider both limits are off, because subscription CLIs report only an estimated price.
+The temporary server takes over your provider settings from `.env` and the environment, including the paths of the programs (`CLAUDE_BIN` and so on). It always listens on `127.0.0.1` only and never switches from a subscription to a paid API. A provider that you set to `api` is used and billed as usual, within your `MAX_RUN_COST_USD` and `MAX_DAILY_COST_USD`; reaching the daily limit ends the benchmark. Without such a provider both limits are off, because subscription CLIs report only an estimated price.
 
 Grok keeps its login inside the app's data folder, so the benchmark points `AI_COLLAB_GROK_HOME_DIR` at your existing `data/grok-home`. The benchmark does not write login files. As in normal use, the server renews its own `config.toml` policy there, and the Grok CLI may refresh its login. When you run an older checkout with `--server-dir`, do it while the app is idle.
+
+ChatGPT keeps its login in `data/codex-home`, and there is no setting that points the temporary server at it. ChatGPT is therefore not signed in there, and its tasks are skipped.
 
 Hard questions can take longer than the app's own limit for one reply. If the report lists `CLI_TIMEOUT_WALL` errors, raise it for the run (the default is 15 minutes): `WALL_TIMEOUT_MS=1800000 npm run bench -- --suite exam --quality deep`.
