@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type {
+  DecisionOption,
   MessageRecord,
   PlanDecision,
   ProviderHealth,
@@ -16,6 +17,7 @@ import {
   parseTeamPlan,
 } from '../lib/format.js';
 import { collectCitations } from '../lib/access.js';
+import type { DecisionProblem } from '../lib/decisions.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
 import { buildTeamReviews, buildTeamSections, summarizeTeamwork } from '../lib/team.js';
 import { SourceList } from './AnswerExtras.js';
@@ -43,7 +45,7 @@ interface CollaborateTurnViewProps {
   onExpand: (item: FullscreenContent) => void;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
-  onResolveDecision: (messageId: string, optionId: string) => Promise<void>;
+  onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
   onApplyBrief: (briefPatch: string) => void;
   onToast: (msg: string) => void;
 }
@@ -201,6 +203,8 @@ export function CollaborateTurnView({
             <DecisionCardView
               messageId={convergeMessage.id}
               card={synthesisVerdict.decision_card}
+              briefPatch={synthesisVerdict.brief_patch}
+              mode={run.mode}
               disabled={active}
               onResolve={onResolveDecision}
             />

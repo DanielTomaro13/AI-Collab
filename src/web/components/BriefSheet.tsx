@@ -16,7 +16,7 @@ const BRIEF_TEMPLATE = `## Goal & Constraints
 - 
 `;
 
-const MAX_BRIEF_CHARS = 6000;
+export const MAX_BRIEF_CHARS = 6000;
 
 interface BriefSheetProps {
   open: boolean;
@@ -44,6 +44,7 @@ export function BriefSheet({
   /** What the owner changed and has not saved. It waits here when the sheet closes by accident. */
   const [edited, setEdited] = useState<string | null>(null);
   const draft = edited ?? briefMd;
+  const tooMany = draft.length - MAX_BRIEF_CHARS;
 
   useEffect(() => {
     if (open) setEdited(threadId ? readUnsavedBrief(threadId) : null);
@@ -56,7 +57,7 @@ export function BriefSheet({
   };
 
   const handleSave = async () => {
-    if (!(await onSave(draft.slice(0, MAX_BRIEF_CHARS)))) return;
+    if (!(await onSave(draft))) return;
     setDraft(null);
     onClose();
   };
@@ -103,12 +104,17 @@ export function BriefSheet({
           </div>
           <textarea
             className="field-textarea"
-            maxLength={MAX_BRIEF_CHARS}
             value={draft}
             placeholder={BRIEF_TEMPLATE}
             onChange={(e) => setDraft(e.target.value)}
             aria-label="Room Brief"
+            aria-invalid={tooMany > 0}
           />
+          {tooMany > 0 && (
+            <p className="attachment-warning" role="status">
+              That is {tooMany} characters too many. Shorten it, then save.
+            </p>
+          )}
           {edited !== null && (
             <p className="option-card-desc" role="status">
               Not saved yet. The agents still read the text from before.
@@ -149,7 +155,7 @@ export function BriefSheet({
         <button
           type="button"
           className="btn-primary"
-          disabled={saving}
+          disabled={saving || tooMany > 0}
           onClick={() => void handleSave()}
         >
           {saving ? 'Saving…' : 'Save Brief'}

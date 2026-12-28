@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
+  AttachmentInfo,
   AttachmentInput,
   CouncilConfig,
+  DecisionOption,
   MessageRecord,
   PlanCheck,
   PlanDecision,
@@ -37,6 +39,7 @@ import {
   api,
   generateIdempotencyKey,
   onAuthLost,
+  type AccessEnded,
   type AuthStatusResponse,
   type ConnectionState,
 } from './lib/api.js';
@@ -58,8 +61,10 @@ import {
   type ComposerIntent,
 } from './lib/format.js';
 import { withPeerNames } from './lib/council.js';
+import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { LiveText } from './lib/live-text.js';
+import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
 import { mergeUsageWindows } from './lib/usage.js';
@@ -77,13 +82,14 @@ import {
 import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
-import { BriefSheet } from './components/BriefSheet.js';
+import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
 import { Composer } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
 import type { PlanWait } from './components/PlanCard.js';
 import { FullscreenSheet } from './components/FullscreenSheet.js';
 import type { FullscreenContent } from './components/MarkdownView.js';
 import { ModeSheet } from './components/ModeSheet.js';
+import { NoConnectionView } from './components/NoConnectionView.js';
 import { PairingView } from './components/PairingView.js';
 import { ProfileSheet } from './components/ProfileSheet.js';
 import { SettingsSheet, type SettingsTab, type ThemePref } from './components/SettingsSheet.js';
@@ -253,6 +259,7 @@ export function App() {
   const [rounds, setRounds] = useState<RunRoundRecord[]>([]);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [workItems, setWorkItems] = useState<WorkItemRecord[]>([]);
+  const [pictures, setPictures] = useState<AttachmentInfo[]>([]);
   const [teamQuestions, setTeamQuestions] = useState<TeamQuestion[]>([]);
   const [latestSeq, setLatestSeq] = useState(0);
   const [escalatingRunId, setEscalatingRunId] = useState<string | null>(null);
@@ -328,6 +335,7 @@ export function App() {
   const shellReloadLockRef = useRef(false);
   /** The owner asked for the new version, so nothing holds it back. */
   const updateWantedRef = useRef(false);
+  const justPairedRef = useRef(false);
   const sentRef = useRef<SentMessage | null>(null);
   const sendingRef = useRef(false);
   /** Automatic reloads in a row, so that they become rarer while the Mac has trouble. */
@@ -341,6 +349,8 @@ export function App() {
   activeThreadIdRef.current = activeThreadId;
   latestSeqRef.current = latestSeq;
   sendingRef.current = sending;
+  const canUseLiveSession = Boolean(authStatus?.authenticated);
+  const canViewApp = Boolean(authStatus?.authenticated || authStatus?.offlineCache);
   /** Reading what is saved here, without a Mac that could take or stop anything. */
   const readOnly = Boolean(authStatus?.offlineCache && !authStatus.authenticated);
   readOnlyRef.current = readOnly;
@@ -483,8 +493,7 @@ export function App() {
     };
 
     if (import.meta.env.PROD) {
-      void navigator.serviceWorker
-        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      void registerWorker()
         .then((reg) => {
           swRegistrationRef.current = reg;
           if (reg.waiting) {
@@ -591,10 +600,16 @@ export function App() {
       return true;
     };
     /** This device may no longer read the conversations, so the copies on it go as well. */
-    const shutOut = async () => {
+    const shutOut = async (accessEnded: AccessEnded = null) => {
       setThreads([]);
       setServingOfflineCache(false);
-      setAuthStatus({ authenticated: false, offlineCache: false });
+      setAuthStatus({ authenticated: false, offlineCache: false, accessEnded });
+      // Whoever has a device that was removed should find nothing. After its time was up it is most
+      // likely still the owner's, who wants to go on with what they had not sent.
+      if (accessEnded === 'revoked') {
+        clearAllDrafts();
+        setDraft('');
+      }
       await clearCachedConversations();
     };
     const early = window.setTimeout(() => {
@@ -614,6 +629,7 @@ export function App() {
         setPairingInProgress(true);
         try {
           await api.pairWithToken(token);
+          justPairedRef.current = true;
         } catch (err) {
           setPairingError(
             err instanceof Error ? err.message : 'This code is no longer valid. Make a new one on your Mac.'
@@ -626,7 +642,7 @@ export function App() {
       const status = await api.getAuthStatus();
       answered = true;
       if (status.authenticated) setAuthStatus({ ...status, offlineCache: false });
-      else await shutOut();
+      else await shutOut(status.accessEnded);
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 403) {
         answered = true;
@@ -640,8 +656,10 @@ export function App() {
       }
 
       // If offline, allow cached read-only view if cached threads exist
-      if (!(await showSaved(navigator.onLine ? 'unreachable' : 'offline'))) {
-        setAuthStatus({ authenticated: false, offlineCache: false });
+      const state = navigator.onLine ? 'unreachable' : 'offline';
+      if (!(await showSaved(state))) {
+        setAuthStatus({ authenticated: false, offlineCache: false, noAnswer: true });
+        setConnectionState(state);
       }
     } finally {
       window.clearTimeout(early);
@@ -654,6 +672,28 @@ export function App() {
     // Signed out on the Mac, or the time of this device was up.
     return onAuthLost(() => void checkAuthAndBootstrap(true));
   }, [checkAuthAndBootstrap]);
+
+  useEffect(() => {
+    if (!canUseLiveSession || !import.meta.env.PROD) return;
+    const justPaired = justPairedRef.current;
+    justPairedRef.current = false;
+    const turnOn = () =>
+      void turnOnPush()
+        .then((problem) => pushToast(problem ?? 'Notifications are on'))
+        .catch(() => pushToast('Could not turn them on. Try again in Settings.'));
+    void renewPush()
+      .then((result) => {
+        if (result !== 'lost' || !justPaired) return;
+        pushToast('Notifications are off on this device.', {
+          durationMs: 12_000,
+          actionLabel: 'Turn on',
+          onAction: turnOn,
+        });
+      })
+      .catch(() => {
+        // The next start tries again
+      });
+  }, [canUseLiveSession, pushToast]);
 
   // Refresh threads, providers, profiles
   const refreshCountRef = useRef(0);
@@ -782,9 +822,6 @@ export function App() {
     }
   }, []);
 
-  const canUseLiveSession = Boolean(authStatus?.authenticated);
-  const canViewApp = Boolean(authStatus?.authenticated || authStatus?.offlineCache);
-
   useEffect(() => {
     if (!canUseLiveSession) return;
     void refreshThreads();
@@ -827,6 +864,7 @@ export function App() {
         setRuns(cached.runs.map(normalizeRunRecord));
         setRounds(cached.rounds);
         setMessages(cached.messages);
+        setPictures(cached.attachments ?? []);
         setWorkItems(cached.workItems ?? []);
         setTeamQuestions(cached.teamQuestions ?? []);
         setLatestSeq(cached.latestSeq);
@@ -851,6 +889,7 @@ export function App() {
         setRuns((data.runs ?? []).map(normalizeRunRecord));
         setRounds(data.rounds ?? []);
         setMessages(data.messages ?? []);
+        setPictures(data.attachments ?? []);
         setWorkItems(Array.isArray(data.workItems) ? data.workItems : []);
         setTeamQuestions(data.teamQuestions ?? []);
         setLatestSeq(data.latestSeq);
@@ -983,6 +1022,13 @@ export function App() {
             setMessages((prev) =>
               prev.some((m) => m.id === promptMessage.id) ? prev : [...prev, promptMessage]
             );
+            const sentPictures = (p.attachments ?? []) as AttachmentInfo[];
+            if (sentPictures.length > 0) {
+              setPictures((prev) => [
+                ...prev.filter((old) => old.messageId !== promptMessage.id),
+                ...sentPictures,
+              ]);
+            }
             const sent = sentRef.current;
             if (sent?.threadId === ev.threadId && sent.prompt === promptMessage.content) {
               sent.started = true;
@@ -1362,6 +1408,7 @@ export function App() {
       setRuns([]);
       setRounds([]);
       setMessages([]);
+      setPictures([]);
       setWorkItems([]);
       setTeamQuestions([]);
       setLatestSeq(0);
@@ -1431,6 +1478,7 @@ export function App() {
         runs,
         rounds,
         messages,
+        attachments: pictures,
         workItems,
         teamQuestions,
         latestSeq,
@@ -1452,6 +1500,7 @@ export function App() {
     runs,
     rounds,
     messages,
+    pictures,
     workItems,
     teamQuestions,
     latestSeq,
@@ -1459,12 +1508,12 @@ export function App() {
 
   // The event stream reports on the open conversation only. For the others, and for the connection
   // while none is open, somebody has to look.
-  const offlineStart = Boolean(authStatus?.offlineCache);
+  const offlineStart = Boolean(authStatus?.offlineCache || authStatus?.noAnswer);
   const streamed = canUseLiveSession && Boolean(activeThreadId);
   const workElsewhere = describeWorkElsewhere(threads, activeThreadId);
   const othersWorking = workElsewhere !== null;
   useEffect(() => {
-    if (!canViewApp) return;
+    if (!canViewApp && !offlineStart) return;
     const check = () => {
       if (document.visibilityState === 'hidden') return;
       if (offlineStart) void checkAuthAndBootstrap(true);
@@ -1728,6 +1777,7 @@ export function App() {
     setRuns([]);
     setRounds([]);
     setMessages([]);
+    setPictures([]);
     setWorkItems([]);
     setTeamQuestions([]);
     setLatestSeq(0);
@@ -1839,7 +1889,7 @@ export function App() {
               : {
                   prompt,
                   routing: 'manual' as const,
-                  selectedAgents: mentionOverride ?? chosenAgents,
+                  selectedAgents: nextAgents,
                   mode,
                   quality,
                   councilConfig: mode === 'council' ? councilConfig : undefined,
@@ -2044,32 +2094,65 @@ export function App() {
     }
   };
 
+  const offerBriefUndo = (threadId: string, before: string) => {
+    setPreviousBrief({ threadId, briefMd: before });
+    pushToast('Added to the Room Brief', {
+      durationMs: 6000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        void api
+          .updateBrief(threadId, before)
+          .then((r) => {
+            showThread(r.thread);
+            setPreviousBrief(null);
+            pushToast('Taken out again');
+          })
+          .catch(() => pushToast('Could not take it out again. Open the Room Brief to change it.'));
+      },
+    });
+  };
+
   const handleApplyBriefPatch = async (briefPatch: string) => {
     if (!activeThreadId) return;
     const prev = activeThread?.briefMd ?? '';
     const merged = prev.trim()
-      ? `${prev.trim()}\n\n${briefPatch.trim()}`.slice(0, 6000)
-      : briefPatch.trim().slice(0, 6000);
+      ? `${prev.trim()}\n\n${briefPatch.trim()}`
+      : briefPatch.trim();
+    if (merged.length > MAX_BRIEF_CHARS) {
+      pushToast('The Room Brief is full, so nothing was added. Shorten it first.', {
+        durationMs: 8000,
+        actionLabel: 'Open',
+        onAction: () => setBriefSheetOpen(true),
+      });
+      return;
+    }
     try {
       const res = await api.updateBrief(activeThreadId, merged);
-      setPreviousBrief({ threadId: activeThreadId, briefMd: prev });
       showThread(res.thread);
-      pushToast('Added to the Room Brief', {
-        durationMs: 6000,
-        actionLabel: 'Undo',
-        onAction: () => {
-          void api
-            .updateBrief(activeThreadId, prev)
-            .then((r) => {
-              showThread(r.thread);
-              setPreviousBrief(null);
-              pushToast('Taken out again');
-            })
-            .catch(() => pushToast('Could not take it out again. Open the Room Brief to change it.'));
-        },
-      });
+      offerBriefUndo(activeThreadId, prev);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not add that. Try again.');
+    }
+  };
+
+  const handleResolveDecision = async (
+    messageId: string,
+    option: DecisionOption
+  ): Promise<DecisionProblem | null> => {
+    try {
+      const { message, action, briefMd, previousBriefMd } = await api.resolveDecision(messageId, option.id);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? message : m)));
+      if (briefMd !== undefined) {
+        setActiveThread((prev) => (prev?.id === message.threadId ? { ...prev, briefMd } : prev));
+        offerBriefUndo(message.threadId, previousBriefMd ?? '');
+      } else {
+        pushToast(action === 'another_round' ? 'One more round has started' : 'Sent to the agents');
+      }
+      return null;
+    } catch (err) {
+      // Somebody chose on another device, or an answer is being written: show what is going on.
+      if (err instanceof ApiClientError && err.status === 409) reloadThread();
+      return decisionProblem(err, option, () => setBriefSheetOpen(true));
     }
   };
 
@@ -2090,6 +2173,7 @@ export function App() {
     setRuns([]);
     setRounds([]);
     setMessages([]);
+    setPictures([]);
     setWorkItems([]);
     setTeamQuestions([]);
     setAccess(null);
@@ -2115,9 +2199,19 @@ export function App() {
     );
   }
 
+  if (authStatus?.noAnswer) {
+    return (
+      <NoConnectionView
+        offline={connectionState === 'offline'}
+        onRetry={() => void checkAuthAndBootstrap()}
+      />
+    );
+  }
+
   if (!canViewApp) {
     return (
       <PairingView
+        accessEnded={authStatus?.accessEnded ?? null}
         pairingInProgress={pairingInProgress}
         initialError={pairingError}
         accessDeniedMessage={authAccessError}
@@ -2125,6 +2219,7 @@ export function App() {
           void checkAuthAndBootstrap();
         }}
         onPaired={() => {
+          justPairedRef.current = true;
           setPairingError(null);
           setAuthAccessError(null);
           void checkAuthAndBootstrap();
@@ -2278,6 +2373,7 @@ export function App() {
           rounds={rounds}
           messages={readableMessages}
           workItems={workItems}
+          pictures={pictures}
           teamQuestions={teamQuestions}
           providers={providers}
           escalatingRunId={escalatingRunId}
@@ -2371,14 +2467,7 @@ export function App() {
               );
             });
           }}
-          onResolveDecision={async (msgId, optionId) => {
-            try {
-              await api.resolveDecision(msgId, optionId);
-              pushToast('Saved. The agents will keep to it.');
-            } catch (err) {
-              pushToast(err instanceof Error ? err.message : 'Could not save that. Try again.');
-            }
-          }}
+          onResolveDecision={handleResolveDecision}
           onApplyBrief={(patch) => void handleApplyBriefPatch(patch)}
           onToast={(msg) => pushToast(msg)}
         />

@@ -59,10 +59,64 @@ test('the QR code works once, and revoking signs out a phone that is in use', as
   await composer(page).fill('Not sent yet');
   await server.auth('revoke-all');
   await expect(signIn(page)).toBeVisible();
+  await expect(page.getByText('This device was removed')).toBeVisible();
   await expect(page.getByText('What stays on this phone')).toHaveCount(0);
 
   const { pin } = await offer();
   await page.getByLabel('6-digit PIN').fill(pin);
   await page.getByRole('button', { name: 'Connect' }).click();
-  await expect(composer(page)).toHaveValue('Not sent yet');
+  await expect(composer(page)).toHaveValue('');
+});
+
+test.describe('Notifications', () => {
+  test.use({ serviceWorkers: 'allow', permissions: ['notifications'] });
+
+  /** There is no push service here, so the browser only pretends. It forgets the address as soon as it
+   *  is told to delete what the app stored, like a real one. */
+  const pretendPush = () => {
+    const subscription = () => {
+      const endpoint = localStorage.getItem('test-push');
+      if (!endpoint) return null;
+      return { endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'key', auth: 'secret' } }) };
+    };
+    PushManager.prototype.getSubscription = async () => subscription() as PushSubscription | null;
+    PushManager.prototype.subscribe = async () => {
+      localStorage.setItem('test-push', `https://push.example/${Date.now()}`);
+      return subscription() as unknown as PushSubscription;
+    };
+  };
+
+  test('reach a phone again after it was removed and paired once more', async ({ page }) => {
+    const told: string[] = [];
+    page.on('response', (res) => {
+      if (!res.url().endsWith('/api/push/subscribe')) return;
+      told.push(`${res.status()} ${res.request().postDataJSON().subscription.endpoint}`);
+    });
+    await page.addInitScript(pretendPush);
+    await page.goto((await offer()).link);
+    const hint = page.getByText('Notifications are off on this device.');
+    await expect(hint).toBeVisible();
+    await page.getByRole('button', { name: 'Turn on' }).click();
+    await expect(page.getByText('Notifications are on')).toBeVisible();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(/^201 https:\/\/push\.example\//);
+
+    // The Mac hears the same address again whenever the app starts.
+    await page.reload();
+    await expect.poll(() => told).toEqual([told[0], told[0]]);
+    await expect(composer(page)).toBeVisible();
+    await expect(hint).toHaveCount(0);
+
+    await server.auth('revoke-all');
+    await page.getByRole('button', { name: 'Open conversations' }).click();
+    await expect(signIn(page)).toBeVisible();
+    // The browser has deleted the worker by now, or puts it back if it was just looking for a new version.
+    await page.getByLabel('6-digit PIN').fill((await offer()).pin);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(hint).toBeVisible();
+    await page.getByRole('button', { name: 'Turn on' }).click();
+    await expect.poll(() => told.length).toBe(3);
+    expect(told[2]).toMatch(/^201 /);
+    expect(told[2]).not.toBe(told[0]);
+  });
 });

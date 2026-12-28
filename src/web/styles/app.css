@@ -980,6 +980,49 @@ button:disabled {
   font-size: calc(11 * var(--px));
 }
 
+/* The boxes have their size before the pictures are there, so nothing moves */
+.sent-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.sent-picture {
+  display: block;
+  width: 88px;
+  height: 88px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.sent-picture:focus-visible {
+  outline-color: currentColor;
+}
+
+.sent-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sent-picture.note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.6);
+  color: inherit;
+  font-size: calc(11 * var(--px));
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+}
+
 .interjection-pill {
   align-self: flex-end;
   max-width: 90%;
@@ -1219,32 +1262,45 @@ button:disabled {
   gap: 8px;
 }
 
+.decision-option {
+  position: relative;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  transition: background 0.15s ease;
+}
+
+.decision-option:has(.decision-option-btn:hover:not(:disabled)) {
+  background: var(--accent-soft);
+}
+
+.decision-option.recommended {
+  border-color: var(--accent);
+}
+
 .decision-option-btn {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   text-align: left;
   gap: 2px;
-  min-height: 48px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  transition: border-color 0.15s ease, background 0.15s ease;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px 6px;
+  border-radius: inherit;
 }
 
-.decision-option-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+/* The whole box makes the choice, except for the button that shows the rest of the text */
+.decision-option-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
 }
 
-.decision-option-btn.recommended {
-  border-color: var(--accent);
-}
-
-.decision-option-btn.chosen {
-  background: var(--success-soft);
-  border-color: var(--success);
+.decision-effect .btn-ghost {
+  position: relative;
 }
 
 .decision-option-label {
@@ -1258,6 +1314,35 @@ button:disabled {
 .decision-option-desc {
   font-size: calc(12.5 * var(--px));
   color: var(--text-secondary);
+}
+
+.decision-effect {
+  padding: 0 12px 8px;
+  font-size: calc(12.5 * var(--px));
+  color: var(--text-secondary);
+}
+
+.decision-effect p {
+  margin: 0;
+}
+
+.decision-effect-head {
+  font-weight: 600;
+}
+
+.decision-effect-text {
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.decision-effect-text.short {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .decision-resolved-pill {
@@ -1583,6 +1668,18 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Something the owner should know that is not an error */
+.notice-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: calc(13.5 * var(--px));
 }
 
 .message-card-footer {
@@ -3312,6 +3409,22 @@ select.field-input {
   .card-action-btn {
     padding: 0 8px;
   }
+}
+
+.big-picture {
+  overflow: auto;
+  border-radius: var(--radius-md);
+}
+
+.big-picture img {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.big-picture img.zoomed {
+  width: 250%;
+  max-width: none;
 }
 
 .fullscreen-code-pre {

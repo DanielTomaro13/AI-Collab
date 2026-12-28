@@ -1,11 +1,24 @@
 import { useState } from 'react';
-import { api, ApiClientError } from '../lib/api.js';
+import { api, ApiClientError, type AccessEnded } from '../lib/api.js';
 import { ERROR_CODES } from '../../shared/errors.js';
+
+const ENDED: Record<NonNullable<AccessEnded>, { title: string; text: string }> = {
+  revoked: {
+    title: 'This device was removed',
+    text: 'Somebody removed it from AI-Collab, on your Mac or on another device. The conversations and unsent text that were saved here are deleted.',
+  },
+  expired: {
+    title: 'This device was signed out',
+    text: 'A sign-in only lasts for a while, and this one has run out. The conversations that were saved here are deleted. What you had not sent yet is back after you connect again.',
+  },
+};
 
 interface PairingViewProps {
   pairingInProgress: boolean;
   initialError: string | null;
   accessDeniedMessage?: string | null;
+  /** Set on a device that was signed in before. */
+  accessEnded?: AccessEnded;
   onPaired: () => void;
   onRetryAccess?: () => void;
 }
@@ -14,6 +27,7 @@ export function PairingView({
   pairingInProgress,
   initialError,
   accessDeniedMessage = null,
+  accessEnded = null,
   onPaired,
   onRetryAccess,
 }: PairingViewProps) {
@@ -83,6 +97,13 @@ export function PairingView({
                 : 'Scan the QR code on your Mac, or type in the 6-digit PIN it shows.'}
           </p>
         </div>
+
+        {!accessDenied && accessEnded && (
+          <div className="notice-box" role="status">
+            <strong>{ENDED[accessEnded].title}</strong>
+            <span>{ENDED[accessEnded].text}</span>
+          </div>
+        )}
 
         {accessDenied && (
           <div className="error-box" role="alert">

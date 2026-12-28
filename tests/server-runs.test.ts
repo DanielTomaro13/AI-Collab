@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AttachmentRecord, MessageRecord, RunRecord, ThreadRecord } from '../src/shared/types.js';
+import { decisionEffect } from '../src/shared/decisions.js';
+import type { AttachmentRecord, DecisionOption, MessageRecord, RunRecord, ThreadRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll, fenced } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -174,7 +175,9 @@ describe('choosing an option on a decision card', () => {
       (JSON.parse(e.server.repo.getMessage(card.id)!.parsedVerdictJson!) as {
         decision_card: { resolvedOptionId?: string | null };
       }).decision_card.resolvedOptionId ?? null;
-    return { thread, run, choose, chosen };
+    const { options } = (JSON.parse(card.parsedVerdictJson!) as { decision_card: { options: DecisionOption[] } })
+      .decision_card;
+    return { thread, run, options, choose, chosen };
   }
 
   it.each(['ask', 'again'])('leaves the card open when "%s" cannot start', async (option) => {
@@ -208,6 +211,28 @@ describe('choosing an option on a decision card', () => {
     const late = await choose('ask');
     expect(late).toMatchObject({ status: 409, body: { error: { message: expect.stringContaining('already decided') } } });
     expect(e.server.repo.listRuns(thread.id)).toHaveLength(runs);
+  });
+
+  it('does what the card said before the choice', async () => {
+    const e = await bootEngine();
+    const { choose, options, run } = await council(e);
+    const said = (id: string) =>
+      decisionEffect(options.find((o) => o.id === id)!, PATCH, run.mode);
+    expect(said('ask')).toEqual({ kind: 'message', text: 'Draft the question.' });
+    const { body } = await choose('ask');
+    expect(e.server.repo.getMessage(body.run!.triggerMsgId!)!.content).toBe(said('ask').text);
+    await e.finish(body.run!.id);
+
+    const again = await council(e);
+    expect(said('again')).toEqual({ kind: 'round', text: 'Discuss again' });
+    await again.choose('again');
+    await e.finish(again.run.id);
+    expect(e.of('critique').at(-1)!.prompt).toContain('Discuss again');
+
+    const last = await council(e);
+    expect(said('brief')).toEqual({ kind: 'brief', text: PATCH });
+    await last.choose('brief');
+    expect(e.server.repo.getThread(last.thread.id)!.briefMd).toBe(said('brief').text);
   });
 
   it('adds the text whole, says what the brief was before, and keeps role markers out of prompts', async () => {

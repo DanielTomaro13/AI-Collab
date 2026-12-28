@@ -1,8 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSheet } from '../lib/hooks.js';
 import { sanitizeTableHtml } from '../lib/markdown.js';
 import { CloseIcon, CopyIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
+import { BigPicture } from './SentPictures.js';
 
 interface FullscreenSheetProps {
   item: FullscreenContent | null;
@@ -15,6 +16,8 @@ interface FullscreenSheetProps {
 export function FullscreenSheet({ item, onClose, onToast, children }: FullscreenSheetProps) {
   const dialogRef = useSheet(item !== null);
   const [wrapLines, setWrapLines] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => setZoomed(false), [item]);
 
   const sanitizedTableHtml = useMemo(
     () => (item?.kind === 'table' && item.tableHtml ? sanitizeTableHtml(item.tableHtml) : ''),
@@ -43,6 +46,16 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
       <div className="sheet-header">
         <h2 className="sheet-title">{item?.title ?? 'Full size'}</h2>
         <div className="top-bar-actions">
+          {item?.kind === 'image' && (
+            <button
+              type="button"
+              className={zoomed ? 'pill-btn active' : 'pill-btn'}
+              aria-pressed={zoomed}
+              onClick={() => setZoomed((z) => !z)}
+            >
+              Zoom in
+            </button>
+          )}
           {item?.kind === 'code' && (
             <>
               <button
@@ -75,6 +88,9 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
           <pre className={wrapLines ? 'fullscreen-code-pre wrap' : 'fullscreen-code-pre'}>
             <code>{item.codeText ?? ''}</code>
           </pre>
+        )}
+        {item?.kind === 'image' && item.imageUrl && (
+          <BigPicture key={item.imageUrl} url={item.imageUrl} name={item.title} zoomed={zoomed} />
         )}
         {item?.kind === 'table' && sanitizedTableHtml && (
           <div

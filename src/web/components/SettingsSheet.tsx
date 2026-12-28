@@ -18,6 +18,7 @@ import {
   listAvailableAgents,
 } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
+import { pushSupported as canUsePush, turnOnPush } from '../lib/push.js';
 import { AccessSettings } from './AccessSettings.js';
 import { AgentMark } from './AgentMark.js';
 import { TabStrip } from './Choices.js';
@@ -69,18 +70,6 @@ interface SettingsSheetProps {
   onSignOut: () => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
-}
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const buffer = new ArrayBuffer(rawData.length);
-  const outputArray = new Uint8Array(buffer);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
 }
 
 export function SettingsSheet({
@@ -144,15 +133,8 @@ export function SettingsSheet({
   }, []);
 
   const checkPushStatus = useCallback(async () => {
-    if (
-      typeof window === 'undefined' ||
-      !('serviceWorker' in navigator) ||
-      !('PushManager' in window)
-    ) {
-      setPushSupported(false);
-      return;
-    }
-    setPushSupported(true);
+    setPushSupported(canUsePush());
+    if (!canUsePush()) return;
     try {
       const reg = await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.getSubscription();
@@ -195,8 +177,8 @@ export function SettingsSheet({
     if (!pushSupported || pushBusy) return;
     setPushBusy(true);
     try {
-      const reg = await navigator.serviceWorker.ready;
       if (pushSubscribed) {
+        const reg = await navigator.serviceWorker.ready;
         const sub = await reg.pushManager.getSubscription();
         if (sub) {
           await api.unsubscribePush(sub.endpoint);
@@ -205,23 +187,9 @@ export function SettingsSheet({
         setPushSubscribed(false);
         onToast('Notifications are off');
       } else {
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') {
-          onToast('This browser does not allow notifications for AI-Collab.');
-          return;
-        }
-        const { publicKey, enabled } = await api.getPushVapidKey();
-        if (!enabled || !publicKey) {
-          onToast('Notifications are not set up on your Mac.');
-          return;
-        }
-        const sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey),
-        });
-        await api.subscribePush(sub.toJSON());
-        setPushSubscribed(true);
-        onToast('Notifications are on');
+        const problem = await turnOnPush();
+        setPushSubscribed(!problem);
+        onToast(problem ?? 'Notifications are on');
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not change that. Try again.');

@@ -14,6 +14,11 @@ export const PLAIN_SESSION_COOKIE_NAME = 'ai_collab_session';
 export const CLI_TOKEN_HEADER = 'x-ai-collab-cli-token';
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+/**
+ * The browser keeps the cookie longer than the session lasts. Without it the server could not tell a
+ * device whose time was up from one it never knew. The session itself decides who gets in.
+ */
+const SESSION_COOKIE_SECONDS = (SESSION_TTL_MS * 3) / 1000;
 export const PAIRING_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const PAIRING_MAX_ATTEMPTS = 5;
 
@@ -361,7 +366,6 @@ export function setSessionCookie(
   c: Context,
   rawToken: string,
   config: AppConfig,
-  maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000),
 ): void {
   const useSecureCookie = !usesPlainCookie(c, config);
   const cookieName = useSecureCookie ? SECURE_SESSION_COOKIE_NAME : PLAIN_SESSION_COOKIE_NAME;
@@ -371,7 +375,7 @@ export function setSessionCookie(
     secure: useSecureCookie,
     sameSite: 'Strict',
     path: '/',
-    maxAge: maxAgeSeconds,
+    maxAge: SESSION_COOKIE_SECONDS,
   });
 }
 

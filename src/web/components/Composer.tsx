@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   AttachmentInput,
   ProviderHealth,
@@ -16,6 +16,7 @@ import {
   type ComposerIntent,
 } from '../lib/format.js';
 import { resizeImageFile } from '../lib/image-resize.js';
+import { pictureNote } from '../lib/pictures.js';
 import { CloseIcon, PhotoIcon, SendIcon, StopIcon } from './Icons.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 
@@ -118,6 +119,8 @@ export function Composer({
   const running = isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
+  const picturesNote =
+    attachments.length > 0 ? pictureNote(intent, selectedAgents, providers) : null;
   const pillLabel = composerPillLabel({ intent, providers, selectedAgents });
   const noneReady = noReadyProviders(providers);
   const agentNames = joinNames(
@@ -159,15 +162,6 @@ export function Composer({
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, [currentValue]);
-
-  const textOnlyAgents = useMemo(() => {
-    if (attachments.length === 0) return [];
-    const healthMap = new Map(providers.map((p) => [p.provider, p]));
-    return selectedAgents.filter((id) => {
-      const h = healthMap.get(id);
-      return h && !h.capabilities.supportsImages;
-    });
-  }, [attachments.length, selectedAgents, providers]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -280,10 +274,9 @@ export function Composer({
               </button>
             </div>
           ))}
-          {textOnlyAgents.length > 0 && (
+          {picturesNote && (
             <div className="attachment-warning" role="status">
-              {joinNames(textOnlyAgents.map((id) => AGENT_META[id].name), 'and')} cannot see
-              pictures and will only read your text.
+              {picturesNote}
             </div>
           )}
         </div>

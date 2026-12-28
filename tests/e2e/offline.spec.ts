@@ -49,6 +49,53 @@ test('the app opens with the saved conversation while the Mac sleeps', async ({ 
   await expect(page.locator('.status-banner')).toHaveCount(0);
 });
 
+test('without a connection and without saved conversations it says so, and goes on by itself', async ({
+  page,
+}) => {
+  await openInstalled(page);
+  await page.context().setOffline(true);
+  await page.evaluate(() => indexedDB.deleteDatabase('ai-collab-cache'));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'No internet connection' })).toBeVisible();
+  await expect(page.getByText('No conversations are saved on this device yet.')).toBeVisible();
+  await expect(page.getByLabel('6-digit PIN')).toHaveCount(0);
+  await page.context().setOffline(false);
+  await expect(composer(page)).toBeVisible();
+});
+
+test('saved conversations are gone when the Mac was not reached for two weeks', async ({ page }) => {
+  await openInstalled(page);
+  await ask(page, 'For the train');
+  await expect(composer(page)).toBeVisible();
+  // A finished answer is saved right away, but not in the same moment.
+  await page.waitForTimeout(500);
+  await proxy.stop();
+  const lastSeen = (daysAgo: number) =>
+    page.evaluate(
+      (cachedAt) =>
+        new Promise<void>((resolve) => {
+          const open = indexedDB.open('ai-collab-cache');
+          open.onsuccess = () => {
+            const meta = open.result.transaction('meta', 'readwrite').objectStore('meta');
+            const list = meta.get('threadsList');
+            list.onsuccess = () => {
+              meta.put({ ...list.result, cachedAt }).onsuccess = () => resolve();
+            };
+          };
+        }),
+      Date.now() - daysAgo * 24 * 60 * 60 * 1000,
+    );
+  await lastSeen(13);
+  await page.reload();
+  await expect(page.locator('.user-bubble')).toContainText('For the train');
+  await lastSeen(15);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Your Mac cannot be reached' })).toBeVisible();
+  await expect(page.getByText('For the train')).toHaveCount(0);
+  const left = await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name));
+  expect(left).not.toContain('ai-collab-cache');
+});
+
 test('a new version that was only half saved does not replace the one that works', async ({
   page,
 }) => {

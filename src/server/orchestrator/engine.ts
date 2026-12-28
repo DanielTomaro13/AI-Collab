@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
 import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
@@ -1015,9 +1016,9 @@ export class OrchestrationEngine {
       );
       if (apiImageAgents.length > 0) {
         notices.push(
-          `Image attachments require a vision-capable transport; sending images via API for ${apiImageAgents
+          `Pictures go through the paid API of ${apiImageAgents
             .map((id) => PROVIDER_DISPLAY_NAMES[id])
-            .join(', ')}.`,
+            .join(' and ')}.`,
         );
       }
     }
@@ -2227,9 +2228,10 @@ export class OrchestrationEngine {
     option: DecisionOption,
     briefPatch: string | undefined,
   ): Promise<ResolveDecisionResult> {
-    if (option.action === 'apply_brief') {
-      const added = briefPatch?.trim() || option.promptText?.trim() || `- Decision: ${option.label}`;
-      const briefMd = this.extendedBrief(thread, added);
+    const mode = msg.runId ? this.repo.getRun(msg.runId)?.mode : undefined;
+    const effect = decisionEffect(option, briefPatch, mode);
+    if (effect.kind === 'brief') {
+      const briefMd = this.extendedBrief(thread, effect.text);
       const resolved = this.recordDecision(msg, option);
       this.repo.updateBrief(thread.id, briefMd);
       this.eventBus.publish({
@@ -2241,20 +2243,12 @@ export class OrchestrationEngine {
       return { ...resolved, action: 'apply_brief', briefMd, previousBriefMd: thread.briefMd };
     }
 
-    // Only a council has rounds. In another run the same choice is a new message.
-    if (
-      option.action === 'another_round' &&
-      msg.runId &&
-      this.repo.getRun(msg.runId)?.mode === 'council'
-    ) {
-      const triggeredRun = await this.runAnotherRound(msg.runId, option.promptText ?? option.label);
+    if (effect.kind === 'round') {
+      const triggeredRun = await this.runAnotherRound(msg.runId!, effect.text);
       return { ...this.recordDecision(msg, option), action: 'another_round', triggeredRun };
     }
 
-    const started = await this.startRun({
-      threadId: thread.id,
-      content: option.promptText?.trim() || `Proceed with decision: ${option.label}`,
-    });
+    const started = await this.startRun({ threadId: thread.id, content: effect.text });
     return { ...this.recordDecision(msg, option), action: 'followup', triggeredRun: started.run };
   }
 

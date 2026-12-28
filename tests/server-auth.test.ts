@@ -394,7 +394,8 @@ describe('pairing', () => {
     expect(rest).toEqual([]);
     const [value, ...attributes] = cookie!.split('; ');
     expect(value).toMatch(/^__Host-ai_collab_session=[\w-]{43}$/);
-    expect(attributes.sort()).toEqual(['HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Strict', 'Secure']);
+    // Three times as long as the access lasts, so that the device can be told why it ended.
+    expect(attributes.sort()).toEqual(['HttpOnly', 'Max-Age=7776000', 'Path=/', 'SameSite=Strict', 'Secure']);
 
     const [session] = home.repo.listActiveSessions();
     expect(session).toMatchObject({ tailscaleLogin: ALICE, deviceLabel: 'Phone' });
@@ -408,7 +409,7 @@ describe('pairing', () => {
     expect(reply.status).toBe(200);
     const [value, ...attributes] = reply.headers['set-cookie']![0]!.split('; ');
     expect(value).toMatch(/^ai_collab_session=[\w-]{43}$/);
-    expect(attributes.sort()).toEqual(['HttpOnly', 'Max-Age=2592000', 'Path=/', 'SameSite=Strict']);
+    expect(attributes.sort()).toEqual(['HttpOnly', 'Max-Age=7776000', 'Path=/', 'SameSite=Strict']);
 
     const list = (headers: Headers) => send(home, 'GET', '/api/threads', { ...headers, cookie: value! });
     expect((await list({})).status).toBe(200);

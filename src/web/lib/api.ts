@@ -1,6 +1,8 @@
 import type {
+  AttachmentInfo,
   AttachmentInput,
   CouncilConfig,
+  DecisionOption,
   MessageRecord,
   PlanCheck,
   PlanDecision,
@@ -152,10 +154,26 @@ async function apiFetch<T>(
 // Response Types
 // ============================================================================
 
+export interface ResolveDecisionResponse {
+  ok: boolean;
+  action: DecisionOption['action'];
+  message: MessageRecord;
+  run?: RunRecord;
+  /** Only when the choice changed the Room Brief: what it says now, and what it said before. */
+  briefMd?: string;
+  previousBriefMd?: string;
+}
+
+/** Why a device that was signed in is not any more: it was removed, or its time was up. */
+export type AccessEnded = 'revoked' | 'expired' | null;
+
 export interface AuthStatusResponse {
   authenticated: boolean;
+  accessEnded?: AccessEnded;
   /** True when the UI is serving IndexedDB snapshots because the live API is unreachable. */
   offlineCache?: boolean;
+  /** True when the Mac does not answer and nothing is saved here, so nobody knows who this is. */
+  noAnswer?: boolean;
   devNoAuth?: boolean;
   tailscaleUser?: string | null;
   sessionId?: string | null;
@@ -193,6 +211,8 @@ export interface ThreadDetailResponse {
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  /** The pictures the owner sent, without their content. */
+  attachments?: AttachmentInfo[];
   workItems?: WorkItemRecord[];
   teamQuestions?: TeamQuestion[];
   latestSeq: number;
@@ -557,7 +577,7 @@ export const api = {
   resolveDecision(
     messageId: string,
     optionId: string
-  ): Promise<{ ok: boolean; resolvedOptionId?: string; run?: RunRecord }> {
+  ): Promise<ResolveDecisionResponse> {
     return apiFetch(`/api/decisions/${encodeURIComponent(messageId)}/resolve`, {
       method: 'POST',
       body: JSON.stringify({ optionId }),

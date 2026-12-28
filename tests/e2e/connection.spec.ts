@@ -201,6 +201,20 @@ test.describe('Room Brief', () => {
 });
 
 test.describe('Without the Mac', () => {
+  async function signOut(page: Page, accessEnded: string): Promise<void> {
+    await page.route(isApi, (route) =>
+      new URL(route.request().url()).pathname === '/api/auth/status'
+        ? route.fulfill({ json: { authenticated: false, accessEnded } })
+        : route.fulfill({
+            status: 401,
+            json: { error: { code: 'AUTH_UNPAIRED', message: 'Pair this device first.' } },
+          }),
+    );
+    // The app asks for the conversations again. It may have noticed by itself before that.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
+  }
+
   test('a Mac that never answers does not keep the saved conversations away', async ({ page }) => {
     await ask(page, 'Something to read on the train');
     await expect(page.locator('.message-card .markdown-body')).toContainText('Claude');
@@ -229,21 +243,14 @@ test.describe('Without the Mac', () => {
     await page.goto('/');
     await expect(composer(page)).toBeVisible();
     await composer(page).fill('Still my text');
-    await page.route(isApi, (route) =>
-      new URL(route.request().url()).pathname === '/api/auth/status'
-        ? route.fulfill({ json: { authenticated: false } })
-        : route.fulfill({
-            status: 401,
-            json: { error: { code: 'AUTH_UNPAIRED', message: 'Pair this device first.' } },
-          }),
-    );
-    await openDrawer(page);
-    await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
+    await signOut(page, 'expired');
+    await expect(page.getByText('This device was signed out')).toBeVisible();
+    await expect(page.getByText(/What you had not sent yet is back/)).toBeVisible();
 
     await page.unroute(isApi);
     await page.route(isApi, (route) => route.abort());
     await page.goto(`/t/${id}`);
-    await expect(page.getByRole('heading', { name: 'Connect this device' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Mac cannot be reached' })).toBeVisible();
     await expect(page.getByText('Not for everyone')).toHaveCount(0);
 
     await page.unroute(isApi);
@@ -272,6 +279,25 @@ test.describe('Without the Mac', () => {
     await emit(page, 'message.done', { message: again });
     await expect(page.getByText('The whole answer')).toBeVisible();
     await expect(page.getByText('Half an answer')).toHaveCount(0);
+  });
+
+  test('a device that was removed also forgets what was not sent', async ({ page }) => {
+    await ask(page, 'Not for everyone');
+    await composer(page).fill('A thought');
+    await page.getByRole('button', { name: 'Open Room Brief' }).click();
+    await page.getByRole('textbox', { name: 'Room Brief' }).fill('A plan');
+    await page.keyboard.press('Escape');
+    const unsent = () =>
+      page.evaluate(() => Object.keys(localStorage).filter((key) => /draft|brief/.test(key)));
+    expect(await unsent()).toHaveLength(2);
+    // The answer has no header that makes the browser clean up, as Safari may not do that.
+    await signOut(page, 'revoked');
+    await expect(page.getByText('This device was removed')).toBeVisible();
+    await expect.poll(unsent).toEqual([]);
+
+    await page.unroute(isApi);
+    await page.reload();
+    await expect(composer(page)).toHaveValue('');
   });
 
   test('loading again starts a new stream where the loaded text ends', async ({ page }) => {
