@@ -161,6 +161,7 @@ export function fakeWorkload(days: number, overrides: Partial<WorkloadOverview> 
         threadId: THREAD_ID,
         threadTitle: 'Plan the shop launch',
         mode: 'collaborate',
+        agentCount: 3,
         status: 'running',
         startedAt: now - 185 * SECOND,
         steps: [
@@ -175,6 +176,7 @@ export function fakeWorkload(days: number, overrides: Partial<WorkloadOverview> 
         threadId: 'other-thread',
         threadTitle: 'Names for the summer campaign',
         mode: 'council',
+        agentCount: 3,
         status: 'running',
         startedAt: now - 34 * SECOND,
         steps: [

@@ -11,6 +11,7 @@ import {
   describeWork,
   formatCount,
   formatSpan,
+  keepUnits,
   measureRun,
   type AgentAmount,
   type Measure,
@@ -147,12 +148,12 @@ function StepTable({
                 <td>
                   {AGENT_META[step.agentId].name}
                   <span className="option-card-desc">
-                    {step.state === 'working' ? 'Working now' : describeWork([step], run.mode)}
+                    {step.state === 'working' ? 'Working now' : describeWork([step], run.mode, steps)}
                     {step.words > 0 && `, ${formatCount(step.words, 'word')}`}
                   </span>
                 </td>
                 <td>{formatClock(step.start - start)}</td>
-                <td>{describeLength(step, now)}</td>
+                <td>{keepUnits(describeLength(step, now))}</td>
               </tr>
             ))}
           </tbody>

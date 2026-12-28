@@ -63,7 +63,7 @@ import { LiveText } from './lib/live-text.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
 import { visibleText } from './lib/readable.js';
 import { mergeUsageWindows } from './lib/usage.js';
-import { countWorking, describeChange } from './lib/work.js';
+import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
 import {
   clearCachedConversations,
@@ -809,18 +809,6 @@ export function App() {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
   }, [canUseLiveSession, settingsOpen, workOpen, refreshUsage]);
 
-  // Events arrive for the open conversation only, so ask now and then while others are at work.
-  const workElsewhere = threads.some(
-    (t) => t.id !== activeThreadId && isRunActive(t.activeRunStatus)
-  );
-  useEffect(() => {
-    if (!canUseLiveSession || !workElsewhere) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshThreads();
-    }, 20_000);
-    return () => window.clearInterval(timer);
-  }, [canUseLiveSession, workElsewhere, refreshThreads]);
-
   // Load active thread snapshot
   const loadThreadSnapshot = useCallback(
     async (threadId: string, stillWanted: () => boolean): Promise<number> => {
@@ -1051,7 +1039,9 @@ export function App() {
               )
             );
           }
-          if (ev.type === 'run.completed') void refreshThreads();
+          if (ev.type !== 'run.degraded') {
+            void refreshThreads();
+          }
           break;
         }
 
@@ -1455,7 +1445,8 @@ export function App() {
   // while none is open, somebody has to look.
   const offlineStart = Boolean(authStatus?.offlineCache);
   const streamed = canUseLiveSession && Boolean(activeThreadId);
-  const othersWorking = threads.some((t) => t.id !== activeThreadId && isRunActive(t.activeRunStatus));
+  const workElsewhere = describeWorkElsewhere(threads, activeThreadId);
+  const othersWorking = workElsewhere !== null;
   useEffect(() => {
     if (!canViewApp) return;
     const check = () => {
@@ -2215,7 +2206,7 @@ export function App() {
           hasBrief={Boolean(activeThread?.briefMd?.trim())}
           connectionState={connectionState}
           agentsWorking={online ? countWorking(messages) : 0}
-          workElsewhere={online && workElsewhere}
+          workElsewhere={online ? workElsewhere : null}
           onOpenDrawer={() => setDrawerOpen(true)}
           onOpenBrief={() => {
             if (!activeThreadId) {

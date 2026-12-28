@@ -226,6 +226,7 @@ export class WorkloadService {
             threadId: run.threadId,
             threadTitle: title,
             mode: run.mode,
+            agentCount: run.selectedAgents.length,
             status: run.status as RunStatus,
             startedAt: run.startedAt,
             steps: describeActiveSteps(

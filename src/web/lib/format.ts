@@ -596,21 +596,35 @@ function describeAnswering(verb: string, agentId: ProviderId, questions: TeamQue
   return `${verb} ${asked.map((q) => `${AGENT_META[q.from].name}: “${q.question}”`).join(' ')}`;
 }
 
+const quoted = (title: string) => `“${title}”`;
+
+/** The part a text belongs to. Until the server names it, the role tells. */
+function findPart(message: MessageRecord, items: WorkItemRecord[]): WorkItemRecord | undefined {
+  if (message.kind !== 'subtask' && message.kind !== 'team_revision') return undefined;
+  return (
+    items.find((i) => i.messageId === message.id) ??
+    items.find((i) => i.role === message.stepRoleLabel)
+  );
+}
+
 function describeRowStep(opts: {
   agentId: ProviderId;
   questions: TeamQuestion[];
   status: TeamAgentLiveStatus;
   item: WorkItemRecord | undefined;
+  /** More than one when an agent writes several parts at once. */
+  writing: WorkItemRecord[];
   latest: MessageRecord | null;
   waitsFor: string[];
   runItems: WorkItemRecord[];
   messages: MessageRecord[];
 }): string {
-  const { agentId, questions, status, item, latest, waitsFor, runItems, messages } = opts;
-  if (status === 'waiting') return `Waiting for ${waitsFor.join(', ')}`;
+  const { agentId, questions, status, item, writing, latest, waitsFor, runItems, messages } = opts;
+  if (status === 'waiting') return `Waiting for ${joinNames(waitsFor.map(quoted))}`;
   const section = item ? `“${item.title}”` : 'its part';
 
   if (status === 'streaming') {
+    if (writing.length > 1) return `Writing ${joinNames(writing.map((i) => quoted(i.title)))}`;
     const from = item ? takenOverFrom(item, messages) : null;
     switch (latest?.status === 'streaming' ? latest.kind : 'subtask') {
       case 'team_plan':
@@ -677,16 +691,19 @@ export function buildTeamAgentRows(opts: {
 
   return PROVIDER_IDS.filter((id) => agentIds.has(id)).map((agentId) => {
     const owned = runItems.filter((w) => w.owner === agentId).reverse();
+    const own = messages.filter((m) => m.agentId === agentId);
+    const live = own.filter((m) => m.status === 'streaming');
+    const writing = live.flatMap((m) => findPart(m, owned) ?? []);
     const item =
+      writing.at(-1) ??
       owned.find((w) => w.status === 'running') ??
       owned.find((w) => w.status === 'pending') ??
       owned[0];
     const waitsFor = item ? unfinishedInputs(item, plan, runItems) : [];
-    const latest = messages.filter((m) => m.agentId === agentId).at(-1) ?? null;
-    const live = latest?.status === 'streaming' ? latest : null;
+    const latest = live.at(-1) ?? own.at(-1) ?? null;
 
     let status: TeamAgentLiveStatus = 'queued';
-    if (live) status = 'streaming';
+    if (live.length > 0) status = 'streaming';
     else if (waitsFor.length > 0) status = 'waiting';
     else if (item && (phase === 'plan' || phase === 'specialists')) status = workItemStatusToLive(item.status);
     else if (handedOver(latest, runItems)) status = 'queued';
@@ -714,12 +731,12 @@ export function buildTeamAgentRows(opts: {
               ? 'Final answer'
               : AGENT_META[agentId].name),
       status,
-      step: describeRowStep({ agentId, questions, status, item, latest, waitsFor, runItems, messages }),
+      step: describeRowStep({ agentId, questions, status, item, writing, latest, waitsFor, runItems, messages }),
       snippet: status === 'waiting' ? `Waiting for ${waitsFor.join(', ')}` : firstLineSnippet(text),
-      activity: live ? describeLatestActivity(live) : null,
-      startedAt: live?.createdAt ?? (status === 'streaming' ? (item?.updatedAt ?? null) : null),
+      activity: live.length === 1 ? describeLatestActivity(live[0]!) : null,
+      startedAt: live[0]?.createdAt ?? (status === 'streaming' ? (item?.updatedAt ?? null) : null),
       tookMs: status === 'done' ? (latest?.latencyMs ?? null) : null,
-      wordCount: live ? countWords(text) : 0,
+      wordCount: live.reduce((n, m) => n + countWords(visibleText(m)), 0),
       message,
     };
   });

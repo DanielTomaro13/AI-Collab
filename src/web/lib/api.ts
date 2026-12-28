@@ -458,10 +458,15 @@ export const api = {
     });
   },
 
-  stopRun(runId: string, agentId?: ProviderId): Promise<{ ok: boolean; cancelled?: boolean }> {
+  /** Stops a run, or with an agent only what that agent writes: the given message or its latest. */
+  stopRun(
+    runId: string,
+    agentId?: ProviderId,
+    messageId?: string | null
+  ): Promise<{ ok: boolean; cancelled?: boolean }> {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/stop`, {
       method: 'POST',
-      body: JSON.stringify(agentId ? { agentId } : {}),
+      body: JSON.stringify(agentId ? { agentId, ...(messageId ? { messageId } : {}) } : {}),
     });
   },
 

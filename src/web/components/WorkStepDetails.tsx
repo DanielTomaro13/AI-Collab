@@ -120,7 +120,7 @@ export function WorkStepDetails({
             ? `Next: “${part!.title}”`
             : step.state === 'working'
               ? describeDoing(step, run.mode)
-              : describeWork([step], run.mode)}
+              : describeWork([step], run.mode, steps)}
         </h3>
         <span className={`team-status-pill ${step ? STATE_WORDS[step.state].pill : ''}`}>
           {step ? STATE_WORDS[step.state].text : 'Waiting'}
@@ -131,11 +131,12 @@ export function WorkStepDetails({
       {step && <UsedList activity={step.message.activity} />}
       {active && (!step || step.state === 'working') && (
         <WorkActions
-          key={step?.id ?? part?.id}
+          key={chosen}
           runId={runId}
           agentId={agentId}
           part={item ? { id: item.id, title: item.title } : null}
           working={step !== undefined}
+          messageId={step?.id}
           words={step?.words}
           helpers={helpers}
           onToast={onToast}

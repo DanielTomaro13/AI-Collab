@@ -200,6 +200,8 @@ const StartRunSchema = z
 const StopRunSchema = z
   .object({
     agentId: ProviderIdSchema.optional(),
+    /** One of several things that agent is writing; otherwise the one it started last. */
+    messageId: z.string().min(1).max(64).optional(),
     reason: z.string().max(200).optional(),
   })
   .optional();
@@ -1344,7 +1346,12 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       const msgs = repo.listMessagesByRun(runId);
       const target = [...msgs]
         .reverse()
-        .find((m) => m.agentId === body.agentId && m.status === 'streaming');
+        .find(
+          (m) =>
+            m.agentId === body.agentId &&
+            m.status === 'streaming' &&
+            (!body.messageId || m.id === body.messageId),
+        );
       if (target) {
         const cancelled = engine.cancelMessage(runId, target.id);
         return c.json({ ok: true, cancelled, messageId: target.id });

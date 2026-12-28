@@ -11,6 +11,8 @@ interface WorkActionsProps {
   /** Set for a part of a team plan: only those can be handed over. */
   part: { id: string; title: string } | null;
   working: boolean;
+  /** What it writes now, so that nothing else the agent does is stopped. */
+  messageId?: string | null;
   /** Words written so far, when they are known. */
   words?: number;
   helpers: Helper[];
@@ -20,12 +22,13 @@ interface WorkActionsProps {
 
 type Asking = { what: 'who' } | { what: 'give'; to: ProviderId } | { what: 'stop' };
 
-/** Hand a part to somebody else or stop it. Asks first when something would be lost. */
+/** Hand a part to somebody else or stop it. Asks first when somebody is at work on it. */
 export function WorkActions({
   runId,
   agentId,
   part,
   working,
+  messageId,
   words = 0,
   helpers,
   onToast,
@@ -65,14 +68,16 @@ export function WorkActions({
   const give = (to: ProviderId) =>
     act(async () => {
       await api.assignWork(runId, part!.id, to);
-      return `${AGENT_META[to].name} does “${part!.title}” now.`;
+      const taker = AGENT_META[to].name;
+      return working ? `${taker} goes on with “${part!.title}” now.` : `${taker} will do “${part!.title}”.`;
     }, describeAssignError);
 
   const stop = () =>
     act(
       async () => {
-        const { cancelled } = await api.stopRun(runId, agentId);
-        return cancelled === false ? `${name} was already through.` : `${name} stopped.`;
+        const { cancelled } = await api.stopRun(runId, agentId, messageId);
+        if (cancelled === false) return `${name} was already through.`;
+        return part ? `${name} stopped working on “${part.title}”.` : `${name} stopped.`;
       },
       () => `Could not stop ${name}. Try again.`,
     );
@@ -94,7 +99,7 @@ export function WorkActions({
           <button
             type="button"
             className="pill-btn"
-            aria-label={`Stop ${name}`}
+            aria-label={part ? `Stop ${name}: “${part.title}”` : `Stop ${name}`}
             onClick={() => setAsking({ what: 'stop' })}
           >
             Stop
@@ -104,11 +109,12 @@ export function WorkActions({
     );
   }
 
-  const lost = words > 0 ? `the ${formatCount(words, 'word')} ${name} wrote so far` : `what ${name} did so far`;
+  const soFar =
+    words > 0 ? `the ${formatCount(words, 'word')} ${name} wrote so far` : `what ${name} wrote so far`;
   const question = {
     who: `Who should do “${part?.title}”?`,
     give: asking.what === 'give' ? `Give “${part?.title}” to ${AGENT_META[asking.to].name}?` : '',
-    stop: `Stop ${name}?`,
+    stop: part ? `Stop ${name} working on “${part.title}”?` : `Stop ${name}?`,
   }[asking.what];
 
   return (
@@ -137,13 +143,13 @@ export function WorkActions({
       )}
       {asking.what === 'give' && (
         <p className="option-card-desc">
-          {AGENT_META[asking.to].name} starts from the beginning, and {lost} is lost.
+          {name} stops. {AGENT_META[asking.to].name} gets {soFar} and finishes the part.
         </p>
       )}
       {asking.what === 'stop' && (
         <p className="option-card-desc">
           {part
-            ? `The team goes on without ${lost}. Another agent may take the part over.`
+            ? `The team goes on without ${soFar}. Another agent may take the part over.`
             : 'The text so far stays, but it will not be finished.'}
         </p>
       )}
@@ -160,7 +166,7 @@ export function WorkActions({
         )}
         {asking.what === 'stop' && (
           <button type="button" className="btn-danger" disabled={busy} onClick={() => void stop()}>
-            Stop {name}
+            {part ? 'Stop this part' : `Stop ${name}`}
           </button>
         )}
         <button

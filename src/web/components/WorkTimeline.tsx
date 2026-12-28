@@ -55,7 +55,7 @@ export function WorkTimeline({
           const sentence = (
             <span className="team-agent-row-step">
               {row.text}
-              {row.detail && <span className="team-agent-row-detail"> · {row.detail}</span>}
+              {row.detail && <span className="team-agent-row-detail">{'\u00a0· '}{row.detail}</span>}
             </span>
           );
           return (

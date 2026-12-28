@@ -213,4 +213,26 @@ describe('team progress rows', () => {
     expect(rows.claude!.title).toBe('Schema design');
     expect(rows.claude!.status).toBe('streaming');
   });
+
+  it('names both parts an agent writes at once, and the one that goes on afterwards', () => {
+    const items = [item('s1', 'running'), { ...item('s3', 'running', 'claude'), role: 'Skeptic' }];
+    const first = message({ id: 'a', kind: 'subtask', status: 'streaming', stepRoleLabel: 'Specialist', content: 'Three short words', createdAt: 1000 });
+    const second = message({ id: 'b', kind: 'subtask', status: 'streaming', stepRoleLabel: 'Skeptic', content: 'Two words', createdAt: 2000 });
+    expect(rowsFor(items, [first, second]).claude).toMatchObject({
+      status: 'streaming',
+      step: 'Writing “Schema design” and “Threat list”',
+      wordCount: 5,
+      startedAt: 1000,
+    });
+    const done = { ...second, status: 'completed' as const };
+    expect(rowsFor([items[0]!, { ...items[1]!, status: 'completed' }], [first, done]).claude).toMatchObject({
+      status: 'streaming',
+      step: 'Writing “Schema design”',
+      wordCount: 3,
+    });
+  });
+
+  it('puts the titles it waits for in quotes', () => {
+    expect(rowsFor([item('s1', 'running'), item('s2', 'pending')]).antigravity!.step).toBe('Waiting for “Schema design”');
+  });
 });
