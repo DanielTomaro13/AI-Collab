@@ -94,6 +94,11 @@ jobs:
       - name: Install Playwright browser (WebKit)
         run: npx playwright install webkit
 
+      - name: Record scrolling (temporary)
+        run: npx playwright test zz-anchor --project "iPhone 15 (WebKit)" --repeat-each 12 --retries 0 --trace off || true
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
+
       - name: Run Playwright E2E tests in WebKit
         run: npx playwright test --project "iPhone 15 (WebKit)"
         env:
