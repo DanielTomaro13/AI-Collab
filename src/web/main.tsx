@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './styles/app.css';
 import './styles/work.css';
 import { App } from './App.js';
+import { BrokenApp, ErrorBoundary } from './components/ErrorBoundary.js';
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
@@ -16,6 +17,8 @@ document.addEventListener('beforeinput', () => {}, { capture: true, passive: tru
 
 createRoot(rootEl).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary fallback={<BrokenApp />}>
+      <App />
+    </ErrorBoundary>
   </StrictMode>
 );

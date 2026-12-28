@@ -28,6 +28,7 @@ import {
 import { useStableCallbacks } from '../lib/hooks.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
+import { BrokenConversation, BrokenTurn, ErrorBoundary } from './ErrorBoundary.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
@@ -350,7 +351,8 @@ const FeedView = memo(function FeedView({
   const contentSignature = useMemo(() => {
     let totalLen = 0;
     for (const m of messages) {
-      totalLen += m.content.length + m.thinking.length;
+      // A message without its text only breaks its own turn.
+      totalLen += (m.content ?? '').length + (m.thinking ?? '').length;
     }
     // An error box or a paused run changes what is on screen without any new text.
     const statuses = [...runs, ...messages].map((item) => item.status).join();
@@ -573,19 +575,24 @@ const FeedView = memo(function FeedView({
           </section>
         ) : (
           turns.map((turn) => (
-            <TurnBlock
+            <ErrorBoundary
               key={turn.key}
-              turn={turn}
-              pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
-              workItems={workItems}
-              teamQuestions={teamQuestions}
-              providers={providers}
-              planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
-              briefMd={briefMd}
-              escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
-              escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
-              {...actions}
-            />
+              fallback={<BrokenTurn question={turn.promptMessage?.content} />}
+              drawn={turn}
+            >
+              <TurnBlock
+                turn={turn}
+                pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
+                workItems={workItems}
+                teamQuestions={teamQuestions}
+                providers={providers}
+                planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
+                briefMd={briefMd}
+                escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
+                escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
+                {...actions}
+              />
+            </ErrorBoundary>
           ))
         )}
       </div>
@@ -605,5 +612,9 @@ const FeedView = memo(function FeedView({
 
 /** Typing a message changes the page around the conversation, but not the conversation itself. */
 export function Feed(props: FeedProps) {
-  return <FeedView {...useStableCallbacks(props)} />;
+  return (
+    <ErrorBoundary fallback={<BrokenConversation />} drawn={props.messages}>
+      <FeedView {...useStableCallbacks(props)} />
+    </ErrorBoundary>
+  );
 }
