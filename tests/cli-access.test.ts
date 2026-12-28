@@ -286,13 +286,13 @@ describe('Grok access', () => {
     expect(deniedPaths({ web: true, projectDir: null })).toEqual(['Read', 'Grep']);
     const names = ['app', 'my app', '-x', 'a[b]c', 'a*', 'what?', '[!a]*', 'par(en)s', "it's", 'caf\u00e9', '\u{1f600}', '^!-', '$HOME', '~a', ']x', 'a]', '[', '{', '.x', '..x'];
     for (const name of names) {
-      const folder = `/Users/me/${name}`;
+      const folder = `/Folders/me/${name}`;
       const globs = deniedPaths({ web: true, projectDir: folder });
       const denied = (file: string) => globs.some((glob) => globMatches(glob, file));
       expect([folder, `${folder}/a.txt`, `${folder}/.git/x/y`].filter(denied), name).toEqual([]);
       const outside = [
-        '/etc/hosts', '/Users/me/b.txt', `/Users/me/${name}2/a.txt`, `/Users/me/${name[0]}`,
-        '/Users/m/x', '/Users/you/a.txt', '/users/me/a.txt', '/.x/a', `/Users/me/.${name}/a.txt`, `/Users/me/${name}x`,
+        '/etc/hosts', '/Folders/me/b.txt', `/Folders/me/${name}2/a.txt`, `/Folders/me/${name[0]}`,
+        '/Folders/m/x', '/Folders/you/a.txt', '/folders/me/a.txt', '/.x/a', `/Folders/me/.${name}/a.txt`, `/Folders/me/${name}x`,
       ].filter((file) => file !== folder && !file.startsWith(`${folder}/`));
       expect(outside.filter((file) => !denied(file)), name).toEqual([]);
       expect(globs.filter((glob) => /\/\.{1,2}(\/|$)/.test(glob)), name).toEqual([]);
