@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { namesLink, ToolLog, withFolderNote } from '../src/server/adapters/tool-use.js';
-import { buildTeamPlanSystemPrompt } from '../src/server/orchestrator/prompts.js';
+import {
+  buildTeamConvergeSystemPrompt,
+  buildTeamPlanSystemPrompt,
+  buildTeamReviewSystemPrompt,
+} from '../src/server/orchestrator/prompts.js';
 import { citeAnswer, withoutFolderPath } from '../src/server/orchestrator/turn-sources.js';
 import type { ProviderId, TeamPlan } from '../src/shared/types.js';
 import { bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
@@ -43,6 +47,34 @@ describe('the lead knows what its team can use', () => {
     expect(system).toContain("- claude: can search the web and read the project's files");
     expect(system).toContain('- grok: can search the web\n');
     expect(system).toContain('- antigravity: cannot search the web or read files');
+  });
+});
+
+describe('teammates who judge the work know what its author could use', () => {
+  it('and are told not to call a missing tool an error', async () => {
+    const t = await bootEngine();
+    t.server.repo.setAccessLimit('grok', { web: false, files: false });
+    const run = await t.finish((await t.start(t.openThread().id, 'collaborate')).id);
+    expect(run.status).toBe('completed');
+    for (const phase of ['review', 'converge'] as const) {
+      expect(t.of(phase).length, phase).toBeGreaterThan(0);
+      for (const { system } of t.of(phase)) {
+        expect(system, phase).toContain('- grok: cannot search the web or read files');
+        expect(system, phase).toMatch(/do not call its remark an error/i);
+        expect(system, phase).toContain("- claude: can search the web and read the project's files");
+      }
+    }
+  });
+
+  it('and read nothing about it when everyone can only chat', () => {
+    const none = { web: false, files: false };
+    const access = { claude: none, grok: none, antigravity: none };
+    expect(buildTeamReviewSystemPrompt({ nonce: 'n1', agentId: 'grok', authors: PARTICIPANTS, access })).toBe(
+      buildTeamReviewSystemPrompt({ nonce: 'n1', agentId: 'grok' }),
+    );
+    expect(buildTeamConvergeSystemPrompt({ nonce: 'n1', participants: PARTICIPANTS, access })).toBe(
+      buildTeamConvergeSystemPrompt({ nonce: 'n1', participants: PARTICIPANTS }),
+    );
   });
 });
 

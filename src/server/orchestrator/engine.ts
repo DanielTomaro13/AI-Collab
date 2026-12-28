@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
-import type { Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
+import type { AgentAccess, Citation, RunAccessSnapshot, TurnAccess } from '../../shared/access.js';
 import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
@@ -3642,6 +3642,7 @@ export class OrchestrationEngine {
     reviewer: ProviderId,
   ): AgentTurn {
     const nonce = generateNonce();
+    const authors = [...new Set(sections.map((s) => s.item.owner))];
     const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [reviewer],
@@ -3664,7 +3665,12 @@ export class OrchestrationEngine {
     return {
       systemPrompt: this.withSteerRule(
         notes,
-        buildTeamReviewSystemPrompt({ nonce, agentId: reviewer }),
+        buildTeamReviewSystemPrompt({
+          nonce,
+          agentId: reviewer,
+          authors,
+          access: this.teamAccess(notes.runId, authors),
+        }),
         nonce,
       ),
       prompt,
@@ -3705,7 +3711,11 @@ export class OrchestrationEngine {
         ];
       },
     });
-    const systemPrompt = buildTeamConvergeSystemPrompt({ nonce, participants: inputs.participants });
+    const systemPrompt = buildTeamConvergeSystemPrompt({
+      nonce,
+      participants: inputs.participants,
+      access: this.teamAccess(notes.runId, inputs.participants),
+    });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
       prompt,
@@ -3939,12 +3949,7 @@ export class OrchestrationEngine {
         lead,
         participants,
         nonce: planNonce,
-        access: Object.fromEntries(
-          participants.map((id) => {
-            const { access } = this.turnAccess(handle.runId, id, false);
-            return [id, { web: access?.web ?? false, files: Boolean(access?.projectDir) }];
-          }),
-        ),
+        access: this.teamAccess(handle.runId, participants),
         allowSolo: handle.routeDecision?.source === 'llm',
       }),
       prompt: [assembled.prompt, priorBlock].filter(Boolean).join('\n\n'),
@@ -5561,6 +5566,16 @@ export class OrchestrationEngine {
           agent,
         });
     return { access, projectName: access?.projectDir ? (snapshot?.projectName ?? '') : null };
+  }
+
+  /** What each of these agents can use in the run, for the teammates who plan and judge its work. */
+  private teamAccess(runId: string, agents: readonly ProviderId[]): Partial<Record<ProviderId, AgentAccess>> {
+    return Object.fromEntries(
+      agents.map((id) => {
+        const { access } = this.turnAccess(runId, id, false);
+        return [id, { web: access?.web ?? false, files: Boolean(access?.projectDir) }];
+      }),
+    );
   }
 
   /** Stores and announces one thing an agent used, so a reload in the middle of a turn shows it too. */
