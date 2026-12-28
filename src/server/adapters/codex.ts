@@ -594,6 +594,10 @@ export class CodexCliAdapter implements ProviderAdapter {
     };
   }
 
+  private processEnv(codexHome: string): Record<string, string> {
+    return { ...this.config.cliEnv.codex, ...codexProcessEnv(codexHome) };
+  }
+
   async healthCheck(): Promise<ProviderHealth> {
     const { bin } = this.config.providers.codex;
     const base: ProviderHealth = {
@@ -615,7 +619,7 @@ export class CodexCliAdapter implements ProviderAdapter {
 
     let extraEnv: Record<string, string>;
     try {
-      extraEnv = codexProcessEnv(ensureIsolatedCodexHome(this.config.paths.codexHomeDir, this.logger));
+      extraEnv = this.processEnv(ensureIsolatedCodexHome(this.config.paths.codexHomeDir, this.logger));
     } catch (err) {
       return {
         ...base,
@@ -812,7 +816,7 @@ export class CodexCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'codex',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: codexProcessEnv(codexHome),
+      extraEnv: this.processEnv(codexHome),
       wallTimeoutMs:
         wallTimeoutMs > 0 ? Math.max(1, wallTimeoutMs - (Date.now() - startedAt)) : wallTimeoutMs,
       // The CLI prints nothing until a message is complete, so silence does not mean it is stuck.

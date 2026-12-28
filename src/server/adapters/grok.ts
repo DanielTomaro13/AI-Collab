@@ -15,6 +15,7 @@ import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
 import { ensureExternalSandboxDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import { cliReadiness, LoginCheck } from './login-check.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -580,10 +581,12 @@ export class GrokCliAdapter implements ProviderAdapter {
   private readonly logger?: Logger;
   /** Model settings the CLI refused, by setting name, until that model works again. */
   private readonly unknownModels = new Map<string, string>();
+  private readonly login: LoginCheck;
 
   constructor(config: AppConfig, logger?: Logger) {
     this.config = config;
     this.logger = logger;
+    this.login = new LoginCheck('grok', config.providers.grok.bin);
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: false,
@@ -605,9 +608,11 @@ export class GrokCliAdapter implements ProviderAdapter {
       grokHomeEnv = { GROK_SUBAGENTS: '0' };
     }
 
-    const probe = await probeCliBinary(bin, { extraEnv: grokHomeEnv });
+    const extraEnv = { ...this.config.cliEnv.grok, ...grokHomeEnv };
+    const [probe, login] = await Promise.all([probeCliBinary(bin, { extraEnv }), this.login.ask(extraEnv)]);
+    const readiness = cliReadiness('grok', probe, login);
     const detail =
-      probe.error ??
+      readiness.detail ??
       [...this.unknownModels]
         .map(([setting, model]) => `${setting}: the Grok CLI does not know "${model}".`)
         .join(' ');
@@ -615,16 +620,15 @@ export class GrokCliAdapter implements ProviderAdapter {
       provider: 'grok',
       enabled: true,
       transport: 'cli-oneshot',
-      ready: probe.found && !probe.error,
       cliBinary: probe.resolvedPath ?? bin,
       ...(probe.version ? { cliVersion: probe.version } : {}),
-      authStatus: probe.found ? 'ok' : 'missing',
       circuitState: 'closed',
       resetsAtMs: null,
       cooldownUntilMs: null,
       hasApiFallback: Boolean(this.config.providers.grok.apiKey),
       capabilities: this.capabilities,
       lastCheckedAt: Date.now(),
+      ...readiness,
       ...(detail ? { detail } : {}),
     };
   }
@@ -787,6 +791,7 @@ export class GrokCliAdapter implements ProviderAdapter {
       provider: 'grok',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
       extraEnv: {
+        ...this.config.cliEnv.grok,
         GROK_HOME: grokHomeDir,
         ...GROK_CLOSED_ENV,
         ...accessEnv,

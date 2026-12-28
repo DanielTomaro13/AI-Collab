@@ -25,6 +25,7 @@ import {
   thinkingTokensIn,
   UnreadEventTally,
 } from './reply-checks.js';
+import { cliReadiness } from './login-check.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -518,27 +519,24 @@ export class AntigravityCliAdapter implements ProviderAdapter {
   async healthCheck(): Promise<ProviderHealth> {
     const bin = this.config.providers.antigravity.bin;
     const probe = await probeCliBinary(bin, {
-      extraEnv: AGY_ENV,
+      extraEnv: { ...this.config.cliEnv.antigravity, ...AGY_ENV },
     });
     return {
       provider: 'antigravity',
       enabled: true,
       transport: 'cli-oneshot',
-      ready: probe.found && !probe.error,
       cliBinary: probe.resolvedPath ?? bin,
       ...(probe.version ? { cliVersion: probe.version } : {}),
-      authStatus: probe.found ? 'ok' : 'missing',
       circuitState: 'closed',
       resetsAtMs: null,
       cooldownUntilMs: null,
       hasApiFallback: Boolean(this.config.providers.antigravity.apiKey),
       capabilities: this.capabilities,
       lastCheckedAt: Date.now(),
-      ...(probe.error
-        ? { detail: probe.error }
-        : agyTakesSettings(probe.version) === false
-          ? { detail: `Chat only. ${AGY_TOO_OLD_MESSAGE}` }
-          : {}),
+      ...cliReadiness('antigravity', probe, 'unknown'),
+      ...(!probe.error && agyTakesSettings(probe.version) === false
+        ? { detail: `Chat only. ${AGY_TOO_OLD_MESSAGE}` }
+        : {}),
     };
   }
 
@@ -546,7 +544,9 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const key = `${binary}:${fs.statSync(binary, { throwIfNoEntry: false })?.mtimeMs ?? 0}`;
     const known = this.takesSettings.get(key);
     if (known !== undefined) return known;
-    const probe = await probeCliBinary(binary, { extraEnv: AGY_ENV });
+    const probe = await probeCliBinary(binary, {
+      extraEnv: { ...this.config.cliEnv.antigravity, ...AGY_ENV },
+    });
     const answer = agyTakesSettings(probe.version);
     if (answer !== null) this.takesSettings.set(key, answer);
     return answer ?? true;
@@ -695,7 +695,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'antigravity',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: AGY_ENV,
+      extraEnv: { ...this.config.cliEnv.antigravity, ...AGY_ENV },
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,

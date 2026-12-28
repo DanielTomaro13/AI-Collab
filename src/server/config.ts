@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { SafeModelIdSchema, type ProviderId } from '../shared/types.js';
+import { readCliEnv, type CliEnv } from './adapters/cli-env.js';
 
 export type ConfiguredTransport = 'cli' | 'api' | 'mock';
 export type SandboxMode = 'strict' | 'auto' | 'off';
@@ -56,6 +57,8 @@ export interface AppConfig {
 
   defaultTransport: ConfiguredTransport;
   providers: Record<ProviderId, ProviderConfig>;
+  /** Proxy, certificate and sign-in settings that each CLI gets. */
+  cliEnv: CliEnv;
 
   autoApiFallback: boolean;
   maxConcurrentChildren: number;
@@ -461,6 +464,7 @@ export function loadConfig(
 
     defaultTransport,
     providers,
+    cliEnv: readCliEnv(merged),
 
     autoApiFallback: env.AUTO_API_FALLBACK,
     maxConcurrentChildren: env.MAX_CONCURRENT_CHILDREN,

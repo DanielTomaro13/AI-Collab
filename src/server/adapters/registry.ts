@@ -246,17 +246,19 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const circuit = this.circuitBreaker.getState(provider);
     const hasApi = this.hasApiFallback(provider);
     const circuitAllows = circuit.state === 'closed' || circuit.state === 'half_open';
+    // A CLI that says it is signed out is shown like one whose last turn failed for that reason.
+    const signedOut = base.authStatus === 'expired' && circuitAllows;
     const canAutoFallback =
       this.config.autoApiFallback && base.transport === 'cli-oneshot' && hasApi;
 
     return {
       ...base,
       hasApiFallback: hasApi,
-      circuitState: circuit.state,
+      circuitState: signedOut ? 'open_auth' : circuit.state,
       resetsAtMs: circuit.resetsAtMs,
       cooldownUntilMs: circuit.cooldownUntilMs,
       authStatus: circuit.state === 'open_auth' ? 'expired' : base.authStatus,
-      ready: base.ready && (circuitAllows || canAutoFallback),
+      ready: signedOut ? canAutoFallback : base.ready && (circuitAllows || canAutoFallback),
       ...(circuit.lastErrorCode
         ? { lastErrorCode: circuit.lastErrorCode }
         : base.lastErrorCode

@@ -22,6 +22,7 @@ import {
 } from '../sandbox/seatbelt.js';
 import { SECRET_GLOBS } from '../sandbox/secret-files.js';
 import { blankApiReply, blankCliReply, mentionsHttp401, UnreadEventTally } from './reply-checks.js';
+import { cliReadiness, LoginCheck } from './login-check.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -494,10 +495,12 @@ export class ClaudeCliAdapter implements ProviderAdapter {
 
   private readonly config: AppConfig;
   private readonly logger?: Logger;
+  private readonly login: LoginCheck;
 
   constructor(config: AppConfig, logger?: Logger) {
     this.config = config;
     this.logger = logger;
+    this.login = new LoginCheck('claude', config.providers.claude.bin);
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: true,
@@ -511,22 +514,21 @@ export class ClaudeCliAdapter implements ProviderAdapter {
 
   async healthCheck(): Promise<ProviderHealth> {
     const bin = this.config.providers.claude.bin;
-    const probe = await probeCliBinary(bin);
+    const extraEnv = { ...this.config.cliEnv.claude, ...CLAUDE_ENV };
+    const [probe, login] = await Promise.all([probeCliBinary(bin, { extraEnv }), this.login.ask(extraEnv)]);
     return {
       provider: 'claude',
       enabled: true,
       transport: 'cli-oneshot',
-      ready: probe.found && !probe.error,
       cliBinary: probe.resolvedPath ?? bin,
       ...(probe.version ? { cliVersion: probe.version } : {}),
-      authStatus: probe.found ? 'ok' : 'missing',
       circuitState: 'closed',
       resetsAtMs: null,
       cooldownUntilMs: null,
       hasApiFallback: Boolean(this.config.providers.claude.apiKey),
       capabilities: this.capabilities,
       lastCheckedAt: Date.now(),
-      ...(probe.error ? { detail: probe.error } : {}),
+      ...cliReadiness('claude', probe, login),
     };
   }
 
@@ -693,7 +695,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'claude',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: CLAUDE_ENV,
+      extraEnv: { ...this.config.cliEnv.claude, ...CLAUDE_ENV },
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,
