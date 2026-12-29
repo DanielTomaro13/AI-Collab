@@ -296,6 +296,8 @@ test.describe('Changes that agents suggest', () => {
   test('a long file is shown page by page, and only its end can be said Good to', async ({ page }) => {
     const fake = await open(page, [LONG, file('z.js')]);
     await look(page);
+    await expect(sheet(page)).toContainText('3,001 lines added, 3,001 taken out');
+    await expect(sheet(page)).toContainText('+3,000 −3,000');
     await button(page, 'Start with the first file').click();
     await expect(sheet(page)).toContainText('400 of 6,000 changed lines shown');
     // Old and new lines are there from the start, so that they can be compared.
