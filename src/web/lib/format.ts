@@ -932,7 +932,7 @@ export function failureDetail(
   message: Pick<MessageRecord, 'agentId' | 'errorCode' | 'errorDetail'>,
 ): string | null {
   const detail = plainDetail(message.errorDetail);
-  if (!detail || message.errorCode === 'CIRCUIT_OPEN') return null;
+  if (!detail || message.errorCode === 'CIRCUIT_OPEN' || message.errorCode === 'ACCESS_LOWERED') return null;
   return message.agentId && saysNotReady(message.agentId, detail) ? null : detail;
 }
 
@@ -958,6 +958,8 @@ export function describeFailure(code: string | null | undefined, name = 'The age
       return `${name} does not know the chosen model.`;
     case 'MODEL_NO_ANSWER':
       return `${name} stopped without an answer.`;
+    case 'ACCESS_LOWERED':
+      return `${name} was stopped, because something it was using is no longer allowed.`;
     case 'CIRCUIT_OPEN':
     case 'PROVIDER_UNAVAILABLE':
       return `${name} is not ready right now.`;

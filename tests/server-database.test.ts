@@ -222,6 +222,18 @@ describe('a copy before the database is upgraded', () => {
       other.db.exec('ROLLBACK');
     });
 
+    // The other program begins just when this one has made its copy, which is then of no use.
+    open(dbPath, (other) => {
+      open(dbPath, (late) => {
+        late.db.exec('PRAGMA busy_timeout = 20');
+        expect(() => runMigrations(late.db, undefined, { onCopy: () => other.db.exec('BEGIN IMMEDIATE') })).toThrow(
+          /another program/,
+        );
+        other.db.exec('ROLLBACK');
+        expect(listBackups()).toEqual([]);
+      });
+    });
+
     // The other program is done just when this one has made its copy.
     open(dbPath, (late) => {
       expect(runMigrations(late.db, undefined, { onCopy: () => new DbClient(dbPath).close() })).toEqual([]);

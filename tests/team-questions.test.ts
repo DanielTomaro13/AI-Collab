@@ -299,8 +299,10 @@ describe('reading what agents ask and answer', () => {
     const json = JSON.stringify(notes);
     expect(extractTeamNotes(`The texts are below.\n\n${json}\n`)).toEqual({ cleanText: 'The texts are below.', notes });
     expect(extractTeamNotes(`The texts are below.\n\n\`\`\`json\n${json}\n\`\`\``)).toEqual({ cleanText: 'The texts are below.', notes });
-    // Work, not notes: something follows, another field, or a single field.
-    for (const work of [`${json}\n\nUse this file.`, 'Text\n\n{"decisions":["A"],"assumptions":[],"owner":"Kim"}', 'Text\n\n{"question":"Why?"}']) {
+    // Work, not notes: something follows, another field, a single field, or more than notes can hold.
+    const record = 'The record:\n\n{"decisions":[{"id":1,"text":"Use SQLite"}],"assumptions":[{"id":2,"text":"One user"}]}';
+    const long = `The record:\n\n${JSON.stringify({ decisions: Array.from({ length: 8 }, (_, i) => `${i} ${'x'.repeat(400)}`), assumptions: ['One user'] })}`;
+    for (const work of [record, long, `${json}\n\nUse this file.`, 'Text\n\n{"decisions":["A"],"assumptions":[],"owner":"Kim"}', 'Text\n\n{"question":"Why?"}']) {
       expect(extractTeamNotes(work), work).toEqual({ cleanText: work, notes: null });
     }
   });

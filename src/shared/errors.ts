@@ -12,6 +12,8 @@ export const ERROR_CODES = {
   CLI_PARSE_ERROR: 'CLI_PARSE_ERROR',
   CLI_MODEL_UNAVAILABLE: 'CLI_MODEL_UNAVAILABLE',
   MODEL_NO_ANSWER: 'MODEL_NO_ANSWER',
+  /** The owner took away what the agent was using for this answer. */
+  ACCESS_LOWERED: 'ACCESS_LOWERED',
   SANDBOX_ERROR: 'SANDBOX_ERROR',
   API_KEY_MISSING: 'API_KEY_MISSING',
   API_AUTH_INVALID: 'API_AUTH_INVALID',
@@ -163,6 +165,8 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
       return 'Correct the model names in .env, then restart AI-Collab.';
     case ERROR_CODES.MODEL_NO_ANSWER:
       return `${name} stopped before writing an answer. Tap Retry or reword the message. If an API reply ran out of room, raise MAX_OUTPUT_TOKENS in .env, then restart AI-Collab.`;
+    case ERROR_CODES.ACCESS_LOWERED:
+      return `Tap Retry to ask again. ${name} then uses only what is still allowed.`;
     case ERROR_CODES.CLI_TIMEOUT_STALL:
       return `${name} went quiet before it was finished. Tap Retry, or choose Fast.`;
     case ERROR_CODES.CLI_TIMEOUT_WALL:

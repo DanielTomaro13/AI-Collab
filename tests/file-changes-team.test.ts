@@ -191,6 +191,47 @@ describe('the parts', () => {
     expect(message.parsedVerdictJson).toContain('DECIDED');
   });
 
+  it('are not asked a second time when the tag of these notes is missing', async () => {
+    const t = await bootChanges();
+    t.h.script = script((call) =>
+      call.phase === 'subtask' && call.agent === 'claude'
+        ? `${cart(call)}\n\n\`\`\`json\n{"decisions":["DECIDED"],"assumptions":["One cart."]}\n\`\`\``
+        : undefined,
+    );
+    const run = await t.start(t.conversation().id, 'collaborate');
+    expect((await t.finish(run.id)).status).toBe('completed');
+    expect(t.of('subtask')).toHaveLength(2);
+    const message = t.messages(run.id, 'subtask').find((m) => m.agentId === 'claude')!;
+    expect(message.content).toBe('Changed src/cart.js.');
+    expect(message.parsedVerdictJson).toContain('DECIDED');
+  });
+
+  it.each([
+    ['only writes words', () => 'It is right as it is.', true],
+    ['changes another file', (call: Call) => `Done.\n\n${change(call, 'README.md', '# Shop', '# Shop!')}`, true],
+    ['writes the change again', (call: Call) => `Done.\n\n${cart(call)}`, false],
+  ])('keep the note about a file that did not fit when their revision %s', async (_name, revise, noted) => {
+    const t = await bootChanges();
+    t.h.script = script((call) => {
+      if (call.phase === 'subtask' && call.agent === 'claude') {
+        return `CART_DONE\n\n${change(call, 'src/cart.js', 'NOT IN THE FILE', 'x')}`;
+      }
+      if (call.phase === 'review' && call.agent === 'grok') {
+        return review({ files: [{ path: 'src/cart.js', problem: 'It is as it was.' }] });
+      }
+      return call.phase === 'revision' ? revise(call) : undefined;
+    });
+    const run = await t.start(t.conversation().id, 'collaborate');
+    await t.finish(run.id);
+    expect(t.of('revision')).toHaveLength(1);
+    const note = /did not fit, so the files do not have them: src\/cart\.js/;
+    expect(note.test(t.of('converge')[0]!.prompt)).toBe(noted);
+
+    // The same when the final answer is written again from what is stored.
+    await t.retry(t.messages(run.id, 'team_converge')[0]!.id);
+    expect(note.test(t.of('converge').at(-1)!.prompt)).toBe(noted);
+  });
+
   it('are the only ones that write, next to a revision', async () => {
     const t = await bootChanges();
     t.h.script = script((call) =>
@@ -293,7 +334,8 @@ describe('the reviews', () => {
     const revisions = t.of('revision');
     expect(revisions.map(({ agent }) => agent)).toEqual(['claude']);
     expect(revisions[0]!.system).toContain('Write blocks only for what still has to change');
-    expect(revisions[0]!.system).toContain('a file that you wrote new is there now: use CHANGE for it, not NEW');
+    expect(revisions[0]!.system).toContain('except where your draft is said not to have fitted');
+    expect(revisions[0]!.system).toContain('A file that you wrote new is then there too: use CHANGE for it, not NEW');
     expect(revisions[0]!.prompt).toContain('PROBLEM_TEXT');
     expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[7]');
     // The change does not solve the problem by itself.

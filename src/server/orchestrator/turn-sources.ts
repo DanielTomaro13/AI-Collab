@@ -83,6 +83,15 @@ export function withMisfits(text: string, activity: readonly ToolActivity[] = []
   return `${text}\n\nThe changes of this answer to these files did not fit, so the files do not have them: ${files.join(', ')}`;
 }
 
+/** What a rewritten part did, and the files that did not fit before and that it left alone. */
+export function keepMisfits(before: readonly ToolActivity[] = [], after: readonly ToolActivity[] = []): ToolActivity[] {
+  const again = new Set(after.flatMap((a) => (a.kind === 'change_file' ? [a.detail] : [])));
+  return [
+    ...after,
+    ...before.filter((a) => a.kind === 'change_file' && a.outcome === 'failed' && !again.has(a.detail)),
+  ];
+}
+
 /** A part of a team's work as another agent receives it. */
 export const withFacts = (part: {
   text: string;

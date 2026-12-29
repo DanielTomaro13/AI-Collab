@@ -373,6 +373,7 @@ A failed answer says what went wrong in a sentence. The code is in its details, 
 | `CLI_PARSE_ERROR` | AI-Collab could not read the reply. | **Retry**. If it keeps happening, update the program. |
 | `CLI_MODEL_UNAVAILABLE` | The model name in `.env` is not known. | [A model name is not known](#a-model-name-is-not-known) |
 | `MODEL_NO_ANSWER` | The model stopped without an answer. | **Retry**, or reword the message. |
+| `ACCESS_LOWERED` | You took away web search or the folder while the agent was using it. | **Retry**. It then uses only what is still allowed. |
 | `SANDBOX_ERROR` | The sandbox did not start, or a program did something it was not allowed to do. | [Section 6](#6-the-sandbox-does-not-start); then update the program. |
 | `API_KEY_MISSING`, `API_AUTH_INVALID` | The key of a paid API is missing or was refused. | Correct it in `.env` and restart. |
 | `API_RATE_LIMITED` | Too many requests at once. | Wait a moment, then **Retry**. |

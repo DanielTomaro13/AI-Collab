@@ -20,6 +20,7 @@ File changes
 - ChatGPT cannot open files, so where changes are on the app sends it the files it needs as text.
 - When files wait below the end of the screen, the button "↓ 4 files to look at" leads to them.
 - Files with passwords or keys, hidden files, links, and folders that tools fill are never changed. Agents still cannot run commands.
+- An answer that uses web search or a project folder stops within seconds when you take that away in Settings or remove the folder on the Mac.
 - `npm run doctor` says which folders are open for changes. `npm run doctor -- --check-access` also asks each program for three small changes and counts how many the app could use.
 
 Asking

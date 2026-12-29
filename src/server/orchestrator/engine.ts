@@ -180,12 +180,16 @@ import {
   WEB_AND_FILES_NOTICE,
   citeAnswer,
   mixesWebAndFiles,
+  keepMisfits,
   uniteCitations,
   withoutFolderPath,
   withFacts,
   withSources,
 } from './turn-sources.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
+
+/** How often a running turn is checked for access that the owner has taken away. */
+const ACCESS_CHECK_MS = 1000;
 
 const UNCONFIGURED_ERROR_CODES = new Set<string>([
   ERROR_CODES.CLI_NOT_FOUND,
@@ -5281,7 +5285,8 @@ export class OrchestrationEngine {
           });
           if (revised.ok) {
             const citations = uniteCitations(current.citations, revised.citations);
-            results[index] = { ...revised, revised: true, citations, notes: current.notes };
+            const activity = keepMisfits(current.activity, revised.activity);
+            results[index] = { ...revised, revised: true, citations, activity, notes: current.notes };
           }
         },
       });
@@ -5912,6 +5917,22 @@ export class OrchestrationEngine {
     let thought = '';
     const whole: FileRef[] = [];
     let changesKept = false;
+    /** What the agent's program can open and search while it runs. */
+    let using: TurnAccess | undefined;
+    let accessLowered = false;
+    const accessCheck = setInterval(() => {
+      // A turn that waits for its place is asked again before it starts.
+      if (!using || waitsForPlace || waitsSince !== null || msgController.signal.aborted) return;
+      try {
+        const now = this.turnAccess(opts.runId, opts.agentId, false, copy?.dir).access;
+        accessLowered = Boolean((using.projectDir && !now?.projectDir) || (using.web && !now?.web));
+      } catch {
+        return; // The database is closed when the app stops, and then the turn ends anyway.
+      }
+      // A program keeps what it was started with, so it can only be ended.
+      if (accessLowered) msgController.abort();
+    }, ACCESS_CHECK_MS);
+    accessCheck.unref();
 
     const adapterSpan = opts.tracer.startSpan('adapter.spawn', {
       kind: 'client',
@@ -6065,6 +6086,7 @@ export class OrchestrationEngine {
             let outOfDate = false;
             let used: TokenUsage = {};
             const trailers = hidesTrailers ? new TrailerFilter() : null;
+            using = access;
             const send = (kind: 'content' | 'thinking', text: string) =>
               this.eventBus.bufferDelta({
                 threadId: opts.threadId,
@@ -6159,6 +6181,7 @@ export class OrchestrationEngine {
                   usage[rounds] = used;
                 }
                 ended = true;
+                using = undefined;
                 if (!turn) succeeded = true;
               } else if (ev.type === 'error') {
                 errorCode = ev.code;
@@ -6168,6 +6191,7 @@ export class OrchestrationEngine {
               }
             }
 
+            using = undefined;
             if (outOfDate) continue;
             if (!turn) {
               whole.push(...(material && !cameFromApi ? material.whole : []));
@@ -6194,7 +6218,7 @@ export class OrchestrationEngine {
           changesKept = result.changed.length > 0;
           recorder?.addChanges(result.activity);
           // An answer of nothing but blocks has no words of its own.
-          if (!(hidesTrailers ? stripTrailerBlocks(content) : content).trim()) {
+          if (!(hidesTrailers ? extractTeamNotes(stripTrailerBlocks(content)).cleanText : content).trim()) {
             content = [describeResult(result), content.trim()].filter(Boolean).join('\n\n');
           }
           if (!content) {
@@ -6221,8 +6245,15 @@ export class OrchestrationEngine {
         errorMessage = err instanceof Error ? err.message : String(err);
       }
     } finally {
+      clearInterval(accessCheck);
       opts.signal.removeEventListener('abort', onParentAbort);
       opts.handle?.messageAbortControllers.delete(opts.message.id);
+    }
+    if (accessLowered) {
+      succeeded = false;
+      errorCode = ERROR_CODES.ACCESS_LOWERED;
+      errorMessage = `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using is no longer allowed.`;
+      retryable = true;
     }
 
     if (rounds === 0) {
@@ -6280,7 +6311,7 @@ export class OrchestrationEngine {
       this.publishProviderHealth(opts);
     }
 
-    if (msgController.signal.aborted && !succeeded) {
+    if (msgController.signal.aborted && !succeeded && !accessLowered) {
       const finalized =
         this.repo.finalizeMessage(opts.message.id, {
           status: 'aborted',
@@ -7414,7 +7445,7 @@ export class OrchestrationEngine {
           text,
           revised: true,
           citations: uniteCitations(sections.get(item.id)?.citations, citations),
-          activity,
+          activity: keepMisfits(sections.get(item.id)?.activity, activity),
           notes: sections.get(item.id)?.notes ?? null,
         });
       } else if (m.kind === 'team_review') {

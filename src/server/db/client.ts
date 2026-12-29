@@ -174,10 +174,10 @@ export function runMigrations(
     try {
       if (!applyMigration(db, migration)) continue;
     } catch (err) {
-      if (isBusy(err)) throw upgradedElsewhere(err);
       // Each step is undone completely when it fails, so without a finished step the copy is a
       // second copy of the same database. Keeping it would push out older ones at every new start.
       if (newlyApplied.length === 0) copy?.discard();
+      if (isBusy(err)) throw upgradedElsewhere(err);
       throw new Error(
         `The database could not be upgraded (${migration.filename}): ${err instanceof Error ? err.message : String(err)}` +
           (copy && newlyApplied.length > 0 ? `. The copy from before the upgrade is ${copy.path}` : ''),

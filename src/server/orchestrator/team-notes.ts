@@ -43,7 +43,9 @@ function notesWithoutTag(text: string): LooseObject | null {
   const last = findLooseObjects(text).at(-1);
   if (!last || last.end < text.trimEnd().length) return null;
   const fields = Object.keys(last.value);
-  return fields.length > 1 && fields.every((field) => Object.hasOwn(TeamNotesSchema.shape, field)) ? last : null;
+  if (fields.length < 2 || !fields.every((field) => Object.hasOwn(TeamNotesSchema.shape, field))) return null;
+  // Only what is right as it stands. Anything else can be the work itself, which must stay whole.
+  return TeamNotesSchema.safeParse(last.value).success ? last : null;
 }
 
 /** Takes the notes off the end of a section. */

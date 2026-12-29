@@ -13,6 +13,8 @@ import { AGENTS, bootEngine, closeAll, review, teamPlan } from './engine-harness
 
 afterEach(closeAll);
 
+type Engine = Awaited<ReturnType<typeof bootEngine>>;
+
 const search = (detail: string): AdapterEvent => ({
   type: 'activity',
   activity: { kind: 'web_search', detail, outcome: 'used' },
@@ -86,6 +88,71 @@ describe('what each turn may use', () => {
     for (const phase of ['subtask', 'review', 'converge'] as const) {
       expect(t.of(phase, 'claude')[0]!.req.access, phase).toBeUndefined();
     }
+  });
+
+  describe('while an answer is written', () => {
+    const NONE = { web: false, files: false, changes: false };
+
+    it.each([
+      ['its folder is removed', (t: Engine, id: string) => t.server.repo.deleteProject(id), { web: true, projectDir: null, changes: false }],
+      [
+        'its web search is switched off',
+        (t: Engine) => t.server.repo.setAccessLimit('claude', { web: false, files: true, changes: false }),
+        'folder only',
+      ],
+    ] as const)('stops an agent when %s, and Retry goes on with the rest', async (_name, take, left) => {
+      const t = await bootEngine();
+      const thread = t.openThread();
+      t.h.before = (call) => (t.calls.length === 1 ? new Promise(() => {}) : undefined);
+      const run = await t.start(thread.id, 'parallel', { selectedAgents: ['claude'] });
+      const call = await t.waitFor(() => t.calls[0], 'the call');
+      expect(call.req.signal.aborted).toBe(false);
+      take(t, thread.workspaceId!);
+      await t.finish(run.id);
+      expect(call.req.signal.aborted).toBe(true);
+      const answer = t.messages(run.id, 'reply')[0]!;
+      expect(answer).toMatchObject({ status: 'error', errorCode: 'ACCESS_LOWERED' });
+      expect(answer.errorDetail).toBe('Claude was stopped, because something it was using is no longer allowed.');
+      expect(t.server.repo.getCircuitState('claude')?.consecutiveFailures ?? 0).toBe(0);
+
+      expect((await t.retry(answer.id)).message?.status).toBe('completed');
+      expect(t.calls.at(-1)!.req.access).toEqual(
+        left === 'folder only' ? { web: false, projectDir: t.projectDir, changes: false } : left,
+      );
+    });
+
+    it('goes on when nothing that it uses is taken away', async () => {
+      const t = await bootEngine();
+      const thread = t.openThread({ webAccess: false });
+      let done = () => {};
+      t.h.before = () => new Promise((resolve) => (done = resolve));
+      const run = await t.start(thread.id, 'parallel', { selectedAgents: ['claude'] });
+      await t.waitFor(() => t.calls[0], 'the call');
+      t.server.repo.setAccessLimit('claude', { web: false, files: true, changes: false });
+      t.server.repo.setAccessLimit('grok', NONE);
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      expect(t.calls[0]!.req.signal.aborted).toBe(false);
+      done();
+      expect((await t.finish(run.id)).status).toBe('completed');
+    });
+
+    it('gives the part of a team to be written with what is left', async () => {
+      const t = await bootEngine();
+      const thread = t.openThread();
+      let held = false;
+      t.h.before = ({ phase, agent }) => {
+        if (phase !== 'subtask' || agent !== 'claude' || held) return;
+        held = true;
+        t.server.repo.setAccessLimit('claude', NONE);
+        return new Promise(() => {});
+      };
+      const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
+      expect(t.messages(run.id, 'subtask').find((m) => m.agentId === 'claude')).toMatchObject({ errorCode: 'ACCESS_LOWERED' });
+      // Somebody else writes it, and the team comes to its answer.
+      expect(t.messages(run.id, 'subtask').filter((m) => m.status === 'completed')).toHaveLength(3);
+      expect(run.status).toBe('completed_degraded');
+      expect(t.of('converge')).toHaveLength(1);
+    });
   });
 
   it('checks access again for a retry and for an agent that is added later', async () => {

@@ -205,6 +205,7 @@ Tap the button above the prompt (it says **Chat only** at first) to switch on **
 In **Settings → Access**, web search and project files are allowed at first for all but Antigravity. Suggesting file changes is off at first for everyone, and an agent needs its project files switched on for it.
 
 - **Settings → Access** sets the most each agent may ever use. The choice in the conversation cannot go beyond it.
+- **Taking something away counts at once.** When you lower a limit in Settings or remove a folder on the Mac, an answer that is using it stops within seconds. **Retry** asks again with what is still allowed.
 - **Folders are added on the Mac only:** `npm run projects -- add <folder>`. `npm run projects` lists them and says what agents may do there. The phone can choose from this list. Your home folder, hidden folders, and the app's own data are refused.
 - **Files with passwords or keys stay closed**, such as `.env`, `*.pem`, and SSH keys. Antigravity has no way to list a folder, so it gets the names of up to 300 files in it.
 - **Web search and a project folder together** mean that words from your files could end up in a search. The app says so when both are on.
