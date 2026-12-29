@@ -144,7 +144,7 @@ const ADDRESSED_RES: RegExp[] = [
       `(?:${YOU}|${MODELS}|(?:${THE_TEAM}|${EVERYONE})${ENDS})`,
   ),
   starting(
-    `${WANT}(?:a )?second opinion(?:\\s+(?:and|here|on (?:this|that|it|your|the above)|from (?:another|the other) (?:model|agent|ai))\\b|${ENDS})`,
+    `${WANT}(?:a )?second opinion(?:\\s+(?:and|here|on (?:this|that|it|your|the above)|from (?:another|the other) (?:model|agent|ai)s?)\\b|${ENDS})`,
   ),
   starting(`(?:a )?second opinion(?: on (?:this|that|it))?${ENDS}`),
   // Spoken to as a group: "all of you: ...", "can each of you ...", "everyone weigh in"

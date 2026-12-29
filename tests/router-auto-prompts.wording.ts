@@ -63,6 +63,7 @@ export const TEAM_WORDINGS: WordingCase[] = [
       'second opinion please',
       'Second opinion?',
       'can I get a second opinion?',
+      'can I get a second opinion from the other models on my packing list?',
       'can the others weigh in?',
       'do the others agree?',
       'do the others agree with that?',
