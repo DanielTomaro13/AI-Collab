@@ -134,6 +134,7 @@ rotate_log_if_large() {
   fi
 }
 
+MISSING_REMOTE_ENV=0
 warn_missing_remote_env() {
   local missing=0
   local value=""
@@ -148,6 +149,7 @@ warn_missing_remote_env() {
       missing=1
     fi
   done
+  MISSING_REMOTE_ENV="${missing}"
   if [ "${missing}" -eq 0 ]; then
     echo "[ok] .env has TAILSCALE_ALLOWED_LOGINS, ALLOWED_HOSTS, and AI_COLLAB_PUBLIC_URL"
   fi
@@ -407,6 +409,10 @@ fi
 echo "AI-Collab is running."
 echo ""
 echo "Next steps (nothing to do here if this was an update):"
+if [ "${MISSING_REMOTE_ENV}" -eq 1 ]; then
+  echo "  0. Fill in the empty lines for your phone in .env. npm run doctor shows the right ones. Then restart:"
+  echo "       launchctl kickstart -k ${SERVICE_TARGET}"
+fi
 STATE="$(tailscale_state)"
 case "${STATE}" in
   ours)
@@ -419,7 +425,7 @@ case "${STATE}" in
     echo "  1. Open it to your own devices. Another app has port 443, so use 8443 here:"
     echo "       ${TAILSCALE} serve --bg --https=8443 http://127.0.0.1:${PORT}"
     echo "     Then :8443 belongs into .env as well, after the name of your Mac in ALLOWED_HOSTS and"
-    echo "     AI_COLLAB_PUBLIC_URL. Restart after that: launchctl kickstart -k ${SERVICE_TARGET}"
+    echo "     AI_COLLAB_PUBLIC_URL. Then restart: launchctl kickstart -k ${SERVICE_TARGET}"
     ;;
   *)
     echo "  1. Open it to your own devices (never with 'tailscale funnel'):"

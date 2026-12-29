@@ -128,7 +128,7 @@ echo ""
 echo "==> Checking this Mac (npm run doctor). WARN is fine for a step that you have not done yet."
 echo "    Names are hidden here. npm run doctor shows them."
 if ! npm run doctor -- --redact; then
-  echo "[warn] Something above says FAIL. Put it right with the line below it. npm run doctor checks again." >&2
+  echo "[warn] The check above found a mistake (FAIL or error). Put it right. npm run doctor checks again." >&2
 fi
 
 # 7. Only when asked for

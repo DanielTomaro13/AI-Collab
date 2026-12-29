@@ -158,6 +158,14 @@ esac`,
     expect(plist()).toMatch(/StandardOutPath<\/key>\s*<string>\/dev\/null</);
   });
 
+  it('asks for the lines for the phone only while one of them is empty', () => {
+    serverThatAnswers();
+    const step = 'Fill in the empty lines for your phone';
+    expect(run('install-launchd.sh').said).toContain(step);
+    fs.appendFileSync(path.join(app, '.env'), 'ALLOWED_HOSTS=example.ts.net\nAI_COLLAB_PUBLIC_URL=https://example.ts.net\n');
+    expect(run('install-launchd.sh').said).not.toContain(step);
+  });
+
   it('says what to do when macOS does not take the service', () => {
     fs.writeFileSync(stateFile('refuse'), '9');
     const { status, said } = run('install-launchd.sh');
