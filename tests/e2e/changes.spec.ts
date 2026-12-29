@@ -211,13 +211,15 @@ test.describe('Changes that agents suggest', () => {
     await look(page);
     await button(page, 'Start with the first file').click();
     await expect(sheet(page)).toContainText('400 of 6,000 changed lines shown');
+    // Old and new lines are there from the start, so that they can be compared.
+    await expect(sheet(page).locator('.change-block.added .change-row')).toHaveCount(200);
     await expect(button(page, 'Good')).toHaveCount(0);
     for (let i = 2; i <= 15; i += 1) {
       await button(page, 'Show more').click();
       if (i < 15) await expect(sheet(page)).toContainText(`${(i * 400).toLocaleString('en')} of 6,000`);
     }
     await expect(sheet(page)).toContainText('End of the changes in this file');
-    await expect(sheet(page).locator('.change-block.added')).toHaveCount(1);
+    await expect(sheet(page).locator('.change-block.added .change-row')).toHaveCount(3000);
     expect(fake.looks).toEqual([]);
     await button(page, 'Good').click();
     await expect(sheet(page).getByRole('heading', { name: 'z.js' })).toBeVisible();
