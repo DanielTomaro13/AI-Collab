@@ -220,6 +220,16 @@ describe('a plan that gives the work to one agent', () => {
     expect(describeMissing(run, t.messages(run.id))).toBe('Grok could not finish. Claude wrote the final answer instead.');
   });
 
+  it('asks one first that may read the folder as well', async () => {
+    const t = await bootEngine();
+    t.server.repo.setAccessLimit('antigravity', { web: true, files: false, changes: false });
+    answersPlan(t, alone('grok'));
+    t.h.fail = ({ phase, agent }) => phase === 'direct' && agent === 'grok';
+    const run = await t.finish((await t.start(t.openThread().id, 'collaborate')).id);
+    expect(run.artifactMd).toBe('DIRECT_claude');
+    expect(t.of('direct').map((c) => Boolean(c.req.access?.projectDir))).toEqual([true, true]);
+  });
+
   it('ends when nobody could answer, and each agent is asked once', async () => {
     const t = await bootEngine();
     answersPlan(t, alone('grok'));

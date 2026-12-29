@@ -136,6 +136,16 @@ describe('team answer', () => {
     expect(doc.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('shows the text that one agent alone began when those after it wrote nothing', () => {
+    const failed = { kind: 'reply', status: 'error', errorCode: 'CLI_EXIT_NONZERO' } as const;
+    const begun = message({ ...failed, id: 'm1', agentId: 'grok', content: 'BEGUN_TEXT' });
+    const nothing = message({ ...failed, id: 'm2', agentId: 'claude' });
+    const alone = run({ status: 'failed', artifactMd: null, planJson: null });
+    expect(render(alone, [begun, nothing]).body.textContent).toContain('BEGUN_TEXT');
+    const again = message({ ...failed, id: 'm3', agentId: 'grok' });
+    expect(render(alone, [begun, nothing, again]).body.textContent).toContain('Grok could not answer.');
+  });
+
   it('says the final step was stopped when the user stopped it', () => {
     const doc = render(run({ status: 'aborted' }), [
       message({ kind: 'team_converge', status: 'aborted', content: 'HALF_AN_ANSWER' }),

@@ -235,6 +235,47 @@ describe('in the running app', () => {
     );
   }, 20_000);
 
+  it('the only agent of a team that goes on without a folder that is gone says so above its answer', async () => {
+    const t = await bootEngine();
+    t.h.script = ({ phase }) =>
+      phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', teamPlan({ execution: 'solo', soloAgent: 'grok', subtasks: [] })) : undefined;
+    t.h.before = ({ phase, req }) => {
+      if (phase !== 'direct' || !req.access?.projectDir) return;
+      fs.renameSync(t.projectDir, `${t.projectDir}-away`);
+      return new Promise(() => {});
+    };
+    const run = await t.finish((await t.start(t.openThread({ webAccess: false }).id, 'collaborate')).id);
+    expect(run).toMatchObject({ status: 'completed_degraded', artifactMd: 'DIRECT_grok' });
+    expect(describeMissing(run, t.messages(run.id))).toBe(
+      'The project folder could not be found, so the answer came about without it.',
+    );
+  }, 20_000);
+
+  it('a part that was written again once the folder was back does not count as written without it', async () => {
+    const t = await bootEngine();
+    const thread = t.openThread({ webAccess: false });
+    const parts = teamPlan().subtasks.map((part) => ({ ...part, dependsOn: [] }));
+    t.h.script = ({ phase }) => (phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', teamPlan({ subtasks: parts })) : undefined);
+    t.h.fail = ({ phase, agent }) => phase === 'subtask' && agent === 'claude';
+    const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
+    t.h.fail = () => false;
+    t.h.before = ({ phase }) => {
+      if (phase !== 'subtask') return;
+      fs.renameSync(t.projectDir, `${t.projectDir}-away`);
+      return new Promise(() => {});
+    };
+    const failed = () => t.messages(run.id, 'subtask').filter((m) => m.status === 'error').at(-1)!;
+    const { body } = await t.api<{ message: { id: string } }>(`/api/messages/${failed().id}/retry`, 'POST', {});
+    await wait((MAX_MISSES + 1) * 1000);
+    await t.waitFor(() => failed().id === body.message.id && t.server.repo.getRun(run.id)!.status !== 'running', 'the end');
+    t.h.before = () => {};
+    fs.renameSync(`${t.projectDir}-away`, t.projectDir);
+    expect((await t.retry(failed().id)).message!.status).toBe('completed');
+    expect(t.of('subtask', 'claude').at(-1)!.req.access?.projectDir).toBe(t.projectDir);
+    const now = t.server.repo.getRun(run.id)!;
+    expect(describeMissing(now, t.messages(run.id), t.server.repo.listWorkItemsByRun(run.id))).toBeNull();
+  }, 30_000);
+
   it('an agent is ended when a link stands where its folder was', async () => {
     const t = await bootEngine();
     const { run, call } = await writing(t, t.openThread().id);

@@ -102,7 +102,10 @@ export function CollaborateTurnView({
       newestFirst.find((m) => m.kind === 'team_converge');
     if (converged) return converged;
     if (!active) {
-      return newestFirst.find((m) => m.kind === 'reply' && m.role === 'assistant') ?? null;
+      const replies = newestFirst.filter((m) => m.kind === 'reply' && m.role === 'assistant');
+      // When nobody could finish, a text that was cut off says more than an agent that wrote nothing.
+      const lastTries = replies.filter((m) => replies.find((other) => other.agentId === m.agentId) === m);
+      return lastTries.find((m) => m.status === 'completed') ?? lastTries.find((m) => m.content.trim()) ?? replies[0] ?? null;
     }
     return null;
   }, [messages, active, unfinishedMerge]);

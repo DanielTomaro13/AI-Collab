@@ -28,7 +28,7 @@ Asking
 - **Try again** for a team, a Work It Out, or a Relay that was stopped, failed, or cut off by a restart. A Relay goes on after its last finished step.
 - **A menu on each message you sent:** copy it, change it and ask again, or ask another agent.
 - **A message for later:** "Send when this answer is done" or "Send when Claude is back", with the time. One can wait in each conversation. You see it on all your devices and can change or cancel it. If it cannot be sent, the app says why and keeps your text.
-- **Another agent steps in** when Auto chose one that turns out to be at its limit, also when a team leaves the work to one agent, and the page says so. This never uses a paid API, and an agent you chose or named yourself is never replaced.
+- **Another agent steps in** when Auto chose one that turns out to be at its limit, and the page says so. This never uses a paid API, and an agent you chose or named yourself is never replaced. When a team leaves the work to one agent and that one cannot finish, the others in the team are asked.
 
 Finding
 - **Search** finds words, parts of words, and "words between quotes" in titles, questions, and answers, in any language, and opens the conversation at that place.

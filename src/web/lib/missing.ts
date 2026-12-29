@@ -64,14 +64,19 @@ function partGaps(messages: MessageRecord[], workItems: WorkItemRecord[]): Gap[]
   });
 }
 
-/** Parts whose agent lost the folder while it read it, and then wrote without it. */
-const partsWithoutFolder = (messages: MessageRecord[], workItems: WorkItemRecord[]): string[] =>
-  buildTeamSections(workItems, messages)
-    .sections.filter(({ drafts }) => {
-      const tries = drafts.filter((m) => m.kind === 'subtask');
-      return tries.at(-1)?.status === 'completed' && tries.at(-2)?.errorDetail === FOLDER_AWAY;
-    })
-    .map(({ title }) => `“${title}”`);
+/** The agent lost the folder while it read it, and then wrote without it. */
+function wroteWithoutFolder(messages: MessageRecord[], kind: Kind): boolean {
+  const tries = messages.filter((m) => m.kind === kind);
+  return tries.at(-1)?.status === 'completed' && tries.at(-2)?.errorDetail === FOLDER_AWAY;
+}
+
+/** What a team wrote without the folder: some of its parts, or the answer of one agent alone. */
+const workWithoutFolder = (messages: MessageRecord[], workItems: WorkItemRecord[]): string[] => [
+  ...buildTeamSections(workItems, messages)
+    .sections.filter(({ drafts }) => wroteWithoutFolder(drafts, 'subtask'))
+    .map(({ title }) => `“${title}”`),
+  ...(wroteWithoutFolder(messages, 'reply') ? ['the answer'] : []),
+];
 
 const writtenAnswer = 'wrote the final answer';
 const noAnswer = 'There is no final answer yet.';
@@ -101,7 +106,7 @@ export function describeMissing(
           ...singleGaps(own, 'team_converge', writtenAnswer, noAnswer),
           ...singleGaps(own, 'reply', writtenAnswer, noAnswer),
         ];
-  const parts = run.mode === 'collaborate' ? partsWithoutFolder(own, workItems) : [];
+  const parts = run.mode === 'collaborate' ? workWithoutFolder(own, workItems) : [];
   const folder = parts.length > 0 ? [`The project folder could not be found, so ${joinNames(parts)} came about without it.`] : [];
   if (gaps.length === 0) return folder[0] ?? plainDetail(run.errorMessage);
 

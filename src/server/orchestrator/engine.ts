@@ -4911,8 +4911,10 @@ export class OrchestrationEngine {
     if (!isTeam()) {
       const planned = plan.soloAgent && participants.includes(plan.soloAgent) ? plan.soloAgent : lead;
       const access = this.teamAccess(handle, participants);
+      // Nobody answers without the folder or the web while another one could use it.
+      const same = participants.filter((id) => canDoWorkOf(access[id], access[planned]));
       const alike = access[planned]?.changes ? participants.filter((id) => access[id]?.changes) : [];
-      const [soloAgent = planned, ...others] = await this.usableAgents([planned, ...alike, ...participants]);
+      const [soloAgent = planned, ...others] = await this.usableAgents([planned, ...same, ...alike, ...participants]);
       handle.phase = 'converge';
       const soloRound = this.repo.createRound({
         runId: handle.runId,
@@ -4952,8 +4954,10 @@ export class OrchestrationEngine {
       const askAlone = async (agentId: ProviderId): Promise<AgentStreamOutcome> => {
         const outcome = await answerAlone(agentId);
         // The agent is ready and only has less to use now, so it answers with what is left.
-        const isLowered = outcome.errorCode === ERROR_CODES.ACCESS_LOWERED && !signal.aborted;
-        return isLowered ? answerAlone(agentId) : outcome;
+        if (outcome.errorCode !== ERROR_CODES.ACCESS_LOWERED || signal.aborted) return outcome;
+        // Nobody switched that off, so the page says it above the answer.
+        if (outcome.errorMessage === FOLDER_AWAY) handle.degraded = true;
+        return answerAlone(agentId);
       };
       let soloOutcome = await askAlone(soloAgent);
       for (const next of others) {
@@ -6321,7 +6325,10 @@ export class OrchestrationEngine {
       errorCode = ERROR_CODES.ACCESS_LOWERED;
       errorMessage =
         watch.taken === 'folder_away'
-          ? FOLDER_AWAY
+          ? // After Retry the folder can be back, so the answer that follows may well have it.
+            opts.handle
+            ? FOLDER_AWAY
+            : 'The project folder cannot be found. Its disk may be disconnected.'
           : `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using was switched off or is not there any more.`;
       retryable = true;
     }
