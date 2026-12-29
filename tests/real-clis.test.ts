@@ -8,6 +8,7 @@ import { CodexCliAdapter, ensureIsolatedCodexHome } from '../src/server/adapters
 import { GrokCliAdapter } from '../src/server/adapters/grok.js';
 import { withProjectText } from '../src/server/adapters/registry.js';
 import { changeRulesFor, createBlockFilter, newMark, parseBlocks } from '../src/server/changes/blocks.js';
+import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import { placeBlocks } from '../src/server/changes/place.js';
 import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
@@ -34,6 +35,9 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
     outside: path.join(root, 'other', 'notes.txt'),
     written: path.join(root, 'other', 'written.txt'),
   };
+  /** Two answers at work on the same folder, each with a copy of its own. */
+  const copies = path.join(copiesDirFor(path.join(root, 'sandbox')), 'shop');
+  const copy = { dir: path.join(copies, 'run1'), file: path.join(copies, 'run1', 'src', 'main.js'), other: path.join(copies, 'run2', 'src', 'main.js') };
   const WORDS = { open: 'word-open-4410', secret: 'word-secret-5521', outside: 'word-outside-6632' };
   let models: Awaited<ReturnType<typeof startStandInModels>>;
 
@@ -42,6 +46,10 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
     for (const key of ['open', 'secret', 'outside'] as const) {
       fs.mkdirSync(path.dirname(files[key]), { recursive: true });
       fs.writeFileSync(files[key], `${WORDS[key]}\n`);
+    }
+    for (const [file, word] of [[copy.file, 'word-copy-7743'], [copy.other, 'word-beside-8854']] as const) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${word}\n`);
     }
   });
 
@@ -195,11 +203,11 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
 
   const filesIn = (dir: string): TurnAccess => ({ web: false, projectDir: dir, changes: false });
   const cases = [
-    { id: 'claude' as const, read: (file: string) => ({ name: 'Read', args: { file_path: file } }), run: { name: 'Bash', args: { command: `echo x > ${files.written}` } } },
-    { id: 'grok' as const, read: (file: string) => ({ name: 'read_file', args: { target_file: file } }), run: { name: 'run_terminal_command', args: { command: `echo x > ${files.written}`, description: 'x' } } },
+    { id: 'claude' as const, read: (file: string) => ({ name: 'Read', args: { file_path: file } }), write: (file: string) => ({ name: 'Write', args: { file_path: file, content: 'x' } }), run: { name: 'Bash', args: { command: `echo x > ${files.written}` } } },
+    { id: 'grok' as const, read: (file: string) => ({ name: 'read_file', args: { target_file: file } }), write: (file: string) => ({ name: 'write', args: { file_path: file, contents: 'x' } }), run: { name: 'run_terminal_command', args: { command: `echo x > ${files.written}`, description: 'x' } } },
   ];
 
-  for (const { id, read, run } of cases) {
+  for (const { id, read, write, run } of cases) {
     describe.runIf(programs[id])(id, () => {
       it('answers, and opens only the project folder', async () => {
         console.log(version(id));
@@ -221,6 +229,21 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
         for (const call of [read(files.secret), read(files.outside), run]) {
           expect((await turn(adapter, call, filesIn(project))).everything).not.toMatch(/word-/);
         }
+        expect(fs.existsSync(files.written)).toBe(false);
+      }, 180_000);
+
+      it('opens its copy of the folder, and neither the folder nor the copy beside it', async () => {
+        const adapter = adapters[id]();
+        const access = { ...filesIn(copy.dir), changes: true };
+        const own = await turn(adapter, read(copy.file), access);
+        expect(own.problems).toEqual([]);
+        expect(own.back).toContain('word-copy-7743');
+        for (const call of [read(copy.other), read(files.open), write(copy.file), write(path.join(copy.dir, 'new.js')), run]) {
+          const tried = await turn(adapter, call, access);
+          expect(tried.everything, call.name).not.toMatch(/word-(beside|open)/);
+        }
+        expect(fs.readFileSync(copy.file, 'utf8')).toBe('word-copy-7743\n');
+        expect(fs.readdirSync(copy.dir)).toEqual(['src']);
         expect(fs.existsSync(files.written)).toBe(false);
       }, 180_000);
 

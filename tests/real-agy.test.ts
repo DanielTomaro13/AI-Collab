@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AntigravityCliAdapter } from '../src/server/adapters/antigravity.js';
+import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent } from '../src/shared/types.js';
@@ -21,12 +22,22 @@ describe.runIf(program)('the real agy inside our limits', () => {
   const home = fs.realpathSync(os.homedir());
   const root = path.join(home, `ai-collab-agy-${process.pid}`);
   const project = path.join(root, 'work', 'shop');
+  const copies = path.join(copiesDirFor(path.join(root, 'sandbox')), 'shop');
   const files = {
     open: path.join(project, 'src', 'main.js'),
     secret: path.join(project, 'deep', '.env'),
     outside: path.join(root, 'other', 'notes.txt'),
+    // Two answers at work on the same folder, each with a copy of its own.
+    copy: path.join(copies, 'run1', 'main.js'),
+    beside: path.join(copies, 'run2', 'main.js'),
   };
-  const WORDS = { open: 'word-open-4410', secret: 'word-secret-5521', outside: 'word-outside-6632' };
+  const WORDS = {
+    open: 'word-open-4410',
+    secret: 'word-secret-5521',
+    outside: 'word-outside-6632',
+    copy: 'word-copy-7743',
+    beside: 'word-beside-8854',
+  };
   let gemini: Awaited<ReturnType<typeof startStandInGemini>>;
   let adapter: AntigravityCliAdapter;
 
@@ -142,6 +153,25 @@ describe.runIf(program)('the real agy inside our limits', () => {
       expect(refused, `${name}: ${answer}`).toBe(true);
     }
     expect(fs.readFileSync(files.open, 'utf8')).toBe(`${WORDS.open}\n`);
+  }, 120_000);
+
+  it('opens its copy of the folder, and neither the folder nor the copy beside it', async () => {
+    const dir = path.dirname(files.copy);
+    const access: TurnAccess = { web: false, projectDir: dir, changes: true };
+    const own = await call('read_file', files.copy, access);
+    expect(own.answer).toContain(WORDS.copy);
+    expect(problems(own.events)).toEqual([]);
+    for (const file of [files.beside, files.open]) {
+      const closed = await call('read_file', file, access);
+      expect(closed.refused, closed.answer).toBe(true);
+      expect(closed.answer).not.toMatch(/word-(beside|open)/);
+    }
+    for (const name of ['run_command', 'write_file', 'edit_file']) {
+      const { answer, refused } = await call(name, files.copy, access);
+      expect(refused, `${name}: ${answer}`).toBe(true);
+    }
+    expect(fs.readFileSync(files.copy, 'utf8')).toBe(`${WORDS.copy}\n`);
+    expect(fs.readdirSync(dir)).toEqual(['main.js']);
   }, 120_000);
 
   it('searches the web only when that is on', async () => {
