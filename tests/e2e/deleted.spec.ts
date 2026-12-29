@@ -118,6 +118,8 @@ test('leaves no copy on a device that was not looking when it was deleted', asyn
 
 test('leaves no copy when the app is closed while there is still time for Undo', async ({ page }) => {
   const id = (await ask(page, 'Two sentences about newts')).slice(3);
+  // A name of its own, because the app may still find a better one than the question.
+  expect((await page.request.patch(`/api/threads/${id}`, { data: { title: 'All about newts' } })).status()).toBe(200);
   await expectSavedOnDevice(page);
   await page.goto('/');
   await page.getByRole('button', { name: 'Open conversations' }).click();
