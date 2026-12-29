@@ -101,7 +101,7 @@ describe('installing on a Mac', () => {
     // `refuse` holds how often macOS still refuses the service, `server` what the service then does.
     program(
       'launchctl',
-      `echo "launchctl $1" >> "$STATE/calls"
+      `echo "launchctl $1$([ "$2" = -k ] && echo ' -k')" >> "$STATE/calls"
 case "$1" in
   print) [ -f "$STATE/loaded" ] || exit 113 ;;
   bootout) rm -f "$STATE/loaded"; if [ -f "$STATE/pid" ]; then kill "$(cat "$STATE/pid")"; rm "$STATE/pid"; fi ;;
@@ -152,6 +152,8 @@ esac`,
   it('starts the service again over a running one, also when macOS refuses it at first', () => {
     serverThatAnswers();
     expect(run('install-launchd.sh').status).toBe(0);
+    // Whoever just started may be upgrading the database, so nothing stops it again.
+    expect(calls().slice(-2)).toEqual(['launchctl bootstrap', 'launchctl kickstart']);
     fs.writeFileSync(stateFile('refuse'), '1');
     expect(run('install-launchd.sh')).toMatchObject({ status: 0, said: expect.stringContaining('AI-Collab is running.') });
     expect(plist()).toContain(`<string>${app}/dist/src/server/index.js</string>`);

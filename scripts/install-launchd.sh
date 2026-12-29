@@ -358,7 +358,9 @@ if [ "${LOADED}" -ne 1 ]; then
   echo "       If that does not help, restart the Mac and run it once more." >&2
   exit 1
 fi
-launchctl kickstart -k "${SERVICE_TARGET}" || true
+# It starts by itself now. This only helps when macOS puts that off. With -k it would stop a start
+# that may just be upgrading the database.
+launchctl kickstart "${SERVICE_TARGET}" || true
 
 echo ""
 echo "The service is installed. It starts by itself when you log in to the Mac."
