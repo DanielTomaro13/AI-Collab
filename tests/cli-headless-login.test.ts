@@ -73,26 +73,37 @@ describe('Antigravity file login on headless Linux', () => {
     vi.stubEnv('SSH_CLIENT', '1 2 3');
     vi.stubEnv('SSH_TTY', '/dev/pts/0');
 
-    const side = `
+    // Linux needs the official file-storage flag. macOS keeps the keychain path, so the
+    // stand-in CLI signs in without that flag.
+    const onLinux = process.platform === 'linux';
+    const side = onLinux
+      ? `
 if (argv[0] === 'login') {
   const signedIn = Boolean(process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE);
   console.log(signedIn ? 'Signed in' : 'Not signed in');
   process.exit(signedIn ? 0 : 1);
+}`
+      : `
+if (argv[0] === 'login') {
+  console.log('Signed in');
+  process.exit(0);
 }`;
-    const body = `
+    const body = onLinux
+      ? `
 if (!process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE) {
   process.stderr.write('Please sign in');
   process.exit(1);
 }
 ${prints(answerLines('antigravity', 'Fine.'))}
-`;
+`
+      : prints(answerLines('antigravity', 'Fine.'));
     const { registry, turn, runs } = setupCli('antigravity', body, { side, version: '1.6.4' });
 
     expect(await registry.getHealth('antigravity', true)).toMatchObject({ ready: true, authStatus: 'ok' });
     expect(answerOf(await turn())).toBe('Fine.');
 
     const env = runs()[0]!.env;
-    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('1');
+    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe(onLinux ? '1' : undefined);
     expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
     expect(env.SSH_CONNECTION).toBeUndefined();
     expect(env.SSH_CLIENT).toBeUndefined();
