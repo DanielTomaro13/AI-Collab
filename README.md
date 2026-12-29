@@ -1,8 +1,12 @@
-# AI-Collab
+# AI-Collab: your AI subscriptions, working as one team
+
+**Claude, Gemini (Antigravity), Grok, and ChatGPT plan, split, and check work together, on your own Mac and from your phone.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 22.16](https://img.shields.io/badge/node-%3E%3D22.16-339933.svg)](https://nodejs.org/)
 [![CI](https://github.com/DanielTomaro13/AI-Collab/actions/workflows/ci.yml/badge.svg)](https://github.com/DanielTomaro13/AI-Collab/actions/workflows/ci.yml)
+[![Runs on: macOS](https://img.shields.io/badge/runs%20on-macOS-black.svg)](#set-it-up-on-your-mac)
+[![App: PWA](https://img.shields.io/badge/app-PWA-5a0fc8.svg)](docs/phone-tailscale-setup.md)
 
 AI-Collab lets several AI assistants work on one question. It runs on your own Mac, uses the subscriptions you already have, and opens as an app on your phone and on your Mac.
 
@@ -12,9 +16,19 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 
 ![The app on a phone: the screen "Who does what" lists what each agent works on right now, shows in bars how much each one did, and has the choice Less, Normal or More for every agent](docs/images/who-does-what.png)
 
+## What it can do
+
+- **One box for all your subscriptions.** Auto sends a question to one agent or to a team. Or you choose: one agent, several side by side, or one after the other.
+- **Teamwork you can follow.** The agents plan, ask each other questions, check each other's parts, and fix what was found. You can look at the plan first.
+- **Who does what.** See what each agent works on, how much it did, and how much of a subscription is used, where the provider tells. Stop one, hand its part to another, or let it do more or less.
+- **File changes that you approve.** Agents suggest them, you look at each file, and what you applied can be undone for 90 days.
+- **Your own teams**, text files and PDFs, messages for later, and a search through all conversations.
+- **Private access.** The app opens only on devices that you paired, through your own Tailscale network. The answers come from your subscriptions; a paid API key is optional.
+- **Measured.** A [benchmark](docs/benchmark-results.md) tests the teamwork, an exam, and drawings, also with your own accounts.
+
 **What the agents cannot do:** they cannot run commands, open web pages, or write to your folders. Every conversation starts with chat only. For each conversation you can allow web search, reading one project folder, and suggesting changes to the files in it. Agents make such changes in a copy. Your folder stays as it is until you have looked at them and said yes.
 
-**On this page:** [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+**On this page:** [What it can do](#what-it-can-do) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
 
 ---
 
@@ -473,3 +487,5 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 ## License
 
 MIT, see [`LICENSE`](LICENSE).
+
+AI-Collab is an independent project. It is not made, supported, or endorsed by Anthropic, Google, OpenAI, xAI, or Tailscale. Their names belong to them, and their terms apply to your accounts.
