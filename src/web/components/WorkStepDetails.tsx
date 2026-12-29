@@ -200,7 +200,7 @@ function describeWhen(step: WorkStep): string {
     start.toDateString() === new Date().toDateString()
       ? ''
       : `${start.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, `;
-  if (goesOn(step)) return `${day}since ${time(step.start)}`;
+  if (goesOn(step)) return `since ${day}${time(step.start)}`;
   if (!gotPlace(step.message)) return `${day}${time(step.start)}`;
   return `${day}${time(step.start)}${step.end === null ? '' : ` to ${time(step.end)}`}`;
 }

@@ -185,6 +185,14 @@ test.describe('an agent that waits for a free place', () => {
   });
 });
 
+test('a step that began yesterday says since which day', async ({ page }) => {
+  await page.clock.setSystemTime(Date.now() + 86_400_000);
+  await open(page, teamInLine());
+  await row(page, 'codex').click();
+  const facts = page.getByRole('dialog', { name: 'ChatGPT' }).locator('.work-facts');
+  await expect(facts).toContainText(/Waitingsince \p{L}+ \d+, \d+:\d\d/u);
+});
+
 test.describe('handing work over', () => {
   test('asks before an agent is stopped, then gives the part to the other agent', async ({ page }) => {
     await open(page, teamAtWork());
