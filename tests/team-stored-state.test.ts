@@ -204,4 +204,21 @@ describe('a disk that is full while agents write', () => {
     expect(repo.getMessage(stuck!.id)).toMatchObject({ status: 'interrupted', content: stuck!.content });
     expect(whole.map((m) => repo.getMessage(m.id))).toEqual(whole);
   });
+
+  it('counts a card that was left open only until it was last written to', async () => {
+    const t = await bootEngine();
+    const run = await t.finish((await t.start(t.thread().id, 'parallel')).id);
+    const [stuck] = t.messages(run.id, 'reply');
+    // It got its last words after two seconds, and the run was stopped eight hours later.
+    const start = run.finishedAt! - 8 * 3_600_000;
+    t.server.repo.db.run(
+      `UPDATE messages SET status = 'streaming', latency_ms = NULL, created_at = ?,
+         queued_at = NULL, got_place_at = NULL, updated_at = ? WHERE id = ?`,
+      start,
+      start + 2_000,
+      stuck!.id,
+    );
+    const { repo } = (await bootEngine({ root: t.root })).server;
+    expect(repo.getMessage(stuck!.id)).toMatchObject({ status: 'interrupted', latencyMs: 2_000 });
+  });
 });

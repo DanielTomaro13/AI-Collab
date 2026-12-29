@@ -1525,8 +1525,8 @@ export class Repository {
       const interruptedRuns: RunRecord[] = [];
       const interruptedMessageIds: string[] = [];
       const appendedEvents: ThreadSSEEvent[] = [];
-      const closeOpenWork = (run: Pick<RunRecord, 'id' | 'threadId'>): string[] =>
-        this.closeOpenWork(run, 'interrupted').messages.map(({ id }) => id);
+      const closeOpenWork = (run: Pick<RunRecord, 'id' | 'threadId'>, hasEnded: boolean): string[] =>
+        this.closeOpenWork(run, 'interrupted', hasEnded).messages.map(({ id }) => id);
 
       for (const row of staleRows) {
         const end = this.endBeforeRepeatedStep(row.id) ?? {
@@ -1550,7 +1550,7 @@ export class Repository {
           row.id,
         );
 
-        interruptedMessageIds.push(...closeOpenWork({ id: row.id, threadId: row.thread_id }));
+        interruptedMessageIds.push(...closeOpenWork({ id: row.id, threadId: row.thread_id }, false));
 
         const event = this.appendEvent({
           threadId: row.thread_id,
@@ -1576,7 +1576,7 @@ export class Repository {
          WHERE m.status = 'streaming' AND (r.server_boot_id IS NULL OR r.server_boot_id != ?)`,
         currentBootId,
       );
-      for (const run of leftOpen) interruptedMessageIds.push(...closeOpenWork(run));
+      for (const run of leftOpen) interruptedMessageIds.push(...closeOpenWork(run, true));
 
       return { interruptedRuns, interruptedMessageIds, appendedEvents };
     });
@@ -1590,6 +1590,7 @@ export class Repository {
   closeOpenWork(
     run: Pick<RunRecord, 'id' | 'threadId'>,
     status: 'interrupted' | 'aborted',
+    hasEnded = false,
   ): { rounds: RunRoundRecord[]; parts: WorkItemRecord[]; messages: MessageRecord[] } {
     return this.db.transaction(() => {
       const now = Date.now();
@@ -1615,16 +1616,19 @@ export class Repository {
         run.id,
       );
       if (messages.length > 0) {
-        // Nobody measured these answers, so they took until the last event of the run.
+        // Nobody measured these answers, so they took until the last event of the run. A run that has
+        // ended may have events from long after, so there they took until they were last written to.
         this.db.run(
           `UPDATE messages
            SET status = ?, updated_at = ?,
              latency_ms = CASE WHEN queued_at IS NULL OR got_place_at IS NOT NULL THEN
-               max(0, (SELECT max(created_at) FROM run_events WHERE thread_id = ? AND run_id = ?)
+               max(0, CASE WHEN ? THEN updated_at
+                 ELSE (SELECT max(created_at) FROM run_events WHERE thread_id = ? AND run_id = ?) END
                  - coalesce(got_place_at, created_at)) END
            WHERE run_id = ? AND status = 'streaming'`,
           status,
           now,
+          hasEnded ? 1 : 0,
           run.threadId,
           run.id,
           run.id,
