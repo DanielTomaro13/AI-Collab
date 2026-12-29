@@ -423,6 +423,8 @@ describe('the copy is gone before the end is announced', () => {
     t.h.script = (call) => `Now.\n\n${cartChange(call)}`;
     const { message } = await t.retry(t.answers(run.id)[0]!.id);
     expect(message).toMatchObject({ status: 'completed', content: 'Now.' });
+    // The first try changed nothing.
+    expect(t.calls.at(-1)!.prompt).not.toContain('from your earlier answer');
     await t.server.engine.waitForIdle();
     expect(t.server.repo.getRun(run.id)!.status).toBe('completed');
     expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[1]');

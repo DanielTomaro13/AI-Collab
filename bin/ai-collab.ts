@@ -399,6 +399,12 @@ async function streamRunSse(opts: {
   }
 }
 
+// `ai-collab ask … | head` closes the pipe as soon as it has seen enough. That is not a fault.
+process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EPIPE') process.exit(0);
+  throw err;
+});
+
 async function main(): Promise<void> {
   const args = parseCliArgs(process.argv.slice(2));
   if (args.help || !args.command || args.command === 'help') {

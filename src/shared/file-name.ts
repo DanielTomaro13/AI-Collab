@@ -1,5 +1,8 @@
 const MAX_CHARS = 60;
 
+/** Marks that turn the direction of the text after them around, also of the words of the app. */
+export const TURN_MARKS = /[\u202a-\u202e\u2066-\u2069]/g;
+
 /** A name that somebody else gave a file, without what leaves its line or turns the text after it around. */
 export const plainFileName = (name: string): string =>
   name.replace(/[/\\\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '_');

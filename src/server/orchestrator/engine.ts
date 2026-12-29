@@ -199,6 +199,10 @@ const LIMIT_ERROR_CODES = new Set<string>([ERROR_CODES.CLI_SUBSCRIPTION_CAP, ERR
 const DEFAULT_RELAY_ROLES = ['Draft', 'Critique', 'Stress-Test & Refine'] as const;
 /** Subtasks stop waiting for their inputs after this many wall-clock timeouts. */
 const MAX_DEPENDENCY_WAIT_TURNS = 2;
+
+/** For an answer that is written again while the changes of its first version still wait. */
+const EARLIER_CHANGES_NOTE =
+  'The user asked you to answer this once more. Some changes in the project files are from your earlier answer to this same request, not from a teammate or the user. Keep, correct, or replace them, and do not make the same change a second time.';
 /** Share of the context budget that earlier turns keep when drafts would otherwise fill it. */
 const HISTORY_RESERVE_RATIO = 0.25;
 /** Allowance for the tags around one fenced block. */
@@ -5981,7 +5985,11 @@ export class OrchestrationEngine {
             const isTimed = followUp !== null && this.config.wallTimeoutMs > 0;
             const wallTimeoutMs = this.config.wallTimeoutMs - (isTimed ? Date.now() - startMs : 0);
             if (isTimed && wallTimeoutMs < MIN_ROUND_MS) break;
-            const prompt: string = followUp ? `${opts.prompt}\n\n${followUp.prompt}` : opts.prompt;
+            const again =
+              changes && copy?.changed.some(({ by }) => by.some((b) => b.messageId === opts.retriedFromMessageId));
+            const prompt: string = [opts.prompt, again && EARLIER_CHANGES_NOTE, followUp?.prompt]
+              .filter(Boolean)
+              .join('\n\n');
             const room =
               this.roomForTexts(opts.agentId, prompt, turn?.rules ?? '') - Buffer.byteLength(followUp?.projectText ?? '');
             if (followUp && room < 0) break;

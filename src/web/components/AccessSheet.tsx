@@ -206,7 +206,7 @@ export function AccessSheet({
 
         <p className="option-card-desc">
           {NEVER_COMMANDS}
-          {answering && ' The answer being written now keeps what it started with.'}
+          {answering && ' The answer being written now keeps what it started with. Lower limits in Settings count at once.'}
         </p>
       </div>
 

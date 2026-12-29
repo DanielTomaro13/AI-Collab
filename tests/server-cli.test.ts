@@ -60,6 +60,15 @@ describe('ai-collab in the terminal', () => {
     expect(out.text).toContain('[done: completed]');
   });
 
+  it('ends quietly when the reader has seen enough', async () => {
+    const e = await bootEngine();
+    e.h.script = () => 'A long line.\n'.repeat(20_000);
+    const { child, out, ended } = cli(e, ['ask', '-a', 'claude', 'Hello']);
+    child.stdout!.once('data', () => child.stdout!.destroy());
+    expect(await ended).toBe(0);
+    expect(out.err).not.toMatch(/EPIPE|\bat /);
+  });
+
   it('asks only the named agents in a conversation that goes on, and otherwise its own', async () => {
     const e = await bootEngine();
     const thread = e.thread({ defaultAgents: ['claude', 'grok'], defaultQuality: 'deep' });

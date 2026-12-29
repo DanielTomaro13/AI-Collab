@@ -243,7 +243,10 @@ describe('the parts', () => {
     const first = t.messages(run.id, 'subtask').find((m) => m.agentId === 'claude')!;
     const { message } = await t.retry(first.id);
     expect(message).toMatchObject({ status: 'completed', content: 'AGAIN' });
-    expect(t.of('subtask', 'claude').at(-1)!.prompt).toContain('Files to change: src/cart.js');
+    const again = t.of('subtask', 'claude').at(-1)!.prompt;
+    expect(again).toContain('Files to change: src/cart.js');
+    expect(again).toContain('from your earlier answer to this same request');
+    for (const call of t.calls.slice(0, -1)) expect(call.prompt).not.toContain('from your earlier answer');
     expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[3]');
     await t.server.engine.waitForIdle();
     expect(t.service.openCopies).toBe(0);

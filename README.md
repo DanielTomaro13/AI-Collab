@@ -253,7 +253,7 @@ The first line lists the changes that are in your folders, with their numbers.
 
 **What is not possible:**
 
-- Agents cannot run commands, not in the copy either. So they cannot start or test what they changed.
+- Agents cannot run commands, not in the copy either. So they cannot start or test what they changed. Run your own tests after you apply, also those that an agent wrote.
 - Files made for passwords or keys never get into the copy and are never written. The app knows them by their name, and keys also by their look, so a short password in an ordinary file such as `config.yml` can be missed. The same goes for links, files over 2 MB, files that are not text, folders that tools fill (such as `node_modules`), and the settings of agent programs.
 - Other hidden files, whose names start with a dot, are never changed, except a few harmless ones such as `.gitignore`.
 - No setting, team, or waiting time says yes for you.
@@ -282,7 +282,8 @@ Run these lines in the AI-Collab folder. In words: save a copy of your conversat
 - Node.js must be **22.16 or newer**. After a new Node.js, run `./scripts/install-launchd.sh` instead of the `launchctl` line, so that the service uses it.
 - If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`. With the old values long answers are cut off. `npm run doctor` tells you.
 - The database gets an upgrade at the first start. AI-Collab makes its own copy first, in `data/backups/`, and keeps the newest three of these copies. If the copy does not work, it changes nothing and says why.
-- The first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test, and the database became almost three times as big.
+- The first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test. Until then the phone says that your Mac cannot be reached. Do not stop the app in that time; if it is stopped anyway, the next start goes on with it.
+- The upgrade needs free space of about seven times the size of `data/ai-collab.db`, and the database stays almost three times as big as before. With too little space nothing is changed, and the message says how much is needed.
 - Nothing new is switched on by the update. Agents can change no files until you [allow it](#let-agents-suggest-file-changes).
 
 On the phone, tap **Reload** when the app says that a new version is there.
@@ -321,7 +322,7 @@ Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations
 
 The phone keeps a copy of your latest 25 conversations for reading without a connection. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days.
 
-- **Make a copy:** `npm run db:backup`. This works while the app runs. Pictures and files are kept separately, so copy `data/attachments/` as well.
+- **Make a copy:** `npm run db:backup`. This works while the app runs. AI-Collab never deletes these copies, so delete old ones in `data/backups/` yourself. Pictures and files are kept separately, so copy `data/attachments/` as well.
 - **Go back to a copy:**
 
   ```bash

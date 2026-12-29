@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolActivity } from '../../shared/access.js';
 import { CHANGE_LIMITS, type FileProblem, type FileRef } from '../../shared/changes.js';
+import { TURN_MARKS } from '../../shared/file-name.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
 import type { ProjectRecord } from '../db/repo.js';
@@ -171,7 +172,7 @@ export class ProjectCopy implements ChangeRun {
     const { db, store } = this.host;
     const nameOf = (name: string): string =>
       keyOf((name.startsWith(`${this.dir}/`) ? name.slice(this.dir.length + 1) : name).replace(/^(?:\.\/)+/, ''));
-    const problems = found.map(({ path: name, problem }) => ({ name: nameOf(name), problem: problem.trim() }));
+    const problems = found.map(({ path: name, problem }) => ({ name: nameOf(name), problem: problem.replace(TURN_MARKS, '').trim() }));
     const solvedNames = new Set(solved.map(nameOf));
     const read = new Map<string, FileRef>(whole.map((ref) => [keyOf(ref.path), ref]));
     const saved = db.transaction(() => {
