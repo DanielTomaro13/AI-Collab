@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fileMeant } from '../src/server/changes/rules.js';
 import type { ChangedSoFar } from '../src/server/changes/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
-import { addUsage, describeResult, joinTexts, partsOwning, wantedFiles } from '../src/server/orchestrator/run-changes.js';
+import { addUsage, describeResult, joinTexts, partsOwning, RunCopy, wantedFiles } from '../src/server/orchestrator/run-changes.js';
 import { moveFileParts } from '../src/server/orchestrator/teamwork.js';
 import { TurnRecorder } from '../src/server/orchestrator/turn-sources.js';
 import type { ProviderId } from '../src/shared/types.js';
@@ -40,6 +40,31 @@ describe('the words around changes', () => {
 it('adds up what the rounds used and leaves out what nobody reported', () => {
   expect(addUsage([{ inputTokens: 1, costUsd: 0.5 }, { inputTokens: 2 }])).toEqual({ inputTokens: 3, costUsd: 0.5 });
   expect(addUsage([])).toEqual({});
+});
+
+it('keeps the answer when its changes cannot be saved, and tells the owner', async () => {
+  const t = await bootChanges();
+  const told: string[] = [];
+  const { signal } = new AbortController();
+  const copy = new RunCopy({
+    service: t.server.changes,
+    runId: 'run',
+    threadId: 'thread',
+    snapshot: undefined,
+    getProject: () => undefined,
+    signal,
+    tell: (message) => told.push(message),
+    logger: t.server.logger,
+  });
+  const turn = { rules: '', show: String, take: (text: string) => ({ shown: text, followUp: null }) };
+  const commit = () => Promise.reject(new Error('database or disk is full'));
+  expect(await copy.commit({ ...turn, commit }, 'claude', signal)).toEqual({
+    changed: [],
+    failed: [],
+    activity: [{ kind: 'change_file', outcome: 'refused' }],
+    problem: 'failed',
+  });
+  expect(told).toEqual(['The file changes of Claude could not be kept. Try again.']);
 });
 
 it('lists changes before other activity and keeps to the limit', () => {
