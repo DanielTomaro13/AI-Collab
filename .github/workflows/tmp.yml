@@ -1,0 +1,73 @@
+name: Mac facts (temporary)
+
+on:
+  push:
+    branches: ["claude/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Node from Homebrew
+        run: |
+          brew install node >/dev/null 2>&1 || true
+          ls -l "$(brew --prefix)/bin/node" || true
+          "$(brew --prefix)/bin/node" --version || true
+          /bin/bash --version | head -1
+
+      - name: Antigravity, signed out
+        run: |
+          brew install --cask antigravity-cli >/dev/null 2>&1 || true
+          command -v agy && agy --version || true
+          for a in "login --status" "login --help"; do
+            echo "== agy $a"; perl -e 'alarm 20; exec @ARGV' agy $a </dev/null >out.txt 2>err.txt; echo "exit $?"
+            head -c 1500 out.txt; echo "-- err"; head -c 1500 err.txt
+          done
+          true
+
+      - name: Tailscale programs, not signed in
+        run: |
+          brew install tailscale >/dev/null 2>&1 || true
+          T="$(brew --prefix)/bin/tailscale"; "$T" version || true
+          for a in "status --self" "serve status" "serve status --json" "funnel status" "funnel status --json" "whois --help"; do
+            echo "== tailscale $a"; perl -e 'alarm 20; exec @ARGV' "$T" $a </dev/null 2>&1 | head -c 1500; echo "exit ${PIPESTATUS[0]}"
+          done
+          brew install --cask tailscale-app >/dev/null 2>&1 || true
+          A=/Applications/Tailscale.app/Contents/MacOS/Tailscale; ls -l "$A" /usr/local/bin/tailscale 2>&1 || true
+          echo "== app, plain"; perl -e 'alarm 20; exec @ARGV' "$A" version </dev/null 2>&1 | head -c 800; echo "exit ${PIPESTATUS[0]}"
+          echo "== app, as command"; TAILSCALE_BE_CLI=1 perl -e 'alarm 20; exec @ARGV' "$A" version </dev/null 2>&1 | head -c 800; echo "exit ${PIPESTATUS[0]}"
+          true
+
+      - name: Service, started again at once and one that cannot start
+        run: |
+          export PATH="$(brew --prefix)/bin:$PATH"; node --version
+          npm ci >/dev/null 2>&1; npm run build >/dev/null 2>&1
+          bash scripts/install-launchd.sh 2>&1 | tail -15
+          P="$HOME/Library/LaunchAgents/com.ai-collab.server.plist"; D="gui/$(id -u)"
+          grep -A6 ProgramArguments "$P"
+          curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8787/api/health; echo
+          for i in 1 2 3 4 5; do
+            launchctl bootout "$D/com.ai-collab.server"; echo "bootout $?"
+            launchctl bootstrap "$D" "$P"; echo "bootstrap at once $?"
+            sleep 4; launchctl print "$D/com.ai-collab.server" 2>&1 | grep -E "^\s+(state|pid|last exit|runs)" || launchctl bootstrap "$D" "$P"; sleep 4
+          done
+          launchctl bootout "$D/com.ai-collab.server" || true; sleep 5
+          cp "$P" keep.plist; mv dist dist.away; launchctl bootstrap "$D" "$P"; echo "bootstrap broken $?"
+          for i in 1 2 3; do sleep 5; launchctl print "$D/com.ai-collab.server" 2>&1 | grep -E "^\s+(state|pid|last exit|runs|minimum)" ; echo --; done
+          tail -5 data/logs/launchd-stderr.log || true
+          mv dist.away dist; bash scripts/uninstall-launchd.sh 2>&1 | tail -3
