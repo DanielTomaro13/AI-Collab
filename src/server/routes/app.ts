@@ -26,6 +26,7 @@ import { attachmentInfo, removeAttachmentFiles, saveAttachments } from '../attac
 import { NO_CHANGES } from '../changes/none.js';
 import type { ChangeService } from '../changes/types.js';
 import type { AppConfig } from '../config.js';
+import { isDiskFull } from '../db/backup.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
@@ -481,7 +482,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const fallback: ApiErrorEnvelope = {
       error: {
         code: ERROR_CODES.INTERNAL_ERROR,
-        message: 'Internal server error.',
+        message: isDiskFull(err)
+          ? 'The disk of your Mac is full. Free some space, then try again.'
+          : 'Internal server error.',
         retryable: true,
       },
     };

@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { removeUnreferencedAttachments } from '../src/server/attachments.js';
 import { startServer } from '../src/server/index.js';
 import { createPairingOffer } from '../src/server/security/auth.js';
@@ -154,6 +154,26 @@ describe('requests that name something that does not exist', () => {
     const profile = e.server.repo.createProfile({ name: 'Shop', kind: 'project', contentMd: 'x' });
     expect((await e.api(`/api/threads/${thread.id}`, 'PATCH', { profileId: profile.id })).status).toBe(200);
   });
+});
+
+it('says that the disk is full instead of only that something went wrong', async () => {
+  const e = await bootEngine();
+  const { id } = e.thread();
+  type Failed = { error: { message: string } };
+  const FULL = 'The disk of your Mac is full. Free some space, then try again.';
+
+  const write = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+    throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  });
+  const picture = await ask(e, id).finally(() => write.mockRestore());
+  expect([picture.status, (picture.body as unknown as Failed).error.message]).toEqual([500, FULL]);
+
+  // The database may not grow any more, which SQLite reports the same way.
+  e.server.repo.db.exec('PRAGMA max_page_count = 1');
+  const title = 'Long '.repeat(30);
+  let answer = await e.api<Failed>('/api/threads', 'POST', { title });
+  for (let i = 0; i < 500 && answer.status === 201; i += 1) answer = await e.api<Failed>('/api/threads', 'POST', { title });
+  expect([answer.status, answer.body.error.message]).toEqual([500, FULL]);
 });
 
 it('moves a conversation out of the list and back without making it look new', async () => {
