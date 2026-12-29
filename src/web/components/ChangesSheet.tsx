@@ -58,6 +58,10 @@ export function ChangesSheet(props: ChangesSheetProps) {
   const ordered = set ? inOrder(set.files) : [];
   const at = ordered.findIndex((file) => file.path === path);
   const file = ordered[at];
+  /** Where the list goes on when the owner comes back from a file. */
+  const cameFrom = useRef<string | null>(null);
+  if (file) cameFrom.current = file.path;
+  else if (!set) cameFrom.current = null;
 
   return (
     <dialog
@@ -105,7 +109,10 @@ export function ChangesSheet(props: ChangesSheetProps) {
                 onOutdated={props.onReload}
                 onLook={(looked, keep) => {
                   props.onLook(looked, keep);
-                  onOpenFile(nextWaiting(ordered, looked.path)?.path ?? null);
+                  const next = nextWaiting(ordered, looked.path);
+                  // After the last answer the list starts at its top, with what can be done now.
+                  if (!next) cameFrom.current = null;
+                  onOpenFile(next?.path ?? null);
                 }}
                 onAskForChange={props.onAskForChange}
                 onAskAgain={props.onAskAgain}
@@ -115,7 +122,7 @@ export function ChangesSheet(props: ChangesSheetProps) {
                 }}
               />
             ) : (
-              <ChangeList {...props} set={set} ordered={ordered} />
+              <ChangeList {...props} set={set} ordered={ordered} cameFrom={cameFrom.current} />
             )}
           </ErrorBoundary>
         </>
@@ -127,18 +134,27 @@ export function ChangesSheet(props: ChangesSheetProps) {
 function ChangeList({
   set,
   ordered,
+  cameFrom,
   misfits,
   online,
   onOpenFile,
   onApply,
   onThrowAway,
-}: ChangesSheetProps & { set: ChangeSet; ordered: ChangedFile[] }) {
+}: ChangesSheetProps & { set: ChangeSet; ordered: ChangedFile[]; cameFrom: string | null }) {
   const [asking, setAsking] = useState<'apply' | 'throw_away' | null>(null);
   const [busy, setBusy] = useState<'apply' | 'throw_away' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const openedRef = useRef<HTMLParagraphElement | null>(null);
-  // Coming back from a file, a screen reader starts with how far the owner is.
-  useEffect(() => openedRef.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    // Coming back from a file, a screen reader starts with how far the owner is.
+    openedRef.current?.focus({ preventScroll: true });
+    // A long list goes on at that file. The rows are in the order of the files.
+    const list = openedRef.current?.closest('.sheet-body');
+    const row = list?.querySelectorAll('.change-list-row')[ordered.findIndex((file) => file.path === cameFrom)];
+    if (row && row.getBoundingClientRect().bottom > list!.getBoundingClientRect().bottom) {
+      row.scrollIntoView({ block: 'center' });
+    }
+  }, []);
 
   const open = set.status === 'open';
   const total = ordered.length;

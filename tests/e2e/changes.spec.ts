@@ -179,6 +179,19 @@ test.describe('Changes that agents suggest', () => {
     await expect(page.locator('.toast-item')).toHaveCount(0);
   });
 
+  test('the list goes on at the file that was open, and after the last answer at its top', async ({ page }) => {
+    await open(page, Array.from({ length: 60 }, (_, i) => file(`page-${i + 10}.js`)));
+    await look(page);
+    await row(page, 'page-55.js').click();
+    await button(page, 'All files').click();
+    await expect(row(page, 'page-55.js')).toBeInViewport();
+    await expect(sheet(page).locator('.changes-far p').first()).toBeFocused();
+    await button(page, 'Close').click();
+    await look(page);
+    await expect(sheet(page)).toContainText('0 of 60 files looked at');
+    await expect(row(page, 'page-10.js')).toBeInViewport();
+  });
+
   test('works with the keyboard alone', async ({ page }) => {
     const fake = await open(page, [file('a.js'), file('b.js')]);
     await button(page, 'Look at the changes').focus();
