@@ -182,7 +182,7 @@ function ChangeList({
           </p>
           {open && total > 1 && <progress max={total} value={answered} aria-hidden="true" />}
           <p className="option-card-desc">
-            {formatCount(added, 'line')} added, {removed} taken out
+            {formatCount(added, 'line')} added, {removed.toLocaleString('en')} taken out
           </p>
         </div>
         <ChangesNote set={set} />
@@ -378,7 +378,7 @@ function FileSummary({ file }: { file: ChangedFile }) {
         {!file.movedWith && (
           <span className="change-amount">
             <span aria-hidden="true">
-              +{file.added} −{file.removed}
+              +{file.added.toLocaleString('en')} −{file.removed.toLocaleString('en')}
             </span>
             <span className="sr-only">
               {file.added} added, {file.removed} taken out
