@@ -428,6 +428,7 @@ describe('the reviews', () => {
 
   it.each([
     ['a problem in an unknown file', { files: [{ path: 'src/basket.js', problem: 'P' }] }],
+    ['a problem in a file that nobody changed', { files: [{ path: 'README.md:1', problem: 'It names a cart that is gone.' }] }],
     ['one problem for two files', { files: [{ path: 'src/cart.js, src/total.js', problem: 'P' }] }],
     ['a problem without a file', { files: [{ problem: 'The cart is never empty.' }] }],
     ['a critical gap', { criticalGap: true }],
@@ -441,10 +442,21 @@ describe('the reviews', () => {
     expect(cartNow().checkedBy).toEqual([]);
   });
 
-  it('call a file good when nothing was found, or only something in a file that is as it was', async () => {
+  it('do not call a file good when a gap names it next to another one, also without a dot in its name', async () => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = script((call) => {
+      if (call.phase === 'subtask' && call.agent === 'claude') return `CART_DONE\n\n${cart(call)}\n${newFile(call, 'Dockerfile', 'FROM node')}`;
+      if (call.phase !== 'review' || call.agent !== 'grok') return undefined;
+      return review({ gaps: ['s1: The Dockerfile starts src/total.js before it is built.'] });
+    });
+    await t.finish((await t.start(thread.id, 'collaborate')).id);
+    const checked = t.server.changes.list(thread.id)[0]!.files.filter((file) => file.checkedBy.includes('grok'));
+    expect(checked.map((file) => file.path)).toEqual(['src/cart.js']);
+  });
+
+  it('call a file good when nothing was found', async () => {
     expect((await reviewed({})).cartNow().checkedBy).toEqual(['grok']);
-    const { cartNow } = await reviewed({ files: [{ path: 'README.md:1', problem: 'It says nothing about the cart.' }] });
-    expect(cartNow()).toMatchObject({ checkedBy: ['grok'], findings: [] });
   });
 
   it('call a file good when everything that was found names other files', async () => {

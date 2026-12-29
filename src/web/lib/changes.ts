@@ -115,7 +115,10 @@ export const authorsOf = (file: Pick<ChangedFile, 'by'>): ProviderId[] =>
 export const nameAuthors = (file: Pick<ChangedFile, 'by'>) => joinNames(authorsOf(file).map(nameOf), 'and');
 
 /** What a reviewer found, and what became of it. */
-export function describeFinding(finding: ChangeFinding, file: Pick<ChangedFile, 'by'>): { found: string; then: string } {
+export function describeFinding(
+  finding: ChangeFinding,
+  file: Pick<ChangedFile, 'by' | 'checkedBy'>,
+): { found: string; then: string } {
   const found = `${nameOf(finding.agent)} found: ${finding.problem}`;
   if (finding.state === 'open') return { found, then: '' };
   if (finding.state === 'solved') {
@@ -124,7 +127,8 @@ export function describeFinding(finding: ChangeFinding, file: Pick<ChangedFile, 
   const authors = authorsOf(file);
   const change =
     authors.length === 1 ? `${nameOf(authors[0]!)} changed the file after that.` : 'The file was changed after that.';
-  return { found, then: `${change} Nobody has checked it again.` };
+  const isChecked = file.checkedBy.length > 0;
+  return { found, then: `${change} ${isChecked ? 'Nobody has said that it is solved.' : 'Nobody has checked it again.'}` };
 }
 
 /** Why a file cannot be written, for the owner who looks at it. */

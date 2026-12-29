@@ -74,6 +74,18 @@ export function fileMeant(
   return [alike, byName].find((found) => found.length === 1)?.[0] ?? null;
 }
 
+const lastPart = (file: string): string => file.slice(file.lastIndexOf('/') + 1);
+
+/** Whether `name` stands in a sentence on its own, and not as a part of another name. */
+function hasName(sentence: string, name: string): boolean {
+  if (!sentence.includes(name)) return false;
+  const exact = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\p{L}\\p{N}_-])${exact}(?![\\p{L}\\p{N}_-])`, 'u').test(sentence);
+}
+
+/** Whether a sentence could be about a file. A name like `Dockerfile` or `server` can also be an ordinary word. */
+export const mayName = (sentence: string, file: string): boolean => hasName(sameName(sentence), lastPart(sameName(file)));
+
 /**
  * The files that a sentence names, by their name alone or with the folders in front. One without a
  * dot in its name could be an ordinary word, so it counts only with its folders.
@@ -82,11 +94,9 @@ export function filesNamed(sentence: string, files: readonly string[]): string[]
   const words = sameName(sentence);
   return files.filter((file) => {
     const whole = sameName(file);
-    const last = whole.slice(whole.lastIndexOf('/') + 1);
+    const last = lastPart(whole);
     const name = last.includes('.') ? last : whole;
-    if (!/[./]/.test(name) || !words.includes(name)) return false;
-    const exact = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?<![\\p{L}\\p{N}_-])${exact}(?![\\p{L}\\p{N}_-])`, 'u').test(words);
+    return /[./]/.test(name) && hasName(words, name);
   });
 }
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fileMeant, filesNamed } from '../src/server/changes/rules.js';
+import { fileMeant, filesNamed, mayName } from '../src/server/changes/rules.js';
 import type { ChangedSoFar } from '../src/server/changes/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { addUsage, describeResult, joinTexts, partsOwning, RunCopy, wantedFiles } from '../src/server/orchestrator/run-changes.js';
@@ -132,6 +132,10 @@ it('finds the changed files that a sentence names', () => {
   expect(filesNamed('Look at docs/u\u0308ber.md and bin/run', files)).toEqual(['bin/run', 'docs/Über.md']);
   expect(filesNamed('The tests do not run, the license is missing, and data.js and a.json are wrong.', files)).toEqual([]);
   expect(filesNamed('', files)).toEqual([]);
+  // A name without a dot is not certain, but the sentence could be about it.
+  const could = (sentence: string) => files.filter((file) => mayName(sentence, file));
+  expect(could('LICENSE does not go with a.js.')).toEqual(['src/a.js', 'lib/a.js', 'LICENSE']);
+  expect(could('The tests do not run, and licenses are missing.')).toEqual(['bin/run']);
 });
 
 it('shares parts with files between the agents that may change them', () => {

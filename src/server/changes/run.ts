@@ -11,7 +11,7 @@ import { shortList } from './copy.js';
 import { diffText, digestOf } from './lines.js';
 import { buildFollowUp, buildMaterial, canTryAgain } from './material.js';
 import { placeBlocks } from './place.js';
-import { fileMeant, filesNamed, pathProblem, textProblem } from './rules.js';
+import { fileMeant, filesNamed, mayName, pathProblem, textProblem } from './rules.js';
 import type { ChangeStore, StoredFile, StoredSet } from './store.js';
 import type {
   Block,
@@ -198,9 +198,11 @@ export class ProjectCopy implements ChangeRun {
         .map(({ path: name, problem }) => ({ name: this.meant(name, files), problem: problem.replace(TURN_MARKS, '').trim() }))
         .filter(({ problem }) => problem !== '');
       const solvedNames = new Set(solved.map((name) => this.meant(name, files)));
-      const named = foundMore.map((sentence) => filesNamed(sentence, files.map((file) => file.path)));
-      // Something that belongs to no known file could be in any of them, so no file counts as good.
-      const unplaced = named.some((names) => names.length === 0) || problems.some(({ name }) => name === null);
+      const paths = files.map((file) => file.path);
+      // What is wrong in no changed file could come from any of them, so no file counts as good.
+      const unplaced =
+        foundMore.some((sentence) => filesNamed(sentence, paths).length === 0) ||
+        problems.some(({ name }) => name === null || !paths.includes(name));
       let any = false;
       for (const file of files) {
         const mine = problems.filter(({ name }) => name === file.path);
@@ -209,7 +211,7 @@ export class ProjectCopy implements ChangeRun {
         const counts = digest !== undefined && file.by.every((by) => by.agent !== agent);
         const next = { ...file, checks: [...file.checks], findings: file.findings.map((f) => ({ ...f })) };
         const version = digest ?? file.digest;
-        const good = !unplaced && mine.length === 0 && !named.some((names) => names.includes(file.path));
+        const good = !unplaced && mine.length === 0 && !foundMore.some((sentence) => mayName(sentence, file.path));
         if (!good) next.checks = next.checks.filter((c) => c.agent !== agent || c.digest !== version);
         for (const { problem } of mine) {
           const known = next.findings.find((f) => f.agent === agent && f.problem === problem);
