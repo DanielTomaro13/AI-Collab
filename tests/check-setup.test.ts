@@ -159,6 +159,15 @@ describe('doctor: Tailscale', () => {
     }
   });
 
+  it.each([
+    ['before Tailscale has an address for the app', {}],
+    ['while only an old name of the Mac has one', { Web: web('example.ts.net:8443', OURS) }],
+  ])('names the right lines for .env %s', async (_when, json) => {
+    const checks = await check({ json }, { publicUrl: null, allowedHosts: [], tailscaleAllowedLogins: [] });
+    expect(checks['.env ALLOWED_HOSTS']!.detail).toMatch(new RegExp(`ALLOWED_HOSTS=${MAC}$`));
+    expect(checks['.env AI_COLLAB_PUBLIC_URL']!.detail).toMatch(new RegExp(`AI_COLLAB_PUBLIC_URL=https://${MAC}\n`));
+  });
+
   it('accepts a second account, and a name that the public address covers', async () => {
     const checks = await check({ json: privately }, { allowedHosts: [], tailscaleAllowedLogins: ['second@example.invalid', OWNER] });
     expect(Object.values(checks).every((one) => one.status === 'pass')).toBe(true);
