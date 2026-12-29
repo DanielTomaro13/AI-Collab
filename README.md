@@ -12,9 +12,9 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 
 ![The app on a phone: the screen "Who does what" lists what each agent works on right now, shows in bars how much each one did, and has the choice Less, Normal or More for every agent](docs/images/who-does-what.png)
 
-**What the agents cannot do:** they cannot run commands, change your files, or open web pages. Every conversation starts with chat only. You can allow web search, or reading one project folder, for each conversation.
+**What the agents cannot do:** they cannot run commands, open web pages, or write to your folders. Every conversation starts with chat only. For each conversation you can allow web search, reading one project folder, and suggesting changes to the files in it. Agents make such changes in a copy. Your folder stays as it is until you have looked at them and said yes.
 
-**On this page:** [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+**On this page:** [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
 
 ---
 
@@ -115,10 +115,50 @@ Type and send. The button **Auto** next to the prompt decides who answers; tap i
 - **Name an agent** to ask it directly: `@claude`, `@grok`, `@antigravity`, `@chatgpt`, or `@all`.
 - **Add a note** while a team works. Everyone who starts a step after that reads it, and it counts more than the first request.
 - **Pictures:** up to three per message. ChatGPT can look at them with its subscription. The others need an API key, and the message then costs money; without a key it is refused.
+- **Text files and PDFs:** up to three per message, for every agent and without an API key. More about them [below](#text-files-and-pdfs).
+- **A message for later:** write the next one while an answer is still being written and tap **Send when this answer is done**. When an agent is at its limit, the button says **Send when Claude is back**, with the time.
+- **Ask again:** the three dots on a message of yours copy it, put it back into the message box (**Change and ask again**), or ask another agent the same. **Try again** stands below a team, a Work It Out, or a Relay that was stopped, failed, or cut off by a restart. A Relay goes on after its last finished step; the others start from the beginning.
 - **Brief**, at the top, holds goals and decisions that every agent should know in this conversation.
-- **Quality**, in the same menu, is Fast or Deep. Deep uses stronger models or lets them think longer.
+- **Quality**, behind **Auto**, is Fast or Deep. Deep uses stronger models or lets them think longer.
 
 Closing the app does not stop the agents. They go on, on your Mac.
+
+### Text files and PDFs
+
+- **Text files** are, for example, `.txt`, `.md`, `.csv`, `.json`, and source code, up to 500 KB each. Word and Excel files cannot be added; save them as a PDF or a CSV first.
+- **PDFs** can have up to 30 MB. Your phone or Mac reads them itself, so only their text is sent, with a mark at each page. A locked PDF asks for its password, which is saved nowhere. An iPhone needs iOS 18 or newer for this.
+- **Scanned pages** have no text, and the app does not recognise letters in pictures. It offers to send up to three pages as pictures, for an agent that can look at pictures.
+- **Long files are shortened.** The files of one message give the agents about 48,000 letters in total: of a text the beginning and the end, of a PDF whole pages from both. The app says so. Tap the file in the conversation to see exactly what the agents got.
+
+### Messages for later
+
+One message can wait in each conversation. You see it on all your devices and can change or cancel it. It is sent once, by your Mac, however the answer before it ended, so also after **Stop**. The Mac has to be on; after a restart the message goes on waiting. It never moves to a paid API because of the waiting.
+
+It keeps the choices of the moment you wrote it: the agents or team, web search, and the folder. If you allow less in the meantime, it is not sent. The app then says why and keeps your text.
+
+---
+
+## Your own teams
+
+A team keeps who takes part, how they work, and what each agent does. You make it once and start it with one tap, on every device.
+
+1. Tap **Auto** and then **Make your own team**. When you have one already, tap the button beside **My teams** and then **New team**. Or choose agents and a way of working there as usual and tap **Save as my team**.
+2. Give it a name, and each agent a job in your own words, such as "writes the text" or "checks numbers and sources". A job can stay empty. The ideas in **My teams** are ready to use.
+3. Save it. It then stands on the first page of a new conversation and in the menu behind **Auto**.
+
+- You can keep 30 teams. A team can also hold the quality, web search, and a project folder.
+- What you change in a conversation counts only there. The saved team stays as it is, and a conversation keeps its team when you change or delete it later.
+- When somebody of the team is at a limit, the others work without them. In a Relay, others of the team do the steps of an agent that is not ready, and the app says who does them.
+- A message for later, **Try again**, and **Change and ask again** keep the team that the question was asked with.
+- A job never allows an agent more. A team also never switches on **Suggest file changes**; choosing a team with another folder switches it off.
+
+---
+
+## Find and tidy up
+
+- **Search:** the field above your conversations finds words and parts of words in titles, questions, and answers, in any language. Words between quotes stay together. All words have to be in one conversation. A tap opens it at that place. Searching needs your Mac, and it does not look into the files you added.
+- **Archive** puts a conversation out of the list without deleting it. It is in the tab **Archived**, the search still finds it, and a new message brings it back.
+- **Tap the title** of a conversation to rename it, pin it, save it as a text file, archive it, or delete it.
 
 ---
 
@@ -128,7 +168,7 @@ Closing the app does not stop the agents. They go on, on your Mac.
 
 **The button with the bars at the top** opens **Who does what** for all conversations. It shows how many agents work in this conversation. `2+` means that others work in another conversation too, a dot that they work only there, and `!` that another conversation waits for you. The screen has three parts:
 
-- **Now:** who works on what, who waits for whom, and whether something waits for you. Runs that wait for you come first and have a button that leads there.
+- **Now:** who works on what, in which team, who waits for whom, and whether something waits for you. Runs that wait for you come first and have a button that leads there.
 - **How much:** what each agent did in this chat, today, in 7 days, or in 30 days.
 - **Who should do more or less:** how full each subscription is, and the choice **Less**, **Normal**, or **More** for each agent.
 
@@ -143,7 +183,7 @@ You can step in at any time:
 
 Less and More guide Auto and team plans. An agent that you pick or name yourself always takes part. An agent whose subscription is more than 85% used is spared too, and the app says so.
 
-**The plan.** When the team shows you its plan, you can give a part to someone else, remove parts, add a note, press **Start**, or **Let one AI answer**. The team can also ask you up to three questions, and says what it assumes if you do not answer. Unless you chose Never, it waits for your answers also in Fast quality. After five minutes it starts by itself.
+**The plan.** When the team shows you its plan, you can give a part to someone else, remove parts, add a note, press **Start**, or **Let one AI answer**. The team can also ask you up to three questions, and says what it assumes if you do not answer. Unless you chose Never, it waits for your answers also in Fast quality. After five minutes it starts by itself, unless you tap **Wait for me** or have begun to change something.
 
 **Up to four parts.** Auto puts at most three agents on a team. Choose **Work Together (Team)** or write `@all` and all four can take part, each with a part of its own when the task has that many. If somebody gets no part, the app says so.
 
@@ -155,20 +195,71 @@ Less and More guide Auto and team plans. An agent that you pick or name yourself
 
 Tap the button above the prompt (it says **Chat only** at first) to switch on **web search** or to choose one **project folder**. It counts from your next message.
 
-| Agent | Web search | Project files | At first |
+| Agent | Web search | Read project files | Suggest file changes |
 | :--- | :--- | :--- | :--- |
-| Claude | Yes | Yes | Both allowed |
-| Grok | Yes | Yes | Both allowed |
-| ChatGPT | Yes | No: its program reads files only by running commands | Web search allowed |
-| Antigravity | Yes | Yes | Both off, until you allow them in **Settings → Access** |
+| Claude | Yes | Yes | Yes |
+| Grok | Yes | Yes | Yes |
+| ChatGPT | Yes | Only where changes are on: the app sends it files as text | Yes |
+| Antigravity | Yes | Yes | Not yet |
+
+In **Settings → Access**, web search and project files are allowed at first for all but Antigravity. Suggesting file changes is off at first for everyone.
 
 - **Settings → Access** sets the most each agent may ever use. The choice in the conversation cannot go beyond it.
-- **Folders are added on the Mac only:** `npm run projects -- add <folder>`. The phone can choose from this list. Your home folder, hidden folders, and the app's own data are refused.
+- **Folders are added on the Mac only:** `npm run projects -- add <folder>`. `npm run projects` lists them and says what agents may do there. The phone can choose from this list. Your home folder, hidden folders, and the app's own data are refused.
 - **Files with passwords or keys stay closed**, such as `.env`, `*.pem`, and SSH keys. Antigravity has no way to list a folder, so it gets the names of up to 300 files in it.
 - **Web search and a project folder together** mean that words from your files could end up in a search. The app says so when both are on.
 - **Every answer shows what was used:** searches, files read, refused attempts, and links to sources.
 
-`npm run doctor -- --check-access` tests with a harmless file that every installed program keeps to these limits. Run it before you give access, and again after a program was updated. It takes two short questions per agent.
+`npm run doctor -- --check-access` tests with a harmless file that every installed program keeps to these limits. It also asks each agent for three small changes to test files. Run it before you give access, and again after a program was updated. It takes up to three short questions per agent. If it warns that fewer than three changes were right, look at what this agent suggests with extra care.
+
+---
+
+## Let agents suggest file changes
+
+Agents can suggest changes to the files of a project folder: new text, new files, moved and deleted files. They work on a copy, which is removed when they are done. You look at every file and decide.
+
+**Switch it on.** All three places are off at first, and all three must be on:
+
+1. **On the Mac, for the folder.** If it is not in the list yet, add it with `npm run projects -- add <folder>`. Then open it for changes, with its name from the list:
+
+   ```bash
+   npm run projects -- changes <name> on
+   ```
+
+   This cannot be done from the phone.
+2. **In Settings → Access, for each agent:** switch on **Suggest file changes**. **Project files** has to be on as well.
+3. **In the conversation:** tap the button above the prompt, choose the folder, and switch on **Suggest file changes**. The button then says **Changes:** and the name of the folder. Choosing another folder switches it off again.
+
+**Ask one agent or a team** for what you want, such as "Add a page with opening hours". In a team each file belongs to one part, and the others check the changes. Where several agents answer side by side, work it out, or take turns, they only read.
+
+**Look and decide.** Below the answer a card says how many files each agent changed.
+
+1. Tap **Look at the changes**. Files that need a closer look come first, for example one that can start programs.
+2. Go through them one by one. **Before** is the old text, **After** the new one. **Good** keeps the change, **Leave out** leaves your file as it is, and **Ask for a change** goes back to the message box.
+3. Tap **Apply … files** and then **Yes, apply**. Only now does the app write to your folder, and only what you looked at. Nobody has run or tested the changes before that.
+
+You can stop in the middle and go on later, or tap **Throw everything away**; your folder then stays as it is. Looking at the files needs your Mac: their text is never saved on the phone.
+
+**Undo** puts the files back as they were, for 90 days and as long as nobody has changed them after that. It also works on the Mac, even when the conversation was deleted:
+
+```bash
+npm run projects -- applied
+npm run projects -- undo <number>
+```
+
+The first line lists the changes that are in your folders, with their numbers.
+
+**Switch it off** with `npm run projects -- changes <name> off`, or for one agent in Settings. That counts at once, also for an answer that is being written.
+
+**What is not possible:**
+
+- Agents cannot run commands, not in the copy either. So they cannot start or test what they changed.
+- Files with passwords or keys never get into the copy and are never written. The same goes for links, files over 2 MB, files that are not text, folders that tools fill (such as `node_modules`), and the settings of agent programs.
+- Other hidden files, whose names start with a dot, are never changed, except a few harmless ones such as `.gitignore`.
+- No setting, team, or waiting time says yes for you.
+- ChatGPT gets the text of files only where changes are on. With reading alone it sees nothing of the folder.
+- A paid API gets nothing from your folder and cannot suggest changes.
+- A folder with more than 20,000 files or 200 MB is too big to copy, not counting what is left out anyway. Then the agents only read.
 
 ---
 
@@ -183,14 +274,16 @@ launchctl kickstart -k gui/$(id -u)/com.ai-collab.server
 npm run doctor
 ```
 
-In words: save a copy of your conversations, get the new version, get the packages it needs, build it, restart the service, and check. If you start the app yourself with `npm start`, stop it and start it again instead of the `launchctl` line.
+Run these lines in the AI-Collab folder. In words: save a copy of your conversations, get the new version, get the packages it needs, build it, restart the service, and check. If you start the app yourself with `npm start`, stop it and start it again instead of the `launchctl` line.
 
 **This time:**
 
-- `npm install` is needed, because several packages have a new major version.
+- `npm install` is needed. The app has a new part that reads PDFs, and other packages have a new major version.
 - Node.js must be **22.16 or newer**. After a new Node.js, run `./scripts/install-launchd.sh` instead of the `launchctl` line, so that the service uses it.
 - If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`. With the old values long answers are cut off. `npm run doctor` tells you.
 - The database gets an upgrade at the first start. AI-Collab makes its own copy first, in `data/backups/`, and keeps the newest three of these copies. If the copy does not work, it changes nothing and says why.
+- The first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test, and the database became almost three times as big.
+- Nothing new is switched on by the update. Agents can change no files until you [allow it](#let-agents-suggest-file-changes).
 
 On the phone, tap **Reload** when the app says that a new version is there.
 
@@ -204,12 +297,15 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 
 | What you see | What to do |
 | :--- | :--- |
-| **"Mac unreachable"** or **"Your Mac cannot be reached"** on the phone | Is the Mac awake, and is Tailscale on, on both devices? A closed MacBook sleeps. Until then you can read the conversations saved on the phone. |
+| **"Mac unreachable"** or **"Your Mac cannot be reached"** on the phone | Is the Mac awake, and is Tailscale on, on both devices? A closed MacBook sleeps. Until then you can read the conversations saved on the phone. The others say "Only on your Mac". |
 | An agent says **Log in** | Sign in again on the Mac with the command from the [table above](#set-it-up-on-your-mac), then tap **I've logged in, try again** in **Settings → General**. |
 | An agent says **Resets …** or **Limit reached** | Its subscription is used up until then. The others go on without it. |
 | An agent says **Short break** | It failed three times in a row, for example because its service was down. It is tried again after a minute. |
-| **"No agent is ready"** | Sign in to at least one, as above. |
+| **"No agent is ready"** | The app says why, and until when an agent is at its limit. Wait, or sign in to another one as above. |
 | A team shows a plan and nothing happens | It waits for you. Tap **Start**, or wait until the countdown ends. |
+| **Suggest file changes** cannot be switched on | The app shows the command that opens the folder on the Mac. If the switch of an agent in **Settings → Access** is grey, this agent cannot do it yet. |
+| **"Not sent. …"** above the message box | A message for later could not be sent, and the line says why. **Put it back** brings your text back into the box. |
+| The card with file changes says that the Mac stopped in the middle and the folder cannot be reached | The old texts are kept. Connect the disk with the folder, then tap **Try again** on the card, and the app puts the files back. |
 | The phone asks for a PIN | Run `npm run auth:pair` on the Mac. Five wrong PINs lock a code; just make a new one. |
 | The phone still shows the old version | Close the app completely and open it again. |
 | Nothing opens at all | Restart the service with the `launchctl` line above, then look at the end of `data/logs/launchd-stderr.log`. |
@@ -221,11 +317,11 @@ More problems and their causes are in the [troubleshooting guide](docs/troublesh
 
 ## Your data
 
-Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations in `ai-collab.db`, pictures in `attachments/`, copies in `backups/`. Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
+Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, copies in `backups/`. Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
 
 The phone keeps a copy of your latest 25 conversations for reading without a connection. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days.
 
-- **Make a copy:** `npm run db:backup`. This works while the app runs. Pictures are separate files, so copy `data/attachments/` as well.
+- **Make a copy:** `npm run db:backup`. This works while the app runs. Pictures and files are kept separately, so copy `data/attachments/` as well.
 - **Go back to a copy:**
 
   ```bash
@@ -234,7 +330,7 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
   ./scripts/install-launchd.sh
   ```
 
-  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`.
+  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Going back never changes files in your project folders, and messages that waited in the old copy are not sent.
 - **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too. Then delete the folder.
 
 ---
@@ -308,6 +404,8 @@ When its rules are not sure, Auto asks a fast model. If that takes longer than `
 | **Cost** | Your existing plans. These answers never count towards the cost limits. | Per token. `MAX_RUN_COST_USD` (2) and `MAX_DAILY_COST_USD` (10) limit it, with estimated prices. | Free |
 | **Needs** | The programs, signed in | `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `XAI_API_KEY` in `.env`, and `AI_COLLAB_DEFAULT_TRANSPORT=api` or a `*_TRANSPORT=api` per agent. ChatGPT has no API mode here. | `npm run dev:mock` |
 | **Pictures** | ChatGPT only. For the others, a message with a picture goes through their paid API when a key is set; otherwise it is refused. | Yes | Yes |
+| **Text files and PDFs** | Yes | Yes | Yes |
+| **Project folder, file changes** | Yes, where you allow it | No | Yes |
 | **Isolation** | Chat only unless you allow more, a limited environment, and the macOS sandbox | Plain HTTPS requests, no program is started | Inside the server |
 
 A paid API is used only when you choose it: with **Retry via API ($)** on a failed answer, with a key and a picture as above, or by itself after `AUTO_API_FALLBACK=true`. All settings and their defaults are in [`.env.example`](.env.example).
@@ -315,8 +413,8 @@ A paid API is used only when you choose it: with **Retry via API ($)** on a fail
 ### Security in short
 
 - **Two locks.** A request from another device needs your Tailscale login and a device that you paired. The server listens only on `127.0.0.1`, and anything that comes through Tailscale Funnel is refused.
-- **Limited programs.** The agents' programs get no shell, no way to write files, and no MCP servers. On a Mac the sandbox also closes private folders such as `~/.ssh`, `~/Documents`, browser profiles, and AI-Collab's own data.
-- **A check for keys.** `SECRET_GUARD_MODE=block|redact|warn|off` looks for keys and passwords in messages, profiles, and briefs before they are stored or sent. It knows the formats of more than a dozen services, not every format.
+- **Limited programs.** The agents' programs get no shell, no way to write files, and no MCP servers. They suggest file changes as text; only the app writes to a project folder, and only what you applied. On a Mac the sandbox also closes private folders such as `~/.ssh`, `~/Documents`, browser profiles, and AI-Collab's own data.
+- **A check for keys.** `SECRET_GUARD_MODE=block|redact|warn|off` looks for keys and passwords in messages, added files, profiles, and briefs before they are stored or sent. It knows the formats of more than a dozen services, not every format.
 
 Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and how to report a problem. Before several people use one AI-Collab, read [its part on accounts](SECURITY.md#6-personal-single-user-cli-subscription-auth--tos-boundary-vs-multi-user-api-keys).
 
@@ -334,7 +432,7 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 | :--- | :--- |
 | [Phone and Tailscale setup](docs/phone-tailscale-setup.md) | Private HTTPS, pairing, installing the app, notifications, the background service, the iPhone shortcut |
 | [Troubleshooting](docs/troubleshooting.md) | Fixes for the phone app, Tailscale, the service, sign-ins, the sandbox, and the database |
-| [Architecture](docs/architecture.md) | The server, the ways of working step by step, the sandbox, the database, the web app, and the tests |
+| [Architecture](docs/architecture.md) | The server, the ways of working step by step, file changes, the sandbox, the database, the web app, and the tests |
 | [API reference](docs/api-reference.md) | Every endpoint, event, and error code |
 | [Adapters](docs/adapters.md) | How each agent's program is run and limited, and how to add one |
 | [Benchmark](docs/benchmark.md) and [results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |
