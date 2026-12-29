@@ -621,6 +621,25 @@ const FeedView = memo(function FeedView({
   const empty = turns.length === 0;
   const lastTurnKey = turns.at(-1)?.key;
   const working = isRunActive(latestStatus);
+
+  // Trying an answer again does not start its run again, so the answer itself says how it went.
+  const endedAt = working ? null : latestRun?.finishedAt;
+  const repeatedId =
+    endedAt && messages.find((m) => m.status === 'streaming' && m.createdAt >= endedAt)?.id;
+  const repeatedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (repeatedId) {
+      repeatedRef.current = repeatedId;
+      setAnnouncement('');
+      return;
+    }
+    if (!repeatedRef.current) return;
+    const status = messages.find((m) => m.id === repeatedRef.current)?.status;
+    repeatedRef.current = null;
+    if (!status || status === 'streaming') return;
+    setAnnouncement(FINISHED_WORDS[status === 'error' ? 'failed' : status] ?? 'The answer is ready.');
+  }, [repeatedId, messages]);
+
   const shownTurnRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const el = scrollRef.current;

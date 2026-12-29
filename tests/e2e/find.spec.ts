@@ -269,6 +269,19 @@ test.describe('The list', () => {
     await expect(listed).toHaveCount(0);
   });
 
+  test('goes on at the next conversation when one is archived with the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const word = newWord();
+    for (const title of [`First ${word}`, `Second ${word}`, `Third ${word}`]) {
+      await page.request.post('/api/threads', { data: { title } });
+    }
+    await page.goto('/');
+    await row(page, `Second ${word}`).getByRole('button', { name: 'Archive conversation' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(row(page, `Second ${word}`)).toHaveCount(0);
+    await expect(row(page, `First ${word}`).locator('.thread-item-title-btn')).toBeFocused();
+  });
+
   test('does not archive a conversation while agents work in it', async ({ page }) => {
     await openFake(page, teamConversation());
     await openMenu(page);

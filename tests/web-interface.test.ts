@@ -32,7 +32,12 @@ import {
   usableAgents,
 } from '../src/web/lib/format.js';
 import { splitTrailers, visibleText } from '../src/web/lib/readable.js';
-import { buildTeamReviews, buildTeamSections, describeTeamStep } from '../src/web/lib/team.js';
+import {
+  buildTeamReviews,
+  buildTeamSections,
+  describeTeamStep,
+  summarizeTeamwork,
+} from '../src/web/lib/team.js';
 import { highestWarning, mergeUsageWindows, toPercent } from '../src/web/lib/usage.js';
 
 const NOW = 1_760_000_000_000;
@@ -357,6 +362,20 @@ describe('the work of a team in words', () => {
   it('keeps the comments of a review whose findings are missing', () => {
     const [review] = buildTeamReviews([message({ kind: 'team_review', content: 'Looks fine.' })], PLAN);
     expect(review).toMatchObject({ critical: null, gaps: [], fixes: [], comments: 'Looks fine.' });
+  });
+
+  it('sums up only reviews that were not given up', () => {
+    const sum = (...status: MessageRecord['status'][]) =>
+      summarizeTeamwork(
+        [],
+        buildTeamReviews(status.map((s, i) => message({ id: `review-${i}`, kind: 'team_review', status: s })), PLAN),
+        true,
+      );
+    expect(sum('completed', 'completed', 'error')).toBe('2 reviews');
+    expect(sum('completed', 'aborted', 'interrupted')).toBe('1 review');
+    // One that is being written counts from the start, so that the line does not change under way.
+    expect(sum('completed', 'streaming')).toBe('2 reviews');
+    expect(sum('error')).toBe('');
   });
 
   it('counts the steps, with one more for a fix round and fewer for one agent', () => {

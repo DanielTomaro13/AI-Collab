@@ -23,6 +23,7 @@ import type { DecisionProblem } from '../lib/decisions.js';
 import { useNow } from '../lib/hooks.js';
 import { describeMissing } from '../lib/missing.js';
 import { visibleText } from '../lib/readable.js';
+import { isGivenUp } from '../lib/team.js';
 import { TabStrip } from './Choices.js';
 import { DecisionCardView } from './DecisionCardView.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -123,9 +124,11 @@ export function CouncilTurnView({
   // Build Tier 2 concise debate summary text
   const debateSummaryText = useMemo(() => {
     const parts: string[] = [];
-    if (r1Messages.length > 0) parts.push(countOf(r1Messages.length, 'draft'));
-    if (critiqueMessages.length > 0) parts.push(countOf(critiqueMessages.length, 'critique'));
-    const revisers = critiqueMessages
+    const drafts = r1Messages.filter((m) => !isGivenUp(m));
+    const critiques = critiqueMessages.filter((m) => !isGivenUp(m));
+    if (drafts.length > 0) parts.push(countOf(drafts.length, 'draft'));
+    if (critiques.length > 0) parts.push(countOf(critiques.length, 'critique'));
+    const revisers = critiques
       .filter((m) => {
         const v = parseCritiqueVerdict(m.parsedVerdictJson);
         return v && (v.stance === 'revised' || v.stance === 'merged');

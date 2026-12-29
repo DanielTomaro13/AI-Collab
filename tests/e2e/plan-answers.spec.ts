@@ -119,6 +119,20 @@ test('answers that were too late can still be sent', async ({ page }) => {
   expect(note).toContain('You asked: "Who is this for?"\n  My answer: For children.');
 });
 
+test('answers stay at the plan when the Mac could not take them', async ({ page }) => {
+  await countHolds(page);
+  await page.route(`**/api/runs/${RUN_ID}/plan`, (route) =>
+    route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'Not now' } } }),
+  );
+  await openFake(page, teamConversation({ runs: [waitingRun()], workItems: fakeWorkItems({}) }));
+  await answer(page, 'Who is this for?').fill('For children.');
+  await card(page).getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByText('Not now')).toBeVisible();
+  await expect(answer(page, 'Who is this for?')).toHaveValue('For children.');
+  await page.reload();
+  await expect(answer(page, 'Who is this for?')).toHaveValue('For children.');
+});
+
 test('stopping the team gives the typed text back', async ({ page }) => {
   await countHolds(page);
   await openFake(page, teamConversation({ runs: [waitingRun()], workItems: fakeWorkItems({}) }));

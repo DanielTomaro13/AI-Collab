@@ -45,26 +45,28 @@ export function TeamCard({ team, access, active, full, onChoose }: TeamCardProps
 interface TeamStatusProps {
   /** The team as the conversation keeps it. */
   team: ThreadTeam;
-  /** The team as it is saved now, or null when it was deleted. */
+  /** The team as it is saved now, if it is in the list. */
   saved: SavedTeam | null;
+  /** It is known not to be there any more. */
+  deleted: boolean;
   changed: boolean;
   onChoose: (team: ThreadTeam) => void;
   onLeave: () => void;
 }
 
 /** How the team of this conversation differs from the saved one, and the ways out of it. */
-export function TeamStatus({ team, saved, changed, onChoose, onLeave }: TeamStatusProps) {
+export function TeamStatus({ team, saved, deleted, changed, onChoose, onLeave }: TeamStatusProps) {
   const newer = saved !== null && !sameTeam(saved, { ...team, workspaceId: saved.workspaceId });
   return (
     <div className="team-status">
       <p className="option-card-desc" role="status">
         {changed
-          ? `Changed for this conversation. The team “${team.name}” stays as you saved it.`
+          ? `Changed for this conversation.${deleted ? '' : ` The team “${team.name}” stays as you saved it.`}`
           : newer
             ? `“${team.name}” was changed since. This conversation keeps the earlier version.`
-            : saved
-              ? `This conversation uses “${team.name}”. What you change below counts only here.`
-              : `This conversation uses “${team.name}”. The team was deleted, but it stays here.`}
+            : deleted
+              ? `This conversation uses “${team.name}”. The team was deleted, but it stays here.`
+              : `This conversation uses “${team.name}”. What you change below counts only here.`}
       </p>
       <div className="turn-followups">
         {(changed || newer) && (

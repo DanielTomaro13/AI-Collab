@@ -18,6 +18,8 @@ export type SaveTeamResult =
 
 export interface SavedTeams {
   teams: SavedTeam[];
+  /** The list comes from the Mac. Before that, a team that is not in it may well be there. */
+  loaded: boolean;
   save: (id: string, team: TeamSettings, basedOn?: number) => Promise<SaveTeamResult>;
   remove: (team: SavedTeam) => Promise<void>;
 }
@@ -43,6 +45,7 @@ export function useSavedTeams(opts: {
   /** Counts up with every change, so that a list from before it is not shown any more. */
   const versionRef = useRef(0);
   const loadedRef = useRef(false);
+  const [loaded, setLoaded] = useState(false);
 
   const show = useCallback((next: SavedTeam[]) => {
     versionRef.current += 1;
@@ -58,6 +61,7 @@ export function useSavedTeams(opts: {
       const list = await api.listTeams();
       if (version !== versionRef.current) return null;
       loadedRef.current = true;
+      setLoaded(true);
       setTeams((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
       void saveCachedTeams(list);
       return list;
@@ -70,6 +74,7 @@ export function useSavedTeams(opts: {
     if (!allowed) {
       versionRef.current += 1;
       loadedRef.current = false;
+      setLoaded(false);
       setTeams([]);
       return;
     }
@@ -133,13 +138,15 @@ export function useSavedTeams(opts: {
 
   const remove = useCallback(
     async (team: SavedTeam) => {
-      const before = teamsRef.current;
+      const place = teamsRef.current.findIndex((t) => t.id === team.id);
       const without = () => teamsRef.current.filter((t) => t.id !== team.id);
       show(without());
       try {
         await api.deleteTeam(team.id);
       } catch (err) {
-        show(before);
+        // Only this one comes back. Another one may have been saved in the meantime.
+        const others = without();
+        show([...others.slice(0, place), team, ...others.slice(place)]);
         onToast(
           isOffline(err)
             ? 'Your Mac is needed to delete a team, and it cannot be reached.'
@@ -166,5 +173,5 @@ export function useSavedTeams(opts: {
     [onToast, show],
   );
 
-  return { teams, save, remove };
+  return { teams, loaded, save, remove };
 }

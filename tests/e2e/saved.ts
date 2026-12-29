@@ -26,3 +26,22 @@ export async function expectSavedOnDevice(page: Page): Promise<void> {
     )
     .toMatch(/^completed(,completed)*$/);
 }
+
+/** The conversations this device holds a copy of. */
+export const copiesOnDevice = (page: Page): Promise<string[]> =>
+  page.evaluate(async () => {
+    const name = 'ai-collab-cache';
+    if (!(await indexedDB.databases()).some((db) => db.name === name)) return [];
+    return new Promise<string[]>((resolve, reject) => {
+      const open = indexedDB.open(name);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const keys = open.result.transaction('snapshots').objectStore('snapshots').getAllKeys();
+        keys.onerror = () => reject(keys.error);
+        keys.onsuccess = () => {
+          open.result.close();
+          resolve(keys.result.map(String));
+        };
+      };
+    });
+  });

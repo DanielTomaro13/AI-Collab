@@ -387,7 +387,12 @@ export const api = {
   },
 
   logout(): Promise<{ ok: boolean }> {
-    return apiFetch('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+    // Nothing else is shown meanwhile, so it is given up as soon as a question would be.
+    return apiFetch('/api/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({}),
+      timeoutMs: READ_TIMEOUT_MS,
+    });
   },
 
   // Threads

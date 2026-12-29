@@ -92,6 +92,32 @@ test.describe('Changes that agents suggest', () => {
     expect(fake.applied).toEqual([]);
   });
 
+  test('an answer that the Mac could not save is taken back, and says so', async ({ page }) => {
+    const fake = await open(page, [file('a.js'), file('b.js')]);
+    let full = true;
+    await page.route('**/api/changes/*/file', (route) =>
+      full && route.request().method() === 'POST'
+        ? route.fulfill({ status: 500, json: { error: { code: 'INTERNAL_ERROR', message: 'The disk of your Mac is full.' } } })
+        : route.fallback(),
+    );
+    await look(page);
+    await button(page, 'Start with the first file').click();
+    await button(page, 'Good').click();
+    await expect(page.getByText('The disk of your Mac is full.')).toBeVisible();
+    await button(page, 'All files').click();
+    await expect(sheet(page)).toContainText('0 of 2 files looked at');
+    await expect(row(page, 'a.js')).not.toContainText('Good');
+    await expect(button(sheet(page), /^Apply/)).toHaveCount(0);
+    expect(fake.looks).toEqual([]);
+
+    full = false;
+    await row(page, 'a.js').click();
+    await button(page, 'Good').click();
+    await button(page, 'All files').click();
+    await expect(sheet(page)).toContainText('1 of 2 files looked at');
+    await expect(row(page, 'a.js')).toContainText('Good');
+  });
+
   test('what was looked at survives a reload, and the review goes on there', async ({ page }) => {
     await open(page, [file('a.js'), file('b.js'), file('c.js'), file('d.js')]);
     await look(page);

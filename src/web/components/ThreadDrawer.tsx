@@ -117,6 +117,18 @@ export function ThreadDrawer({
     };
   }, [open, onClose]);
 
+  /** The row the keyboard is at. When it is archived or deleted, the one in its place is next. */
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const focusedRow = useRef<{ row: Element; at: number } | null>(null);
+  useEffect(() => {
+    const was = focusedRow.current;
+    if (!was || was.row.isConnected) return;
+    focusedRow.current = null;
+    if (document.activeElement !== document.body) return;
+    const left = listRef.current?.querySelectorAll<HTMLElement>('.thread-item-title-btn') ?? [];
+    (left[was.at] ?? left[left.length - 1])?.focus({ preventScroll: true });
+  });
+
   const projectProfiles = useMemo(
     () => profiles.filter((p) => p.kind === 'project'),
     [profiles]
@@ -251,7 +263,21 @@ export function ThreadDrawer({
             }}
           />
         )}
-        <div className="drawer-list" role="list" hidden={searching}>
+        <div
+          ref={listRef}
+          className="drawer-list"
+          role="list"
+          hidden={searching}
+          onFocus={(e) => {
+            // After a tap the focus has to stay out of the list: the list closes when it loses it.
+            const row = e.target.matches(':focus-visible') ? e.target.closest('.thread-item') : null;
+            const rows = [...e.currentTarget.querySelectorAll('.thread-item')];
+            focusedRow.current = row && { row, at: rows.indexOf(row) };
+          }}
+          onBlur={() => {
+            focusedRow.current = null;
+          }}
+        >
           {visibleThreads.length === 0 && filter === 'archived' ? (
             <p className="search-hint" role="status">
               {!online || archived.failed

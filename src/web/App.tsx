@@ -73,6 +73,7 @@ import {
 import { withPeerNames } from './lib/council.js';
 import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import type { FoundMessage } from './lib/find.js';
+import { topSheet } from './lib/hooks.js';
 import { saveConversation } from './lib/save-file.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { readPlanDraft, typedAtPlan } from './lib/plan-draft.js';
@@ -93,6 +94,7 @@ import {
 } from './lib/saved-teams.js';
 import { useSavedTeams } from './lib/use-saved-teams.js';
 import { useTeamsSheet } from './lib/use-teams-sheet.js';
+import { forgetSignOut, signOut, signOutWaits } from './lib/sign-out.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { useChanges } from './lib/use-changes.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
@@ -102,6 +104,7 @@ import {
   clearCachedConversations,
   clearOfflineCache,
   consumePendingThreadId,
+  listCachedThreadIds,
   loadCachedThreadSnapshot,
   loadCachedThreadsList,
   removeCachedThreadSnapshot,
@@ -356,7 +359,7 @@ export function App() {
   );
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
-  const teamsSheet = useTeamsSheet();
+  const teamsSheet = useTeamsSheet(activeThreadId);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
   const [briefSaving, setBriefSaving] = useState(false);
   const [previousBrief, setPreviousBrief] = useState<{ threadId: string; briefMd: string } | null>(
@@ -437,10 +440,10 @@ export function App() {
   readOnlyRef.current = readOnly;
   const mode = intentToRunMode(intent);
 
-  // An open sheet covers everything outside it, so messages are shown inside it meanwhile.
+  // The sheet on top covers everything outside it, so messages are shown inside it meanwhile.
   const [toastHost, setToastHost] = useState<Element | null>(null);
   useEffect(() => {
-    setToastHost(document.querySelector('dialog[open]'));
+    setToastHost(topSheet());
   });
 
   const pushToast = useCallback(
@@ -682,6 +685,7 @@ export function App() {
     setAuthAccessError(null);
     let answered = false;
     const showSaved = async (state: ConnectionState): Promise<boolean> => {
+      if (signOutWaits()) return false;
       const cached = await loadCachedThreadsList();
       if (!cached || cached.length === 0) return false;
       // The Mac may have answered while the copy was being read.
@@ -710,6 +714,15 @@ export function App() {
       if (!quiet) void showSaved('reconnecting');
     }, SHOW_SAVED_AFTER_MS);
     try {
+      // Before anything is shown, and before the device is connected once more.
+      if (signOutWaits()) {
+        // The app may have been closed while it was still waiting for the Mac.
+        clearAllDrafts();
+        setDraft('');
+        await clearCachedConversations();
+        await signOut();
+      }
+
       // Check #token=... QR pairing fragment and strip immediately from URL/history
       const hash = window.location.hash;
       const tokenMatch = hash.match(/token=([^&]+)/);
@@ -734,6 +747,8 @@ export function App() {
       }
 
       const status = await api.getAuthStatus();
+      // Signed out here while the Mac was being asked.
+      if (signOutWaits()) return;
       answered = true;
       if (status.authenticated) setAuthStatus({ ...status, offlineCache: false });
       else await shutOut(status.accessEnded);
@@ -785,6 +800,20 @@ export function App() {
       });
   }, [canUseLiveSession, pushToast]);
 
+  /** Conversations with a copy on this device that the list leaves out because they are archived. */
+  const archivedCopiesRef = useRef(new Set<string>());
+  /** What was deleted while this device was not looking does not stay on it either. */
+  const removeDeletedCopies = useCallback(async (list: ThreadSummary[]) => {
+    const known = new Set([...list.map((t) => t.id), ...archivedCopiesRef.current]);
+    const missing = ((await listCachedThreadIds()) ?? []).filter((id) => !known.has(id));
+    if (missing.length === 0) return;
+    // Asked again, because one of them may have begun after the list was made.
+    const [now, archived] = await Promise.all([api.listThreads(), api.listThreads('archived')]);
+    for (const { id } of archived) archivedCopiesRef.current.add(id);
+    const there = new Set([...now, ...archived].map((t) => t.id));
+    for (const id of missing) if (!there.has(id)) await removeCachedThreadSnapshot(id);
+  }, []);
+
   // Refresh threads, providers, profiles
   const refreshCountRef = useRef(0);
   const refreshThreads = useCallback(async () => {
@@ -798,6 +827,9 @@ export function App() {
       setServingOfflineCache(staleSnapshotRef.current);
       if (!activeThreadIdRef.current) setConnectionState('connected');
       void saveCachedThreadsList(list);
+      void removeDeletedCopies(list).catch(() => {
+        // The next list tries again
+      });
 
       // Update app badge with total unread count, without the conversation that is being read
       const readingId = document.visibilityState === 'visible' ? activeThreadIdRef.current : null;
@@ -829,9 +861,10 @@ export function App() {
         setServingOfflineCache(true);
       }
     }
-  }, []);
+  }, [removeDeletedCopies]);
 
-  const refreshHealth = useCallback(async () => {
+  /** Resolves to whether the Mac answered. */
+  const refreshHealth = useCallback(async (): Promise<boolean> => {
     try {
       const list = await api.getProvidersHealth();
       setProviders(list);
@@ -843,8 +876,10 @@ export function App() {
         healthDefaultsAppliedRef.current = true;
         setSelectedAgents(selectDefaultAgentsFromHealth(list));
       }
+      return true;
     } catch {
       // Keep last known health
+      return false;
     }
   }, []);
 
@@ -2036,6 +2071,8 @@ export function App() {
     workspaceId: choices.workspaceId,
   };
   const teamChanged = teamNow !== null && isChanged(teamNow, setup);
+  const teamDeleted =
+    savedTeams.loaded && !savedTeams.teams.some((team) => team.id === teamNow?.id);
   // Said only once: below for a single agent, and by the last answer when it did without the same one.
   const teamAbsent =
     mentionOverride || intent === 'single'
@@ -2112,11 +2149,11 @@ export function App() {
     void persistThreadDefaults({ defaultAgents: next });
   };
 
-  const handleTeamSaved = (team: SavedTeam, isNew: boolean) => {
+  const handleTeamSaved = (team: SavedTeam, isNew: boolean, from: boolean) => {
     const usesIt = teamNow?.id === team.id;
-    if (teamsSheet.from || (usesIt && !teamChanged)) applyTeam(team);
+    if (from || (usesIt && !teamChanged)) applyTeam(team);
     pushToast(
-      teamsSheet.from
+      from
         ? `Saved. This conversation uses “${team.name}”.`
         : usesIt
           ? teamChanged
@@ -2576,6 +2613,8 @@ export function App() {
     (threadId: string, leaving = false) => {
       window.clearTimeout(pendingDeleteTimers.current.get(threadId));
       pendingDeleteTimers.current.delete(threadId);
+      // The page may be gone before the answer comes.
+      if (leaving) void removeCachedThreadSnapshot(threadId);
       void api
         .deleteThread(threadId, leaving)
         .catch((err: unknown) => {
@@ -2771,16 +2810,17 @@ export function App() {
   };
 
   const handleSignOut = async () => {
-    try {
-      await api.logout();
-    } catch {
-      // Proceed to wipe local cache even if offline
-    }
-    await clearOfflineCache();
+    setSettingsOpen(false);
+    setAuthLoading(true);
+    // What is saved on this device goes in any case. What the Mac did not hear is told to it later.
+    const heard = await signOut().then(() => true, () => false);
+    // The app itself has to open without the Mac until then, or nobody would tell it.
+    await (heard ? clearOfflineCache() : clearCachedConversations());
     clearAllDrafts();
     setDraft('');
-    setSettingsOpen(false);
-    setAuthStatus({ authenticated: false, offlineCache: false });
+    setAuthStatus({ authenticated: false, offlineCache: false, noAnswer: !heard });
+    if (!heard) setConnectionState(navigator.onLine ? 'unreachable' : 'offline');
+    setAuthLoading(false);
     setServingOfflineCache(false);
     setThreads([]);
     setActiveThread(null);
@@ -2818,6 +2858,7 @@ export function App() {
     return (
       <NoConnectionView
         offline={connectionState === 'offline'}
+        signedOut={signOutWaits()}
         onRetry={() => void checkAuthAndBootstrap()}
       />
     );
@@ -2834,6 +2875,7 @@ export function App() {
           void checkAuthAndBootstrap();
         }}
         onPaired={() => {
+          forgetSignOut();
           justPairedRef.current = true;
           setPairingError(null);
           setAuthAccessError(null);
@@ -3109,12 +3151,17 @@ export function App() {
             setMessages((prev) =>
               prev.map((m) => (m.id === msgId ? { ...m, starred } : m))
             );
-            if (starred) pushToast('From now on the agents prefer this answer to the others.');
-            void api.starMessage(msgId, starred).catch(() => {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === msgId ? { ...m, starred: !starred } : m))
-              );
-            });
+            void api
+              .starMessage(msgId, starred)
+              .then(() => {
+                if (starred) pushToast('From now on the agents prefer this answer to the others.');
+              })
+              .catch(() => {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === msgId ? { ...m, starred: !starred } : m))
+                );
+                pushToast('Could not save that. Nothing was changed.');
+              });
           }}
           onResolveDecision={handleResolveDecision}
           onApplyBrief={(patch) => void handleApplyBriefPatch(patch)}
@@ -3145,6 +3192,7 @@ export function App() {
               <TeamNote
                 name={teamNow.name}
                 changed={teamChanged}
+                deleted={teamDeleted}
                 absent={teamAbsent}
                 onChangeBack={() => applyTeam(teamNow)}
               />
@@ -3248,6 +3296,7 @@ export function App() {
               <TeamStatus
                 team={teamNow}
                 saved={savedTeams.teams.find((team) => team.id === teamNow.id) ?? null}
+                deleted={teamDeleted}
                 changed={teamChanged}
                 onChoose={applyTeam}
                 onLeave={() => changeChoices({ team: null })}
