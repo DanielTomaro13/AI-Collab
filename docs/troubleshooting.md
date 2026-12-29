@@ -107,7 +107,7 @@ With port 8443, the second line is `tailscale serve --bg --https=8443 http://127
 | Agent | Command | Good to know |
 | :--- | :--- | :--- |
 | Claude | `claude auth login` | |
-| Antigravity | `agy login` | It has no command that AI-Collab could ask whether somebody is signed in. Only its next answer shows it. |
+| Antigravity | `agy login` | Before version 1.5.28 it cannot say whether somebody is signed in. Then only its next answer shows it. |
 | Grok | `npm run grok:login` | AI-Collab has a sign-in of its own in `data/grok-home`. The one in `~/.grok` does not count. |
 | ChatGPT | `npm run codex:login` | A sign-in of its own in `data/codex-home`. With `-- status` it shows whether it worked, with `-- --device-auth` you sign in with a code from another device. |
 
