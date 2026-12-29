@@ -120,12 +120,16 @@ test.describe('The menu of a message that was sent', () => {
     await expect(bubbles(page).first()).toContainText('Which of these places is better?');
   });
 
-  test('copies the text', async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  test('copies the text', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', {
+        value: (text: string) => Promise.resolve(void Object.assign(window, { copied: text })),
+      });
+    });
     await openFake(page, teamConversation({ runs: [fakeRun({ status: 'completed', finishedAt: Date.now() })] }));
     await (await openMenu(page)).getByRole('button', { name: 'Copy' }).click();
     await expect(page.getByText('Copied')).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Write a launch plan');
+    expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toContain('Write a launch plan');
   });
 
   test('asks another agent next to a single answer, and one agent alone after a team', async ({

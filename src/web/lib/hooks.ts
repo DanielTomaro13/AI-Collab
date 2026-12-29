@@ -69,8 +69,11 @@ if (typeof document !== 'undefined') {
   );
 }
 
-/** The control that opened a sheet or list, also in Safari, which does not focus a tapped button. */
+/**
+ * The control that opened a sheet or list, also in Safari. There a tapped button does not get the
+ * focus, but the page or whatever around the button can have it.
+ */
 export function findOpener(): HTMLElement | null {
   const focused = document.activeElement as HTMLElement | null;
-  return focused && focused !== document.body ? focused : lastPressed;
+  return !focused || focused === document.body || focused.contains(lastPressed) ? lastPressed : focused;
 }

@@ -133,7 +133,20 @@ test.describe('Changes that agents suggest', () => {
     await expect(button(page, 'Look at the changes')).toBeFocused();
   });
 
-  test('works with the keyboard alone', async ({ page }) => {
+  test('gives the focus back to the button also where a tap gives it to the card', async ({ page }) => {
+    await open(page, [file('a.js'), file('b.js')]);
+    const opener = button(page, 'Look at the changes');
+    await card(page).focus();
+    await opener.evaluate((el: HTMLButtonElement) => el.click());
+    await expect(sheet(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test('works with the keyboard alone', async ({ page, browserName }) => {
+    // Safari goes to buttons only with this key.
+    const next = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
     const fake = await open(page, [file('a.js'), file('b.js')]);
     await button(page, 'Look at the changes').focus();
     await page.keyboard.press('Enter');
@@ -142,9 +155,7 @@ test.describe('Changes that agents suggest', () => {
     for (const path of ['a.js', 'b.js']) {
       await expect(sheet(page).getByRole('heading', { name: path })).toBeFocused();
       await expect(button(page, 'Good')).toBeEnabled();
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
+      for (let i = 0; i < 3; i += 1) await page.keyboard.press(next);
       await expect(button(page, 'Good')).toBeFocused();
       await page.keyboard.press('Enter');
     }
@@ -152,8 +163,8 @@ test.describe('Changes that agents suggest', () => {
     await button(sheet(page), 'Apply 2 files to “shop”').focus();
     await page.keyboard.press('Enter');
     await expect(button(sheet(page), 'Yes, apply 2 files')).toBeEnabled();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(next);
+    await page.keyboard.press(next);
     await page.keyboard.press('Enter');
     await expect(sheet(page)).toBeHidden();
     expect(fake.applied[0]).toHaveLength(2);

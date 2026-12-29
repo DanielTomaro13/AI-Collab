@@ -153,7 +153,7 @@ test.describe('Search', () => {
     await expect(page.locator('.thread-drawer')).toBeInViewport();
   });
 
-  test('shows the word in the middle of a long answer, and stays there until the owner moves', async ({ page }) => {
+  test('shows the word in the middle of a long answer, and stays there until the owner moves', async ({ page, browserName }) => {
     await findOnly(page, { messageId: 'answer-5', excerpt: 'The lighthouse is open.' }, ['lighthouse']);
     await openFake(page, longConversation());
     await openList(page);
@@ -171,8 +171,10 @@ test.describe('Search', () => {
     await page.waitForTimeout(200);
     expect(await wordPosition(page)).toBeCloseTo(before, 1);
 
-    await page.locator('.feed-container').hover();
-    await page.mouse.wheel(0, 5000);
+    const feed = page.locator('.feed-container');
+    await feed.hover();
+    if (browserName === 'webkit') await feed.evaluate((el) => el.scrollBy(0, 5000));
+    else await page.mouse.wheel(0, 5000);
     await expect.poll(() => wordPosition(page)).toBeLessThan(0);
     const scrolled = await wordPosition(page);
     await emit(page, 'message.started', {
@@ -236,7 +238,7 @@ test.describe('The list', () => {
     await expect(row(page, name)).toHaveCount(1);
   });
 
-  test('takes a deleted conversation out of the archive and of the search at once, and back', async ({ page }) => {
+  test('takes a deleted conversation out of the archive and of the search at once, and back', async ({ page, browserName }) => {
     const word = newWord();
     const name = `Where do ${word} sleep`;
     const id = await ask(page, name);
@@ -250,9 +252,11 @@ test.describe('The list', () => {
     await field(page).fill(word);
     await expect(page.getByText('Nothing found')).toBeVisible();
     await button(page, 'Undo').click();
-    // The message is outside of the list, so the list has closed.
-    await expect(page.locator('.thread-drawer')).not.toBeInViewport();
-    await openList(page);
+    // The message is outside of the list, so the list closes where a tapped button gets the focus.
+    if (browserName !== 'webkit') {
+      await expect(page.locator('.thread-drawer')).not.toBeInViewport();
+      await openList(page);
+    }
     await expect(page.locator('.found-title', { hasText: name })).toBeVisible();
     await field(page).fill('');
     await expect(listed).toHaveCount(1);
@@ -269,7 +273,31 @@ test.describe('The list', () => {
   });
 });
 
+test('a phone is asked where to put a saved conversation', async ({ page }) => {
+  await page.addInitScript(() => {
+    const shared: { name: string; text: string }[] = [];
+    Object.assign(window, { shared });
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
+    Object.defineProperty(navigator, 'share', {
+      value: async ({ files }: { files: File[] }) => {
+        shared.push({ name: files[0]!.name, text: await files[0]!.text() });
+      },
+    });
+  });
+  await ask(page, 'Where do otters sleep');
+  await openMenu(page);
+  await page.getByRole('dialog').getByRole('button', { name: 'Save as a file' }).click();
+  const shared = () => page.evaluate(() => (window as unknown as { shared: { name: string; text: string }[] }).shared);
+  await expect.poll(async () => (await shared()).length).toBe(1);
+  const [file] = await shared();
+  expect(file!.name).toMatch(/\.md$/);
+  expect(file!.text).toContain('Where do otters sleep');
+  await expect(page.getByText('Saved in your downloads')).toHaveCount(0);
+});
+
 test('the menu of a conversation renames it and saves it as a file with its name', async ({ page }) => {
+  // Without a sheet for sharing, which would cover the page, it goes to the downloads.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
   await ask(page, 'Where do foxes sleep');
   await openMenu(page);
   await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
