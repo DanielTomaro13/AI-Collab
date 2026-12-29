@@ -81,12 +81,19 @@ describe('while an answer is being written', () => {
       await reached.passed;
       expect(t.service.openCopies).toBe(1);
       expect(await command(t.root, args), args[0]).toMatchObject({ ok: true });
-      if (args[0] === 'remove') expect(fs.existsSync(t.of('direct')[0]!.req.access!.projectDir!)).toBe(false);
-      hold.open();
-      expect((await t.finish(run.id)).status, args[0]).toBe('completed');
-      expect(t.answers(run.id)[0]!.content).toBe('Good answer.');
+      if (args[0] === 'remove') {
+        // It was reading there, so it is stopped although it never comes to an end by itself.
+        expect(fs.existsSync(t.of('direct')[0]!.req.access!.projectDir!)).toBe(false);
+        await t.finish(run.id);
+        expect(t.answers(run.id)[0]).toMatchObject({ status: 'error', errorCode: 'ACCESS_LOWERED' });
+      } else {
+        // It may go on reading, and only its changes are refused.
+        hold.open();
+        expect((await t.finish(run.id)).status).toBe('completed');
+        expect(t.answers(run.id)[0]!.content).toBe('Good answer.');
+        expect(t.notices(run.id)).toEqual(['Claude may not change files any more, so its changes were not kept.']);
+      }
       expect(t.of('direct'), args[0]).toHaveLength(1);
-      expect(t.notices(run.id)).toEqual(['Claude may not change files any more, so its changes were not kept.']);
       expect(await owner(t, thread.id).sets()).toEqual([]);
       expect(text(t, 'src/cart.js')).toContain('cart = []');
       noCopies(t);
