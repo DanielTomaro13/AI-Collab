@@ -112,7 +112,7 @@ describe('what each turn may use', () => {
       expect(call.req.signal.aborted).toBe(true);
       const answer = t.messages(run.id, 'reply')[0]!;
       expect(answer).toMatchObject({ status: 'error', errorCode: 'ACCESS_LOWERED' });
-      expect(answer.errorDetail).toBe('Claude was stopped, because something it was using is no longer allowed.');
+      expect(answer.errorDetail).toBe('Claude was stopped, because something it was using was switched off or is not there any more.');
       expect(t.server.repo.getCircuitState('claude')?.consecutiveFailures ?? 0).toBe(0);
 
       expect((await t.retry(answer.id)).message?.status).toBe('completed');

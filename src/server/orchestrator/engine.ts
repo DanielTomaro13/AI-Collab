@@ -49,13 +49,14 @@ import { describeFirstBack, whyNotReady } from '../../shared/readiness.js';
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
 import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
-import { accessInRun, resolveTurnAccess, snapshotRunAccess } from '../access.js';
+import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { withoutAutoApi } from '../adapters/without-auto-api.js';
 import { attachmentInfo, picturesAmong } from '../attachments.js';
+import { AccessWatch, FolderLooks } from './access-watch.js';
 import { fenceFiles, fileTextLimit, hasAttachedFiles, pickFiles, type ConversationFiles } from './attached-files.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
@@ -187,9 +188,6 @@ import {
   withSources,
 } from './turn-sources.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
-
-/** How often a running turn is checked for access that the owner has taken away. */
-const ACCESS_CHECK_MS = 1000;
 
 const UNCONFIGURED_ERROR_CODES = new Set<string>([
   ERROR_CODES.CLI_NOT_FOUND,
@@ -831,6 +829,7 @@ export class OrchestrationEngine {
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
   private readonly threadDeletions = new Map<string, Promise<boolean>>();
   private readonly decisionsInProgress = new Set<string>();
+  private readonly folderLooks = new FolderLooks((folder) => lookAtFolder(folder, this.config));
   private shuttingDown = false;
 
   constructor(deps: OrchestrationEngineDeps) {
@@ -5917,22 +5916,12 @@ export class OrchestrationEngine {
     let thought = '';
     const whole: FileRef[] = [];
     let changesKept = false;
-    /** What the agent's program can open and search while it runs. */
-    let using: TurnAccess | undefined;
-    let accessLowered = false;
-    const accessCheck = setInterval(() => {
-      // A turn that waits for its place is asked again before it starts.
-      if (!using || waitsForPlace || waitsSince !== null || msgController.signal.aborted) return;
-      try {
-        const now = this.turnAccess(opts.runId, opts.agentId, false, copy?.dir).access;
-        accessLowered = Boolean((using.projectDir && !now?.projectDir) || (using.web && !now?.web));
-      } catch {
-        return; // The database is closed when the app stops, and then the turn ends anyway.
-      }
-      // A program keeps what it was started with, so it can only be ended.
-      if (accessLowered) msgController.abort();
-    }, ACCESS_CHECK_MS);
-    accessCheck.unref();
+    const watch = new AccessWatch({
+      settings: () => this.allowedNow(opts.runId, opts.agentId),
+      isWaiting: () => waitsForPlace || waitsSince !== null,
+      looks: this.folderLooks,
+      turn: msgController,
+    });
 
     const adapterSpan = opts.tracer.startSpan('adapter.spawn', {
       kind: 'client',
@@ -6086,7 +6075,7 @@ export class OrchestrationEngine {
             let outOfDate = false;
             let used: TokenUsage = {};
             const trailers = hidesTrailers ? new TrailerFilter() : null;
-            using = access;
+            watch.use(access);
             const send = (kind: 'content' | 'thinking', text: string) =>
               this.eventBus.bufferDelta({
                 threadId: opts.threadId,
@@ -6117,6 +6106,7 @@ export class OrchestrationEngine {
               if (ev.type === 'init') {
                 // Whoever answers over the API was not told how to change files.
                 cameFromApi = ev.transport === 'api';
+                if (cameFromApi) watch.use(undefined);
               } else if (ev.type === 'thinking_delta') {
                 if (ev.text) {
                   const text = mayThink.push(ev.text);
@@ -6181,7 +6171,7 @@ export class OrchestrationEngine {
                   usage[rounds] = used;
                 }
                 ended = true;
-                using = undefined;
+                watch.use(undefined);
                 if (!turn) succeeded = true;
               } else if (ev.type === 'error') {
                 errorCode = ev.code;
@@ -6191,7 +6181,7 @@ export class OrchestrationEngine {
               }
             }
 
-            using = undefined;
+            watch.use(undefined);
             if (outOfDate) continue;
             if (!turn) {
               whole.push(...(material && !cameFromApi ? material.whole : []));
@@ -6245,14 +6235,17 @@ export class OrchestrationEngine {
         errorMessage = err instanceof Error ? err.message : String(err);
       }
     } finally {
-      clearInterval(accessCheck);
+      watch.stop();
       opts.signal.removeEventListener('abort', onParentAbort);
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
-    if (accessLowered) {
+    if (watch.taken) {
       succeeded = false;
       errorCode = ERROR_CODES.ACCESS_LOWERED;
-      errorMessage = `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using is no longer allowed.`;
+      errorMessage =
+        watch.taken === 'folder_away'
+          ? 'The project folder cannot be found right now.'
+          : `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using was switched off or is not there any more.`;
       retryable = true;
     }
 
@@ -6311,7 +6304,7 @@ export class OrchestrationEngine {
       this.publishProviderHealth(opts);
     }
 
-    if (msgController.signal.aborted && !succeeded && !accessLowered) {
+    if (msgController.signal.aborted && !succeeded && !watch.taken) {
       const finalized =
         this.repo.finalizeMessage(opts.message.id, {
           status: 'aborted',
@@ -6577,6 +6570,16 @@ export class OrchestrationEngine {
   private usesFolder(runId: string, agent: ProviderId): boolean {
     const { access } = this.turnAccess(runId, agent, false, COPY_TO_COME);
     return Boolean(access?.projectDir || access?.changes || access?.text);
+  }
+
+  /** What an agent that is at work may still use by the owner's settings of now, and where its folder is. */
+  private allowedNow(runId: string, agent: ProviderId): { access: TurnAccess | undefined; folder: string | null } {
+    const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    const { repo, adapters, config } = this;
+    return {
+      access: resolveTurnAccess({ repo, adapters, config, snapshot, agent, copyDir: COPY_TO_COME, settingsOnly: true }),
+      folder: (snapshot?.projectId && repo.getProject(snapshot.projectId)?.path) || null,
+    };
   }
 
   /** What the agent may use on the turn that starts now, checked against the owner's current limits. */

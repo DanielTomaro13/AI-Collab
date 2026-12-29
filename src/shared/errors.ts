@@ -166,7 +166,7 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
     case ERROR_CODES.MODEL_NO_ANSWER:
       return `${name} stopped before writing an answer. Tap Retry or reword the message. If an API reply ran out of room, raise MAX_OUTPUT_TOKENS in .env, then restart AI-Collab.`;
     case ERROR_CODES.ACCESS_LOWERED:
-      return `Tap Retry to ask again. ${name} then uses only what is still allowed.`;
+      return `Tap Retry to ask again. ${name} then uses only what is still there.`;
     case ERROR_CODES.CLI_TIMEOUT_STALL:
       return `${name} went quiet before it was finished. Tap Retry, or choose Fast.`;
     case ERROR_CODES.CLI_TIMEOUT_WALL:
