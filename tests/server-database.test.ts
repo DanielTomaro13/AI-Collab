@@ -424,28 +424,30 @@ describe('the lock that allows one server per data folder', () => {
   it('goes to one of two programs that start at the same moment', async () => {
     const entry = path.join(dir, 'scripts/projects.ts');
     fs.mkdirSync(path.dirname(entry));
+    // It stays until the end of the test, because the lock of a program that is gone may be taken.
     fs.writeFileSync(entry, `
       import { acquirePidLock } from ${JSON.stringify(path.resolve('src/server/boot.ts'))};
-      process.once('message', async (start: number) => {
-        const got: number[] = [];
-        for (let i = 0; i < 150; i += 1) {
-          while (Date.now() < start + i * 10) if (start + i * 10 - Date.now() > 3) await new Promise((r) => setTimeout(r, 1));
-          await acquirePidLock(${JSON.stringify(dir)} + '/' + i + '.pid').then(() => got.push(i), () => {});
-        }
-        process.send!(got);
+      process.on('message', async ({ lock, start }: { lock: string; start: number }) => {
+        while (Date.now() < start);
+        process.send!(await acquirePidLock(lock).then(() => 'got it', () => 'refused'));
       });
       process.send!('ready');`);
-    // Every second lock was left behind by a server that is gone.
-    for (let i = 0; i < 150; i += 2) fs.writeFileSync(path.join(dir, `${i}.pid`), '999999\n');
     const both = [1, 2].map(() => fork(entry, { execArgv: ['--import', 'tsx'] }));
     children.push(...both);
-    const said = () => Promise.all(both.map((child) => once(child, 'message').then(([value]) => value as number[])));
+    const said = () => Promise.all(both.map((child) => once(child, 'message').then(([value]) => value as string)));
     await said();
-    const got = said();
-    for (const child of both) child.send(Date.now() + 200);
-    expect((await got).flat().sort((a, b) => a - b)).toEqual(Array.from({ length: 150 }, (_, i) => i));
+    for (let i = 0; i < 150; i += 1) {
+      const lock = path.join(dir, `${i}.pid`);
+      // Every second lock was left behind by a server that is gone.
+      if (i % 2 === 0) fs.writeFileSync(lock, '999999\n');
+      const got = said();
+      const start = Date.now() + 3;
+      for (const child of both) child.send({ lock, start });
+      expect((await got).sort(), `round ${i}`).toEqual(['got it', 'refused']);
+      expect(both.map((child) => `${child.pid}\n`)).toContain(fs.readFileSync(lock, 'utf8'));
+    }
     expect(fs.readdirSync(dir).filter((name) => name.includes('.pid.'))).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 
   it('starts when the PID in a leftover lock now belongs to another program', async () => {
     const lock = path.join(dir, 'server.pid');
