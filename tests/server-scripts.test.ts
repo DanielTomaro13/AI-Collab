@@ -1,5 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -62,4 +64,182 @@ it('install-launchd.sh creates the sandbox folder in the home folder', () => {
   });
   expect(fs.readdirSync(path.join(root, 'home'))).toEqual(['.local']);
   expect(fs.existsSync(path.join(root, 'home/.local/state/box'))).toBe(true);
+});
+
+/** The scripts in a folder whose name has a space, with stand-ins for what belongs to macOS. */
+describe('installing on a Mac', () => {
+  let app: string;
+  let bin: string;
+  let state: string;
+  let port: number;
+
+  const program = (name: string, text: string) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  const stateFile = (name: string) => path.join(state, name);
+  const calls = () => fs.readFileSync(stateFile('calls'), 'utf8').trim().split('\n');
+  const plist = () => fs.readFileSync(path.join(root, 'home/Library/LaunchAgents/com.ai-collab.server.plist'), 'utf8');
+
+  beforeEach(async () => {
+    [app, bin, state] = ['my app', 'bin', 'state'].map((name) => path.join(root, name)) as [string, string, string];
+    for (const dir of [path.join(app, 'scripts'), bin, state, path.join(root, 'home')]) fs.mkdirSync(dir, { recursive: true });
+    for (const name of ['setup.sh', 'deploy-mac.sh', 'install-launchd.sh', 'uninstall-launchd.sh']) {
+      fs.copyFileSync(path.resolve('scripts', name), path.join(app, 'scripts', name));
+      fs.chmodSync(path.join(app, 'scripts', name), 0o755);
+    }
+    fs.copyFileSync(path.resolve('.env.example'), path.join(app, '.env.example'));
+    port = await new Promise<number>((resolve) => {
+      const probe = http.createServer().listen(0, '127.0.0.1', () => {
+        const { port: free } = probe.address() as AddressInfo;
+        probe.close(() => resolve(free));
+      });
+    });
+    fs.writeFileSync(path.join(app, '.env'), `PORT=${port}\nTAILSCALE_ALLOWED_LOGINS=owner@example.invalid\n`);
+
+    program('uname', 'echo Darwin');
+    program('sleep', 'exec /bin/sleep 0.05');
+    program('npm', `echo "npm $*" >> "$STATE/calls"; if [ "$*" = "run build" ]; then mkdir -p dist/src/server; : > dist/src/server/index.js; fi`);
+    program('tailscale', `cat "$STATE/tailscale" 2>/dev/null || true`);
+    // `refuse` holds how often macOS still refuses the service, `server` what the service then does.
+    program(
+      'launchctl',
+      `echo "launchctl $1" >> "$STATE/calls"
+case "$1" in
+  print) [ -f "$STATE/loaded" ] || exit 113 ;;
+  bootout) rm -f "$STATE/loaded"; if [ -f "$STATE/pid" ]; then kill "$(cat "$STATE/pid")"; rm "$STATE/pid"; fi ;;
+  bootstrap)
+    left="$(cat "$STATE/refuse" 2>/dev/null || echo 0)"
+    if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$STATE/refuse"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+    : > "$STATE/loaded"
+    log="$(sed -n 's|.*<string>\\(.*launchd-stderr.log\\)</string>.*|\\1|p' "$3")"
+    if [ -f "$STATE/server" ]; then
+      "$NODE" "$STATE/server" > /dev/null 2>> "$log" &
+      echo $! > "$STATE/pid"
+    fi ;;
+esac`,
+    );
+  });
+  afterEach(() => {
+    if (fs.existsSync(stateFile('pid'))) {
+      try {
+        process.kill(Number(fs.readFileSync(stateFile('pid'), 'utf8')));
+      } catch {
+        // It has ended by itself.
+      }
+    }
+  });
+
+  const serverThatAnswers = () =>
+    fs.writeFileSync(
+      stateFile('server'),
+      `require('node:http').createServer((q, s) => s.end('{"status":"ok"}')).listen(${port}, '127.0.0.1');`,
+    );
+  const run = (script: string, ...args: string[]) => {
+    const { status, stdout, stderr } = spawnSync('bash', [path.join(app, 'scripts', script), ...args], {
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: path.join(root, 'home'), STATE: state, NODE: process.execPath },
+      encoding: 'utf8',
+    });
+    return { status, said: `${stdout}${stderr}` };
+  };
+
+  it('runs the tests of the app only when asked', () => {
+    serverThatAnswers();
+    expect(run('deploy-mac.sh')).toMatchObject({ status: 0, said: expect.stringContaining('AI-Collab is running.') });
+    expect(calls().filter((call) => call.startsWith('npm'))).toEqual(['npm ci', 'npm run doctor -- --redact', 'npm run build']);
+    expect(run('setup.sh', '--with-tests').status).toBe(0);
+    expect(calls()).toContain('npm test');
+    expect(run('setup.sh', '--tests')).toMatchObject({ status: 1, said: expect.stringContaining('Unknown option: --tests') });
+  });
+
+  it('starts the service again over a running one, also when macOS refuses it at first', () => {
+    serverThatAnswers();
+    expect(run('install-launchd.sh').status).toBe(0);
+    fs.writeFileSync(stateFile('refuse'), '1');
+    expect(run('install-launchd.sh')).toMatchObject({ status: 0, said: expect.stringContaining('AI-Collab is running.') });
+    expect(plist()).toContain(`<string>${app}/dist/src/server/index.js</string>`);
+    expect(plist()).toMatch(/StandardOutPath<\/key>\s*<string>\/dev\/null</);
+  });
+
+  it('says what to do when macOS does not take the service', () => {
+    fs.writeFileSync(stateFile('refuse'), '9');
+    const { status, said } = run('install-launchd.sh');
+    expect(status).toBe(1);
+    expect(calls().filter((call) => call === 'launchctl bootstrap')).toHaveLength(3);
+    expect(said).toMatch(/not running now[\s\S]*run this again: \.\/scripts\/install-launchd\.sh/);
+  });
+
+  it('does not say that it runs when nothing answers', () => {
+    const { status, said } = run('install-launchd.sh');
+    expect(status).toBe(0);
+    expect(said).toContain('has not answered yet');
+    expect(said).not.toMatch(/is running|Next steps/);
+  });
+
+  it('shows why the server could not start, and nothing from an earlier time', () => {
+    fs.mkdirSync(path.join(app, 'data/logs'), { recursive: true });
+    fs.writeFileSync(path.join(app, 'data/logs/launchd-stderr.log'), 'AI-Collab failed to start: an old reason\n');
+    fs.writeFileSync(stateFile('server'), `console.error('AI-Collab failed to start: the new reason'); process.exit(1);`);
+    const { status, said } = run('install-launchd.sh');
+    expect(status).toBe(0);
+    expect(said).toMatch(/could not start\. It says:\nAI-Collab failed to start: the new reason/);
+    expect(said).not.toMatch(/an old reason|Next steps/);
+  });
+
+  it('notices an AI-Collab that somebody started in a terminal', async () => {
+    const byHand = http.createServer((_req, res) => res.end('{"status":"ok"}'));
+    await new Promise<void>((resolve) => byHand.listen(port, '127.0.0.1', resolve));
+    try {
+      const said = await new Promise<string>((resolve) =>
+        execFile(
+          'bash',
+          [path.join(app, 'scripts/install-launchd.sh')],
+          { env: { PATH: `${bin}:${process.env.PATH}`, HOME: path.join(root, 'home'), STATE: state, NODE: process.execPath } },
+          (_err, stdout, stderr) => resolve(stdout + stderr),
+        ),
+      );
+      expect(said).toContain('already runs outside of the service');
+      expect(said).not.toContain('AI-Collab is running.');
+    } finally {
+      byHand.close();
+    }
+  });
+
+  it.each([
+    ['nothing is set up', 'No serve config', `tailscale serve --bg http://127.0.0.1:PORT`],
+    ['nobody is signed in', '', `tailscale serve --bg http://127.0.0.1:PORT`],
+    ['it is open already', 'https://example.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:PORT', 'open to your own devices already'],
+    ['it is open on 8443', 'https://example.ts.net:8443 (tailnet only)\n|-- / proxy http://localhost:PORT', 'open to your own devices already'],
+    ['another app has 443', 'https://example.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:3000', '--https=8443 http://127.0.0.1:PORT'],
+    ['another app is public', '\n# Funnel on:\n#     - https://example.ts.net\n\nhttps://example.ts.net (Funnel on)\n|-- /app proxy http://127.0.0.1:3000', '--https=8443 http://127.0.0.1:PORT'],
+    ['another app has 8443', 'https://example.ts.net:8443 (Funnel on)\n|-- / proxy http://127.0.0.1:3000', `tailscale serve --bg http://127.0.0.1:PORT`],
+    ['it is public itself', '# Funnel on:\n#     - https://example.ts.net\n\nhttps://example.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:PORT', 'opens it to the whole internet'],
+  ])('names the right next step for Tailscale when %s', (_when, text, step) => {
+    serverThatAnswers();
+    fs.writeFileSync(stateFile('tailscale'), text.replaceAll('PORT', String(port)));
+    expect(run('install-launchd.sh').said).toContain(step.replaceAll('PORT', String(port)));
+  });
+
+  it('waits until the server has stopped before it says so', () => {
+    serverThatAnswers();
+    run('install-launchd.sh');
+    fs.writeFileSync(stateFile('calls'), '');
+    expect(run('uninstall-launchd.sh')).toMatchObject({ status: 0, said: expect.stringContaining('uninstall complete') });
+    expect(calls()).toEqual(['launchctl bootout', 'launchctl print']);
+  });
+
+  it('gives the service a path to Node.js that stays when Homebrew or fnm changes something', () => {
+    const real = path.join(root, 'brew/Cellar/node/25.2.1/bin/node');
+    const link = path.join(root, 'brew/bin/node');
+    const versioned = path.join(root, 'fnm/node-versions/v25/bin/node');
+    const shell = path.join(root, 'fnm_multishells/123/bin/node');
+    for (const file of [real, link, versioned, shell]) fs.mkdirSync(path.dirname(file), { recursive: true });
+    for (const file of [real, versioned]) fs.writeFileSync(file, '#!/bin/sh\n', { mode: 0o755 });
+    fs.symlinkSync('../Cellar/node/25.2.1/bin/node', link);
+    fs.symlinkSync(versioned, shell);
+    const chosen = (candidate: string) =>
+      runPart('install-launchd.sh', /^is_ephemeral_node_path\(\)/, /^resolve_stable_node\(\)/, `:; }\ntry_stable_node '${candidate}' || echo none`);
+    expect(chosen(link)).toBe(link);
+    expect(chosen(shell)).toBe(fs.realpathSync(versioned));
+    fs.rmSync(shell);
+    fs.symlinkSync(real, shell);
+    expect(chosen(shell)).toBe('none\n');
+  });
 });

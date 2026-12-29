@@ -98,6 +98,11 @@ if [ "$(uname -s)" = "Darwin" ]; then
 
   echo "==> Unloading ${SERVICE_TARGET}..."
   launchctl bootout "${SERVICE_TARGET}" 2>/dev/null || true
+  # The server needs a moment to stop. Without this, a step that follows could still find it running.
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    launchctl print "${SERVICE_TARGET}" >/dev/null 2>&1 || break
+    sleep 1
+  done
 
   if [ -f "${PLIST_PATH}" ]; then
     rm -f "${PLIST_PATH}"
@@ -110,16 +115,22 @@ else
 fi
 
 if [ "${DISABLE_TAILSCALE}" -eq 1 ]; then
-  if command -v tailscale >/dev/null 2>&1; then
+  # The program inside the Mac app works too. There, `tailscale` has to be switched on first.
+  TAILSCALE="$(command -v tailscale || true)"
+  TAILSCALE_APP="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+  if [ -z "${TAILSCALE}" ] && [ -x "${TAILSCALE_APP}" ]; then
+    TAILSCALE="${TAILSCALE_APP}"
+  fi
+  if [ -n "${TAILSCALE}" ]; then
     SERVE_PORT="$(resolve_ai_collab_serve_port)"
     echo "==> Disabling Tailscale Serve on AI-Collab HTTPS port ${SERVE_PORT} only..."
-    if tailscale serve --https="${SERVE_PORT}" off; then
+    if TAILSCALE_BE_CLI=1 "${TAILSCALE}" serve --https="${SERVE_PORT}" off; then
       echo "[ok] Tailscale Serve disabled on port ${SERVE_PORT}"
     else
       echo "[warn] tailscale serve --https=${SERVE_PORT} off failed; other Serve/Funnel ports were left untouched." >&2
     fi
   else
-    echo "[warn] 'tailscale' CLI not found on PATH; skipping Tailscale Serve disable."
+    echo "[warn] The command tailscale was not found, so nothing was changed in Tailscale."
   fi
 fi
 

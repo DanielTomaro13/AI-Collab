@@ -3,11 +3,23 @@ set -euo pipefail
 
 # AI-Collab idempotent local setup script
 # Verifies prerequisites, activates git secret-hygiene hooks, initializes local
-# config & sandbox dirs, runs doctor (--redact), and runs zero-cost mock tests.
+# config & sandbox dirs, and runs doctor (--redact).
+# --with-tests also runs the tests of the app. They take minutes and are made for developers.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_DIR}"
+
+WITH_TESTS=0
+for arg in "$@"; do
+  case "${arg}" in
+    --with-tests) WITH_TESTS=1 ;;
+    *)
+      echo "ERROR: Unknown option: ${arg} (only --with-tests is known)" >&2
+      exit 1
+      ;;
+  esac
+done
 
 echo "==> AI-Collab Setup"
 
@@ -102,7 +114,7 @@ warn_env_key() {
   local value=""
   value="$(env_get "${key}")"
   if [ -z "${value}" ]; then
-    echo "[warn] .env ${key} is empty. Set it before exposing AI-Collab over Tailscale HTTPS." >&2
+    echo "[warn] .env ${key} is empty. Your phone needs it: README, step 2 of the set-up." >&2
   else
     echo "[ok] .env ${key} is set"
   fi
@@ -118,18 +130,18 @@ if ! npm run doctor -- --redact; then
   echo "[warn] doctor reported one or more failures above. You can still run mock mode with: npm run dev:mock" >&2
 fi
 
-# 7. Run zero-cost mock test suite
-echo ""
-echo "==> Running mock test suite (npm test — zero API credits used)"
-AI_COLLAB_DEFAULT_TRANSPORT=mock npm test
+# 7. Only when asked for
+if [ "${WITH_TESTS}" -eq 1 ]; then
+  echo ""
+  echo "==> Running the tests (npm test, with made-up answers)"
+  AI_COLLAB_DEFAULT_TRANSPORT=mock npm test
+fi
 
 echo ""
 echo "Setup complete!"
 echo "  Quick mock dev : npm run dev:mock"
 echo "  Live CLI dev   : npm run dev"
-echo "  Mac deploy     : npm run deploy:mac"
+echo "  Install on Mac : npm run deploy:mac   # after the three lines in .env are filled in"
 echo "  Pair phone     : npm run auth:pair"
 echo "  Grok login     : npm run grok:login   # isolated GROK_HOME=data/grok-home"
 echo "  ChatGPT login  : npm run codex:login  # optional; needs the Codex CLI"
-echo "  If Tailscale Funnel already owns port 443, publish AI-Collab with:"
-echo "    tailscale serve --bg --https=8443 http://127.0.0.1:8787"
