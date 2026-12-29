@@ -647,6 +647,15 @@ function dedupeProviders(list: readonly ProviderId[]): ProviderId[] {
   return out;
 }
 
+/** Only a synthesis that a later round challenged is part of what has to be answered now. */
+function challengedSynthesis(history: {
+  critiques: readonly CouncilCritique[];
+  synthesis: { content: string; roundIndex: number } | null;
+}): string | null {
+  const { critiques, synthesis } = history;
+  return synthesis && critiques.some((c) => c.roundIndex > synthesis.roundIndex) ? synthesis.content : null;
+}
+
 function defaultRelayStepsForAgents(agents: readonly ProviderId[]): RelayStepConfig[] {
   return agents.map((agentId, idx) => ({
     agentId,
@@ -2128,12 +2137,7 @@ export class OrchestrationEngine {
     const history = this.loadCouncilHistory(run.id);
     const r1Drafts = history.answers;
     const r2Critiques = history.critiques;
-    // Only a synthesis that a later round challenged is part of what has to be answered now.
-    const challenged = history.synthesis;
-    const previousSynthesis =
-      challenged && r2Critiques.some((c) => c.roundIndex > challenged.roundIndex)
-        ? challenged.content
-        : null;
+    const previousSynthesis = challengedSynthesis(history);
 
     if (r1Drafts.length === 0 && r2Critiques.length === 0) {
       throw new AppError({
@@ -3231,7 +3235,7 @@ export class OrchestrationEngine {
             ? (shuffled.agentToLabel[agentId] ?? agentId)
             : agentId;
         const labelsIn = (critique: CouncilCritique): string =>
-          this.critiqueLabels(handle, critique, (agentId) =>
+          this.critiqueLabels(handle.councilConfig, critique, (agentId) =>
             agentId === reviewerId ? 'you' : `your ${labelOf(agentId)}`,
           );
 
@@ -3436,7 +3440,7 @@ export class OrchestrationEngine {
       })),
       ...critiques.map((c) => ({
         id: `${c.agentId}_round${c.roundIndex}`,
-        labels: this.critiqueLabels(handle, c, (agentId) => agentId),
+        labels: this.critiqueLabels(handle.councilConfig, c, (agentId) => agentId),
         text: withSources(c.content, c.citations),
       })),
     ];
@@ -6850,13 +6854,11 @@ export class OrchestrationEngine {
 
   /** The `labels` attribute for a critique's block; empty when its author used real names. */
   private critiqueLabels(
-    handle: ActiveRunHandle,
+    { anonymizePeers }: CouncilConfig,
     critique: CouncilCritique,
     nameOf: (agentId: ProviderId) => string,
   ): string {
-    return handle.councilConfig.anonymizePeers
-      ? describeProposalLabels(critique.labelToAgent, nameOf)
-      : '';
+    return anonymizePeers ? describeProposalLabels(critique.labelToAgent, nameOf) : '';
   }
 
   /**
@@ -6927,8 +6929,11 @@ export class OrchestrationEngine {
     return prompt;
   }
 
-  /** Rebuilds a Council run's rounds from its stored messages, newest attempt per card. */
-  private loadCouncilHistory(runId: string): {
+  /**
+   * Rebuilds a Council run's rounds from its stored messages, newest attempt per card. With `before`
+   * only the rounds that came before that one.
+   */
+  private loadCouncilHistory(runId: string, before = Infinity): {
     answers: PeerDraftInput[];
     critiques: CouncilCritique[];
     synthesis: { content: string; roundIndex: number } | null;
@@ -6942,6 +6947,7 @@ export class OrchestrationEngine {
     for (const m of this.repo.listMessagesByRun(runId)) {
       if (m.role !== 'assistant' || !m.agentId) continue;
       const round = m.roundId ? rounds.get(m.roundId) : undefined;
+      if (round && round.roundIndex >= before) continue;
       const key = `${m.roundId}:${m.agentId}`;
       if (m.kind === 'critique') critiqueAttempts.set(key, (critiqueAttempts.get(key) ?? 0) + 1);
       if (m.status !== 'completed' || m.content.trim().length === 0) continue;
@@ -7133,12 +7139,18 @@ export class OrchestrationEngine {
     }
 
     if (existing.kind === 'synthesis' && existing.agentId) {
-      const { answers, critiques } = this.loadCouncilHistory(run.id);
+      const history = this.loadCouncilHistory(run.id, round?.roundIndex);
+      const { answers, critiques } = history;
+      const previousSynthesis = challengedSynthesis(history);
       const participants = dedupeProviders([...answers, ...critiques].map((d) => d.agentId));
       const synthesisNonce = generateNonce();
       const blocks = [
-        ...answers.map((d) => ({ ...d, id: `${d.agentId}_round1` })),
-        ...critiques.map((c) => ({ ...c, id: `${c.agentId}_round${c.roundIndex}` })),
+        ...answers.map((d) => ({ ...d, id: `${d.agentId}_round1`, labels: '' })),
+        ...critiques.map((c) => ({
+          ...c,
+          id: `${c.agentId}_round${c.roundIndex}`,
+          labels: this.critiqueLabels(councilConfig, c, (agentId) => agentId),
+        })),
       ];
       const talliedRound = Math.max(2, ...critiques.map((c) => c.roundIndex));
       const tally = buildCritiqueTally(
@@ -7152,14 +7164,24 @@ export class OrchestrationEngine {
             lens: councilConfig.lens,
             nonce: synthesisNonce,
             participants,
+            hasPreviousSynthesis: previousSynthesis !== null,
+            anonymizePeers: councilConfig.anonymizePeers,
           }),
           synthesisNonce,
         ),
         prompt: this.buildSharedPrompt(notes, thread, synthesisNonce, {
           readers: [existing.agentId],
-          texts: blocks.map((b) => withSources(b.content, b.citations)),
+          texts: [
+            ...blocks.map((b) => withSources(b.content, b.citations)),
+            ...(previousSynthesis ? [previousSynthesis] : []),
+          ],
           fence: (texts) =>
-            texts.map((text, i) => fencePeerOutput(blocks[i]!.id, synthesisNonce, text)),
+            texts.map((text, i) => {
+              const block = blocks[i];
+              return block
+                ? fencePeerOutput(block.id, synthesisNonce, text, block.labels)
+                : fenceWithNonce('previous_synthesis', synthesisNonce, text);
+            }),
           after: [formatTallyBlock(tally, talliedRound, synthesisNonce)],
         }),
         sources: uniteCitations(...blocks.map((b) => b.citations)),
