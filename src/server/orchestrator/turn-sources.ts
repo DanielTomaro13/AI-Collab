@@ -73,22 +73,33 @@ export function withSources(text: string, citations: readonly Citation[] | undef
   return `${text}\n\nSources its author found on the web:\n${lines.join('\n')}`;
 }
 
+/** Stands with an answer whose changes were refused as a whole, whatever the files were. */
+export const NO_CHANGE_KEPT: ToolActivity = { kind: 'change_file', outcome: 'refused' };
+const isRefusedWhole = (a: ToolActivity): boolean => a.kind === 'change_file' && a.outcome === 'refused';
+
 /**
  * An answer, followed by the files that its changes did not fit. The text says what the changes were
  * meant to do, so another agent would take for granted that the files have them.
  */
 export function withMisfits(text: string, activity: readonly ToolActivity[] = []): string {
+  if (activity.some(isRefusedWhole)) return `${text}\n\nNone of the file changes of this answer were kept, so the files do not have them.`;
   const files = activity.flatMap((a) => (a.kind === 'change_file' && a.outcome === 'failed' ? [a.detail ?? 'a file'] : []));
   if (files.length === 0) return text;
   return `${text}\n\nThe changes of this answer to these files did not fit, so the files do not have them: ${files.join(', ')}`;
 }
 
-/** What a rewritten part did, and the files that did not fit before and that it left alone. */
+/**
+ * What a rewritten part did, and the files that did not fit before and that it left alone. That
+ * nothing was kept before no longer holds once one of its changes is.
+ */
 export function keepMisfits(before: readonly ToolActivity[] = [], after: readonly ToolActivity[] = []): ToolActivity[] {
   const again = new Set(after.flatMap((a) => (a.kind === 'change_file' ? [a.detail] : [])));
+  const kept = after.some((a) => a.kind === 'change_file' && a.outcome === 'used');
   return [
     ...after,
-    ...before.filter((a) => a.kind === 'change_file' && a.outcome === 'failed' && !again.has(a.detail)),
+    ...before.filter((a) =>
+      isRefusedWhole(a) ? !kept : a.kind === 'change_file' && a.outcome === 'failed' && !again.has(a.detail),
+    ),
   ];
 }
 

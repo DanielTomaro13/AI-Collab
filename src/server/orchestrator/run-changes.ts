@@ -16,6 +16,7 @@ import type {
 import type { ProjectRecord } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
+import { NO_CHANGE_KEPT } from './turn-sources.js';
 
 /** With less time than this another round could only fail. */
 export const MIN_ROUND_MS = 10_000;
@@ -177,8 +178,9 @@ export class RunCopy {
       this.deps.logger.warn('file_changes_failed', { runId: this.deps.runId, error: nameOf(err) });
       result = { changed: [], failed: [], activity: [], problem: 'failed' };
     }
-    if (result.problem && !signal.aborted) this.deps.tell(describeChangeProblem(result.problem, agent));
-    return result;
+    if (!result.problem) return result;
+    if (!signal.aborted) this.deps.tell(describeChangeProblem(result.problem, agent));
+    return { ...result, activity: [NO_CHANGE_KEPT] };
   }
 
   /** Keeps what a reviewer found with the files. `whole` are the versions that it was sent. */

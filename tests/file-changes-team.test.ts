@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CHANGE_LIMITS } from '../src/shared/changes.js';
 import type { ProviderId, TeamPlan, TeamPlanSubtask } from '../src/shared/types.js';
 import { bootChanges, change, newFile } from './changes-engine.js';
 import { AGENTS, closeAll, fenced, review, section, teamPlan, type Call } from './engine-harness.js';
@@ -230,6 +231,35 @@ describe('the parts', () => {
     // The same when the final answer is written again from what is stored.
     await t.retry(t.messages(run.id, 'team_converge')[0]!.id);
     expect(note.test(t.of('converge').at(-1)!.prompt)).toBe(noted);
+  });
+
+  it.each([
+    ['only writes words', () => 'It is right as it is.', true],
+    ['writes one change that fits', (call: Call) => `Done.\n\n${cart(call)}`, false],
+  ])('say that nothing was kept when it was too much at once, unless their revision %s', async (_name, revise, noted) => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = script((call) => {
+      if (call.phase === 'subtask' && call.agent === 'claude') {
+        const files = Array.from({ length: CHANGE_LIMITS.blocks + 1 }, (_, i) => newFile(call, `many/${i}.txt`, 'x'));
+        return `CART_DONE\n\n${files.join('\n')}`;
+      }
+      if (call.phase === 'review' && call.agent === 'grok') return review({ criticalGap: true, gaps: ['s1: not there'] });
+      return call.phase === 'revision' ? revise(call) : undefined;
+    });
+    const run = await t.start(thread.id, 'collaborate');
+    await t.finish(run.id);
+    const note = 'None of the file changes of this answer were kept, so the files do not have them.';
+    const [revision] = t.of('revision', 'claude');
+    expect(revision!.prompt).toMatch(/CART_DONE\n\nNone of the file changes of this answer were kept/);
+    expect(revision!.system).toContain('or not to have been kept');
+    expect(t.of('review')[0]!.prompt).toContain(note);
+    expect(t.of('converge')[0]!.prompt.includes(note)).toBe(noted);
+    expect(t.answers(run.id).map((m) => m.content).join()).not.toContain(note);
+
+    // The same when the final answer is written again from what is stored.
+    await t.retry(t.messages(run.id, 'team_converge')[0]!.id);
+    expect(t.of('converge').at(-1)!.prompt.includes(note)).toBe(noted);
   });
 
   it('are the only ones that write, next to a revision', async () => {

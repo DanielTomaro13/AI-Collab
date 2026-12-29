@@ -215,6 +215,13 @@ describe('a second round', () => {
       expect(t.service.waiting(thread.id).size, close).toBe(0);
       expect(t.notices(run.id), close).toEqual(['Claude may not change files any more, so its changes were not kept.']);
       expect(t.service.openCopies, close).toBe(0);
+
+      // The next agent does not take for granted that the files were changed.
+      expect(t.answers(run.id)[0]!.activity, close).toContainEqual({ kind: 'change_file', outcome: 'refused' });
+      t.h.script = () => 'Next.';
+      t.h.during = undefined;
+      await t.finish((await t.start(thread.id, 'parallel', { selectedAgents: ['grok'] })).id);
+      expect(t.of('direct', 'grok')[0]!.prompt, close).toMatch(/claude: Good answer\.\n\nNone of the file changes .* were kept/);
     }
   });
 
