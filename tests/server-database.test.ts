@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeUnreferencedAttachments } from '../src/server/attachments.js';
 import { acquirePidLock, findRunningServer } from '../src/server/boot.js';
 import { ensureBackupsDir } from '../src/server/db/backup.js';
-import { backupDatabase, DbClient } from '../src/server/db/client.js';
+import { backupDatabase, DbClient, runMigrations } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 
 const MIGRATIONS = path.resolve('src/server/db/migrations');
@@ -210,6 +210,23 @@ describe('a copy before the database is upgraded', () => {
     const [copy] = listBackups();
     expect(message).toContain(copy);
     open(path.join(backupsDir, copy!), (client) => expect(versions(client)).not.toContain('006_fine.sql'));
+  });
+
+  it('waits its turn when another program upgrades the same database', () => {
+    createVersion5();
+    open(dbPath, (other) => {
+      other.db.exec('BEGIN IMMEDIATE');
+      expect(() => new DbClient(dbPath, { timeoutMs: 20 })).toThrow(/another program.*upgrading.*Wait a minute/s);
+      expect(listBackups()).toEqual([]);
+      other.db.exec('ROLLBACK');
+    });
+
+    // The other program is done just when this one has made its copy.
+    open(dbPath, (late) => {
+      expect(runMigrations(late.db, undefined, { onCopy: () => new DbClient(dbPath).close() })).toEqual([]);
+      expect(versions(late)).toEqual(fs.readdirSync(MIGRATIONS).sort());
+      expect(contents(late)).toEqual(['one', 'two', 'three']);
+    });
   });
 
   it('deletes what is left of a copy that was cut off, and nothing of one that is being made', () => {

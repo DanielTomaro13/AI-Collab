@@ -141,6 +141,15 @@ export function explainDamage(err: unknown): unknown {
   );
 }
 
+export const isBusy = (err: unknown): boolean => /database is locked/i.test(reason(err));
+
+export function upgradedElsewhere(cause: unknown): Error {
+  return new Error(
+    'The database is in use, most likely because another program of AI-Collab is upgrading it. Wait a minute, then try again.',
+    { cause },
+  );
+}
+
 function holdsConversations(db: DatabaseSync): boolean {
   const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'threads'").get();
   return Boolean(hasTable && db.prepare('SELECT 1 FROM threads LIMIT 1').get());
