@@ -77,6 +77,32 @@ test('the owner sees before and after sending that a long file is shortened', as
   await expectNoSidewaysScroll(page);
 });
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`the names of sent files are easy to read in ${theme} colors`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto('/');
+    await add(page, [lease]);
+    await send(page, 'Is this rent fair');
+    const contrast = await cards(page).evaluate((el) => {
+      const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const light = (...colors: string[]) => {
+        for (const color of colors) {
+          pixel.fillStyle = color;
+          pixel.fillRect(0, 0, 1, 1);
+        }
+        const [r, g, b] = [...pixel.getImageData(0, 0, 1, 1).data].map((n) =>
+          n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4,
+        );
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const color = (at: Element) => getComputedStyle(at).backgroundColor;
+      const back = light(color(el.closest('.user-bubble')!), color(el));
+      return (light(getComputedStyle(el).color) + 0.05) / (back + 0.05);
+    });
+    expect(contrast).toBeGreaterThan(4.5);
+  });
+}
+
 test('files that cannot be used are refused in plain words, and the others are kept', async ({ page }) => {
   await page.goto('/');
   await add(page, [text('bill.docx', 'x', 'application/msword'), lease]);
