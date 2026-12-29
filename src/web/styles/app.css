@@ -2302,6 +2302,7 @@ button:disabled {
 .composer-choices {
   flex: 1 1 auto;
   gap: 6px;
+  container-type: inline-size;
 }
 
 .composer-buttons {
@@ -2320,7 +2321,7 @@ button:disabled {
   gap: 5px;
   min-height: 44px;
   max-width: 55%;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   padding: 0 11px;
   border-radius: var(--radius-pill);
   background: var(--bg-surface);
@@ -2341,11 +2342,21 @@ button:disabled {
   text-align: left;
 }
 
+/* A long name of a folder ends with dots. */
+.access-chip-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
 .access-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex: 0 1 auto;
+  /* The name of the folder gives way before the mode does. */
+  flex: 0 100 auto;
   min-width: 64px;
   min-height: 44px;
   padding: 0 11px;
@@ -2364,6 +2375,8 @@ button:disabled {
 }
 
 .access-chip.on {
+  /* Room for `Changes:` */
+  min-width: calc(4.75em + 18px);
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-ink);
@@ -2371,6 +2384,18 @@ button:disabled {
 
 .access-chip:hover {
   border-color: var(--accent);
+}
+
+@container (max-width: 14.5rem) {
+  .access-chip svg {
+    display: none;
+  }
+
+  .access-chip,
+  .mode-pill-btn {
+    padding: 0 8px;
+    font-size: min(calc(13 * var(--px)), 9.4cqi);
+  }
 }
 
 .composer-provider-warning {
@@ -3549,16 +3574,14 @@ select.field-input {
   }
 }
 
-@media (max-width: 359px) {
-  .access-chip svg {
+@media (max-width: 339px) {
+  /* The words on the two buttons next to it need its place. */
+  .composer-clear-btn {
     display: none;
   }
+}
 
-  .access-chip,
-  .mode-pill-btn {
-    padding: 0 9px;
-  }
-
+@media (max-width: 359px) {
   .settings-tabs {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(7.5rem, 100%), 1fr));

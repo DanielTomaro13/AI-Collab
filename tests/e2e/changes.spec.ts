@@ -110,6 +110,20 @@ test.describe('Changes that agents suggest', () => {
     await expect(sheet(page).getByRole('heading', { name: 'c.js' })).toBeVisible();
   });
 
+  test('a file that was opened from the list before can be read again on the way through', async ({ page }) => {
+    await open(page, [file('a.js'), file('b.js'), file('c.js')]);
+    await look(page);
+    await row(page, 'b.js').click();
+    await expect(sheet(page).locator('.change-block.added')).toContainText('new b.js');
+    await button(page, 'All files').click();
+    await button(page, 'Start with the first file').click();
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'b.js' })).toBeVisible();
+    await expect(sheet(page).locator('.change-block.added')).toContainText('new b.js');
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'c.js' })).toBeVisible();
+  });
+
   test('back goes from the file to the list and then to the conversation', async ({ page }) => {
     await open(page, [file('a.js'), file('b.js'), file('c.js')]);
     const url = page.url();
@@ -142,6 +156,62 @@ test.describe('Changes that agents suggest', () => {
     await page.keyboard.press('Escape');
     await expect(sheet(page)).toBeHidden();
     await expect(opener).toBeFocused();
+  });
+
+  test('an open file says that it cannot be answered without the Mac', async ({ page }) => {
+    await open(page, [file('a.js'), file('b.js')]);
+    await look(page);
+    await button(page, 'Start with the first file').click();
+    await expect(button(sheet(page), 'Good')).toBeEnabled();
+    await page.context().setOffline(true);
+    await expect(sheet(page)).toContainText('Your Mac cannot be reached. You can go on when it can.');
+    // Nothing else in the place of the answer, where a tap would look like one.
+    await expect(sheet(page).locator('.changes-foot').getByRole('button')).toHaveCount(0);
+    await page.context().setOffline(false);
+    await expect(button(sheet(page), 'Good')).toBeEnabled();
+  });
+
+  test('after applying and undoing the card says it, and the keyboard goes on there', async ({ page }) => {
+    await open(page, [file('a.js'), file('b.js')]);
+    await look(page);
+    await button(page, 'Start with the first file').click();
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'b.js' })).toBeVisible();
+    await button(page, 'Good').click();
+    await button(sheet(page), 'Apply 2 files to “shop”').click();
+    await button(sheet(page), 'Yes, apply 2 files').click();
+    await expect(card(page)).toBeFocused();
+    await expect(card(page)).toHaveAccessibleName(/^Applied to “shop” at .* 2 files$/);
+    // Nothing lies over the button at that moment.
+    await button(card(page), 'Undo').click({ timeout: 1000 });
+    await button(card(page), 'Yes, undo').click();
+    await expect(card(page)).toContainText('These files in “shop” are as they were before.');
+    await expect(card(page)).toBeFocused();
+    await expect(page.locator('.toast-item')).toHaveCount(0);
+  });
+
+  test('the list goes on at the file that was open, and after the last answer at its top', async ({ page }) => {
+    await open(page, Array.from({ length: 60 }, (_, i) => file(`page-${i + 10}.js`)));
+    await look(page);
+    await row(page, 'page-55.js').click();
+    await button(page, 'All files').click();
+    await expect(row(page, 'page-55.js')).toBeInViewport();
+    await expect(sheet(page).locator('.changes-far p').first()).toBeFocused();
+    await button(page, 'Close').click();
+    await look(page);
+    await expect(sheet(page)).toContainText('0 of 60 files looked at');
+    await expect(row(page, 'page-10.js')).toBeInViewport();
+  });
+
+  test('files that wait below the end of the screen are pointed out', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 560 });
+    await open(page, [file('a.js'), file('b.js')]);
+    const hint = button(page, '2 files to look at');
+    await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
+    await expect(hint).toBeVisible();
+    await hint.click();
+    await expect(button(page, 'Look at the changes')).toBeInViewport();
+    await expect(hint).toHaveCount(0);
   });
 
   test('works with the keyboard alone', async ({ page, browserName }) => {
@@ -208,13 +278,15 @@ test.describe('Changes that agents suggest', () => {
     await look(page);
     await button(page, 'Start with the first file').click();
     await expect(sheet(page)).toContainText('400 of 6,000 changed lines shown');
+    // Old and new lines are there from the start, so that they can be compared.
+    await expect(sheet(page).locator('.change-block.added .change-row')).toHaveCount(200);
     await expect(button(page, 'Good')).toHaveCount(0);
     for (let i = 2; i <= 15; i += 1) {
       await button(page, 'Show more').click();
       if (i < 15) await expect(sheet(page)).toContainText(`${(i * 400).toLocaleString('en')} of 6,000`);
     }
     await expect(sheet(page)).toContainText('End of the changes in this file');
-    await expect(sheet(page).locator('.change-block.added')).toHaveCount(1);
+    await expect(sheet(page).locator('.change-block.added .change-row')).toHaveCount(3000);
     expect(fake.looks).toEqual([]);
     await button(page, 'Good').click();
     await expect(sheet(page).getByRole('heading', { name: 'z.js' })).toBeVisible();
@@ -460,6 +532,33 @@ test.describe('Allowing changes', () => {
     await expect(access(page)).toContainText("npm run projects -- changes 'my notes' on");
     await access(page).getByRole('radio', { name: 'shop' }).check();
     await expect(suggest).not.toBeChecked();
+  });
+
+  test('what agents may do is readable next to the name of a team', async ({ page }) => {
+    const id = 'bakery-website-1';
+    const team = { name: 'Bakery website', mode: 'council', agents: ['claude', 'grok'] };
+    expect((await page.request.put(`/api/teams/${id}`, { data: { team } })).ok()).toBe(true);
+    await page.goto('/');
+    await page.locator('.empty-state').getByRole('button', { name: /Bakery website/ }).click();
+    await chip(page).click();
+    await access(page).getByRole('radio', { name: 'shop' }).check();
+    await access(page).getByRole('switch', { name: 'Suggest file changes' }).click();
+    await button(access(page), 'Done').click();
+    // With a text, one more button is in the row.
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('Which prices are old?');
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const place of [chip(page), page.locator('button.mode-pill-btn')]) {
+        const over = await place.evaluate((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el.querySelector('[class*="-label"]')!);
+          const [inner, outer] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+          return Math.max(outer.left - inner.left, inner.right - outer.right);
+        });
+        expect(over, `${await place.innerText()} at ${width}`).toBeLessThan(0);
+      }
+    }
+    await page.request.delete(`/api/teams/${id}`);
   });
 
   test('Settings have a switch for each agent', async ({ page }) => {

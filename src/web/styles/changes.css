@@ -574,7 +574,8 @@ dialog.sheet-dialog.changes-dialog {
 }
 
 .change-answers .change-good {
-  flex: 2 1 auto;
+  flex: 2 0 auto;
+  white-space: nowrap;
 }
 
 .change-answers [aria-pressed='true'] {

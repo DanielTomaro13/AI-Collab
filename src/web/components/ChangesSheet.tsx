@@ -22,7 +22,7 @@ import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import type { LoadRows } from '../lib/use-changes.js';
 import { formatCount } from '../lib/work.js';
-import { ChangeFileView } from './ChangeFileView.js';
+import { ChangeFileView, NO_MAC } from './ChangeFileView.js';
 import { ChangesBlocked, ChangesNote } from './ChangesCard.js';
 import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { BlockedIcon, CheckIcon, ChevronIcon, CloseIcon, WarningIcon } from './Icons.js';
@@ -51,10 +51,17 @@ interface ChangesSheetProps {
 /** Everything that agents want to change in a folder, one file after the other. */
 export function ChangesSheet(props: ChangesSheetProps) {
   const { set, path, onOpenFile, onClose } = props;
-  const dialogRef = useSheet(set !== null);
+  const lastId = useRef(set?.id);
+  lastId.current = set?.id ?? lastId.current;
+  // Once the changes are applied, their card has other buttons and says how to undo it.
+  const dialogRef = useSheet(set !== null, () => document.getElementById(`changes-${lastId.current}`));
   const ordered = set ? inOrder(set.files) : [];
   const at = ordered.findIndex((file) => file.path === path);
   const file = ordered[at];
+  /** Where the list goes on when the owner comes back from a file. */
+  const cameFrom = useRef<string | null>(null);
+  if (file) cameFrom.current = file.path;
+  else if (!set) cameFrom.current = null;
 
   return (
     <dialog
@@ -96,12 +103,16 @@ export function ChangesSheet(props: ChangesSheetProps) {
               <ChangeFileView
                 set={set}
                 file={file}
-                readOnly={set.status !== 'open' || !props.online}
+                readOnly={set.status !== 'open'}
+                online={props.online}
                 loadRows={props.loadRows}
                 onOutdated={props.onReload}
                 onLook={(looked, keep) => {
                   props.onLook(looked, keep);
-                  onOpenFile(nextWaiting(ordered, looked.path)?.path ?? null);
+                  const next = nextWaiting(ordered, looked.path);
+                  // After the last answer the list starts at its top, with what can be done now.
+                  if (!next) cameFrom.current = null;
+                  onOpenFile(next?.path ?? null);
                 }}
                 onAskForChange={props.onAskForChange}
                 onAskAgain={props.onAskAgain}
@@ -111,7 +122,7 @@ export function ChangesSheet(props: ChangesSheetProps) {
                 }}
               />
             ) : (
-              <ChangeList {...props} set={set} ordered={ordered} />
+              <ChangeList {...props} set={set} ordered={ordered} cameFrom={cameFrom.current} />
             )}
           </ErrorBoundary>
         </>
@@ -123,18 +134,27 @@ export function ChangesSheet(props: ChangesSheetProps) {
 function ChangeList({
   set,
   ordered,
+  cameFrom,
   misfits,
   online,
   onOpenFile,
   onApply,
   onThrowAway,
-}: ChangesSheetProps & { set: ChangeSet; ordered: ChangedFile[] }) {
+}: ChangesSheetProps & { set: ChangeSet; ordered: ChangedFile[]; cameFrom: string | null }) {
   const [asking, setAsking] = useState<'apply' | 'throw_away' | null>(null);
   const [busy, setBusy] = useState<'apply' | 'throw_away' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const openedRef = useRef<HTMLParagraphElement | null>(null);
-  // Coming back from a file, a screen reader starts with how far the owner is.
-  useEffect(() => openedRef.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    // Coming back from a file, a screen reader starts with how far the owner is.
+    openedRef.current?.focus({ preventScroll: true });
+    // A long list goes on at that file. The rows are in the order of the files.
+    const list = openedRef.current?.closest('.sheet-body');
+    const row = list?.querySelectorAll('.change-list-row')[ordered.findIndex((file) => file.path === cameFrom)];
+    if (row && row.getBoundingClientRect().bottom > list!.getBoundingClientRect().bottom) {
+      row.scrollIntoView({ block: 'center' });
+    }
+  }, []);
 
   const open = set.status === 'open';
   const total = ordered.length;
@@ -182,7 +202,7 @@ function ChangeList({
           </p>
           {open && total > 1 && <progress max={total} value={answered} aria-hidden="true" />}
           <p className="option-card-desc">
-            {formatCount(added, 'line')} added, {removed} taken out
+            {formatCount(added, 'line')} added, {removed.toLocaleString('en')} taken out
           </p>
         </div>
         <ChangesNote set={set} />
@@ -222,7 +242,7 @@ function ChangeList({
             </p>
           )}
           {!online ? (
-            <p className="option-card-desc">Your Mac cannot be reached. You can go on when it can.</p>
+            <p className="option-card-desc">{NO_MAC}</p>
           ) : asking === 'apply' ? (
             <SecondTap
               question={`Apply ${files} to “${set.folder}” on your Mac?`}
@@ -378,7 +398,7 @@ function FileSummary({ file }: { file: ChangedFile }) {
         {!file.movedWith && (
           <span className="change-amount">
             <span aria-hidden="true">
-              +{file.added} −{file.removed}
+              +{file.added.toLocaleString('en')} −{file.removed.toLocaleString('en')}
             </span>
             <span className="sr-only">
               {file.added} added, {file.removed} taken out

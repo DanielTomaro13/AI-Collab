@@ -96,7 +96,7 @@ import { useTeamsSheet } from './lib/use-teams-sheet.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { useChanges } from './lib/use-changes.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
-import { countWorking, describeChange, describeWorkElsewhere, formatCount } from './lib/work.js';
+import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
 import {
   clearCachedConversations,
@@ -3015,7 +3015,6 @@ export function App() {
           onUndoChanges={async (setId) => {
             const done = await changes.undo(setId);
             if ('problem' in done) return done.problem;
-            pushToast('Undone. The files are as they were before.');
             return null;
           }}
           onRecoverChanges={async (setId) => {
@@ -3435,11 +3434,9 @@ export function App() {
         onLook={(file, keep) => openSet && changes.look(openSet.id, file, keep)}
         onApply={async (files) => {
           if (!openSet) return null;
-          const { folder } = openSet;
           const done = await changes.apply(openSet.id, files);
           if ('problem' in done) return done.problem;
           closeChanges();
-          pushToast(`${formatCount(files.length, 'file')} applied to “${folder}”. You can undo it below the answer.`);
           return null;
         }}
         onThrowAway={async () => {

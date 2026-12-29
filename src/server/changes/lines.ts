@@ -22,6 +22,11 @@ export interface LineChange {
 const MAX_EDITS = 1500;
 /** Unchanged lines that are shown around a change. */
 const CONTEXT = 3;
+/**
+ * Where many lines each have a new version, this many old ones are shown and then their new ones.
+ * Otherwise the owner would go through all of the old text before the first new line.
+ */
+const TOGETHER = 8;
 
 /**
  * The shortest way from `a` to `b` (Myers 1986, greedy, with a stored trace), or null when it takes
@@ -315,7 +320,7 @@ function changedRows(kind: 'removed' | 'added', at: number, lines: readonly stri
 }
 
 /** Every row there is: the changed places, a few lines around them, and how many are left out between. */
-function allRows(before: string | null, after: string | null): Row[] {
+function allRows(before: string | null, after: string | null, together = Infinity): Row[] {
   const a = splitLines(before ?? '');
   const b = splitLines(after ?? '');
   const rows: Row[] = [];
@@ -334,10 +339,15 @@ function allRows(before: string | null, after: string | null): Row[] {
   let at = 0;
   for (const change of diffLines(a, b)) {
     unchanged(at, change.bStart, rows.length === 0 ? 0 : CONTEXT, CONTEXT);
-    const [removed, added] = [a.slice(change.aStart, change.aEnd), b.slice(change.bStart, change.bEnd)];
-    // One by one: a file can have more rows than a call can have arguments.
-    for (const row of changedRows('removed', change.aStart, removed, added)) rows.push(row);
-    for (const row of changedRows('added', change.bStart, added, removed)) rows.push(row);
+    const [old, fresh] = [a.slice(change.aStart, change.aEnd), b.slice(change.bStart, change.bEnd)];
+    const removed = changedRows('removed', change.aStart, old, fresh);
+    const added = changedRows('added', change.bStart, fresh, old);
+    const step = removed.length === added.length && removed.length > 2 * together ? together : Infinity;
+    for (let i = 0; i < Math.max(removed.length, added.length); i += step) {
+      // One by one: a file can have more rows than a call can have arguments.
+      for (const row of removed.slice(i, i + step)) rows.push(row);
+      for (const row of added.slice(i, i + step)) rows.push(row);
+    }
     at = change.bEnd;
   }
   if (rows.length > 0) unchanged(at, b.length, CONTEXT, 0);
@@ -345,7 +355,7 @@ function allRows(before: string | null, after: string | null): Row[] {
 }
 
 export const rowsOf: RowsOf = (before, after, from, count) => {
-  const rows = allRows(before, after);
+  const rows = allRows(before, after, TOGETHER);
   return {
     rows: rows.slice(from, from + count).map(({ kind, line, text, note, count: skipped }) => {
       const written = text.replace(HIDDEN_ALL, writtenOut);

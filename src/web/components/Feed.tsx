@@ -18,6 +18,7 @@ import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
 import type { OtherAgents } from '../lib/again.js';
+import { isWaiting } from '../lib/changes.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import {
   AGENT_META,
@@ -35,6 +36,7 @@ import { describeWriter, type FoundMessage } from '../lib/find.js';
 import { useFoundMessage } from '../lib/found-message.js';
 import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
+import { formatCount } from '../lib/work.js';
 import { ChangesCard, type ChangeCardActions } from './ChangesCard.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
@@ -660,6 +662,27 @@ const FeedView = memo(function FeedView({
     };
   }, [empty, follow, showAnswerTop, keepFound]);
 
+  // The card with changed files comes after everything else in an answer, where it is easy to miss.
+  const filesToLookAt = working || !changesOnline
+    ? 0
+    : (changesOf.get(latestRunId ?? '') ?? []).reduce(
+        (n, set) => n + (set.status === 'open' ? set.files.filter(isWaiting).length : 0),
+        0,
+      );
+  const [filesBelow, setFilesBelow] = useState(false);
+  useEffect(() => {
+    const el = scrollRef.current;
+    const card = filesToLookAt > 0 ? el?.querySelector('.turn-block:last-of-type .changes-card.waiting') : null;
+    if (!el || !card || typeof IntersectionObserver === 'undefined') return setFilesBelow(false);
+    const observer = new IntersectionObserver(
+      ([entry]) => setFilesBelow(!entry!.isIntersecting && entry!.boundingClientRect.top > el.getBoundingClientRect().top),
+      // Its title has to be on screen, not only its edge.
+      { root: el, rootMargin: '0px 0px -48px 0px' },
+    );
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [filesToLookAt, lastTurnKey]);
+
   const agents = listAvailableAgents(providers);
   const defaultAgents = selectDefaultAgentsFromHealth(providers);
 
@@ -765,7 +788,11 @@ const FeedView = memo(function FeedView({
         )}
       </div>
 
-      {hasUnseenBelow && (
+      {filesBelow ? (
+        <button type="button" className="live-updates-pill" onClick={() => scrollToBottom(true)}>
+          ↓ {formatCount(filesToLookAt, 'file')} to look at
+        </button>
+      ) : hasUnseenBelow && (
         <button
           type="button"
           className="live-updates-pill"

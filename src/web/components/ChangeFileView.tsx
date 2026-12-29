@@ -37,6 +37,8 @@ interface ChangeFileViewProps {
   file: ChangedFile;
   /** Nothing can be decided any more, only read. */
   readOnly: boolean;
+  /** Without the Mac nothing can be decided for now. */
+  online: boolean;
   loadRows: LoadRows;
   onOutdated: () => void;
   onLook: (file: ChangedFile, keep: boolean) => void;
@@ -51,6 +53,7 @@ export function ChangeFileView({
   set,
   file,
   readOnly,
+  online,
   loadRows,
   onOutdated,
   onLook,
@@ -194,6 +197,8 @@ export function ChangeFileView({
               Next file
             </button>
           </div>
+        ) : !online ? (
+          <p className="option-card-desc">{NO_MAC}</p>
         ) : (
           <>
             {!clash && set.files.every((other) => !other.seen) && (
@@ -243,6 +248,7 @@ export function ChangeFileView({
   );
 }
 
+export const NO_MAC = 'Your Mac cannot be reached. You can go on when it can.';
 const NONE: ReadonlySet<DiffRow> = new Set();
 
 function OwnersAnswer({ file, set }: { file: ChangedFile; set: ChangeSet }) {
@@ -308,11 +314,13 @@ function useRows(setId: string, file: ChangedFile, loadRows: LoadRows, onOutdate
   );
 
   useEffect(() => {
+    // Leaving the file before this one took its mark away, and a text that is known arrives at once.
+    current.current = `${setId}\n${digest}\n${path}`;
     void load(0, []);
     return () => {
       current.current = '';
     };
-  }, [load]);
+  }, [load, setId, digest, path]);
 
   return { ...state, loadMore: () => void load(state.next ?? 0, state.rows) };
 }

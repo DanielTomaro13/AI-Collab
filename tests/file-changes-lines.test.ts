@@ -136,6 +136,18 @@ describe('the rows that are shown', () => {
     expect(rowsOf('a\n', 'b\n', 0, 2).next).toBeNull();
   });
 
+  it('show old and new lines together when many lines each have a new version', () => {
+    const page = rowsOf(lines(1, 3000), lines(1, 3000, 'new'), 0, 400).rows;
+    expect(page.filter((row) => row.kind === 'removed')).toHaveLength(200);
+    expect(short(page).slice(6, 10)).toEqual(['7 -line 7', '8 -line 8', '1 +new 1', '2 +new 2']);
+    expect(short(page).slice(15, 18)).toEqual(['8 +new 8', '9 -line 9', '10 -line 10']);
+
+    // What fits on a screen stays in one piece, and so does what has no version line by line.
+    const kinds = (before: string, after: string) => all(before, after).map((row) => row.kind).join().replace(/(\w+)(,\1)+/g, '$1');
+    expect(kinds(lines(1, 16), lines(1, 16, 'new'))).toBe('removed,added');
+    expect(kinds(lines(1, 40), lines(1, 41, 'new'))).toBe('removed,added');
+  });
+
   it('write out every character that cannot be seen, in unchanged lines too', () => {
     const codes = [
       0x00ad, 0x200b, 0x200e, 0x202e, 0x2066, 0xfeff, 0x2028, 0x2029, 0x85, 0x07, 0x7f, 0xa0, 0x2003, 0x202f, 0x3000, 0x2800,
