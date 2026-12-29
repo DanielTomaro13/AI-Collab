@@ -171,6 +171,38 @@ describe('team answer', () => {
     expect(doc.body.textContent).not.toMatch(/final merge/i);
   });
 
+  it('counts only drafts and critiques that were not given up', async () => {
+    const { CouncilTurnView } = await import('../src/web/components/CouncilTurnView.js');
+    const noop = () => {};
+    const html = renderToStaticMarkup(
+      createElement(CouncilTurnView as unknown as ComponentType<Record<string, unknown>>, {
+        run: run({ mode: 'council' }),
+        rounds: [],
+        messages: [
+          message({ id: 'd1', kind: 'reply' }),
+          message({ id: 'd2', kind: 'reply', agentId: 'grok' }),
+          message({ id: 'd3', kind: 'reply', agentId: 'antigravity', status: 'error' }),
+          message({ id: 'c1', kind: 'critique', status: 'aborted' }),
+          message({ id: 'c2', kind: 'critique', agentId: 'grok' }),
+          message({ id: 'end', kind: 'synthesis', content: 'THE_ANSWER' }),
+        ],
+        providers: [],
+        onExpand: noop,
+        onProceed: noop,
+        onAddRound: noop,
+        onSynthesize: noop,
+        onRetryMessage: noop,
+        onCancelAgent: noop,
+        onToggleStar: noop,
+        onResolveDecision: noop,
+        onApplyBrief: noop,
+        onToast: noop,
+      }),
+    );
+    const strip = new JSDOM(html).window.document.querySelector('.debate-strip-btn');
+    expect(strip!.textContent).toContain('2 drafts · 1 critique');
+  });
+
   it('still shows the error card when there is no team work to show', () => {
     const doc = render(run({ artifactMd: null, status: 'failed' }), [failedMerge]);
     expect(doc.querySelector('[role="alert"]')!.textContent).toContain('MERGE_ERROR_DETAIL');

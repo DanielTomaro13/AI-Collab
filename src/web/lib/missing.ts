@@ -7,7 +7,7 @@ import {
 } from '../../shared/types.js';
 import { AGENT_META, describeFailure, joinNames } from './format.js';
 import { plainDetail } from './readable.js';
-import { buildTeamSections } from './team.js';
+import { buildTeamSections, isGivenUp } from './team.js';
 
 type Kind = MessageRecord['kind'];
 
@@ -33,7 +33,7 @@ function describeEnd(message: MessageRecord): string {
 function listGivenUp(messages: readonly MessageRecord[], kind: Kind): MessageRecord[] {
   const last = new Map<ProviderId, MessageRecord>();
   for (const m of messages) if (m.kind === kind) last.set(m.agentId!, m);
-  return [...last.values()].filter((m) => m.status !== 'completed' && m.status !== 'streaming');
+  return [...last.values()].filter(isGivenUp);
 }
 
 const listDone = (messages: readonly MessageRecord[], kind: Kind): ProviderId[] =>

@@ -210,14 +210,19 @@ export function readReviewText(text: string): TeamReview | null {
   return null;
 }
 
+/** Work that ended before it was done. What is still being written may well be done in a moment. */
+export const isGivenUp = ({ status }: Pick<MessageRecord, 'status'>): boolean =>
+  status !== 'completed' && status !== 'streaming';
+
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** One line that says what the team did, for the closed drawer. */
 export function summarizeTeamwork(
   sections: TeamSectionView[],
-  reviews: TeamReviewView[],
+  allReviews: TeamReviewView[],
   answered: boolean,
 ): string {
+  const reviews = allReviews.filter((r) => !isGivenUp(r.message));
   if (sections.length > 0 && sections.every((s) => s.outcome === 'skipped')) {
     return answered ? 'One AI answered instead' : 'Only the plan was made';
   }
