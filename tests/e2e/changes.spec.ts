@@ -147,6 +147,19 @@ test.describe('Changes that agents suggest', () => {
     await expect(button(page, 'Look at the changes')).toBeFocused();
   });
 
+  test('an open file says that it cannot be answered without the Mac', async ({ page }) => {
+    await open(page, [file('a.js'), file('b.js')]);
+    await look(page);
+    await button(page, 'Start with the first file').click();
+    await expect(button(sheet(page), 'Good')).toBeEnabled();
+    await page.context().setOffline(true);
+    await expect(sheet(page)).toContainText('Your Mac cannot be reached. You can go on when it can.');
+    // Nothing else in the place of the answer, where a tap would look like one.
+    await expect(sheet(page).locator('.changes-foot').getByRole('button')).toHaveCount(0);
+    await page.context().setOffline(false);
+    await expect(button(sheet(page), 'Good')).toBeEnabled();
+  });
+
   test('works with the keyboard alone', async ({ page }) => {
     const fake = await open(page, [file('a.js'), file('b.js')]);
     await button(page, 'Look at the changes').focus();

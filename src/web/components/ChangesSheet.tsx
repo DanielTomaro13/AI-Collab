@@ -22,7 +22,7 @@ import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import type { LoadRows } from '../lib/use-changes.js';
 import { formatCount } from '../lib/work.js';
-import { ChangeFileView } from './ChangeFileView.js';
+import { ChangeFileView, NO_MAC } from './ChangeFileView.js';
 import { ChangesBlocked, ChangesNote } from './ChangesCard.js';
 import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { BlockedIcon, CheckIcon, ChevronIcon, CloseIcon, WarningIcon } from './Icons.js';
@@ -96,7 +96,8 @@ export function ChangesSheet(props: ChangesSheetProps) {
               <ChangeFileView
                 set={set}
                 file={file}
-                readOnly={set.status !== 'open' || !props.online}
+                readOnly={set.status !== 'open'}
+                online={props.online}
                 loadRows={props.loadRows}
                 onOutdated={props.onReload}
                 onLook={(looked, keep) => {
@@ -222,7 +223,7 @@ function ChangeList({
             </p>
           )}
           {!online ? (
-            <p className="option-card-desc">Your Mac cannot be reached. You can go on when it can.</p>
+            <p className="option-card-desc">{NO_MAC}</p>
           ) : asking === 'apply' ? (
             <SecondTap
               question={`Apply ${files} to “${set.folder}” on your Mac?`}
