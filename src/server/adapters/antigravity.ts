@@ -501,7 +501,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: true,
-      access: { web: true, files: true, changes: false },
+      access: { web: true, files: true, changes: true },
       models: {
         fast: config.providers.antigravity.models.fast,
         deep: config.providers.antigravity.models.deep,

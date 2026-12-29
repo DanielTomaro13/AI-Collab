@@ -200,9 +200,9 @@ Tap the button above the prompt (it says **Chat only** at first) to switch on **
 | Claude | Yes | Yes | Yes |
 | Grok | Yes | Yes | Yes |
 | ChatGPT | Yes | Only where changes are on: the app sends it files as text | Yes |
-| Antigravity | Yes | Yes | Not yet |
+| Antigravity | Yes | Yes | Yes |
 
-In **Settings → Access**, web search and project files are allowed at first for all but Antigravity. Suggesting file changes is off at first for everyone.
+In **Settings → Access**, web search and project files are allowed at first for all but Antigravity. Suggesting file changes is off at first for everyone, and an agent needs its project files switched on for it.
 
 - **Settings → Access** sets the most each agent may ever use. The choice in the conversation cannot go beyond it.
 - **Folders are added on the Mac only:** `npm run projects -- add <folder>`. `npm run projects` lists them and says what agents may do there. The phone can choose from this list. Your home folder, hidden folders, and the app's own data are refused.

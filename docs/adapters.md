@@ -108,7 +108,7 @@ An answer that stops at `MAX_OUTPUT_TOKENS` (default 32,000, thinking included) 
 | Claude | Yes | Yes | Yes |
 | Grok | Yes | Yes | Yes |
 | ChatGPT | Yes | No tool for it; gets texts where changes are on | Yes |
-| Antigravity | Yes | Yes | Not yet |
+| Antigravity | Yes | Yes | Yes |
 | Mock | Yes | Yes | Yes |
 
 This is `capabilities.access` of each adapter. The owner's limits and the choices of a conversation can only take away from it. An API transport has no `access`.

@@ -155,7 +155,7 @@ test('30 files of a team: looked at in two parts, 18 applied, taken back, and on
 
   await button(applied, 'Undo').click();
   await button(applied, 'Yes, undo').click();
-  await expect(card(page, 'Undone at')).toContainText('Everything in “shop” is as it was before.');
+  await expect(card(page, 'Undone at')).toContainText('These files in “shop” are as they were before.');
   expect(changedOnDisk()).toEqual([clashing]);
   expect(onDisk(clashing)).toBe(mine);
 
