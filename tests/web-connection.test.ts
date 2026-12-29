@@ -204,6 +204,14 @@ describe('Requests', () => {
     expect(await failed).toMatchObject({ code: 'NETWORK_ERROR', status: 0 });
   });
 
+  it('give the Mac time to delete a very long conversation', async () => {
+    answers['/api/threads/long'] = () =>
+      new Promise((resolve) => setTimeout(() => void json({ ok: true })().then(resolve), 50_000));
+    const deleted = api.deleteThread('long').catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await deleted).toEqual({ ok: true });
+  });
+
   it('treat an error page from in between like a Mac that does not answer', async () => {
     answers['/api/threads'] = () => Promise.resolve(new Response('Bad Gateway', { status: 502 }));
     await expect(api.listThreads()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { backupDatabase, copyBeforeUpgrade, explainDamage, safeChmod } from './backup.js';
+import { backupDatabase, copyBeforeUpgrade, explainDamage, isBusy, safeChmod, upgradedElsewhere } from './backup.js';
 
 export { backupDatabase };
 
@@ -150,7 +150,7 @@ export function runMigrations(
   );
   const applied = new Set(appliedRows.map((r) => r.version));
 
-  const pending = fs
+  const unapplied = fs
     .readdirSync(migrationsDir)
     .filter((file) => file.endsWith('.sql') && !applied.has(file))
     .sort((a, b) => a.localeCompare(b))
@@ -164,6 +164,7 @@ export function runMigrations(
       };
     });
 
+  const pending = unapplied.length > 0 ? waitForTurn(db, unapplied) : [];
   const dbPath = resolveDbFilePath(db);
   const copy = dbPath ? copyBeforeUpgrade(db, dbPath, pending) : null;
   if (copy) options.onCopy?.(copy.path);
@@ -171,8 +172,9 @@ export function runMigrations(
   const newlyApplied: string[] = [];
   for (const migration of pending) {
     try {
-      applyMigration(db, migration);
+      if (!applyMigration(db, migration)) continue;
     } catch (err) {
+      if (isBusy(err)) throw upgradedElsewhere(err);
       // Each step is undone completely when it fails, so without a finished step the copy is a
       // second copy of the same database. Keeping it would push out older ones at every new start.
       if (newlyApplied.length === 0) copy?.discard();
@@ -188,28 +190,46 @@ export function runMigrations(
   return newlyApplied;
 }
 
+const isApplied = (db: DatabaseSync, filename: string): boolean =>
+  db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(filename) !== undefined;
+
+/** What is left to do when no other program writes: the app and `npm run projects` may find the same upgrade. */
+function waitForTurn<T extends { filename: string }>(db: DatabaseSync, unapplied: T[]): T[] {
+  try {
+    return withImmediateTransaction(db, () => unapplied.filter((m) => !isApplied(db, m.filename)));
+  } catch (err) {
+    throw isBusy(err) ? upgradedElsewhere(err) : err;
+  }
+}
+
+/** False when another program has done it in the meantime. */
 function applyMigration(
   db: DatabaseSync,
   { filename, sql, rebuildsTables }: { filename: string; sql: string; rebuildsTables: boolean },
-): void {
+): boolean {
   const insertMigration = db.prepare(
     'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
   );
   if (!rebuildsTables) {
-    withImmediateTransaction(db, () => {
+    return withImmediateTransaction(db, () => {
+      if (isApplied(db, filename)) return false;
       db.exec(sql);
       insertMigration.run(filename, Date.now());
+      return true;
     });
-    return;
   }
 
   // PRAGMA foreign_keys cannot change inside a transaction, but the rebuild itself can.
   db.exec('PRAGMA foreign_keys = OFF');
-  db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec(sql);
-    insertMigration.run(filename, Date.now());
+    db.exec('BEGIN IMMEDIATE');
+    const isNew = !isApplied(db, filename);
+    if (isNew) {
+      db.exec(sql);
+      insertMigration.run(filename, Date.now());
+    }
     db.exec('COMMIT');
+    return isNew;
   } catch (err) {
     try {
       db.exec('ROLLBACK');

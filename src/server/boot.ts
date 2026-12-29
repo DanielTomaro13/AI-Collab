@@ -9,6 +9,7 @@ import {
 } from './adapters/process-runner.js';
 import type { CaffeinateMode } from './config.js';
 import type { ActiveProcessRecord, Repository } from './db/repo.js';
+import { completeSearch } from './db/search.js';
 import type { Logger } from './logger.js';
 import type { ThreadEventBus } from './orchestrator/event-bus.js';
 
@@ -78,6 +79,7 @@ export async function reconcileOnBoot(
 
   const clearedProcessRows = repo.clearPriorBootProcesses(currentBootId);
   const reconciled = repo.reconcileStaleRunsOnBoot(currentBootId);
+  completeSearch(repo.db);
 
   // Flush event bus to ensure no stale in-memory state remains
   eventBus.flush();

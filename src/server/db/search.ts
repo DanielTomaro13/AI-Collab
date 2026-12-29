@@ -222,3 +222,18 @@ function countBits(bits: number): number {
   for (let left = bits; left > 0; left &= left - 1) count += 1;
   return count;
 }
+
+/** Puts back what `removeFromSearch` took out of a conversation that then was not deleted, because the app was ended. */
+export function completeSearch(db: DbClient): void {
+  db.transaction(() => {
+    const last = db.get<{ id: number }>('SELECT coalesce(max(id), 0) AS id FROM search_entries')!.id;
+    db.run(
+      `INSERT INTO search_entries (message_id, thread_id)
+       SELECT id, thread_id FROM messages
+       WHERE id IN (SELECT id FROM messages EXCEPT SELECT message_id FROM search_entries)
+         AND status <> 'streaming' AND role <> 'system' AND content <> ''
+       ORDER BY created_at, rowid`,
+    );
+    db.run('INSERT INTO search_index (rowid, text) SELECT id, text FROM search_texts WHERE id > ?', last);
+  });
+}

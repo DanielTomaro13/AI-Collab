@@ -28,7 +28,8 @@ function takeName(args: string[]): string | null {
 }
 
 function findProject(repo: Repository, wanted: string): ProjectRecord {
-  const matches = repo.listProjects().filter((p) => p.id === wanted || p.name === wanted);
+  const name = wanted.normalize('NFC');
+  const matches = repo.listProjects().filter((p) => p.id === wanted || p.name.normalize('NFC') === name);
   if (matches.length === 0) throw new Error(`No project folder is called "${wanted}".`);
   if (matches.length > 1) {
     throw new Error(

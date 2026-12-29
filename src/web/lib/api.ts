@@ -72,7 +72,7 @@ export function generateIdempotencyKey(): string {
 /** A sleeping Mac does not refuse a request, it just never answers. */
 const READ_TIMEOUT_MS = 8_000;
 const CHANGE_TIMEOUT_MS = 30_000;
-/** For requests that ask the programs on the Mac before they answer. */
+/** For requests that ask the programs on the Mac before they answer, or that have a lot to do there. */
 const SLOW_TIMEOUT_MS = 60_000;
 
 let authLostListener: (() => void) | null = null;
@@ -449,6 +449,7 @@ export const api = {
     return apiFetch(`/api/threads/${encodeURIComponent(threadId)}`, {
       method: 'DELETE',
       keepalive,
+      timeoutMs: SLOW_TIMEOUT_MS,
     });
   },
 

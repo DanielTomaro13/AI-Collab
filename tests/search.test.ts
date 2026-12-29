@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { reconcileOnBoot } from '../src/server/boot.js';
 import { backupDatabase, DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import { makeExcerpt, removeFromSearch, searchConversations } from '../src/server/db/search.js';
+import { createLogger } from '../src/server/logger.js';
+import { ThreadEventBus } from '../src/server/orchestrator/event-bus.js';
 import { findTerms, readSearchTerms } from '../src/shared/search.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
@@ -208,6 +211,25 @@ describe('keeping up', () => {
     client.checkpoint('TRUNCATE');
     const file = fs.readFileSync(dbPath);
     for (const trace of ['zebraquilt', 'Zebraquilt', 'zeb', 'fjo']) expect(file.includes(trace), trace).toBe(false);
+  });
+
+  it('finds a conversation again that stayed because the app was ended while it was deleted', async () => {
+    open();
+    const id = thread('Party');
+    const cake = ask(id, 'Who bakes the cake?');
+    answer(id, '');
+    ask(thread('Holiday'), 'Which tent for the rain?');
+    await removeFromSearch(client, id);
+    expect(titles('cake')).toEqual([]);
+
+    client.close();
+    open();
+    const start = () => reconcileOnBoot(repo, new ThreadEventBus(repo), createLogger('error'), 'boot');
+    await start();
+    expect(search('cake').conversations[0]!.hits.map((h) => h.messageId)).toEqual([cake]);
+    await start();
+    expect(client.all('SELECT * FROM search_entries')).toHaveLength(2);
+    checkIndex();
   });
 
   it('still finds the right message in a copy of the database', () => {
