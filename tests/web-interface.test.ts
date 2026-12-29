@@ -215,6 +215,9 @@ describe('what agents may use', () => {
         note: 'The change did not fit, so the file stayed as it was.',
       },
     ]);
+    expect(summarizeActivity([{ kind: 'change_file', outcome: 'refused' }]).problems).toEqual([
+      { text: 'change a file', outcome: 'refused', note: 'None of the changes in this answer were kept.' },
+    ]);
   });
 
   it('does not give a number as exact when an answer keeps no more entries', () => {

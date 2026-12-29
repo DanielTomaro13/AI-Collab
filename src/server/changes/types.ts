@@ -108,6 +108,8 @@ export interface ChangeRun {
     /** Asked again before anything is placed: the limit, the folder and the run may have changed. */
     may: () => boolean;
   }): ChangeTurn;
+  /** The file that a model means with a path it wrote down, or null when that is not certain. */
+  fileMeant(written: string): string | null;
   /** What a finished review said. Counts only for the versions it was sent whole and did not write itself. */
   recordCheck(o: {
     agent: ProviderId;
@@ -115,6 +117,11 @@ export interface ChangeRun {
     found: ReadonlyArray<{ path: string; problem: string }>;
     /** Files whose earlier problems are solved. */
     solved: readonly string[];
+    /**
+     * What it found and did not list in `found`, each in its own words. It cannot vouch for a file that
+     * one of them names, and for no file at all when one of them names none.
+     */
+    foundMore?: readonly string[];
   }): void;
   /** Deletes the copy. Must be over before the end of the run is announced. May be called twice. */
   close(): Promise<void>;

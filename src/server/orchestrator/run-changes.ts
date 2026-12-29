@@ -2,6 +2,7 @@ import type { RunAccessSnapshot } from '../../shared/access.js';
 import { CHANGE_LIMITS, type FileRef } from '../../shared/changes.js';
 import type { MessageRecord, ProviderId, TeamReview, TokenUsage } from '../../shared/types.js';
 import { createBlockFilter, parseBlocks } from '../changes/blocks.js';
+import { plainPath } from '../changes/rules.js';
 import type {
   ChangedSoFar,
   ChangeResult,
@@ -15,6 +16,7 @@ import type {
 import type { ProjectRecord } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
+import { NO_CHANGE_KEPT } from './turn-sources.js';
 
 /** With less time than this another round could only fail. */
 export const MIN_ROUND_MS = 10_000;
@@ -176,18 +178,27 @@ export class RunCopy {
       this.deps.logger.warn('file_changes_failed', { runId: this.deps.runId, error: nameOf(err) });
       result = { changed: [], failed: [], activity: [], problem: 'failed' };
     }
-    if (result.problem && !signal.aborted) this.deps.tell(describeChangeProblem(result.problem, agent));
-    return result;
+    if (!result.problem) return result;
+    if (!signal.aborted) this.deps.tell(describeChangeProblem(result.problem, agent));
+    return { ...result, activity: [NO_CHANGE_KEPT] };
   }
 
   /** Keeps what a reviewer found with the files. `whole` are the versions that it was sent. */
   recordReview(agent: ProviderId, whole: readonly FileRef[], review: TeamReview): void {
+    const more = [...review.gaps, ...review.patchedSections.map(({ section, patch }) => `${section}: ${patch}`)];
+    const isUnexplained = review.criticalGap && more.length === 0 && !review.files?.length;
     this.run?.recordCheck({
       agent,
       whole,
       found: (review.files ?? []).map(({ path, problem }) => ({ path: plainPath(path), problem })),
       solved: (review.solvedFiles ?? []).map(plainPath),
+      foundMore: isUnexplained ? [''] : more,
     });
+  }
+
+  /** The path as the changes know it, however a model wrote it down. */
+  fileMeant(written: string): string {
+    return this.run?.fileMeant(written) ?? plainPath(written);
   }
 
   private tellOnce(message: string): void {
@@ -227,9 +238,6 @@ function describeChangeProblem(problem: NonNullable<ChangeResult['problem']>, ag
       return `The file changes of ${name} could not be kept. Try again.`;
   }
 }
-
-/** The path as the changes know it, however a model wrote it down. */
-const plainPath = (path: string): string => path.trim().replace(/^(["'`])(.*)\1$/, '$2').replace(/^(?:\.\/)+/, '');
 
 /** Some names, such as `__init__.py`, would be shown wrongly as Markdown. */
 const shownPath = (path: string): string => (/[*_~`<>[\]\\]/.test(path) ? `\`${path.replaceAll('`', "'")}\`` : path);

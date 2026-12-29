@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { fileMeant, filesNamed } from '../src/server/changes/rules.js';
 import type { ChangedSoFar } from '../src/server/changes/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
-import { addUsage, describeResult, joinTexts, partsOwning, wantedFiles } from '../src/server/orchestrator/run-changes.js';
+import { addUsage, describeResult, joinTexts, partsOwning, RunCopy, wantedFiles } from '../src/server/orchestrator/run-changes.js';
 import { moveFileParts } from '../src/server/orchestrator/teamwork.js';
 import { TurnRecorder } from '../src/server/orchestrator/turn-sources.js';
 import type { ProviderId } from '../src/shared/types.js';
@@ -41,6 +42,31 @@ it('adds up what the rounds used and leaves out what nobody reported', () => {
   expect(addUsage([])).toEqual({});
 });
 
+it('keeps the answer when its changes cannot be saved, and tells the owner', async () => {
+  const t = await bootChanges();
+  const told: string[] = [];
+  const { signal } = new AbortController();
+  const copy = new RunCopy({
+    service: t.server.changes,
+    runId: 'run',
+    threadId: 'thread',
+    snapshot: undefined,
+    getProject: () => undefined,
+    signal,
+    tell: (message) => told.push(message),
+    logger: t.server.logger,
+  });
+  const turn = { rules: '', show: String, take: (text: string) => ({ shown: text, followUp: null }) };
+  const commit = () => Promise.reject(new Error('database or disk is full'));
+  expect(await copy.commit({ ...turn, commit }, 'claude', signal)).toEqual({
+    changed: [],
+    failed: [],
+    activity: [{ kind: 'change_file', outcome: 'refused' }],
+    problem: 'failed',
+  });
+  expect(told).toEqual(['The file changes of Claude could not be kept. Try again.']);
+});
+
 it('lists changes before other activity and keeps to the limit', () => {
   const recorder = new TurnRecorder({ secretGuardMode: 'off', projectDir: null });
   for (let i = 0; i < 80; i += 1) recorder.addActivity({ kind: 'web_search', detail: `search ${i}`, outcome: 'used' });
@@ -72,6 +98,40 @@ it('finds the part that a problem in a file goes back to', () => {
   expect([...partsOwning(['b.js'], files, parts)]).toEqual(['s2']);
   expect([...partsOwning(['c.js'], files, parts)]).toEqual(['s1']);
   expect([...partsOwning(['d.js', 'nowhere.js'], files, parts)]).toEqual([]);
+});
+
+describe('the file that a model means', () => {
+  const meant = (written: string, changed: string[], others: string[] = []) =>
+    fileMeant(written, {
+      changed,
+      inCopy: (name) => [...changed, ...others].find((file) => file === name) ?? null,
+      folders: ['/tmp/copies/run', 'shop'],
+    });
+
+  it('is the one that is written exactly, before any other', () => {
+    expect(meant('a.js:12', ['a.js', 'a.js:12'])).toBe('a.js:12');
+    expect(meant('shop/a.js', ['a.js'], ['shop/a.js'])).toBe('shop/a.js');
+    expect(meant('/tmp/copies/run/src/a.js#L3-L7', ['src/a.js'])).toBe('src/a.js');
+    expect(meant('Src/A.js', ['src/a.js', 'Src/A.js'])).toBe('Src/A.js');
+  });
+
+  it('is found by its name alone only when there is no doubt', () => {
+    expect(meant('index.js', ['src/index.js'])).toBe('src/index.js');
+    expect(meant('index.js', ['src/index.js', 'test/index.js'])).toBeNull();
+    // The problem is in the other file, which nobody changed.
+    expect(meant('index.js', ['src/index.js'], ['index.js'])).toBe('index.js');
+    expect(meant('lib/index.js', ['src/index.js'])).toBeNull();
+    expect(meant('', ['src/index.js'])).toBeNull();
+  });
+});
+
+it('finds the changed files that a sentence names', () => {
+  const files = ['src/a.js', 'lib/a.js', 'src/(b) c.js', 'bin/run', 'LICENSE', 'docs/Über.md'];
+  expect(filesNamed('src/a.js: wrong on line 3.', files)).toEqual(['src/a.js', 'lib/a.js']);
+  expect(filesNamed('In `A.js`, and in (b) c.js.', files)).toEqual(['src/a.js', 'lib/a.js', 'src/(b) c.js']);
+  expect(filesNamed('Look at docs/u\u0308ber.md and bin/run', files)).toEqual(['bin/run', 'docs/Über.md']);
+  expect(filesNamed('The tests do not run, the license is missing, and data.js and a.json are wrong.', files)).toEqual([]);
+  expect(filesNamed('', files)).toEqual([]);
 });
 
 it('shares parts with files between the agents that may change them', () => {

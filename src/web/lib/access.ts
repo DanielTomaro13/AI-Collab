@@ -220,7 +220,9 @@ export function summarizeActivity(activity: readonly ToolActivity[] | undefined)
               text: a.detail ? `${TRIED[a.kind]}: ${a.detail}` : TRIED[a.kind],
               ...(a.kind === 'change_file' && a.outcome === 'failed'
                 ? { note: 'The change did not fit, so the file stayed as it was.' }
-                : {}),
+                : a.kind === 'change_file'
+                  ? { note: 'None of the changes in this answer were kept.' }
+                  : {}),
             },
           ],
     ),

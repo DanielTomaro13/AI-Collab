@@ -209,7 +209,7 @@ export function listMisfits(messages: readonly MessageRecord[], runId: string): 
     const { agentId } = message;
     if (message.runId !== runId || !agentId) return [];
     return (message.activity ?? [])
-      .filter((a) => a.kind === 'change_file' && a.outcome !== 'used')
+      .filter((a) => a.kind === 'change_file' && a.outcome === 'failed')
       .map((a) => ({ agent: agentId, detail: a.detail?.trim() ?? '' }));
   });
 }

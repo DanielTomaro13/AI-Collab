@@ -340,6 +340,33 @@ describe('deleting a thread that is still working', () => {
     expect(loggedProblems()).toEqual([]);
   });
 
+  it('begins nothing new in it', async () => {
+    const { server, adapters } = await boot();
+    const doomed = await createThread();
+    adapters.claude.stuckThreads.add(doomed);
+    await startRun(doomed, 'parallel', ['claude']);
+    await waitForPartialText(doomed);
+    // Once its running answer has ended, and before the conversation is gone.
+    let late = 0;
+    const engine = server.engine as unknown as { stopThreadWork(id: string): Promise<void> };
+    const stopThreadWork = engine.stopThreadWork.bind(engine);
+    engine.stopThreadWork = async (id) => {
+      adapters.claude.releaseStuckTurns();
+      await stopThreadWork(id);
+      adapters.claude.stuckThreads.clear();
+      expect(server.repo.threadExists(id)).toBe(true);
+      const body = { content: 'One more.', mode: 'parallel', routing: 'manual', selectedAgents: ['claude'] };
+      late = (await api(`/api/threads/${id}/runs`, 'POST', body)).status;
+    };
+
+    expect((await timedDelete(doomed)).status).toBe(200);
+    expect(late).toBe(404);
+    await settle();
+    expect(turnsFor(doomed)).toHaveLength(1);
+    expectNoTrace(doomed);
+    expect(unhandled).toEqual([]);
+  });
+
   it('deletes a paused relay', async () => {
     const { server } = await boot(2);
     const doomed = await createThread();

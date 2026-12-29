@@ -179,7 +179,10 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
     if (latest) {
       add(`Collaborate Final (${latest.agentId ?? 'assistant'})`, latest.content);
     } else if (run.artifactMd && run.artifactMd.trim().length > 0) {
-      add('Collaborate Artifact', run.artifactMd);
+      // One agent did the work alone, and its answer became the work of the team.
+      const text = run.artifactMd.trim();
+      const alone = completedAssistant.filter((m) => m.kind === 'reply' && m.content.trim() === text).at(-1);
+      add('Collaborate Artifact', withMisfits(text, alone?.activity));
     } else {
       addReplies(completedAssistant.filter((m) => m.kind === 'reply' || m.kind === 'subtask'));
     }

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CHANGE_LIMITS } from '../src/shared/changes.js';
 import type { ProviderId, TeamPlan, TeamPlanSubtask } from '../src/shared/types.js';
 import { bootChanges, change, newFile } from './changes-engine.js';
 import { AGENTS, closeAll, fenced, review, section, teamPlan, type Call } from './engine-harness.js';
@@ -232,6 +233,53 @@ describe('the parts', () => {
     expect(note.test(t.of('converge').at(-1)!.prompt)).toBe(noted);
   });
 
+  it.each([
+    ['only writes words', () => 'It is right as it is.', true],
+    ['writes one change that fits', (call: Call) => `Done.\n\n${cart(call)}`, false],
+  ])('say that nothing was kept when it was too much at once, unless their revision %s', async (_name, revise, noted) => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = script((call) => {
+      if (call.phase === 'subtask' && call.agent === 'claude') {
+        const files = Array.from({ length: CHANGE_LIMITS.blocks + 1 }, (_, i) => newFile(call, `many/${i}.txt`, 'x'));
+        return `CART_DONE\n\n${files.join('\n')}`;
+      }
+      if (call.phase === 'review' && call.agent === 'grok') return review({ criticalGap: true, gaps: ['s1: not there'] });
+      return call.phase === 'revision' ? revise(call) : undefined;
+    });
+    const run = await t.start(thread.id, 'collaborate');
+    await t.finish(run.id);
+    const note = 'None of the file changes of this answer were kept, so the files do not have them.';
+    const [revision] = t.of('revision', 'claude');
+    expect(revision!.prompt).toMatch(/CART_DONE\n\nNone of the file changes of this answer were kept/);
+    expect(revision!.system).toContain('or not to have been kept');
+    expect(t.of('review')[0]!.prompt).toContain(note);
+    expect(t.of('converge')[0]!.prompt.includes(note)).toBe(noted);
+    expect(t.answers(run.id).map((m) => m.content).join()).not.toContain(note);
+
+    // The same when the final answer is written again from what is stored.
+    await t.retry(t.messages(run.id, 'team_converge')[0]!.id);
+    expect(t.of('converge').at(-1)!.prompt.includes(note)).toBe(noted);
+  });
+
+  it('say what is still in the files when the changes of a revision were too much at once', async () => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = script((call) => {
+      if (call.phase === 'review' && call.agent === 'grok') return review({ criticalGap: true, gaps: ['s1: not there'] });
+      if (call.phase !== 'revision') return undefined;
+      const files = Array.from({ length: CHANGE_LIMITS.blocks + 1 }, (_, i) => newFile(call, `many/${i}.txt`, 'x'));
+      return `CART_AND_MORE\n\n${files.join('\n')}`;
+    });
+    const run = await t.start(thread.id, 'collaborate');
+    await t.finish(run.id);
+    expect([...t.service.waiting(thread.id).keys()].sort()).toEqual(['src/cart.js', 'src/total.js']);
+    const said = /CART_AND_MORE\n\nNone of the file changes .* do not have them\. They still have what .* changed: src\/cart\.js\n/;
+    expect(t.of('converge')[0]!.prompt).toMatch(said);
+    await t.retry(t.messages(run.id, 'team_converge')[0]!.id);
+    expect(t.of('converge').at(-1)!.prompt).toMatch(said);
+  });
+
   it('are the only ones that write, next to a revision', async () => {
     const t = await bootChanges();
     t.h.script = script((call) =>
@@ -343,6 +391,78 @@ describe('the reviews', () => {
     expect(t.of('converge')[0]!.prompt).toContain('PROBLEM_TEXT');
     expect(t.of('converge')[0]!.system).toContain('never say that something is changed, saved, or tested');
     expect(t.of('converge')[0]!.system).toContain('the folder of the user is still as it was');
+  });
+
+  /** The files after a run in which Grok, who read the change of Claude in full, wrote this review. */
+  const reviewed = async (body: Record<string, unknown>, before?: Record<string, unknown>) => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = script((call) => {
+      if (call.phase !== 'review' || call.agent !== 'grok') return undefined;
+      return review(before && t.of('review', 'grok').length === 1 ? before : body);
+    });
+    const run = await t.start(thread.id, 'collaborate');
+    await t.finish(run.id);
+    const cartNow = () =>
+      t.server.changes.list(thread.id)[0]!.files.find((file) => file.path === 'src/cart.js')!;
+    return { t, run, cartNow };
+  };
+
+  it.each([
+    'src/cart.js:1',
+    'src/cart.js (line 1)',
+    '`src/cart.js`, lines 1-2',
+    'cart.js',
+    'cart.js:1:4',
+    '/src/cart.js',
+    'Corner shop/src/cart.js',
+    'src/Cart.js',
+  ])('find the file that is written as %s', async (path) => {
+    const { t, cartNow } = await reviewed({ files: [{ path, problem: 'PROBLEM_TEXT' }] });
+    expect(cartNow()).toMatchObject({
+      checkedBy: [],
+      findings: [{ agent: 'grok', problem: 'PROBLEM_TEXT', state: 'open' }],
+    });
+    expect(t.of('revision').map(({ agent }) => agent)).toEqual(['claude']);
+  });
+
+  it.each([
+    ['a problem in an unknown file', { files: [{ path: 'src/basket.js', problem: 'P' }] }],
+    ['one problem for two files', { files: [{ path: 'src/cart.js, src/total.js', problem: 'P' }] }],
+    ['a problem without a file', { files: [{ problem: 'The cart is never empty.' }] }],
+    ['a critical gap', { criticalGap: true }],
+    ['a gap', { gaps: ['s1: the cart is never empty'] }],
+    ['a patch', { patchedSections: [{ section: 's1', patch: 'Let the cart be empty.' }] }],
+    ['a gap that names it', { gaps: ['s1: src/cart.js is never empty'] }],
+    ['a patch that names it', { patchedSections: [{ section: 's1', patch: 'In cart.js, let it be empty.' }] }],
+    ['a gap in another file and one in no file', { gaps: ['s2: src/total.js counts twice', 's1: the cart is never empty'] }],
+  ])('do not call a file good next to %s', async (_name, body) => {
+    const { cartNow } = await reviewed(body);
+    expect(cartNow().checkedBy).toEqual([]);
+  });
+
+  it('call a file good when nothing was found, or only something in a file that is as it was', async () => {
+    expect((await reviewed({})).cartNow().checkedBy).toEqual(['grok']);
+    const { cartNow } = await reviewed({ files: [{ path: 'README.md:1', problem: 'It says nothing about the cart.' }] });
+    expect(cartNow()).toMatchObject({ checkedBy: ['grok'], findings: [] });
+  });
+
+  it('call a file good when everything that was found names other files', async () => {
+    const { cartNow } = await reviewed({
+      criticalGap: true,
+      gaps: ['s2: src/total.js counts the tax twice.'],
+      patchedSections: [{ section: 's2', patch: 'In total.js, count it once.' }],
+      files: [{ path: 'src/total.js', problem: 'The tax is counted twice.' }],
+    });
+    expect(cartNow()).toMatchObject({ checkedBy: ['grok'], findings: [] });
+  });
+
+  it('no longer call a file good when the same agent finds something the second time', async () => {
+    const { t, run, cartNow } = await reviewed({ gaps: ['The cart is never empty.'] }, {});
+    expect(cartNow().checkedBy).toEqual(['grok']);
+    await t.retry(t.messages(run.id, 'team_review').find((m) => m.agentId === 'grok')!.id);
+    await t.server.engine.waitForIdle();
+    expect(cartNow().checkedBy).toEqual([]);
   });
 
   it('can say later that a problem is solved', async () => {

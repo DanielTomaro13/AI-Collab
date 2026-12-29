@@ -66,6 +66,14 @@ async function waitingSet(edits = EDITS, threadId = thread): Promise<ChangeSet> 
 }
 const statuses = (threadId = thread) => c.service.list(threadId).map((set) => [set.status, set.files.map((file) => file.path)]);
 const full = () => Object.assign(new Error('full'), { code: 'ENOSPC' });
+/** Does something after the files were checked and right before the first one is written. */
+function atTheLastMoment(what: () => void): void {
+  const durably = c.db.durably.bind(c.db);
+  vi.spyOn(c.db, 'durably').mockImplementationOnce((work) => {
+    what();
+    return durably(work);
+  });
+}
 
 describe('applying', () => {
   it('writes exactly the files that the owner chose, and the others go on waiting', async () => {
@@ -169,6 +177,38 @@ describe('applying', () => {
     expect(folder()).toEqual(AFTER);
   });
 
+  it.each([
+    ['the folder is closed for changes', 'CHANGES_CLOSED', () => c.repo.setProjectChanges(shop.id, false)],
+    ['the folder is removed', 'CHANGES_CLOSED', () => c.repo.deleteProject(shop.id)],
+    ['the conversation is being deleted', 'NOT_FOUND', () => c.deleting.add(thread)],
+    [
+      'a file is left out',
+      'CHANGES_OUTDATED',
+      () => c.service.look(openSet(c, thread).id, { path: 'price.js', digest: fileOf(openSet(c, thread), 'price.js').digest, keep: false }),
+    ],
+  ])('writes nothing when %s while the files are being checked', async (_what, code, happens) => {
+    const set = await waitingSet();
+    const files = good(c, set);
+    atTheLastMoment(() => void happens());
+    expect(await refusal(c.service.apply(set.id, files))).toMatchObject({ code });
+    expect(folder()).toEqual(FILES);
+    expect(c.repo.db.get('SELECT status FROM change_sets WHERE id = ?', set.id)).toEqual({ status: 'open' });
+  });
+
+  it('asks for a look at the text that was joined, also when the change was good before', async () => {
+    const set = await waitingSet({ 'src/cart.js': { old: 'two', text: '2' } });
+    const files = good(c, set);
+    writeFiles(shop.path, { 'src/cart.js': FILES['src/cart.js'].replace('six', '6') });
+    const now = folder();
+    expect(await refusal(c.service.apply(set.id, files))).toMatchObject({ code: 'CHANGES_OUTDATED' });
+    const { path: name, digest, state } = fileOf(openSet(c, thread), 'src/cart.js');
+    expect(state).toBe('joined');
+    expect(await refusal(c.service.apply(set.id, [{ path: name, digest }]))).toEqual({
+      code: 'CHANGES_OUTDATED', files: { 'src/cart.js': 'not_seen' },
+    });
+    expect(folder()).toEqual(now);
+  });
+
   it('writes nothing when the owner has changed one of the files, and joins it', async () => {
     const set = await waitingSet();
     const files = good(c, set);
@@ -249,6 +289,9 @@ describe('applying', () => {
     await applying;
     expect(folder()).toEqual(AFTER);
     expect(fs.existsSync(path.join(c.copies, shop.id)) ? fs.readdirSync(path.join(c.copies, shop.id)) : []).toEqual([]);
+    // It is out of the line as well, so the folder can be used again.
+    await c.service.undo(set.id);
+    expect(folder()).toEqual(FILES);
   });
 
   it('writes 300 files without holding up the rest of the app', async () => {
@@ -384,6 +427,16 @@ describe('when writing fails', () => {
     expect(openSet(c, thread).files).toHaveLength(5);
   });
 
+  it('can be given up when the app was killed while it wrote, and the folder is gone at the next start', async () => {
+    const set = await waitingSet();
+    c.db.run("UPDATE change_sets SET status = 'applying', note_json = NULL WHERE id = ?", set.id);
+    fs.renameSync(shop.path, `${shop.path}-away`);
+    await restart();
+    expect(c.service.list(thread)[0]).toMatchObject({ status: 'applying', note: { what: 'stuck', files: [] } });
+    expect(c.service.giveUp(set.id).map((file) => file.path)).toEqual(Object.keys(EDITS).sort());
+    expect(c.service.list(thread)[0]!.status).toBe('open');
+  });
+
   it('can be given up on the Mac, which writes nothing', async () => {
     const set = await waitingSet();
     const files = good(c, set, FIRST);
@@ -432,6 +485,13 @@ describe('undoing', () => {
     expect(folder()).toEqual(FILES);
     expect(fs.readdirSync(shop.path).sort()).toEqual(['mine.txt', 'old.html', 'price.js', 'src']);
     expect(c.service.listApplied()).toEqual([]);
+  });
+
+  it('puts nothing back when the folder is removed while the files are being checked', async () => {
+    const set = await applied();
+    atTheLastMoment(() => void c.repo.deleteProject(shop.id));
+    expect(await refusal(c.service.undo(set.id))).toEqual({ code: 'CHANGES_CLOSED' });
+    expect(folder()).toEqual(AFTER);
   });
 
   it('gives back the permissions that a deleted file had when the owner said yes', async () => {

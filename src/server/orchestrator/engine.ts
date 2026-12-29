@@ -4721,7 +4721,7 @@ export class OrchestrationEngine {
     sections: readonly TeamSection[],
     reviews: readonly TeamReview[],
   ): Set<string> {
-    const paths = handle.copy.isOn ? reviews.flatMap((review) => (review.files ?? []).map(({ path }) => path)) : [];
+    const paths = handle.copy.isOn ? reviews.flatMap((review) => (review.files ?? []).map(({ path }) => handle.copy.fileMeant(path))) : [];
     if (paths.length === 0) return new Set();
     const access = this.teamAccess(handle, dedupeProviders(sections.map(({ item }) => item.owner)));
     const parts = sections

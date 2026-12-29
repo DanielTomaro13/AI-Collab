@@ -17,6 +17,7 @@ export const NO_COPY: ChangeRun = {
     take: (text) => ({ shown: text, followUp: null }),
     commit: async () => ({ changed: [], failed: [], activity: [], problem: null }),
   }),
+  fileMeant: () => null,
   recordCheck: () => {},
   close: async () => {},
 };

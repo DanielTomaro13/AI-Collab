@@ -184,9 +184,9 @@ describe('words for changed files', () => {
   });
 
   it('finds the changes of a run that did not fit', () => {
-    const message = (runId: string, outcome: 'used' | 'failed') =>
+    const message = (runId: string, outcome: 'used' | 'failed' | 'refused') =>
       ({ runId, agentId: 'grok', activity: [{ kind: 'change_file', outcome, detail: 'a.js: why' }] }) as never;
-    expect(listMisfits([message('r', 'used'), message('r', 'failed'), message('other', 'failed')], 'r')).toEqual([
+    expect(listMisfits([message('r', 'used'), message('r', 'refused'), message('r', 'failed'), message('other', 'failed')], 'r')).toEqual([
       { agent: 'grok', detail: 'a.js: why' },
     ]);
   });

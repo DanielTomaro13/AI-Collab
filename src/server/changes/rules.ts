@@ -43,6 +43,53 @@ const samePart = (part: string): string =>
 
 export const sameName: SameName = (name) => name.split('/').map(samePart).join('/');
 
+/** The path without the quotes and the `./` that a model may put around it. */
+export const plainPath = (written: string): string =>
+  written.trim().replace(/^(["'`])(.*)\1$/, '$2').replace(/^(?:\.\/)+/, '');
+
+/** What says where in the file something is: `:12`, `:12:5`, `#L12-L15`, ` (line 12)`, `, lines 12-15`. */
+const PLACE_IN_FILE = /(?::\d+(?:[-:]\d+)*|#L\d+(?:-L?\d+)?|[\s,]*\(?\blines? \d+(?:\s*[-–]\s*\d+)?\)?)$/i;
+
+/**
+ * The file that a model means with a path it wrote down, or null when that is not certain. It can be
+ * one of the `changed` files or, through `inCopy`, any other file of the project. A path that is
+ * exactly right always counts as it is written.
+ */
+export function fileMeant(
+  written: string,
+  o: { changed: readonly string[]; inCopy: (name: string) => string | null; folders: readonly string[] },
+): string | null {
+  const plain = plainPath(written);
+  const file = plainPath(plain.replace(PLACE_IN_FILE, ''));
+  const inside = file.replace(/^\/+/, '');
+  const folder = o.folders.map((name) => `${name.replace(/^\/+/, '')}/`).find((name) => inside.startsWith(name));
+  const short = folder ? inside.slice(folder.length) : inside;
+  for (const name of [plain, file, inside, short]) {
+    const exact = o.changed.find((path) => path.normalize('NFC') === name.normalize('NFC')) ?? o.inCopy(name);
+    if (exact !== null) return exact;
+  }
+  const wanted = sameName(short);
+  const alike = o.changed.filter((path) => sameName(path) === wanted);
+  const byName = wanted.includes('/') ? [] : o.changed.filter((path) => sameName(path).split('/').at(-1) === wanted);
+  return [alike, byName].find((found) => found.length === 1)?.[0] ?? null;
+}
+
+/**
+ * The files that a sentence names, by their name alone or with the folders in front. One without a
+ * dot in its name could be an ordinary word, so it counts only with its folders.
+ */
+export function filesNamed(sentence: string, files: readonly string[]): string[] {
+  const words = sameName(sentence);
+  return files.filter((file) => {
+    const whole = sameName(file);
+    const last = whole.slice(whole.lastIndexOf('/') + 1);
+    const name = last.includes('.') ? last : whole;
+    if (!/[./]/.test(name) || !words.includes(name)) return false;
+    const exact = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}_-])${exact}(?![\\p{L}\\p{N}_-])`, 'u').test(words);
+  });
+}
+
 export function isToolFolder(name: string): boolean {
   return TOOL_FOLDERS.has(samePart(name));
 }
