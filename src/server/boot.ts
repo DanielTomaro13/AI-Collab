@@ -122,8 +122,8 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** The server, or the command that writes to project folders while no server runs. */
-const SERVER_ENTRY_RE = /(?:^|[\s/])(?:src\/server\/index|scripts\/projects)\.(?:js|ts)(?:\s|$)/;
+/** The server, or a command that writes to its data or to project folders while no server runs. */
+const SERVER_ENTRY_RE = /(?:^|[\s/])(?:src\/server\/index|scripts\/(?:projects|restore-db))\.(?:js|ts)(?:\s|$)/;
 
 /**
  * The PID of the AI-Collab program that holds the lock file, or null when none is running. After a
@@ -144,10 +144,30 @@ export async function findRunningServer(lockPath: string): Promise<number | null
   return isServer ? pid : null;
 }
 
+/** Puts the finished file `from` where the lock belongs. False when there is a lock already. */
+function placeLock(from: string, lock: string): boolean {
+  const taken = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'EEXIST';
+  try {
+    fs.linkSync(from, lock);
+    return true;
+  } catch (err) {
+    if (taken(err)) return false;
+  }
+  // A disk without hard links.
+  try {
+    fs.copyFileSync(from, lock, fs.constants.COPYFILE_EXCL);
+    return true;
+  } catch (err) {
+    if (taken(err)) return false;
+    throw err;
+  }
+}
+
 /**
  * Acquires a single-instance PID lock file (`0600`) at `lockPath`.
  * Replaces a lock file whose server is gone, also when its PID now belongs to another program, and
- * refuses startup if another live server holds the lock.
+ * refuses startup if another live server holds the lock. Of several programs that start at the same
+ * moment only one gets it.
  */
 export async function acquirePidLock(lockPath: string): Promise<void> {
   const resolved = path.resolve(lockPath);
@@ -159,50 +179,43 @@ export async function acquirePidLock(lockPath: string): Promise<void> {
     // Best-effort
   }
 
-  const writeLockExclusive = (): boolean => {
-    try {
-      const fd = fs.openSync(resolved, 'wx', 0o600);
-      try {
-        fs.writeSync(fd, `${process.pid}\n`, undefined, 'utf8');
-      } finally {
-        fs.closeSync(fd);
-      }
-      try {
-        fs.chmodSync(resolved, 0o600);
-      } catch {
-        // Best-effort
-      }
-      return true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
-        return false;
-      }
-      throw err;
-    }
-  };
-
-  if (writeLockExclusive()) {
-    return;
-  }
-
-  const runningPid = await findRunningServer(resolved);
-  if (runningPid !== null) {
-    throw new Error(
-      `Another AI-Collab server is already running for this data folder (PID ${runningPid}). Stop it first.`,
-    );
-  }
-
-  // Stale or self-owned lock file -> unlink and retry atomic creation once
+  const own = `${resolved}.${process.pid}`;
+  const leftover = `${own}.old`;
   try {
-    fs.unlinkSync(resolved);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw err;
-    }
-  }
+    // Written before it gets its name: a lock without a PID would look like one that nobody holds.
+    fs.rmSync(own, { force: true });
+    fs.writeFileSync(own, `${process.pid}\n`, { mode: 0o600 });
+    if (placeLock(own, resolved)) return;
 
-  if (!writeLockExclusive()) {
-    throw new Error(`Failed to acquire single-instance PID lock at ${resolved}.`);
+    const readLock = (file: string): string | null => {
+      try {
+        return fs.readFileSync(file, 'utf8');
+      } catch {
+        return null;
+      }
+    };
+    const found = readLock(resolved);
+    const runningPid = await findRunningServer(resolved);
+    if (runningPid !== null) {
+      throw new Error(
+        `Another AI-Collab server is already running for this data folder (PID ${runningPid}). Stop it first.`,
+      );
+    }
+
+    // Nobody holds it any more. Another program may find that out at the same time and be faster, so
+    // what is taken away here has to be the lock that was looked at.
+    try {
+      fs.renameSync(resolved, leftover);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    const removed = readLock(leftover);
+    if (removed !== null && removed !== found) placeLock(leftover, resolved);
+    if (!placeLock(own, resolved)) {
+      throw new Error('Another AI-Collab server has just started for this data folder. Stop it first.');
+    }
+  } finally {
+    for (const file of [own, leftover]) fs.rmSync(file, { force: true });
   }
 }
 

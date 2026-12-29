@@ -238,6 +238,14 @@ describe('what agents suggest', () => {
     await run.close();
   });
 
+  it('is placed without a new file that has the name of an empty folder', async () => {
+    fs.mkdirSync(path.join(shop.path, 'docs'));
+    expect(await runWith(c, thread, shop, { docs: 'text\n', 'b.md': 'b\n' })).toMatchObject({
+      changed: ['b.md'], failed: [{ path: 'docs', why: 'not_a_file' }], problem: null,
+    });
+    expect(c.warnings).toEqual([]);
+  });
+
   it('never shows files as moved that only look alike by name', async () => {
     await runWith(c, thread, shop, { 'old.html': null, 'pages/old.html': '<p>old</p>\n', 'copy.html': '<p>old</p>\n' });
     const set = openSet(c, thread);
@@ -395,6 +403,22 @@ describe('the owner decides while agents work', () => {
     await run.close();
     expect(openSet(c, thread).blocked).toBeNull();
     expect(c.events.at(-1)!.type).toBe('changes.updated');
+  });
+
+  it('and the agents keep the files of the owner where both changed the same lines', async () => {
+    await runWith(c, thread, shop, { 'src/cart.js': { old: 'two', text: '2' }, 'a.js': 'a\n' });
+    const now = { ...FILES, 'src/cart.js': FILES['src/cart.js'].replace('two', 'zwei'), 'a.js': 'mine\n' };
+    writeFiles(shop.path, now);
+    const run = await openRun(c, thread, shop);
+    const set = openSet(c, thread);
+    expect(set.files.map((file) => file.state)).toEqual(['clash', 'clash']);
+    expect(readFiles(run.dir!)).toEqual(now);
+    const { digest } = fileOf(set, 'src/cart.js');
+    c.service.look(set.id, { path: 'src/cart.js', digest, keep: false });
+    expect(readFiles(run.dir!)).toEqual(now);
+    c.service.discard(set.id);
+    expect(readFiles(run.dir!)).toEqual(now);
+    await run.close();
   });
 });
 

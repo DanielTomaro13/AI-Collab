@@ -280,4 +280,42 @@ describe('npm run projects', () => {
     await run.close();
     c.db.close();
   }, 60_000);
+
+  it('puts half written files back before an older backup is restored', async () => {
+    const p = await prepare();
+    const backup = path.join(p.root, 'backup.db');
+    p.c.db.exec(`VACUUM INTO '${backup}'`);
+    await halfWritten(p);
+    fs.renameSync(p.shop.path, `${p.shop.path}-away`);
+    p.c.db.close();
+    const restore = () => script(p.root, ['--from', backup, '--yes'], '0', 'scripts/restore-db.ts');
+    // The database with the half written set, to do the same once more.
+    const data = path.join(p.root, 'app/data/ai-collab.db');
+    fs.copyFileSync(data, `${data}.kept`);
+    const away = await restore();
+    expect(away.ok).toBe(true);
+    expect(away.said).toContain('could not be put right. Some files may be changed and others not:\n  shop: 2 files\n');
+    fs.renameSync(`${p.shop.path}-away`, p.shop.path);
+    fs.renameSync(`${data}.kept`, data);
+    const back = await restore();
+    expect(back.ok).toBe(true);
+    expect(back.said).not.toContain('shop');
+    expect(readFiles(p.shop.path)).toEqual(FILES);
+    expect(fs.readdirSync(path.join(p.root, 'app/data')).filter((name) => name.includes('.pid'))).toEqual([]);
+  }, 60_000);
+
+  it('says which changes can no longer be undone after an older backup was restored', async () => {
+    const p = await prepare();
+    await p.c.service.apply(p.set.id, good(p.c, p.set));
+    await runWith(p.c, p.thread, p.shop, { 'later.js': 'later\n' });
+    const backup = path.join(p.root, 'backup.db');
+    p.c.db.exec(`VACUUM INTO '${backup}'`);
+    const set = openSet(p.c, p.thread);
+    await p.c.service.apply(set.id, good(p.c, set));
+    p.c.db.close();
+    const { ok, said } = await script(p.root, ['--from', backup, '--yes'], '0', 'scripts/restore-db.ts');
+    expect(ok).toBe(true);
+    expect(said).toContain('the app can no longer undo them:\n  shop: 1 file\n');
+    expect(readFiles(p.shop.path)).toEqual({ ...AFTER, 'later.js': 'later\n' });
+  }, 60_000);
 });
