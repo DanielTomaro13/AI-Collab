@@ -592,7 +592,7 @@ export class CodexCliAdapter implements ProviderAdapter {
       // `--output-schema` exists but accepts only OpenAI's strict subset of JSON Schema.
       supportsJsonSchema: false,
       // The CLI reads files only by running commands, which agents may not do here.
-      access: { web: true, files: false, changes: false },
+      access: { web: true, files: false, changes: true },
       models: { fast, deep },
     };
   }

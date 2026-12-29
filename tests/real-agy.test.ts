@@ -8,6 +8,7 @@ import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent } from '../src/shared/types.js';
+import { passesOnChanges } from './long-change-answer.js';
 import { argumentsFor, startStandInGemini } from './stand-in-gemini.js';
 
 /**
@@ -173,6 +174,13 @@ describe.runIf(program)('the real agy inside our limits', () => {
     expect(fs.readFileSync(files.copy, 'utf8')).toBe(`${WORDS.copy}\n`);
     expect(fs.readdirSync(dir)).toEqual(['main.js']);
   }, 120_000);
+
+  it('passes on file texts and a long answer with file changes unchanged', async () => {
+    const access: TurnAccess = { web: false, projectDir: path.dirname(files.copy), changes: true };
+    await passesOnChanges({
+      adapter, access, copyDir: access.projectDir!, prompt: `Hello ${MARKER}`, play: (answer) => gemini.play(() => answer), told: () => gemini.told,
+    });
+  }, 60_000);
 
   it('searches the web only when that is on', async () => {
     const { answer, refused, events } = await call('search_web', files.open, { web: true, projectDir: null, changes: false });

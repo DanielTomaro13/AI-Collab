@@ -365,7 +365,7 @@ describe('Codex start', () => {
     await turn({ access: { web: false, projectDir: root, changes: false } });
     expect(runs().map((r) => r.argv[r.argv.indexOf('--web-search') + 1])).toEqual(['cached', 'disabled']);
     for (const run of runs()) expect([...run.argv, run.cwd]).not.toContain(fs.realpathSync(root));
-    expect(registry.getCapabilities('codex').access).toEqual({ web: true, files: false, changes: false });
+    expect(registry.getCapabilities('codex').access).toEqual({ web: true, files: false, changes: true });
   });
 
   it('puts back settings that were changed, and keeps the changed file', async () => {

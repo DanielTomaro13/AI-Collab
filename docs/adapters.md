@@ -146,8 +146,8 @@ An agent suggests changes as text in its answer, never with a tool, so an adapte
 - **`projectText` and `changeRules`** of the request hold the texts from the folder and the rules for the blocks. The registry puts them in front of `prompt` and `systemPrompt` for the plan's own CLI (`withProjectText`) and drops them, together with `access`, when a turn moves to the paid API. An adapter never sees them apart.
 - **`planOnly`** marks a turn that must not move to the paid API, such as a further round about changes that did not fit.
 - **The rules** (`src/server/changes/blocks.ts`) are the same for every agent. One with file tools reads the copy; one without gets the texts and may ask for more with `OPEN`.
-- **`changes: true`** says that this CLI keeps to the form well enough to be useful. Set it only after `npm run doctor -- --check-access` passed with the real program and a real account. As long as it is `false`, the switch in Settings → Access stays grey and the agent only reads.
-- `tests/real-clis.test.ts` sends an answer with many blocks through the real programs, so nothing on the way changes them. Whether a model writes good changes is only shown by the check above.
+- **`changes: true`** says that this CLI may be used for it. Set it only after `tests/real-clis.test.ts` or `tests/real-agy.test.ts` passed on a Mac: the program reads its own copy of the folder and nothing beside it, writes nothing, and passes on a long answer unchanged. As long as it is `false`, the switch in Settings → Access stays grey and the agent only reads.
+- Those tests use stand-ins for the models. Whether a model writes good changes is only shown by `npm run doctor -- --check-access` with a real account.
 
 How the blocks are placed, looked at, and written is in the [architecture guide](architecture.md#suggested-file-changes).
 

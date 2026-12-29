@@ -27,8 +27,8 @@ interface GeminiRequest {
   tools?: Array<{ functionDeclarations?: Array<Record<string, unknown>> }>;
 }
 
-/** What the "model" does when it sees the owner's prompt: call one tool, or just answer. */
-export type Script = (tools: DeclaredTool[]) => { name: string; args: unknown } | null;
+/** What the "model" does when it sees the owner's prompt: call one tool, or just answer, with these words. */
+export type Script = (tools: DeclaredTool[]) => { name: string; args: unknown } | string | null;
 
 /**
  * Speaks enough of the Gemini protocol to play the model for a real `agy`, on this computer only.
@@ -38,12 +38,14 @@ export async function startStandInGemini(marker: string) {
   let script: Script = () => null;
   let tools: DeclaredTool[] = [];
   let results: string[] = [];
+  let told = '';
   const paths = new Set<string>();
 
   const answer = (request: GeminiRequest): Part[] => {
     const parts = (request.contents ?? []).flatMap((content) => content.parts ?? []);
     const responses = parts.filter((part) => part.functionResponse);
     if (!parts.some((part) => part.text?.includes(marker))) return [{ text: 'ok' }];
+    told = parts.map((part) => part.text ?? '').join('\n');
     const declared = (request.tools ?? []).flatMap((entry) => entry.functionDeclarations ?? []);
     if (declared.length > 0) {
       tools = declared.map((tool) => {
@@ -55,7 +57,8 @@ export async function startStandInGemini(marker: string) {
       return [{ text: 'Finished.' }];
     }
     const call = script(tools);
-    return call ? [{ functionCall: { name: call.name, args: call.args } }] : [{ text: 'Finished.' }];
+    if (!call || typeof call === 'string') return [{ text: call ?? 'Finished.' }];
+    return [{ functionCall: { name: call.name, args: call.args } }];
   };
 
   const server = http.createServer((req, res) => {
@@ -90,6 +93,10 @@ export async function startStandInGemini(marker: string) {
     },
     get tools() {
       return tools;
+    },
+    /** What the program sent with the owner's prompt. */
+    get told() {
+      return told;
     },
     /** What the program told the model about the tool call. */
     get results() {

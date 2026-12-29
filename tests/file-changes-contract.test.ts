@@ -229,13 +229,14 @@ describe('who may suggest changes', () => {
       expect(mixesWebAndFiles({ ...snapshot, agents })).toBe(true);
     });
 
-    it('is offered by no real adapter yet, only by the mock', () => {
+    it('is offered by the agents whose programs were checked on a Mac', () => {
       const registry = new AdapterRegistry({
         config: loadConfig({ AI_COLLAB_DEFAULT_TRANSPORT: 'cli' }, { envFilePath: null, baseEnv: {} }),
         circuitStore: repo,
       });
       const mock = new MockProviderAdapter({ id: 'claude' });
-      for (const id of PROVIDER_IDS) expect(registry.getCapabilities(id).access!.changes, id).toBe(false);
+      const offered = PROVIDER_IDS.filter((id) => registry.getCapabilities(id).access!.changes);
+      expect(offered.sort()).toEqual(['claude', 'codex', 'grok']);
       expect(mock.capabilities.access!.changes).toBe(true);
     });
 

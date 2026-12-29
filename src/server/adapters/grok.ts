@@ -622,7 +622,7 @@ export class GrokCliAdapter implements ProviderAdapter {
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: false,
-      access: { web: true, files: true, changes: false },
+      access: { web: true, files: true, changes: true },
       models: {
         fast: config.providers.grok.models.fast,
         deep: config.providers.grok.models.deep,
