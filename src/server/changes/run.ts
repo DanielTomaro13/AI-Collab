@@ -323,7 +323,7 @@ function soFar({ path: file, kind, by, findings, digest }: StoredFile): ChangedS
     by: by.map(({ agent, messageId }) => ({ agent, messageId })),
     findings: findings
       .filter((f) => f.solvedBy === null)
-      .map(({ agent, problem, digest: found }) => ({ agent, problem, before: found !== digest })),
+      .map(({ agent, problem, digest: found }) => ({ agent, problem, ...(found === digest ? {} : { earlier: true }) })),
   };
 }
 

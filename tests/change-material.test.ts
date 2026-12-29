@@ -64,7 +64,7 @@ describe('the text of project files for an agent', () => {
 
   it('does not call a problem unsolved when the file was changed after it was found', () => {
     const file = edit('a.js', 'a\n', 'b\n', ['It drops the tax.', 'It is slow.']);
-    file.findings[0]!.before = true;
+    file.findings[0]!.earlier = true;
     expect(framesOf(material({}, { asText: false, changed: [file] }).text)).toMatchObject({
       'problems that were found and are not solved yet': '- a.js: It is slow. (Grok)\n',
       'problems that were found before the file was changed again, and nobody has checked yet whether they are solved':
