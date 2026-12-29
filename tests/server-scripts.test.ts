@@ -98,16 +98,26 @@ describe('installing on a Mac', () => {
     program('sleep', 'exec /bin/sleep 0.05');
     program('npm', `echo "npm $*" >> "$STATE/calls"; if [ "$*" = "run build" ]; then mkdir -p dist/src/server; : > dist/src/server/index.js; fi`);
     program('tailscale', `cat "$STATE/tailscale" 2>/dev/null || true`);
-    // `refuse` holds how often macOS still refuses the service, `server` what the service then does.
+    // `refuse` holds how often macOS still refuses the service, `server` what the service then does,
+    // and `slow` how many seconds the old one takes to stop.
     program(
       'launchctl',
       `echo "launchctl $1$([ "$2" = -k ] && echo ' -k')" >> "$STATE/calls"
 case "$1" in
-  print) [ -f "$STATE/loaded" ] || exit 113 ;;
-  bootout) rm -f "$STATE/loaded"; if [ -f "$STATE/pid" ]; then kill "$(cat "$STATE/pid")"; rm "$STATE/pid"; fi ;;
+  print)
+    if [ -f "$STATE/stops" ]; then
+      left="$(cat "$STATE/stops")"
+      if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$STATE/stops"; else rm "$STATE/stops" "$STATE/loaded"; fi
+    fi
+    [ -f "$STATE/loaded" ] || exit 113 ;;
+  bootout) if [ -f "$STATE/slow" ]; then mv "$STATE/slow" "$STATE/stops"; else rm -f "$STATE/loaded"; fi; if [ -f "$STATE/pid" ]; then kill "$(cat "$STATE/pid")"; rm "$STATE/pid"; fi ;;
   bootstrap)
     left="$(cat "$STATE/refuse" 2>/dev/null || echo 0)"
-    if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$STATE/refuse"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+    if [ "$left" -gt 0 ] || [ -f "$STATE/loaded" ]; then
+      echo $((left - 1)) > "$STATE/refuse"
+      printf 'Bootstrap failed: 5: Input/output error\\nTry re-running the command as root for richer errors.\\n' >&2
+      exit 5
+    fi
     : > "$STATE/loaded"
     log="$(sed -n 's|.*<string>\\(.*launchd-stderr.log\\)</string>.*|\\1|p' "$3")"
     if [ -f "$STATE/server" ]; then
@@ -160,6 +170,20 @@ esac`,
     expect(plist()).toMatch(/StandardOutPath<\/key>\s*<string>\/dev\/null</);
   });
 
+  it.each([
+    ['install-launchd.sh', 'AI-Collab is running.'],
+    ['uninstall-launchd.sh', 'uninstall complete'],
+  ])('%s gives the old service the 20 seconds that macOS gives it to stop', (script, end) => {
+    serverThatAnswers();
+    run('install-launchd.sh');
+    fs.writeFileSync(stateFile('slow'), '20');
+    const { status, said } = run(script);
+    expect(status).toBe(0);
+    expect(said).toContain(end);
+    expect(said).not.toContain('Trying again');
+    expect(fs.existsSync(stateFile('stops'))).toBe(false);
+  });
+
   it('asks for the lines for the phone only while one of them is empty', () => {
     serverThatAnswers();
     const step = 'Fill in the empty lines for your phone';
@@ -174,6 +198,8 @@ esac`,
     expect(status).toBe(1);
     expect(calls().filter((call) => call === 'launchctl bootstrap')).toHaveLength(3);
     expect(said).toMatch(/not running now[\s\S]*run this again: \.\/scripts\/install-launchd\.sh/);
+    expect(said).toContain('What macOS said: Bootstrap failed: 5: Input/output error\n');
+    expect(said).not.toContain('as root');
   });
 
   it('does not say that it runs when nothing answers', () => {

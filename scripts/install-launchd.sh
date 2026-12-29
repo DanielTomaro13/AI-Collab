@@ -321,10 +321,11 @@ SERVICE_TARGET="${DOMAIN_TARGET}/${LABEL}"
 
 echo "==> Starting ${SERVICE_TARGET}..."
 launchctl bootout "${SERVICE_TARGET}" 2>/dev/null || true
-# The old one needs a moment to stop, and macOS refuses a new one until then.
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-  service_is_loaded || break
+# The old one needs a moment to stop, and macOS refuses a new one until then. After 20 s macOS ends it.
+waited=0
+while [ "${waited}" -lt 25 ] && service_is_loaded; do
   sleep 1
+  waited=$((waited + 1))
 done
 
 STARTED_BY_HAND=0
@@ -341,8 +342,9 @@ new_errors() {
 }
 
 LOADED=0
+REFUSAL=""
 for attempt in 1 2 3; do
-  if launchctl bootstrap "${DOMAIN_TARGET}" "${PLIST_PATH}"; then
+  if REFUSAL="$(launchctl bootstrap "${DOMAIN_TARGET}" "${PLIST_PATH}" 2>&1)"; then
     LOADED=1
     break
   fi
@@ -356,6 +358,8 @@ if [ "${LOADED}" -ne 1 ]; then
   echo "ERROR: macOS did not start the service, so AI-Collab is not running now." >&2
   echo "       Wait a minute and run this again: ./scripts/install-launchd.sh" >&2
   echo "       If that does not help, restart the Mac and run it once more." >&2
+  # Only the first line. The rest advises to use root, which would install it for the wrong user.
+  echo "       What macOS said: ${REFUSAL%%$'\n'*}" >&2
   exit 1
 fi
 # It starts by itself now. This only helps when macOS puts that off. With -k it would stop a start

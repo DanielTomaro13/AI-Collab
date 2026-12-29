@@ -99,9 +99,11 @@ if [ "$(uname -s)" = "Darwin" ]; then
   echo "==> Unloading ${SERVICE_TARGET}..."
   launchctl bootout "${SERVICE_TARGET}" 2>/dev/null || true
   # The server needs a moment to stop. Without this, a step that follows could still find it running.
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    launchctl print "${SERVICE_TARGET}" >/dev/null 2>&1 || break
+  # After 20 s macOS ends it.
+  waited=0
+  while [ "${waited}" -lt 25 ] && launchctl print "${SERVICE_TARGET}" >/dev/null 2>&1; do
     sleep 1
+    waited=$((waited + 1))
   done
 
   if [ -f "${PLIST_PATH}" ]; then
