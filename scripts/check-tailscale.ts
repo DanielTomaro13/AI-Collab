@@ -254,9 +254,16 @@ export function checkEnvLines(config: AppConfig, mac: MacInTailscale, addresses:
         ? 'does not have the name of this Mac, so your phone is refused'
         : null;
 
+  const hosts = line('ALLOWED_HOSTS', hostProblem, host, host !== null);
+  if (covered && config.allowedHosts.length === 0) {
+    // The installer asks for this line as well, so the value is shown.
+    hosts.summary = 'is empty. The name in AI_COLLAB_PUBLIC_URL is enough';
+    if (host !== null) hosts.detail = `Right for this Mac: ALLOWED_HOSTS=${host}`;
+  }
+
   const checks = [
     line('TAILSCALE_ALLOWED_LOGINS', loginProblem, mac.login, mac.login !== null),
-    line('ALLOWED_HOSTS', hostProblem, host, host !== null),
+    hosts,
     line('AI_COLLAB_PUBLIC_URL', urlProblem, host === null ? null : `https://${host}`, host !== null),
   ];
   const last = checks.findLast((check) => check.status !== 'pass');

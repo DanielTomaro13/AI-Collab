@@ -162,6 +162,10 @@ describe('doctor: Tailscale', () => {
   it('accepts a second account, and a name that the public address covers', async () => {
     const checks = await check({ json: privately }, { allowedHosts: [], tailscaleAllowedLogins: ['second@example.invalid', OWNER] });
     expect(Object.values(checks).every((one) => one.status === 'pass')).toBe(true);
+    expect(checks['.env ALLOWED_HOSTS']).toMatchObject({
+      summary: expect.stringContaining('is empty'),
+      detail: `Right for this Mac: ALLOWED_HOSTS=${MAC}`,
+    });
   });
 });
 
@@ -181,6 +185,8 @@ describe('doctor: the service', () => {
     ['answers', service(), true, 'pass', 'answers'],
     ['is not loaded', service({ loaded: false, state: null }), false, 'fail', './scripts/install-launchd.sh'],
     ['is still starting', service(), false, 'warn', 'is starting'],
+    ['was just restarted', service({ state: 'spawn scheduled' }), false, 'warn', 'is starting'],
+    ['was just restarted for the second time', service({ state: 'spawn scheduled', lastExitCode: '0' }), false, 'warn', 'is starting'],
     ['starts again and again', service({ state: 'spawn scheduled', lastExitCode: '1' }), false, 'fail', 'ended with code 1'],
   ] as const)('says what is wrong when it %s', (_how, found, answers, status, words) => {
     const result = checkService(found, answers);

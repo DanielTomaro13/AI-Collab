@@ -65,7 +65,9 @@ export function checkService(service: Service | null, answers: boolean): Service
       detail: 'Run: ./scripts/install-launchd.sh',
     };
   }
-  if (service.state === 'running') {
+  // Right after a restart macOS can wait a few seconds. Only an error code says that something is wrong.
+  const failed = service.lastExitCode !== null && service.lastExitCode !== '0';
+  if (service.state === 'running' || !failed) {
     return {
       name,
       status: 'warn',
@@ -76,9 +78,7 @@ export function checkService(service: Service | null, answers: boolean): Service
   return {
     name,
     status: 'fail',
-    summary:
-      'AI-Collab does not run. macOS tries to start it again and again' +
-      (service.lastExitCode && service.lastExitCode !== '0' ? `, and it ended with code ${service.lastExitCode}` : ''),
+    summary: `AI-Collab does not run. macOS tries to start it again and again, and it ended with code ${service.lastExitCode}`,
     detail: `The end of ${ERROR_LOG} says why. After you have put it right: ./scripts/install-launchd.sh`,
   };
 }
