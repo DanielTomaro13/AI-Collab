@@ -9,7 +9,7 @@ npm run doctor -- --redact   # without names and addresses, for a GitHub issue
 
 The most common problems are in a [table in the README](../README.md#when-something-is-wrong). This guide has the causes and the rarer cases.
 
-**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run)
+**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. All error codes](#15-all-error-codes)
 
 ---
 
@@ -83,7 +83,7 @@ With port 8443, the second line is `tailscale serve --bg --https=8443 http://127
 
 ## 4. The Mac cannot be reached
 
-**What you see:** the app says **Mac unreachable**, and that your Mac may be asleep or Tailscale off. You can still read the conversations that are saved on the phone.
+**What you see:** the app says **Mac unreachable**, and that your Mac may be asleep or Tailscale off. You can still read the conversations that are saved on the phone: the last 25 that you opened there. The others are marked **Only on your Mac** and open again once the Mac can be reached. Searching, archived conversations, and looking at changed files need the Mac as well.
 
 1. Wake the Mac, check that Tailscale is on, and tap **Retry**.
 2. If the Mac falls asleep too often, look at `CAFFEINATE_MODE` in `.env`:
@@ -130,7 +130,7 @@ Model names change with new versions. Grok and ChatGPT then answer with the mode
 - **"Your ChatGPT plan does not include Codex":** sign in with another account, or change the plan at OpenAI.
 - **Nothing for a few minutes, then an answer:** its program prints whole messages. It is stopped after 6 minutes without output (three times `STALL_TIMEOUT_MS`).
 - **"This version of the Codex CLI does not accept AI-Collab's safety settings":** the program is older or newer than AI-Collab expects. Update both. AI-Collab does not start it with fewer settings, because it could then reach your files.
-- **It cannot read a project folder:** that is on purpose, see the [adapters guide](adapters.md#chatgpt-the-codex-cli). Ask another agent instead.
+- **It cannot read a project folder:** that is on purpose, see the [adapters guide](adapters.md#chatgpt-the-codex-cli). Ask another agent, or switch on **Suggest file changes** for this folder: then the app sends ChatGPT the files it needs as text.
 
 ---
 
@@ -168,10 +168,10 @@ rm -r "$HOME/~"
 
 ## 8. Auto and teams
 
-- **"No agent is ready"**, or `422 PROVIDER_UNAVAILABLE`: nobody is signed in, or everybody has reached a limit. For a team, two agents have to be ready. The app and `npm run doctor` show who is ready.
+- **"No agent is ready"**, or `422 PROVIDER_UNAVAILABLE`: nobody is signed in, or everybody has reached a limit. The message box says why, and which agent is back first and when. For a team, two agents have to be ready. The app and `npm run doctor` show who is ready.
 - **Auto chooses badly or slowly:** Auto first uses rules and asks a fast model only when it is not sure. `ROUTER_LLM_ENABLED=false` switches that question off, and `ROUTER_TIMEOUT_MS` (default `8000`, from `200` to `15000`) limits how long it may take. You can always choose yourself in the menu behind **Auto**.
 - **`Ask the whole team →` is missing:** it is there only below a finished answer from a single agent, and only when at least two agents are ready.
-- **A team shows its plan and nothing happens:** it waits for you. Tap **Start**, or wait until the time runs out. To switch this off, choose **Never** under **Check the team's plan first** in the menu.
+- **A team shows its plan and nothing happens:** it waits for you. Tap **Start**, or wait until the time runs out. After **Wait for me**, or once you have changed something in the plan, there is no time limit any more and it waits for you. To switch this off, choose **Never** under **Check the team's plan first** in the menu.
 - **An agent got no part:** the task had fewer parts than agents, the agent is set to **Less**, or its subscription is nearly used up. The app names an agent that gets no part. The setting and the subscriptions are in **Who does what**.
 - **A part changed hands:** the first agent failed or was stopped, or you gave the part to somebody else.
 - **Where are the drafts of a team?** While it works, tap a bar to read that text. Afterwards everything is under **How the team did it**, below the **Team answer**.
@@ -191,7 +191,9 @@ rm -r "$HOME/~"
   ./scripts/install-launchd.sh
   ```
   Devices and keys that you removed since then stay removed. If the damaged database cannot tell, the command says so: check the devices in Settings, or run `npm run auth:revoke`.
-- **Pictures** are files in `data/attachments/` and are not part of a copy. AI-Collab keeps pictures that the restored database does not know for 7 more days, so you can undo it.
+- **Pictures and files you added** are in `data/attachments/` and are not part of a copy. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
+- **Your project folders** are never changed by going back to a copy. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text.
+- **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need four times the size of `data/ai-collab.db` for a short time) and start again.
 - **"The database file is damaged":** go back to the newest copy as above.
@@ -207,3 +209,196 @@ Every run has a record of its steps without any text of yours: times, waits, lim
 npm run trace:inspect <runId>
 npm run trace:export <runId> -- --redact   # safe to attach to a public issue
 ```
+
+---
+
+## 11. Suggested file changes
+
+How to switch them on is in the [README](../README.md#let-agents-suggest-file-changes).
+
+### Nobody suggests changes
+
+Three switches have to be on. The sheet behind the button above the prompt (**What agents can use here**) shows for each agent what is missing.
+
+| What the app says | What to do |
+| :--- | :--- |
+| "Allow it on the Mac first:", with a command | The folder is not open for changes. Run the command on the Mac, in the AI-Collab folder. |
+| "Changes: Off in Settings" | Switch on **Suggest file changes** for this agent in **Settings → Access**. **Project files** has to be on too. |
+| "Changes: Not possible with this connection" | This agent cannot do it yet, or it is set to the paid API. |
+| "To get changes, ask one AI or the team." | Answers side by side, Work It Out, and Relay only read. |
+| "“shop” is too big to copy, so …" | It has more than 20,000 files or 200 MB. Add a smaller folder inside it instead. |
+| "The Mac has no room left for a copy of “shop”, so …" | Free some space on the Mac. |
+| "“shop” cannot be found on the Mac right now, so nobody can suggest changes to it." | It was moved, or its disk is not connected. |
+| "“shop” is closed for changes, so …" or "“shop” could not be copied, so …" | Open the folder for changes, or ask again. |
+| "The Mac stopped while it wrote files to “shop”, and that is not put right yet, so …" | See [below](#the-mac-stopped-while-files-were-written). |
+| "Changes to another folder still wait in this conversation, so the agents only read “shop”." | Apply those changes or throw them away. Or use a new conversation. |
+
+### A folder cannot be added, or is not available
+
+`npm run projects` on the Mac says why.
+
+- **"Choose a single project folder, not your home folder or a folder above it."**, **"Hidden folders and Library in your home folder hold logins and app data, so agents cannot read them."**, and **"The folder holds AI-Collab's own data."** These folders stay closed on purpose. Choose another one.
+- **"The folder does not exist."**, **"This is not a folder."**, and **"The folder is now a link to another place."** Remove it from the list with `npm run projects -- remove <name>` and add it again where it is now.
+
+### A file is not in the copy
+
+The review says **"N files are not in the copy"** and lists them by reason. Agents do not see these files and cannot change them. If one has to be changed, do it yourself.
+
+| The reason | What it means |
+| :--- | :--- |
+| "Files with this name often hold passwords or keys." or "There is a password or key in it." | It stays closed on purpose. |
+| "A tool fills this folder by itself." or "It sets up the programs of the agents." | For example `node_modules`, or `.claude`. Closed on purpose too. |
+| "It is only a link to another place.", "It is not a normal file.", "It is not a text file. Pictures are an example.", or "It is too big." | Only text files up to 2 MB are copied. |
+| "Its name has characters that cannot be shown." or "Another file has nearly the same name." | Give the file another name. |
+| "The Mac could not open it." | Look at its rights in the Finder. |
+| "It was just being saved." | Ask again. |
+
+### A change did not fit
+
+- **"N changes by Claude did not fit"** in the review, or an answer that says **"… did not fit, so nothing was changed."** or **"The changes could not be used, so nothing was changed."** The files stayed as they were. Usually the text to be replaced was not in the file, or more than once, and the agent already had a second try. Ask for the change again, for one file at a time.
+- **It never fits for one file:** its name starts with a dot, or it is not in the copy. Agents cannot change such a file. Only a few names with a dot are open, for example `.gitignore`.
+- **"Claude changed too much at once: 300 files at most can wait for you. None of these changes were kept."** Ask for the work in smaller pieces.
+- **"Claude may not change files any more, so its changes were not kept."** A limit was lowered, or the folder closed, while it wrote.
+- **"The file changes of Claude could not be kept. Try again."** The log on the Mac has the kind of the problem.
+
+### A file has a warning in the review
+
+- **"Can start programs."** Programs on your Mac may run this file by themselves. Look closely, or ask another agent about it before you apply it.
+- **"Tells AIs how to work."** Agents that work in this folder later follow what it says.
+- **"Has hidden characters."** They are written out, such as `[U+202E]`. In normal text there is rarely a reason for them, so leave the file out when you do not know why they are there.
+- **"Also changed on the Mac. Both versions are joined."** Somebody changed other lines of the same file. Look at the joined version.
+
+### Applying or undoing does not work
+
+| What the app says | What it means |
+| :--- | :--- |
+| "page.html was changed on the Mac meanwhile. Nothing was written. Look again." | It is not what you looked at any more, because of somebody at the Mac or an agent. Look at the new version. |
+| "Somebody at the Mac and Claude changed the same lines of page.html." | The change cannot be joined with yours. Tap **Ask Claude to do it again**, or leave the file out. |
+| "Agents are still working. You can look already, and apply when they are done." | Wait, or stop them. |
+| "“shop” is closed for changes. Allow it on the Mac:" | Open the folder again with the command that is shown. **Undo** works all the same. |
+| "“shop” was not found on the Mac. It may have been moved, or its disk is not connected." or "“shop” cannot be read right now." | Connect the disk, or move the folder back. |
+| "Files are being written to “shop” right now." | Wait a moment. |
+| "Changes to “shop” are still waiting. Apply them or throw them away first." | One conversation can hold changes to one folder at a time. |
+| "There is not enough room on the disk of “shop”." or "The files could not be saved. The disk may be full." | Free some space. Nothing was written. |
+| "page.html was changed after that. Nothing was put back." | **Undo** would remove somebody's work, so it does nothing. The changes stay in your folder. |
+| **Undo** is gone, or `npm run projects -- undo` says "This can only be undone for 90 days." | The old texts are deleted. Use your own backup of the folder. |
+| "These changes are not there any more." or "These changes do not wait any more." | They were decided on another device, or the conversation was deleted. |
+| "Your Mac did not answer, so it is not known whether this worked." | Wait until the Mac can be reached. The card then shows what became of the changes. |
+| "The Mac could not save this. Its disk may be full." | Free some space, then look at the card and try again. |
+
+### The Mac stopped while files were written
+
+At the next start the app puts back what was half done. The card then says "The Mac stopped in the middle. Everything was put back.", and you can apply the changes again. After a stop during **Undo** it says "The Mac stopped in the middle of the undo. The changes are still in your folder.", and you can tap **Undo** again. Files that somebody changed in the meantime stay as they are, and the card names them.
+
+If the folder cannot be reached at that moment, the card says "The Mac stopped in the middle and the folder cannot be reached." Connect the disk and tap **Try again**. Until that has worked, the app says "The Mac stopped while it wrote files to “shop”. Tap Try again first.", nothing else is written to this folder, and the conversation cannot be deleted.
+
+When the folder is gone for good, end it on the Mac. This writes nothing, and it names the files that may be half done. The card then says "This was ended on the Mac.":
+
+```bash
+npm run projects -- applied
+npm run projects -- give-up <number>
+```
+
+---
+
+## 12. Files and PDFs in a message
+
+- **"… cannot be added. You can add pictures, PDFs and text files, such as .txt, .md or .csv."** Save a Word or Excel file as a PDF or a CSV first.
+- **"… is too big."** A text file can have up to 500 KB, a PDF up to 30 MB. Add only the part that matters.
+- **"… is long, so the agents only get the beginning and the end."** Of a PDF the app names the pages. Tap the file in the conversation to see what the agents got. If something is missing, split the file or paste the part that matters.
+- **"… is a file for passwords or keys, so it was not sent."** The name says so, for example `.env.txt` or `credentials.json`. Copy the part that is safe into a file with another name.
+- **"This PDF is locked. Type its password to open it."** The password stays on this device and is not saved.
+- **"No text can be read in this PDF. It may be a scan."** The app does not recognise letters in pictures. Send up to three pages as pictures, to an agent that can look at pictures. Or make the text selectable with another app first.
+- **"Pages … have no text that can be read, so the agents will not know what is there."** The rest of the PDF is sent.
+- **"… is damaged and cannot be read. Save or download it again, then add it again."**, **"… is not really a PDF, so it cannot be read."**, or **"… could not be opened. Add it again."** The file itself has a problem. Try to open it in another app first.
+- **"… takes too long to read, so it was not added."** Split the PDF, or add it on the Mac.
+- **"… is empty"**, **"… has no pages."**, or **"… does not hold text, so the agents cannot read it."** There is nothing in it that agents could read.
+- **"… could not be read here. It may be damaged, or this device needs a newer version of its software."** An iPhone or iPad needs iOS 18 or newer. Older ones can add text files and pictures.
+- **"The part of the app that reads PDFs did not load."** Check the connection to your Mac and add the PDF again, or reload the app.
+- **"Pictures and files go with your next message, not with a note."** While agents work, the message box sends a note to them. To send the files too, tap **Send when this answer is done**, or wait for the answer.
+
+---
+
+## 13. Messages for later and Try again
+
+A message for later that cannot be sent stays above the message box as "Not sent.", with the reason. **Put it back** brings the text back into the box, **Remove** throws it away.
+
+| The reason | What to do |
+| :--- | :--- |
+| "This conversation was archived." | Bring it back from the tab **Archived**, then send the message again. |
+| "The web was switched off for this conversation.", "The folder of this conversation was changed.", "File changes were switched off for this conversation." | You allowed less after you wrote it. Look at the choices above the prompt, then send it again. |
+| "The folder is not there any more.", "The folder is not open for changes any more." | See `npm run projects` on the Mac. |
+| "Claude may do less now than when you wrote this." | Its limit in **Settings → Access** was lowered. |
+| "Claude is signed out.", "Claude is not set up on this Mac." | See [section 5](#5-an-agent-has-to-sign-in-again). |
+| "Claude would cost money now." | It moved to a paid API since. Send it yourself if that is what you want. |
+| "An older backup was restored." | See [section 9](#9-backups-upgrades-and-the-database). |
+| "Something went wrong on your Mac." | Send it again. If it keeps happening, run `npm run doctor`. |
+
+- **"Another message waits here already. Change or cancel that one first."** Each conversation holds one.
+- **It was sent although I tapped Stop:** stopping an answer also ends the wait for it. Cancel the message first if you do not want it.
+- **"This message does not wait any more."** or **"This message is being sent right now."** It was sent, changed, or cancelled a moment ago.
+- **"This conversation is archived. Take it out of the archive first."** Then leave the message again.
+- **"Only something that was stopped or failed can be tried again."** The answer was finished meanwhile, for example from another device. **Change and ask again**, in the menu of your message, always works.
+- **"The question was not saved. Write it again."** The app cannot repeat what it does not have.
+- **"A picture or file of this question is no longer there. Write the question again without it."** This can happen after going back to an older copy.
+
+---
+
+## 14. Teams of your own
+
+- **"This team was changed on another device in the meantime."** Save again to keep your version, or close the sheet to keep the other one.
+- **"This team was deleted on another device."** Save again to keep it.
+- **"You already have a team called …"** Choose another name. Small and capital letters count as the same.
+- **"You can keep 30 teams."** Delete one that you do not need any more.
+- **"Your Mac is needed to save a team, and it cannot be reached. Try again later."** Teams are kept on the Mac, so that every device has them.
+- **"Changed for this conversation. The team “…” stays as you saved it."** **Change back** brings back the choices of the team.
+- **"… was changed since. This conversation keeps the earlier version."** Tap **Use the new version** if you want it here too.
+- **File changes are off after choosing a team:** a team with another folder switches them off, and no team switches them on. Do that in the conversation.
+
+---
+
+## 15. All error codes
+
+A failed answer says what went wrong in a sentence. The code is in its details, in the log, and in the answers of the [API](api-reference.md#4-error-envelope--error_codes-taxonomy).
+
+**From an agent or its company**
+
+| Code | What it means | What to do |
+| :--- | :--- | :--- |
+| `CLI_NOT_FOUND` | The agent's program was not found on the Mac. | [Section 3](#3-the-service-cannot-find-or-use-an-agents-program) |
+| `CLI_AUTH_EXPIRED` | You have to log in again. | [Section 5](#5-an-agent-has-to-sign-in-again) |
+| `CLI_SUBSCRIPTION_CAP` | The subscription is used up until the time shown. | Wait, ask another agent, or leave the message for later. |
+| `CLI_TIMEOUT_STALL`, `CLI_TIMEOUT_WALL` | It wrote nothing for too long, or needed too much time in total. | **Retry**, choose Fast, or ask for less at once. The limits are `STALL_TIMEOUT_MS` and `WALL_TIMEOUT_MS`. |
+| `CLI_EXIT_NONZERO` | The program ended with an error. | **Retry**. The details show what it said. |
+| `CLI_PARSE_ERROR` | AI-Collab could not read the reply. | **Retry**. If it keeps happening, update the program. |
+| `CLI_MODEL_UNAVAILABLE` | The model name in `.env` is not known. | [A model name is not known](#a-model-name-is-not-known) |
+| `MODEL_NO_ANSWER` | The model stopped without an answer. | **Retry**, or reword the message. |
+| `SANDBOX_ERROR` | The sandbox did not start, or a program did something it was not allowed to do. | [Section 6](#6-the-sandbox-does-not-start); then update the program. |
+| `API_KEY_MISSING`, `API_AUTH_INVALID` | The key of a paid API is missing or was refused. | Correct it in `.env` and restart. |
+| `API_RATE_LIMITED` | Too many requests at once. | Wait a moment, then **Retry**. |
+| `API_QUOTA_EXCEEDED` | The credit of the paid API is used up. | Add credit there, or ask another agent. |
+| `API_UPSTREAM_ERROR` | The company's service had a problem. | **Retry** later. |
+| `CIRCUIT_OPEN` | The agent failed several times and rests for a minute. | **Retry** after that. |
+
+**From AI-Collab**
+
+| Code | What it means | What to do |
+| :--- | :--- | :--- |
+| `PROVIDER_UNAVAILABLE` | No agent that is ready can do this. | [Section 8](#8-auto-and-teams) |
+| `BUDGET_EXCEEDED` | Your spending limit for paid APIs is reached. | Raise `MAX_RUN_COST_USD` or `MAX_DAILY_COST_USD`, or wait until tomorrow. |
+| `SECRET_DETECTED` | The text or a file seems to hold a key or password, so it was not sent. | Take it out. `SECRET_GUARD_MODE` sets what happens with such text. |
+| `CONTEXT_BUDGET_EXCEEDED` | Not in use at the moment: AI-Collab shortens older text instead. | |
+| `RUN_CONFLICT` | Agents are still working in this conversation. | Wait, stop them, or leave a message for later. |
+| `RUN_ABORTED` | The answer was stopped. | **Retry** or **Try again**. |
+| `CHANGES_OUTDATED`, `CHANGES_CLOSED`, `CHANGES_WAITING` | Suggested file changes: not as you saw them, the folder cannot be used, or others come first. | [Section 11](#11-suggested-file-changes) |
+| `VALIDATION_ERROR` | Something about the request is not right, or came too late. | The message says what. |
+| `NOT_FOUND` | The conversation, answer, or file is no longer there. | It was probably deleted on another device. |
+| `INTERNAL_ERROR` | Something went wrong on the Mac. | Look at the end of `data/logs/launchd-stderr.log`. |
+
+**From the entrance**
+
+| Code | What it means | What to do |
+| :--- | :--- | :--- |
+| `AUTH_UNPAIRED`, `AUTH_PIN_LOCKED` | This device is not connected, or its code no longer works. | [Section 7](#7-pin-lost-phone-lost-key) |
+| `TAILSCALE_USER_DENIED`, `TAILSCALE_FUNNEL_BLOCKED`, `FORBIDDEN_HOST` | The address or the Tailscale account is not allowed. | [Section 2](#2-tailscale-certificates-and-funnel) |
+| `CSRF_REJECTED` | The request came from another web page. | Open the app at its own address. |
