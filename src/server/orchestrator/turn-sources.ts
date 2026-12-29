@@ -82,24 +82,33 @@ const isRefusedWhole = (a: ToolActivity): boolean => a.kind === 'change_file' &&
  * meant to do, so another agent would take for granted that the files have them.
  */
 export function withMisfits(text: string, activity: readonly ToolActivity[] = []): string {
-  if (activity.some(isRefusedWhole)) return `${text}\n\nNone of the file changes of this answer were kept, so the files do not have them.`;
-  const files = activity.flatMap((a) => (a.kind === 'change_file' && a.outcome === 'failed' ? [a.detail ?? 'a file'] : []));
+  const named = (outcome: ToolActivity['outcome']): string[] =>
+    activity.flatMap((a) => (a.kind === 'change_file' && a.outcome === outcome ? [a.detail ?? 'a file'] : []));
+  if (activity.some(isRefusedWhole)) {
+    const earlier = named('used');
+    const still = earlier.length > 0 ? ` They still have what its earlier version changed: ${earlier.join(', ')}` : '';
+    return `${text}\n\nNone of the file changes of this answer were kept, so the files do not have them.${still}`;
+  }
+  const files = named('failed');
   if (files.length === 0) return text;
   return `${text}\n\nThe changes of this answer to these files did not fit, so the files do not have them: ${files.join(', ')}`;
 }
 
 /**
  * What a rewritten part did, and the files that did not fit before and that it left alone. That
- * nothing was kept before no longer holds once one of its changes is.
+ * nothing was kept before no longer holds once one of its changes is. Where nothing was kept now,
+ * the files that it changed before stay in the list, because those changes are still there.
  */
 export function keepMisfits(before: readonly ToolActivity[] = [], after: readonly ToolActivity[] = []): ToolActivity[] {
   const again = new Set(after.flatMap((a) => (a.kind === 'change_file' ? [a.detail] : [])));
   const kept = after.some((a) => a.kind === 'change_file' && a.outcome === 'used');
+  const refused = !kept && [...after, ...before].some(isRefusedWhole);
   return [
     ...after,
-    ...before.filter((a) =>
-      isRefusedWhole(a) ? !kept : a.kind === 'change_file' && a.outcome === 'failed' && !again.has(a.detail),
-    ),
+    ...before.filter((a) => {
+      if (a.kind !== 'change_file') return false;
+      return a.outcome === 'failed' ? !again.has(a.detail) : refused;
+    }),
   ];
 }
 

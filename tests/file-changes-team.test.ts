@@ -262,6 +262,24 @@ describe('the parts', () => {
     expect(t.of('converge').at(-1)!.prompt.includes(note)).toBe(noted);
   });
 
+  it('say what is still in the files when the changes of a revision were too much at once', async () => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = script((call) => {
+      if (call.phase === 'review' && call.agent === 'grok') return review({ criticalGap: true, gaps: ['s1: not there'] });
+      if (call.phase !== 'revision') return undefined;
+      const files = Array.from({ length: CHANGE_LIMITS.blocks + 1 }, (_, i) => newFile(call, `many/${i}.txt`, 'x'));
+      return `CART_AND_MORE\n\n${files.join('\n')}`;
+    });
+    const run = await t.start(thread.id, 'collaborate');
+    await t.finish(run.id);
+    expect([...t.service.waiting(thread.id).keys()].sort()).toEqual(['src/cart.js', 'src/total.js']);
+    const said = /CART_AND_MORE\n\nNone of the file changes .* do not have them\. They still have what .* changed: src\/cart\.js\n/;
+    expect(t.of('converge')[0]!.prompt).toMatch(said);
+    await t.retry(t.messages(run.id, 'team_converge')[0]!.id);
+    expect(t.of('converge').at(-1)!.prompt).toMatch(said);
+  });
+
   it('are the only ones that write, next to a revision', async () => {
     const t = await bootChanges();
     t.h.script = script((call) =>
