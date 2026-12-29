@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AdapterTurnRequest, ProviderHealth, ProviderId, RouteDecision, RunRecord } from '../src/shared/types.js';
+import type { AdapterEvent, AdapterTurnRequest, ProviderHealth, ProviderId, RouteDecision, RunRecord } from '../src/shared/types.js';
 import { loadConfig } from '../src/server/config.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
 import { classifyHeuristic, classifyTaskClass } from '../src/server/orchestrator/router.js';
@@ -367,6 +367,37 @@ describe('Auto routing over HTTP', () => {
       expect(routing.source).toBe('llm');
       expect(classifierRequests).toHaveLength(1);
       expect(classifierRequests[0]!.systemPrompt).toMatch(/when unsure, choose "single"/);
+    } finally {
+      await server.shutdown();
+    }
+  });
+
+  it.each([
+    [{ outcome: 'team', resolvedMode: 'parallel' }, 'parallel', 2],
+    [{ outcome: 'team', resolvedMode: 'council' }, 'council', 2],
+    [{ outcome: 'team' }, 'collaborate', 2],
+    [{ outcome: 'single', resolvedMode: 'council' }, 'parallel', 1],
+  ] as const)('works in the way that the classifier read from the question: %j', async (reply, mode, agents) => {
+    const { server, classifierRequests } = await boot();
+    const answer = { provider: 'claude', agents: ['claude', 'grok'], quality: 'fast', confidence: 0.9, taskClass: 'other', reason: 'x', ...reply };
+    for (const id of HEALTHY) {
+      const adapter = server.adapters.getAdapter(id);
+      const original = adapter.streamTurn.bind(adapter);
+      adapter.streamTurn = async function* (req): AsyncGenerator<AdapterEvent, void, void> {
+        if (!/routing classifier/i.test(req.systemPrompt)) return yield* original(req);
+        classifierRequests.push(req);
+        yield { type: 'done', fullText: JSON.stringify(answer), thinking: '', durationMs: 1 };
+      };
+    }
+    try {
+      const { run, routing } = await sendAuto(server, '请克劳德和格罗克各自单独回答，我想把两个答案放在一起比较');
+      expect(routing).toMatchObject({ source: 'llm', resolvedMode: mode });
+      expect(run.mode).toBe(mode);
+      expect(run.selectedAgents).toHaveLength(agents);
+      if (mode === 'parallel') {
+        expect(server.repo.listMessagesByRun(run.id).filter((m) => m.role === 'assistant')).toHaveLength(agents);
+      }
+      expect(classifierRequests[0]!.systemPrompt).toContain('a separate answer from each agent to compare (parallel)');
     } finally {
       await server.shutdown();
     }

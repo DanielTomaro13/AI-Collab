@@ -49,13 +49,14 @@ import { describeFirstBack, whyNotReady } from '../../shared/readiness.js';
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
 import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
-import { accessInRun, resolveTurnAccess, snapshotRunAccess } from '../access.js';
+import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { withoutAutoApi } from '../adapters/without-auto-api.js';
 import { attachmentInfo, picturesAmong } from '../attachments.js';
+import { AccessWatch, FolderLooks } from './access-watch.js';
 import { fenceFiles, fileTextLimit, hasAttachedFiles, pickFiles, type ConversationFiles } from './attached-files.js';
 import type { AppConfig } from '../config.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
@@ -187,9 +188,6 @@ import {
   withSources,
 } from './turn-sources.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
-
-/** How often a running turn is checked for access that the owner has taken away. */
-const ACCESS_CHECK_MS = 1000;
 
 const UNCONFIGURED_ERROR_CODES = new Set<string>([
   ERROR_CODES.CLI_NOT_FOUND,
@@ -649,6 +647,15 @@ function dedupeProviders(list: readonly ProviderId[]): ProviderId[] {
   return out;
 }
 
+/** Only a synthesis that a later round challenged is part of what has to be answered now. */
+function challengedSynthesis(history: {
+  critiques: readonly CouncilCritique[];
+  synthesis: { content: string; roundIndex: number } | null;
+}): string | null {
+  const { critiques, synthesis } = history;
+  return synthesis && critiques.some((c) => c.roundIndex > synthesis.roundIndex) ? synthesis.content : null;
+}
+
 function defaultRelayStepsForAgents(agents: readonly ProviderId[]): RelayStepConfig[] {
   return agents.map((agentId, idx) => ({
     agentId,
@@ -831,6 +838,7 @@ export class OrchestrationEngine {
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
   private readonly threadDeletions = new Map<string, Promise<boolean>>();
   private readonly decisionsInProgress = new Set<string>();
+  private readonly folderLooks = new FolderLooks((folder) => lookAtFolder(folder, this.config));
   private shuttingDown = false;
 
   constructor(deps: OrchestrationEngineDeps) {
@@ -1332,6 +1340,7 @@ export class OrchestrationEngine {
       return this.repo.getRun(runId) ?? existing;
     }
 
+    this.closeAbandonedWork(existing);
     if (
       existing.status === 'paused_on_error' ||
       existing.status === 'waiting_steer' ||
@@ -1357,6 +1366,24 @@ export class OrchestrationEngine {
     }
 
     return existing;
+  }
+
+  /** Closes, also on open pages, what a run left open whose end could not be stored, as on a full disk. */
+  private closeAbandonedWork(run: RunRecord): void {
+    this.eventBus.flush();
+    const { rounds, parts, messages } = this.repo.closeOpenWork(run, 'aborted');
+    const publish = (type: Parameters<ThreadEventBus['publish']>[0]['type'], payload: Record<string, unknown>) =>
+      this.eventBus.publish({ threadId: run.threadId, runId: run.id, type, payload });
+
+    for (const message of messages) publish('message.done', { message });
+    for (const part of parts) {
+      if (part.status !== 'failed') continue;
+      const { status, messageId } = part;
+      publish('team.subtask.done', { ...this.describeSubtask(part, part.owner), status, ok: false, messageId });
+    }
+    for (const { id: roundId, roundIndex, roundKind, status } of rounds) {
+      publish('round.completed', { roundId, roundIndex, roundKind, status });
+    }
   }
 
   /**
@@ -2076,6 +2103,16 @@ export class OrchestrationEngine {
       handle.pendingR2Steers.push(extraSteer);
     }
     handle.pendingR2Steers.push(...this.takePersistedNextRoundSteers(run.id, handle));
+    if (extraSteer) {
+      // Shows the note on every open page. Only now, because a queued note would be taken a second time.
+      const { messageId, content } = extraSteer;
+      this.eventBus.publish({
+        threadId: run.threadId,
+        runId: run.id,
+        type: 'steer.queued',
+        payload: { messageId, content, appliedTo: 'r2' },
+      });
+    }
 
     const rounds = this.repo.listRounds(run.id);
     const nextRoundIndex = (rounds[rounds.length - 1]?.roundIndex ?? run.currentRound) + 1;
@@ -2129,12 +2166,7 @@ export class OrchestrationEngine {
     const history = this.loadCouncilHistory(run.id);
     const r1Drafts = history.answers;
     const r2Critiques = history.critiques;
-    // Only a synthesis that a later round challenged is part of what has to be answered now.
-    const challenged = history.synthesis;
-    const previousSynthesis =
-      challenged && r2Critiques.some((c) => c.roundIndex > challenged.roundIndex)
-        ? challenged.content
-        : null;
+    const previousSynthesis = challengedSynthesis(history);
 
     if (r1Drafts.length === 0 && r2Critiques.length === 0) {
       throw new AppError({
@@ -3232,7 +3264,7 @@ export class OrchestrationEngine {
             ? (shuffled.agentToLabel[agentId] ?? agentId)
             : agentId;
         const labelsIn = (critique: CouncilCritique): string =>
-          this.critiqueLabels(handle, critique, (agentId) =>
+          this.critiqueLabels(handle.councilConfig, critique, (agentId) =>
             agentId === reviewerId ? 'you' : `your ${labelOf(agentId)}`,
           );
 
@@ -3437,7 +3469,7 @@ export class OrchestrationEngine {
       })),
       ...critiques.map((c) => ({
         id: `${c.agentId}_round${c.roundIndex}`,
-        labels: this.critiqueLabels(handle, c, (agentId) => agentId),
+        labels: this.critiqueLabels(handle.councilConfig, c, (agentId) => agentId),
         text: withSources(c.content, c.citations),
       })),
     ];
@@ -5005,11 +5037,19 @@ export class OrchestrationEngine {
       let owner = firstOwner;
       let started = Date.now();
       let outcome = await writePart(item, owner, turn, part);
-      while (part.next && !handle.abortController.signal.aborted) {
-        const { cleanText: text, message } = outcome;
-        if (text.trim()) unfinished.set(item.id, { author: owner, text, citations: message.citations });
-        owner = part.next;
-        part.next = null;
+      let askedAgain = false;
+      while (!handle.abortController.signal.aborted) {
+        if (part.next) {
+          const { cleanText: text, message } = outcome;
+          if (text.trim()) unfinished.set(item.id, { author: owner, text, citations: message.citations });
+          owner = part.next;
+          part.next = null;
+        } else if (outcome.errorCode === ERROR_CODES.ACCESS_LOWERED && !askedAgain) {
+          // The agent is ready and only has less to use now, so it writes the part with what is left.
+          askedAgain = true;
+        } else {
+          break;
+        }
         started = Date.now();
         outcome = await writePart(item, owner, turn, part);
       }
@@ -5054,11 +5094,14 @@ export class OrchestrationEngine {
         ...inputsFor(index),
       });
       results[index] = result;
+      if (!result.ok) failedWriters.add(result.item.owner);
       return result;
     };
 
     const reassigned = new Set<number>();
     const failedAgents = new Set<ProviderId>(failedPlanners);
+    /** Everybody whose part did not come to its end, whoever has that part now. */
+    const failedWriters = new Set<ProviderId>();
     /** The lead takes a failed part over, unless others are to do more of the work. */
     const pickReplacement = (able: readonly ProviderId[], index: number): ProviderId | undefined => {
       const access = this.teamAccess(handle, able);
@@ -5119,6 +5162,19 @@ export class OrchestrationEngine {
     if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
 
     const deliverable = () => results.filter((r): r is SpecialistResult => r !== null && r.ok);
+    // While nothing is written, the team does not give up before everybody was asked.
+    while (deliverable().length === 0 && !handle.abortController.signal.aborted) {
+      const index = Math.max(0, results.findIndex((_, i) => !reassigned.has(i)));
+      const from = results[index]?.item.owner;
+      const unasked = participants.filter((id) => !failedWriters.has(id));
+      const able = unasked.filter((id) => !failedAgents.has(id));
+      const target = pickReplacement(able.length > 0 ? able : unasked, index);
+      if (!from || !target) break;
+      await reassign(index, from, target);
+    }
+
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
+
     const survivors = deliverable();
     if (survivors.length > 0 && survivors.length < results.length) {
       handle.degraded = true;
@@ -5138,9 +5194,11 @@ export class OrchestrationEngine {
     this.closeTeamRound(handle, specRound, completedSpecialists.length > 0 ? 'completed' : 'failed');
 
     if (completedSpecialists.length === 0) {
+      const ends = results.map((r) => this.repo.getMessage(r?.item.messageId ?? ''));
+      const isLowered = ends.every((end) => end?.errorCode === ERROR_CODES.ACCESS_LOWERED);
       await this.finalizeRunAndPostProcess(handle, 'failed', {
-        errorCode: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        errorMessage: 'None of the agents could do its part.',
+        errorCode: isLowered ? ERROR_CODES.ACCESS_LOWERED : ERROR_CODES.PROVIDER_UNAVAILABLE,
+        errorMessage: (isLowered && ends[0]?.errorDetail) || 'None of the agents could do its part.',
       });
       return;
     }
@@ -5917,22 +5975,12 @@ export class OrchestrationEngine {
     let thought = '';
     const whole: FileRef[] = [];
     let changesKept = false;
-    /** What the agent's program can open and search while it runs. */
-    let using: TurnAccess | undefined;
-    let accessLowered = false;
-    const accessCheck = setInterval(() => {
-      // A turn that waits for its place is asked again before it starts.
-      if (!using || waitsForPlace || waitsSince !== null || msgController.signal.aborted) return;
-      try {
-        const now = this.turnAccess(opts.runId, opts.agentId, false, copy?.dir).access;
-        accessLowered = Boolean((using.projectDir && !now?.projectDir) || (using.web && !now?.web));
-      } catch {
-        return; // The database is closed when the app stops, and then the turn ends anyway.
-      }
-      // A program keeps what it was started with, so it can only be ended.
-      if (accessLowered) msgController.abort();
-    }, ACCESS_CHECK_MS);
-    accessCheck.unref();
+    const watch = new AccessWatch({
+      settings: () => this.allowedNow(opts.runId, opts.agentId),
+      isWaiting: () => waitsForPlace || waitsSince !== null,
+      looks: this.folderLooks,
+      turn: msgController,
+    });
 
     const adapterSpan = opts.tracer.startSpan('adapter.spawn', {
       kind: 'client',
@@ -6086,7 +6134,7 @@ export class OrchestrationEngine {
             let outOfDate = false;
             let used: TokenUsage = {};
             const trailers = hidesTrailers ? new TrailerFilter() : null;
-            using = access;
+            watch.use(access);
             const send = (kind: 'content' | 'thinking', text: string) =>
               this.eventBus.bufferDelta({
                 threadId: opts.threadId,
@@ -6117,6 +6165,7 @@ export class OrchestrationEngine {
               if (ev.type === 'init') {
                 // Whoever answers over the API was not told how to change files.
                 cameFromApi = ev.transport === 'api';
+                if (cameFromApi) watch.use(undefined);
               } else if (ev.type === 'thinking_delta') {
                 if (ev.text) {
                   const text = mayThink.push(ev.text);
@@ -6181,7 +6230,7 @@ export class OrchestrationEngine {
                   usage[rounds] = used;
                 }
                 ended = true;
-                using = undefined;
+                watch.use(undefined);
                 if (!turn) succeeded = true;
               } else if (ev.type === 'error') {
                 errorCode = ev.code;
@@ -6191,7 +6240,7 @@ export class OrchestrationEngine {
               }
             }
 
-            using = undefined;
+            watch.use(undefined);
             if (outOfDate) continue;
             if (!turn) {
               whole.push(...(material && !cameFromApi ? material.whole : []));
@@ -6245,14 +6294,17 @@ export class OrchestrationEngine {
         errorMessage = err instanceof Error ? err.message : String(err);
       }
     } finally {
-      clearInterval(accessCheck);
+      watch.stop();
       opts.signal.removeEventListener('abort', onParentAbort);
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
-    if (accessLowered) {
+    if (watch.taken) {
       succeeded = false;
       errorCode = ERROR_CODES.ACCESS_LOWERED;
-      errorMessage = `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using is no longer allowed.`;
+      errorMessage =
+        watch.taken === 'folder_away'
+          ? 'The project folder cannot be found right now.'
+          : `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using was switched off or is not there any more.`;
       retryable = true;
     }
 
@@ -6311,7 +6363,7 @@ export class OrchestrationEngine {
       this.publishProviderHealth(opts);
     }
 
-    if (msgController.signal.aborted && !succeeded && !accessLowered) {
+    if (msgController.signal.aborted && !succeeded && !watch.taken) {
       const finalized =
         this.repo.finalizeMessage(opts.message.id, {
           status: 'aborted',
@@ -6579,6 +6631,16 @@ export class OrchestrationEngine {
     return Boolean(access?.projectDir || access?.changes || access?.text);
   }
 
+  /** What an agent that is at work may still use by the owner's settings of now, and where its folder is. */
+  private allowedNow(runId: string, agent: ProviderId): { access: TurnAccess | undefined; folder: string | null } {
+    const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    const { repo, adapters, config } = this;
+    return {
+      access: resolveTurnAccess({ repo, adapters, config, snapshot, agent, copyDir: COPY_TO_COME, settingsOnly: true }),
+      folder: (snapshot?.projectId && repo.getProject(snapshot.projectId)?.path) || null,
+    };
+  }
+
   /** What the agent may use on the turn that starts now, checked against the owner's current limits. */
   private turnAccess(
     runId: string,
@@ -6821,13 +6883,11 @@ export class OrchestrationEngine {
 
   /** The `labels` attribute for a critique's block; empty when its author used real names. */
   private critiqueLabels(
-    handle: ActiveRunHandle,
+    { anonymizePeers }: CouncilConfig,
     critique: CouncilCritique,
     nameOf: (agentId: ProviderId) => string,
   ): string {
-    return handle.councilConfig.anonymizePeers
-      ? describeProposalLabels(critique.labelToAgent, nameOf)
-      : '';
+    return anonymizePeers ? describeProposalLabels(critique.labelToAgent, nameOf) : '';
   }
 
   /**
@@ -6898,8 +6958,11 @@ export class OrchestrationEngine {
     return prompt;
   }
 
-  /** Rebuilds a Council run's rounds from its stored messages, newest attempt per card. */
-  private loadCouncilHistory(runId: string): {
+  /**
+   * Rebuilds a Council run's rounds from its stored messages, newest attempt per card. With `before`
+   * only the rounds that came before that one.
+   */
+  private loadCouncilHistory(runId: string, before = Infinity): {
     answers: PeerDraftInput[];
     critiques: CouncilCritique[];
     synthesis: { content: string; roundIndex: number } | null;
@@ -6913,6 +6976,7 @@ export class OrchestrationEngine {
     for (const m of this.repo.listMessagesByRun(runId)) {
       if (m.role !== 'assistant' || !m.agentId) continue;
       const round = m.roundId ? rounds.get(m.roundId) : undefined;
+      if (round && round.roundIndex >= before) continue;
       const key = `${m.roundId}:${m.agentId}`;
       if (m.kind === 'critique') critiqueAttempts.set(key, (critiqueAttempts.get(key) ?? 0) + 1);
       if (m.status !== 'completed' || m.content.trim().length === 0) continue;
@@ -7104,12 +7168,18 @@ export class OrchestrationEngine {
     }
 
     if (existing.kind === 'synthesis' && existing.agentId) {
-      const { answers, critiques } = this.loadCouncilHistory(run.id);
+      const history = this.loadCouncilHistory(run.id, round?.roundIndex);
+      const { answers, critiques } = history;
+      const previousSynthesis = challengedSynthesis(history);
       const participants = dedupeProviders([...answers, ...critiques].map((d) => d.agentId));
       const synthesisNonce = generateNonce();
       const blocks = [
-        ...answers.map((d) => ({ ...d, id: `${d.agentId}_round1` })),
-        ...critiques.map((c) => ({ ...c, id: `${c.agentId}_round${c.roundIndex}` })),
+        ...answers.map((d) => ({ ...d, id: `${d.agentId}_round1`, labels: '' })),
+        ...critiques.map((c) => ({
+          ...c,
+          id: `${c.agentId}_round${c.roundIndex}`,
+          labels: this.critiqueLabels(councilConfig, c, (agentId) => agentId),
+        })),
       ];
       const talliedRound = Math.max(2, ...critiques.map((c) => c.roundIndex));
       const tally = buildCritiqueTally(
@@ -7123,14 +7193,24 @@ export class OrchestrationEngine {
             lens: councilConfig.lens,
             nonce: synthesisNonce,
             participants,
+            hasPreviousSynthesis: previousSynthesis !== null,
+            anonymizePeers: councilConfig.anonymizePeers,
           }),
           synthesisNonce,
         ),
         prompt: this.buildSharedPrompt(notes, thread, synthesisNonce, {
           readers: [existing.agentId],
-          texts: blocks.map((b) => withSources(b.content, b.citations)),
+          texts: [
+            ...blocks.map((b) => withSources(b.content, b.citations)),
+            ...(previousSynthesis ? [previousSynthesis] : []),
+          ],
           fence: (texts) =>
-            texts.map((text, i) => fencePeerOutput(blocks[i]!.id, synthesisNonce, text)),
+            texts.map((text, i) => {
+              const block = blocks[i];
+              return block
+                ? fencePeerOutput(block.id, synthesisNonce, text, block.labels)
+                : fenceWithNonce('previous_synthesis', synthesisNonce, text);
+            }),
           after: [formatTallyBlock(tally, talliedRound, synthesisNonce)],
         }),
         sources: uniteCitations(...blocks.map((b) => b.citations)),

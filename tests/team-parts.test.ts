@@ -145,6 +145,65 @@ describe('a planner that cannot be reached', () => {
   });
 });
 
+describe('parts that nobody has written yet', () => {
+  const one = [part('s1', 'All of it', 'claude')];
+  const both = [part('s1', 'Budget', 'claude'), part('s2', 'Food', 'claude')];
+  const split = [part('s1', 'Budget', 'claude'), part('s2', 'Food', 'grok')];
+  const lost = (t: Engine, runId: string) => t.messages(runId, 'subtask').map((m) => [m.agentId, m.status]);
+
+  it.each([
+    { name: 'one part', subtasks: one, agents: ['claude', 'grok'], failing: ['claude'], taker: 'grok' },
+    { name: 'two parts of one agent', subtasks: both, agents: ['claude', 'grok'], failing: ['claude'], taker: 'grok' },
+    { name: 'parts of two agents', subtasks: split, agents: ['claude', 'grok', 'codex'], failing: ['claude', 'grok'], taker: 'codex' },
+    { name: 'one part, with only the last one ready', subtasks: one, agents: FOUR, failing: ['claude', 'antigravity', 'grok'], taker: 'codex' },
+  ] as const)('go to an agent that was not asked: $name', async ({ subtasks, agents, failing, taker }) => {
+    const t = await bootEngine();
+    answersPlan(t, planWith(...subtasks));
+    t.h.fail = ({ phase, agent }) => phase === 'subtask' && (failing as readonly ProviderId[]).includes(agent);
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: [...agents] })).id);
+    expect(run).toMatchObject({ status: 'completed_degraded', artifactMd: 'MERGED ANSWER', errorMessage: null });
+    expect(new Set(Object.values(owners(t, run.id)))).toEqual(new Set([taker]));
+    expect(t.of('converge')).toHaveLength(1);
+    // Nobody is asked for a second part after a failure.
+    const tries = lost(t, run.id).filter(([, status]) => status === 'error');
+    expect(tries).toHaveLength(Math.max(subtasks.length, failing.length));
+  });
+
+  it('end the run when really nobody could write one, and each agent is asked once', async () => {
+    const t = await bootEngine();
+    answersPlan(t, planWith(...split));
+    t.h.fail = ({ phase }) => phase === 'subtask';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: FOUR })).id);
+    expect(run).toMatchObject({ status: 'failed', errorMessage: 'None of the agents could do its part.' });
+    expect(t.of('subtask').map((c) => c.agent).sort()).toEqual([...FOUR].sort());
+  });
+
+  it('go to the agent that could not make the plan, when no other is left', async () => {
+    const t = await bootEngine();
+    t.h.script = ({ phase }) => (phase === 'plan' ? planWith(part('s1', 'All of it', 'grok')) : undefined);
+    t.h.fail = ({ phase, agent }) => (phase === 'plan' ? agent === 'claude' : phase === 'subtask' && agent === 'grok');
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: ['claude', 'grok'] })).id);
+    expect(run.status).toBe('completed_degraded');
+    expect(owners(t, run.id)).toEqual({ 'All of it': 'claude' });
+  });
+
+  it('are not handed on once the run is stopped', async () => {
+    const t = await bootEngine();
+    answersPlan(t, planWith(...one));
+    let runId = '';
+    t.h.fail = ({ phase, agent }) => phase === 'subtask' && agent === 'claude';
+    t.h.before = ({ phase, agent }) => {
+      if (phase !== 'subtask' || agent !== 'antigravity') return;
+      void t.server.engine.stopRun(runId);
+      return new Promise(() => {});
+    };
+    const run = await t.start(t.thread().id, 'collaborate', { selectedAgents: ['antigravity', 'claude', 'codex'] });
+    runId = run.id;
+    expect((await t.finish(runId)).status).toBe('aborted');
+    expect(t.of('subtask').map((c) => c.agent)).toEqual(['claude', 'antigravity']);
+  });
+});
+
 describe('how much each agent should do', () => {
   const setShares = (t: Engine, shares: Partial<Record<ProviderId, WorkShare>>) => {
     for (const [id, share] of Object.entries(shares)) t.server.repo.setWorkShare(id as ProviderId, share);

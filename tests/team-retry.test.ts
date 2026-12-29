@@ -386,6 +386,27 @@ describe('retry in the other modes', () => {
     ]);
   });
 
+  it.each([true, false])('asks a moderator the same again, also after one more round (hidden names: %s)', async (anonymizePeers) => {
+    const t = await bootEngine();
+    let n = 0;
+    t.h.script = ({ phase }) => (phase === 'synthesis' ? `SYNTHESIS_${(n += 1)}` : undefined);
+    const run = await t.start(t.openThread().id, 'council', { councilConfig: { anonymizePeers } });
+    await t.finish(run.id);
+    await t.server.engine.runAnotherRound(run.id);
+    await t.finish(run.id);
+    const asked = t.of('synthesis');
+    const cards = t.messages(run.id, 'synthesis');
+    expect(asked).toHaveLength(2);
+    expect(asked[0]!.prompt.includes('labels="')).toBe(anonymizePeers);
+    expect(asked[1]!.prompt).toContain('SYNTHESIS_1');
+
+    // The later one first, because it answers what the first one said.
+    for (const i of [1, 0]) {
+      expect((await t.retry(cards[i]!.id)).message?.status).toBe('completed');
+      sameTurn(asked[i]!, t.of('synthesis').at(-1)!);
+    }
+  });
+
   it.each([
     ['interrupted', 'completed'],
     ['aborted', 'completed'],

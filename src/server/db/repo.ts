@@ -1506,7 +1506,8 @@ export class Repository {
    * Transitions any prior-boot non-terminal runs (`queued`, `running`, `waiting_steer`)
    * to `interrupted`, marks their in-flight rounds and streaming messages `interrupted`
    * (preserving partial text), and appends `run.interrupted` events atomically. A run that had
-   * ended and only repeated one step goes back to how it ended.
+   * ended and only repeated one step goes back to how it ended. Messages that stayed open in a run
+   * that has ended are closed as well; the run keeps how it ended.
    */
   reconcileStaleRunsOnBoot(currentBootId: string): ReconcileBootResult {
     return this.db.transaction(() => {
@@ -1521,6 +1522,8 @@ export class Repository {
       const interruptedRuns: RunRecord[] = [];
       const interruptedMessageIds: string[] = [];
       const appendedEvents: ThreadSSEEvent[] = [];
+      const closeOpenWork = (run: Pick<RunRecord, 'id' | 'threadId'>, hasEnded: boolean): string[] =>
+        this.closeOpenWork(run, 'interrupted', hasEnded).messages.map(({ id }) => id);
 
       for (const row of staleRows) {
         const end = this.endBeforeRepeatedStep(row.id) ?? {
@@ -1544,45 +1547,7 @@ export class Repository {
           row.id,
         );
 
-        this.db.run(
-          `UPDATE run_rounds
-           SET status = 'interrupted', finished_at = ?
-           WHERE run_id = ? AND status IN ('pending', 'running')`,
-          now,
-          row.id,
-        );
-
-        this.db.run(
-          `UPDATE work_items
-           SET status = CASE status WHEN 'pending' THEN 'skipped' ELSE 'failed' END, updated_at = ?
-           WHERE run_id = ? AND status IN ('pending', 'running', 'reassigned')`,
-          now,
-          row.id,
-        );
-
-        const streamingMsgs = this.db.all<{ id: string }>(
-          `SELECT id FROM messages WHERE run_id = ? AND status = 'streaming'`,
-          row.id,
-        );
-        for (const msg of streamingMsgs) {
-          interruptedMessageIds.push(msg.id);
-        }
-
-        if (streamingMsgs.length > 0) {
-          // Nobody measured these answers, so they took until the last event of the run.
-          this.db.run(
-            `UPDATE messages
-             SET status = 'interrupted', updated_at = ?,
-               latency_ms = CASE WHEN queued_at IS NULL OR got_place_at IS NOT NULL THEN
-                 max(0, (SELECT max(created_at) FROM run_events WHERE thread_id = ? AND run_id = ?)
-                   - coalesce(got_place_at, created_at)) END
-             WHERE run_id = ? AND status = 'streaming'`,
-            now,
-            row.thread_id,
-            row.id,
-            row.id,
-          );
-        }
+        interruptedMessageIds.push(...closeOpenWork({ id: row.id, threadId: row.thread_id }, false));
 
         const event = this.appendEvent({
           threadId: row.thread_id,
@@ -1601,7 +1566,77 @@ export class Repository {
         interruptedRuns.push(this.getRun(row.id)!);
       }
 
+      // The end of a message can be missing although its run has ended, as after a full disk.
+      const leftOpen = this.db.all<{ id: string; threadId: string }>(
+        `SELECT DISTINCT r.id, r.thread_id AS threadId
+         FROM messages m JOIN runs r ON r.id = m.run_id
+         WHERE m.status = 'streaming' AND (r.server_boot_id IS NULL OR r.server_boot_id != ?)`,
+        currentBootId,
+      );
+      for (const run of leftOpen) interruptedMessageIds.push(...closeOpenWork(run, true));
+
       return { interruptedRuns, interruptedMessageIds, appendedEvents };
+    });
+  }
+
+  /**
+   * Closes what is still open in a run that nobody works on any more: its rounds, the parts of a
+   * team, and the messages that were being written, which keep the text they have. Returns what it
+   * closed.
+   */
+  closeOpenWork(
+    run: Pick<RunRecord, 'id' | 'threadId'>,
+    status: 'interrupted' | 'aborted',
+    hasEnded = false,
+  ): { rounds: RunRoundRecord[]; parts: WorkItemRecord[]; messages: MessageRecord[] } {
+    return this.db.transaction(() => {
+      const now = Date.now();
+      const rounds = this.listRounds(run.id).filter((r) => r.status === 'pending' || r.status === 'running');
+      const parts = this.listWorkItemsByRun(run.id).filter(
+        (item) => item.status === 'pending' || item.status === 'running' || item.status === 'reassigned',
+      );
+      const messages = this.listMessagesByRun(run.id).filter((m) => m.status === 'streaming');
+
+      this.db.run(
+        `UPDATE run_rounds
+         SET status = ?, finished_at = ?
+         WHERE run_id = ? AND status IN ('pending', 'running')`,
+        status,
+        now,
+        run.id,
+      );
+      this.db.run(
+        `UPDATE work_items
+         SET status = CASE status WHEN 'pending' THEN 'skipped' ELSE 'failed' END, updated_at = ?
+         WHERE run_id = ? AND status IN ('pending', 'running', 'reassigned')`,
+        now,
+        run.id,
+      );
+      if (messages.length > 0) {
+        // Nobody measured these answers, so they took until the last event of the run. A run that has
+        // ended may have events from long after, so there they took until they were last written to.
+        this.db.run(
+          `UPDATE messages
+           SET status = ?, updated_at = ?,
+             latency_ms = CASE WHEN queued_at IS NULL OR got_place_at IS NOT NULL THEN
+               max(0, CASE WHEN ? THEN updated_at
+                 ELSE (SELECT max(created_at) FROM run_events WHERE thread_id = ? AND run_id = ?) END
+                 - coalesce(got_place_at, created_at)) END
+           WHERE run_id = ? AND status = 'streaming'`,
+          status,
+          now,
+          hasEnded ? 1 : 0,
+          run.threadId,
+          run.id,
+          run.id,
+        );
+      }
+
+      return {
+        rounds: rounds.map((r) => this.getRound(r.id)!),
+        parts: parts.map((item) => this.getWorkItem(item.id)!),
+        messages: messages.map((m) => this.getMessage(m.id)!),
+      };
     });
   }
 

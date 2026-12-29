@@ -9,10 +9,10 @@ import type {
   RelayStepConfig,
   RunRecord,
 } from '../../shared/types.js';
-import type { RunAccessSnapshot } from '../../shared/access.js';
+import type { AccessOverview, RunAccessSnapshot } from '../../shared/access.js';
 import { coverMissingSteps, readRunTeam, type ThreadTeam } from '../../shared/saved-teams.js';
 import { isTextFile } from '../../shared/text-files.js';
-import { readRunAccess } from './access.js';
+import { describeAccessLeft } from './access.js';
 import { listAvailableAgents, readRunRouteDecision, runModeToIntent, type ComposerIntent } from './format.js';
 import { intentOf } from './saved-teams.js';
 
@@ -88,11 +88,15 @@ function sameSteps(a: readonly RelayStepConfig[], b: readonly RelayStepConfig[])
   return words(a) === words(b);
 }
 
-export function describeTryAgain(run: RunRecord, messages: readonly MessageRecord[]): string {
+export function describeTryAgain(
+  run: RunRecord,
+  messages: readonly MessageRecord[],
+  overview: AccessOverview | null = null,
+): string {
   const goesOn =
     run.mode === 'relay' && messages.some((m) => m.kind === 'relay_step' && m.status === 'completed');
   // What the conversation has switched on now is meant for the next question, not for this one.
-  const used = readRunAccess(run);
+  const used = describeAccessLeft(run, choicesOfRun(run).agents, overview);
   return goesOn
     ? `Finished steps stay. The Relay goes on after them${used ? `, with the same choices (${used})` : ''}.`
     : `Starts from the beginning, with the same question, agents and choices${used ? ` (${used})` : ''}.`;

@@ -299,10 +299,23 @@ describe('reading what agents ask and answer', () => {
     const json = JSON.stringify(notes);
     expect(extractTeamNotes(`The texts are below.\n\n${json}\n`)).toEqual({ cleanText: 'The texts are below.', notes });
     expect(extractTeamNotes(`The texts are below.\n\n\`\`\`json\n${json}\n\`\`\``)).toEqual({ cleanText: 'The texts are below.', notes });
+    // The question can be left empty, and its reader can be named as people do.
+    const lists = { decisions: ['500 euros'], assumptions: ['60 guests'] };
+    for (const question of [null, '', {}, { to: null, question: null }, { to: 'grok', question: '' }]) {
+      const text = `Text\n\n\`\`\`json\n${JSON.stringify({ ...lists, question })}\n\`\`\``;
+      expect(extractTeamNotes(text), text).toEqual({ cleanText: 'Text', notes: lists });
+    }
+    for (const [to, id] of [['ChatGPT', 'codex'], ['Grok', 'grok']]) {
+      const text = `Text\n\n${JSON.stringify({ decisions: ['500 euros'], question: { to, question: 'How many guests?' } })}`;
+      expect(extractTeamNotes(text)).toEqual({
+        cleanText: 'Text',
+        notes: { decisions: ['500 euros'], assumptions: [], question: { to: id, question: 'How many guests?' } },
+      });
+    }
     // Work, not notes: something follows, another field, a single field, or more than notes can hold.
     const record = 'The record:\n\n{"decisions":[{"id":1,"text":"Use SQLite"}],"assumptions":[{"id":2,"text":"One user"}]}';
     const long = `The record:\n\n${JSON.stringify({ decisions: Array.from({ length: 8 }, (_, i) => `${i} ${'x'.repeat(400)}`), assumptions: ['One user'] })}`;
-    for (const work of [record, long, `${json}\n\nUse this file.`, 'Text\n\n{"decisions":["A"],"assumptions":[],"owner":"Kim"}', 'Text\n\n{"question":"Why?"}']) {
+    for (const work of [record, long, `${json}\n\nUse this file.`, 'Text\n\n{"decisions":["A"],"assumptions":[],"owner":"Kim"}', 'Text\n\n{"question":"Why?"}', 'Text\n\n{"decisions":["A"],"question":"Why?"}', 'Text\n\n{"decisions":["A"],"question":{"to":"Kim","question":"Why?"}}']) {
       expect(extractTeamNotes(work), work).toEqual({ cleanText: work, notes: null });
     }
   });

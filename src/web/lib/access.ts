@@ -139,6 +139,32 @@ export function readRunAccess(run: RunRecord): string | null {
   );
 }
 
+/** What of that the agents of a run may still use, by the limits and folders of now. */
+export function describeAccessLeft(
+  run: RunRecord,
+  agents: ProviderId[],
+  overview: AccessOverview | null,
+): string | null {
+  const had = readRunAccess(run);
+  if (!had || !overview) return had;
+  const { web, projectId, changes } = run.configSnapshot.access as Partial<RunAccessSnapshot>;
+  const choices: ConversationChoices = {
+    ...NEW_CONVERSATION,
+    webAccess: Boolean(web),
+    workspaceId: projectId ?? null,
+    changeFiles: changes === true,
+  };
+  const states = describeAgentAccess(overview, agents, choices);
+  const left: ConversationChoices = {
+    ...choices,
+    webAccess: states.some((state) => state.web === null),
+    workspaceId: states.some((state) => state.files === null) ? choices.workspaceId : null,
+    changeFiles: states.some((state) => state.changes === null),
+  };
+  if (!left.webAccess && !left.workspaceId) return null;
+  return describeChoices(left, findProject(overview, left.workspaceId));
+}
+
 export interface SafeLink {
   href: string;
   host: string;

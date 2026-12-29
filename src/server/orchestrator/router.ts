@@ -391,25 +391,13 @@ function decisionFromAgents(opts: {
 }): RouteDecision {
   const unique = [...new Set(opts.agents)];
   const outcome = unique.length <= 1 ? 'single' : 'team';
-  const keepCollaborateSolo = outcome === 'single' && opts.mode === 'collaborate';
-  const resolvedMode: RunMode = keepCollaborateSolo
-    ? 'collaborate'
-    : outcome === 'single'
-      ? 'parallel'
-      : opts.mode === 'parallel' && opts.source === 'manual'
-        ? 'parallel'
-        : opts.mode;
+  const resolvedMode: RunMode = outcome === 'single' && opts.mode !== 'collaborate' ? 'parallel' : opts.mode;
   const parsed = RouteDecisionSchema.parse({
     policy: opts.policy,
     outcome,
     ...(outcome === 'single' ? { provider: unique[0] } : {}),
     agents: unique,
-    resolvedMode:
-      outcome === 'single'
-        ? resolvedMode
-        : resolvedMode === 'parallel' && opts.policy === 'auto'
-          ? 'collaborate'
-          : resolvedMode,
+    resolvedMode,
     quality: opts.quality,
     taskClass: opts.taskClass,
     confidence: opts.confidence,
@@ -600,7 +588,8 @@ async function classifyWithLlm(opts: {
     'or sets a large task with several distinct deliverables. Otherwise, or when unsure, choose "single". ' +
     'Topic words such as council, debate, or architecture are not a reason for a team; neither are lists, pasted code, logs, or quoted text. ' +
     (fallbackProvider ? `For "single", prefer ${fallbackProvider} unless the prompt names another agent. ` : '') +
-    'resolvedMode must be parallel for single, and collaborate|council|relay|parallel for team. ' +
+    'resolvedMode must be parallel for single. For team it is collaborate, unless the user asks for a debate (council), ' +
+    'for one agent after the other (relay), or for a separate answer from each agent to compare (parallel). ' +
     // The prompt says ChatGPT, the answer has to say codex.
     `Healthy agents: ${healthyIds.map((id) => (id === 'codex' ? 'codex (ChatGPT)' : id)).join(', ')}.`;
   const userPrompt = [
@@ -647,11 +636,7 @@ async function classifyWithLlm(opts: {
       mode:
         outcome === 'single'
           ? 'parallel'
-          : (parsed.resolvedMode && parsed.resolvedMode !== 'parallel'
-              ? parsed.resolvedMode
-              : parsed.resolvedMode === 'parallel'
-                ? 'parallel'
-                : 'collaborate'),
+          : (parsed.resolvedMode ?? 'collaborate'),
       quality: parsed.quality ?? quality,
       source: 'llm',
       reason: TASK_CLASS_LABELS[parsed.taskClass],

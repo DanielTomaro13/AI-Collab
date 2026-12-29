@@ -34,6 +34,35 @@ function contains(parent: string, child: string): boolean {
   return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
 }
 
+/** Folders that agents never get, with the home folder first. */
+const closedPlaces = (config: AccessConfig, homeDir: string): string[] => [
+  homeDir,
+  config.dataDir,
+  config.sandboxDir,
+  copiesDirFor(config.sandboxDir),
+];
+
+/** The rule behind the looks below. `real` and `places` are paths as they are on the disk. */
+function placeProblem(canonicalPath: string, stat: fs.Stats, real: string, places: readonly string[]): string | null {
+  if (stat.isSymbolicLink() || real !== canonicalPath) return 'The folder is now a link to another place.';
+  if (!stat.isDirectory()) return 'This is not a folder.';
+
+  const [home = '', ...ownPlaces] = places;
+  if (contains(canonicalPath, home)) return 'Choose a single project folder, not your home folder or a folder above it.';
+  if (contains(home, canonicalPath)) {
+    const top = path.relative(home, canonicalPath).split(path.sep)[0] ?? '';
+    if (top.startsWith('.') || top === 'Library') {
+      return 'Hidden folders and Library in your home folder hold logins and app data, so agents cannot read them.';
+    }
+  }
+  for (const own of ownPlaces) {
+    if (contains(canonicalPath, own) || contains(own, canonicalPath)) {
+      return "The folder holds AI-Collab's own data.";
+    }
+  }
+  return null;
+}
+
 /**
  * Why agents may not read a folder, or null when they may.
  * Checked when a folder is registered and again before every turn, because a folder can be
@@ -50,25 +79,29 @@ export function projectPathProblem(
   } catch {
     return 'The folder does not exist.';
   }
-  if (stat.isSymbolicLink() || realPath(canonicalPath) !== canonicalPath) {
-    return 'The folder is now a link to another place.';
-  }
-  if (!stat.isDirectory()) return 'This is not a folder.';
+  return placeProblem(canonicalPath, stat, realPath(canonicalPath), closedPlaces(config, homeDir).map(realPath));
+}
 
-  const home = realPath(homeDir);
-  if (contains(canonicalPath, home)) return 'Choose a single project folder, not your home folder or a folder above it.';
-  if (contains(home, canonicalPath)) {
-    const top = path.relative(home, canonicalPath).split(path.sep)[0] ?? '';
-    if (top.startsWith('.') || top === 'Library') {
-      return 'Hidden folders and Library in your home folder hold logins and app data, so agents cannot read them.';
+/** `away`: it cannot be reached now, and may be back in a moment. `closed`: agents may not read what is there now. */
+export type FolderState = 'open' | 'away' | 'closed';
+
+/** The same look while a turn is going on. Nothing else waits for it, also when the disk does not answer. Never rejects. */
+export async function lookAtFolder(
+  canonicalPath: string,
+  config: AccessConfig,
+  homeDir: string = os.homedir(),
+): Promise<FolderState> {
+  try {
+    const stat = await fs.promises.lstat(canonicalPath);
+    const real = await fs.promises.realpath(canonicalPath);
+    const places: string[] = [];
+    for (const place of closedPlaces(config, homeDir)) {
+      places.push(await fs.promises.realpath(place).catch(() => path.resolve(place)));
     }
+    return placeProblem(canonicalPath, stat, real, places) === null ? 'open' : 'closed';
+  } catch {
+    return 'away';
   }
-  for (const own of [config.dataDir, config.sandboxDir, copiesDirFor(config.sandboxDir)].map(realPath)) {
-    if (contains(canonicalPath, own) || contains(own, canonicalPath)) {
-      return "The folder holds AI-Collab's own data.";
-    }
-  }
-  return null;
 }
 
 /** Checks a folder typed on the Mac and returns its canonical path. */
@@ -206,11 +239,14 @@ export function resolveTurnAccess(deps: {
   agent: ProviderId;
   /** The run's copy of the folder. Agents then read it instead of the folder; without it nothing can be changed. */
   copyDir?: string | null;
+  /** Leaves out the look at the folder itself, which can take long. Only for a turn that is going on. */
+  settingsOnly?: boolean;
 }): TurnAccess | undefined {
   const { snapshot, agent, repo } = deps;
   if (!snapshot) return undefined;
   const project = snapshot.projectId ? repo.getProject(snapshot.projectId) : undefined;
-  const projectDir = project && projectPathProblem(project.path, deps.config) === null ? project.path : null;
+  const isUsable = project && (deps.settingsOnly || projectPathProblem(project.path, deps.config) === null);
+  const projectDir = isUsable ? project.path : null;
   const copyDir = projectDir && deps.copyDir ? deps.copyDir : null;
   const conversation = {
     web: snapshot.web,

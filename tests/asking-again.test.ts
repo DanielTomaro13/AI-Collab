@@ -122,6 +122,26 @@ describe('what Try again says it will do', () => {
     expect(describeTryAgain(run('relay', { access }), [step])).toMatch(/goes on after them, with the same choices \(Web \+ shop\)\.$/);
   });
 
+  it('leaves out what none of its agents may use any more', () => {
+    const supported = { web: true, files: true, changes: false };
+    const said = (limits: Record<string, { web?: boolean; files?: boolean }>, available = true, agents = ['claude', 'grok']) =>
+      describeTryAgain({ ...run('collaborate', { access }), selectedAgents: agents } as RunRecord, [], {
+        agents: Object.entries(limits).map(([provider, limit]) => ({
+          provider: provider as ProviderId,
+          limit: { web: true, files: true, changes: false, ...limit },
+          supported,
+        })),
+        projects: [{ id: 'p1', name: 'shop', available, changes: false }],
+      }).replace(/^.*choices/, '');
+    const off = { web: false, files: false };
+    expect(said({ claude: {}, grok: {} })).toBe(' (Web + shop).');
+    expect(said({ claude: off, grok: {} })).toBe(' (Web + shop).');
+    expect(said({ claude: { web: false }, grok: { web: false }, codex: {} })).toBe(' (Reads: shop).');
+    expect(said({ claude: { files: false }, grok: { files: false } })).toBe(' (Web).');
+    expect(said({ claude: {}, grok: {} }, false)).toBe(' (Web).');
+    expect(said({ claude: off, grok: off, codex: {} })).toBe('.');
+  });
+
   it('names nothing for a chat', () => {
     expect(describeTryAgain(run('collaborate'), [])).toMatch(/agents and choices\.$/);
     expect(describeTryAgain(run('relay'), [step])).toMatch(/goes on after them\.$/);

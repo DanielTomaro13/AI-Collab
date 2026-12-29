@@ -1214,6 +1214,30 @@ describe('council proposal labels', () => {
 });
 
 describe('council +1 round', () => {
+  it('shows the words of the owner on every open page, and hands them on once', async () => {
+    const t = await boot();
+    const run = await t.run({ mode: 'council' });
+    // A note that came after the last step waits for the next round as well.
+    const { message: earlier } = await t.server.engine.interject(run.id, 'EARLIER_NOTE', 'steer');
+    await t.server.engine.runAnotherRound(run.id, 'OWNER_NOTE');
+    await t.server.engine.waitForRun(run.id);
+
+    const note = t.server.repo.listMessagesByRun(run.id).find((m) => m.content === 'OWNER_NOTE')!;
+    const events = t.server.repo.listEventsForRun(run.id);
+    expect(events.filter((e) => e.type === 'steer.queued').map((e) => e.payload)).toEqual([
+      expect.objectContaining({ messageId: earlier!.id, content: 'EARLIER_NOTE' }),
+      expect.objectContaining({ messageId: note.id, content: 'OWNER_NOTE' }),
+    ]);
+    expect(events.filter((e) => e.type === 'steer.applied').map((e) => e.payload.messageIds)).toEqual([
+      [note.id, earlier!.id],
+    ]);
+    expect(blocks(t.of('critique').at(-1)!, 'user_steer')[0]!.body.split('OWNER_NOTE')).toHaveLength(2);
+    // Nothing is left that a further round would take again.
+    await t.server.engine.runAnotherRound(run.id);
+    await t.server.engine.waitForRun(run.id);
+    expect(t.server.repo.listEventsForRun(run.id).filter((e) => e.type === 'steer.applied')).toHaveLength(1);
+  });
+
   it('works from the original answers, the critiques, and the synthesis being challenged', async () => {
     const t = await boot((call) => {
       const n = call.phase === 'critique' ? t.of('critique', call.provider).length : 0;
