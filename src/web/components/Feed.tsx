@@ -149,6 +149,7 @@ interface TurnBlockProps extends TurnActions {
   changeSets?: ChangeSet[];
   changesOnline: boolean;
   providers: ProviderHealth[];
+  access: AccessOverview | null;
   planWait: PlanWait | null;
   briefMd?: string;
   escalating: boolean;
@@ -166,6 +167,7 @@ const TurnBlock = memo(function TurnBlock({
   changeSets,
   changesOnline,
   providers,
+  access,
   planWait,
   briefMd,
   escalating,
@@ -353,7 +355,7 @@ const TurnBlock = memo(function TurnBlock({
       ))}
 
       {turn.run && turn.run.mode !== 'parallel' && escalateAvailable && endedEarly(turn.run.status) && (
-        <TryAgain run={turn.run} messages={turn.messages} onTryAgain={onTryAgain} />
+        <TryAgain run={turn.run} messages={turn.messages} access={access} onTryAgain={onTryAgain} />
       )}
     </section>
   );
@@ -776,6 +778,7 @@ const FeedView = memo(function FeedView({
                 changeSets={changesOf.get(turn.run?.id ?? '')}
                 changesOnline={changesOnline}
                 providers={providers}
+                access={access}
                 planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
                 briefMd={briefMd}
                 escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}

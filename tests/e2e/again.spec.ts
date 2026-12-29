@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import type { AccessOverview } from '../../src/shared/access.js';
 import type { MessageRecord, RunRecord } from '../../src/shared/types.js';
 import { emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
 
@@ -51,6 +52,22 @@ test.describe('Trying again', () => {
     await button.click();
     expect(new URL((await asked).url()).pathname).toBe(`/api/runs/${stopped.id}/again`);
     await expect(button).toHaveCount(0);
+  });
+
+  test('it does not promise the web once no agent may use it any more', async ({ page }) => {
+    const access = { web: true, projectId: null, projectName: null, agents: {} };
+    const stopped = fakeRun({ status: 'failed', finishedAt: Date.now(), configSnapshot: { access } });
+    await openFake(page, teamConversation({ runs: [stopped] }));
+    const hint = page.locator('.try-again-hint');
+    await expect(hint).toHaveText('Starts from the beginning, with the same question, agents and choices (Web).');
+
+    await page.route('**/api/access', async (route) => {
+      const overview = (await (await route.fetch()).json()) as AccessOverview;
+      const agents = overview.agents.map((a) => ({ ...a, limit: { ...a.limit, web: false } }));
+      await route.fulfill({ json: { ...overview, agents } });
+    });
+    await page.reload();
+    await expect(hint).toHaveText('Starts from the beginning, with the same question, agents and choices.');
   });
 
   test('a stopped relay says that finished steps stay', async ({ page }) => {
