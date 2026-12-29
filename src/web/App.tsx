@@ -849,7 +849,8 @@ export function App() {
     }
   }, []);
 
-  const refreshHealth = useCallback(async () => {
+  /** Resolves to whether the Mac answered. */
+  const refreshHealth = useCallback(async (): Promise<boolean> => {
     try {
       const list = await api.getProvidersHealth();
       setProviders(list);
@@ -861,8 +862,10 @@ export function App() {
         healthDefaultsAppliedRef.current = true;
         setSelectedAgents(selectDefaultAgentsFromHealth(list));
       }
+      return true;
     } catch {
       // Keep last known health
+      return false;
     }
   }, []);
 

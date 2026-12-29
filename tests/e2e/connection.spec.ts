@@ -326,6 +326,35 @@ test.describe('Without the Mac', () => {
     await expect(composer(page)).toHaveValue('');
   });
 
+  test('settings do not call a list empty that could not be loaded', async ({ page }) => {
+    await page.goto(proxy.url);
+    await expect(composer(page)).toBeVisible();
+    const sheet = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
+    const failed = sheet.getByText('Could not get this list from your Mac.');
+    proxy.instead = api('drop');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await sheet.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('Could not reach your Mac, so nothing was checked.')).toBeVisible();
+    await expect(page.getByText('Checked again')).toHaveCount(0);
+    await sheet.getByRole('tab', { name: 'Phone & Devices' }).click();
+    await expect(failed).toBeVisible();
+    await expect(sheet.getByText('Connected devices', { exact: true })).toBeVisible();
+    await expect(sheet.getByText('No device is connected.')).toHaveCount(0);
+    await sheet.getByRole('tab', { name: 'Shortcuts' }).click();
+    await expect(failed).toBeVisible();
+    await expect(sheet.getByText('There are no keys yet.')).toHaveCount(0);
+
+    proxy.instead = () => null;
+    await sheet.getByRole('button', { name: 'Try again' }).click();
+    await expect(sheet.getByText('Keys (0)')).toBeVisible();
+    await expect(sheet.getByText('There are no keys yet.')).toBeVisible();
+    await sheet.getByRole('tab', { name: 'Phone & Devices' }).click();
+    await expect(sheet.getByText('Connected devices (0)')).toBeVisible();
+    await sheet.getByRole('tab', { name: 'General' }).click();
+    await sheet.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('Checked again')).toBeVisible();
+  });
+
   test('loading again starts a new stream where the loaded text ends', async ({ page }) => {
     const answer = (content: string, status: 'streaming' | 'completed') =>
       fakeMessage({ id: 'answer', content, status });

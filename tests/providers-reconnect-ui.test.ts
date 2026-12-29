@@ -73,7 +73,7 @@ describe('"I\'ve logged in, try again"', () => {
         providers: [health('claude', 'open_auth'), health('grok'), health('antigravity', 'open_quota')],
         themePref: 'system',
         onChangeTheme: () => {},
-        onRefreshHealth: async () => {},
+        onRefreshHealth: async () => true,
         onReconnectProvider,
         onSignOut: async () => {},
         onClose: () => {},

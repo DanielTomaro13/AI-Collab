@@ -6,9 +6,7 @@ import type { ProviderHealth, ProviderId, TransportMode } from '../../shared/typ
 import type { UsageOverview } from '../../shared/usage.js';
 import {
   api,
-  type AutomationTokenItem,
   type PairingOfferResponse,
-  type SessionItem,
 } from '../lib/api.js';
 import {
   AGENT_META,
@@ -66,11 +64,40 @@ interface SettingsSheetProps {
   onReloadAccess?: () => void;
   onRefreshUsage?: () => Promise<void>;
   onChangeTheme: (pref: ThemePref) => void;
-  onRefreshHealth: () => Promise<void>;
+  /** Resolves to whether the Mac answered. */
+  onRefreshHealth: () => Promise<boolean>;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
+}
+
+/** A list that only the Mac knows. As long as it did not answer, nothing is said about what is in it. */
+function useMacList<T>(ask: () => Promise<T[]>) {
+  const [list, setList] = useState<T[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      setList(await ask());
+      setFailed(false);
+    } catch {
+      setList(null);
+      setFailed(true);
+    }
+  }, [ask]);
+  return { list, failed, load };
+}
+
+function ListNotThere({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  if (!failed) return <span className="option-card-desc">Loading…</span>;
+  return (
+    <div className="settings-row" role="status">
+      <span className="option-card-desc">Could not get this list from your Mac.</span>
+      <button type="button" className="pill-btn" onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  );
 }
 
 export function SettingsSheet({
@@ -96,13 +123,13 @@ export function SettingsSheet({
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
   // Devices & QR Pairing
-  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const { list: sessions, failed: sessionsFailed, load: loadDevices } = useMacList(api.listSessions);
   const [pairingOffer, setPairingOffer] = useState<PairingOfferResponse | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [loadingQr, setLoadingQr] = useState(false);
 
   // Automation Tokens
-  const [tokens, setTokens] = useState<AutomationTokenItem[]>([]);
+  const { list: tokens, failed: tokensFailed, load: loadTokens } = useMacList(api.listTokens);
   const [newTokenLabel, setNewTokenLabel] = useState('');
   const [createdTokenSecret, setCreatedTokenSecret] = useState<string | null>(null);
 
@@ -114,24 +141,6 @@ export function SettingsSheet({
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, open]);
-
-  const loadDevices = useCallback(async () => {
-    try {
-      const list = await api.listSessions();
-      setSessions(list);
-    } catch {
-      // Ignore in dev-no-auth
-    }
-  }, []);
-
-  const loadTokens = useCallback(async () => {
-    try {
-      const list = await api.listTokens();
-      setTokens(list);
-    } catch {
-      // Ignore
-    }
-  }, []);
 
   const checkPushStatus = useCallback(async () => {
     setPushSupported(canUsePush());
@@ -327,7 +336,11 @@ export function SettingsSheet({
                 <button
                   type="button"
                   className="pill-btn"
-                  onClick={() => void onRefreshHealth().then(() => onToast('Checked again'))}
+                  onClick={() =>
+                    void onRefreshHealth().then((done) =>
+                      onToast(done ? 'Checked again' : 'Could not reach your Mac, so nothing was checked.')
+                    )
+                  }
                 >
                   Check again
                 </button>
@@ -426,8 +439,10 @@ export function SettingsSheet({
 
             <div className="settings-card">
               <div className="settings-row">
-                <span className="option-card-title">Connected devices ({sessions.length})</span>
-                {sessions.length > 0 && (
+                <span className="option-card-title">
+                  Connected devices{sessions && ` (${sessions.length})`}
+                </span>
+                {sessions && sessions.length > 0 && (
                   <ConfirmButton
                     className="pill-btn"
                     label="Sign out all"
@@ -445,7 +460,9 @@ export function SettingsSheet({
                 )}
               </div>
 
-              {sessions.length === 0 ? (
+              {!sessions ? (
+                <ListNotThere failed={sessionsFailed} onRetry={() => void loadDevices()} />
+              ) : sessions.length === 0 ? (
                 <span className="option-card-desc">No device is connected.</span>
               ) : (
                 sessions.map((s) => (
@@ -528,8 +545,10 @@ export function SettingsSheet({
             </div>
 
             <div className="settings-card">
-              <span className="option-card-title">Keys ({tokens.length})</span>
-              {tokens.length === 0 ? (
+              <span className="option-card-title">Keys{tokens && ` (${tokens.length})`}</span>
+              {!tokens ? (
+                <ListNotThere failed={tokensFailed} onRetry={() => void loadTokens()} />
+              ) : tokens.length === 0 ? (
                 <span className="option-card-desc">There are no keys yet.</span>
               ) : (
                 tokens.map((t) => (
