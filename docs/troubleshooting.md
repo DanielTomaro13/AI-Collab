@@ -196,7 +196,7 @@ rm -r "$HOME/~"
   ./scripts/install-launchd.sh
   ```
   Devices and keys that you removed since then stay removed. If the damaged database cannot tell, the command says so: check the devices in Settings, or run `npm run auth:revoke`.
-- **Pictures and files you added** are in `data/attachments/` and are not part of a copy. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
+- **Pictures and files you added** are in `data/attachments/` and are not part of a copy. After a move of the folder or on another Mac they work again as soon as they are in `data/attachments/` there. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
 - **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text.
 - **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
@@ -262,7 +262,7 @@ The review says **"N files are not in the copy"** and lists them by reason. Agen
 
 - **"N changes by Claude did not fit"** in the review, or an answer that says **"… did not fit, so nothing was changed."** or **"The changes could not be used, so nothing was changed."** The files stayed as they were. Usually the text to be replaced was not in the file, or more than once, and the agent already had a second try. Ask for the change again, for one file at a time.
 - **It never fits for one file:** its name starts with a dot, or it is not in the copy. Agents cannot change such a file. Only a few names with a dot are open, for example `.gitignore`.
-- **"Claude changed too much at once: 300 files at most can wait for you. None of these changes were kept."** Ask for the work in smaller pieces.
+- **"Claude changed too much at once: 300 files at most can wait for you. None of these changes were kept."** Ask for the work in smaller pieces. Below the answer it then says **"Tried to change a file. None of the changes in this answer were kept."**, and the other agents are told as well.
 - **"Claude may not change files any more, so its changes were not kept."** A limit was lowered, or the folder closed, while it wrote.
 - **"The file changes of Claude could not be kept. Try again."** The log on the Mac has the kind of the problem.
 
@@ -378,7 +378,7 @@ A failed answer says what went wrong in a sentence. The code is in its details, 
 | `CLI_PARSE_ERROR` | AI-Collab could not read the reply. | **Retry**. If it keeps happening, update the program. |
 | `CLI_MODEL_UNAVAILABLE` | The model name in `.env` is not known. | [A model name is not known](#a-model-name-is-not-known) |
 | `MODEL_NO_ANSWER` | The model stopped without an answer. | **Retry**, or reword the message. |
-| `ACCESS_LOWERED` | You took away web search or the folder while the agent was using it. | **Retry**. It then uses only what is still allowed. |
+| `ACCESS_LOWERED` | You took away web search or the folder while the agent was using it, or the project folder cannot be found. | **Retry**. It then uses only what is still there. If the folder was moved or its disk is not connected, put it back first. |
 | `SANDBOX_ERROR` | The sandbox did not start, or a program did something it was not allowed to do. | [Section 6](#6-the-sandbox-does-not-start); then update the program. |
 | `API_KEY_MISSING`, `API_AUTH_INVALID` | The key of a paid API is missing or was refused. | Correct it in `.env` and restart. |
 | `API_RATE_LIMITED` | Too many requests at once. | Wait a moment, then **Retry**. |
@@ -399,7 +399,7 @@ A failed answer says what went wrong in a sentence. The code is in its details, 
 | `CHANGES_OUTDATED`, `CHANGES_CLOSED`, `CHANGES_WAITING` | Suggested file changes: not as you saw them, the folder cannot be used, or others come first. | [Section 11](#11-suggested-file-changes) |
 | `VALIDATION_ERROR` | Something about the request is not right, or came too late. | The message says what. |
 | `NOT_FOUND` | The conversation, answer, or file is no longer there. | It was probably deleted on another device. |
-| `INTERNAL_ERROR` | Something went wrong on the Mac. | Look at the end of `data/logs/server.log`. |
+| `INTERNAL_ERROR` | Something went wrong on the Mac. | If the message says that the disk is full, free some space. Otherwise look at the end of `data/logs/server.log`. |
 
 **From the entrance**
 

@@ -287,7 +287,7 @@ Last-Event-ID: <seq>
 - Otherwise, if `?afterSeq=<n>` is a decimal integer, the server uses the query parameter.
 - If neither is a valid integer, replay starts at `0`.
 - **Subscribe-Before-Query (Zero-Gap / Zero-Duplicate):** `ThreadEventBus.subscribe()` registers the live subscriber queue *before* reading missed events from `run_events`, buffers live events arriving during replay, deduplicates by strictly monotonic `seq`, and then drains live events in order.
-- **Retention Floor (`sync_required`):** Each thread tracks `min_retained_seq` in `thread_event_floor`. If a client reconnects with `afterSeq > 0 && afterSeq < min_retained_seq`, the server emits a `sync_required` event instructing the client to re-hydrate via `GET /api/threads/:id`.
+- **Retention Floor (`sync_required`):** Each thread tracks `min_retained_seq` in `thread_event_floor`. If a client reconnects with `afterSeq > 0 && afterSeq < min_retained_seq`, the server emits a `sync_required` event instructing the client to re-hydrate via `GET /api/threads/:id`. It does the same, with `reason: "events_unknown"`, when `afterSeq` is later than the newest event, as after an older backup was restored.
 - **Heartbeats:** Every **15 seconds**, the server writes a keepalive comment and an empty `heartbeat` event, without an `id`, so mobile carrier NATs and Tailscale proxies do not silently drop idle SSE connections.
 - **Disconnect ≠ Cancel:** Closing the browser tab, locking the phone, or dropping 5G unsubscribes the listener via `stream.onAbort()` **without** canceling the running orchestration. Explicit cancellation requires `POST /api/runs/:id/stop`.
 - **Slow-Consumer Protection:** Each subscriber has a bounded in-memory queue (default `500` events). If a stalled mobile socket falls behind, that subscriber is evicted cleanly without blocking the orchestrator or other connected devices; upon reconnect it replays from SQLite.
@@ -342,7 +342,7 @@ data: {}
 | `run.paused` | Relay run paused at step `k > 1` (`paused_on_error`) awaiting Retry/Skip. |
 | `run.completed` | Run reached terminal state (`completed`, `completed_degraded`, `aborted`, `failed`). `run` holds the run as it is stored, with its plan, lead and result. |
 | `run.interrupted` | The server restarted while the run was going on and closed everything that was open. Load the conversation again. A run that had already ended and only repeated one step keeps its earlier state. |
-| `sync_required` | Client's `Last-Event-ID` fell behind `min_retained_seq`; client should re-fetch `GET /api/threads/:id`. With `reason: "thread_deleted"` the conversation is gone. |
+| `sync_required` | Client's `Last-Event-ID` fell behind `min_retained_seq`, or is later than the newest event (`reason: "events_unknown"`); client should re-fetch `GET /api/threads/:id`. With `reason: "thread_deleted"` the conversation is gone. |
 
 ---
 
@@ -378,7 +378,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `CLI_PARSE_ERROR` | Adapter / `502` | Yes | The CLI's output could not be read, or it finished without any answer text. Retry; if it persists, update the CLI. |
 | `CLI_MODEL_UNAVAILABLE` | Adapter / `502` | No | The CLI or the paid API does not know the configured model, or the account does not include it. The Grok and Codex CLIs first try once more with their default model. Correct `<PROVIDER>_MODEL_FAST` / `_DEEP`, or `<PROVIDER>_API_MODEL_FAST` / `_DEEP` for the paid API. |
 | `MODEL_NO_ANSWER` | Adapter / `502` | Yes | The provider worked, but the model wrote no answer, or a Grok CLI answer was cut off, because it reached its output limit or declined. Retry or reword; on the API transport, raise `MAX_OUTPUT_TOKENS` if it ran out of room. |
-| `ACCESS_LOWERED` | Run | Yes | The owner took away web search or the project folder while the agent was using it, so its answer was stopped. Retry asks again with what is still allowed. |
+| `ACCESS_LOWERED` | Run | Yes | The owner took away web search or the project folder while the agent was using it, or the folder could not be found for about ten seconds, so its answer was stopped. Retry asks again with what is still there. |
 | `SANDBOX_ERROR` | Adapter / `500` | No | Seatbelt `strict` mode failed (`sandbox-exec` unavailable/nested) or invalid sandbox directory. |
 | `API_KEY_MISSING` | Adapter / `400` | No | API transport requested without the corresponding `*_API_KEY` in `.env`. |
 | `API_AUTH_INVALID` | Adapter / `401` | No | Provider rejected API key (`401`/`403`); opens `open_auth` circuit. |

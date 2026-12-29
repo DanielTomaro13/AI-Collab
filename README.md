@@ -225,7 +225,7 @@ Tap the button above the prompt (it says **Chat only** at first) to switch on **
 In **Settings → Access**, web search and project files are allowed at first for all but Antigravity. Suggesting file changes is off at first for everyone, and an agent needs its project files switched on for it.
 
 - **Settings → Access** sets the most each agent may ever use. The choice in the conversation cannot go beyond it.
-- **Taking something away counts at once.** When you lower a limit in Settings or remove a folder on the Mac, an answer that is using it stops within seconds. **Retry** asks again with what is still allowed.
+- **Taking something away counts at once.** When you lower a limit in Settings or remove a folder on the Mac, an answer that is using it stops within seconds. **Retry** asks again with what is still allowed, and a team goes on by itself with what is left. A folder that cannot be reached for a moment ends nothing.
 - **Folders are added on the Mac only:** `npm run projects -- add <folder>`. `npm run projects` lists them and says what agents may do there. The phone can choose from this list. Your home folder, hidden folders, and the app's own data are refused.
 - **Files with passwords or keys stay closed**, such as `.env`, `*.pem`, and SSH keys. Antigravity has no way to list a folder, so it gets the names of up to 300 files in it.
 - **Web search and a project folder together** mean that words from your files could end up in a search. The app says so when both are on.
@@ -347,9 +347,9 @@ More problems and their causes are in the [troubleshooting guide](docs/troublesh
 
 Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, copies in `backups/`. Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
 
-The phone keeps a copy of your latest 25 conversations for reading without a connection. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days.
+The phone keeps a copy of your latest 25 conversations for reading without a connection. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days. If you sign out without a connection, the Mac hears of it the next time the app is open and reaches it.
 
-- **Make a copy:** `npm run db:backup`. This works while the app runs. AI-Collab never deletes these copies, so delete old ones in `data/backups/` yourself. Pictures and files are kept separately, so copy `data/attachments/` as well.
+- **Make a copy:** `npm run db:backup`. This works while the app runs. AI-Collab never deletes these copies, so delete old ones in `data/backups/` yourself. Pictures and files are kept separately, so copy `data/attachments/` as well. On another Mac, put that folder into `data/` there first, then go back to the copy.
 - **Go back to a copy:**
 
   ```bash

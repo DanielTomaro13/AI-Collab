@@ -14,13 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 File changes
 - **Agents can suggest changes to the files of a project folder.** They work on a copy. You look at each file, before and after, and nothing in your folder changes until you say yes. See [how to switch it on](README.md#let-agents-suggest-file-changes).
 - Off at first in three places: for each folder (`npm run projects -- changes <name> on`, on the Mac only), for each agent in Settings → Access, and for each conversation.
-- In a team the plan says who changes which file. The others check the changes, and what they find stands with the file until it is solved.
+- In a team the plan says who changes which file. The others check the changes, and what they find stands with the file until it is solved. "Nothing found" stands with a file only when nothing in the review can be about it.
 - **Apply** writes all chosen files or none. If the Mac stops in the middle, the app puts everything back at its next start.
 - **Undo** puts the files back for 90 days, as long as nobody changed them after that. On the Mac, `npm run projects -- applied` lists what is in your folders, `-- undo <number>` puts it back, and `-- give-up <number>` ends changes that got stuck, without writing anything.
 - ChatGPT cannot open files, so where changes are on the app sends it the files it needs as text.
 - When files wait below the end of the screen, the button "↓ 4 files to look at" leads to them.
 - Files with passwords or keys, hidden files, links, and folders that tools fill are never changed. Agents still cannot run commands.
-- An answer that uses web search or a project folder stops within seconds when you take that away in Settings or remove the folder on the Mac.
+- An answer that uses web search or a project folder stops within seconds when you take that away in Settings or remove the folder on the Mac. A team goes on with what is left. A folder that cannot be reached for a moment ends nothing.
 - `npm run doctor` says which folders are open for changes. `npm run doctor -- --check-access` also asks each program for three small changes and counts how many the app could use.
 
 Asking
@@ -162,6 +162,10 @@ Conversations
 - A conversation with more than 50 messages keeps its structure.
 - A decision counts only when it could be carried out, and only once.
 - A team does all parts of its plan, also when there are more parts than agents.
+- A team asks every agent that is ready before it gives up.
+- Retry on a final answer of Work It Out asks the same as the first time.
+- Auto gives separate answers when the question asks for them, instead of starting a team.
+- When the Mac's disk was full while agents wrote, Stop or a restart ends the answer for good. Its cards no longer say "Writing…" for ever.
 - "Ask the whole team" asks the whole team, also when the question names one agent.
 - The same text is added to the Room Brief only once.
 - When one answer cannot be shown, the rest of the conversation stays on screen.
@@ -180,10 +184,15 @@ Conversations
 - A finished answer stays finished when AI-Collab restarts while one step is being repeated.
 - A Work It Out or a single answer that was cut off counts as finished once you retried its final answer.
 - The app waits longer when a very long conversation is deleted.
+- Pictures and added files are there again after the data folder was moved, or a copy was restored on another Mac.
+- A conversation you have not read stays marked as new, also after a week.
+- An open page shows the right conversation after an older copy of the database was restored.
+- Messages for later go on after the disk of the Mac was full for a while.
 
 Phone and Mac
 - The app opens with the saved conversations when the Mac does not answer, and a half-loaded update no longer replaces the version that works.
 - A phone that was signed out shows the sign-in page, deletes its saved conversations, and gets no more notifications.
+- Signing out without a connection counts: the app tells the Mac the next time it is open and reaches it.
 - Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
 - Safari on the Mac itself stays signed in at the plain `http://127.0.0.1` address, as long as Tailscale sign-in names are not set.
 - Safari: **Retry** gets through again after the Mac was asleep.
@@ -206,6 +215,9 @@ Phone and Mac
 - Copies of the database that were cut off are deleted.
 - `npm run projects` finds folders with accents in their names.
 - `ai-collab ask … | head` ends quietly.
+- When the disk of the Mac is full, the app says so.
+- The search is faster when a question has words of one or two letters.
+- `ai-collab` shows answers in the terminal without control characters. An export into a file stays as it is.
 
 ### Security
 - The check for keys knows many more kinds of keys, and passwords in addresses. It no longer stops harmless text that only looks like a key. The log leaves keys out too.
@@ -214,7 +226,7 @@ Phone and Mac
 - Files that a message names with an `@` follow the limits of the conversation for every agent.
 - Only the app writes to a project folder, and only the versions of files that you looked at and applied. The copies that agents work on are closed for writing by their programs.
 - Added files are checked for keys and passwords as a whole before they are stored or sent.
-- More kinds of key and password files stay closed.
+- More kinds of key and password files stay closed, also key files of Google, Firebase and AWS under their usual names.
 - On a Mac, the agents' programs can no longer read shell histories, Docker and package sign-ins, browser profiles, cloud drives, or the Pictures, Movies, and Music folders. Each program can read only its own sign-in.
 
 ### Removed
