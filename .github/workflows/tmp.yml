@@ -1,0 +1,87 @@
+name: Mac facts (temporary)
+
+on:
+  push:
+    branches: ["claude/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: /bin/bash {0}
+
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Programs from Homebrew
+        run: |
+          brew install node >/dev/null 2>&1
+          brew install --cask antigravity-cli >/dev/null 2>&1
+          brew install tailscale >/dev/null 2>&1
+          B="$(brew --prefix)/bin"; echo "$B" >> "$GITHUB_PATH"; ls -l "$B/node"; /bin/bash --version | head -1
+          command -v agy; agy --version
+
+      - name: Antigravity, signed out
+        run: |
+          for a in "login --status" "login --help"; do
+            echo "== agy $a"; perl -e 'alarm 20; exec @ARGV' agy $a </dev/null >out.txt 2>err.txt; echo "exit $?"
+            echo "-- out"; head -c 1500 out.txt; echo "-- err"; head -c 1500 err.txt; echo
+          done
+          rm -f out.txt err.txt; true
+
+      - name: First installation with a filled .env
+        run: |
+          cp .env.example .env
+          for l in TAILSCALE_ALLOWED_LOGINS=owner@example.invalid ALLOWED_HOSTS=mac.tailnet.ts.net AI_COLLAB_PUBLIC_URL=https://mac.tailnet.ts.net; do
+            k="${l%%=*}"; perl -0pi -e "s|^#?\s*$k=.*\$|$l|m" .env; grep -n "^$k=" .env || echo "$l" >> .env
+          done
+          time npm run deploy:mac; echo "exit $?"
+          curl --silent http://127.0.0.1:8787/api/health; echo
+          grep -A5 ProgramArguments "$HOME/Library/LaunchAgents/com.ai-collab.server.plist"
+          ls -la data/logs
+
+      - name: Doctor without Tailscale running
+        run: |
+          npm run -s doctor; echo "exit $?"
+
+      - name: Tailscale without an account
+        run: |
+          for a in "status --json --peers=false" "serve status --json" "serve status"; do echo "== $a"; perl -e 'alarm 20; exec @ARGV' tailscale $a 2>&1 | head -c 700; echo; done
+          sudo "$(command -v tailscaled)" --tun=userspace-networking --state=mem: --socket=/var/run/tailscaled.socket >/tmp/tsd.log 2>&1 &
+          sleep 8
+          for a in "status --json --peers=false" "serve status --json" "serve status" "funnel status"; do echo "== $a"; perl -e 'alarm 20; exec @ARGV' sudo tailscale $a 2>&1 | head -c 900; echo; done
+          npm run -s doctor 2>&1 | grep -i -A3 "tailscale\|\.env"; true
+
+      - name: Update while it runs, five times the service alone
+        run: |
+          time npm run deploy:mac 2>&1 | tail -25
+          for i in 1 2 3 4 5; do ./scripts/install-launchd.sh > one.txt 2>&1; echo "install $i exit $?"; grep -i "trying again\|refus\|ERROR\|is running" one.txt; done
+          rm -f one.txt; curl --silent http://127.0.0.1:8787/api/health; echo
+
+      - name: A service that cannot start
+        run: |
+          mv dist/src/server/index.js away.js; launchctl kickstart -k "gui/$(id -u)/com.ai-collab.server"; sleep 25
+          launchctl print "gui/$(id -u)/com.ai-collab.server" | grep -E "^\s+(state|pid|last exit|runs|minimum)"
+          npm run -s doctor 2>&1 | grep -i -B1 -A6 "service\|port "
+          mv away.js dist/src/server/index.js; sleep 15; curl --silent http://127.0.0.1:8787/api/health; echo
+          tail -5 data/logs/launchd-stderr.log
+
+      - name: Pairing and uninstalling
+        run: |
+          npm run -s auth:pair 2>&1 | tail -30
+          ./scripts/uninstall-launchd.sh; echo "exit $?"; launchctl print "gui/$(id -u)/com.ai-collab.server" 2>&1 | head -2
+          ls "$HOME/Library/LaunchAgents" | grep ai-collab; npm run -s doctor 2>&1 | grep -i -A4 "service"; true
