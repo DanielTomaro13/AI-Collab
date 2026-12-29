@@ -125,9 +125,10 @@ warn_env_key AI_COLLAB_PUBLIC_URL
 
 # 6. Run redacted diagnostics
 echo ""
-echo "==> Running npm run doctor -- --redact"
+echo "==> Checking this Mac (npm run doctor). WARN is fine for a step that you have not done yet."
+echo "    Names are hidden here. npm run doctor shows them."
 if ! npm run doctor -- --redact; then
-  echo "[warn] doctor reported one or more failures above. You can still run mock mode with: npm run dev:mock" >&2
+  echo "[warn] Something above says FAIL. Put it right with the line below it. npm run doctor checks again." >&2
 fi
 
 # 7. Only when asked for
@@ -137,11 +138,16 @@ if [ "${WITH_TESTS}" -eq 1 ]; then
   AI_COLLAB_DEFAULT_TRANSPORT=mock npm test
 fi
 
+# deploy-mac.sh goes on from here and says at its end what to do next.
+if [ -n "${AI_COLLAB_IN_DEPLOY:-}" ]; then
+  exit 0
+fi
+
 echo ""
 echo "Setup complete!"
+echo "  Install on Mac : npm run deploy:mac   # after the three lines in .env are filled in"
+echo "  Pair phone     : npm run auth:pair    # after that"
 echo "  Quick mock dev : npm run dev:mock"
 echo "  Live CLI dev   : npm run dev"
-echo "  Install on Mac : npm run deploy:mac   # after the three lines in .env are filled in"
-echo "  Pair phone     : npm run auth:pair"
 echo "  Grok login     : npm run grok:login   # isolated GROK_HOME=data/grok-home"
 echo "  ChatGPT login  : npm run codex:login  # optional; needs the Codex CLI"

@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -20,6 +19,8 @@ import { PROVIDER_IDS } from '../src/shared/types.js';
 import { checkAccess, checkChanges, sandboxProfileProblem } from './check-access.js';
 import { checkApiModels, checkCli, checkLimits, missingFlags } from './check-clis.js';
 import { checkFolders } from './check-folders.js';
+import { appAnswers, checkPort, checkService, findService } from './check-service.js';
+import { checkTailscale, TAILSCALE_ENV } from './check-tailscale.js';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -40,7 +41,6 @@ interface ExecResult {
 
 const MIN_NODE_MAJOR = 22;
 const MIN_NODE_MINOR = 16;
-const LAUNCHD_LABEL = 'com.ai-collab.server';
 
 function parseNodeVersion(raw: string): { major: number; minor: number; patch: number } {
   const cleaned = raw.replace(/^v/, '');
@@ -83,7 +83,8 @@ function createRedactor(): (input: string) => string {
   const shortHost = fullHost.split('.')[0] ?? '';
 
   const tsNetRe = new RegExp('[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.ts\\.net', 'gi');
-  const emailRe = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+  // Tailscale also has accounts such as name@github.
+  const emailRe = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]*[A-Za-z0-9]/g;
 
   const exactReplacements: Array<[RegExp, string]> = [];
   if (realHomeDir && realHomeDir !== '/') {
@@ -121,6 +122,7 @@ function createRedactor(): (input: string) => string {
 function runCommandSafe(
   binary: string,
   args: string[],
+  extraEnv: Record<string, string> = {},
   timeoutMs = 5_000,
 ): Promise<ExecResult> {
   return new Promise<ExecResult>((resolve) => {
@@ -138,7 +140,7 @@ function runCommandSafe(
     const child = spawn(binary, args, {
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: buildScrubbedEnv(),
+      env: buildScrubbedEnv(extraEnv),
     });
 
     const timer = setTimeout(() => {
@@ -310,62 +312,6 @@ function checkApiKeysAndTransports(config: AppConfig): DoctorCheck {
   };
 }
 
-async function checkPortAvailability(config: AppConfig): Promise<DoctorCheck> {
-  const host = config.host;
-  const port = config.port;
-  const name = `Port (${host}:${port})`;
-
-  const probeResult = await new Promise<{ free: boolean; code?: string; message?: string }>((resolve) => {
-    const server = net.createServer();
-    server.once('error', (err: NodeJS.ErrnoException) => {
-      resolve({ free: false, code: err.code, message: err.message });
-    });
-    server.once('listening', () => {
-      server.close(() => resolve({ free: true }));
-    });
-    server.listen(port, host);
-  });
-
-  if (probeResult.free) {
-    return {
-      name,
-      status: 'pass',
-      summary: 'available',
-    };
-  }
-
-  if (probeResult.code === 'EADDRINUSE') {
-    // Check whether AI-Collab itself is already serving /api/health
-    try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 1_500);
-      const res = await fetch(`http://${host}:${port}/api/health`, { signal: controller.signal });
-      clearTimeout(t);
-      if (res.ok) {
-        return {
-          name,
-          status: 'pass',
-          summary: 'in use by running AI-Collab server (/api/health OK)',
-        };
-      }
-    } catch {
-      // Not AI-Collab or unreachable
-    }
-    return {
-      name,
-      status: 'warn',
-      summary: `port ${port} is already in use by another process`,
-    };
-  }
-
-  return {
-    name,
-    status: 'fail',
-    summary: `bind check failed (${probeResult.code ?? 'error'})`,
-    detail: probeResult.message,
-  };
-}
-
 /** Upgrades that this version has and the database does not. */
 function countOpenUpgrades(db: DatabaseSync): number {
   const known = fs.readdirSync(DEFAULT_MIGRATIONS_DIR).filter((name) => name.endsWith('.sql'));
@@ -533,243 +479,6 @@ function checkExternalSandboxDir(config: AppConfig): DoctorCheck {
   }
 }
 
-interface ServeStatusJson {
-  Web?: Record<string, unknown>;
-  AllowFunnel?: Record<string, boolean>;
-}
-
-function parsePortFromHostPortKey(key: string): number | null {
-  const trimmed = key.trim();
-  const idx = trimmed.lastIndexOf(':');
-  if (idx === -1) return 443;
-  const port = Number.parseInt(trimmed.slice(idx + 1), 10);
-  return Number.isFinite(port) && port > 0 ? port : null;
-}
-
-function parsePublicUrlPort(publicUrl: string | null): number | null {
-  if (!publicUrl) return null;
-  try {
-    const parsed = new URL(publicUrl);
-    if (parsed.port) {
-      const port = Number.parseInt(parsed.port, 10);
-      return Number.isFinite(port) ? port : null;
-    }
-    return parsed.protocol === 'http:' ? 80 : 443;
-  } catch {
-    return null;
-  }
-}
-
-function tryParseJsonObject(raw: string): ServeStatusJson | null {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('{')) return null;
-  try {
-    return JSON.parse(trimmed) as ServeStatusJson;
-  } catch {
-    return null;
-  }
-}
-
-function collectFunnelPortsFromJson(status: ServeStatusJson | null): number[] {
-  if (!status?.AllowFunnel) return [];
-  const ports = new Set<number>();
-  for (const [key, enabled] of Object.entries(status.AllowFunnel)) {
-    if (!enabled) continue;
-    const port = parsePortFromHostPortKey(key);
-    if (port) ports.add(port);
-  }
-  return [...ports].sort((a, b) => a - b);
-}
-
-function collectFunnelPortsFromText(text: string): number[] {
-  const ports = new Set<number>();
-  const funnelOnRe = /https?:\/\/[^\s/]+(?::(\d+))?[^\n]*\(Funnel on\)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = funnelOnRe.exec(text)) !== null) {
-    const port = match[1] ? Number.parseInt(match[1], 10) : 443;
-    if (Number.isFinite(port) && port > 0) ports.add(port);
-  }
-  return [...ports].sort((a, b) => a - b);
-}
-
-function detectAiCollabServePort(
-  config: AppConfig,
-  serveText: string,
-  serveJson: ServeStatusJson | null,
-): number {
-  const fromPublicUrl = parsePublicUrlPort(config.publicUrl);
-  if (fromPublicUrl) return fromPublicUrl;
-
-  const proxyNeedle = `127.0.0.1:${config.port}`;
-  if (serveJson?.Web) {
-    for (const [hostPort, webCfg] of Object.entries(serveJson.Web)) {
-      const serialized = JSON.stringify(webCfg);
-      if (serialized.includes(proxyNeedle) || serialized.includes(`localhost:${config.port}`)) {
-        const port = parsePortFromHostPortKey(hostPort);
-        if (port) return port;
-      }
-    }
-  }
-
-  const lines = serveText.split(/\r?\n/);
-  let currentPort: number | null = null;
-  for (const line of lines) {
-    const urlMatch = line.match(/https?:\/\/[^\s/]+(?::(\d+))?/i);
-    if (urlMatch) {
-      currentPort = urlMatch[1] ? Number.parseInt(urlMatch[1], 10) : 443;
-    }
-    if (currentPort && (line.includes(proxyNeedle) || line.includes(`localhost:${config.port}`))) {
-      return currentPort;
-    }
-  }
-
-  return 443;
-}
-
-function funnelLooksActive(serveText: string, funnelText: string, funnelResOk: boolean): boolean {
-  if (/funnel on/i.test(serveText) || /funnel on/i.test(funnelText)) return true;
-  return (
-    funnelResOk &&
-    funnelText.length > 0 &&
-    !/no funnel config|funnel is not|not configured|funnel off/i.test(funnelText) &&
-    /https?:\/\/|--|proxy|funnel on|AllowFunnel/i.test(funnelText)
-  );
-}
-
-async function checkTailscale(config: AppConfig): Promise<DoctorCheck[]> {
-  const tsBin = resolveBinaryOnPath('tailscale');
-  if (!tsBin) {
-    return [
-      {
-        name: 'Tailscale Serve/Funnel',
-        status: 'warn',
-        summary: 'tailscale CLI not found (optional for loopback-only dev)',
-      },
-    ];
-  }
-
-  const serveRes = await runCommandSafe(tsBin, ['serve', 'status']);
-  const funnelRes = await runCommandSafe(tsBin, ['funnel', 'status']);
-  const serveJsonRes = await runCommandSafe(tsBin, ['serve', 'status', '--json']);
-  const funnelJsonRes = await runCommandSafe(tsBin, ['funnel', 'status', '--json']);
-
-  const serveText = `${serveRes.stdout}\n${serveRes.stderr}`.trim();
-  const funnelText = `${funnelRes.stdout}\n${funnelRes.stderr}`.trim();
-  const serveJson = tryParseJsonObject(serveJsonRes.stdout);
-  const funnelJson = tryParseJsonObject(funnelJsonRes.stdout) ?? serveJson;
-
-  const funnelPorts = [
-    ...new Set([
-      ...collectFunnelPortsFromJson(funnelJson),
-      ...collectFunnelPortsFromJson(serveJson),
-      ...collectFunnelPortsFromText(`${serveText}\n${funnelText}`),
-    ]),
-  ].sort((a, b) => a - b);
-
-  const funnelActive = funnelPorts.length > 0 || funnelLooksActive(serveText, funnelText, funnelRes.ok);
-  const aiCollabServePort = detectAiCollabServePort(config, serveText, serveJson);
-  const results: DoctorCheck[] = [];
-
-  if (!funnelActive) {
-    results.push({
-      name: 'Tailscale Funnel Guard',
-      status: 'pass',
-      summary: 'no public Tailscale Funnel detected',
-    });
-  } else {
-    const exposingPorts = funnelPorts.length > 0 ? funnelPorts : [443];
-    const exposesAiCollab = exposingPorts.includes(aiCollabServePort);
-    if (exposesAiCollab) {
-      results.push({
-        name: 'Tailscale Funnel Guard',
-        status: 'fail',
-        summary: `TAILSCALE FUNNEL is exposing AI-Collab Serve port ${aiCollabServePort}`,
-        detail:
-          'Disable Funnel on that port only (for example: tailscale funnel --https=' +
-          `${aiCollabServePort} off). Keep AI-Collab on private Tailscale Serve.`,
-      });
-    } else {
-      results.push({
-        name: 'Tailscale Funnel Guard',
-        status: 'warn',
-        summary: `unrelated Funnel detected on port(s) ${exposingPorts.join(', ')}; AI-Collab Serve port ${aiCollabServePort} is not publicly funneled`,
-        detail:
-          'AI-Collab must never be published with Funnel. If port 443 is occupied, serve AI-Collab with: tailscale serve --bg --https=8443 http://127.0.0.1:8787',
-      });
-    }
-  }
-
-  const tsUnavailable =
-    !serveRes.ok ||
-    /failed to start|failed to load|failed to connect|not running|stopped|needs login/i.test(
-      serveText,
-    );
-
-  const serveHint =
-    funnelActive && (funnelPorts.includes(443) || funnelPorts.length === 0)
-      ? 'not configured (port 443 is in use; run: tailscale serve --bg --https=8443 http://127.0.0.1:8787)'
-      : 'not configured (run: tailscale serve --bg http://127.0.0.1:8787)';
-
-  if (tsUnavailable) {
-    results.push({
-      name: 'Tailscale Serve',
-      status: 'warn',
-      summary: 'tailscale serve status unavailable (Tailscale may be stopped, sandboxed, or logged out)',
-      detail: serveText.split(/\r?\n/)[0] || serveRes.error,
-    });
-  } else if (/no serve config/i.test(serveText) || serveText.length === 0) {
-    results.push({
-      name: 'Tailscale Serve',
-      status: 'warn',
-      summary: serveHint,
-    });
-  } else {
-    const firstLine = serveText.split(/\r?\n/).find((l) => l.trim().length > 0) ?? 'active';
-    results.push({
-      name: 'Tailscale Serve',
-      status: 'pass',
-      summary: `active (${firstLine.trim()})`,
-    });
-  }
-
-  return results;
-}
-
-async function checkLaunchAgent(): Promise<DoctorCheck | null> {
-  if (process.platform !== 'darwin') {
-    return null;
-  }
-
-  const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
-  if (!fs.existsSync(plistPath)) {
-    return {
-      name: 'macOS LaunchAgent',
-      status: 'warn',
-      summary: 'not installed (optional; run scripts/install-launchd.sh for 24/7 hosting)',
-    };
-  }
-
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
-  const printRes = await runCommandSafe('/bin/launchctl', ['print', `gui/${uid}/${LAUNCHD_LABEL}`]);
-  if (printRes.ok) {
-    const stateMatch = printRes.stdout.match(/state\s*=\s*(\S+)/i);
-    const state = stateMatch?.[1] ?? 'loaded';
-    return {
-      name: 'macOS LaunchAgent',
-      status: 'pass',
-      summary: `${LAUNCHD_LABEL} loaded (state=${state})`,
-      detail: plistPath,
-    };
-  }
-
-  return {
-    name: 'macOS LaunchAgent',
-    status: 'warn',
-    summary: `${LAUNCHD_LABEL} plist exists but agent is not loaded in gui/${uid}`,
-    detail: plistPath,
-  };
-}
-
 function createRegistry(config: AppConfig): AdapterRegistry {
   return new AdapterRegistry({
     config,
@@ -800,8 +509,8 @@ function formatTable(checks: DoctorCheck[]): string {
     const tag = statusTag[check.status].padEnd(4);
     const paddedName = check.name.padEnd(nameWidth);
     lines.push(`[${tag}] ${paddedName}  ${check.summary}`);
-    if (check.detail) {
-      lines.push(`       ${''.padEnd(nameWidth)}  ${check.detail}`);
+    for (const line of check.detail?.split('\n') ?? []) {
+      lines.push(`       ${''.padEnd(nameWidth)}  ${line}`);
     }
   }
 
@@ -834,16 +543,14 @@ async function main(): Promise<void> {
     if (check) checks.push(check);
   }
   checks.push(checkLimits(config));
-  checks.push(await checkPortAvailability(config));
+  const service = process.platform === 'darwin' ? await findService(runCommandSafe) : null;
+  const answers = await appAnswers(config);
+  checks.push(await checkPort(config, service, answers));
   checks.push(checkSqliteDb(config));
   checks.push(checkExternalSandboxDir(config));
   checks.push(checkFolders(config, { hideNames: redact }));
-  checks.push(...(await checkTailscale(config)));
-
-  const launchdCheck = await checkLaunchAgent();
-  if (launchdCheck) {
-    checks.push(launchdCheck);
-  }
+  if (process.platform === 'darwin') checks.push(checkService(service, answers));
+  checks.push(...(await checkTailscale(config, (binary, args) => runCommandSafe(binary, args, TAILSCALE_ENV))));
 
   // Costs model calls, so only when asked for.
   if (argv.includes('--check-access')) {

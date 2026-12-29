@@ -16,7 +16,7 @@ fi
 
 echo "==> AI-Collab Mac deploy"
 echo "==> Running scripts/setup.sh"
-./scripts/setup.sh "$@"
+AI_COLLAB_IN_DEPLOY=1 ./scripts/setup.sh "$@"
 
 echo ""
 echo "==> Installing LaunchAgent (builds server & PWA, then starts the service)"
