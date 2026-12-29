@@ -129,6 +129,7 @@ test.describe('Signing out without the Mac', () => {
         ((await (await page.request.get(`${proxy.url}/api/auth/sessions`)).json()) as { sessions: unknown[] })
           .sessions.length;
       const before = await sessions();
+      await composer(page).fill('Not sent yet');
 
       proxy.instead = (path) => (path.startsWith('/api/') ? 'hang' : null);
       await signOut(page);
@@ -139,7 +140,8 @@ test.describe('Signing out without the Mac', () => {
       await page.goto(link.replace(server.url, proxy.url));
       await expect(composer(page)).toBeVisible();
       await page.reload();
-      await expect(composer(page)).toBeVisible();
+      // Whoever connects the device next does not find what was typed on it.
+      await expect(composer(page)).toHaveValue('');
       // The new one is there in place of the old one.
       expect(await sessions()).toBe(before);
     } finally {

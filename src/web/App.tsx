@@ -719,6 +719,9 @@ export function App() {
     try {
       // Before anything is shown, and before the device is connected once more.
       if (signOutWaits()) {
+        // The app may have been closed while it was still waiting for the Mac.
+        clearAllDrafts();
+        setDraft('');
         await clearCachedConversations();
         await signOut();
       }
