@@ -5,6 +5,7 @@ import {
   type RunRecord,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { FOLDER_AWAY } from '../../shared/errors.js';
 import { AGENT_META, describeFailure, joinNames } from './format.js';
 import { plainDetail } from './readable.js';
 import { buildTeamSections, isGivenUp } from './team.js';
@@ -63,6 +64,15 @@ function partGaps(messages: MessageRecord[], workItems: WorkItemRecord[]): Gap[]
   });
 }
 
+/** Parts whose agent lost the folder while it read it, and then wrote without it. */
+const partsWithoutFolder = (messages: MessageRecord[], workItems: WorkItemRecord[]): string[] =>
+  buildTeamSections(workItems, messages)
+    .sections.filter(({ drafts }) => {
+      const tries = drafts.filter((m) => m.kind === 'subtask');
+      return tries.at(-1)?.status === 'completed' && tries.at(-2)?.errorDetail === FOLDER_AWAY;
+    })
+    .map(({ title }) => `“${title}”`);
+
 const writtenAnswer = 'wrote the final answer';
 const noAnswer = 'There is no final answer yet.';
 
@@ -89,8 +99,11 @@ export function describeMissing(
           ...partGaps(own, workItems),
           ...sharedGaps(own, 'team_review', 'checked the work'),
           ...singleGaps(own, 'team_converge', writtenAnswer, noAnswer),
+          ...singleGaps(own, 'reply', writtenAnswer, noAnswer),
         ];
-  if (gaps.length === 0) return plainDetail(run.errorMessage);
+  const parts = run.mode === 'collaborate' ? partsWithoutFolder(own, workItems) : [];
+  const folder = parts.length > 0 ? [`The project folder could not be found, so ${joinNames(parts)} came about without it.`] : [];
+  if (gaps.length === 0) return folder[0] ?? plainDetail(run.errorMessage);
 
   // Why an agent did not finish is said once, however much of its work that was.
   const agents = [...new Set(gaps.map((gap) => gap.message.agentId!))];
@@ -98,5 +111,5 @@ export function describeMissing(
     const all = gaps.filter((gap) => gap.message.agentId === id);
     return [describeEnd(all.at(-1)!.message), ...all.map((gap) => gap.then)];
   });
-  return sentences.filter((s, i) => s && sentences.lastIndexOf(s) === i).join(' ');
+  return [...sentences, ...folder].filter((s, i, all) => s && all.lastIndexOf(s) === i).join(' ');
 }

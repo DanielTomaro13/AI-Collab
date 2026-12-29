@@ -194,6 +194,25 @@ describe('a disk that is full while agents write', () => {
     expect((await t.finish(next.id)).status).toBe('completed');
   });
 
+  it('shows the finished parts of a team on an open page once it is stopped', async () => {
+    const t = await bootEngine();
+    let goOn = () => {};
+    const waits = new Promise<void>((resolve) => (goOn = resolve));
+    t.h.before = ({ phase }) => (phase === 'review' ? waits : undefined);
+    const { id } = await t.start(t.thread().id, 'collaborate');
+    await t.waitFor(() => t.of('review').length === 3, 'the reviews');
+    const full = vi.spyOn(t.server.repo.db, 'run').mockImplementation(() => {
+      throw new Error('database or disk is full');
+    });
+    goOn();
+    await t.waitFor(() => t.server.engine.getActiveRunIds().length === 0, 'the work to end');
+    full.mockRestore();
+    await t.api(`/api/runs/${id}/stop`, 'POST', {});
+    const { artifactMd } = t.server.repo.getRun(id)!;
+    expect(artifactMd).toContain('SUBTASK_claude');
+    expect(t.events(id, 'run.completed').at(-1)!.payload).toMatchObject({ status: 'aborted', run: { artifactMd } });
+  });
+
   it('leaves no card open for ever that an ended run still has', async () => {
     const t = await bootEngine();
     const run = await t.finish((await t.start(t.thread().id, 'parallel')).id);

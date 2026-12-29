@@ -34,6 +34,8 @@ function contains(parent: string, child: string): boolean {
   return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
 }
 
+const NOT_THERE = 'The folder does not exist.';
+
 /** Folders that agents never get, with the home folder first. */
 const closedPlaces = (config: AccessConfig, homeDir: string): string[] => [
   homeDir,
@@ -77,7 +79,7 @@ export function projectPathProblem(
   try {
     stat = fs.lstatSync(canonicalPath);
   } catch {
-    return 'The folder does not exist.';
+    return NOT_THERE;
   }
   return placeProblem(canonicalPath, stat, realPath(canonicalPath), closedPlaces(config, homeDir).map(realPath));
 }
@@ -245,7 +247,10 @@ export function resolveTurnAccess(deps: {
   const { snapshot, agent, repo } = deps;
   if (!snapshot) return undefined;
   const project = snapshot.projectId ? repo.getProject(snapshot.projectId) : undefined;
-  const isUsable = project && (deps.settingsOnly || projectPathProblem(project.path, deps.config) === null);
+  const problem = project && !deps.settingsOnly ? projectPathProblem(project.path, deps.config) : null;
+  // Whoever works in a copy that is there does not need the folder itself just now.
+  const isAwayFromCopy = problem === NOT_THERE && Boolean(deps.copyDir && path.isAbsolute(deps.copyDir));
+  const isUsable = project && (problem === null || isAwayFromCopy);
   const projectDir = isUsable ? project.path : null;
   const copyDir = projectDir && deps.copyDir ? deps.copyDir : null;
   const conversation = {

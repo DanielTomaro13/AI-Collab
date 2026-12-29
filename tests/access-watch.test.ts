@@ -6,9 +6,10 @@ import { ERROR_CODES, getActionHint } from '../src/shared/errors.js';
 import type { FolderState } from '../src/server/access.js';
 import { AccessWatch, FolderLooks, MAX_MISSES } from '../src/server/orchestrator/access-watch.js';
 import { describeFailure, failureDetail } from '../src/web/lib/format.js';
-import { bootChanges, type Changes } from './changes-engine.js';
+import { describeMissing } from '../src/web/lib/missing.js';
+import { bootChanges, change, type Changes } from './changes-engine.js';
 import { script as command } from './changes-harness.js';
-import { bootEngine, closeAll } from './engine-harness.js';
+import { bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
 
 const FOLDER = '/work/shop';
 const READS: TurnAccess = { web: true, projectDir: FOLDER, changes: false };
@@ -190,6 +191,49 @@ describe('in the running app', () => {
     expect((await t.finish(run.id)).status).toBe('completed');
     expect(t.messages(run.id, 'reply')[0]!.content).toBe('DIRECT_claude');
   });
+
+  it('the changes of an agent wait for the owner when its folder is out of reach as it ends', async () => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = (call) => `Done.\n${change(call, 'src/cart.js', '// CART_TEXT', '// NEW_CART')}`;
+    const { run, finish } = await writing(t, thread.id);
+    fs.renameSync(t.projectDir, `${t.projectDir}-away`);
+    finish();
+    expect((await t.finish(run.id)).status).toBe('completed');
+    expect(t.notices(run.id)).toEqual([]);
+    expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('// NEW_CART');
+  });
+
+  it('nothing is kept when another place stands where the folder was as an agent ends', async () => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = (call) => `Done.\n${change(call, 'src/cart.js', '// CART_TEXT', '// NEW_CART')}`;
+    const { run, finish } = await writing(t, thread.id);
+    fs.renameSync(t.projectDir, `${t.projectDir}-away`);
+    fs.symlinkSync(`${t.projectDir}-away`, t.projectDir);
+    finish();
+    await t.finish(run.id);
+    expect(t.service.textOf(thread.id, 'src/cart.js')).toBeUndefined();
+  });
+
+  it('a team that goes on without a folder that is gone says so above its answer', async () => {
+    const t = await bootEngine();
+    const thread = t.openThread({ webAccess: false });
+    const [first, ...others] = teamPlan().subtasks;
+    t.h.script = ({ phase }) =>
+      phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', teamPlan({ subtasks: [first!, ...others.map((part) => ({ ...part, dependsOn: [] }))] })) : undefined;
+    for (const id of ['grok', 'antigravity'] as const) t.server.repo.setAccessLimit(id, { web: false, files: false, changes: false });
+    t.h.before = ({ phase, req }) => {
+      if (phase !== 'subtask' || !req.access?.projectDir) return;
+      fs.renameSync(t.projectDir, `${t.projectDir}-away`);
+      return new Promise(() => {});
+    };
+    const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
+    expect(run).toMatchObject({ status: 'completed_degraded', artifactMd: 'MERGED ANSWER' });
+    expect(describeMissing(run, t.messages(run.id), t.server.repo.listWorkItemsByRun(run.id))).toBe(
+      `The project folder could not be found, so “${first!.title}” came about without it.`,
+    );
+  }, 20_000);
 
   it('an agent is ended when a link stands where its folder was', async () => {
     const t = await bootEngine();

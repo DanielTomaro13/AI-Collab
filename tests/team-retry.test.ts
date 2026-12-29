@@ -324,8 +324,8 @@ describe('retry of the other team steps', () => {
     const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
     expect(run.status).toBe('failed');
     t.h.fail = () => false;
-    await t.retry(last(t, run.id, 'reply').id);
-    const [first, second] = t.of('direct');
+    await t.retry(last(t, run.id, 'reply', 'grok').id);
+    const [first, second] = t.of('direct', 'grok');
     expect(first!.prompt).toContain('NOTE_FROM_USER');
     sameTurn(first!, second!);
     expect(t.server.repo.getRun(run.id)).toMatchObject({

@@ -2,6 +2,9 @@ import type { FileProblem } from './changes.js';
 import type { ProviderId } from './types.js';
 import { PROVIDER_DISPLAY_NAMES, formatMoment } from './wording.js';
 
+/** The detail of an answer that ended because its project folder was out of reach, not switched off. */
+export const FOLDER_AWAY = 'The project folder cannot be found right now.';
+
 export const ERROR_CODES = {
   CLI_NOT_FOUND: 'CLI_NOT_FOUND',
   CLI_AUTH_EXPIRED: 'CLI_AUTH_EXPIRED',

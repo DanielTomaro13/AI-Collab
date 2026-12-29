@@ -3,6 +3,7 @@ import { steerByUsage, type AgentReadings } from '../src/server/orchestrator/lea
 import { moveExtraParts } from '../src/server/orchestrator/teamwork.js';
 import type { ProviderId, RouteDecision, TeamPlan } from '../src/shared/types.js';
 import type { WorkShare } from '../src/shared/workload.js';
+import { describeMissing } from '../src/web/lib/missing.js';
 import { bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -201,6 +202,58 @@ describe('parts that nobody has written yet', () => {
     runId = run.id;
     expect((await t.finish(runId)).status).toBe('aborted');
     expect(t.of('subtask').map((c) => c.agent)).toEqual(['claude', 'antigravity']);
+  });
+});
+
+describe('a plan that gives the work to one agent', () => {
+  const alone = (soloAgent: ProviderId) =>
+    fenced('PLAN_PROSE', 'ai-collab-plan', teamPlan({ execution: 'solo', soloAgent, subtasks: [] }));
+  const answers = (t: Engine, runId: string) => t.messages(runId, 'reply').map((m) => [m.agentId, m.status]);
+
+  it('has another agent answer when that one cannot, and says so', async () => {
+    const t = await bootEngine();
+    answersPlan(t, alone('grok'));
+    t.h.fail = ({ phase, agent }) => phase === 'direct' && agent === 'grok';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: ['claude', 'grok'] })).id);
+    expect(run).toMatchObject({ status: 'completed_degraded', artifactMd: 'DIRECT_claude', errorMessage: null });
+    expect(answers(t, run.id)).toEqual([['grok', 'error'], ['claude', 'completed']]);
+    expect(describeMissing(run, t.messages(run.id))).toBe('Grok could not finish. Claude wrote the final answer instead.');
+  });
+
+  it('ends when nobody could answer, and each agent is asked once', async () => {
+    const t = await bootEngine();
+    answersPlan(t, alone('grok'));
+    t.h.fail = ({ phase }) => phase === 'direct';
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate', { selectedAgents: FOUR })).id);
+    expect(run.status).toBe('failed');
+    expect(t.of('direct').map((c) => c.agent).sort()).toEqual([...FOUR].sort());
+  });
+
+  it('has the same agent answer with what is left when the folder is removed', async () => {
+    const t = await bootEngine();
+    const thread = t.openThread();
+    answersPlan(t, alone('grok'));
+    t.h.before = ({ phase, req }) => {
+      if (phase !== 'direct' || !req.access?.projectDir) return;
+      t.server.repo.deleteProject(thread.workspaceId!);
+      return new Promise(() => {});
+    };
+    const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
+    expect(run).toMatchObject({ status: 'completed', artifactMd: 'DIRECT_grok' });
+    expect(answers(t, run.id)).toEqual([['grok', 'error'], ['grok', 'completed']]);
+  });
+
+  it('asks nobody else once it is stopped', async () => {
+    const t = await bootEngine();
+    answersPlan(t, alone('grok'));
+    t.h.before = ({ phase, req }) => {
+      if (phase !== 'direct') return;
+      void t.server.engine.stopRun(req.runId);
+      return new Promise(() => {});
+    };
+    const run = await t.finish((await t.start(t.thread().id, 'collaborate')).id);
+    expect(run.status).toBe('aborted');
+    expect(t.of('direct')).toHaveLength(1);
   });
 });
 

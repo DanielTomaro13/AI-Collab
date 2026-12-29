@@ -5,7 +5,7 @@ import { endedEarly } from '../../shared/again.js';
 import { briefHas } from '../../shared/brief.js';
 import type { FileRef } from '../../shared/changes.js';
 import { decisionEffect } from '../../shared/decisions.js';
-import { AppError, ERROR_CODES, getActionHint, type ErrorCode } from '../../shared/errors.js';
+import { AppError, ERROR_CODES, FOLDER_AWAY, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   CouncilConfigSchema,
@@ -1360,6 +1360,8 @@ export class OrchestrationEngine {
           runId,
           status: 'aborted',
           reason,
+          // What the run stored before its end could not be stored, such as the parts of a team.
+          run: updated,
         },
       });
       return updated;
@@ -4910,7 +4912,7 @@ export class OrchestrationEngine {
       const planned = plan.soloAgent && participants.includes(plan.soloAgent) ? plan.soloAgent : lead;
       const access = this.teamAccess(handle, participants);
       const alike = access[planned]?.changes ? participants.filter((id) => access[id]?.changes) : [];
-      const [soloAgent = planned] = await this.usableAgents([planned, ...alike, ...participants]);
+      const [soloAgent = planned, ...others] = await this.usableAgents([planned, ...alike, ...participants]);
       handle.phase = 'converge';
       const soloRound = this.repo.createRound({
         runId: handle.runId,
@@ -4918,34 +4920,48 @@ export class OrchestrationEngine {
         roundKind: 'direct',
         status: 'running',
       });
-      const soloMsg = this.repo.createMessage({
-        threadId: handle.threadId,
-        runId: handle.runId,
-        roundId: soloRound.id,
-        role: 'assistant',
-        kind: 'reply',
-        agentId: soloAgent,
-        transportMode: this.adapters.getConfiguredTransport(soloAgent),
-        modelId: this.adapters.getCapabilities(soloAgent).models[handle.quality],
-        status: 'streaming',
-      });
+      const { signal } = handle.abortController;
+      const answerAlone = (agentId: ProviderId): Promise<AgentStreamOutcome> =>
+        this.streamMessageWithAdapter({
+          handle,
+          runId: handle.runId,
+          threadId: handle.threadId,
+          roundId: soloRound.id,
+          roundIndex: 2,
+          roundKind: 'direct',
+          message: this.repo.createMessage({
+            threadId: handle.threadId,
+            runId: handle.runId,
+            roundId: soloRound.id,
+            role: 'assistant',
+            kind: 'reply',
+            agentId,
+            transportMode: this.adapters.getConfiguredTransport(agentId),
+            modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+            status: 'streaming',
+          }),
+          agentId,
+          quality: handle.quality,
+          ...this.buildSoloTurn(handle, thread, agentId, handle.quality),
+          attachments: handle.attachments,
+          signal,
+          tracer: handle.tracer,
+          mayChange: true,
+        });
       this.announceCollaborateSteers(handle, 'converge');
-      const soloOutcome = await this.streamMessageWithAdapter({
-        handle,
-        runId: handle.runId,
-        threadId: handle.threadId,
-        roundId: soloRound.id,
-        roundIndex: 2,
-        roundKind: 'direct',
-        message: soloMsg,
-        agentId: soloAgent,
-        quality: handle.quality,
-        ...this.buildSoloTurn(handle, thread, soloAgent, handle.quality),
-        attachments: handle.attachments,
-        signal: handle.abortController.signal,
-        tracer: handle.tracer,
-        mayChange: true,
-      });
+      const askAlone = async (agentId: ProviderId): Promise<AgentStreamOutcome> => {
+        const outcome = await answerAlone(agentId);
+        // The agent is ready and only has less to use now, so it answers with what is left.
+        const isLowered = outcome.errorCode === ERROR_CODES.ACCESS_LOWERED && !signal.aborted;
+        return isLowered ? answerAlone(agentId) : outcome;
+      };
+      let soloOutcome = await askAlone(soloAgent);
+      for (const next of others) {
+        const isFinal = soloOutcome.ok || soloOutcome.aborted || signal.aborted;
+        if (isFinal || soloOutcome.errorCode === ERROR_CODES.BUDGET_EXCEEDED) break;
+        handle.degraded = true;
+        soloOutcome = await askAlone(next);
+      }
       if (handle.abortController.signal.aborted || soloOutcome.aborted) {
         return this.finishStoppedTeam(handle, soloRound);
       }
@@ -5047,6 +5063,8 @@ export class OrchestrationEngine {
         } else if (outcome.errorCode === ERROR_CODES.ACCESS_LOWERED && !askedAgain) {
           // The agent is ready and only has less to use now, so it writes the part with what is left.
           askedAgain = true;
+          // Nobody switched that off, so the page says it above the answer.
+          if (outcome.errorMessage === FOLDER_AWAY) handle.degraded = true;
         } else {
           break;
         }
@@ -6303,7 +6321,7 @@ export class OrchestrationEngine {
       errorCode = ERROR_CODES.ACCESS_LOWERED;
       errorMessage =
         watch.taken === 'folder_away'
-          ? 'The project folder cannot be found right now.'
+          ? FOLDER_AWAY
           : `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using was switched off or is not there any more.`;
       retryable = true;
     }
