@@ -235,6 +235,30 @@ test('a failed answer says in words what happened, without codes or JSON', async
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(1);
 });
 
+test('what is read out after a retry is how the retry went', async ({ page }) => {
+  const run = fakeRun({ mode: 'parallel', selectedAgents: ['claude'] });
+  const failed = fakeMessage({ id: 'failed', status: 'error', content: '', errorCode: 'CLI_TIMEOUT_STALL' });
+  await openFake(page, teamConversation({ runs: [run], messages: [{ ...failed, status: 'streaming' }] }));
+  const announced = page.locator('main > .sr-only[role="status"]');
+  const finishedAt = Date.now();
+  await emit(page, 'message.done', { message: failed });
+  await emit(page, 'run.completed', { run: { ...run, status: 'failed', finishedAt } });
+  await expect(announced).toHaveText('It did not work.');
+
+  const retry = async (id: string, createdAt: number, status: 'completed' | 'error' | 'aborted') => {
+    const message = fakeMessage({ id, status: 'streaming', content: '', createdAt });
+    await emit(page, 'message.started', { message });
+    await expect(announced).toHaveText('');
+    await emit(page, 'message.done', { message: { ...message, status, content: 'Some text.' } });
+  };
+  await retry('second', finishedAt + 1000, 'error');
+  await expect(announced).toHaveText('It did not work.');
+  await retry('third', finishedAt + 2000, 'aborted');
+  await expect(announced).toHaveText('Stopped.');
+  await retry('fourth', finishedAt + 3000, 'completed');
+  await expect(announced).toHaveText('The answer is ready.');
+});
+
 test('the answer of a retry takes the place of the one that failed', async ({ page }) => {
   await openFake(
     page,
