@@ -226,6 +226,25 @@ test.describe('Changes that agents suggest', () => {
     await expect(hint).toHaveCount(0);
   });
 
+  test('a deleted file says what became of it', async ({ page }) => {
+    await open(page, [file('a.js'), file('old.js', { after: null })]);
+    await look(page);
+    await expect(row(page, 'old.js')).toContainText('Will be deleted');
+    await button(page, 'Start with the first file').click();
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'old.js' })).toBeVisible();
+    await button(page, 'Leave out').click();
+    await expect(row(page, 'old.js')).toContainText('Stays as it is');
+    await expect(row(page, 'old.js')).not.toContainText('Will be deleted');
+    await row(page, 'old.js').click();
+    await button(page, 'Good').click();
+    await button(sheet(page), 'Apply 2 files to “shop”').click();
+    await button(sheet(page), 'Yes, apply 2 files').click();
+    await button(card(page), 'See what changed').click();
+    await expect(row(page, 'old.js')).toContainText('Deleted');
+    await expect(row(page, 'old.js')).not.toContainText('Will be deleted');
+  });
+
   test('works with the keyboard alone', async ({ page, browserName }) => {
     // Safari goes to buttons only with this key.
     const next = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
@@ -288,6 +307,8 @@ test.describe('Changes that agents suggest', () => {
   test('a long file is shown page by page, and only its end can be said Good to', async ({ page }) => {
     const fake = await open(page, [LONG, file('z.js')]);
     await look(page);
+    await expect(sheet(page)).toContainText('3,001 lines added, 3,001 taken out');
+    await expect(sheet(page)).toContainText('+3,000 −3,000');
     await button(page, 'Start with the first file').click();
     await expect(sheet(page)).toContainText('400 of 6,000 changed lines shown');
     // Old and new lines are there from the start, so that they can be compared.

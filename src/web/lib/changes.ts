@@ -137,11 +137,15 @@ export function describeClash(file: Pick<ChangedFile, 'path' | 'problem' | 'by'>
 }
 
 /** What happens to the file, where the name alone does not say it. */
-export function describeKind(file: ChangedFile): string | null {
+export function describeKind(file: ChangedFile, applied = false): string | null {
+  if (file.leftOut && file.kind === 'deleted') return 'Stays as it is';
   if (file.movedWith) {
-    return file.kind === 'deleted' ? `Moves to ${file.movedWith}` : `Moved here from ${file.movedWith}`;
+    if (file.kind !== 'deleted') return `Moved here from ${file.movedWith}`;
+    return `${applied ? 'Moved' : 'Moves'} to ${file.movedWith}`;
   }
-  return file.kind === 'new' ? 'New file' : file.kind === 'deleted' ? 'Will be deleted' : null;
+  if (file.kind === 'new') return 'New file';
+  if (file.kind !== 'deleted') return null;
+  return applied ? 'Deleted' : 'Will be deleted';
 }
 
 export function describeLines({ added, removed }: { added: number; removed: number }): string {
