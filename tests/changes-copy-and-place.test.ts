@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHANGE_LIMITS, type FileRef } from '../src/shared/changes.js';
@@ -356,6 +357,24 @@ describe('waiting changes at the start of the next run', () => {
     expect(await refusal(c.service.apply(set.id, [{ path: 'src/cart.js', digest }]))).toMatchObject({ files: { 'src/cart.js': why } });
     expect(fileOf(c.service.look(set.id, { path: 'src/cart.js', digest, keep: false }), 'src/cart.js').leftOut).toBe(true);
     expect(content() === real).toBe(true);
+  });
+
+  it('stay as they are when a file cannot be opened just then', async () => {
+    await runWith(c, thread, shop, { 'src/cart.js': { old: 'two', text: '2' }, 'src/total.js': null });
+    const before = openSet(c, thread);
+    const open = fsp.open.bind(fsp);
+    const spy = vi.spyOn(fsp, 'open').mockImplementation(async (file, ...rest) => {
+      if (String(file).startsWith(path.join(shop.path, 'src'))) throw Object.assign(new Error('busy'), { code: 'EACCES' });
+      return open(file, ...rest);
+    });
+    const run = await openRun(c, thread, shop);
+    spy.mockRestore();
+    expect(openSet(c, thread).files).toEqual(before.files);
+    // The agents find the waiting changes, although the files they belong to were not copied.
+    expect(readFiles(run.dir!)).toEqual({ 'old.html': FILES['old.html'], 'src/cart.js': FILES['src/cart.js'].replace('two', '2') });
+    await run.close();
+    await c.service.apply(before.id, good(c, openSet(c, thread)));
+    expect(readFiles(shop.path)).toEqual({ 'old.html': FILES['old.html'], 'src/cart.js': FILES['src/cart.js'].replace('two', '2') });
   });
 
   it('clash with a name that the owner has used meanwhile', async () => {

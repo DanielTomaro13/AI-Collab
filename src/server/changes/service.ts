@@ -663,8 +663,9 @@ export class FileChanges implements ChangeService {
   /** Compares all waiting changes with the folder that was just copied. */
   private async renew(set: StoredSet | null, { copied }: { copied: CopyResult }): Promise<void> {
     if (!set) return;
-    const reals = await this.readAll(set.folderPath, this.store.files(set.id));
-    this.saveRenewed(set.id, new Map([...reals].map(([file, real]) => [file.path, real])), copied);
+    const reals = [...(await this.readAll(set.folderPath, this.store.files(set.id)))];
+    const lasting = reals.filter(([, real]) => real.found !== 'refused' || !passing(real.why));
+    this.saveRenewed(set.id, new Map(lasting.map(([file, real]) => [file.path, real])), copied);
   }
 
   private saveRenewed(setId: string, reals: ReadonlyMap<string, RealFile>, copied?: CopyResult): void {
