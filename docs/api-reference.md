@@ -17,7 +17,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 - **Funnel Fail-Safe:** Any request with `Tailscale-Funnel-Request` is rejected with `403` (`TAILSCALE_FUNNEL_BLOCKED`).
 - **Host / Origin / CSRF Checks:** Validates `Host` against `ALLOWED_HOSTS` (plus `127.0.0.1:<PORT>` / `localhost:<PORT>`) and checks `Origin` / `Sec-Fetch-Site` on mutating requests (`FORBIDDEN_HOST`, `CSRF_REJECTED`).
 - **JSON only:** `POST`, `PUT`, and `PATCH` need the header `Content-Type: application/json`, also when the body is empty. So does a `DELETE` that has a body. Otherwise the answer is `415` (`CSRF_REJECTED`). `/api/shortcuts/*` is exempt.
-- **Body Size Cap:** `256 KB` default limit via Hono `bodyLimit`, and `6 MB` for `POST /api/threads/:id/runs`, which carries images. A larger body gets `413` (`VALIDATION_ERROR`).
+- **Body Size Cap:** `256 KB` default limit via Hono `bodyLimit`, and `8 MB` for `POST /api/threads/:id/runs` and `POST /api/threads/:id/waiting`, which carry pictures and files. A larger body gets `413` (`VALIDATION_ERROR`).
 - **Caching & compression:** API answers carry `Cache-Control: no-store`. JSON from 2 KB on and the files of the app are sent with gzip to clients that accept it. Event streams are never compressed.
 
 ---
@@ -31,8 +31,8 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | `GET` | `/api/health` | Unauthenticated liveness probe. | `200` `{ "status": "ok" }` |
 | `GET` | `/api/providers/health` | Authenticated health, auth status, capabilities, and circuit-breaker state for all providers. Query: `?refresh=1` forces a refresh. | `200` `{ "providers": ProviderHealth[] }` |
 | `POST` | `/api/providers/:id/reset` | Resets a provider circuit breaker (`antigravity` \| `claude` \| `grok` \| `codex`) and returns refreshed health. The app calls it from **I've logged in, try again**. | `200` `{ ok: true, health }` |
-| `GET` | `/api/access` | The owner's limits per agent, what each connection supports, and the registered project folders (names only, never paths). | `200` `AccessOverview` |
-| `PUT` | `/api/access/:provider` | Changes the owner's limits for one agent. | Body: `{ web?, files? }` → `200` `AccessOverview` |
+| `GET` | `/api/access` | The owner's limits per agent, what each connection supports, and the registered project folders with `changes`, which says whether suggested changes are allowed there (names only, never paths). No route opens a folder for changes; that is done on the Mac with `npm run projects`. | `200` `AccessOverview` |
+| `PUT` | `/api/access/:provider` | Changes the owner's limits for one agent. | Body: `{ web?, files?, changes? }`, at least one → `200` `AccessOverview` |
 | `GET` | `/api/usage` | How much of each subscription is used. `utilization` is 0 to 1, or null. `?refresh=1` first asks the CLIs that support it, at most once per five minutes each. Agents that are not set up are left out. | `200` `{ providers: [{ provider, windows: [{ key, label, utilization, resetsAtMs, updatedAt }], last7Days, canRefresh, note? }] }` |
 | `GET` | `/api/workload` | Who worked on what, and how much. `?days=1`, `7` (default) or `30` covers the last days, today included, in the server's time zone; `?threadId=` covers one conversation instead. Working time comes from `latency_ms`, which starts when the agent got a free place; a step that waits for one, or never got one, does not count. In `now`, such a step has the state `queued` and `startedAt: null`. Steps of one agent that overlap count once, and a step that is going on counts until now. `now` lists every run that is going on, in all conversations, with `agentCount`, the number of agents that take part. `400` for other values, `404` for an unknown conversation. | `200` `WorkloadOverview` (`src/shared/workload.ts`): `{ since, now: ActiveRun[], agents: AgentWork[], days: [{ day, workingMs }], shares }` |
 | `PUT` | `/api/workload/share/:provider` | How much work an agent should get when Auto or a team plan chooses. | Body: `{ share: "less" \| "normal" \| "more" }` → `200` `{ shares }` |
@@ -72,23 +72,61 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=active\|unread` and optional `?includeArchived=1`. | `200` `{ "threads": ThreadSummary[] }` |
-| `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId?, webAccess?, planCheck? }` → `201` `{ thread }`, or `400` if the profile or project folder does not exist |
-| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `attachments`, `teamQuestions`, `planWaiting`, `latestSeq`), always complete. Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. See Section 2.1. | `200` `ThreadDetailResponse` |
-| `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }`, or `400` if the profile or project folder does not exist |
-| `DELETE` | `/api/threads/:id` | Stops the thread's active run and background work (retry, added agent, title, compaction), then deletes the thread and cascades runs, rounds, messages, attachments with their image files, and events. Waits at most 4 seconds for a provider that is slow to stop; its late output is discarded. Overlapping deletes share one result. | `200` `{ ok: true }`, or `404` if the thread does not exist |
+| `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=active\|unread\|archived` and optional `?includeArchived=1`. `changedFiles` is the number of files that wait for the owner. | `200` `{ "threads": ThreadSummary[] }` |
+| `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId?, webAccess?, changeFiles?, planCheck?, team? }` → `201` `{ thread }`, or `400` if the profile or project folder does not exist. `changeFiles: true` needs a `workspaceId` (`400`) whose folder is open for changes (`409 CHANGES_CLOSED`). `team` is a copy of a saved team with its `id`, or `null` |
+| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `attachments`, `teamQuestions`, `changeSets`, `waiting`, `planWaiting`, `latestSeq`), always complete. Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. See Section 2.1. | `200` `ThreadDetailResponse` |
+| `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `workspaceId`, `webAccess`, `changeFiles`, `planCheck`, `team`, `pinned`, or `archived`. | Body: partial thread settings → `200` `{ thread }`, or `400` if the profile or project folder does not exist |
+| `DELETE` | `/api/threads/:id` | Stops the thread's active run and background work (retry, added agent, title, compaction), then deletes the thread and cascades runs, rounds, messages, attachments with their files, suggested changes, and events. Waits at most 4 seconds for a provider that is slow to stop; its late output is discarded. Overlapping deletes share one result. | `200` `{ ok: true }`, or `404` if the thread does not exist |
 | `POST` | `/api/threads/:id/read` | Advances `last_read_seq` for cross-device unread count & app badge sync. If both fields are omitted, marks through `latestSeq`. | Body: `{ lastReadSeq?: number, seq?: number }` → `200` `{ ok: true, thread }` |
 | `PUT` | `/api/threads/:id/brief` | Replaces the thread's pinned Room Brief (`brief_md`, max 6,000 chars) and emits `brief.updated`. | Body: `{ briefMd: string }` → `200` `{ thread }` |
 | `PATCH` | `/api/threads/:id/brief` | Alias of `PUT /api/threads/:id/brief`. | Body: `{ briefMd: string }` → `200` `{ thread }` |
-| `GET` | `/api/threads/:id/export` | Exports the thread (brief, turns, critiques, syntheses, decisions) as a Markdown attachment. No query parameters; the response body is raw Markdown, not JSON. | `200` `text/markdown; charset=utf-8` with `Content-Disposition: attachment; filename="ai-collab-<slug>.md"` |
-| `GET` | `/api/attachments/:id` | Returns an image that was sent with a message. Ids are in `attachments` of the thread snapshot. | `200` with the image's own `Content-Type`, or `404` if the image is gone |
+| `GET` | `/api/threads/:id/export` | Exports the thread (brief, turns, critiques, syntheses, decisions) as a Markdown attachment. `?timeZone=Europe/Berlin` sets the clock for the times in it. The response body is raw Markdown, not JSON. The file is named after the conversation. | `200` `text/markdown; charset=utf-8` with `Content-Disposition: attachment; filename="…"; filename*=UTF-8''…` |
+| `GET` | `/api/attachments/:id` | Returns a picture, or the text of a file, that was sent with a message. Ids are in `attachments` of the thread snapshot. | `200` with the picture's own `Content-Type` or `text/plain; charset=utf-8`, or `404` if it is gone |
 | `GET` | `/api/threads/:id/events` | Thread-scoped SSE stream (see Section 3 below). | `200` `text/event-stream` |
+
+### Search
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/search` | Finds conversations, archived ones included, that hold all the words of `?q=` in their title or messages. Words in quotes stay together. At most 30 conversations with 3 messages each; `?threadId=` looks into one conversation and lists up to 50. | `200` `SearchAnswer` (`src/shared/search.ts`): `{ terms, conversations: [{ threadId, title, archived, updatedAt, hits: SearchHit[], moreHits }], more }` |
+
+### Saved Teams
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/teams` | The owner's teams, last used first. | `200` `{ teams: SavedTeam[] }` (`src/shared/saved-teams.ts`) |
+| `PUT` | `/api/teams/:id` | Adds or changes a team. The client chooses the id (8 to 64 letters, digits, and hyphens), so a repeated request makes no second team. `basedOn` is the `updatedAt` of the version that was changed, and is left out for a new team. | Body: `{ team: TeamSettings, basedOn? }` → `200` `{ team }`; `400` for a team that cannot work, `404` when it was deleted meanwhile, `409` when it was changed meanwhile, `422` for a name that is taken or a 31st team |
+| `DELETE` | `/api/teams/:id` | Deletes a team. Conversations that use it keep their copy. | `200` `{ ok: true }`, also when it was already gone |
+
+### Messages for Later
+
+A conversation holds one message that waits. The Mac sends it when the answer that is being written has ended, or when the agents it waits for are back.
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/threads/:id/waiting` | The message that waits, or that could not be sent (`problem`). | `200` `{ waiting: WaitingMessage \| null }` (`src/shared/waiting.ts`) |
+| `POST` | `/api/threads/:id/waiting` | Leaves a message. The client chooses `id`; the same one again changes nothing. The body has the fields of a new run, with `content` for the text. | Body: `{ id, waitsFor: 'answer' \| 'agents', agents?, content, mode?, routing?, selectedAgents?, quality?, councilConfig?, relayConfig?, attachments? }` → `202` `{ waiting }`; `409` when another one waits or the conversation is archived |
+| `DELETE` | `/api/threads/:id/waiting/:waitingId` | Takes the message back. | `200` `{ message }` with everything that was left; `409` when it does not wait any more or is being sent |
+
+### Suggested File Changes
+
+What agents suggest waits in a `ChangeSet` (`src/shared/changes.ts`). Every version of a file has a `digest`; looking at a file and applying it send that digest back, so nothing is written that the owner did not see. How it works is in the [architecture guide](architecture.md#suggested-file-changes).
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/threads/:id/changes` | All sets of a conversation, without the texts. The thread snapshot has them too. | `200` `{ changeSets: ChangeSet[] }` |
+| `GET` | `/api/changes/:id/file` | The differences in one file, 400 rows at a time. Query: `?path=` and `?from=`, the `next` of the page before. | `200` `ChangeRows`: `{ digest, rows: DiffRow[], next }` |
+| `POST` | `/api/changes/:id/file` | The owner has looked at this version of a file, and keeps it or leaves it out. | Body: `{ path, digest, keep }` → `200` `{ changeSet }`; `409 CHANGES_OUTDATED` for another version |
+| `POST` | `/api/changes/:id/apply` | Writes exactly these versions into the project folder, all of them or none. | Body: `{ files: [{ path, digest }] }` → `200` `{ changeSets }`; `409` with `CHANGES_OUTDATED` and the `files` in the way, `CHANGES_CLOSED`, or `CHANGES_WAITING`; `409 RUN_CONFLICT` while agents work in the conversation |
+| `POST` | `/api/changes/:id/undo` | Puts the files back as they were, for 90 days, unless one was changed since. | `200` `{ changeSets }`; the same `409` codes |
+| `POST` | `/api/changes/:id/recover` | Tries again to put right what a stop of the Mac left half done (`note.what` is `stuck`). | `200` `{ changeSets }` |
+| `DELETE` | `/api/changes/:id` | Throws the changes away. The folder stays as it is. | `200` `{ changeSets }` |
 
 ### Runs & Orchestration Controls
 
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/threads/:id/runs` | Starts an Auto, Parallel, Council, Relay, or Collaborate run. `routing` is `"auto"` \| `"manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. Omitting `routing`, `mode`, and `selectedAgents` defaults to Auto. Supports the `Idempotency-Key` header or `idempotencyKey` in the body for safe mobile retries: the same key in the same thread returns the first run with `deduplicated: true`. Returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Takes up to 4 images. ChatGPT receives them through its CLI; the CLIs of Claude, Antigravity, and Grok cannot take images (`supportsImages: false`), so those need the API transport. See Section 2.1. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content?, prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId?, idempotencyKey? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
+| `POST` | `/api/threads/:id/runs` | Starts an Auto, Parallel, Council, Relay, or Collaborate run. `routing` is `"auto"` \| `"manual"`. `mode` may be `"parallel"` \| `"council"` \| `"relay"` \| `"collaborate"`. Omitting `routing`, `mode`, and `selectedAgents` defaults to Auto. Supports the `Idempotency-Key` header or `idempotencyKey` in the body for safe mobile retries: the same key in the same thread returns the first run with `deduplicated: true`. Returns `409 RUN_CONFLICT` with `{ activeRunId }` if a run is already active. Takes up to 4 images. ChatGPT receives them through its CLI; the CLIs of Claude, Antigravity, and Grok cannot take images (`supportsImages: false`), so those need the API transport. It also takes up to 3 text files with the `mimeType` `text/plain`, each up to 500 KB; the file name decides whether it is one. Agents get at most 48,000 bytes of them, and `shortened` in the snapshot says when that was less than the file. Of a PDF the app sends the text, under the name of the PDF. The saved team of the conversation applies unless the run is Auto. See Section 2.1. | Header: `Idempotency-Key: <uuid>`<br>Body: `{ content?, prompt?, selectedAgents?, mode?, routing?: "auto" \| "manual", quality?, councilConfig?, relayConfig?, attachments?, parentTurnId?, forkedFromRunId?, idempotencyKey? }` → `202` `{ run, promptMessage, userMessage, deduplicated, notices }` |
 | `POST` | `/api/runs/:id/stop` | Stops an active run, or with `agentId` only what that agent writes. An agent can write several parts at once: `messageId` says which one, otherwise the one it started last is stopped. | Body: `{ agentId?, messageId?, reason? }` → `200` `{ ok: true, run }` or `{ ok: true, cancelled, messageId? }` |
 | `POST` | `/api/runs/:id/interject` | **Steer Gate:** Queues a steering note during a Council, Collaborate, or Relay run without killing drafts. Late steers automatically promote (`synthesis` / `next_round`, Collaborate `specialists` / `review` / `converge`, or Relay `next_step`). `appliedTo` is the next planned phase; later phases of the run see the note as well, and so does a Collaborate revision or re-run subtask that comes first. A note for a paused last Relay step that is then skipped goes to the next turn. | Body: `{ content: string, mode?: "steer" \| "interrupt" }` → `202` `{ ok: true, appliedTo: "r2" \| "synthesis" \| "next_round" \| "interrupt" \| "specialists" \| "review" \| "converge" \| "next_step", message }` |
 | `POST` | `/api/runs/:id/proceed` | **Go on with 2:** Advances Council R1 to R2 early once `>=2` drafts are complete, aborting stragglers. | `200` `{ ok: true, completedAgents, skippedAgents }` |
@@ -97,6 +135,8 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | `POST` | `/api/runs/:id/promote` | **`Work It Out →`:** Promotes a completed Parallel run's existing answers directly into Council R2 + Synthesis (zero wasted R1). | Body: `{ councilConfig? }` → `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/escalate` | Escalates a completed **single-model** run into a new Collaborate run. No JSON fields are read, but the `Content-Type: application/json` header is needed. See Section 2.2 for the exact preconditions, response, and status codes. | `202` `{ ok: true, run }` |
 | `POST` | `/api/runs/:id/plan` | Answers a team plan that is waiting. Edits must fit the plan and its participants. `answers` and `note` reach every agent as the words of the user. | Body: `{ action: 'approve' \| 'solo', owners?: { [subtaskId]: agent }, remove?: subtaskId[], answers?: { [questionId]: text }, note? }` → `200` `{ ok: true, run }`; `400` for an edit that does not fit, `404` for an unknown run, `409` when no plan is waiting any more |
+| `POST` | `/api/runs/:id/plan/hold` | Takes the time limit off a plan that is waiting, because the owner is changing it. `team.plan.waiting` is sent again with `deadlineMs: null`. | `200` `{ ok: true }`, `409` when no plan is waiting any more |
+| `POST` | `/api/runs/:id/again` | **Try again:** asks the question of a run once more, with the same agents, team, files, and access. A Relay that has finished steps goes on after the last one. With `agentId` only that agent is asked, which also works for a run that was completed. | Body: `{ agentId? }` → `202` `{ run }`; `409` when the run was neither stopped nor failed, or the question or its files are gone, and `409 RUN_CONFLICT` while another run is active |
 | `POST` | `/api/runs/:id/work-items/:itemId/assign` | Gives a `pending` or `running` part of a live team run to another agent. A running turn is stopped, and the new agent gets its text as a draft. The part does not count as failed. Asking for the present owner changes nothing. | Body: `{ owner: agent }` → `202` `{ ok: true, workItem }`; `404` for an unknown part, `409` when the part is finished, the run is over, the plan still waits, or the agent is not available, `402` when a spend limit is reached |
 | `POST` | `/api/runs/:id/add-agent` | **`+ Ask <agent>`:** Runs only the specified unselected agent on an existing turn and appends its card. | Body: `{ agentId }` → `202` `{ ok: true, message }` |
 | `POST` | `/api/runs/:id/relay-resume` | Resumes a Relay run in `paused_on_error` state by retrying or skipping step *k*. | Body: `{ action: "retry" \| "skip" }` → `202` `{ ok: true, run }` |
@@ -133,12 +173,15 @@ Successful `202` body:
 - `configSnapshot.routing`: `RouteDecision`
 - `configSnapshot.escalateFromRunId` / `priorAnswerContext`: present on runs started by escalate
 - `forkedFromRunId`: source run id when escalated
-- Threads carry `webAccess`, `workspaceId` (a registered project folder), and `planCheck` (`never` \| `deep` \| `always`); all three can be set on create and with `PATCH`
+- `configSnapshot.team`: the saved team the question was asked with, as it was then
+- Threads carry `webAccess`, `workspaceId` (a registered project folder), `changeFiles`, `planCheck` (`never` \| `deep` \| `always`), and `team`; all can be set on create and with `PATCH`
 - Messages carry `activity` (searches, files read, refusals) and `citations` (sources)
 
 **Beside the records:**
-- `planWaiting`: `{ runId, deadlineMs, participants }` while a team plan waits for an answer, otherwise `null`
-- `attachments`: `{ id, messageId, filename, mimeType, sizeBytes }[]`, the images of all messages; `GET /api/attachments/:id` returns one
+- `planWaiting`: `{ runId, deadlineMs, participants }` while a team plan waits for an answer, otherwise `null`. `deadlineMs` is `null` when there is no time limit
+- `changeSets`: suggested file changes, as from `GET /api/threads/:id/changes`
+- `waiting`: the message for later, or `null`
+- `attachments`: `{ id, messageId, filename, mimeType, sizeBytes, shortened? }[]`, the pictures and files of all messages; `GET /api/attachments/:id` returns one
 - `teamQuestions`: `{ id, runId, from, to, question, answer, answerMessageId, createdAt }[]`, what teammates asked each other
 
 **`RouteDecision` (`configSnapshot.routing`, also on `run.routed`):**
@@ -156,6 +199,8 @@ Successful `202` body:
 | `source` | `"mention"` \| `"single_healthy"` \| `"heuristic"` \| `"llm"` \| `"heuristic_fallback"` \| `"manual"` | How the decision was produced. |
 | `reason` | `string` (1–240) | Short human-readable explanation. |
 | `teamPlan` | `{ id, title, owner, role }[]` (optional, max 8) | Optional lightweight team sketch. |
+| `leftOut` | `{ agent, why, untilMs?, standIns? }[]` (optional) | Agents that were asked for but are not ready. `why` is `limit`, `login`, `rest`, `missing`, `broken`, or `pictures`. `standIns` do their steps in the Relay of a saved team. |
+| `insteadOf` | `{ agent, why, untilMs? }` (optional) | The agent Auto chose first, when another one answers in its place. |
 
 **`WorkItemRecord` (`workItems[]` on the thread snapshot):**
 
@@ -264,10 +309,10 @@ data: {}
 
 | Event Type | Purpose |
 | :--- | :--- |
-| `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, `routeDecision`, and `attachments` when images were sent. |
+| `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, `routeDecision`, and `attachments` when pictures or files were sent. |
 | `run.routed` | Emitted **before** `run.started`. Payload: `{ routeDecision: RouteDecision, run }`. |
 | `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer stayed unusable after normalisation and the server substituted `fallbackTeamPlan`. |
-| `team.plan.waiting` | The plan waits for the owner, because the conversation asks for it or because the plan has questions (never with `planCheck: 'never'`). Payload: `{ plan, workItems, deadlineMs, participants }`. |
+| `team.plan.waiting` | The plan waits for the owner, because the conversation asks for it or because the plan has questions (never with `planCheck: 'never'`). Payload: `{ plan, workItems, deadlineMs, participants }`. Sent again with `deadlineMs: null` once the time limit is off. |
 | `team.plan.approved` | The wait is over. Payload: `{ plan, workItems, by: 'user' \| 'timeout', solo? }`. Removed parts have status `skipped`. |
 | `message.activity` | A streaming agent used something, was refused, or found a source. Payload: `{ messageId, agentId, activity?, citation? }`. |
 | `usage.updated` | A new plan usage reading arrived. Payload: `{ provider, windows }`. |
@@ -291,11 +336,13 @@ data: {}
 | `decision.resolved` | Synthesis Decision Card option resolved (syncs chips across all devices). |
 | `brief.updated` | Thread Room Brief (`brief_md`) updated. |
 | `thread.updated` | Thread metadata changed (e.g., auto-title generated, pin/archive). |
+| `changes.updated` | Suggested file changes were added, looked at, applied, undone, or thrown away. Payload: `{ files }`, the number of files that wait. Load the sets with `GET /api/threads/:id/changes`. |
+| `waiting.updated` | The message for later was left, sent, taken back, or could not be sent. The payload is empty; `GET /api/threads/:id/waiting` has the message. |
 | `provider.status` | Provider quota reset timestamp changed, or its login expired or works again (`health`). |
 | `run.paused` | Relay run paused at step `k > 1` (`paused_on_error`) awaiting Retry/Skip. |
 | `run.completed` | Run reached terminal state (`completed`, `completed_degraded`, `aborted`, `failed`). `run` holds the run as it is stored, with its plan, lead and result. |
 | `run.interrupted` | The server restarted while the run was going on and closed everything that was open. Load the conversation again. A run that had already ended and only repeated one step keeps its earlier state. |
-| `sync_required` | Client's `Last-Event-ID` fell behind `min_retained_seq`; client should re-fetch `GET /api/threads/:id`. |
+| `sync_required` | Client's `Last-Event-ID` fell behind `min_retained_seq`; client should re-fetch `GET /api/threads/:id`. With `reason: "thread_deleted"` the conversation is gone. |
 
 ---
 
@@ -337,17 +384,20 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `API_UPSTREAM_ERROR` | Adapter / `502` | Yes | Upstream `5xx`, network transport error, or a response without any answer text or a stated reason. |
 | `CIRCUIT_OPEN` | Pre-flight / `503` | No | Provider circuit breaker is currently open (`open_quota`, `open_infra`, or `open_auth`). |
 | `BUDGET_EXCEEDED` | Hook / `402` | No | `MAX_RUN_COST_USD`, `MAX_DAILY_COST_USD`, or `MAX_OUTPUT_TOKENS` safety cap exceeded. The two cost caps apply to paid API use only. |
-| `SECRET_DETECTED` | Hook / `422` | No | The built-in `secret-guard` found a key or a password in a prompt, a profile or a brief (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. The message names the kind. |
+| `SECRET_DETECTED` | Hook / `422` | No | The built-in `secret-guard` found a key or a password in a prompt, a file, a job, a profile or a brief (`SECRET_GUARD_MODE=block`), including the pre-router classifier scan. The message names the kind. |
 | `RUN_ABORTED` | Run / `200` | No | Run or card was stopped by the user (`POST /api/runs/:id/stop`). |
 | `RUN_CONFLICT` | `409` | No | Another run is already active in this thread (response includes `activeRunId`). |
 | `PROVIDER_UNAVAILABLE` | `422` / `503` | No | Requested agent (e.g., via `@mention`) is disabled or unconfigured; Auto found zero healthy providers; mentioned agents are all unhealthy; or escalate found fewer than two healthy providers. |
-| `CONTEXT_BUDGET_EXCEEDED` | `400` | No | Prompt + pinned context exceeded hard ceiling even after compaction/truncation. |
+| `CONTEXT_BUDGET_EXCEEDED` | `400` | No | Reserved. No endpoint answers with it today: older context is summarised or cut instead. |
 | `AUTH_UNPAIRED` | `401` | No | Missing, expired, or revoked `__Host-ai_collab_session` cookie (or invalid `X-AI-Collab-CLI-Token`). |
 | `AUTH_PIN_LOCKED` | `429` | No | The pairing code had 5 failed attempts and no longer works: create a new one with `npm run auth:pair`. Or there were too many attempts in 5 minutes: wait. |
 | `TAILSCALE_USER_DENIED` | `403` | No | `Tailscale-User-Login` is missing, multi-valued, or not in `TAILSCALE_ALLOWED_LOGINS`. |
 | `TAILSCALE_FUNNEL_BLOCKED` | `403` | No | Request carried `Tailscale-Funnel-Request`; Funnel is permanently forbidden. |
 | `FORBIDDEN_HOST` | `403` | No | `Host` header not in `ALLOWED_HOSTS` / loopback allowlist. |
 | `CSRF_REJECTED` | `403` / `415` | No | Cross-site `Origin` or `Sec-Fetch-Site` on a mutating endpoint (`403`), or no `Content-Type: application/json` (`415`). |
+| `CHANGES_OUTDATED` | `409` | No | A suggested change is not the version the owner looked at, or the set was already decided. `files` in the envelope names the files in the way, each with a reason (`FILE_REASONS`). Load the sets again. |
+| `CHANGES_CLOSED` | `409` | No | The project folder is not open for changes, cannot be found or read, or has no room left. `actionHint` has the command for the Mac. |
+| `CHANGES_WAITING` | `409` | No | Other changes to this folder have to be decided or put right first. |
 | `VALIDATION_ERROR` | `400` / `409` / `413` / `422` | No | Request body, query parameter, or model ID failed Zod validation, or the body is too large (`413`). `409` means that the run or decision is no longer in the state the request needs, such as escalating a run that is not `completed` or `completed_degraded`. |
-| `NOT_FOUND` | `404` | No | Thread, run, message, profile, or image not found. |
+| `NOT_FOUND` | `404` | No | Thread, run, message, profile, team, change, picture, or file not found. |
 | `INTERNAL_ERROR` | `500` | No | Unexpected server error (sanitized; stack traces are never returned to clients). |
