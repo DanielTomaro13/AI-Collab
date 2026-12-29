@@ -62,6 +62,16 @@ describe('the text of project files for an agent', () => {
     ]);
   });
 
+  it('does not call a problem unsolved when the file was changed after it was found', () => {
+    const file = edit('a.js', 'a\n', 'b\n', ['It drops the tax.', 'It is slow.']);
+    file.findings[0]!.earlier = true;
+    expect(framesOf(material({}, { asText: false, changed: [file] }).text)).toMatchObject({
+      'problems that were found and are not solved yet': '- a.js: It is slow. (Grok)\n',
+      'problems that were found before the file was changed again, and nobody has checked yet whether they are solved':
+        '- a.js: It drops the tax. (Grok)\n',
+    });
+  });
+
   it('holds the list and the texts of the files for an agent that cannot', () => {
     const files = { 'src/deep/z.js': 'z\r\n', 'a.js': '\uFEFFa', 'b.js': 'bb\n' };
     expect(framesOf(material(files).text)).toEqual({

@@ -266,7 +266,7 @@ describe('what a reviewer says', () => {
     expect(cart().findings[0]!.state).toBe('open');
     await suggest(run, 'claude', { 'src/cart.js': { old: '2', text: 'zwei' } });
     expect(cart()).toMatchObject({ checkedBy: [], findings: [{ state: 'changed' }] });
-    expect(run.changed().find((file) => file.path === 'src/cart.js')!.findings).toEqual([{ agent: 'grok', problem: 'Tax twice.' }]);
+    expect(run.changed().find((file) => file.path === 'src/cart.js')!.findings).toEqual([{ agent: 'grok', problem: 'Tax twice.', earlier: true }]);
     run.recordCheck({ agent: 'claude', whole: material(run, 'claude'), found: [], solved: ['src/cart.js'] });
     run.recordCheck({ agent: 'grok', whole: first, found: [], solved: ['src/cart.js'] });
     expect(cart()).toMatchObject({ checkedBy: [], findings: [{ state: 'changed' }] });

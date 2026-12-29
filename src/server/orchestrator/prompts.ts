@@ -141,7 +141,7 @@ const BASE_TEAM_CHANGES_SOLO_RULE =
   'For execution "solo" choose a soloAgent that can suggest changes when files have to change.';
 
 const BASE_TEAM_CHANGE_FILES_PROMPT =
-  'Change only the files that belong to your subtask, and others only when it cannot be done without that. What teammates that finished before you have changed is in the files already. Outside the blocks, say in a few sentences what you changed and why.';
+  'Change only the files that belong to your subtask, and others only when it cannot be done without that. What teammates that finished before you have changed is in the files already.';
 
 const BASE_TEAM_CHANGE_REVISION_PROMPT =
   'Your changes to files are in the files already. Write blocks only for what still has to change, above all for the problems that a review lists for a file of yours, and do not change a file that is right as it is.';

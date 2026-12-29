@@ -6,6 +6,7 @@ import type {
 } from '../../shared/types.js';
 import type { ThreadSummaryRecord } from '../db/repo.js';
 import { fenceTaggedBlock, fenceWithNonce, sanitizeUntrustedModelOutput } from './prompts.js';
+import { withMisfits } from './turn-sources.js';
 
 export const USER_PROFILE_MAX_CHARS = 2000;
 export const PROJECT_BRIEF_MAX_CHARS = 4000;
@@ -152,7 +153,7 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
     for (const reply of replies) {
       add(
         `${reply.agentId ?? 'assistant'}${reply.starred ? ` ${PREFERRED_NOTE}` : ''}`,
-        reply.content,
+        withMisfits(reply.content, reply.activity),
         answers > 1 && !reply.starred ? DEFAULT_PARALLEL_REPLY_MAX_CHARS : DEFAULT_TURN_ITEM_MAX_CHARS,
       );
     }

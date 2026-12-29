@@ -182,6 +182,7 @@ import {
   mixesWebAndFiles,
   uniteCitations,
   withoutFolderPath,
+  withFacts,
   withSources,
 } from './turn-sources.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
@@ -4269,7 +4270,7 @@ export class OrchestrationEngine {
     const peers = [
       ...inputs.map((s) => ({
         label: `${s.item.owner}_${s.item.subtaskId}`,
-        text: withSources(s.text, s.citations),
+        text: withFacts(s),
       })),
       ...(revision?.reviews ?? []).map((r) => ({
         label: `${r.agentId}_review`,
@@ -4284,7 +4285,7 @@ export class OrchestrationEngine {
           ]
         : []),
     ];
-    const draft = revision ? [withSources(revision.draft.text, revision.draft.citations)] : [];
+    const draft = revision ? [withFacts(revision.draft)] : [];
     const roles = work.items.map((w) => `- ${w.owner}: ${w.role} (${w.title})`);
     const teamNotes = revision
       ? formatTeamNotes(revision.sections, work.questions)
@@ -4363,7 +4364,7 @@ export class OrchestrationEngine {
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [agentId],
       before: [fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut))],
-      texts: own.map((s) => withSources(s.text, s.citations)),
+      texts: own.map(withFacts),
       fence: (texts) => {
         const draft = assembleArtifact(
           own.map((s, i) => ({ ...s, text: texts[i]! })),
@@ -4400,7 +4401,7 @@ export class OrchestrationEngine {
         fenceWithNonce('team_goal', nonce, formatTeamGoal(work.plan, work.leftOut)),
         ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
       ],
-      texts: sections.map((s) => withSources(s.text, s.citations)),
+      texts: sections.map(withFacts),
       fence: (texts) => {
         const shown = sections.map((s, i) =>
           s.item.owner === reviewer
@@ -4449,7 +4450,7 @@ export class OrchestrationEngine {
         ...(teamNotes ? [fenceWithNonce('team_notes', nonce, teamNotes)] : []),
       ],
       texts: [
-        ...sections.map((s) => withSources(s.text, s.citations)),
+        ...sections.map(withFacts),
         ...openPatches.map((p) => p.patch),
         ...reviews.map((r) => withSources(formatReview(r, undefined, notes.copy.isOn), r.citations)),
       ],
@@ -4837,10 +4838,17 @@ export class OrchestrationEngine {
         return this.finishStoppedTeam(handle);
       }
       if (outcome.by === 'user') {
+        const changesFiles = plan.subtasks.some((part) => part.files?.length);
         const edited = this.applyPlanEdits({ plan, dependencies, workItems }, outcome.decision);
         ({ dependencies, workItems, leftOut } = edited);
         plan = withoutAnswered(edited.plan, outcome.decision);
-        if (workItems.length === 0) plan = { ...plan, execution: 'solo', soloAgent: lead };
+        if (workItems.length === 0) {
+          // The plan was about files, so the one agent that is left should be able to change them.
+          const access = this.teamAccess(handle, participants);
+          const able = changesFiles ? participants.filter((id) => access[id]?.changes) : [];
+          const [soloAgent = lead] = able.includes(lead) ? [] : firstInLine(able, this.repo);
+          plan = { ...plan, execution: 'solo', soloAgent };
+        }
         this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
       }
       this.repo.updateRunStatus(handle.runId, 'running');
@@ -5007,6 +5015,7 @@ export class OrchestrationEngine {
         text: outcome.cleanText,
         latencyMs,
         citations: outcome.message.citations,
+        activity: outcome.message.activity,
         notes: parseTeamNotes(outcome.message.parsedVerdictJson),
       };
     };
@@ -5854,12 +5863,17 @@ export class OrchestrationEngine {
     let waitsForPlace = false;
     /** Rounds that ended well. More than one only where files are changed. */
     let rounds = 0;
+    let waitsSince: number | null = null;
     const onQueue = (waiting: boolean) => {
       const at = Date.now();
-      if (rounds === 0) {
-        waitsForPlace = waiting;
-        if (!waiting) startMs = at;
+      if (rounds > 0) {
+        // The answer began with its first round. Only this wait is not part of its time.
+        if (waitsSince !== null) startMs += at - waitsSince;
+        waitsSince = waiting ? at : null;
+        return;
       }
+      waitsForPlace = waiting;
+      if (!waiting) startMs = at;
       this.repo.updateMessagePlace(opts.message.id, waiting, at);
       this.eventBus.publish({
         threadId: opts.threadId,
@@ -6223,7 +6237,7 @@ export class OrchestrationEngine {
       if (opts.handle) opts.handle.runCostUsd += paidUsd;
     }
 
-    const latencyMs = waitsForPlace ? 0 : Date.now() - startMs;
+    const latencyMs = waitsForPlace ? 0 : (waitsSince ?? Date.now()) - startMs;
     const usageFacts = {
       inputTokens: inputTokens ?? null,
       outputTokens: outputTokens ?? null,
@@ -7357,7 +7371,7 @@ export class OrchestrationEngine {
     for (const m of messages) {
       if (!m.agentId || !TEAM_STEP_KINDS.has(m.kind)) continue;
       if (m.status !== 'completed') continue;
-      const { agentId, citations } = m;
+      const { agentId, citations, activity } = m;
       const item = itemOf.get(m.id);
       const text = m.content.trim() ? m.content : null;
       if (m.kind === 'subtask' && item && text) {
@@ -7365,6 +7379,7 @@ export class OrchestrationEngine {
           item: { ...item, owner: agentId },
           text,
           citations,
+          activity,
           notes: parseTeamNotes(m.parsedVerdictJson),
         };
         drafts.set(item.id, section);
@@ -7375,6 +7390,7 @@ export class OrchestrationEngine {
           text,
           revised: true,
           citations: uniteCitations(sections.get(item.id)?.citations, citations),
+          activity,
           notes: sections.get(item.id)?.notes ?? null,
         });
       } else if (m.kind === 'team_review') {
@@ -7493,7 +7509,9 @@ export class OrchestrationEngine {
     const latestSummary = this.repo.getLatestThreadSummary(thread.id);
     const current = this.repo.getRun(currentRunId);
     const runs = current ? this.runsUpTo(current) : this.repo.listRuns(thread.id, 100);
-    const messages = this.repo.listMessages(thread.id);
+    // Answers that are worked out come as drafts of this run already, and there without names.
+    const promoted = current?.configSnapshot.promotedFromRunId ?? null;
+    const messages = this.repo.listMessages(thread.id).filter((m) => !promoted || m.runId !== promoted);
 
     return assembleThreadContext({
       thread,

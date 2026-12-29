@@ -72,6 +72,23 @@ export function withSources(text: string, citations: readonly Citation[] | undef
   return `${text}\n\nSources its author found on the web:\n${lines.join('\n')}`;
 }
 
+/**
+ * An answer, followed by the files that its changes did not fit. The text says what the changes were
+ * meant to do, so another agent would take for granted that the files have them.
+ */
+export function withMisfits(text: string, activity: readonly ToolActivity[] = []): string {
+  const files = activity.flatMap((a) => (a.kind === 'change_file' && a.outcome === 'failed' ? [a.detail ?? 'a file'] : []));
+  if (files.length === 0) return text;
+  return `${text}\n\nThe changes of this answer to these files did not fit, so the files do not have them: ${files.join(', ')}`;
+}
+
+/** A part of a team's work as another agent receives it. */
+export const withFacts = (part: {
+  text: string;
+  citations?: readonly Citation[];
+  activity?: readonly ToolActivity[];
+}): string => withSources(withMisfits(part.text, part.activity), part.citations);
+
 /** Collects what one turn used. Everything in it comes from a model or a web page, so it is checked. */
 export class TurnRecorder {
   readonly citations: Citation[] = [];

@@ -142,10 +142,20 @@ function addFindings(pack: Pack, changed: readonly ChangedSoFar[]): void {
   pack.say(
     'Agents have suggested changes to files. The files that you can read contain them already, but the user has not decided about them yet.',
   );
-  const findings = changed.flatMap(({ path, findings: found }) =>
-    found.map(({ agent, problem }) => `- ${path}: ${problem.replace(/\s+/g, ' ').trim()} (${PROVIDER_DISPLAY_NAMES[agent]})`),
-  );
-  if (findings.length > 0) pack.add('problems that were found and are not solved yet', findings.join('\n'));
+  const found = (earlier: boolean): string =>
+    changed
+      .flatMap(({ path, findings }) =>
+        findings
+          .filter((f) => (f.earlier ?? false) === earlier)
+          .map((f) => `- ${path}: ${f.problem.replace(/\s+/g, ' ').trim()} (${PROVIDER_DISPLAY_NAMES[f.agent]})`),
+      )
+      .join('\n');
+  const open = found(false);
+  if (open) pack.add('problems that were found and are not solved yet', open);
+  const old = found(true);
+  if (old) {
+    pack.add('problems that were found before the file was changed again, and nobody has checked yet whether they are solved', old);
+  }
 }
 
 function addSmallFiles(pack: Pack, files: readonly string[], read: (path: string) => string | null): void {

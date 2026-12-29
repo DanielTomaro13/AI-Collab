@@ -77,6 +77,26 @@ describe('the plan', () => {
     expect(t.service.textOf(thread.id, 'src/total.js')).toContain('total = 1');
   });
 
+  it.each([
+    ['src/cart.js', 'grok'],
+    [null, 'claude'],
+  ])('that the owner gives to one agent goes to one that may change files, if it is about %s', async (file, agent) => {
+    const t = await bootChanges();
+    for (const id of ['claude', 'codex', 'antigravity'] as const) t.limit(id, { changes: false });
+    const thread = t.conversation({ planCheck: 'always' });
+    const files = file ? [file] : [];
+    t.h.script = (call) => {
+      if (call.phase === 'direct') return file ? `SOLO\n\n${cart(call)}` : 'SOLO';
+      return script(undefined, [part('s1', 'grok', files), part('s2', 'claude')])(call);
+    };
+    const run = await t.start(thread.id, 'collaborate');
+    await t.waitFor(() => t.server.engine.getPlanWaiting(thread.id), 'the plan');
+    await t.server.engine.decidePlan(run.id, { action: 'solo' });
+    expect((await t.finish(run.id)).status).toBe('completed');
+    expect(t.of('direct').map((call) => call.agent)).toEqual([agent]);
+    expect([...t.service.waiting(thread.id).keys()]).toEqual(files);
+  });
+
   it('gives a failed part with files to a stand-in that may change them', async () => {
     const t = await bootChanges();
     t.limit('antigravity', { changes: false });
@@ -121,9 +141,40 @@ describe('the parts', () => {
     const second = t.of('subtask', 'grok')[0]!;
     expect(second.prompt).toContain('differences in src/cart.js, changed by Claude');
     expect(second.system).toContain('Change only the files that belong to your subtask');
+    // Nothing asks it to call its suggestions changes that were made.
+    expect(second.system).toContain('say in a few plain sentences what you suggest');
+    expect(second.system).not.toContain('what you changed');
     expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[1, 2]');
     expect(t.service.log.filter((entry) => entry === 'open')).toHaveLength(1);
     expect(t.service.log.at(-1)).toBe('close');
+  });
+
+  it('are said to have changed nothing where their blocks do not fit', async () => {
+    const t = await bootChanges();
+    const wrong = (call: Call) => change(call, 'src/cart.js', 'NOT IN THE FILE', 'x');
+    // So the first text of the part stays.
+    t.h.fail = ({ phase }) => phase === 'revision';
+    t.h.script = script(
+      (call) => {
+        if (call.phase === 'subtask' && call.agent === 'claude') return `CART_DONE\n\n${wrong(call)}`;
+        return call.phase === 'review' && call.agent === 'grok'
+          ? review({ files: [{ path: 'src/cart.js', problem: 'It is as it was.' }] })
+          : undefined;
+      },
+      [part('s1', 'claude', ['src/cart.js']), part('s2', 'grok', ['src/total.js'], { dependsOn: ['s1'] })],
+    );
+    const run = await t.start(t.conversation().id, 'collaborate');
+    await t.finish(run.id);
+    const note = 'The changes of this answer to these files did not fit, so the files do not have them: src/cart.js';
+    const told = [t.of('subtask', 'grok'), t.of('review'), t.of('revision', 'claude'), t.of('converge')];
+    for (const calls of told) expect(calls[0]!.prompt.split(note)).toHaveLength(2);
+    // The part that fits says nothing of the kind, and the owner reads it below the answer.
+    expect(t.of('converge')[0]!.prompt).toMatch(/CART_DONE[^]*did not fit[^]*TOTAL_DONE/);
+    expect(t.answers(run.id).map((m) => m.content).join()).not.toContain('did not fit');
+
+    const old = t.messages(run.id, 'team_review').find((m) => m.agentId === 'grok')!;
+    await t.retry(old.id);
+    expect(t.of('review', 'grok')[1]!.prompt).toContain(note);
   });
 
   it('may end with notes and have no words but blocks', async () => {
