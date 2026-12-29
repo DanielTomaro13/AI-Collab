@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { keepAttachmentsAfterRestore } from '../src/server/attachments.js';
-import { findRunningServer } from '../src/server/boot.js';
-import { loadConfig } from '../src/server/config.js';
+import { acquirePidLock, findRunningServer, releasePidLock } from '../src/server/boot.js';
+import { FileChanges } from '../src/server/changes/service.js';
+import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { backupDatabase, backupTimestamp, ensureBackupsDir } from '../src/server/db/backup.js';
 import { DbClient } from '../src/server/db/client.js';
+import { Repository } from '../src/server/db/repo.js';
 
 const SQLITE_HEADER = 'SQLite format 3\0';
 
@@ -155,12 +157,58 @@ function keepWaitingMessagesUnsent(backup: DbClient): void {
   backup.run('UPDATE waiting_messages SET problem = ? WHERE problem IS NULL', 'An older backup was restored.');
 }
 
+const hasChanges = (client: DbClient): boolean =>
+  Boolean(client.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'change_sets'"));
+
+/**
+ * The older data knows nothing of what the app wrote to project folders since. Files that were half
+ * written when the app stopped are put back while that is still possible. Returns what the owner has
+ * to know about the rest.
+ */
+async function endWritingToFolders(config: AppConfig, backup: DbClient): Promise<string[]> {
+  if (!fs.existsSync(config.paths.dbPath)) return [];
+  let live: DbClient | null = null;
+  try {
+    live = new DbClient(config.paths.dbPath, { autoMigrate: false });
+    if (!hasChanges(live)) return [];
+    const logger = { info: () => {}, warn: () => {} };
+    await new FileChanges({ config, repo: new Repository(live), logger, publish: () => {} }).recover();
+    const sets = live.all<{ id: string; folder_name: string; status: string; files: number }>(
+      `SELECT s.id, s.folder_name, s.status, COUNT(*) AS files FROM change_sets s JOIN changed_files f ON f.set_id = s.id
+       WHERE s.status IN ('applying', 'undoing') OR (s.status = 'applied' AND s.texts_removed_at IS NULL)
+       GROUP BY s.id ORDER BY s.number`,
+    );
+    const known = new Set(
+      hasChanges(backup)
+        ? backup.all<{ id: string }>("SELECT id FROM change_sets WHERE status IN ('applied', 'undoing')").map((set) => set.id)
+        : [],
+    );
+    const list = (some: typeof sets): string =>
+      some.map((set) => `  ${set.folder_name}: ${set.files} ${Number(set.files) === 1 ? 'file' : 'files'}\n`).join('');
+    const stuck = sets.filter((set) => set.status !== 'applied');
+    const later = sets.filter((set) => set.status === 'applied' && !known.has(set.id));
+    return [
+      ...(stuck.length === 0
+        ? []
+        : [`The app stopped while it wrote to these folders, and they could not be put right. Some files may be changed and others not:\n${list(stuck)}`]),
+      ...(later.length === 0
+        ? []
+        : [`These changes were applied after the backup was made. They stay in your folders, but the app can no longer undo them:\n${list(later)}`]),
+    ];
+  } catch {
+    // Too damaged to say anything about it.
+    return [];
+  } finally {
+    live?.close();
+  }
+}
+
 /**
  * Changes that were being written to a project folder when the backup was made ended long ago. The
  * files stay as they are now, and what is not in them waits for the owner again.
  */
 function keepProjectFiles(backup: DbClient): void {
-  if (!backup.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'change_sets'")) return;
+  if (!hasChanges(backup)) return;
   backup.transaction(() => {
     backup.run("UPDATE change_sets SET status = 'applied', note_json = NULL WHERE status = 'undoing'");
     const half = backup.all<{ id: string; thread_id: string }>(
@@ -239,11 +287,14 @@ async function main(): Promise<void> {
     );
   }
 
+  // The app must not start while this works on its data and its project folders.
+  await acquirePidLock(config.paths.pidLockPath);
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-restore-'));
   fs.chmodSync(workDir, 0o700);
   const sourceCopy = path.join(workDir, 'source.db');
   const restoredTmp = `${dbPath}.restore-tmp`;
   let endedAccess: EndedAccess[] | null = null;
+  let notes: string[] = [];
 
   try {
     fs.copyFileSync(sourcePath, sourceCopy);
@@ -253,6 +304,7 @@ async function main(): Promise<void> {
     const sourceClient = new DbClient(sourceCopy, { autoMigrate: false });
     try {
       assertUsableBackup(sourceClient, sourcePath);
+      notes = await endWritingToFolders(config, sourceClient);
       const backupsDir = ensureBackupsDir(config.paths.dataDir);
       if (fs.existsSync(dbPath)) keepCurrentDatabase(dbPath, backupsDir);
       endedAccess = readEndedAccess(dbPath);
@@ -275,7 +327,9 @@ async function main(): Promise<void> {
           'Check the list of devices in Settings, or sign all of them out with: npm run auth:revoke\n',
       );
     }
+    for (const note of notes) process.stdout.write(note);
   } finally {
+    releasePidLock(config.paths.pidLockPath);
     cleanupSqliteSidecars(restoredTmp);
     try {
       fs.rmSync(workDir, { recursive: true, force: true });

@@ -120,8 +120,8 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** The server, or the command that writes to project folders while no server runs. */
-const SERVER_ENTRY_RE = /(?:^|[\s/])(?:src\/server\/index|scripts\/projects)\.(?:js|ts)(?:\s|$)/;
+/** The server, or a command that writes to its data or to project folders while no server runs. */
+const SERVER_ENTRY_RE = /(?:^|[\s/])(?:src\/server\/index|scripts\/(?:projects|restore-db))\.(?:js|ts)(?:\s|$)/;
 
 /**
  * The PID of the AI-Collab program that holds the lock file, or null when none is running. After a
