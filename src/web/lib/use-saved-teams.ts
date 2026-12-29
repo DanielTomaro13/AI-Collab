@@ -133,13 +133,15 @@ export function useSavedTeams(opts: {
 
   const remove = useCallback(
     async (team: SavedTeam) => {
-      const before = teamsRef.current;
+      const place = teamsRef.current.findIndex((t) => t.id === team.id);
       const without = () => teamsRef.current.filter((t) => t.id !== team.id);
       show(without());
       try {
         await api.deleteTeam(team.id);
       } catch (err) {
-        show(before);
+        // Only this one comes back. Another one may have been saved in the meantime.
+        const others = without();
+        show([...others.slice(0, place), team, ...others.slice(place)]);
         onToast(
           isOffline(err)
             ? 'Your Mac is needed to delete a team, and it cannot be reached.'

@@ -6,7 +6,7 @@ import { listAvailableAgents, listReadyProviders } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { copyName, emptyTeam, pickSettings, teamIdeas } from '../lib/saved-teams.js';
 import type { SavedTeams } from '../lib/use-saved-teams.js';
-import { newTeam, type EditedTeam, type TeamsSheetState } from '../lib/use-teams-sheet.js';
+import { newTeam, openTeam, type EditedTeam, type TeamsSheetState } from '../lib/use-teams-sheet.js';
 import { CloseIcon, EditIcon, PlusIcon } from './Icons.js';
 import { TeamCard } from './MyTeams.js';
 import { TeamEditor } from './TeamEditor.js';
@@ -17,7 +17,8 @@ interface TeamsSheetProps extends SavedTeams {
   providers: ProviderHealth[];
   access: AccessOverview | null;
   onChoose: (team: SavedTeam) => void;
-  onSaved: (team: SavedTeam, isNew: boolean) => void;
+  /** `from`: the choices of this conversation were saved, and the owner is still there. */
+  onSaved: (team: SavedTeam, isNew: boolean, from: boolean) => void;
   /** A team was left before it was saved. `putBack` opens it again. */
   onLeft: (name: string, putBack: () => void) => void;
 }
@@ -34,21 +35,26 @@ export function TeamsSheet({
   onSaved,
   onLeft,
 }: TeamsSheetProps) {
-  const dialogRef = useSheet(open);
-  const draftRef = useRef<TeamSettings | null>(null);
+  // The button in a notice is gone once it was tapped.
+  const dialogRef = useSheet(open, () => document.querySelector<HTMLElement>('.mode-pill-btn'));
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  /** What is on screen now. A reply of the Mac can come later than that. */
   const shownRef = useRef<EditedTeam | null>(null);
-  const latest = useRef({ onLeft, putBack });
-  latest.current = { onLeft, putBack };
+  const latest = useRef({ from, putBack, onSaved, onLeft });
+  latest.current = { from, putBack, onSaved, onLeft };
+
+  const offerBack = (left: EditedTeam, team: TeamSettings) =>
+    latest.current.onLeft(team.name, () => latest.current.putBack(openTeam(left, team)));
+
   useEffect(() => {
     const left = shownRef.current;
-    const draft = draftRef.current;
-    shownRef.current = open ? editing : null;
-    if (!left || !draft || shownRef.current?.id === left.id) return;
-    draftRef.current = null;
-    latest.current.onLeft(draft.name, () => {
-      draftRef.current = draft;
-      latest.current.putBack({ ...left, team: draft });
-    });
+    const shown = open ? editing : null;
+    shownRef.current = shown;
+    if (left?.key === shown?.key) return;
+    // Not a text field, which would bring up the keyboard of a phone.
+    if (open) titleRef.current?.focus({ preventScroll: true });
+    // On its way to the Mac it may well be saved. `handleSave` knows when that is over.
+    if (left?.progress.typed && !left.progress.saving) offerBack(left, left.progress.typed);
   }, [open, editing]);
 
   const full = teams.length >= MAX_SAVED_TEAMS;
@@ -59,15 +65,22 @@ export function TeamsSheet({
 
   const handleSave = async (team: TeamSettings): Promise<string | null> => {
     if (!editing) return null;
-    const result = await save(editing.id, team, editing.basedOn);
+    const { id, basedOn, key, progress } = editing;
+    progress.saving = true;
+    const result = await save(id, team, basedOn);
+    progress.saving = false;
+    // The owner may have left meanwhile, and whatever is on screen now has nothing to do with this.
+    const isShown = shownRef.current?.key === key;
     if (!result.ok) {
-      edit({ ...editing, basedOn: result.basedOn });
+      if (isShown) edit({ ...editing, basedOn: result.basedOn });
+      else offerBack(editing, team);
       return result.message;
     }
-    draftRef.current = null;
-    onSaved(result.team, editing.basedOn === undefined);
-    if (from) onClose();
-    else edit(null);
+    progress.typed = null;
+    const asChosen = isShown && latest.current.from;
+    latest.current.onSaved(result.team, basedOn === undefined, asChosen);
+    if (asChosen) onClose();
+    else if (isShown) edit(null);
     return null;
   };
 
@@ -84,11 +97,11 @@ export function TeamsSheet({
       }}
       onClick={(e) => {
         // A tap next to the sheet must not throw away what was typed.
-        if (e.target === dialogRef.current && !draftRef.current) onClose();
+        if (e.target === dialogRef.current && !editing?.progress.typed) onClose();
       }}
     >
       <div className="sheet-header">
-        <h2 id="teams-sheet-title" className="sheet-title">
+        <h2 ref={titleRef} id="teams-sheet-title" className="sheet-title" tabIndex={-1}>
           {title}
         </h2>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
@@ -98,20 +111,22 @@ export function TeamsSheet({
 
       {editing ? (
         <TeamEditor
-          key={editing.id}
+          key={editing.key}
           team={editing.team}
           isNew={editing.basedOn === undefined}
           providers={providers}
           access={access}
           onSave={handleSave}
-          draftRef={draftRef}
+          progress={editing.progress}
           onCancel={() => (from ? onClose() : edit(null))}
           onCopy={(team) => {
-            draftRef.current = null;
-            edit(newTeam({ ...team, name: copyName(team.name, teams.map((t) => t.name)) }));
+            const copy = { ...team, name: copyName(team.name, teams.map((t) => t.name)) };
+            // What was typed goes along, so from now on it is the copy that can be lost.
+            edit(newTeam(copy, editing.progress.typed && copy));
+            editing.progress.typed = null;
           }}
           onDelete={() => {
-            draftRef.current = null;
+            editing.progress.typed = null;
             if (known) void remove(known);
             edit(null);
           }}
@@ -139,7 +154,7 @@ export function TeamsSheet({
                   className="icon-btn"
                   aria-label={`Change ${team.name}`}
                   onClick={() =>
-                    edit({ id: team.id, team: pickSettings(team), basedOn: team.updatedAt })
+                    edit(openTeam({ id: team.id, team: pickSettings(team), basedOn: team.updatedAt }))
                   }
                 >
                   <EditIcon size={18} />

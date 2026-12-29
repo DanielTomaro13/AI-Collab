@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState } from 'react';
 import type { AccessOverview } from '../../shared/access.js';
 import { MAX_TEAM_NAME_CHARS, teamProblem, type TeamSettings } from '../../shared/saved-teams.js';
 import {
@@ -18,6 +18,7 @@ import {
   type ComposerIntent,
 } from '../lib/format.js';
 import { describeAbsent, intentOf, teamFromSetup, type TeamSetup } from '../lib/saved-teams.js';
+import type { EditedTeam } from '../lib/use-teams-sheet.js';
 import { AgentMark } from './AgentMark.js';
 import { SegmentedChoice, SwitchRow } from './Choices.js';
 import { CopyIcon, GlobeIcon, TrashIcon } from './Icons.js';
@@ -59,8 +60,8 @@ interface TeamEditorProps {
   access: AccessOverview | null;
   /** Resolves to what went wrong, or null when it was saved. */
   onSave: (team: TeamSettings) => Promise<string | null>;
-  /** What was typed so far, once something was changed. */
-  draftRef: RefObject<TeamSettings | null>;
+  /** Keeps what was typed so far, once something was changed. */
+  progress: EditedTeam['progress'];
   onCancel: () => void;
   onCopy: (team: TeamSettings) => void;
   onDelete: () => void;
@@ -72,15 +73,16 @@ export function TeamEditor({
   providers,
   access,
   onSave,
-  draftRef,
+  progress,
   onCancel,
   onCopy,
   onDelete,
 }: TeamEditorProps) {
   const available = listAvailableAgents(providers);
-  const [name, setName] = useState(team.name);
-  const [jobs, setJobs] = useState(team.jobs);
-  const [setup, setSetup] = useState(() => toSetup(team, available));
+  const start = progress.typed ?? team;
+  const [name, setName] = useState(start.name);
+  const [jobs, setJobs] = useState(start.jobs);
+  const [setup, setSetup] = useState(() => toSetup(start, available));
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -103,10 +105,10 @@ export function TeamEditor({
     jobs,
   );
   const markChanged = () => {
-    draftRef.current ??= current;
+    progress.typed ??= current;
   };
   useEffect(() => {
-    if (draftRef.current) draftRef.current = current;
+    if (progress.typed) progress.typed = current;
   });
   const absent = describeAbsent(current.agents, providers);
   const projects = access?.projects ?? [];
@@ -137,7 +139,8 @@ export function TeamEditor({
 
   return (
     <>
-      <div className="sheet-body">
+      {/* What is typed after Save would not be saved, so nothing can be typed until it is done. */}
+      <div className="sheet-body" inert={saving}>
         <div className="field-group">
           <label htmlFor="team-name" className="field-label">
             Name

@@ -98,6 +98,8 @@ test('a combination is saved once and starts with one tap afterwards', async ({ 
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(editor).toBeHidden();
   await expect(pill(page)).toContainText('Two views');
+  await page.waitForTimeout(300);
+  await expect(page.locator('.toast-item')).toHaveText(['Saved. This conversation uses “Two views”.']);
   await expect(page.locator('button.access-chip')).toHaveText('Web');
 
   // Later, in a new conversation.
@@ -438,6 +440,302 @@ test('a team that was left before it was saved can be put back', async ({ page }
   expect(await listTeams(page)).toHaveLength(2);
 });
 
+const putBack = (page: Page, name: string) =>
+  page
+    .locator('.toast-item', { hasText: `“${name}” was not saved.` })
+    .last()
+    .getByRole('button', { name: 'Put it back' });
+const notSaved = (page: Page) => page.locator('.toast-item', { hasText: 'was not saved.' });
+const editorOf = (page: Page) => {
+  const sheet = teamsSheet(page);
+  return {
+    sheet,
+    title: sheet.locator('.sheet-title'),
+    name: sheet.getByRole('textbox', { name: 'Name' }),
+    job: sheet.getByRole('textbox', { name: 'Job of Claude' }),
+    tap: (name: string) => sheet.getByRole('button', { name, exact: true }).click(),
+  };
+};
+
+/** Answers that save a team wait until the function that comes back is called. */
+async function holdSaving(page: Page): Promise<(how: 'saved' | 'lost') => void> {
+  let go: (how: 'saved' | 'lost') => void = () => {};
+  const waited = new Promise<'saved' | 'lost'>((resolve) => (go = resolve));
+  await page.route('**/api/teams/*', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    return (await waited) === 'lost' ? route.abort() : route.continue();
+  });
+  return go;
+}
+
+test('a team that is put back does not touch the one that is open', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await openTeams(page);
+  const { title, name, job, tap } = editorOf(page);
+  await tap('New team');
+  await name.fill('Bakery');
+  await job.fill('Writes the menu');
+  await tap('Cancel');
+
+  // Nothing was typed in the other team, so nothing is said about it.
+  await tap('Change Newsletter');
+  await expect(name).toHaveValue('Newsletter');
+  await putBack(page, 'Bakery').click();
+  await expect(name).toHaveValue('Bakery');
+  await expect(title).toHaveText('New team');
+  await expect(notSaved(page)).toHaveCount(0);
+
+  // Left once more without another word, it is still there.
+  await tap('Cancel');
+  await tap('Change Newsletter');
+  await job.fill('Writes the text and the title');
+  await putBack(page, 'Bakery').click();
+  await expect(job).toHaveValue('Writes the menu');
+  await expect(notSaved(page)).toHaveText(/^“Newsletter” was not saved\./);
+  await putBack(page, 'Newsletter').click();
+  await expect(title).toHaveText('Change team');
+  await expect(name).toHaveValue('Newsletter');
+  await expect(job).toHaveValue('Writes the text and the title');
+  await tap('Save');
+  await expect(title).toHaveText('My teams');
+  await putBack(page, 'Bakery').click();
+  await tap('Save');
+  await expect(title).toHaveText('My teams');
+  expect((await listTeams(page)).map((team) => [team.name, team.jobs.claude]).sort()).toEqual([
+    ['Bakery', 'Writes the menu'],
+    ['Newsletter', 'Writes the text and the title'],
+  ]);
+});
+
+test('a team that was opened again gets its words back, and neither version is lost', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await openTeams(page);
+  const { title, job, tap } = editorOf(page);
+  await tap('Change Newsletter');
+  await job.fill('First words');
+  await page.goBack();
+  await tap('Change Newsletter');
+  await expect(job).toHaveValue('Writes the text');
+  await job.fill('Second words');
+  await putBack(page, 'Newsletter').click();
+  await expect(job).toHaveValue('First words');
+  await putBack(page, 'Newsletter').click();
+  await expect(job).toHaveValue('Second words');
+  await tap('Save');
+  await expect(title).toHaveText('My teams');
+  expect((await listTeams(page)).map((team) => team.jobs.claude)).toEqual(['Second words']);
+});
+
+test('a copy takes along what was typed, and can be put back too', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await openTeams(page);
+  const { title, name, job, tap } = editorOf(page);
+  await tap('Change Newsletter');
+  await tap('Copy this team');
+  await expect(name).toHaveValue('Copy of Newsletter');
+  await tap('Cancel');
+  await expect(title).toHaveText('My teams');
+  await expect(notSaved(page)).toHaveCount(0);
+
+  await tap('Change Newsletter');
+  await job.fill('Writes a longer text');
+  await tap('Copy this team');
+  await expect(name).toHaveValue('Copy of Newsletter');
+  await expect(notSaved(page)).toHaveCount(0);
+  await tap('Cancel');
+  await putBack(page, 'Copy of Newsletter').click();
+  await expect(title).toHaveText('New team');
+  await expect(job).toHaveValue('Writes a longer text');
+  await tap('Save');
+  await expect(title).toHaveText('My teams');
+  expect((await listTeams(page)).map((team) => [team.name, team.jobs.claude]).sort()).toEqual([
+    ['Copy of Newsletter', 'Writes a longer text'],
+    ['Newsletter', 'Writes the text'],
+  ]);
+});
+
+test('a team that is left while it is being saved is not called lost, and its answer closes nothing', async ({
+  page,
+}) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await openTeams(page);
+  const { sheet, title, name, job, tap } = editorOf(page);
+  const answer = await holdSaving(page);
+  await tap('New team');
+  await name.fill('Bakery');
+  await tap('Save');
+  // What is typed now would be lost, so nothing can be typed.
+  await expect(sheet.getByRole('button', { name: 'Saving…' })).toBeVisible();
+  await expect(sheet.locator('.sheet-body')).toHaveAttribute('inert');
+  await tap('Cancel');
+  await tap('Change Newsletter');
+  await job.fill('Writes the text and the title');
+  await expect(notSaved(page)).toHaveCount(0);
+
+  answer('saved');
+  await expect(page.locator('.toast-item')).toHaveText('Saved. Tap the team to start with it.');
+  await expect(title).toHaveText('Change team');
+  await expect(job).toHaveValue('Writes the text and the title');
+  await tap('Save');
+  await expect(sheet.getByRole('button', { name: 'Change Bakery' })).toBeVisible();
+  await expect(notSaved(page)).toHaveCount(0);
+  expect((await listTeams(page)).map((team) => team.name).sort()).toEqual(['Bakery', 'Newsletter']);
+});
+
+test('a team that was left and could not be saved is offered again', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  await openTeams(page);
+  const { sheet, title, name, job, tap } = editorOf(page);
+  const answer = await holdSaving(page);
+  await tap('Change Newsletter');
+  await job.fill('Writes the text and the title');
+  await tap('Save');
+  await page.goBack();
+  await expect(title).toHaveText('My teams');
+  await expect(notSaved(page)).toHaveCount(0);
+
+  answer('lost');
+  await expect(notSaved(page)).toHaveCount(1);
+  await expect(title).toHaveText('My teams');
+  await page.unroute('**/api/teams/*');
+  await putBack(page, 'Newsletter').click();
+  await expect(name).toHaveValue('Newsletter');
+  await expect(job).toHaveValue('Writes the text and the title');
+  await tap('Save');
+  await expect(sheet.getByRole('button', { name: 'Change Newsletter' })).toBeVisible();
+  expect((await listTeams(page))[0]?.jobs.claude).toBe('Writes the text and the title');
+});
+
+test('a team that could not be deleted comes back, and one that was saved meanwhile stays', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await saveTeam(page, 'decisions-1', { ...NEWSLETTER, name: 'Decisions' });
+  await page.goto('/');
+  await openTeams(page);
+  const { sheet, title, name, tap } = editorOf(page);
+  let refuse = () => {};
+  await page.route('**/api/teams/decisions-1', async (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    await new Promise<void>((resolve) => (refuse = resolve));
+    return route.fulfill({ status: 500, json: {} });
+  });
+  await tap('Change Decisions');
+  await tap('Delete');
+  await expect(title).toHaveText('My teams');
+  await expect(sheet.getByRole('button', { name: 'Change Decisions' })).toHaveCount(0);
+  await tap('New team');
+  await name.fill('Bakery');
+  await tap('Save');
+  await expect(sheet.getByRole('button', { name: 'Change Bakery' })).toBeVisible();
+  refuse();
+  await expect(page.getByText('Could not delete that. Try again.')).toBeVisible();
+  await expect(sheet.locator('.team-row')).toHaveCount(3);
+  await expect(sheet.getByRole('button', { name: 'Change Decisions' })).toBeVisible();
+});
+
+test('a team that is put back changes only the conversation it was made in', async ({ page }) => {
+  const conversation = async (title: string) => {
+    const res = await page.request.post('/api/threads', {
+      data: {
+        title,
+        defaultMode: 'relay',
+        defaultAgents: ['claude', 'grok'],
+        relayConfig: [
+          { agentId: 'claude', role: 'Write' },
+          { agentId: 'grok', role: 'Check' },
+        ],
+      },
+    });
+    return ((await res.json()) as { thread: ThreadRecord }).thread.id;
+  };
+  const read = async (id: string) => {
+    const { thread } = (await (await page.request.get(`/api/threads/${id}`)).json()) as { thread: ThreadRecord };
+    return { mode: thread.defaultMode, agents: thread.defaultAgents, web: thread.webAccess, team: thread.team };
+  };
+  const plain = { mode: 'relay', agents: ['claude', 'grok'], web: false, team: null };
+  const [here, there] = [await conversation('The shop'), await conversation('The garden')];
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto(`/t/${here}`);
+  const { sheet, title, name, job, tap } = editorOf(page);
+  const saveAsTeam = async () => {
+    await pill(page).click();
+    await modeSheet(page).getByRole('button', { name: 'Save as my team' }).click();
+  };
+
+  // A team of the list, although the choices of the conversation were nearly saved afterwards.
+  await pill(page).click();
+  await modeSheet(page).getByRole('button', { name: 'Change', exact: true }).click();
+  await tap('Change Newsletter');
+  await job.fill('Writes the text and the title');
+  await tap('Close');
+  await saveAsTeam();
+  await tap('Close');
+  await putBack(page, 'Newsletter').click();
+  await tap('Save');
+  await expect(title).toHaveText('My teams');
+  await expect.poll(async () => (await listTeams(page))[0]?.jobs.claude).toBe('Writes the text and the title');
+  await tap('Close');
+  await expect(pill(page)).toContainText('Relay');
+  expect(await read(here)).toEqual(plain);
+
+  // Choices of one conversation, put back in another.
+  await saveAsTeam();
+  await name.fill('One after the other');
+  await tap('Cancel');
+  await expect(sheet).toBeHidden();
+  await page.getByRole('button', { name: 'Open conversations' }).click();
+  await page.locator('.thread-item-title-btn', { hasText: 'The garden' }).first().click();
+  await expect(page).toHaveURL(new RegExp(there));
+  await putBack(page, 'One after the other').click();
+  await expect(name).toHaveValue('One after the other');
+  await tap('Save');
+  await expect(page.locator('.toast-item').last()).toHaveText('Saved. Tap the team to start with it.');
+  await tap('Close');
+  expect(await read(there)).toEqual(plain);
+  expect(await read(here)).toEqual(plain);
+
+  // Where they were chosen the team is used, also after it was put back.
+  await pill(page).click();
+  await modeSheet(page).getByRole('button', { name: /^Ask Selected/ }).click();
+  await modeSheet(page).getByRole('button', { name: 'Done' }).click();
+  await saveAsTeam();
+  await name.fill('Garden team');
+  await page.goBack();
+  await expect(sheet).toBeHidden();
+  await putBack(page, 'Garden team').click();
+  await tap('Save');
+  await expect(sheet).toBeHidden();
+  await expect(pill(page)).toContainText('Garden team');
+  await expect.poll(async () => (await read(there)).team?.name).toBe('Garden team');
+});
+
+test('the notice stays in reach when a team is put back over another sheet', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  const sheet = await openTeams(page);
+  const { job, tap } = editorOf(page);
+  await tap('Change Newsletter');
+  await job.fill('Writes the text and the title');
+  await tap('Close');
+  await expect(sheet).toBeHidden();
+  await pill(page).click();
+  await putBack(page, 'Newsletter').click();
+  await expect(job).toHaveValue('Writes the text and the title');
+  await tap('Cancel');
+  await putBack(page, 'Newsletter').click();
+  await expect(job).toHaveValue('Writes the text and the title');
+  // Closed as a whole, the sheet below is on top, and the notice is there.
+  await tap('Close');
+  await expect(sheet).toBeHidden();
+  await expect(modeSheet(page)).toBeVisible();
+  await putBack(page, 'Newsletter').click();
+  await expect(job).toHaveValue('Writes the text and the title');
+});
+
 test('a team with another folder switches off suggesting changes to files', async ({ page }) => {
   await saveTeam(page, 'newsletter-1', NEWSLETTER);
   await page.goto('/');
@@ -575,5 +873,34 @@ test.describe('on a computer', () => {
     await sheet.getByRole('button', { name: /^Newsletter/ }).click();
     await expect(pill(page)).toContainText('Newsletter');
     await expect(pill(page)).toContainText('Deep');
+  });
+
+  test('with the keyboard one never has to look for where one is', async ({ page }) => {
+    await saveTeam(page, 'newsletter-1', NEWSLETTER);
+    await page.goto('/');
+    const sheet = await openTeams(page);
+    const { title, job } = editorOf(page);
+    const press = async (button: Locator) => {
+      await button.focus();
+      await page.keyboard.press('Enter');
+    };
+    await press(sheet.getByRole('button', { name: 'Change Newsletter' }));
+    await expect(title).toHaveText('Change team');
+    await expect(title).toBeFocused();
+    await job.fill('Writes the text and the title');
+    await press(sheet.getByRole('button', { name: 'Cancel' }));
+    await expect(title).toHaveText('My teams');
+    await expect(title).toBeFocused();
+    await press(putBack(page, 'Newsletter'));
+    await expect(title).toHaveText('Change team');
+    await expect(title).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(onStart(page).getByRole('button', { name: 'Change' })).toBeFocused();
+    // The button in the notice is gone afterwards, so there is no going back to it.
+    await press(putBack(page, 'Newsletter'));
+    await expect(title).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(pill(page)).toBeFocused();
   });
 });

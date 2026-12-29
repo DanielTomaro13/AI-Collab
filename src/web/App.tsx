@@ -73,6 +73,7 @@ import {
 import { withPeerNames } from './lib/council.js';
 import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import type { FoundMessage } from './lib/find.js';
+import { topSheet } from './lib/hooks.js';
 import { saveConversation } from './lib/save-file.js';
 import { clearAllDrafts, readDraft, writeDraft } from './lib/drafts.js';
 import { readPlanDraft, typedAtPlan } from './lib/plan-draft.js';
@@ -359,7 +360,7 @@ export function App() {
   );
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
-  const teamsSheet = useTeamsSheet();
+  const teamsSheet = useTeamsSheet(activeThreadId);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
   const [briefSaving, setBriefSaving] = useState(false);
   const [previousBrief, setPreviousBrief] = useState<{ threadId: string; briefMd: string } | null>(
@@ -440,10 +441,10 @@ export function App() {
   readOnlyRef.current = readOnly;
   const mode = intentToRunMode(intent);
 
-  // An open sheet covers everything outside it, so messages are shown inside it meanwhile.
+  // The sheet on top covers everything outside it, so messages are shown inside it meanwhile.
   const [toastHost, setToastHost] = useState<Element | null>(null);
   useEffect(() => {
-    setToastHost(document.querySelector('dialog[open]'));
+    setToastHost(topSheet());
   });
 
   const pushToast = useCallback(
@@ -2119,11 +2120,11 @@ export function App() {
     void persistThreadDefaults({ defaultAgents: next });
   };
 
-  const handleTeamSaved = (team: SavedTeam, isNew: boolean) => {
+  const handleTeamSaved = (team: SavedTeam, isNew: boolean, from: boolean) => {
     const usesIt = teamNow?.id === team.id;
-    if (teamsSheet.from || (usesIt && !teamChanged)) applyTeam(team);
+    if (from || (usesIt && !teamChanged)) applyTeam(team);
     pushToast(
-      teamsSheet.from
+      from
         ? `Saved. This conversation uses “${team.name}”.`
         : usesIt
           ? teamChanged

@@ -30,6 +30,15 @@ export function useStableCallbacks<T extends object>(props: T): T {
   return result;
 }
 
+/** Every sheet that was opened, with the latest at the end. */
+let opened: HTMLDialogElement[] = [];
+
+/** The sheet that covers everything else. The page itself does not tell which one that is. */
+export function topSheet(): HTMLDialogElement | null {
+  opened = opened.filter((dialog) => dialog.open && dialog.isConnected);
+  return opened.at(-1) ?? null;
+}
+
 /**
  * Opens a native dialog as a modal sheet. The control that opened it gets the focus back when it
  * closes; Safari does not focus a button that is tapped, so the browser alone cannot do that.
@@ -47,6 +56,7 @@ export function useSheet(open: boolean, instead?: () => HTMLElement | null): Ref
     if (open && !dialog.open) {
       openerRef.current = findOpener();
       dialog.showModal();
+      opened = [...opened.filter((other) => other !== dialog), dialog];
     } else if (!open && dialog.open) {
       dialog.close();
       const opener = openerRef.current;

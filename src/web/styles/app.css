@@ -3076,6 +3076,11 @@ dialog.sheet-dialog.fullscreen-dialog {
   font-weight: 700;
 }
 
+/* It gets the focus only to say where one is now */
+.sheet-title:focus {
+  outline: none;
+}
+
 .fullscreen-dialog .sheet-title {
   display: -webkit-box;
   overflow: hidden;
