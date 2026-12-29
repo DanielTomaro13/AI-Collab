@@ -104,6 +104,7 @@ import {
   clearCachedConversations,
   clearOfflineCache,
   consumePendingThreadId,
+  listCachedThreadIds,
   loadCachedThreadSnapshot,
   loadCachedThreadsList,
   removeCachedThreadSnapshot,
@@ -803,6 +804,20 @@ export function App() {
       });
   }, [canUseLiveSession, pushToast]);
 
+  /** Conversations with a copy on this device that the list leaves out because they are archived. */
+  const archivedCopiesRef = useRef(new Set<string>());
+  /** What was deleted while this device was not looking does not stay on it either. */
+  const removeDeletedCopies = useCallback(async (list: ThreadSummary[]) => {
+    const known = new Set([...list.map((t) => t.id), ...archivedCopiesRef.current]);
+    const missing = ((await listCachedThreadIds()) ?? []).filter((id) => !known.has(id));
+    if (missing.length === 0) return;
+    // Asked again, because one of them may have begun after the list was made.
+    const [now, archived] = await Promise.all([api.listThreads(), api.listThreads('archived')]);
+    for (const { id } of archived) archivedCopiesRef.current.add(id);
+    const there = new Set([...now, ...archived].map((t) => t.id));
+    for (const id of missing) if (!there.has(id)) await removeCachedThreadSnapshot(id);
+  }, []);
+
   // Refresh threads, providers, profiles
   const refreshCountRef = useRef(0);
   const refreshThreads = useCallback(async () => {
@@ -816,6 +831,9 @@ export function App() {
       setServingOfflineCache(staleSnapshotRef.current);
       if (!activeThreadIdRef.current) setConnectionState('connected');
       void saveCachedThreadsList(list);
+      void removeDeletedCopies(list).catch(() => {
+        // The next list tries again
+      });
 
       // Update app badge with total unread count, without the conversation that is being read
       const readingId = document.visibilityState === 'visible' ? activeThreadIdRef.current : null;
@@ -847,7 +865,7 @@ export function App() {
         setServingOfflineCache(true);
       }
     }
-  }, []);
+  }, [removeDeletedCopies]);
 
   /** Resolves to whether the Mac answered. */
   const refreshHealth = useCallback(async (): Promise<boolean> => {
@@ -2599,6 +2617,8 @@ export function App() {
     (threadId: string, leaving = false) => {
       window.clearTimeout(pendingDeleteTimers.current.get(threadId));
       pendingDeleteTimers.current.delete(threadId);
+      // The page may be gone before the answer comes.
+      if (leaving) void removeCachedThreadSnapshot(threadId);
       void api
         .deleteThread(threadId, leaving)
         .catch((err: unknown) => {

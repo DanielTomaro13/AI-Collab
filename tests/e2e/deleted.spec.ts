@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { copiesOnDevice, expectSavedOnDevice } from './saved.js';
 
 const box = (page: Page) => page.locator('.composer-textarea');
 const note = (page: Page) => page.getByText(/^This conversation was deleted on another device/);
@@ -26,9 +27,11 @@ test('says that the open conversation was deleted elsewhere, and sends what was 
   await other.goto(path);
   await expect(other.locator('.user-bubble')).toContainText('about rain');
   await box(other).fill('And two about snow');
+  await expectSavedOnDevice(other);
 
   expect(await remove(page, path)).toBe(200);
   await expect(note(other)).toBeVisible();
+  await expect.poll(() => copiesOnDevice(other)).not.toContain(path.slice(3));
   await expect(other.locator('.user-bubble')).toContainText('about rain');
   await expect(box(other)).toHaveValue('And two about snow');
 
@@ -94,4 +97,40 @@ test('takes the text along when the deleted conversation is left', async ({ page
 
   await other.goto('/');
   await expect(box(other)).toHaveValue('And two about storms');
+});
+
+test('leaves no copy on a device that was not looking when it was deleted', async ({ page }) => {
+  const archived = (await ask(page, 'Two sentences about snails')).slice(3);
+  await expectSavedOnDevice(page);
+  const deleted = (await ask(page, 'Two sentences about slugs')).slice(3);
+  await expectSavedOnDevice(page);
+  await page.goto('about:blank');
+  await page.request.patch(`/api/threads/${archived}`, { data: { archived: true } });
+  await page.request.delete(`/api/threads/${deleted}`);
+
+  await page.goto('/');
+  await expect.poll(() => copiesOnDevice(page)).not.toContain(deleted);
+  // The list leaves this one out as well, but it is still there and opens without the Mac.
+  await page.route('**/api/**', (route) => route.abort());
+  await page.goto(`/t/${archived}`);
+  await expect(page.locator('.user-bubble')).toContainText('about snails');
+});
+
+test('leaves no copy when the app is closed while there is still time for Undo', async ({ page }) => {
+  const id = (await ask(page, 'Two sentences about newts')).slice(3);
+  await expectSavedOnDevice(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open conversations' }).click();
+  const row = page.locator('.thread-item', { hasText: 'about newts' }).first();
+  await row.getByRole('button', { name: 'Delete conversation' }).click();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+  expect(await copiesOnDevice(page)).toContain(id);
+
+  // The Mac does not answer before the page is gone.
+  await page.route(`**/api/threads/${id}`, () => {});
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => copiesOnDevice(page)).not.toContain(id);
 });
