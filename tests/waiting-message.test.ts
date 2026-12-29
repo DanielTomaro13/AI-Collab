@@ -201,6 +201,25 @@ describe('a message that waits for the answer before it', () => {
     await t.waitFor(() => sentRun(t, full.id), 'the message to be sent');
   });
 
+  it('is tried less often while the disk stays full', async () => {
+    const t = await bootEngine();
+    const { db } = t.server.repo;
+    for (const what of ['INSERT ON runs', 'UPDATE ON waiting_messages']) {
+      db.exec(`CREATE TEMP TRIGGER full_${what.split(' ')[0]} BEFORE ${what}
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    }
+    const { engine } = t.server;
+    const startRun = engine.startRun.bind(engine);
+    const tries: number[] = [];
+    engine.startRun = (options) => {
+      tries.push(Date.now());
+      return startRun(options);
+    };
+    await queue(t, t.thread().id);
+    await t.waitFor(() => tries.length === 2, 'the second try');
+    expect(tries[1]! - tries[0]!).toBeGreaterThan(1900);
+  });
+
   it('is sent once and keeps its picture when the disk is full right after it was sent', async () => {
     const t = await bootEngine();
     const thread = t.thread();

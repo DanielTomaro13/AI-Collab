@@ -25,6 +25,8 @@ import { guardJobs } from './routes/saved-teams.js';
 import { withCheckedFiles } from './text-files.js';
 
 const CHECK_INTERVAL_MS = 1000;
+/** Each check asks the agents, so checks that keep failing come less and less often, up to this. */
+const FAILED_CHECK_INTERVAL_MS = 30_000;
 
 interface WaitingRow {
   thread_id: string;
@@ -87,6 +89,7 @@ export class WaitingMessages {
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
   private running = false;
+  private failedChecks = 0;
   /** Messages that are being handed over to their agents. */
   private readonly sending = new Set<string>();
 
@@ -201,10 +204,13 @@ export class WaitingMessages {
     if (this.checking || this.deps.repo.db.isClosed) return;
     this.checking = true;
     // Without room on the disk not even the reason can be noted. The message is tried again then.
-    const logFailure = (err: unknown) =>
+    let failed = false;
+    const logFailure = (err: unknown) => {
+      failed = true;
       this.deps.logger.warn('waiting_messages_check_failed', {
         reason: err instanceof Error ? err.message : String(err),
       });
+    };
     let more = true;
     try {
       for (const threadId of this.waitingThreads()) {
@@ -218,7 +224,8 @@ export class WaitingMessages {
     } finally {
       this.checking = false;
     }
-    if (more) this.checkSoon();
+    this.failedChecks = failed ? this.failedChecks + 1 : 0;
+    if (more) this.checkSoon(Math.min(FAILED_CHECK_INTERVAL_MS, CHECK_INTERVAL_MS * 2 ** this.failedChecks));
   }
 
   private async attend(threadId: string): Promise<void> {
