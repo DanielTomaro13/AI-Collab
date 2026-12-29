@@ -110,6 +110,20 @@ test.describe('Changes that agents suggest', () => {
     await expect(sheet(page).getByRole('heading', { name: 'c.js' })).toBeVisible();
   });
 
+  test('a file that was opened from the list before can be read again on the way through', async ({ page }) => {
+    await open(page, [file('a.js'), file('b.js'), file('c.js')]);
+    await look(page);
+    await row(page, 'b.js').click();
+    await expect(sheet(page).locator('.change-block.added')).toContainText('new b.js');
+    await button(page, 'All files').click();
+    await button(page, 'Start with the first file').click();
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'b.js' })).toBeVisible();
+    await expect(sheet(page).locator('.change-block.added')).toContainText('new b.js');
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'c.js' })).toBeVisible();
+  });
+
   test('back goes from the file to the list and then to the conversation', async ({ page }) => {
     await open(page, [file('a.js'), file('b.js'), file('c.js')]);
     const url = page.url();

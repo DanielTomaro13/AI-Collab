@@ -308,11 +308,13 @@ function useRows(setId: string, file: ChangedFile, loadRows: LoadRows, onOutdate
   );
 
   useEffect(() => {
+    // Leaving the file before this one took its mark away, and a text that is known arrives at once.
+    current.current = `${setId}\n${digest}\n${path}`;
     void load(0, []);
     return () => {
       current.current = '';
     };
-  }, [load]);
+  }, [load, setId, digest, path]);
 
   return { ...state, loadMore: () => void load(state.next ?? 0, state.rows) };
 }
