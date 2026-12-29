@@ -33,10 +33,13 @@ export function useStableCallbacks<T extends object>(props: T): T {
 /**
  * Opens a native dialog as a modal sheet. The control that opened it gets the focus back when it
  * closes; Safari does not focus a button that is tapped, so the browser alone cannot do that.
+ * `instead` gets it when the sheet did something that took that control away.
  */
-export function useSheet(open: boolean): RefObject<HTMLDialogElement | null> {
+export function useSheet(open: boolean, instead?: () => HTMLElement | null): RefObject<HTMLDialogElement | null> {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const insteadRef = useRef(instead);
+  insteadRef.current = instead;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -48,9 +51,8 @@ export function useSheet(open: boolean): RefObject<HTMLDialogElement | null> {
       dialog.close();
       const opener = openerRef.current;
       openerRef.current = null;
-      if (opener?.isConnected && document.activeElement !== opener) {
-        opener.focus({ preventScroll: true });
-      }
+      if (!opener?.isConnected) insteadRef.current?.()?.focus();
+      else if (document.activeElement !== opener) opener.focus({ preventScroll: true });
     }
   }, [open]);
 

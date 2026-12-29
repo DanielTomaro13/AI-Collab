@@ -160,6 +160,25 @@ test.describe('Changes that agents suggest', () => {
     await expect(button(sheet(page), 'Good')).toBeEnabled();
   });
 
+  test('after applying and undoing the card says it, and the keyboard goes on there', async ({ page }) => {
+    await open(page, [file('a.js'), file('b.js')]);
+    await look(page);
+    await button(page, 'Start with the first file').click();
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'b.js' })).toBeVisible();
+    await button(page, 'Good').click();
+    await button(sheet(page), 'Apply 2 files to “shop”').click();
+    await button(sheet(page), 'Yes, apply 2 files').click();
+    await expect(card(page)).toBeFocused();
+    await expect(card(page)).toHaveAccessibleName(/^Applied to “shop” at .* 2 files$/);
+    // Nothing lies over the button at that moment.
+    await button(card(page), 'Undo').click({ timeout: 1000 });
+    await button(card(page), 'Yes, undo').click();
+    await expect(card(page)).toContainText('These files in “shop” are as they were before.');
+    await expect(card(page)).toBeFocused();
+    await expect(page.locator('.toast-item')).toHaveCount(0);
+  });
+
   test('works with the keyboard alone', async ({ page }) => {
     const fake = await open(page, [file('a.js'), file('b.js')]);
     await button(page, 'Look at the changes').focus();

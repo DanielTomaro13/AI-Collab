@@ -51,7 +51,10 @@ interface ChangesSheetProps {
 /** Everything that agents want to change in a folder, one file after the other. */
 export function ChangesSheet(props: ChangesSheetProps) {
   const { set, path, onOpenFile, onClose } = props;
-  const dialogRef = useSheet(set !== null);
+  const lastId = useRef(set?.id);
+  lastId.current = set?.id ?? lastId.current;
+  // Once the changes are applied, their card has other buttons and says how to undo it.
+  const dialogRef = useSheet(set !== null, () => document.getElementById(`changes-${lastId.current}`));
   const ordered = set ? inOrder(set.files) : [];
   const at = ordered.findIndex((file) => file.path === path);
   const file = ordered[at];

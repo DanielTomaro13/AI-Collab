@@ -105,12 +105,17 @@ export function ChangesCard({
     setProblem(null);
     void act(set.id)
       .then(setProblem)
-      .finally(() => setBusy(false));
+      .finally(() => {
+        setBusy(false);
+        // The button that was pressed is gone, and the card says what happened.
+        if (document.activeElement === document.body) cardRef.current?.focus({ preventScroll: true });
+      });
   };
 
   return (
     <section
       ref={cardRef}
+      id={`changes-${set.id}`}
       tabIndex={-1}
       className={open ? 'changes-card waiting' : 'changes-card'}
       aria-label={titleOf(set, isRest)}
@@ -142,7 +147,11 @@ export function ChangesCard({
         </>
       )}
       {set.status === 'undone' && (
-        <p className="option-card-desc">Everything in “{set.folder}” is as it was before.</p>
+        <p className="option-card-desc">
+          {set.files.length === 1
+            ? `This file in “${set.folder}” is as it was before.`
+            : `These files in “${set.folder}” are as they were before.`}
+        </p>
       )}
 
       <ChangesNote set={set} />
