@@ -11,6 +11,7 @@ import { DbClient } from '../src/server/db/client.js';
 import { Repository, type AppendEventInput, type ProjectRecord } from '../src/server/db/repo.js';
 import type { ChangedFile, ChangeSet, FileRef } from '../src/shared/changes.js';
 import type { ProviderId } from '../src/shared/types.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 /** A project folder and the real service for changes to it, without the server and without agents. */
 
@@ -151,7 +152,7 @@ export async function refusal(work: Promise<unknown> | (() => unknown)): Promise
 export function script(root: string, args: string[], port = '0', file = 'scripts/projects.ts'): Promise<{ ok: boolean; said: string }> {
   return promisify(execFile)(process.execPath, ['--import', 'tsx', file, ...args], {
     env: {
-      PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, PORT: port,
+      ...NO_ENV_FILE, PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, PORT: port,
       AI_COLLAB_DATA_DIR: path.join(root, 'app/data'), AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
     },
   }).then(

@@ -12,6 +12,7 @@ import { REPO_DIR, resolveBenchSettings } from '../bench/server.js';
 import type { SuiteId } from '../bench/types.js';
 import type { MessageRecord, ProviderHealth, ProviderId, RouteDecision, RunRecord } from '../src/shared/types.js';
 import { benchHarness, E2E_TIMEOUT_MS, type StandInAnswer } from './bench-harness.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 const SHORT_PAUSE_MS = 2000;
 
@@ -120,7 +121,7 @@ describe('benchmark runs with failing or missing providers', () => {
     const child = spawn(
       process.execPath,
       ['--disable-warning=ExperimentalWarning', '--import', 'tsx', path.join(REPO_DIR, 'scripts', 'bench.ts'), '--out', inside('out'), ...args],
-      { cwd: REPO_DIR, env: environment(env), stdio: 'ignore' },
+      { cwd: REPO_DIR, env: { ...NO_ENV_FILE, ...environment(env) }, stdio: 'ignore' },
     );
     const ended = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
     return { child, ended };

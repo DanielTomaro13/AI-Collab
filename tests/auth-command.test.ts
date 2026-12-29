@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 const TSX = fileURLToPath(import.meta.resolve('tsx'));
 let dir: string;
@@ -16,7 +17,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 function auth(...args: string[]) {
-  const env = { PATH: process.env.PATH ?? '', HOME: dir, AI_COLLAB_DATA_DIR: path.join(dir, 'data'), PORT: '9' };
+  const env = { ...NO_ENV_FILE, PATH: process.env.PATH ?? '', HOME: dir, AI_COLLAB_DATA_DIR: path.join(dir, 'data'), PORT: '9' };
   return spawnSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', '--import', TSX, path.resolve('scripts/auth-cli.ts'), ...args],

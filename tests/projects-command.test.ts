@@ -7,6 +7,7 @@ import { allowChangesCommand } from '../src/shared/access.js';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import type { ProjectRecord, Repository } from '../src/server/db/repo.js';
 import { bootEngine, closeAll } from './engine-harness.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 type Booted = Awaited<ReturnType<typeof bootEngine>>;
 let t: Booted & { repo: Repository; shop: ProjectRecord; blog: ProjectRecord };
@@ -25,6 +26,7 @@ afterEach(closeAll);
 
 const command = async (...args: string[]) => {
   const env = {
+    ...NO_ENV_FILE,
     PATH: process.env.PATH ?? '',
     HOME: t.root,
     AI_COLLAB_DATA_DIR: t.server.config.dataDir,

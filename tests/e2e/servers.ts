@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { NO_ENV_FILE } from '../no-env-file.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const TSX = ['tsx', '--disable-warning=ExperimentalWarning'];
@@ -32,6 +33,7 @@ export async function startOwnServer(settings: Record<string, string> = {}): Pro
   const port = await freePort();
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-e2e-own-')));
   const env: NodeJS.ProcessEnv = {
+    ...NO_ENV_FILE,
     ...process.env,
     HOST: '127.0.0.1',
     PORT: String(port),
