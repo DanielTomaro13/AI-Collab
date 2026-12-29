@@ -125,6 +125,9 @@ describe('words for changed files', () => {
     expect(describeFinding({ ...finding, state: 'changed' }, file('a', { checkedBy: ['grok'] })).then).toBe(
       'Claude changed the file after that. Nobody has said that it is solved.',
     );
+    expect(describeFinding({ ...finding, state: 'changed' }, file('a', { findings: [{ ...finding, state: 'open' }] })).then).toBe(
+      'Claude changed the file after that. Nobody has said that it is solved.',
+    );
     expect(describeFinding({ ...finding, state: 'solved', solvedBy: 'codex' }, where).then).toBe('Solved, says ChatGPT.');
   });
 

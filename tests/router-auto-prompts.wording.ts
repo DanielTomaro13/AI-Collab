@@ -104,6 +104,8 @@ export const ORDINARY_WORDINGS: WordingCase[] = [
     'Will everyone share the same Netflix password after the change?',
     'I want everyone to answer the survey, how do I write the email?',
     'I want everyone to review the document by Friday. Write the email.',
+    'I need a second opinion from the other agents in my office. How do I word the email?',
+    'Can I get a second opinion from the other agents at my agency before I sell?',
     'Get the team to build trust: ideas for a workshop',
     'Ask the team for feedback: what questions should I use?',
     'Ask the council about my bins, what is the number for Leeds?',

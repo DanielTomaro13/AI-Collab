@@ -117,7 +117,7 @@ export const nameAuthors = (file: Pick<ChangedFile, 'by'>) => joinNames(authorsO
 /** What a reviewer found, and what became of it. */
 export function describeFinding(
   finding: ChangeFinding,
-  file: Pick<ChangedFile, 'by' | 'checkedBy'>,
+  file: Pick<ChangedFile, 'by' | 'checkedBy' | 'findings'>,
 ): { found: string; then: string } {
   const found = `${nameOf(finding.agent)} found: ${finding.problem}`;
   if (finding.state === 'open') return { found, then: '' };
@@ -127,7 +127,8 @@ export function describeFinding(
   const authors = authorsOf(file);
   const change =
     authors.length === 1 ? `${nameOf(authors[0]!)} changed the file after that.` : 'The file was changed after that.';
-  const isChecked = file.checkedBy.length > 0;
+  // Whoever found something in the newest version has looked at it as well.
+  const isChecked = file.checkedBy.length > 0 || file.findings.some(({ state }) => state === 'open');
   return { found, then: `${change} ${isChecked ? 'Nobody has said that it is solved.' : 'Nobody has checked it again.'}` };
 }
 
