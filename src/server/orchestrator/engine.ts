@@ -5004,11 +5004,19 @@ export class OrchestrationEngine {
       let owner = firstOwner;
       let started = Date.now();
       let outcome = await writePart(item, owner, turn, part);
-      while (part.next && !handle.abortController.signal.aborted) {
-        const { cleanText: text, message } = outcome;
-        if (text.trim()) unfinished.set(item.id, { author: owner, text, citations: message.citations });
-        owner = part.next;
-        part.next = null;
+      let askedAgain = false;
+      while (!handle.abortController.signal.aborted) {
+        if (part.next) {
+          const { cleanText: text, message } = outcome;
+          if (text.trim()) unfinished.set(item.id, { author: owner, text, citations: message.citations });
+          owner = part.next;
+          part.next = null;
+        } else if (outcome.errorCode === ERROR_CODES.ACCESS_LOWERED && !askedAgain) {
+          // The agent is ready and only has less to use now, so it writes the part with what is left.
+          askedAgain = true;
+        } else {
+          break;
+        }
         started = Date.now();
         outcome = await writePart(item, owner, turn, part);
       }
@@ -5053,11 +5061,14 @@ export class OrchestrationEngine {
         ...inputsFor(index),
       });
       results[index] = result;
+      if (!result.ok) failedWriters.add(result.item.owner);
       return result;
     };
 
     const reassigned = new Set<number>();
     const failedAgents = new Set<ProviderId>(failedPlanners);
+    /** Everybody whose part did not come to its end, whoever has that part now. */
+    const failedWriters = new Set<ProviderId>();
     /** The lead takes a failed part over, unless others are to do more of the work. */
     const pickReplacement = (able: readonly ProviderId[], index: number): ProviderId | undefined => {
       const access = this.teamAccess(handle, able);
@@ -5118,6 +5129,19 @@ export class OrchestrationEngine {
     if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
 
     const deliverable = () => results.filter((r): r is SpecialistResult => r !== null && r.ok);
+    // While nothing is written, the team does not give up before everybody was asked.
+    while (deliverable().length === 0 && !handle.abortController.signal.aborted) {
+      const index = Math.max(0, results.findIndex((_, i) => !reassigned.has(i)));
+      const from = results[index]?.item.owner;
+      const unasked = participants.filter((id) => !failedWriters.has(id));
+      const able = unasked.filter((id) => !failedAgents.has(id));
+      const target = pickReplacement(able.length > 0 ? able : unasked, index);
+      if (!from || !target) break;
+      await reassign(index, from, target);
+    }
+
+    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, specRound);
+
     const survivors = deliverable();
     if (survivors.length > 0 && survivors.length < results.length) {
       handle.degraded = true;
@@ -5137,9 +5161,11 @@ export class OrchestrationEngine {
     this.closeTeamRound(handle, specRound, completedSpecialists.length > 0 ? 'completed' : 'failed');
 
     if (completedSpecialists.length === 0) {
+      const ends = results.map((r) => this.repo.getMessage(r?.item.messageId ?? ''));
+      const isLowered = ends.every((end) => end?.errorCode === ERROR_CODES.ACCESS_LOWERED);
       await this.finalizeRunAndPostProcess(handle, 'failed', {
-        errorCode: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        errorMessage: 'None of the agents could do its part.',
+        errorCode: isLowered ? ERROR_CODES.ACCESS_LOWERED : ERROR_CODES.PROVIDER_UNAVAILABLE,
+        errorMessage: (isLowered && ends[0]?.errorDetail) || 'None of the agents could do its part.',
       });
       return;
     }

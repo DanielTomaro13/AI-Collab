@@ -9,7 +9,7 @@ import type { AdapterEvent, ProviderId } from '../src/shared/types.js';
 import { prependTurnFacts } from '../src/server/orchestrator/prompts.js';
 import { TrailerFilter } from '../src/server/orchestrator/trailer-json.js';
 import { TurnRecorder, citeAnswer, uniteCitations } from '../src/server/orchestrator/turn-sources.js';
-import { AGENTS, bootEngine, closeAll, review, teamPlan } from './engine-harness.js';
+import { AGENTS, bootEngine, closeAll, fenced, review, teamPlan } from './engine-harness.js';
 
 afterEach(closeAll);
 
@@ -136,7 +136,7 @@ describe('what each turn may use', () => {
       expect((await t.finish(run.id)).status).toBe('completed');
     });
 
-    it('gives the part of a team to be written with what is left', async () => {
+    it('has the part of a team written again by the same agent, with what is left', async () => {
       const t = await bootEngine();
       const thread = t.openThread();
       let held = false;
@@ -147,11 +147,63 @@ describe('what each turn may use', () => {
         return new Promise(() => {});
       };
       const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
-      expect(t.messages(run.id, 'subtask').find((m) => m.agentId === 'claude')).toMatchObject({ errorCode: 'ACCESS_LOWERED' });
-      // Somebody else writes it, and the team comes to its answer.
-      expect(t.messages(run.id, 'subtask').filter((m) => m.status === 'completed')).toHaveLength(3);
-      expect(run.status).toBe('completed_degraded');
-      expect(t.of('converge')).toHaveLength(1);
+      const parts = t.messages(run.id, 'subtask');
+      expect(parts.filter((m) => m.agentId === 'claude')).toMatchObject([
+        { status: 'error', errorCode: 'ACCESS_LOWERED' },
+        { status: 'completed' },
+      ]);
+      expect(t.of('subtask', 'claude').map((c) => c.req.access)).toEqual([
+        { web: true, projectDir: t.projectDir, changes: false },
+        undefined,
+      ]);
+      // Nobody has to step in, and the part that waited for it still gets it.
+      expect(parts.filter((m) => m.status === 'completed')).toHaveLength(3);
+      expect(t.of('subtask', 'antigravity')[0]!.prompt).toContain('claude_s1');
+      expect(run.status).toBe('completed');
+    });
+
+    it.each([
+      ['the folder is removed', (t: Engine, id: string) => t.server.repo.deleteProject(id)],
+      [
+        'web search is switched off for everybody',
+        (t: Engine) => AGENTS.forEach((id) => t.server.repo.setAccessLimit(id, { web: false, files: true, changes: false })),
+      ],
+    ] as const)('brings a team to its answer when %s while all parts are written', async (_name, take) => {
+      const t = await bootEngine();
+      const thread = t.openThread();
+      const subtasks = teamPlan().subtasks.map((part) => ({ ...part, dependsOn: [] }));
+      t.h.script = ({ phase }) =>
+        phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', { ...teamPlan(), subtasks }) : undefined;
+      t.server.repo.setAccessLimit('antigravity', { web: true, files: true, changes: false });
+      t.h.before = ({ phase }) => {
+        if (phase !== 'subtask' || t.of('subtask').length > 3) return;
+        if (t.of('subtask').length === 3) take(t, thread.workspaceId!);
+        return new Promise(() => {});
+      };
+      const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
+      expect(run).toMatchObject({ status: 'completed', artifactMd: 'MERGED ANSWER' });
+      const written = t.messages(run.id, 'subtask').filter((m) => m.status === 'completed');
+      expect(written.map((m) => m.agentId).sort()).toEqual([...AGENTS].sort());
+    });
+
+    it('asks once more only, and then names the reason', async () => {
+      const t = await bootEngine();
+      const thread = t.openThread();
+      t.h.before = ({ phase, req }) => {
+        if (phase !== 'subtask') return;
+        const tries = t.of('subtask').length;
+        if (tries === 3) t.server.repo.deleteProject(thread.workspaceId!);
+        if (tries === 6) for (const id of AGENTS) t.server.repo.setAccessLimit(id, NONE);
+        return req.access ? new Promise(() => {}) : undefined;
+      };
+      const subtasks = teamPlan().subtasks.map((part) => ({ ...part, dependsOn: [] }));
+      t.h.script = ({ phase }) =>
+        phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', { ...teamPlan(), subtasks }) : undefined;
+      t.server.repo.setAccessLimit('antigravity', { web: true, files: true, changes: false });
+      const run = await t.finish((await t.start(thread.id, 'collaborate')).id);
+      expect(t.of('subtask')).toHaveLength(6);
+      expect(run).toMatchObject({ status: 'failed', errorCode: 'ACCESS_LOWERED' });
+      expect(run.errorMessage).toMatch(/^\w+ was stopped, because something it was using was switched off/);
     });
   });
 
