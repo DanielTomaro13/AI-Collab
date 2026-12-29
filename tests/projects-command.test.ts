@@ -64,6 +64,15 @@ describe('npm run projects', () => {
     expect(t.repo.getProject(t.shop.id)!.changes).toBe(false);
   });
 
+  it('finds a folder whose name has accents, however they are stored', async () => {
+    // Finder stores the dots of "ü" as a character of their own. A keyboard sends one character.
+    const folder = path.join(t.root, 'Büro'.normalize('NFD'));
+    fs.mkdirSync(folder);
+    expect((await command('add', folder)).ok).toBe(true);
+    expect((await command('changes', 'Büro'.normalize('NFC'), 'on')).ok).toBe(true);
+    expect((await command('remove', 'Büro'.normalize('NFC'))).ok).toBe(true);
+  });
+
   it('refuses what is not clear, and a folder that is not there', async () => {
     t.repo.setProjectChanges(t.shop.id, false);
     for (const args of [['changes'], ['changes', 'shop'], ['changes', 'on'], ['changes', 'shop', 'yes'], ['changes', 'shops', 'on']]) {
