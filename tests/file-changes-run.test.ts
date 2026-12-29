@@ -5,7 +5,7 @@ import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import type { AdapterEvent, AdapterTurnRequest } from '../src/shared/types.js';
 import { gotPlace, workStart } from '../src/shared/workload.js';
 import { ask, bootChanges, change, markOf, newFile, SHOP } from './changes-engine.js';
-import { AGENTS, closeAll } from './engine-harness.js';
+import { AGENTS, closeAll, fenced, teamPlan } from './engine-harness.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -169,6 +169,23 @@ describe('a second round', () => {
     const next = await t.start(run.threadId, 'parallel', { selectedAgents: ['grok'] });
     await t.finish(next.id);
     expect(t.of('direct', 'grok')[0]!.prompt).toMatch(/claude: Good answer\.\n\nThe changes .* did not fit.*: src\/total\.js\n/);
+  });
+
+  it('that failed is known to the next question also when a team left the work to one agent', async () => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = (call) => {
+      if (call.phase === 'plan') return fenced('PLAN', 'ai-collab-plan', teamPlan({ subtasks: [], execution: 'solo', soloAgent: 'claude' }));
+      return t.of('direct').length === 1 ? `Good answer.\n\n${wrong(call)}` : wrong(call);
+    };
+    const run = await t.start(thread.id, 'collaborate');
+    expect((await t.finish(run.id)).status).toMatch(/^completed/);
+
+    t.h.script = () => 'Next.';
+    await t.finish((await t.start(thread.id, 'parallel', { selectedAgents: ['grok'] })).id);
+    const [next] = t.of('direct', 'grok');
+    expect(next!.prompt).toMatch(/: Good answer\.\n\nThe changes .* did not fit.*: src\/total\.js\n/);
+    expect(next!.prompt.split('Good answer.')).toHaveLength(2);
   });
 
   for (const how of ['an error', 'an exception', 'a refusal by a hook'] as const) {
