@@ -19,7 +19,7 @@ The app on the phone keeps its own copy of the screens, never of the API. A new 
 
 1. Tap **Reload** in that message.
 2. No message? Close the app completely and open it again. That makes it look for a new version.
-3. Still old? Did `npm run build` run on the Mac, and was the service restarted after it? Is the app the one from your `https://` address, not from `http://127.0.0.1:8787`?
+3. Still old? Did `npm run deploy:mac` run on the Mac after the update? Is the app the one from your `https://` address, not from `http://127.0.0.1:8787`?
 4. The last resort on an iPhone: in the **Settings** app, open **Apps → Safari → Advanced → Website Data**, delete the entry of your Mac, and connect the phone again (`npm run auth:pair`).
 
 ---
@@ -29,7 +29,7 @@ The app on the phone keeps its own copy of the screens, never of the API. A new 
 ### The address does not open, or the certificate is wrong
 
 - In the Tailscale admin console, on the page **DNS**, both **MagicDNS** and **HTTPS Certificates** have to be on.
-- Tailscale has to be connected on the Mac and on the phone (`tailscale status`).
+- Tailscale has to be connected on the Mac and on the phone (`tailscale status`). If the Mac says "command not found", see the [phone guide](phone-tailscale-setup.md#1-prepare-tailscale).
 - Set up the port again. Switch off only AI-Collab's port, because `tailscale serve reset` would also remove your other apps:
   ```bash
   tailscale serve --https=443 off
@@ -42,9 +42,10 @@ The app on the phone keeps its own copy of the screens, never of the API. A new 
 
 The address in the browser is not in `ALLOWED_HOSTS`. Write the name there without `https://`, and with `:8443` when you use that port. Restart afterwards.
 
-### `403 TAILSCALE_USER_DENIED`
+### "Your Tailscale account", or `403 TAILSCALE_USER_DENIED`
 
-- `TAILSCALE_ALLOWED_LOGINS` has to be exactly the login of your Tailscale account (`tailscale status --self`).
+- `TAILSCALE_ALLOWED_LOGINS` has to be exactly the name of the Tailscale account that the phone uses. The Tailscale app on the phone shows it. `tailscale whois $(tailscale ip -4)` shows the one of the Mac. `tailscale status` cuts the name off. Restart afterwards.
+- "This device has changed its account": the phone was connected with another account that is allowed too. Go back to that one in the Tailscale app, or sign the device out under **Settings → Phone & Devices** on the Mac and connect it again.
 - `HOST=127.0.0.1` and `ALLOW_NON_LOOPBACK=false` have to stay. AI-Collab does not trust Tailscale's word about who you are when `ALLOW_NON_LOOPBACK=true`.
 
 ### `403 TAILSCALE_FUNNEL_BLOCKED`
@@ -54,10 +55,10 @@ Funnel is on for AI-Collab's port, so it was open to the internet. AI-Collab ref
 ```bash
 tailscale funnel --https=443 off      # or --https=8443
 tailscale serve --bg http://127.0.0.1:8787
-tailscale funnel status
+tailscale serve status
 ```
 
-With port 8443, the second line is `tailscale serve --bg --https=8443 http://127.0.0.1:8787`. `npm run doctor` fails only when Funnel opens AI-Collab's own port. A Funnel on another port is a **WARN**.
+The first line also takes the private address away, so the second one is needed. With port 8443 it is `tailscale serve --bg --https=8443 http://127.0.0.1:8787`. The last line should show `(tailnet only)` behind the address. `npm run doctor` fails only when Funnel opens AI-Collab itself. A Funnel for another app is a **WARN**.
 
 ---
 
@@ -76,8 +77,12 @@ With port 8443, the second line is `tailscale serve --bg --https=8443 http://127
 4. Look at the service and its logs:
    ```bash
    launchctl print "gui/$(id -u)/com.ai-collab.server" | head -n 40
-   tail -n 50 data/logs/launchd-stderr.log
+   tail -n 50 data/logs/server.log data/logs/launchd-stderr.log
    ```
+
+### The service does not run
+
+`npm run doctor` says so under **Service on this Mac**. `./scripts/install-launchd.sh` starts it again, and shows the reason when it cannot start. The [phone guide](phone-tailscale-setup.md#7-the-service-on-the-mac) lists what it can say.
 
 ---
 
@@ -195,7 +200,7 @@ rm -r "$HOME/~"
 - **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text.
 - **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
-- **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need four times the size of `data/ai-collab.db` for a short time) and start again.
+- **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
 - **"The database file is damaged":** go back to the newest copy as above.
 - **"Another AI-Collab server is already running for this data folder":** only one server can use a data folder. The message names its process number; stop that one first. What a crash or a power cut leaves behind is ignored.
 
@@ -394,7 +399,7 @@ A failed answer says what went wrong in a sentence. The code is in its details, 
 | `CHANGES_OUTDATED`, `CHANGES_CLOSED`, `CHANGES_WAITING` | Suggested file changes: not as you saw them, the folder cannot be used, or others come first. | [Section 11](#11-suggested-file-changes) |
 | `VALIDATION_ERROR` | Something about the request is not right, or came too late. | The message says what. |
 | `NOT_FOUND` | The conversation, answer, or file is no longer there. | It was probably deleted on another device. |
-| `INTERNAL_ERROR` | Something went wrong on the Mac. | Look at the end of `data/logs/launchd-stderr.log`. |
+| `INTERNAL_ERROR` | Something went wrong on the Mac. | Look at the end of `data/logs/server.log`. |
 
 **From the entrance**
 

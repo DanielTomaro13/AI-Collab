@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**When you update:** run `npm run db:backup`, `git checkout -- package-lock.json`, `git pull`, `npm ci`, `npm run build`, restart, and `npm run doctor`; see [Update](README.md#update). The packages changed, so `npm ci` is needed, and Node.js must be 22.16 or newer. The first start upgrades the database and prepares the search: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
+**When you update:** run `npm run db:backup`, `git checkout -- package-lock.json`, `git pull`, `npm run deploy:mac`, and `npm run doctor`; see [Update](README.md#update). The packages changed, `npm run deploy:mac` gets them, and Node.js must be 22.16 or newer. The first start upgrades the database and prepares the search: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
 
 ### Added
 
@@ -66,7 +66,7 @@ Agents and what they may use
 - `npm run projects -- add <folder>` adds a folder that agents may read. This works on the Mac only. Files with passwords or keys stay closed.
 - Answers show which files were read, what was searched, what was refused, and links to sources. Sources found by one agent reach the others and the final answer.
 - **Subscription use** in Settings → General, with bars, reset times, and totals for seven days. Auto and teams spare an agent whose plan is nearly used up, and say why.
-- Settings → General shows whether Claude and Grok are signed in, with the command to sign in, and says when the agents' programs run without the macOS sandbox.
+- Settings → General shows whether Claude, Grok, and Antigravity (from version 1.5.28) are signed in, with the command to sign in, and says when the agents' programs run without the macOS sandbox.
 - **I've logged in, try again**, in Settings → General and above the message box when no agent is ready.
 
 Phone and desktop
@@ -86,6 +86,7 @@ On the Mac
 - **A copy before every database upgrade**, in `data/backups/`. The newest three are kept. Without a copy the database is not changed.
 - `npm run doctor` checks the sign-in of each agent, whether its program still knows the options AI-Collab uses, the models of paid APIs when a key is set, old time limits in `.env`, and that macOS accepts the sandbox.
 - `npm run doctor -- --check-access` tests with a harmless file that each program keeps to its limits. It takes up to three short model calls per program.
+- `npm run doctor` shows the right values for the three lines in `.env` that your phone needs, and says whether the service runs.
 - Proxy and certificate settings such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS` reach the agents' programs.
 - The models of the paid APIs can be set apart from those of the subscriptions: `CLAUDE_API_MODEL_FAST` and `_DEEP`, `ANTIGRAVITY_API_MODEL_FAST` and `_DEEP`, `GROK_API_MODEL_FAST` and `_DEEP`.
 - `AI_COLLAB_GROK_HOME_DIR` and `AI_COLLAB_CODEX_HOME_DIR` for a Grok or ChatGPT sign-in outside the data folder. The benchmark can use an existing one.
@@ -125,7 +126,8 @@ For programs that use the API
 - The default Grok models are `grok-4.5` (Fast) and `grok-4.6` (Deep). If the installed version does not know a model, it answers with its own default, and Settings names the setting to change.
 - Cost estimates use the current prices of the Claude API.
 - `ai-collab` works from any folder, prints one answer after the other, and keeps the agents of a conversation that goes on.
-- `./scripts/setup.sh` always updates the packages.
+- `./scripts/setup.sh` always updates the packages. It and `npm run deploy:mac` no longer run the tests of the app; `--with-tests` does.
+- `npm run deploy:mac` is the step for the first installation and for updates. It waits until the app answers, and says why when it could not start.
 - `npm run db:restore` refuses a damaged copy, a database of another program, and a data folder that is in use.
 - `npm run dev:mock` has its own data folder and port, and ignores the sign-ins and keys in `.env`.
 - The files of the app and large answers are sent compressed, so the phone needs much less data for them.
@@ -194,6 +196,12 @@ Phone and Mac
 - The app asks for Node.js 22.16 or newer. It never started on 22.13 to 22.15.
 - A comment after a quoted value in `.env` is no longer part of the value.
 - `./scripts/setup.sh` no longer creates a folder called `~`.
+- `npm run deploy:mac` no longer stops after the three lines for the phone are filled in.
+- `npm run doctor` no longer says that a private address is open to the internet, and no longer advises to switch it off.
+- The service starts again after Homebrew has updated Node.js, once it was installed anew. Installing it over a running one no longer leaves it switched off.
+- A phone whose Tailscale account is not allowed says so, instead of "Wrong address".
+- `npm run auth:pair` no longer shows a QR code that no phone can open.
+- The log of the app is no longer written a second time to a file without a limit.
 - Two AI-Collab programs that start at the same moment can no longer both use the same data. Commands wait while the database is being upgraded, and say so.
 - Copies of the database that were cut off are deleted.
 - `npm run projects` finds folders with accents in their names.

@@ -363,6 +363,8 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 }
 ```
 
+`reason` stands only in `TAILSCALE_USER_DENIED`, when the address is right and the account is the problem: `account_not_allowed`, `no_account_allowed` (`TAILSCALE_ALLOWED_LOGINS` is empty), or `account_changed` (the device was paired with another account). No answer names an account that is allowed.
+
 ### Complete `ERROR_CODES` Table
 
 | Code | Typical HTTP / Context | Retryable | Meaning & Recommended Action |
