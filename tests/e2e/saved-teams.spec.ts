@@ -625,6 +625,26 @@ test('a team that was left and could not be saved is offered again', async ({ pa
   expect((await listTeams(page))[0]?.jobs.claude).toBe('Writes the text and the title');
 });
 
+test('a team that was changed on another device is saved with a second tap', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  const sheet = await openTeams(page);
+  await sheet.getByRole('button', { name: 'Change Newsletter' }).click();
+  await sheet.getByRole('textbox', { name: 'Name' }).fill('Mine');
+  const [before] = await listTeams(page);
+  const elsewhere = await page.request.put('/api/teams/newsletter-1', {
+    data: { team: { ...NEWSLETTER, name: 'Theirs' }, basedOn: before!.updatedAt },
+  });
+  expect(elsewhere.ok()).toBe(true);
+
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(sheet.getByText(/Save again to keep yours/)).toBeVisible();
+  expect((await listTeams(page))[0]!.name).toBe('Theirs');
+  await expect(sheet.getByRole('textbox', { name: 'Name' })).toHaveValue('Mine');
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(async () => (await listTeams(page)).map((team) => team.name)).toEqual(['Mine']);
+});
+
 test('a team that could not be deleted comes back, and one that was saved meanwhile stays', async ({ page }) => {
   await saveTeam(page, 'newsletter-1', NEWSLETTER);
   await saveTeam(page, 'decisions-1', { ...NEWSLETTER, name: 'Decisions' });
