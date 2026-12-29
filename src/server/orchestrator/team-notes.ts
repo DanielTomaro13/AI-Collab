@@ -44,9 +44,17 @@ function notesWithoutTag(text: string): LooseObject | null {
   if (!last || last.end < text.trimEnd().length) return null;
   const fields = Object.keys(last.value);
   if (fields.length < 2 || !fields.every((field) => Object.hasOwn(TeamNotesSchema.shape, field))) return null;
-  // Only what is right as it stands. Anything else can be the work itself, which must stay whole.
-  return TeamNotesSchema.safeParse(last.value).success ? last : null;
+  // Only lists that are right as they stand. Anything else can be the work itself, which must stay whole.
+  const { question, ...lists } = last.value;
+  if (!TeamNotesSchema.safeParse(lists).success) return null;
+  // Agents name each other as people do. A question that cannot be read stays where the others see it.
+  const asked = question && typeof question === 'object' ? (question as { question?: unknown }).question : question;
+  const isAsked = typeof asked === 'string' ? asked.trim() !== '' : asked != null;
+  return !isAsked || readNotes(last)?.question ? last : null;
 }
+
+const readNotes = (block: { value: Record<string, unknown> }): TeamNotes | null =>
+  normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true });
 
 /** Takes the notes off the end of a section. */
 export function extractTeamNotes(text: string): { cleanText: string; notes: TeamNotes | null } {
@@ -57,7 +65,7 @@ export function extractTeamNotes(text: string): { cleanText: string; notes: Team
     if (notes) return { cleanText, notes: isEmpty(notes) ? null : notes };
   }
   const untagged = notesWithoutTag(cleanText);
-  const notes = untagged && normalizeTrailer(untagged.value, TeamNotesSchema, { deriveMissing: true });
+  const notes = untagged && readNotes(untagged);
   if (untagged && notes) return { cleanText: removeSpans(cleanText, [untagged]), notes: isEmpty(notes) ? null : notes };
   return { cleanText, notes: null };
 }
