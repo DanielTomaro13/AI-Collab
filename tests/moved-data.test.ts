@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AttachmentInfo, RunRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll } from './engine-harness.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 type Engine = Awaited<ReturnType<typeof bootEngine>>;
 
@@ -69,7 +70,7 @@ async function expectFilesWork(e: Engine, { id, threadId }: RunRecord): Promise<
 
 function runScript(name: string, root: string, args: string[]) {
   return promisify(execFile)(process.execPath, ['--import', 'tsx', `scripts/${name}.ts`, ...args], {
-    env: { PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, PORT: '0', AI_COLLAB_DATA_DIR: path.join(root, 'app/data') },
+    env: { ...NO_ENV_FILE, PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, PORT: '0', AI_COLLAB_DATA_DIR: path.join(root, 'app/data') },
   });
 }
 
