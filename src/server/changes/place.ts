@@ -90,20 +90,39 @@ const endOf = (line = ''): string => /\r?\n$/.exec(line)?.[0] ?? '';
 const bare = (line: string): string => line.slice(0, line.length - endOf(line).length);
 const withoutMark = (text: string): string => (text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text);
 
+/** Where the line that is `count` lines further down starts, or the end of the text. */
+function lineAfter(text: string, start: number, count: number): number {
+  let at = start;
+  for (let i = 0; i < count && at < text.length; i += 1) {
+    const end = text.indexOf('\n', at);
+    at = end < 0 ? text.length : end + 1;
+  }
+  return at;
+}
+
+/** The line end right before `at`, where a line starts or the text ends. */
+function endBefore(text: string, at: number): string {
+  if (text[at - 1] !== '\n') return '';
+  return text[at - 2] === '\r' ? '\r\n' : '\n';
+}
+
 /**
  * Replaces lines that are in the file exactly once. Only their line ends may differ, because models
  * cannot see those: new lines get the kind that is used there, and lines that stay keep their own.
+ * An answer can hold hundreds of blocks for one big file, so the file is not taken apart for each.
  */
 function replaceLines(text: string, oldText: string, newText: string): Result {
   const mark = text.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : '';
-  const lines = splitLines(withoutMark(text));
+  const file = withoutMark(text);
   // An empty file has no lines that could be named.
-  if (lines.length === 0 && oldText.trim() === '') return { after: mark + newText };
+  if (file === '' && oldText.trim() === '') return { after: mark + newText };
   const oldLines = splitLines(withoutMark(oldText)).map(bare);
   const newLines = splitLines(withoutMark(newText)).map(bare);
   if (oldLines.length === 0) return { why: 'old_text_missing' };
 
-  const all = `\n${lines.map(bare).join('\n')}\n`;
+  const mixed = file.includes('\r\n');
+  const flat = mixed ? file.replaceAll('\r\n', '\n') : file;
+  const all = `\n${flat}${flat.endsWith('\n') ? '' : '\n'}`;
   const wanted = `\n${oldLines.join('\n')}\n`;
   const found = all.indexOf(wanted);
   if (found < 0) return { why: 'old_text_missing' };
@@ -115,19 +134,25 @@ function replaceLines(text: string, oldText: string, newText: string): Result {
   let bottom = 0;
   while (bottom < least - top && oldLines.at(-1 - bottom) === newLines.at(-1 - bottom)) bottom += 1;
 
-  const start = all.slice(0, found).split('\n').length - 1;
-  const from = start + top;
-  const to = start + oldLines.length - bottom;
-  const kept = lines.slice(0, from);
+  // `found` is where the line starts in the text without the other kind of line ends.
+  let start = found;
+  if (mixed) {
+    let linesAbove = 0;
+    for (let at = flat.indexOf('\n'); at >= 0 && at < found; at = flat.indexOf('\n', at + 1)) linesAbove += 1;
+    start = lineAfter(file, 0, linesAbove);
+  }
+  const from = lineAfter(file, start, top);
+  const to = lineAfter(file, from, oldLines.length - bottom - top);
   const added = newLines.slice(top, newLines.length - bottom);
-  const usual = [lines[from], lines[from - 1], lines[0]].map(endOf).find(Boolean) ?? '\n';
+  const usual =
+    [lineAfter(file, from, 1), from, lineAfter(file, 0, 1)].map((at) => endBefore(file, at)).find(Boolean) ?? '\n';
   let middle = added.map((line) => line + usual).join('');
   // The file does not end with a line break, and what is added is its new end.
-  if (added.length > 0 && to === lines.length && endOf(lines.at(-1)) === '') {
+  if (added.length > 0 && to === file.length && !file.endsWith('\n')) {
     middle = middle.slice(0, -usual.length);
-    if (from === lines.length) kept.push(usual);
+    if (from === file.length) middle = usual + middle;
   }
-  return { after: mark + kept.join('') + middle + lines.slice(to).join('') };
+  return { after: mark + file.slice(0, from) + middle + file.slice(to) };
 }
 
 /** A file that is written completely new keeps the kind of line ends and the mark at the start of the old one. */
