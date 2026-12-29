@@ -42,7 +42,8 @@ fi
 
 # 3. Install dependencies. Always, because an update of AI-Collab can bring new ones.
 echo "==> Installing npm dependencies..."
-npm install
+# `npm ci` leaves package-lock.json as it is. `npm install` can rewrite it, and then `git pull` refuses.
+npm ci
 
 # 4. Copy .env.example -> .env if missing and enforce 0600 permissions
 if [ ! -f ".env" ]; then

@@ -25,7 +25,7 @@ You need [Node.js](https://nodejs.org/) 22.16 or newer.
 ```bash
 git clone https://github.com/DanielTomaro13/AI-Collab.git
 cd AI-Collab
-npm install
+npm ci
 npm run dev:mock
 ```
 
@@ -268,18 +268,19 @@ The first line lists the changes that are in your folders, with their numbers.
 
 ```bash
 npm run db:backup
+git checkout -- package-lock.json
 git pull
-npm install
+npm ci
 npm run build
 launchctl kickstart -k gui/$(id -u)/com.ai-collab.server
 npm run doctor
 ```
 
-Run these lines in the AI-Collab folder. In words: save a copy of your conversations, get the new version, get the packages it needs, build it, restart the service, and check. If you start the app yourself with `npm start`, stop it and start it again instead of the `launchctl` line.
+Run these lines in the AI-Collab folder. In words: save a copy of your conversations, undo what npm may have changed in its own list, get the new version, get the packages it needs, build it, restart the service, and check. If you start the app yourself with `npm start`, stop it and start it again instead of the `launchctl` line.
 
 **This time:**
 
-- `npm install` is needed. The app has a new part that reads PDFs, and other packages have a new major version.
+- `npm ci` is needed. The app has a new part that reads PDFs, and other packages have a new major version. Use it instead of `npm install`, which can change `package-lock.json`. Then `git pull` stops with "Your local changes … would be overwritten"; the `git checkout` line above puts that right.
 - Node.js must be **22.16 or newer**. After a new Node.js, run `./scripts/install-launchd.sh` instead of the `launchctl` line, so that the service uses it.
 - If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`. With the old values long answers are cut off. `npm run doctor` tells you.
 - The database gets an upgrade at the first start. AI-Collab makes its own copy first, in `data/backups/`, and keeps the newest three of these copies. If the copy does not work, it changes nothing and says why.

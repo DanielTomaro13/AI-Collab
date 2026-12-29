@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**When you update:** run `npm run db:backup`, `git pull`, `npm install`, `npm run build`, restart, and `npm run doctor`; see [Update](README.md#update). The packages changed, so `npm install` is needed, and Node.js must be 22.16 or newer. The first start upgrades the database and prepares the search: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
+**When you update:** run `npm run db:backup`, `git checkout -- package-lock.json`, `git pull`, `npm ci`, `npm run build`, restart, and `npm run doctor`; see [Update](README.md#update). The packages changed, so `npm ci` is needed, and Node.js must be 22.16 or newer. The first start upgrades the database and prepares the search: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
 
 ### Added
 
