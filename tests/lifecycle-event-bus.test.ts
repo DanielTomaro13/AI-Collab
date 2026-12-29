@@ -120,6 +120,38 @@ describe('event bus isolation between threads', () => {
   });
 });
 
+describe('where a page goes on', () => {
+  const follow = (threadId: string, afterSeq: number) => {
+    const received: ThreadSSEEvent[] = [];
+    bus.subscribe(threadId, afterSeq, (ev) => void received.push(ev));
+    return received;
+  };
+  const notice = (threadId: string) => bus.publish({ threadId, type: 'run.notice', payload: {} }).seq;
+
+  it('loads again when it knows later events than there are, as after an older backup was restored', () => {
+    const { id } = repo.createThread({ title: 'Restored' });
+    const latest = notice(id);
+    const [ahead, upToDate] = [follow(id, latest + 150), follow(id, latest)];
+    expect(ahead).toMatchObject([
+      { seq: latest, type: 'sync_required', payload: { latestSeq: latest, reason: 'events_unknown' } },
+    ]);
+    expect(upToDate).toEqual([]);
+
+    const next = notice(id);
+    for (const page of [ahead, upToDate]) expect(page.at(-1)).toMatchObject({ seq: next, type: 'run.notice' });
+  });
+
+  it('is up to date when all events it has seen were cleaned up since', () => {
+    const { id } = repo.createThread({ title: 'Quiet for a week' });
+    const latest = notice(id);
+    repo.pruneOldEvents(Date.now() + 1000);
+    const page = follow(id, latest);
+    expect(page).toEqual([]);
+    expect(notice(id)).toBeGreaterThan(latest);
+    expect(page.map((ev) => ev.type)).toEqual(['run.notice']);
+  });
+});
+
 describe('work whose result cannot be saved', () => {
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown): void => void unhandled.push(reason);
