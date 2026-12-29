@@ -181,6 +181,7 @@ dialog.sheet-dialog.changes-dialog {
 }
 
 .changes-foot {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -576,6 +577,17 @@ dialog.sheet-dialog.changes-dialog {
 .change-answers .change-good {
   flex: 2 0 auto;
   white-space: nowrap;
+}
+
+/* Very large text on a small phone */
+@container (max-width: 12rem) {
+  .change-answers {
+    flex-wrap: wrap;
+  }
+
+  .change-answers .change-good {
+    flex-basis: 100%;
+  }
 }
 
 .change-answers [aria-pressed='true'] {

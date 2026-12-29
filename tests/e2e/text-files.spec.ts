@@ -77,6 +77,53 @@ test('the owner sees before and after sending that a long file is shortened', as
   await expectNoSidewaysScroll(page);
 });
 
+test('the message box stays in view next to files while the keyboard is open', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('button.mode-pill-btn').click();
+  const modes = page.getByRole('dialog');
+  await modes.getByRole('button', { name: /^Ask Selected/ }).click();
+  await modes.getByRole('button', { name: 'Done' }).click();
+  await add(page, [text('server.log', LONG), lease, text('prices.csv', 'rye,5.90')]);
+  await expect(chips(page)).toHaveCount(3);
+  await page.setViewportSize({ width: 360, height: 340 });
+  await composer(page).fill('What is in here?\nAnd what is missing?\nPlease list it.');
+  const sendButton = page.getByRole('button', { name: 'Send prompt' });
+  await expect(composer(page)).toBeInViewport({ ratio: 1 });
+  await expect(sendButton).toBeInViewport({ ratio: 1 });
+  // The files are above it, a short way up.
+  const remove = page.getByRole('button', { name: 'Remove prices.csv' });
+  await remove.click();
+  await expect(chips(page)).toHaveCount(2);
+  await sendButton.click();
+  await expect(cards(page)).toHaveCount(2);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`the names of sent files are easy to read in ${theme} colors`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto('/');
+    await add(page, [lease]);
+    await send(page, 'Is this rent fair');
+    const contrast = await cards(page).evaluate((el) => {
+      const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const light = (...colors: string[]) => {
+        for (const color of colors) {
+          pixel.fillStyle = color;
+          pixel.fillRect(0, 0, 1, 1);
+        }
+        const [r, g, b] = [...pixel.getImageData(0, 0, 1, 1).data].map((n) =>
+          n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4,
+        );
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const color = (at: Element) => getComputedStyle(at).backgroundColor;
+      const back = light(color(el.closest('.user-bubble')!), color(el));
+      return (light(getComputedStyle(el).color) + 0.05) / (back + 0.05);
+    });
+    expect(contrast).toBeGreaterThan(4.5);
+  });
+}
+
 test('files that cannot be used are refused in plain words, and the others are kept', async ({ page }) => {
   await page.goto('/');
   await add(page, [text('bill.docx', 'x', 'application/msword'), lease]);

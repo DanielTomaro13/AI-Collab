@@ -802,7 +802,7 @@ button:disabled {
    ========================================================================== */
 
 .feed-container {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   width: 100%;
   overflow-y: auto;
@@ -1033,7 +1033,7 @@ button:disabled {
   min-height: 48px;
   padding: 6px 12px 6px 10px;
   border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.16);
   color: inherit;
   text-align: left;
 }
@@ -2016,7 +2016,12 @@ button:disabled {
    ========================================================================== */
 
 .bottom-dock {
-  flex: 0 0 auto;
+  /* With files and the keyboard there is not room for all: the message box stays, the rest scrolls. */
+  flex: 0 1 auto;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* A field above the message box is not hidden behind it. */
+  scroll-padding-bottom: calc(120 * var(--px));
   background: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);
   padding: 8px calc(10px + var(--safe-right)) calc(8px + var(--safe-bottom))
@@ -2034,6 +2039,11 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* So the message box can stay in view next to everything else in the dock */
+.dock-inner > .field-group {
+  display: contents;
 }
 
 /* Row 1: Agent Picker Chips */
@@ -2272,6 +2282,10 @@ button:disabled {
 }
 
 .composer-box {
+  position: sticky;
+  bottom: 0;
+  /* Hides what is scrolled away below it */
+  box-shadow: 0 8px 0 8px var(--bg-surface);
   display: flex;
   flex-direction: column;
   width: 100%;

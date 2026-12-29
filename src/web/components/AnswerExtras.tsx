@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Citation, ToolActivity } from '../../shared/access.js';
+import { MAX_ACTIVITY_PER_MESSAGE, type Citation, type ToolActivity } from '../../shared/access.js';
 import { summarizeActivity, toSafeLinks } from '../lib/access.js';
 import { BlockedIcon, ChevronIcon, EditIcon, FileIcon, GlobeIcon } from './Icons.js';
 
@@ -14,13 +14,15 @@ export function UsedList({ activity }: { activity: readonly ToolActivity[] | und
   if (searches.length + files.length + changed.length + lookups.length + other.length + problems.length === 0) {
     return null;
   }
+  // An answer keeps only so many entries, so there can have been more.
+  const atLeast = (activity?.length ?? 0) >= MAX_ACTIVITY_PER_MESSAGE ? 'at least ' : '';
 
   return (
     <div className="used-list" role="group" aria-label="What this agent used">
       {searches.length > SHOWN_SEARCHES ? (
         <UsedDetails
           icon={<GlobeIcon size={14} />}
-          summary={`Searched ${searches.length} times`}
+          summary={`Searched ${atLeast}${searches.length} times`}
           items={searches}
         />
       ) : (
@@ -34,21 +36,21 @@ export function UsedList({ activity }: { activity: readonly ToolActivity[] | und
       {files.length > 0 && (
         <UsedDetails
           icon={<FileIcon size={14} />}
-          summary={`Read ${plural(files.length, 'file')}`}
+          summary={`Read ${atLeast}${plural(files.length, 'file')}`}
           items={files}
         />
       )}
       {changed.length > 0 && (
         <UsedDetails
           icon={<EditIcon size={14} />}
-          summary={`Changed ${plural(changed.length, 'file')} in the copy`}
+          summary={`Changed ${atLeast}${plural(changed.length, 'file')} in the copy`}
           items={changed}
         />
       )}
       {lookups.length > 0 && (
         <UsedDetails
           icon={<FileIcon size={14} />}
-          summary={`Looked through the folder ${plural(lookups.length, 'time')}`}
+          summary={`Looked through the folder ${atLeast}${plural(lookups.length, 'time')}`}
           items={lookups}
         />
       )}

@@ -203,6 +203,18 @@ test.describe('Changes that agents suggest', () => {
     await expect(row(page, 'page-10.js')).toBeInViewport();
   });
 
+  test('the three answers fit on a small phone with very large text', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await open(page, [file('a.js')]);
+    await look(page);
+    for (const size of [16, 23, 26, 32]) {
+      await page.evaluate((px) => (document.documentElement.style.fontSize = `${px}px`), size);
+      for (const name of ['Leave out', 'Ask for a change', 'Good']) {
+        await expect(button(sheet(page), name)).toBeInViewport({ ratio: 1 });
+      }
+    }
+  });
+
   test('files that wait below the end of the screen are pointed out', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 560 });
     await open(page, [file('a.js'), file('b.js')]);
