@@ -673,9 +673,12 @@ export class FileChanges implements ChangeService {
       for (const file of this.store.files(setId)) {
         const real = reals.get(file.path);
         if (!real) continue;
-        const next = renewed(file, real, (name, joined) =>
-          joined === null ? (copied ? pathProblem(name, copied) : nameProblem(name)) : textProblem(joined, this.copiesDir),
-        );
+        const next = renewed(file, real, (name, joined) => {
+          const why =
+            joined === null ? (copied ? pathProblem(name, copied) : nameProblem(name)) : textProblem(joined, this.copiesDir);
+          // It could not be opened while the folder was copied, and now it could.
+          return why && passing(why) ? null : why;
+        });
         if (next) this.store.saveFile(setId, next);
         else this.store.dropFile(setId, file.path);
       }

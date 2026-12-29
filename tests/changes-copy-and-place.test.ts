@@ -359,13 +359,22 @@ describe('waiting changes at the start of the next run', () => {
     expect(content() === real).toBe(true);
   });
 
-  it('stay as they are when a file cannot be opened just then', async () => {
+  it.each([
+    ['a file cannot be opened just then', 'open', () => true],
+    ['a file cannot be opened only while the folder is copied', 'open', (times: number) => times === 1],
+    ['a folder cannot be opened just then', 'readdir', () => true],
+  ] as const)('stay as they are when %s', async (_name, call, fails) => {
     await runWith(c, thread, shop, { 'src/cart.js': { old: 'two', text: '2' }, 'src/total.js': null });
     const before = openSet(c, thread);
-    const open = fsp.open.bind(fsp);
-    const spy = vi.spyOn(fsp, 'open').mockImplementation(async (file, ...rest) => {
-      if (String(file).startsWith(path.join(shop.path, 'src'))) throw Object.assign(new Error('busy'), { code: 'EACCES' });
-      return open(file, ...rest);
+    const real = fsp[call].bind(fsp) as (...args: unknown[]) => Promise<never>;
+    const times = new Map<string, number>();
+    const spy = vi.spyOn(fsp, call).mockImplementation(async (...args: unknown[]) => {
+      const name = String(args[0]);
+      times.set(name, (times.get(name) ?? 0) + 1);
+      if (name.startsWith(path.join(shop.path, 'src')) && fails(times.get(name)!)) {
+        throw Object.assign(new Error('busy'), { code: 'EACCES' });
+      }
+      return real(...args);
     });
     const run = await openRun(c, thread, shop);
     spy.mockRestore();
