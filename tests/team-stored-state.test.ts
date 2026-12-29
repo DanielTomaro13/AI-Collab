@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import type { RunRecord, TeamPlan, WorkItemRecord } from '../src/shared/types.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MessageRecord, RunRecord, TeamPlan, WorkItemRecord } from '../src/shared/types.js';
 import { buildTeamSections, withPartEvent } from '../src/web/lib/team.js';
 import { bootEngine, closeAll, fenced, review, teamPlan } from './engine-harness.js';
 
@@ -147,4 +147,61 @@ describe('a server that is gone all at once', () => {
       expect(repo.getMessage(again.id)!.status).toBe('interrupted');
     },
   );
+});
+
+describe('a disk that is full while agents write', () => {
+  /** What of a run still looks as if somebody works on it. */
+  const open = (t: Engine, id: string) => [
+    ...t.messages(id).filter((m) => m.status === 'streaming'),
+    ...t.server.repo.listRounds(id).filter((r) => r.status === 'running'),
+    ...t.server.repo.listWorkItemsByRun(id).filter((w) => w.status === 'running' || w.status === 'pending'),
+  ];
+
+  it.each([
+    ['parallel', 3],
+    ['council', 3],
+    // The third part waits for the first one.
+    ['collaborate', 2],
+  ] as const)('can be stopped once there is room again (%s)', async (mode, agents) => {
+    const t = await bootEngine();
+    const { db } = t.server.repo;
+    let goOn = () => {};
+    const waits = new Promise<void>((resolve) => (goOn = resolve));
+    t.h.before = ({ phase }) => (phase === 'plan' ? undefined : waits);
+    const thread = t.thread();
+    const { id } = await t.start(thread.id, mode);
+    await t.waitFor(() => t.calls.filter((c) => c.phase !== 'plan').length === agents, 'the agents');
+    const full = vi.spyOn(db, 'run').mockImplementation(() => {
+      throw new Error('database or disk is full');
+    });
+    goOn();
+    await t.waitFor(() => t.server.engine.getActiveRunIds().length === 0, 'the work to end');
+    full.mockRestore();
+    expect(t.server.repo.getRun(id)!.status).toBe('running');
+    expect(open(t, id)).not.toEqual([]);
+
+    const { status, body } = await t.api<{ run: RunRecord }>(`/api/runs/${id}/stop`, 'POST', {});
+    expect([status, body.run.status]).toEqual([200, 'aborted']);
+    expect(open(t, id)).toEqual([]);
+    // An open page hears of each card that is over.
+    const written = t.messages(id).filter((m) => m.role === 'assistant' && m.status === 'aborted');
+    expect(written).toHaveLength(agents);
+    const told = t.events(id, 'message.done').map((e) => e.payload.message as MessageRecord);
+    expect(told.filter((m) => m.status === 'aborted').map((m) => m.id).sort()).toEqual(written.map((m) => m.id).sort());
+
+    t.h.before = () => {};
+    const next = await t.start(thread.id, 'parallel', { selectedAgents: ['claude'] });
+    expect((await t.finish(next.id)).status).toBe('completed');
+  });
+
+  it('leaves no card open for ever that an ended run still has', async () => {
+    const t = await bootEngine();
+    const run = await t.finish((await t.start(t.thread().id, 'parallel')).id);
+    const [stuck, ...whole] = t.messages(run.id, 'reply');
+    t.server.repo.db.run(`UPDATE messages SET status = 'streaming' WHERE id = ?`, stuck!.id);
+    const { repo } = (await bootEngine({ root: t.root })).server;
+    expect(repo.getRun(run.id)).toEqual(run);
+    expect(repo.getMessage(stuck!.id)).toMatchObject({ status: 'interrupted', content: stuck!.content });
+    expect(whole.map((m) => repo.getMessage(m.id))).toEqual(whole);
+  });
 });

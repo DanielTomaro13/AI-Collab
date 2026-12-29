@@ -1340,6 +1340,7 @@ export class OrchestrationEngine {
       return this.repo.getRun(runId) ?? existing;
     }
 
+    this.closeAbandonedWork(existing);
     if (
       existing.status === 'paused_on_error' ||
       existing.status === 'waiting_steer' ||
@@ -1365,6 +1366,24 @@ export class OrchestrationEngine {
     }
 
     return existing;
+  }
+
+  /** Closes, also on open pages, what a run left open whose end could not be stored, as on a full disk. */
+  private closeAbandonedWork(run: RunRecord): void {
+    this.eventBus.flush();
+    const { rounds, parts, messages } = this.repo.closeOpenWork(run, 'aborted');
+    const publish = (type: Parameters<ThreadEventBus['publish']>[0]['type'], payload: Record<string, unknown>) =>
+      this.eventBus.publish({ threadId: run.threadId, runId: run.id, type, payload });
+
+    for (const message of messages) publish('message.done', { message });
+    for (const part of parts) {
+      if (part.status !== 'failed') continue;
+      const { status, messageId } = part;
+      publish('team.subtask.done', { ...this.describeSubtask(part, part.owner), status, ok: false, messageId });
+    }
+    for (const { id: roundId, roundIndex, roundKind, status } of rounds) {
+      publish('round.completed', { roundId, roundIndex, roundKind, status });
+    }
   }
 
   /**
