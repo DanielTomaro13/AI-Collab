@@ -173,8 +173,13 @@ test.describe('Search', () => {
 
     const feed = page.locator('.feed-container');
     await feed.hover();
-    if (browserName === 'webkit') await feed.evaluate((el) => el.scrollBy(0, 5000));
-    else await page.mouse.wheel(0, 5000);
+    if (browserName === 'webkit') {
+      // There is no wheel on a phone. A finger first presses, then the page moves.
+      await feed.dispatchEvent('pointerdown');
+      await feed.evaluate((el) => el.scrollBy(0, 5000));
+    } else {
+      await page.mouse.wheel(0, 5000);
+    }
     await expect.poll(() => wordPosition(page)).toBeLessThan(0);
     const scrolled = await wordPosition(page);
     await emit(page, 'message.started', {

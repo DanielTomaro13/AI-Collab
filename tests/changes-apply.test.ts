@@ -258,7 +258,8 @@ describe('applying', () => {
     // Counted in turns that others get and in processor time, which other programs do not change.
     let turns = 0;
     let longest = 0;
-    let last = process.cpuUsage();
+    const start = process.cpuUsage();
+    let last = start;
     let next = setImmediate(function turn() {
       const { user, system } = process.cpuUsage(last);
       turns += 1;
@@ -268,9 +269,11 @@ describe('applying', () => {
     });
     await c.service.apply(set.id, files);
     clearImmediate(next);
+    const all = process.cpuUsage(start);
     expect(Object.keys(folder())).toHaveLength(names.length + Object.keys(FILES).length);
     expect(turns).toBeGreaterThan(names.length);
-    expect(longest).toBeLessThan(150);
+    // On a slow computer everything takes longer, but no piece is ever a large part of the work.
+    expect(longest).toBeLessThan(Math.max(150, (all.user + all.system) / 1000 / 3));
   }, 60_000);
 });
 

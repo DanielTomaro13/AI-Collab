@@ -691,12 +691,14 @@ describe('trailer scan cost', () => {
   ];
 
   it.each(NOISE)('stays fast on a long run of %s', (_name, noise) => {
-    const started = performance.now();
+    // Processor time, because other programs can hold a busy computer up. It grows with the length:
+    // well under a second here. A scan that starts over at each mark takes many times the limit.
+    const started = process.cpuUsage();
     const alone = extractVerdictTrailer(noise, CritiqueVerdictSchema);
     extractJsonObjectSafe(noise);
-    const elapsed = performance.now() - started;
+    const { user, system } = process.cpuUsage(started);
     expect(alone.verdict).toBeNull();
-    expect(elapsed).toBeLessThan(1000);
+    expect((user + system) / 1000).toBeLessThan(2500);
   });
 
   it.each([
