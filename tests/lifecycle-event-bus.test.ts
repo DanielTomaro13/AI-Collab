@@ -152,6 +152,43 @@ describe('where a page goes on', () => {
   });
 });
 
+it('cleaning up old events leaves a conversation unread until somebody opens it', () => {
+  const [unread, read] = ['Holiday answer', 'Seen'].map((title) => repo.createThread({ title }).id) as [string, string];
+  const events = ['run.started', 'message.delta', 'message.done', 'run.completed', 'thread.updated'] as const;
+  const seqs = [unread, read].map((threadId) => events.map((type) => bus.publish({ threadId, type, payload: {} }).seq));
+  repo.markRead(read);
+  const cleanUp = () => repo.pruneOldEvents(Date.now() + 1000).deletedCount;
+  const left = (threadId: string) => repo.getEventsAfter(threadId, 0).map((ev) => ev.type);
+  const news = (threadId: string) => repo.listThreadSummaries().find((t) => t.id === threadId)!.unreadCount;
+
+  // Only what the mark needs stays, however often it is cleaned up.
+  expect([cleanUp(), cleanUp()]).toEqual([8, 0]);
+  expect([left(unread), left(read)]).toEqual([['run.completed', 'thread.updated'], []]);
+  expect([news(unread), news(read)]).toEqual([1, 0]);
+
+  // Whoever opens it now is up to date, and whoever was in the middle of it loads it again.
+  const seenBy = (afterSeq: number) => {
+    const received: ThreadSSEEvent[] = [];
+    bus.subscribe(unread, afterSeq, (ev) => void received.push(ev));
+    return received.map((ev) => ev.type);
+  };
+  expect(seenBy(repo.getLatestSeq(unread))).toEqual([]);
+  expect(seenBy(seqs[0]![0]!)).toEqual(['sync_required']);
+
+  repo.markRead(unread);
+  expect([news(unread), cleanUp(), left(unread)]).toEqual([0, 2, []]);
+});
+
+it('cleaning up keeps no old events of a conversation with newer ones', () => {
+  const { id } = repo.createThread({ title: 'Goes on' });
+  const DAY = 86_400_000;
+  const answer = (createdAt: number) => bus.publish({ threadId: id, type: 'run.completed', payload: {}, createdAt }).seq;
+  answer(Date.now() - 9 * DAY);
+  const recent = answer(Date.now() - DAY);
+  repo.pruneOldEvents(Date.now() - 7 * DAY);
+  expect(repo.getEventsAfter(id, 0).map((ev) => ev.seq)).toEqual([recent]);
+});
+
 describe('work whose result cannot be saved', () => {
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown): void => void unhandled.push(reason);

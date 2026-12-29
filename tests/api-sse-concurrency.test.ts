@@ -423,6 +423,8 @@ describe('Layer 4: API, SSE, Shortcuts & Concurrency Integration', () => {
     const staleSeq = published[0]!.seq;
     const prunedFloor = published[5]!.seq;
 
+    // Of a conversation that was not read, the last one would stay.
+    server.repo.markRead(thread.id);
     // Prune all 6 events, setting thread_event_floor.min_retained_seq = prunedFloor
     const pruneRes = server.repo.pruneOldEvents(Date.now() + 60_000);
     expect(pruneRes.deletedCount).toBeGreaterThanOrEqual(6);

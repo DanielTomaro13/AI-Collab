@@ -810,6 +810,10 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
   };
 }
 
+/** Events that do not make a conversation unread. */
+const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place',
+  'thread.updated', 'waiting.updated', 'changes.updated'`;
+
 // =============================================================================
 // Repository Implementation
 // =============================================================================
@@ -1039,10 +1043,7 @@ export class Repository {
            SELECT COUNT(*) FROM run_events e
            WHERE e.thread_id = t.id
              AND e.seq > t.last_read_seq
-             AND e.event_type NOT IN (
-               'message.delta', 'message.thinking', 'message.activity', 'message.place',
-               'thread.updated', 'waiting.updated', 'changes.updated'
-             )
+             AND e.event_type NOT IN (${NOT_NEWS})
          ) AS unread_count,
          (
            SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id
@@ -2442,19 +2443,27 @@ export class Repository {
     return Number(row?.min_retained_seq ?? 0);
   }
 
+  /**
+   * Deletes old events. Of a conversation that nobody has read, the last one that counts as news
+   * stays with what follows it, so that the conversation stays marked as unread.
+   */
   pruneOldEvents(olderThanMs: number): { deletedCount: number; updatedThreads: number } {
     return this.db.transaction(() => {
       const affected = this.db.all<{ thread_id: string; max_pruned_seq: number }>(
-        `SELECT thread_id, MAX(seq) AS max_pruned_seq
-         FROM run_events
-         WHERE created_at < ?
-         GROUP BY thread_id`,
+        `WITH unread AS MATERIALIZED (
+           SELECT e.thread_id, MAX(e.seq) AS last_seq
+           FROM threads t JOIN run_events e ON e.thread_id = t.id AND e.seq > t.last_read_seq
+           WHERE t.id IN (SELECT thread_id FROM run_events WHERE created_at < ?)
+             AND e.event_type NOT IN (${NOT_NEWS})
+           GROUP BY e.thread_id
+         )
+         SELECT e.thread_id, MAX(e.seq) AS max_pruned_seq
+         FROM run_events e LEFT JOIN unread u ON u.thread_id = e.thread_id
+         WHERE e.created_at < ? AND (u.last_seq IS NULL OR e.seq < u.last_seq)
+         GROUP BY e.thread_id`,
+        olderThanMs,
         olderThanMs,
       );
-
-      if (affected.length === 0) {
-        return { deletedCount: 0, updatedThreads: 0 };
-      }
 
       const upsertFloor = this.db.db.prepare(
         `INSERT INTO thread_event_floor (thread_id, min_retained_seq)
@@ -2462,16 +2471,16 @@ export class Repository {
          ON CONFLICT(thread_id) DO UPDATE SET
            min_retained_seq = MAX(thread_event_floor.min_retained_seq, excluded.min_retained_seq)`,
       );
+      const remove = this.db.db.prepare(
+        'DELETE FROM run_events WHERE thread_id = ? AND seq <= ? AND created_at < ?',
+      );
 
+      let deletedCount = 0;
       for (const row of affected) {
         upsertFloor.run(row.thread_id, row.max_pruned_seq);
+        deletedCount += Number(remove.run(row.thread_id, row.max_pruned_seq, olderThanMs).changes);
       }
-
-      const del = this.db.run('DELETE FROM run_events WHERE created_at < ?', olderThanMs);
-      return {
-        deletedCount: Number(del.changes),
-        updatedThreads: affected.length,
-      };
+      return { deletedCount, updatedThreads: affected.length };
     });
   }
 
