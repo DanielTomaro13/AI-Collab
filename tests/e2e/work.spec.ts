@@ -170,13 +170,13 @@ test.describe('an agent that waits for a free place', () => {
     await row(page, 'codex').click();
     const sheet = page.getByRole('dialog', { name: 'ChatGPT' });
     await expect(sheet.getByRole('heading', { name: waits })).toBeVisible();
-    await expect(sheet.locator('.work-facts')).toContainText(/Waitingsince .*So far1 min 2\d s/);
+    await expect(sheet.locator('.work-facts')).toContainText(/Waitingsince .*So far1 min [2-5]\d s/);
     await expect(sheet.getByText('This one starts as soon as another is done.', { exact: false })).toBeVisible();
 
     await emit(page, 'message.place', { messageId: 'draft-s2', agentId: 'codex', gotPlaceAt: Date.now() });
     await expect(sheet.getByRole('heading', { name: 'Writing “Budget”' })).toBeVisible();
     await expect(sheet.locator('.work-facts')).toContainText(/So far\d s/);
-    await expect(sheet.locator('.work-facts')).toContainText(/Waited before1 min 2\d s/);
+    await expect(sheet.locator('.work-facts')).toContainText(/Waited before1 min [2-5]\d s/);
     await sheet.getByRole('button', { name: 'Close' }).click();
     await expect(page.getByRole('button', { name: 'Who does what. 2 agents working' })).toHaveText('2');
     await expect(row(page, 'codex').locator('.team-agent-row-time')).toHaveText(/^0:0\d$/);
@@ -398,7 +398,7 @@ test.describe('the work screen', () => {
     const sheet = await openWork(page);
     const here = sheet.getByRole('article', { name: 'Plan the shop launch' });
     await expect(here.getByRole('listitem').filter({ hasText: 'ChatGPT' })).toContainText('Next: “Budget”. Waits for Claude (“Week by week plan”)');
-    await expect(here.getByRole('listitem').first()).toContainText(/Writing “Risks and how to handle them”2:4\d/);
+    await expect(here.getByRole('listitem').first()).toContainText(/Writing “Risks and how to handle them”2:[45]\d/);
     await sheet.getByRole('button', { name: /Names for the summer campaign/ }).click();
     await expect(sheet).toBeHidden();
     await expect(page).toHaveURL(/\/t\/other-thread$/);

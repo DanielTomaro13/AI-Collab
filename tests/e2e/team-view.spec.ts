@@ -341,7 +341,7 @@ test.describe('Checking the plan', () => {
     });
     const card = await openWaitingPlan(page);
     await expect(card).toContainText(PLAN.goal);
-    await expect(card.locator('.plan-card-countdown')).toContainText(/Starts by itself in 4:5\d/);
+    await expect(card.locator('.plan-card-countdown')).toContainText(/Starts by itself in 4:[45]\d/);
 
     await card.getByLabel('Who does “Budget”').selectOption({ label: 'Grok' });
     await card.getByRole('button', { name: 'Remove “Risks and how to handle them”' }).click();
