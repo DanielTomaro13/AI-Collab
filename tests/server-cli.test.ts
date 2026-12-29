@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig, parseEnvFile } from '../src/server/config.js';
+import { AppError } from '../src/shared/errors.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 import { NO_ENV_FILE } from './no-env-file.js';
 
@@ -17,13 +18,16 @@ afterEach(async () => {
 
 type Engine = Awaited<ReturnType<typeof bootEngine>>;
 
+/** What the command sees when its output goes to a terminal and not to a file or another program. */
+const IN_TERMINAL = ['--import', 'data:text/javascript,process.stdout.isTTY=process.stderr.isTTY=true'];
+
 /** Runs the command from a folder that has nothing to do with the app. */
-function cli(e: Engine, args: string[]) {
+function cli(e: Engine, args: string[], node: string[] = []) {
   const elsewhere = path.join(e.root, 'elsewhere');
   fs.mkdirSync(elsewhere, { recursive: true });
   const child = spawn(
     process.execPath,
-    ['--disable-warning=ExperimentalWarning', '--import', TSX, path.resolve('bin/ai-collab.ts'), ...args],
+    ['--disable-warning=ExperimentalWarning', '--import', TSX, ...node, path.resolve('bin/ai-collab.ts'), ...args],
     {
       cwd: elsewhere,
       env: {
@@ -69,6 +73,32 @@ describe('ai-collab in the terminal', () => {
     child.stdout!.once('data', () => child.stdout!.destroy());
     expect(await ended).toBe(0);
     expect(out.err).not.toMatch(/EPIPE|\bat /);
+  });
+
+  it('leaves control characters out in a terminal, and keeps a saved text as it is', async () => {
+    const e = await bootEngine();
+    const odd = 'One\u001b[2J\u001b]0;Title\u0007\r\u009b1m\u007f\n\tTwo';
+    const plain = 'One[2J]0;Title1m\n\tTwo';
+    e.h.script = () => odd;
+    const shown = cli(e, ['ask', '-a', 'claude', 'Hello'], IN_TERMINAL);
+    expect(await shown.ended).toBe(0);
+    expect(shown.out.text).toContain(`[claude]\n${plain}\n`);
+
+    const id = lastRun(e)!.threadId;
+    const texts = [];
+    for (const node of [IN_TERMINAL, []]) {
+      const { out, ended } = cli(e, ['export', id], node);
+      expect(await ended).toBe(0);
+      texts.push(out.text);
+    }
+    expect(texts[0]).toContain(plain);
+    expect(texts[1]).toContain(odd);
+
+    e.server.engine.startRun = () => Promise.reject(new AppError({ code: 'VALIDATION_ERROR', message: `No: ${odd}`, status: 409 }));
+    const refused = cli(e, ['ask', '-a', 'claude', 'Hello'], IN_TERMINAL);
+    expect(await refused.ended).toBe(1);
+    expect(refused.out.err).toContain(`No: ${plain}\n`);
+    expect(`${shown.out.text}${shown.out.err}${texts[0]}${refused.out.err}`).not.toMatch(/(?![\n\t])\p{Cc}/u);
   });
 
   it('asks only the named agents in a conversation that goes on, and otherwise its own', async () => {

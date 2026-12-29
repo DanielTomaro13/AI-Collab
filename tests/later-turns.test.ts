@@ -9,7 +9,12 @@ afterEach(closeAll);
 
 type Engine = Awaited<ReturnType<typeof bootEngine>>;
 
-const forgetEvents = (t: Engine) => t.server.repo.pruneOldEvents(Date.now() + 1000);
+const forgetEvents = (t: Engine) => {
+  const { repo } = t.server;
+  for (const { id } of repo.listThreadSummaries()) repo.markRead(id);
+  repo.pruneOldEvents(Date.now() + 1000);
+  expect(repo.db.all('SELECT 1 FROM run_events')).toEqual([]);
+};
 const last = (t: Engine, runId: string, kind: Parameters<Engine['messages']>[1]) =>
   t.messages(runId, kind).at(-1)!;
 

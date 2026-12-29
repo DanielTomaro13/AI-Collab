@@ -1,4 +1,3 @@
-import type { SQLInputValue } from 'node:sqlite';
 import {
   findTerms,
   readSearchTerms,
@@ -39,18 +38,19 @@ export function searchConversations(db: DbClient, query: string, threadId?: stri
   const terms = readSearchTerms(query);
   if (terms.length === 0) return { terms, conversations: [], more: false };
 
-  const messages = findMessages(db, terms, threadId);
   const everyTerm = (1 << terms.length) - 1;
-  const threads = db.all<ThreadRow>(
-    `SELECT id, title, archived, updated_at FROM threads ${threadId ? 'WHERE id = ?' : ''}`,
-    ...(threadId ? [threadId] : []),
-  );
-  const matches = threads
+  const threads = db
+    .all<ThreadRow>(
+      `SELECT id, title, archived, updated_at FROM threads ${threadId ? 'WHERE id = ?' : ''}`,
+      ...(threadId ? [threadId] : []),
+    )
     .map((thread) => ({
       thread,
       inTitle: toBits(terms.map((term) => findTerms(thread.title, [term]).length > 0)),
-      found: messages.get(thread.id) ?? [],
-    }))
+    }));
+  const messages = findMessages(db, terms, new Map(threads.map((t) => [t.thread.id, t.inTitle])), threadId);
+  const matches = threads
+    .map((candidate) => ({ ...candidate, found: messages.get(candidate.thread.id) ?? [] }))
     .filter(({ inTitle, found }) => found.reduce((bits, m) => bits | m.terms, inTitle) === everyTerm)
     .sort(
       (a, b) =>
@@ -82,34 +82,49 @@ export function searchConversations(db: DbClient, query: string, threadId?: stri
   };
 }
 
-/** The messages that hold at least one of the terms, by conversation. */
+interface FoundRow {
+  id: number;
+  thread_id: string;
+  terms: number;
+}
+
+/**
+ * The messages that hold at least one of the terms, by conversation. The words that are too short for
+ * the index are looked up in the texts, and only of conversations that hold all the other ones:
+ * `titles` says which terms the title of each conversation has.
+ */
 function findMessages(
   db: DbClient,
   terms: readonly string[],
+  titles: ReadonlyMap<string, number>,
   threadId: string | undefined,
 ): Map<string, FoundMessage[]> {
   const byEntry = new Map<number, FoundMessage>();
   const byThread = new Map<string, FoundMessage[]>();
-  terms.forEach((term, i) => {
-    const { where, params } = matchTerm(term);
-    const rows = db.all<{ id: number; thread_id: string }>(
-      `SELECT e.id, e.thread_id FROM ${where} ${threadId ? 'AND e.thread_id = ?' : ''}`,
-      ...params,
-      ...(threadId ? [threadId] : []),
-    );
+  const held = new Map(titles);
+  const add = (rows: readonly FoundRow[]) => {
     for (const row of rows) {
+      held.set(row.thread_id, (held.get(row.thread_id) ?? 0) | row.terms);
       const known = byEntry.get(row.id);
       if (known) {
-        known.terms |= 1 << i;
+        known.terms |= row.terms;
         continue;
       }
-      const message = { entry: row.id, terms: 1 << i };
+      const message = { entry: row.id, terms: row.terms };
       byEntry.set(row.id, message);
       const others = byThread.get(row.thread_id);
       if (others) others.push(message);
       else byThread.set(row.thread_id, [message]);
     }
+  };
+
+  const indexed = toBits(terms.map(isIndexed));
+  terms.forEach((term, i) => {
+    if (indexed & (1 << i)) add(findInIndex(db, term, 1 << i, threadId));
   });
+  const possible = [...titles.keys()].filter((id) => (held.get(id)! & indexed) === indexed);
+  const short = terms.flatMap((term, i) => (indexed & (1 << i) ? [] : [{ term, bit: 1 << i }]));
+  if (short.length > 0 && possible.length > 0) add(findInTexts(db, short, possible));
   return byThread;
 }
 
@@ -132,22 +147,46 @@ export async function removeFromSearch(db: DbClient, threadId: string): Promise<
   }
 }
 
-function matchTerm(term: string): { where: string; params: SQLInputValue[] } {
+function isIndexed(term: string): boolean {
   const letters = term.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  if ([...letters].length >= MIN_INDEXED_CHARS) {
-    return {
-      where: 'search_index s JOIN search_entries e ON e.id = s.rowid WHERE search_index MATCH ?',
-      // Between quotes nothing has a meaning of its own except the quote itself.
-      params: [`"${term.replaceAll('"', '""')}"`],
-    };
-  }
-  // LIKE knows small and capital letters of the English alphabet only.
-  const spellings = [...new Set([term, term.toLowerCase(), term.toUpperCase(), capitalize(term)])];
-  return {
-    where: `search_entries e JOIN messages m ON m.id = e.message_id
-            WHERE (${spellings.map(() => "m.content LIKE ? ESCAPE '\\'").join(' OR ')})`,
-    params: spellings.map((spelling) => `%${spelling.replace(/[\\%_]/g, '\\$&')}%`),
-  };
+  return [...letters].length >= MIN_INDEXED_CHARS;
+}
+
+function findInIndex(db: DbClient, term: string, bit: number, threadId: string | undefined): FoundRow[] {
+  return db.all<FoundRow>(
+    `SELECT e.id, e.thread_id, ${bit} AS terms FROM search_index s JOIN search_entries e ON e.id = s.rowid
+     WHERE search_index MATCH ? ${threadId ? 'AND e.thread_id = ?' : ''}`,
+    // Between quotes nothing has a meaning of its own except the quote itself.
+    `"${term.replaceAll('"', '""')}"`,
+    ...(threadId ? [threadId] : []),
+  );
+}
+
+/** Reads each text once for all the terms, because reading takes longer than looking. */
+function findInTexts(
+  db: DbClient,
+  terms: ReadonlyArray<{ term: string; bit: number }>,
+  threadIds: readonly string[],
+): FoundRow[] {
+  const looks = terms.map(({ term, bit }) => ({ bit, spellings: spellingsOf(term) }));
+  return db.all<FoundRow>(
+    `WITH found AS MATERIALIZED (
+       SELECT m.id, ${looks
+         .map(({ bit, spellings }) => `(${spellings.map(() => "m.content LIKE ? ESCAPE '\\'").join(' OR ')}) * ${bit}`)
+         .join(' + ')} AS terms
+       FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?))
+     )
+     SELECT e.id, e.thread_id, f.terms FROM found f JOIN search_entries e ON e.message_id = f.id
+     WHERE f.terms <> 0`,
+    ...looks.flatMap(({ spellings }) => spellings.map((text) => `%${text.replace(/[\\%_]/g, '\\$&')}%`)),
+    JSON.stringify(threadIds),
+  );
+}
+
+/** LIKE knows small and capital letters of the English alphabet only. */
+function spellingsOf(term: string): string[] {
+  const sameForLike = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return [...new Set([term, term.toLowerCase(), term.toUpperCase(), capitalize(term)].map(sameForLike))];
 }
 
 function capitalize(term: string): string {

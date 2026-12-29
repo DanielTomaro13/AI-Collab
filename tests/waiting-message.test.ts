@@ -105,6 +105,19 @@ describe('text files of a message that waits', () => {
   });
 });
 
+it.each(['block', 'redact'])('the text of a message for later is checked for keys before it is stored (%s)', async (mode) => {
+  const t = await bootEngine({ env: { SECRET_GUARD_MODE: mode } });
+  const thread = t.thread();
+  const first = await writing(t, thread.id);
+  const key = `sk-ant-${'a1B2'.repeat(8)}`;
+  const { status } = await queue(t, thread.id, { content: `Use ${key} please` });
+  const rows = JSON.stringify(t.server.repo.db.all('SELECT * FROM waiting_messages'));
+  expect(rows).not.toContain(key);
+  expect([status, rows.includes('Use ')]).toEqual(mode === 'block' ? [422, false] : [202, true]);
+  first.finish();
+  await t.finish(first.run.id);
+});
+
 describe('a message that waits for the answer before it', () => {
   it('is sent once when the answer is done, with what was chosen for it', async () => {
     const t = await bootEngine();
@@ -171,6 +184,63 @@ describe('a message that waits for the answer before it', () => {
     expect(again.server.repo.listRuns(thread.id, -1)).toHaveLength(2);
   });
 
+  it('is sent when there is room on the disk again, and holds up no other conversation', async () => {
+    const t = await bootEngine();
+    const [full, other] = [t.thread(), t.thread()];
+    limit(t, 'claude', 1500);
+    for (const { id } of [full, other]) await queue(t, id, { waitsFor: 'agents', agents: ['claude'] });
+    const { db } = t.server.repo;
+    const noRoom = (what: string, when: string) =>
+      db.exec(`CREATE TEMP TRIGGER full_${what.split(' ')[0]} BEFORE ${what} WHEN ${when} = '${full.id}'
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    noRoom('INSERT ON runs', 'new.thread_id');
+    noRoom('UPDATE ON waiting_messages', 'old.thread_id');
+
+    await t.waitFor(() => sentRun(t, other.id), 'the message of the other conversation');
+    expect(sentRun(t, full.id)).toBeUndefined();
+    db.exec('DROP TRIGGER full_INSERT; DROP TRIGGER full_UPDATE');
+    await t.waitFor(() => sentRun(t, full.id), 'the message to be sent');
+  });
+
+  it('is tried less often while the disk stays full', async () => {
+    const t = await bootEngine();
+    const { db } = t.server.repo;
+    for (const what of ['INSERT ON runs', 'UPDATE ON waiting_messages']) {
+      db.exec(`CREATE TEMP TRIGGER full_${what.split(' ')[0]} BEFORE ${what}
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    }
+    const { engine } = t.server;
+    const startRun = engine.startRun.bind(engine);
+    const tries: number[] = [];
+    engine.startRun = (options) => {
+      tries.push(Date.now());
+      return startRun(options);
+    };
+    await queue(t, t.thread().id);
+    await t.waitFor(() => tries.length === 2, 'the second try');
+    expect(tries[1]! - tries[0]!).toBeGreaterThan(1900);
+  });
+
+  it('is sent once and keeps its picture when the disk is full right after it was sent', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const { db } = t.server.repo;
+    for (const what of ['UPDATE', 'DELETE']) {
+      db.exec(`CREATE TEMP TRIGGER full_${what} BEFORE ${what} ON waiting_messages
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    }
+    await queue(t, thread.id, {
+      attachments: [{ filename: 'a.png', mimeType: 'image/png', sizeBytes: 70, dataBase64: PNG }],
+    });
+    const run = await t.waitFor(() => sentRun(t, thread.id), 'the message to be sent');
+    await t.finish(run.id);
+    db.exec('DROP TRIGGER full_UPDATE; DROP TRIGGER full_DELETE');
+    await t.waitFor(() => db.all('SELECT 1 FROM waiting_messages').length === 0, 'the line to go');
+    expect(t.server.repo.listRuns(thread.id, -1)).toHaveLength(1);
+    const [picture] = t.server.repo.listAttachmentsByMessage(run.triggerMsgId!);
+    expect(fs.existsSync(picture!.storagePath)).toBe(true);
+  });
+
   it('survives a restart', async () => {
     const t = await bootEngine();
     const thread = t.thread();
@@ -223,6 +293,42 @@ describe('a message that waits for the answer before it', () => {
     // The events say that something changed, never what was written.
     const updates = t.server.repo.getEventsAfter(thread.id, 0).filter((e) => e.type === 'waiting.updated');
     expect(updates.map((e) => e.payload)).toEqual([{}, {}]);
+  });
+
+  it('cannot be taken back in the moment it is sent, so that the question is not there twice', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const first = await writing(t, thread.id);
+    await queue(t, thread.id);
+    const { engine } = t.server;
+    const startRun = engine.startRun.bind(engine);
+    let taken = 0;
+    engine.startRun = async (options) => {
+      taken = (await t.api(`/api/threads/${thread.id}/waiting/wait-1`, 'DELETE')).status;
+      return startRun(options);
+    };
+    first.finish();
+    await t.waitFor(() => sentRun(t, thread.id), 'the message to be sent');
+    expect(taken).toBe(409);
+  });
+
+  it('is not sent when it was taken back while the agents were asked whether they are ready', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const first = await writing(t, thread.id);
+    await queue(t, thread.id);
+    const { adapters } = t.server;
+    const getHealth = adapters.getHealth.bind(adapters);
+    let taken = 0;
+    adapters.getHealth = async (agent, fresh) => {
+      if (fresh && !taken) taken = (await t.api(`/api/threads/${thread.id}/waiting/wait-1`, 'DELETE')).status;
+      return getHealth(agent, fresh);
+    };
+    first.finish();
+    await t.waitFor(() => taken, 'the message to be taken back');
+    await pause(1200);
+    expect(taken).toBe(200);
+    expect(sentRun(t, thread.id)).toBeUndefined();
   });
 
   it('goes on waiting for the agent when that one is at its limit by then', async () => {
@@ -319,6 +425,7 @@ describe('a message that cannot be sent', () => {
 
   it.each([
     ['the web was switched off', 'The web was switched off for this conversation.'],
+    ['no folder was chosen', 'The folder of this conversation was changed.'],
     ['another folder was chosen', 'The folder of this conversation was changed.'],
     ['the agent may do less', 'Claude may do less now than when you wrote this.'],
     ['the folder is gone', 'The folder is not there any more.'],
@@ -328,7 +435,12 @@ describe('a message that cannot be sent', () => {
     const first = await writing(t, thread.id);
     await queue(t, thread.id);
     if (what.includes('web')) await t.api(`/api/threads/${thread.id}`, 'PATCH', { webAccess: false });
-    if (what.includes('chosen')) await t.api(`/api/threads/${thread.id}`, 'PATCH', { workspaceId: null });
+    if (what.includes('chosen')) {
+      const other = path.join(t.root, 'other');
+      fs.mkdirSync(other);
+      const workspaceId = what.includes('another') ? t.server.repo.createProject({ name: 'Other', path: other }).id : null;
+      expect((await t.api(`/api/threads/${thread.id}`, 'PATCH', { workspaceId })).status).toBe(200);
+    }
     if (what.includes('less')) t.server.repo.setAccessLimit('claude', { web: true, files: false, changes: false });
     if (what.includes('gone')) fs.rmSync(t.projectDir, { recursive: true });
     first.finish();

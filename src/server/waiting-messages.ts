@@ -25,6 +25,8 @@ import { guardJobs } from './routes/saved-teams.js';
 import { withCheckedFiles } from './text-files.js';
 
 const CHECK_INTERVAL_MS = 1000;
+/** Each check asks the agents, so checks that keep failing come less and less often, up to this. */
+const FAILED_CHECK_INTERVAL_MS = 30_000;
 
 interface WaitingRow {
   thread_id: string;
@@ -87,6 +89,7 @@ export class WaitingMessages {
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
   private running = false;
+  private failedChecks = 0;
   /** Messages that are being handed over to their agents. */
   private readonly sending = new Set<string>();
 
@@ -200,14 +203,29 @@ export class WaitingMessages {
   private async check(): Promise<void> {
     if (this.checking || this.deps.repo.db.isClosed) return;
     this.checking = true;
+    // Without room on the disk not even the reason can be noted. The message is tried again then.
+    let failed = false;
+    const logFailure = (err: unknown) => {
+      failed = true;
+      this.deps.logger.warn('waiting_messages_check_failed', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    };
+    let more = true;
     try {
       for (const threadId of this.waitingThreads()) {
-        await this.attend(threadId).catch((err: unknown) => this.keepUnsent(threadId, err));
+        await this.attend(threadId)
+          .catch((err: unknown) => this.keepUnsent(threadId, err))
+          .catch(logFailure);
       }
+      more = this.running && this.waitingThreads().length > 0;
+    } catch (err) {
+      logFailure(err);
     } finally {
       this.checking = false;
     }
-    if (this.running && this.waitingThreads().length > 0) this.checkSoon();
+    this.failedChecks = failed ? this.failedChecks + 1 : 0;
+    if (more) this.checkSoon(Math.min(FAILED_CHECK_INTERVAL_MS, CHECK_INTERVAL_MS * 2 ** this.failedChecks));
   }
 
   private async attend(threadId: string): Promise<void> {
@@ -254,6 +272,8 @@ export class WaitingMessages {
         ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
       });
       if (deduplicated) removeAttachmentFiles(files);
+      // They belong to the question now, whatever happens to the waiting line.
+      files = [];
       this.remove(waiting);
     } catch (err) {
       removeAttachmentFiles(files);

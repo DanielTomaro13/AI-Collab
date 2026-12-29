@@ -138,7 +138,9 @@ export function removeUnreferencedAttachments(
     const id = entry.isFile() ? STORED_FILE_RE.exec(entry.name)?.[1] : undefined;
     if (!id || repo.getAttachment(id)) continue;
     const file = path.join(attachmentsDir, entry.name);
-    if (nowMs - fs.statSync(file).mtimeMs < UNREFERENCED_KEEP_MS) continue;
+    // A file that was copied from another Mac keeps its old date there, but not in `ctimeMs`.
+    const { mtimeMs, ctimeMs } = fs.statSync(file);
+    if (nowMs - Math.max(mtimeMs, ctimeMs) < UNREFERENCED_KEEP_MS) continue;
     fs.rmSync(file, { force: true });
     removed += 1;
   }

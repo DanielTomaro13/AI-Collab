@@ -190,7 +190,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     if (db.upgradeCopyPath) {
       logger.info('database_upgraded', { copyOfOldDatabase: db.upgradeCopyPath });
     }
-    const repo = new Repository(db);
+    const repo = new Repository(db, config.paths.attachmentsDir);
 
     // 4. Thread-scoped SSE event bus
     eventBus = new ThreadEventBus(repo, { logger });

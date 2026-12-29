@@ -71,9 +71,12 @@ describe('names', () => {
     ['secret_name', ['.env', '.ENV.local', 'deep/server.pem', '.ssh/x', '.\u017fsh/x', '.git/config', 'id_rsa', '.aws/.env.example']],
     ['secret_name', ['.env-production', '.env_local', '.env~', 'config/secrets.yml', 'Secrets.json', 'secrets.toml', 'infra/terraform.tfstate', 'x.tfstate.backup', '.my.cnf', '.vault_pass', '.kube/config']],
     ['secret_name', ['passwords.txt', 'docs/Passwords.CSV', 'infra/prod.tfvars', 'prod.auto.tfvars.json', 'kubeconfig', 'client_secret_123.json', 'service-account.json', 'credentials.csv', 'blog/wp-config.php', '.zsh_history']],
+    ['secret_name', ['serviceAccountKey.json', 'config/serviceaccount-prod.json', 'my-app-firebase-adminsdk-abc12-0123456789.json', 'google-credentials.json', 'application_default_credentials.json', 'credentials.json.bak', 'old/aws_credentials']],
     ['tool_folder', ['.git/HEAD', '.git', 'node_modules/a/b.js', 'Node_Modules/x', 'src/dist/a.js', '.next/x', '.venv/x', 'Pods/x', 'target/debug/x']],
     ['agent_settings', ['.claude/settings.json', '.mcp.json', 'sub/.codex/x', '.Gemini/x', '.cursorrules', '.agents/hooks.json', '.grok']],
     [null, ['a.js', 'build', 'src/target', 'docs/keys.md', '.gitignore', '.github/workflows/ci.yml', 'caf\u00e9.txt', 'with space.txt', 'AGENTS.md', '.env.example', 'src/secrets.ts', 'secrets.md', '.environment', 'src/passwords.ts', 'password-reset.html', 'wp-config-sample.php', 'client_secret.md']],
+    // Names that only look similar, among them translations, templates and folders with code.
+    [null, ['locales/en/auth.json', 'src/auth.json', 'credentials.json.example', 'src/credentials.ts', 'app/user_credentials/form.html', 'user_credentials', 'src/serviceAccount.ts', 'docs/service-accounts.md', 'firebase.json', '.firebaserc', 'firebase-adminsdk.md', 'google-services.json', 'credentials.schema.json']],
   ])('gives %s', (why, names) => {
     for (const name of names) expect(nameProblem(name), JSON.stringify(name)).toBe(why);
   });

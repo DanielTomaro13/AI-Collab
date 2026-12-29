@@ -12,6 +12,7 @@ const UNFINISHED_COPY_RE = /\.db(?:\.restore-tmp)?(?:\.(\d+))?\.partial(?:-journ
  * first in SQLite's log and then in the file.
  */
 const INDEX_ROOM_PER_TEXT = 9;
+const SQLITE_FULL = 13;
 
 /** A copy that was made before the database was upgraded. */
 export interface UpgradeCopy {
@@ -142,6 +143,12 @@ export function explainDamage(err: unknown): unknown {
 }
 
 export const isBusy = (err: unknown): boolean => /database is locked/i.test(reason(err));
+
+/** Whether SQLite, or the system for any other file, found no room on the disk. */
+export function isDiskFull(err: unknown): boolean {
+  const { code, errcode } = (err ?? {}) as { code?: unknown; errcode?: unknown };
+  return errcode === SQLITE_FULL || code === 'ENOSPC';
+}
 
 export function upgradedElsewhere(cause: unknown): Error {
   return new Error(

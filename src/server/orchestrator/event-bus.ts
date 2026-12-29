@@ -60,7 +60,7 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  * - Batched 60ms `BEGIN IMMEDIATE` writes for streaming token deltas, flushed immediately
  *   before any structural lifecycle event.
  * - Zero-gap / zero-duplicate `Last-Event-ID` replay (subscribe-before-query + `sync_required`
- *   when `afterSeq` falls behind `min_retained_seq`).
+ *   when `afterSeq` falls behind `min_retained_seq` or is later than the newest event).
  * - Bounded per-subscriber queues isolating slow consumers via eviction without blocking
  *   the orchestrator or healthy subscribers.
  * - Unsubscribing an SSE client NEVER cancels an active run.
@@ -304,8 +304,11 @@ export class ThreadEventBus {
     try {
       // 2. Check retained event floor for pruned history.
       const minFloor = this.repo.getMinRetainedSeq(threadId);
-      if (safeAfterSeq > 0 && safeAfterSeq < minFloor) {
-        const latestSeq = this.repo.getLatestSeq(threadId);
+      const latestSeq = this.repo.getLatestSeq(threadId);
+      const pruned = safeAfterSeq > 0 && safeAfterSeq < minFloor;
+      // A page that was open while an older backup was restored knows events that do not exist here,
+      // and would take the next ones for old.
+      if (pruned || safeAfterSeq > Math.max(latestSeq, minFloor)) {
         const syncEvent: ThreadSSEEvent = {
           seq: latestSeq,
           threadId,
@@ -314,7 +317,7 @@ export class ThreadEventBus {
             afterSeq: safeAfterSeq,
             minRetainedSeq: minFloor,
             latestSeq,
-            reason: 'events_pruned',
+            reason: pruned ? 'events_pruned' : 'events_unknown',
           },
           createdAt: Date.now(),
         };

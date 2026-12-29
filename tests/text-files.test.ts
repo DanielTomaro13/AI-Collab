@@ -309,11 +309,13 @@ describe('the check for secrets in a text file', () => {
     }
   });
 
-  it('does not send files that are made for passwords', async () => {
+  it('does not send files that are made for passwords, in small or capital letters', async () => {
     const e = await bootEngine();
-    const { status, error } = await ask(e, e.thread().id, [textFile('credentials.json', '{"user":"me"}')]);
-    expect(status).toBe(422);
-    expect(error!.message).toMatch(/^"credentials\.json" is a file for passwords or keys/);
+    for (const name of ['credentials.json', 'Credentials.json', 'Passwords.TXT']) {
+      const { status, error } = await ask(e, e.thread().id, [textFile(name, '{"user":"me"}')]);
+      expect(status, name).toBe(422);
+      expect(error!.message).toBe(`"${name}" is a file for passwords or keys, so it was not sent.`);
+    }
   });
 });
 

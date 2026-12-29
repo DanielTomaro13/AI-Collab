@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcileOnBoot } from '../src/server/boot.js';
 import { backupDatabase, DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
@@ -97,6 +97,35 @@ describe('what is found', () => {
     expect(found!.hits[0]!.messageId).toBe(budget);
     expect(titles('"party tent"')).toEqual(['Street party']);
     expect(titles('“tent party”')).toEqual([]);
+  });
+
+  it('reads short words only where the long ones are, wherever each of them stands', () => {
+    open();
+    const [spread, titled, long, short] = ['One', 'Street party', 'Two', 'Three'].map(thread) as [string, string, string, string];
+    const first = ask(spread, 'Who comes to the street party?');
+    const second = answer(spread, 'All of OUR neighbours.');
+    const third = ask(titled, 'Is it our turn?');
+    ask(long, 'A party in the street');
+    ask(short, 'It is our turn');
+    // Half written, so it is not found.
+    repo.createMessage({ threadId: titled, role: 'assistant', kind: 'reply', status: 'streaming', content: 'of our' });
+
+    const all = vi.spyOn(client, 'all');
+    const found = (query: string, threadId?: string) =>
+      Object.fromEntries(search(query, threadId).conversations.map((c) => [c.threadId, c.hits.map((h) => h.messageId)]));
+    expect(found('of street OU')).toEqual({ [spread]: [second] });
+    expect(found('it street party ou')).toEqual({ [titled]: [third] });
+    expect(found('street ou zz party')).toEqual({});
+    expect(found('it is')).toEqual({ [titled]: [third], [short]: [expect.any(String)] });
+    expect(found('of street', spread)).toEqual({ [spread]: [second, first] });
+    expect(found('of street', short)).toEqual({});
+
+    const read = all.mock.calls
+      .filter(([sql]) => sql.includes('LIKE'))
+      .map(([, ...params]) => (JSON.parse(String(params.at(-1))) as string[]).sort());
+    const withStreet = [spread, titled, long].sort();
+    const everything = [spread, titled, long, short].sort();
+    expect(read).toEqual([withStreet, withStreet, withStreet, everything, [spread]]);
   });
 
   it('puts conversations with the words in their title first, then the newest', () => {
