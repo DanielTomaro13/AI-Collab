@@ -90,9 +90,9 @@ export function ChangeFileView({
             <bdi dir="ltr">{path}</bdi>
           </h3>
           <p className="change-file-facts">
-            {describeKind(file) && (
+            {describeKind(file, readOnly) && (
               <strong>
-                <bdi dir="ltr">{describeKind(file)}</bdi>
+                <bdi dir="ltr">{describeKind(file, readOnly)}</bdi>
               </strong>
             )}
             <span>{describeLines(file)}</span>

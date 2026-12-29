@@ -129,6 +129,10 @@ describe('words for changed files', () => {
     expect(describeKind(file('a', { kind: 'new' }))).toBe('New file');
     expect(describeKind(file('a', { kind: 'deleted' }))).toBe('Will be deleted');
     expect(describeKind(file('a', { kind: 'deleted', movedWith: 'lib/a' }))).toBe('Moves to lib/a');
+    // What was left out does not happen, and what was applied has happened.
+    expect(describeKind(file('a', { kind: 'deleted', leftOut: true }))).toBe('Stays as it is');
+    expect(describeKind(file('a', { kind: 'deleted' }), true)).toBe('Deleted');
+    expect(describeKind(file('a', { kind: 'deleted', movedWith: 'lib/a' }), true)).toBe('Moved to lib/a');
     expect(describeKind(file('lib/a', { kind: 'new', movedWith: 'a' }))).toBe('Moved here from a');
   });
 

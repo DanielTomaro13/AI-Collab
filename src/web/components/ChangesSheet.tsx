@@ -327,7 +327,7 @@ function FileList({
           <li key={file.path}>
             <button type="button" className="change-list-row" disabled={!online} onClick={() => onOpenFile(file.path)}>
               {open && <OwnersSign file={file} />}
-              <FileSummary file={file} />
+              <FileSummary file={file} applied={!open} />
               <ChevronIcon size={16} className="work-row-open" />
             </button>
           </li>
@@ -362,10 +362,10 @@ function OwnersSign({ file }: { file: ChangedFile }) {
   );
 }
 
-function FileSummary({ file }: { file: ChangedFile }) {
+function FileSummary({ file, applied }: { file: ChangedFile; applied: boolean }) {
   const name = shortName(file.path);
   const folder = file.path.slice(0, -name.length);
-  const kind = describeKind(file);
+  const kind = describeKind(file, applied);
   const authors = authorsOf(file).length > 0 ? nameAuthors(file) : null;
   const signs = [
     ...(file.state === 'clash' ? [describeClash(file)] : []),

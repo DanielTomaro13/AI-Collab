@@ -215,6 +215,25 @@ test.describe('Changes that agents suggest', () => {
     await expect(hint).toHaveCount(0);
   });
 
+  test('a deleted file says what became of it', async ({ page }) => {
+    await open(page, [file('a.js'), file('old.js', { after: null })]);
+    await look(page);
+    await expect(row(page, 'old.js')).toContainText('Will be deleted');
+    await button(page, 'Start with the first file').click();
+    await button(page, 'Good').click();
+    await expect(sheet(page).getByRole('heading', { name: 'old.js' })).toBeVisible();
+    await button(page, 'Leave out').click();
+    await expect(row(page, 'old.js')).toContainText('Stays as it is');
+    await expect(row(page, 'old.js')).not.toContainText('Will be deleted');
+    await row(page, 'old.js').click();
+    await button(page, 'Good').click();
+    await button(sheet(page), 'Apply 2 files to “shop”').click();
+    await button(sheet(page), 'Yes, apply 2 files').click();
+    await button(card(page), 'See what changed').click();
+    await expect(row(page, 'old.js')).toContainText('Deleted');
+    await expect(row(page, 'old.js')).not.toContainText('Will be deleted');
+  });
+
   test('works with the keyboard alone', async ({ page }) => {
     const fake = await open(page, [file('a.js'), file('b.js')]);
     await button(page, 'Look at the changes').focus();
