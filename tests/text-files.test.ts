@@ -369,5 +369,6 @@ describe('which files can be added', () => {
     expect(decodeText(Buffer.from('\ufeffName;Größe\r\nTür;2\r\n', 'utf8'))).toBe('Name;Größe\nTür;2');
     expect(decodeText(Buffer.from('\ufeffGröße 5 €', 'utf16le'))).toBe('Größe 5 €');
     expect(decodeText(Buffer.from([0x47, 0x72, 0xf6, 0xdf, 0x65, 0x20, 0x80]))).toBe('Größe €');
+    expect(decodeText(Buffer.from([0x93, 0x4f, 0x6b, 0x94, 0x20, 0x96, 0x20, 0x9f]))).toBe('“Ok” – Ÿ');
   });
 });

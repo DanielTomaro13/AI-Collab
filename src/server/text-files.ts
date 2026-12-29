@@ -30,6 +30,11 @@ export interface PreparedTextFile {
 const refused = (message: string): AppError =>
   new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 400, retryable: false });
 
+/** The 32 places where Windows-1252 differs from Latin-1. Node 22.16 reads them as control characters. */
+const WINDOWS_1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+const readWindows1252 = (bytes: Uint8Array): string =>
+  Buffer.from(bytes).toString('latin1').replace(/[\u0080-\u009f]/g, (c) => WINDOWS_1252[c.charCodeAt(0) - 0x80]!);
+
 /** Reads UTF-8 and UTF-16, and what older programs on Windows write. Null when it is not text. */
 export function decodeText(bytes: Buffer): string | null {
   const decode = (encoding: string, fatal = false) => new TextDecoder(encoding, { fatal }).decode(bytes);
@@ -41,7 +46,7 @@ export function decodeText(bytes: Buffer): string | null {
     try {
       text = decode('utf-8', true);
     } catch {
-      text = decode('windows-1252');
+      text = readWindows1252(bytes);
     }
   }
   return text.includes('\0') ? null : text.replace(/\r\n?/g, '\n').trimEnd();

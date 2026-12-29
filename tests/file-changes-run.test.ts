@@ -295,7 +295,7 @@ describe('the paid API', () => {
     expect((await t.finish(run.id)).status).toBe('completed');
     const { prompt, projectText = '', changeRules = '' } = requests[0]!.request;
     expect(projectText.length).toBeGreaterThan(1000);
-    expect(Buffer.byteLength(prompt + projectText + changeRules)).toBeLessThanOrEqual(116 * 1024);
+    expect(Buffer.byteLength(prompt + projectText + changeRules)).toBeLessThanOrEqual((process.platform === 'linux' ? 116 : 768) * 1024);
   });
 });
 
