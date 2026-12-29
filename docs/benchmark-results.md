@@ -1,100 +1,93 @@
 # Benchmark results, December 2026
 
-These are the results of [`npm run bench`](benchmark.md) for the version before the December 2026 orchestration changes (commit `aedbe70`) and the version with them.
+These are the results of [`npm run bench`](benchmark.md) with four agents, measured on December 29, 2026.
 
 ## Read this first
 
-**Only the Claude seat ran its own subscription.** Grok and Antigravity were not signed in on the test machine, so other Claude models sat in those two seats and answered in the output format of those CLIs:
+**Only the Claude seat ran its own subscription.** Grok, Antigravity, and ChatGPT were not signed in on the test machine, so other Claude models sat in those three seats and answered in the output format of those CLIs:
 
 | Seat | Who answered |
 | --- | --- |
-| Claude | Claude, Fast tier, through the app's normal adapter |
-| Grok | Stand-in: a small Claude model |
+| Claude | Claude, Fast tier (a mid-size model), through the app's normal adapter |
 | Antigravity | Stand-in: a large Claude model |
+| ChatGPT | Stand-in: a mid-size Claude model |
+| Grok | Stand-in: a small Claude model |
 
-So the numbers show how well the **app** passes work between three different models. They say nothing about how good Grok or Gemini models are. For that, run the benchmark on a computer where all three CLIs are signed in.
+So the numbers show how well the **app** passes work between four agents. They say nothing about how good Grok, Gemini, or GPT models are. For that, [run the benchmark](#run-it-yourself) on a computer where all four CLIs are signed in.
 
 Some more limits:
 
-- The old version cannot read the output of the current Grok CLI. The stand-in also sent the older format, so the old version looks better here than it was in daily use.
-- The groups are small (2 to 24 answers each). A large change such as 0 of 12 to 12 of 12 is clear; a small one, such as 3 of 4 to 4 of 4, is not.
-- Everything ran on the Fast tier, on Linux, with two seeds for the first table and one for the rest.
-- The Council, side-by-side and one-model checks were measured just before the last two fixes listed below, which do not change those modes. Collaborate and Auto were measured with every fix in place.
+- The groups are small (2 to 32 answers each). A difference such as 23 of 32 to 32 of 32 is clear; one such as 7 of 8 to 8 of 8 is not.
+- Everything ran once, on the Fast tier, on Linux, with three tasks at the same time. Only the Auto checks were repeated, as described below.
+- Three of the four models answered every exam question correctly. The exam is too easy to tell them apart.
 
-## Does teamwork work? Before and after
+## Does teamwork work?
 
-| Check | Mode | Before | After |
-| --- | --- | --- | --- |
-| Remembers a detail from the middle of a long earlier reply | One model | 0/12 | **12/12** |
-| | Side by side | 0/12 | **12/12** |
-| | Council | 0/4 | **4/4** |
-| | Collaborate | 0/4 | **4/4** |
-| Keeps a correction sent while the team is working | Council | 2/4 | **4/4** |
-| | Collaborate | 0/4 | **4/4** |
-| Second part uses what the first part produced | One model | 12/12 | 12/12 |
-| | Side by side | 12/12 | 12/12 |
-| | Council | 4/4 | 4/4 |
-| | Collaborate | 0/4 | **4/4** |
-| +1 Round keeps what was settled before | Council | 3/4 | 4/4 |
-| **All of the above** | | **33/76** | **76/76** |
+| Check | Passed |
+| --- | --- |
+| Remembers a detail from the middle of a long earlier reply, in every way of working | 22/22 |
+| Second part uses what the first part produced, in every way of working | 22/22 |
+| Keeps a correction sent while the team is working (Work It Out, Work Together) | 4/4 |
+| One more round keeps what was settled before (Work It Out) | 2/2 |
+| Auto keeps an everyday prompt with one model | 10/10 |
+| Auto starts a team when asked for one | 7/8, after a fix 8/8 |
+| **All of the above** | **67/68** |
 
-| Auto mode | Before | After |
-| --- | --- | --- |
-| Prompt went to one model or to a team, as it should | 6/18 | **18/18** |
-| Everyday prompts that started a team by mistake | 7 | 0 |
-| Requests for a team that got one model | 5 | 0 |
-
-Collaborate also got faster: the middle time per task fell from 47 to 26 seconds, with about 9 model messages instead of 11.
-
-The benchmark found four problems in the new version while it was being built. They are fixed, and the affected checks were run again:
-
-- The planner chose one model every time, even when a team was asked for.
-- In a follow-up to side-by-side answers, agents could take another agent's reply for their own.
-- An agent that had written everything was also the only one to review it.
-- The Auto classifier had 1.8 seconds to answer but needed about 2.6 through a CLI, so it never did. The limit is now 8 seconds (`ROUTER_TIMEOUT_MS`).
+The one miss was "Get a second opinion from the other models on this plan". Auto asked a model where the prompt belongs, that model was busy with the other tasks, the time limit of 8 seconds (`ROUTER_TIMEOUT_MS`) ran out, and one agent answered. Auto now knows this wording without asking. All Auto checks were run again after that, with the same settings, and passed.
 
 ## Exam
 
-32 generated questions with computed answers (seed `s1`): arithmetic, dates, letters, state tracking, logic grids, program output, unit chains and word rules.
+32 generated questions with computed answers: arithmetic, dates, letters, state tracking, logic grids, program output, unit chains, and word rules.
 
 | Who | Passed | 95% interval | Level 1 | Level 2 | Level 3 | Middle time |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude, Fast tier | 31/32 | 84% to 99% | 8/8 | 8/8 | 15/16 | 6 s |
-| Stand-in, small model | 23/31 | 57% to 86% | 8/8 | 7/8 | 8/15 | 15 s |
-| Stand-in, large model | 32/32 | 89% to 100% | 8/8 | 8/8 | 16/16 | 7 s |
-
-One answer of the small model is not counted: its stand-in sent no sign of life while it was thinking, and the app stopped waiting.
+| Claude, Fast tier | 32/32 | 89% to 100% | 8/8 | 8/8 | 16/16 | 6 s |
+| Stand-in for Antigravity, large model | 32/32 | 89% to 100% | 8/8 | 8/8 | 16/16 | 7 s |
+| Stand-in for ChatGPT, mid-size model | 32/32 | 89% to 100% | 8/8 | 8/8 | 16/16 | 7 s |
+| Stand-in for Grok, small model | 23/32 | 55% to 84% | 8/8 | 8/8 | 7/16 | 15 s |
 
 The first eight questions, alone and as a team:
 
 | Who | Passed | Model messages per question | Middle time |
 | --- | --- | --- | --- |
-| Claude, Fast tier | 7/8 | 1 | 6 s |
-| Stand-in, small model | 6/8 | 1 | 16 s |
-| Stand-in, large model | 8/8 | 1 | 8 s |
-| Council | 8/8 | 7 | 35 s |
-| Collaborate | 8/8 | about 7 | 60 s |
+| Claude, or the large or mid-size stand-in | 8/8 each | 1 | 6 to 7 s |
+| Stand-in for Grok, small model | 5/8 | 1 | 15 s |
+| Work It Out (Council) | 8/8 | 9 | 37 s |
+| Work Together (Collaborate) | 8/8 | about 6 | 50 s |
 
-The teams corrected the questions that single members got wrong. They did not beat the strongest member, which was right every time with one call. On questions with one correct answer, picking a strong model is better value than a team.
+A weak member did not pull the teams down. They also did not beat the strong members, which were right every time with one call. On questions with one correct answer, picking a strong model is better value than a team.
 
 ## Drawings
 
-"An SVG of a pelican riding a bicycle" and two similar prompts. All 15 drawings are valid files. How good they look is for you to judge.
+"An SVG of a pelican riding a bicycle" and two similar prompts. All 18 drawings are valid files. How good they look is for you to judge.
 
 Each model alone:
 
-![Three drawings by each of the three models: a pelican on a bicycle, an octopus at a piano, a hedgehog with a kite](images/benchmark-single.png)
+![Three drawings by each of the four models: a pelican on a bicycle, an octopus at a piano, a hedgehog with a kite](images/benchmark-single.png)
 
-One model compared with teams:
+One model compared with teams of four. A team needs 6 to 9 model messages and 70 to 95 seconds for a drawing, Claude alone one message and 10 seconds:
 
-![The same three drawings by Claude alone, by Council and by Collaborate](images/benchmark-team.png)
+![The same three drawings by Claude alone, by Work It Out and by Work Together](images/benchmark-team.png)
+
+## Before and after the changes of December 2026
+
+An earlier measurement compared the version before the orchestration changes (commit `aedbe70`) with the first version that had them. It used three agents, with the same kind of stand-ins:
+
+| Check | Before | After |
+| --- | --- | --- |
+| Remembers a detail from the middle of a long earlier reply | 0/32 | 32/32 |
+| Keeps a correction sent while the team is working | 2/8 | 8/8 |
+| Second part uses what the first part produced | 28/32 | 32/32 |
+| One more round keeps what was settled before | 3/4 | 4/4 |
+| **All of the above** | **33/76** | **76/76** |
+| Auto sends a prompt to one model or to a team, as it should | 6/18 | 18/18 |
 
 ## Run it yourself
 
 ```bash
-npm run bench -- --suite pelican --modes single     # 9 calls with three providers
-npm run bench -- --suite exam --modes single        # 96 calls
-npm run bench -- --suite teamwork                   # about 230 calls
+npm run bench -- --suite pelican --modes single     # 12 calls with four agents
+npm run bench -- --suite exam --modes single        # 128 calls
+npm run bench -- --suite teamwork                   # about 280 calls
 ```
 
 The [benchmark guide](benchmark.md) explains the options, the report, and how to compare two versions.
