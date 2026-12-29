@@ -281,6 +281,18 @@ describe('teams on several devices', () => {
     expect((event?.payload as { thread: ThreadRecord }).thread.team?.name).toBe('Newsletter');
   });
 
+  it('does not keep a key that slipped into the name or the step of a saved team', async () => {
+    const key = `sk-ant-${'a1B2'.repeat(8)}`;
+    const steps = [
+      { agentId: 'claude' as const, role: 'Write', job: `Use ${key}` },
+      { agentId: 'grok' as const, role: 'Check' },
+    ];
+    for (const settings of [{ name: key }, { mode: 'relay' as const, jobs: {}, steps }]) {
+      expect((await put('team-0001', { team: team(settings) })).status).toBe(422);
+    }
+    expect(await list()).toEqual([]);
+  });
+
   it('does not keep a key that slipped into a job', async () => {
     const key = `sk-ant-api03-${'a1B2'.repeat(20)}`;
     const refused = await put('team-0001', { team: team({ jobs: { claude: `Use ${key}` } }) });
