@@ -251,7 +251,7 @@ export const swapFiles: SwapFiles = async (job, savePlainDisk) => {
   const moves: Move[] = [];
   const wrong: FileProblem[] = [];
   for (const sides of sidesOf(job)) {
-    const real = await readRealFile(job.folder, sides.path);
+    const real = await readRealFile(job.folder, sides.path, { written: job.direction === 'undo' });
     const now = real.found === 'text' ? real.text : null;
     if (real.found === 'refused') wrong.push({ path: sides.path, why: real.why });
     else if (now === sides.from) {
@@ -323,7 +323,7 @@ export const takeBack: TakeBack = async (job) => {
       await fsp.unlink(file);
       continue;
     }
-    const real = await readRealFile(job.folder, relative);
+    const real = await readRealFile(job.folder, relative, { written: true });
     if (real.found === 'refused') {
       // Another try may find out what it is, so nothing is decided yet.
       if (real.why === 'unreadable' || real.why === 'being_saved') throw new Error(`${relative} cannot be read.`);

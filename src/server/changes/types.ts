@@ -210,8 +210,11 @@ export type RealFile =
 /**
  * read.ts. The only way any text gets out of a real folder: for copying, joining and applying. No
  * links in any part of the path, the size limit, UTF-8, the name and keys in the text.
+ *
+ * `written` is for a file that this app has written itself. The lists of closed names and of keys can
+ * grow with an update, and what was applied before must still be undone.
  */
-export type ReadRealFile = (folder: string, path: string) => Promise<RealFile>;
+export type ReadRealFile = (folder: string, path: string, o?: { written: boolean }) => Promise<RealFile>;
 
 export interface CopyResult {
   /** What is in the copy, with the permissions of the real files. The copies themselves are 0600. */

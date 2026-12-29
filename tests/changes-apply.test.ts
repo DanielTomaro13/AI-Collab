@@ -537,6 +537,22 @@ describe('undoing', () => {
     expect(c.service.list(thread)[0]).toMatchObject({ status: 'applied', canUndo: true });
   });
 
+  it('still works when an update has closed the name of a file or something in its text', async () => {
+    const set = await applied({ 'price.js': { old: 'tax=1', text: 'tax=2' }, 'src/total.js': EDITS['src/total.js']! });
+    const rename = (from: string, to: string): void => fs.renameSync(path.join(shop.path, from), path.join(shop.path, to));
+    const key = `key = ${'AKIA'}${'A2B3'.repeat(4)}\n`;
+    rename('price.js', 'google-credentials.json');
+    c.db.run("UPDATE changed_files SET path = 'google-credentials.json' WHERE path = 'price.js'");
+    writeFiles(shop.path, { 'src/total.js': key });
+    c.db.run("UPDATE changed_files SET after_text = ? WHERE path = 'src/total.js'", key);
+    await c.service.undo(set.id);
+    expect(folder()).toMatchObject({ 'google-credentials.json': FILES['price.js'], 'src/total.js': FILES['src/total.js'] });
+    // Such a file is still never read for a copy, and nothing new is written into it.
+    const run = await openRun(c, thread, shop);
+    expect(Object.keys(readFiles(run.dir!)).filter((name) => name.endsWith('.json'))).toEqual([]);
+    await run.close();
+  });
+
   it('needs the folder and that nobody works in the conversation', async () => {
     const set = await applied();
     const run = await openRun(c, thread, shop);

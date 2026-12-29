@@ -314,7 +314,7 @@ export class FileChanges implements ChangeService {
         throw outdated([], `This can only be undone for ${CHANGE_LIMITS.keepDays} days.`);
       }
       this.assertMayWrite(set);
-      const reals = await this.readAll(set.folderPath, this.store.files(setId));
+      const reals = await this.readAll(set.folderPath, this.store.files(setId), { written: true });
       const files = asTheyAre(reals);
       const changed: FileProblem[] = [];
       for (const [file, real] of reals) {
@@ -652,10 +652,14 @@ export class FileChanges implements ChangeService {
     return this.store.unfinished().filter((set) => foldersOverlap(set.folderPath, folder));
   }
 
-  private async readAll(folder: string, files: readonly StoredFile[]): Promise<Map<StoredFile, RealFile>> {
+  private async readAll(
+    folder: string,
+    files: readonly StoredFile[],
+    o?: Parameters<typeof readRealFile>[2],
+  ): Promise<Map<StoredFile, RealFile>> {
     const reals = new Map<StoredFile, RealFile>();
     await inParallel(files, READ_AT_ONCE, async (file) => {
-      reals.set(file, await readRealFile(folder, file.path));
+      reals.set(file, await readRealFile(folder, file.path, o));
     });
     return new Map(files.map((file) => [file, reals.get(file)!]));
   }

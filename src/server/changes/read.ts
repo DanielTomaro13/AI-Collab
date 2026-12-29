@@ -99,9 +99,9 @@ async function readOnce(file: string): Promise<{ data: Buffer; stat: fs.BigIntSt
 }
 
 /** `folder` must be the canonical path, as it is stored for a project. */
-export const readRealFile: ReadRealFile = async (folder, relative) => {
+export const readRealFile: ReadRealFile = async (folder, relative, { written } = { written: false }) => {
   const byName = nameProblem(relative);
-  if (byName) return refused(byName);
+  if (byName && (!written || byName === 'outside' || byName === 'bad_name')) return refused(byName);
   const file = path.join(folder, relative);
   for (let attempt = 0; attempt < TRIES; attempt += 1) {
     const read = await readOnce(file);
@@ -118,7 +118,7 @@ export const readRealFile: ReadRealFile = async (folder, relative) => {
     }
     if (!isUtf8(read.data)) return refused('not_text');
     const text = read.data.toString('utf8');
-    if (scanForSecrets(text).hasSecrets) return refused('secret_text');
+    if (!written && scanForSecrets(text).hasSecrets) return refused('secret_text');
     return { found: 'text', text, mode: Number(read.stat.mode & 0o777n), stamp: stampOf(read.stat) };
   }
   return refused('being_saved');
