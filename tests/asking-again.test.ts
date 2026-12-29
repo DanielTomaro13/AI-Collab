@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageRecord, ProviderHealth, ProviderId, RunRecord } from '../src/shared/types.js';
 import { ThreadTeamSchema } from '../src/shared/saved-teams.js';
-import { choicesOfRun, otherAgents } from '../src/web/lib/again.js';
+import { choicesOfRun, describeTryAgain, otherAgents } from '../src/web/lib/again.js';
 
 const run = (overrides: Partial<RunRecord>): RunRecord =>
   ({ mode: 'parallel', quality: 'fast', selectedAgents: ['claude'], configSnapshot: {}, ...overrides }) as RunRecord;
@@ -109,6 +109,22 @@ describe('the team of a question that goes back into the box', () => {
       agents: team.agents,
     });
     expect(choicesOfRun(run({})).team).toBeNull();
+  });
+});
+
+describe('what Try again says it will do', () => {
+  const access = { web: true, projectId: 'p1', projectName: 'shop', agents: {} };
+  const run = (mode: string, configSnapshot = {}) => ({ mode, selectedAgents: ['claude'], configSnapshot }) as unknown as RunRecord;
+  const step = { kind: 'relay_step', status: 'completed' } as MessageRecord;
+
+  it('names the web and the folder that were on for the question', () => {
+    expect(describeTryAgain(run('collaborate', { access }), [])).toMatch(/same question, agents and choices \(Web \+ shop\)\.$/);
+    expect(describeTryAgain(run('relay', { access }), [step])).toMatch(/goes on after them, with the same choices \(Web \+ shop\)\.$/);
+  });
+
+  it('names nothing for a chat', () => {
+    expect(describeTryAgain(run('collaborate'), [])).toMatch(/agents and choices\.$/);
+    expect(describeTryAgain(run('relay'), [step])).toMatch(/goes on after them\.$/);
   });
 });
 

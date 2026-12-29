@@ -254,7 +254,7 @@ The first line lists the changes that are in your folders, with their numbers.
 **What is not possible:**
 
 - Agents cannot run commands, not in the copy either. So they cannot start or test what they changed.
-- Files with passwords or keys never get into the copy and are never written. The same goes for links, files over 2 MB, files that are not text, folders that tools fill (such as `node_modules`), and the settings of agent programs.
+- Files made for passwords or keys never get into the copy and are never written. The app knows them by their name, and keys also by their look, so a short password in an ordinary file such as `config.yml` can be missed. The same goes for links, files over 2 MB, files that are not text, folders that tools fill (such as `node_modules`), and the settings of agent programs.
 - Other hidden files, whose names start with a dot, are never changed, except a few harmless ones such as `.gitignore`.
 - No setting, team, or waiting time says yes for you.
 - ChatGPT gets the text of files only where changes are on. With reading alone it sees nothing of the folder.

@@ -12,6 +12,7 @@ import type {
 import type { RunAccessSnapshot } from '../../shared/access.js';
 import { coverMissingSteps, readRunTeam, type ThreadTeam } from '../../shared/saved-teams.js';
 import { isTextFile } from '../../shared/text-files.js';
+import { readRunAccess } from './access.js';
 import { listAvailableAgents, readRunRouteDecision, runModeToIntent, type ComposerIntent } from './format.js';
 import { intentOf } from './saved-teams.js';
 
@@ -90,9 +91,11 @@ function sameSteps(a: readonly RelayStepConfig[], b: readonly RelayStepConfig[])
 export function describeTryAgain(run: RunRecord, messages: readonly MessageRecord[]): string {
   const goesOn =
     run.mode === 'relay' && messages.some((m) => m.kind === 'relay_step' && m.status === 'completed');
+  // What the conversation has switched on now is meant for the next question, not for this one.
+  const used = readRunAccess(run);
   return goesOn
-    ? 'Finished steps stay. The Relay goes on after them.'
-    : 'Starts from the beginning, with the same question, agents and choices.';
+    ? `Finished steps stay. The Relay goes on after them${used ? `, with the same choices (${used})` : ''}.`
+    : `Starts from the beginning, with the same question, agents and choices${used ? ` (${used})` : ''}.`;
 }
 
 export interface OtherAgents {
