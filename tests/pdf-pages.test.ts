@@ -126,6 +126,13 @@ describe('the text of a page', () => {
     expect(text).toMatch(/\n\[The rest of this page is left out\]$/);
   });
 
+  it('is read quickly when somebody made it of words without an end', async () => {
+    const word = 'a'.repeat(100_000);
+    const small = line(60, 80, `${word} b-`, { size: 0.01 }) + line(60, 80.0125, 'word', { size: 0.01 });
+    const text = await readPage({ content: small, annotations: [textField(60, 200, 'name', word)] });
+    expect(text).toContain('[The rest of this page is left out]');
+  });
+
   it('cannot look like the mark of another page', async () => {
     const text = await readPage({ content: line(60, 100, '[Page 7 of 9]') });
     expect(text).toBe('(Page 7 of 9)');

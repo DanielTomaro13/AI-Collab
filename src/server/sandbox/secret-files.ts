@@ -9,6 +9,9 @@ import path from 'node:path';
 export const SECRET_FILE_NAMES = [
   '.env',
   '.env.*',
+  '.env-*',
+  '.env_*',
+  '.env~',
   '*.env',
   '.envrc',
   '*.pem',
@@ -38,11 +41,23 @@ export const SECRET_FILE_NAMES = [
   'credentials.yml',
   'credentials.yaml',
   'credentials.toml',
+  'secrets.json',
+  'secrets.yml',
+  'secrets.yaml',
+  'secrets.toml',
+  '*.tfstate',
+  '*.tfstate.*',
+  '.my.cnf',
+  '.s3cfg',
+  '.boto',
+  '.dockercfg',
+  '.vault-token',
+  '.vault_pass',
   '.git/config',
 ] as const;
 
 /** Folders in a project that are closed with everything in them. */
-export const SECRET_FOLDER_NAMES = ['.ssh', '.aws', '.gnupg', '.docker'] as const;
+export const SECRET_FOLDER_NAMES = ['.ssh', '.aws', '.gnupg', '.docker', '.kube'] as const;
 
 const asPattern = (name: string): string =>
   name.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*');

@@ -69,9 +69,10 @@ describe('names', () => {
     ['outside', ['', '/etc/hosts', '../x', 'a/../../x', 'a//b', './a', 'a/.', 'a/', '~/x']],
     ['bad_name', ['a\nb', 'a\u200cb', '.git\u200c/x', 'a\u2028b', 'a\\b', '%2e%2e/x', 'x/%2E/y', 'bad\ufffd', '\ud800', 'a\u202eb.js']],
     ['secret_name', ['.env', '.ENV.local', 'deep/server.pem', '.ssh/x', '.\u017fsh/x', '.git/config', 'id_rsa', '.aws/.env.example']],
+    ['secret_name', ['.env-production', '.env_local', '.env~', 'config/secrets.yml', 'Secrets.json', 'secrets.toml', 'infra/terraform.tfstate', 'x.tfstate.backup', '.my.cnf', '.vault_pass', '.kube/config']],
     ['tool_folder', ['.git/HEAD', '.git', 'node_modules/a/b.js', 'Node_Modules/x', 'src/dist/a.js', '.next/x', '.venv/x', 'Pods/x', 'target/debug/x']],
     ['agent_settings', ['.claude/settings.json', '.mcp.json', 'sub/.codex/x', '.Gemini/x', '.cursorrules', '.agents/hooks.json', '.grok']],
-    [null, ['a.js', 'build', 'src/target', 'docs/keys.md', '.gitignore', '.github/workflows/ci.yml', 'caf\u00e9.txt', 'with space.txt', 'AGENTS.md', '.env.example']],
+    [null, ['a.js', 'build', 'src/target', 'docs/keys.md', '.gitignore', '.github/workflows/ci.yml', 'caf\u00e9.txt', 'with space.txt', 'AGENTS.md', '.env.example', 'src/secrets.ts', 'secrets.md', '.environment']],
   ])('gives %s', (why, names) => {
     for (const name of names) expect(nameProblem(name), JSON.stringify(name)).toBe(why);
   });

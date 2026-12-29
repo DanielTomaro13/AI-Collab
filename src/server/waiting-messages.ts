@@ -223,9 +223,12 @@ export class WaitingMessages {
     const limited = waiting.waitsFor === 'answer' ? await this.limitedAgents(waiting.message) : [];
     if (limited.length > 0) return this.waitForAgents(waiting, limited);
 
-    const problem = this.lessAllowed(waiting, thread) ?? (await this.notReady(waiting));
-    // The owner may have changed or cancelled it in the meantime.
-    if (this.find(threadId)?.id !== waiting.id || !this.running) return;
+    const notReady = await this.notReady(waiting);
+    // Asking the agents takes a while. The owner may have cancelled it, or switched something off.
+    const now = repo.getThread(threadId);
+    if (this.find(threadId)?.id !== waiting.id || !this.running || !now) return;
+    if (now.archived) return this.keepUnsent(threadId, 'This conversation was archived.');
+    const problem = this.lessAllowed(waiting, now) ?? notReady;
     if (problem) return this.keepUnsent(threadId, problem);
     await this.send(waiting);
   }

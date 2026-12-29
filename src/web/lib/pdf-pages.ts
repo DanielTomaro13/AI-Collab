@@ -217,7 +217,8 @@ async function readPage(doc: PDFDocumentProxy, pageNumber: number, words: Set<st
     const annotations = (await page.getAnnotations().catch(() => [])) as Annotation[];
     const all = [...items, ...annotations.flatMap(toItems)];
     const text = all.map((item) => item.str).join(' ');
-    for (const [word] of text.matchAll(/\p{L}+(?:-\p{L}+)+/gu)) words.add(word);
+    // Matches every word, because a search for only those with a hyphen can take minutes.
+    for (const [word] of text.matchAll(/\p{L}+(?:-\p{L}+)*/gu)) if (word.includes('-')) words.add(word);
     const isRtl = 2 * (text.match(RTL)?.length ?? 0) > letters(text);
     const parts = toDirections(all, styles, page.getViewport({ scale: 1 })).map(({ pieces }) =>
       layoutText(isRtl ? mirror(pieces) : pieces, isRtl, (word) => words.has(word)),

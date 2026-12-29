@@ -28,7 +28,7 @@ import { resizeImageFile } from '../lib/image-resize.js';
 import { isPdf } from '../lib/pdf-files.js';
 import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '../lib/pending-pdfs.js';
 import { pictureNote, whoCanLook } from '../lib/pictures.js';
-import { readTextFile } from '../lib/text-files.js';
+import { readTextFile, withPlainName } from '../lib/text-files.js';
 import { describeReturn } from '../lib/waiting.js';
 import { ClockIcon, CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
 import { PdfCard } from './PdfCard.js';
@@ -253,7 +253,7 @@ export function Composer({
   }, [currentValue]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
+    const files = Array.from(e.target.files ?? [], withPlainName);
     e.target.value = '';
     if (files.length === 0) return;
 

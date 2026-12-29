@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
+import { plainFileName } from '../shared/file-name.js';
 import { isTextFile, TEXT_FILE_MIME } from '../shared/text-files.js';
 import type { AttachmentInfo, AttachmentInput, AttachmentRecord } from '../shared/types.js';
 import type { Repository } from './db/repo.js';
@@ -57,7 +58,7 @@ export function saveAttachments(
   rules: TextFileRules,
 ): { attachments: AttachmentRecord[]; notices: string[] } {
   if (inputs.length === 0) return { attachments: [], notices: [] };
-  const named = inputs.map((i) => ({ ...i, filename: i.filename.replace(/[/\\\p{Cc}]/gu, '_').slice(0, 200) }));
+  const named = inputs.map((i) => ({ ...i, filename: plainFileName(i.filename).slice(0, 200) }));
   const { files, notices } = prepareTextFiles(named.filter(isTextFile), rules);
   const toStore: FileToStore[] = [
     ...named.filter((input) => !isTextFile(input)).map(toPicture),

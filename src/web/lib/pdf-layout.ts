@@ -53,6 +53,8 @@ const CELL = ' | ';
 const LIST_ITEM = /^(?:[•●○◦▪■□–—\-*‣·]|\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,4})[.)])\s/;
 const LIST_MARK = /^(?:[•●○◦▪■□–—\-*‣·]|\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,4})[.)])$/;
 const HYPHENATED = /(\p{L}{2,})[-\u2010]$/u;
+/** The last word of a line. No word is longer, and in a much longer text the search would take minutes. */
+const lastWord = (text: string): string => text.slice(-200);
 const RAISED_NUMBER = /^[+\-−]?\d[\d,]*$/;
 const CJK = /[\u2e80-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]/;
 
@@ -166,7 +168,7 @@ function joinPieces(pieces: readonly Piece[], rtl: boolean): string {
 /** Joins two lines or cells of one text. A word that was divided at the end of a line is made whole. */
 function joinWrapped(before: string, after: string, isKnown: (word: string) => boolean): string {
   if (before.endsWith('\u00ad')) return before.slice(0, -1) + after;
-  const first = HYPHENATED.exec(before)?.[1];
+  const first = HYPHENATED.exec(lastWord(before))?.[1];
   const second = /^\p{Ll}{2,}/u.exec(after)?.[0];
   if (first && second && !/^(?:and|or|und|oder|bzw|y|et|e|en|of)$/.test(second)) {
     return (isKnown(`${first}-${second}`) ? before : before.slice(0, -1)) + after;
@@ -426,7 +428,7 @@ function goesOn(line: Line, text: string, next: Line, nextText: string, right: n
   if (LIST_ITEM.test(nextText) || Math.abs(line.size - next.size) > 0.12 * line.size) return false;
   if (x1 - x0 < MIN_PARAGRAPH_WIDTH * line.size) return false;
   if (next0 > x0 + 0.8 * line.size && !LIST_ITEM.test(text)) return false;
-  if (HYPHENATED.test(text) && /^\p{Ll}/u.test(nextText)) return true;
+  if (HYPHENATED.test(lastWord(text)) && /^\p{Ll}/u.test(nextText)) return true;
   const firstWord = CJK.test(nextText[0] ?? '') ? 1 : nextText.split(' ', 1)[0]!.length;
   const wordWidth = ((next.runs.at(-1)!.x1 - next0) * firstWord) / nextText.length;
   return x1 + 0.2 * line.size + wordWidth > right - 0.3 * line.size;

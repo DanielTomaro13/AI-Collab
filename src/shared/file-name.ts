@@ -1,5 +1,9 @@
 const MAX_CHARS = 60;
 
+/** A name that somebody else gave a file, without what leaves its line or turns the text after it around. */
+export const plainFileName = (name: string): string =>
+  name.replace(/[/\\\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '_');
+
 /** The title of a conversation as a file name that every system accepts, in any language. */
 export function exportFileName(title: string): string {
   const name = title

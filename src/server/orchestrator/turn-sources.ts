@@ -12,6 +12,8 @@ import { namesLink } from '../adapters/tool-use.js';
 import { redactSecrets, scanForSecrets, type SecretGuardMode } from '../hooks/secret-guard.js';
 
 const MAX_LABEL_CHARS = 300;
+/** They would turn the words of the app around that stand next to a label. */
+const TURNS_AROUND = /[\u202a-\u202e\u2066-\u2069]/g;
 
 export const WEB_AND_FILES_NOTICE =
   'This run can use both the web and your project files. Words from the files could end up in web searches.';
@@ -137,7 +139,8 @@ export class TurnRecorder {
   private withShortLabel(raw: unknown, key: 'title' | 'detail'): unknown {
     if (typeof raw !== 'object' || raw === null) return raw;
     const label = (raw as Record<string, unknown>)[key];
-    return typeof label === 'string' ? { ...raw, [key]: label.slice(0, MAX_LABEL_CHARS) } : raw;
+    if (typeof label !== 'string') return raw;
+    return { ...raw, [key]: label.replace(TURNS_AROUND, '').slice(0, MAX_LABEL_CHARS) };
   }
 
   private guard(text: string): string {

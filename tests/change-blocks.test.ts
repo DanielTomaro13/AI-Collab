@@ -172,6 +172,13 @@ describe('blocks in an answer', () => {
       opens: ['src/a.js', 'src/b.js 400-900'],
     });
   });
+
+  it('name only as many files, and only as long, as anybody would ask for', () => {
+    const { opens } = parse(Array.from({ length: 30_000 }, (_, i) => `MARK OPEN ${i}.js`).join('\n'));
+    expect(opens).toHaveLength(400);
+    const [long] = parse(`MARK OPEN a${' '.repeat(50_000)}b`).opens;
+    expect(long!.length).toBeLessThan(2000);
+  });
 });
 
 describe('an answer while it is written', () => {

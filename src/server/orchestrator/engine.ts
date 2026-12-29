@@ -5954,6 +5954,8 @@ export class OrchestrationEngine {
             const changes = opts.mayChange === true && access?.changes === true;
             const sentTexts = access?.text === true;
             if (!followUp) {
+              turn = null;
+              mayThink = withoutBlocks('');
               folder = { path: access?.projectDir ?? null, name: projectName };
               recorder = new TurnRecorder({
                 secretGuardMode: this.config.secretGuardMode,
@@ -6052,6 +6054,7 @@ export class OrchestrationEngine {
             shown = '';
             thought = '';
             let ended = false;
+            let outOfDate = false;
             let used: TokenUsage = {};
             const trailers = hidesTrailers ? new TrailerFilter() : null;
             const send = (kind: 'content' | 'thinking', text: string) =>
@@ -6073,6 +6076,12 @@ export class OrchestrationEngine {
               userInitiated,
               noAutoApi: opts.handle?.noAutoApi,
               onQueue,
+              // It can wait for many minutes, and the owner may have taken something away meanwhile.
+              stillFits: () => {
+                const now = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir).access;
+                outOfDate = JSON.stringify(now) !== JSON.stringify(access);
+                return !outOfDate;
+              },
             })) {
               bill.add(ev);
               if (ev.type === 'init') {
@@ -6151,6 +6160,7 @@ export class OrchestrationEngine {
               }
             }
 
+            if (outOfDate) continue;
             if (!turn) {
               whole.push(...(material && !cameFromApi ? material.whole : []));
               break;
