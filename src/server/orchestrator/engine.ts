@@ -2084,6 +2084,16 @@ export class OrchestrationEngine {
       handle.pendingR2Steers.push(extraSteer);
     }
     handle.pendingR2Steers.push(...this.takePersistedNextRoundSteers(run.id, handle));
+    if (extraSteer) {
+      // Shows the note on every open page. Only now, because a queued note would be taken a second time.
+      const { messageId, content } = extraSteer;
+      this.eventBus.publish({
+        threadId: run.threadId,
+        runId: run.id,
+        type: 'steer.queued',
+        payload: { messageId, content, appliedTo: 'r2' },
+      });
+    }
 
     const rounds = this.repo.listRounds(run.id);
     const nextRoundIndex = (rounds[rounds.length - 1]?.roundIndex ?? run.currentRound) + 1;
