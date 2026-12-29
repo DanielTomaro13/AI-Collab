@@ -26,7 +26,7 @@ describe('The start of each CLI', () => {
       '--no-session-persistence', '--no-chrome', '--disable-slash-commands', '--strict-mcp-config',
       '--setting-sources', '', '--tools', '', '--settings', '{"permissions":{"deny":["Read(//**)"]}}', '--system-prompt-file', PATHS,
       '--model', quality === 'deep' ? 'opus' : 'sonnet', '--effort', quality === 'deep' ? 'high' : 'low',
-      '--fallback-model', 'sonnet',
+      '--fallback-model', 'haiku',
     ],
     antigravity: (quality) => [
       '--output-format', 'stream-json', '--disable-slash-commands', '--print-timeout', '10s',

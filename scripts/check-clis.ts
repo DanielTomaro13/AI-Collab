@@ -30,7 +30,7 @@ const COMMAND_LINES: Record<ProviderId, () => string[][]> = {
         sandboxDir: '/sandbox',
         systemPromptPath: '/prompt',
         model: 'm',
-        fallbackModel: 'm',
+        fallbackModel: 'fallback',
         effort: 'low',
         jsonSchema: {},
       }),

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
-import { buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
+import { agyCliEnv, buildAgyCliArgs } from '../src/server/adapters/antigravity.js';
 import { writeAgyAccessSettings } from '../src/server/adapters/antigravity-access.js';
 import { buildClaudeCliArgs, CLAUDE_ENV } from '../src/server/adapters/claude.js';
 import {
@@ -226,7 +226,7 @@ function buildCliInvocation(
         sandboxDir,
         systemPromptPath: writeSystemPrompt(sandboxDir),
         model,
-        fallbackModel: model,
+        fallbackModel: model === 'haiku' ? 'sonnet' : 'haiku',
         effort: 'low',
       }),
       extraEnv: CLAUDE_ENV,
@@ -244,7 +244,7 @@ function buildCliInvocation(
         prompt,
         limits: { settingsPath: writeAgyAccessSettings(agyHomeDir, undefined, sandboxDir) },
       }),
-      extraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+      extraEnv: agyCliEnv(),
       providerWriteDir: agyHomeDir,
     };
   }

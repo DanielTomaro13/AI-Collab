@@ -576,8 +576,8 @@ export function buildClaudeCliArgs(opts: ClaudeCliArgsOptions): string[] {
     opts.model,
     '--effort',
     opts.effort,
-    '--fallback-model',
-    opts.fallbackModel,
+    // Claude CLI rejects a fallback that is the same as the model in use.
+    ...(opts.fallbackModel !== opts.model ? ['--fallback-model', opts.fallbackModel] : []),
     ...(opts.jsonSchema ? ['--json-schema', JSON.stringify(opts.jsonSchema)] : []),
   ];
 }

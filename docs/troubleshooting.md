@@ -112,7 +112,7 @@ The first line also takes the private address away, so the second one is needed.
 | Agent | Command | Good to know |
 | :--- | :--- | :--- |
 | Claude | `claude auth login` | |
-| Antigravity | `agy login` | Before version 1.5.28 it cannot say whether somebody is signed in. Then only its next answer shows it. |
+| Antigravity | `agy login` | Before version 1.5.28 it cannot say whether somebody is signed in. Then only its next answer shows it. On a headless Linux server, use `agy login --no-browser`. AI-Collab then lets `agy` use that file login for the doctor, the sign-in check and runs. |
 | Grok | `npm run grok:login` | AI-Collab has a sign-in of its own in `data/grok-home`. The one in `~/.grok` does not count. |
 | ChatGPT | `npm run codex:login` | A sign-in of its own in `data/codex-home`. With `-- status` it shows whether it worked, with `-- --device-auth` you sign in with a code from another device. |
 

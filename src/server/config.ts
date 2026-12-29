@@ -224,7 +224,7 @@ const EnvSchema = z.object({
   CLAUDE_BIN: SafeBinarySchema.default('claude'),
   CLAUDE_MODEL_FAST: SafeModelIdSchema.default('sonnet'),
   CLAUDE_MODEL_DEEP: SafeModelIdSchema.default('opus'),
-  CLAUDE_FALLBACK_MODEL: SafeModelIdSchema.default('sonnet'),
+  CLAUDE_FALLBACK_MODEL: SafeModelIdSchema.default('haiku'),
   CLAUDE_API_MODEL_FAST: OptionalModelIdSchema,
   CLAUDE_API_MODEL_DEEP: OptionalModelIdSchema,
   ANTHROPIC_API_KEY: OptionalNonEmptyStringSchema,
