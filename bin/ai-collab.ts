@@ -191,6 +191,14 @@ function findAppRoot(): string {
   return dir;
 }
 
+/**
+ * Writes text of an agent or a conversation. A terminal acts on control characters instead of showing
+ * them, so it gets none but line breaks and tabs. A file or another program gets the text as it is.
+ */
+function print(stream: NodeJS.WriteStream, text: string): void {
+  stream.write(stream.isTTY ? text.replace(/(?![\n\t])\p{Cc}/gu, '') : text);
+}
+
 /** Shows one answer at a time: the first one as it is written, the others when it is their turn. */
 class AnswerPrinter {
   private readonly answers = new Map<string, { label: string; text: string; done: boolean }>();
@@ -232,7 +240,7 @@ class AnswerPrinter {
         process.stdout.write(`\n[${answer.label}]\n`);
         answer.label = '';
       }
-      process.stdout.write(answer.text);
+      print(process.stdout, answer.text);
       answer.text = '';
       if (!answer.done) return;
       if (!answer.label) process.stdout.write('\n');
@@ -329,7 +337,7 @@ async function streamRunSse(opts: {
         );
       } else if (evType === 'run.notice' || evType === 'run.degraded') {
         const text = String(payload.message ?? payload.reason ?? JSON.stringify(payload));
-        process.stderr.write(`\n[notice] ${text}\n`);
+        print(process.stderr, `\n[notice] ${text}\n`);
       } else if (evType === 'team.plan.waiting') {
         process.stderr.write(`\n[waiting] Check the team's plan at: ${opts.deepLink}\n`);
       } else if (evType === 'run.paused') {
@@ -444,7 +452,7 @@ async function main(): Promise<void> {
     if (!res.ok) {
       throw new Error(`Export failed (HTTP ${res.status}): ${await res.text()}`);
     }
-    process.stdout.write(await res.text());
+    print(process.stdout, await res.text());
     return;
   }
 
@@ -541,6 +549,6 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
   const msg = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`ai-collab error: ${msg}\n`);
+  print(process.stderr, `ai-collab error: ${msg}\n`);
   process.exit(1);
 });
