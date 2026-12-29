@@ -511,6 +511,33 @@ test.describe('Allowing changes', () => {
     await expect(suggest).not.toBeChecked();
   });
 
+  test('what agents may do is readable next to the name of a team', async ({ page }) => {
+    const id = 'bakery-website-1';
+    const team = { name: 'Bakery website', mode: 'council', agents: ['claude', 'grok'] };
+    expect((await page.request.put(`/api/teams/${id}`, { data: { team } })).ok()).toBe(true);
+    await page.goto('/');
+    await page.locator('.empty-state').getByRole('button', { name: /Bakery website/ }).click();
+    await chip(page).click();
+    await access(page).getByRole('radio', { name: 'shop' }).check();
+    await access(page).getByRole('switch', { name: 'Suggest file changes' }).click();
+    await button(access(page), 'Done').click();
+    // With a text, one more button is in the row.
+    await page.getByRole('textbox', { name: 'Message prompt' }).fill('Which prices are old?');
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const place of [chip(page), page.locator('button.mode-pill-btn')]) {
+        const over = await place.evaluate((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el.querySelector('[class*="-label"]')!);
+          const [inner, outer] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+          return Math.max(outer.left - inner.left, inner.right - outer.right);
+        });
+        expect(over, `${await place.innerText()} at ${width}`).toBeLessThan(0);
+      }
+    }
+    await page.request.delete(`/api/teams/${id}`);
+  });
+
   test('Settings have a switch for each agent', async ({ page }) => {
     let patch: unknown;
     await page.route('**/api/access/grok', (route) => {
