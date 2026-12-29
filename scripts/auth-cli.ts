@@ -130,9 +130,14 @@ function cmdCreateShortcutToken(repo: Repository, rawLabel?: string): void {
 
 async function main(): Promise<void> {
   const [subcommand, ...rest] = process.argv.slice(2);
-  if (!subcommand || subcommand === '-h' || subcommand === '--help' || subcommand === 'help') {
+  const wantsHelp = [subcommand, ...rest].some((arg) => arg === '-h' || arg === '--help');
+  if (!subcommand || subcommand === 'help' || wantsHelp) {
     process.stdout.write(USAGE);
     return;
+  }
+
+  if (rest.length > 0 && (subcommand === 'pair' || subcommand === 'revoke-all')) {
+    throw new Error(`"${rest[0]}" is not known here. Nothing was done. Run with --help for usage.`);
   }
 
   const config = loadConfig();

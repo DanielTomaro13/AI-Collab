@@ -28,7 +28,7 @@ export interface DbClientOptions {
   autoMigrate?: boolean;
 }
 
-const DEFAULT_MIGRATIONS_DIR = path.resolve(
+export const DEFAULT_MIGRATIONS_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   'migrations',
 );

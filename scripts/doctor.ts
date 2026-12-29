@@ -10,6 +10,7 @@ import {
   buildScrubbedEnv,
   resolveBinaryOnPath,
 } from '../src/server/adapters/process-runner.js';
+import { DEFAULT_MIGRATIONS_DIR } from '../src/server/db/client.js';
 import { redactSecrets } from '../src/server/hooks/secret-guard.js';
 import { redactString } from '../src/server/logger.js';
 import { AdapterRegistry } from '../src/server/adapters/registry.js';
@@ -365,6 +366,19 @@ async function checkPortAvailability(config: AppConfig): Promise<DoctorCheck> {
   };
 }
 
+/** Upgrades that this version has and the database does not. */
+function countOpenUpgrades(db: DatabaseSync): number {
+  const known = fs.readdirSync(DEFAULT_MIGRATIONS_DIR).filter((name) => name.endsWith('.sql'));
+  try {
+    const rows = db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: string }>;
+    const done = new Set(rows.map((row) => row.version));
+    return known.filter((name) => !done.has(name)).length;
+  } catch {
+    // An empty database has no such list yet.
+    return known.length;
+  }
+}
+
 function checkSqliteDb(config: AppConfig): DoctorCheck {
   const dbPath = config.paths.dbPath;
   const dataDir = config.paths.dataDir;
@@ -389,6 +403,7 @@ function checkSqliteDb(config: AppConfig): DoctorCheck {
       : path.join(dataDirExists ? dataDir : os.tmpdir(), `.ai-collab-doctor-wal-${process.pid}.db`);
     const db = new DatabaseSync(probeTarget, { timeout: 3000 });
     let journalMode = 'unknown';
+    let waiting = 0;
     try {
       if (!existed) {
         db.exec('PRAGMA journal_mode = WAL;');
@@ -401,6 +416,7 @@ function checkSqliteDb(config: AppConfig): DoctorCheck {
         db.exec('CREATE TABLE IF NOT EXISTS _doctor_probe (id INTEGER PRIMARY KEY);');
       } else {
         fs.accessSync(dbPath, fs.constants.R_OK | fs.constants.W_OK);
+        waiting = countOpenUpgrades(db);
       }
     } finally {
       db.close();
@@ -413,6 +429,15 @@ function checkSqliteDb(config: AppConfig): DoctorCheck {
           }
         }
       }
+    }
+
+    if (waiting > 0) {
+      return {
+        name: 'SQLite DB & WAL',
+        status: 'warn',
+        summary: 'waits for its upgrade. The first start after an update does it',
+        detail: 'It can take a minute, and the app answers after that. If this stays, look at the log of the service.',
+      };
     }
 
     if (existed && journalMode !== 'wal') {
