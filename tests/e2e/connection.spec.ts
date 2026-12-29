@@ -355,6 +355,24 @@ test.describe('Without the Mac', () => {
     await expect(page.getByText('Checked again')).toBeVisible();
   });
 
+  test('a star only counts when the Mac has saved it', async ({ page }) => {
+    await ask(page, 'Where do swifts sleep', proxy.url);
+    const star = page.getByRole('button', { name: 'Mark with a star' });
+    const starred = page.getByRole('button', { name: 'Remove the star' });
+    const counts = page.getByText('From now on the agents prefer this answer to the others.');
+    proxy.instead = (path) => (path.endsWith('/star') ? 'drop' : null);
+    await star.click();
+    await expect(page.getByText('Could not save that. Nothing was changed.')).toBeVisible();
+    await expect(star).toBeVisible();
+    await expect(counts).toHaveCount(0);
+
+    proxy.instead = () => null;
+    await star.click();
+    await expect(counts).toBeVisible();
+    await page.reload();
+    await expect(starred).toBeVisible();
+  });
+
   test('loading again starts a new stream where the loaded text ends', async ({ page }) => {
     const answer = (content: string, status: 'streaming' | 'completed') =>
       fakeMessage({ id: 'answer', content, status });

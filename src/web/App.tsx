@@ -3132,12 +3132,17 @@ export function App() {
             setMessages((prev) =>
               prev.map((m) => (m.id === msgId ? { ...m, starred } : m))
             );
-            if (starred) pushToast('From now on the agents prefer this answer to the others.');
-            void api.starMessage(msgId, starred).catch(() => {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === msgId ? { ...m, starred: !starred } : m))
-              );
-            });
+            void api
+              .starMessage(msgId, starred)
+              .then(() => {
+                if (starred) pushToast('From now on the agents prefer this answer to the others.');
+              })
+              .catch(() => {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === msgId ? { ...m, starred: !starred } : m))
+                );
+                pushToast('Could not save that. Nothing was changed.');
+              });
           }}
           onResolveDecision={handleResolveDecision}
           onApplyBrief={(patch) => void handleApplyBriefPatch(patch)}
