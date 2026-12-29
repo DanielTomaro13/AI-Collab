@@ -98,4 +98,19 @@ describe('pictures and added files', () => {
     await expectFilesWork(second, run);
     expect(Object.keys(await filesOf(first, run.threadId))).toHaveLength(2);
   });
+
+  it('are there when they were copied to the other Mac before the conversations', async () => {
+    const first = await bootEngine();
+    const run = await askWithFiles(first);
+    const root = newPlace();
+    const copy = path.join(root, 'copy.db');
+    await runScript('backup-db', first.root, ['--out', copy]);
+    for (const name of fs.readdirSync(attachmentsOf(first.root))) fs.utimesSync(path.join(attachmentsOf(first.root), name), 1, 1);
+    fs.cpSync(attachmentsOf(first.root), attachmentsOf(root), { recursive: true, preserveTimestamps: true });
+
+    // The app runs there once, and knows nothing of these files yet.
+    await (await bootEngine({ root })).close();
+    await runScript('restore-db', root, ['--from', copy, '--yes']);
+    await expectFilesWork(await bootEngine({ root }), run);
+  });
 });

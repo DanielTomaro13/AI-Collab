@@ -423,6 +423,7 @@ describe('npm run db:restore', () => {
     fs.utimesSync(image, 1, 1);
 
     expect(script('restore-db', ['--from', good, '--yes'])).toMatchObject({ status: 0 });
+    expect(Date.now() - fs.statSync(image).mtimeMs).toBeLessThan(60_000);
     const client = new DbClient(dbPath);
     const repo = new Repository(client);
     expect(removeUnreferencedAttachments(images, repo)).toBe(0);
