@@ -185,12 +185,14 @@ export class RunCopy {
 
   /** Keeps what a reviewer found with the files. `whole` are the versions that it was sent. */
   recordReview(agent: ProviderId, whole: readonly FileRef[], review: TeamReview): void {
+    const more = [...review.gaps, ...review.patchedSections.map(({ section, patch }) => `${section}: ${patch}`)];
+    const isUnexplained = review.criticalGap && more.length === 0 && !review.files?.length;
     this.run?.recordCheck({
       agent,
       whole,
       found: (review.files ?? []).map(({ path, problem }) => ({ path: plainPath(path), problem })),
       solved: (review.solvedFiles ?? []).map(plainPath),
-      foundMore: review.criticalGap || review.gaps.length > 0 || review.patchedSections.length > 0,
+      foundMore: isUnexplained ? [''] : more,
     });
   }
 

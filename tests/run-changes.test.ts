@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fileMeant } from '../src/server/changes/rules.js';
+import { fileMeant, filesNamed } from '../src/server/changes/rules.js';
 import type { ChangedSoFar } from '../src/server/changes/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { addUsage, describeResult, joinTexts, partsOwning, RunCopy, wantedFiles } from '../src/server/orchestrator/run-changes.js';
@@ -123,6 +123,15 @@ describe('the file that a model means', () => {
     expect(meant('lib/index.js', ['src/index.js'])).toBeNull();
     expect(meant('', ['src/index.js'])).toBeNull();
   });
+});
+
+it('finds the changed files that a sentence names', () => {
+  const files = ['src/a.js', 'lib/a.js', 'src/(b) c.js', 'bin/run', 'LICENSE', 'docs/Über.md'];
+  expect(filesNamed('src/a.js: wrong on line 3.', files)).toEqual(['src/a.js', 'lib/a.js']);
+  expect(filesNamed('In `A.js`, and in (b) c.js.', files)).toEqual(['src/a.js', 'lib/a.js', 'src/(b) c.js']);
+  expect(filesNamed('Look at docs/u\u0308ber.md and bin/run', files)).toEqual(['bin/run', 'docs/Über.md']);
+  expect(filesNamed('The tests do not run, the license is missing, and data.js and a.json are wrong.', files)).toEqual([]);
+  expect(filesNamed('', files)).toEqual([]);
 });
 
 it('shares parts with files between the agents that may change them', () => {

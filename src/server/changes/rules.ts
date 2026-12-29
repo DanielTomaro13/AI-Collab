@@ -74,6 +74,22 @@ export function fileMeant(
   return [alike, byName].find((found) => found.length === 1)?.[0] ?? null;
 }
 
+/**
+ * The files that a sentence names, by their name alone or with the folders in front. One without a
+ * dot in its name could be an ordinary word, so it counts only with its folders.
+ */
+export function filesNamed(sentence: string, files: readonly string[]): string[] {
+  const words = sameName(sentence);
+  return files.filter((file) => {
+    const whole = sameName(file);
+    const last = whole.slice(whole.lastIndexOf('/') + 1);
+    const name = last.includes('.') ? last : whole;
+    if (!/[./]/.test(name) || !words.includes(name)) return false;
+    const exact = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}_-])${exact}(?![\\p{L}\\p{N}_-])`, 'u').test(words);
+  });
+}
+
 export function isToolFolder(name: string): boolean {
   return TOOL_FOLDERS.has(samePart(name));
 }

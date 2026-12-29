@@ -117,8 +117,11 @@ export interface ChangeRun {
     found: ReadonlyArray<{ path: string; problem: string }>;
     /** Files whose earlier problems are solved. */
     solved: readonly string[];
-    /** It found something that it did not list in `found`. Then it cannot vouch for any file. */
-    foundMore?: boolean;
+    /**
+     * What it found and did not list in `found`, each in its own words. It cannot vouch for a file that
+     * one of them names, and for no file at all when one of them names none.
+     */
+    foundMore?: readonly string[];
   }): void;
   /** Deletes the copy. Must be over before the end of the run is announced. May be called twice. */
   close(): Promise<void>;

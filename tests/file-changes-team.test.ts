@@ -415,6 +415,9 @@ describe('the reviews', () => {
     ['a critical gap', { criticalGap: true }],
     ['a gap', { gaps: ['s1: the cart is never empty'] }],
     ['a patch', { patchedSections: [{ section: 's1', patch: 'Let the cart be empty.' }] }],
+    ['a gap that names it', { gaps: ['s1: src/cart.js is never empty'] }],
+    ['a patch that names it', { patchedSections: [{ section: 's1', patch: 'In cart.js, let it be empty.' }] }],
+    ['a gap in another file and one in no file', { gaps: ['s2: src/total.js counts twice', 's1: the cart is never empty'] }],
   ])('do not call a file good next to %s', async (_name, body) => {
     const { cartNow } = await reviewed(body);
     expect(cartNow().checkedBy).toEqual([]);
@@ -423,6 +426,16 @@ describe('the reviews', () => {
   it('call a file good when nothing was found, or only something in a file that is as it was', async () => {
     expect((await reviewed({})).cartNow().checkedBy).toEqual(['grok']);
     const { cartNow } = await reviewed({ files: [{ path: 'README.md:1', problem: 'It says nothing about the cart.' }] });
+    expect(cartNow()).toMatchObject({ checkedBy: ['grok'], findings: [] });
+  });
+
+  it('call a file good when everything that was found names other files', async () => {
+    const { cartNow } = await reviewed({
+      criticalGap: true,
+      gaps: ['s2: src/total.js counts the tax twice.'],
+      patchedSections: [{ section: 's2', patch: 'In total.js, count it once.' }],
+      files: [{ path: 'src/total.js', problem: 'The tax is counted twice.' }],
+    });
     expect(cartNow()).toMatchObject({ checkedBy: ['grok'], findings: [] });
   });
 

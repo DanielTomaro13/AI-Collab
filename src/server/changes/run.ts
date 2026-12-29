@@ -11,7 +11,7 @@ import { shortList } from './copy.js';
 import { diffText, digestOf } from './lines.js';
 import { buildFollowUp, buildMaterial, canTryAgain } from './material.js';
 import { placeBlocks } from './place.js';
-import { fileMeant, pathProblem, textProblem } from './rules.js';
+import { fileMeant, filesNamed, pathProblem, textProblem } from './rules.js';
 import type { ChangeStore, StoredFile, StoredSet } from './store.js';
 import type {
   Block,
@@ -188,7 +188,7 @@ export class ProjectCopy implements ChangeRun {
     });
   }
 
-  recordCheck({ agent, whole, found, solved, foundMore = false }: Parameters<ChangeRun['recordCheck']>[0]): void {
+  recordCheck({ agent, whole, found, solved, foundMore = [] }: Parameters<ChangeRun['recordCheck']>[0]): void {
     const { db, store } = this.host;
     const read = new Map<string, FileRef>(whole.map((ref) => [keyOf(ref.path), ref]));
     const saved = db.transaction(() => {
@@ -198,8 +198,9 @@ export class ProjectCopy implements ChangeRun {
         .map(({ path: name, problem }) => ({ name: this.meant(name, files), problem: problem.replace(TURN_MARKS, '').trim() }))
         .filter(({ problem }) => problem !== '');
       const solvedNames = new Set(solved.map((name) => this.meant(name, files)));
+      const named = foundMore.map((sentence) => filesNamed(sentence, files.map((file) => file.path)));
       // Something that belongs to no known file could be in any of them, so no file counts as good.
-      const unplaced = foundMore || problems.some(({ name }) => name === null);
+      const unplaced = named.some((names) => names.length === 0) || problems.some(({ name }) => name === null);
       let any = false;
       for (const file of files) {
         const mine = problems.filter(({ name }) => name === file.path);
@@ -208,13 +209,14 @@ export class ProjectCopy implements ChangeRun {
         const counts = digest !== undefined && file.by.every((by) => by.agent !== agent);
         const next = { ...file, checks: [...file.checks], findings: file.findings.map((f) => ({ ...f })) };
         const version = digest ?? file.digest;
-        if (unplaced || mine.length > 0) next.checks = next.checks.filter((c) => c.agent !== agent || c.digest !== version);
+        const good = !unplaced && mine.length === 0 && !named.some((names) => names.includes(file.path));
+        if (!good) next.checks = next.checks.filter((c) => c.agent !== agent || c.digest !== version);
         for (const { problem } of mine) {
           const known = next.findings.find((f) => f.agent === agent && f.problem === problem);
           if (known) Object.assign(known, { digest: version, solvedBy: null });
           else next.findings.push({ agent, problem, digest: version, solvedBy: null });
         }
-        if (counts && !unplaced && mine.length === 0 && !next.checks.some((c) => c.agent === agent && c.digest === digest)) {
+        if (counts && good && !next.checks.some((c) => c.agent === agent && c.digest === digest)) {
           next.checks.push({ agent, digest });
         }
         if (counts && digest === file.digest && solvedNames.has(file.path)) {
