@@ -289,6 +289,22 @@ describe('reading what agents ask and answer', () => {
     expect(shown.trim()).toBe('Text');
   });
 
+  it('takes notes at the very end also when their tag is missing', () => {
+    // The end of a real part.
+    const notes = {
+      decisions: ["The hint says 'Add {amount} more'."],
+      assumptions: ['{amount} has its sign.'],
+      question: { to: 'codex', question: 'Does formatCents add the sign?' },
+    };
+    const json = JSON.stringify(notes);
+    expect(extractTeamNotes(`The texts are below.\n\n${json}\n`)).toEqual({ cleanText: 'The texts are below.', notes });
+    expect(extractTeamNotes(`The texts are below.\n\n\`\`\`json\n${json}\n\`\`\``)).toEqual({ cleanText: 'The texts are below.', notes });
+    // Work, not notes: something follows, another field, or a single field.
+    for (const work of [`${json}\n\nUse this file.`, 'Text\n\n{"decisions":["A"],"assumptions":[],"owner":"Kim"}', 'Text\n\n{"question":"Why?"}']) {
+      expect(extractTeamNotes(work), work).toEqual({ cleanText: work, notes: null });
+    }
+  });
+
   it('takes out the line that only announces the block', () => {
     // The end of a real part.
     const real = 'Free posts go on the business profile.\n\n-note block:\n\n```ai-collab-notes\n{"decisions":["240 EUR in all."]}\n```';

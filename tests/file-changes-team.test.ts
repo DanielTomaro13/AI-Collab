@@ -290,12 +290,14 @@ describe('the reviews', () => {
     const revisions = t.of('revision');
     expect(revisions.map(({ agent }) => agent)).toEqual(['claude']);
     expect(revisions[0]!.system).toContain('Write blocks only for what still has to change');
+    expect(revisions[0]!.system).toContain('a file that you wrote new is there now: use CHANGE for it, not NEW');
     expect(revisions[0]!.prompt).toContain('PROBLEM_TEXT');
     expect(t.service.textOf(thread.id, 'src/cart.js')).toContain('[7]');
     // The change does not solve the problem by itself.
     expect(t.service.waiting(thread.id).get('src/cart.js')!.findings).toHaveLength(1);
     expect(t.of('converge')[0]!.prompt).toContain('PROBLEM_TEXT');
     expect(t.of('converge')[0]!.system).toContain('never say that something is changed, saved, or tested');
+    expect(t.of('converge')[0]!.system).toContain('the folder of the user is still as it was');
   });
 
   it('can say later that a problem is solved', async () => {

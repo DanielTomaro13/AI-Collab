@@ -5,7 +5,13 @@ import type { TeamQuestion } from '../../shared/workload.js';
 import { truncateHeadTail } from './context-budget.js';
 import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
 import type { TeamSection } from './teamwork.js';
-import { findTrailerBlocks, normalizeTrailer, removeSpans } from './trailer-json.js';
+import {
+  findLooseObjects,
+  findTrailerBlocks,
+  normalizeTrailer,
+  removeSpans,
+  type LooseObject,
+} from './trailer-json.js';
 
 /** What the members of a team tell and ask each other, and what the lead asks the user. */
 
@@ -29,9 +35,18 @@ function isEmpty(notes: TeamNotes): boolean {
 }
 
 /**
- * Takes the notes off the end of a section. All their fields are optional, so only a block with
- * the right tag counts: other JSON in a section is part of the work.
+ * Notes whose tag was forgotten. All their fields are optional, so they have to be the last thing in
+ * the section, with at least two of the fields and no others. Other JSON is part of the work.
  */
+function notesWithoutTag(text: string): LooseObject | null {
+  if (!/[}`~]\s*$/.test(text)) return null;
+  const last = findLooseObjects(text).at(-1);
+  if (!last || last.end < text.trimEnd().length) return null;
+  const fields = Object.keys(last.value);
+  return fields.length > 1 && fields.every((field) => Object.hasOwn(TeamNotesSchema.shape, field)) ? last : null;
+}
+
+/** Takes the notes off the end of a section. */
 export function extractTeamNotes(text: string): { cleanText: string; notes: TeamNotes | null } {
   const blocks = findTrailerBlocks(text);
   const cleanText = removeSpans(text, blocks);
@@ -39,6 +54,9 @@ export function extractTeamNotes(text: string): { cleanText: string; notes: Team
     const notes = block.value && normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true });
     if (notes) return { cleanText, notes: isEmpty(notes) ? null : notes };
   }
+  const untagged = notesWithoutTag(cleanText);
+  const notes = untagged && normalizeTrailer(untagged.value, TeamNotesSchema, { deriveMissing: true });
+  if (untagged && notes) return { cleanText: removeSpans(cleanText, [untagged]), notes: isEmpty(notes) ? null : notes };
   return { cleanText, notes: null };
 }
 
