@@ -34,9 +34,14 @@ const QUESTIONS: Partial<
           : 'unknown',
   },
   antigravity: {
-    // Only since the version that agyTellsLogin names. Its changelog promises just these two codes.
+    // Only since the version that agyTellsLogin names. Its changelog promises 0 when somebody is signed
+    // in and 1 when not. Any other error can end with 1 as well, and then its words are about that.
     args: ['login', '--status'],
-    read: (_output, exitCode) => (exitCode === 0 ? 'ok' : exitCode === 1 ? 'expired' : 'unknown'),
+    read: (output, exitCode) => {
+      if (exitCode === 0) return 'ok';
+      const signedOut = output.trim() === '' || /\b(sign(ed)? in|log(ged)? in|signed out|logged out)|authenticated/i.test(output);
+      return exitCode === 1 && signedOut ? 'expired' : 'unknown';
+    },
   },
 };
 

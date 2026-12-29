@@ -352,6 +352,7 @@ describe('The check whether a CLI is signed in', () => {
     ['claude', says('auth', '{"loggedIn": false, "authMethod": "none"}', 1)],
     ['grok', says('models', 'You are not authenticated.\n\nDefault model: grok-4.6')],
     ['antigravity', says('login', 'Not signed in', 1)],
+    ['antigravity', says('login', '', 1)],
   ] as const)('%s: a signed-out CLI is not ready, and says what to do', async (provider, side) => {
     const { registry, root } = setupCli(provider, '', { side });
     const health = await registry.getHealth(provider, true);
@@ -380,6 +381,7 @@ describe('The check whether a CLI is signed in', () => {
     ['claude', says('auth', 'error: unknown command', 1)],
     ['grok', says('models', 'Could not reach the server', 1)],
     ['antigravity', says('login', 'unknown command', 2)],
+    ['antigravity', says('login', 'Could not reach the login server', 1)],
   ] as const)('%s: no clear answer counts as unknown, and the CLI stays usable', async (provider, side) => {
     const { registry, root } = setupCli(provider, '', { side });
     for (let i = 0; i < 2; i++) {
