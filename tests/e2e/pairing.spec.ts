@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { startSecuredServer, type SecuredServer } from './servers.js';
+import { expectSavedOnDevice } from './saved.js';
+import { startProxy, startSecuredServer, type SecuredServer } from './servers.js';
 
 let server: SecuredServer;
 test.beforeAll(async () => {
@@ -66,6 +67,85 @@ test('the QR code works once, and revoking signs out a phone that is in use', as
   await page.getByLabel('6-digit PIN').fill(pin);
   await page.getByRole('button', { name: 'Connect' }).click();
   await expect(composer(page)).toHaveValue('');
+});
+
+test.describe('Signing out without the Mac', () => {
+  const settings = (page: Page) => page.locator('dialog[aria-labelledby="settings-sheet-title"]');
+
+  async function connect(page: Page): Promise<void> {
+    await expect(signIn(page)).toBeVisible();
+    await page.getByLabel('6-digit PIN').fill((await offer()).pin);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(composer(page)).toBeVisible();
+  }
+
+  async function signOut(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await settings(page).getByRole('button', { name: 'Sign out', exact: true }).click();
+    await settings(page).getByRole('button', { name: /^Tap again/ }).click();
+  }
+
+  test('says so, and the device is signed out before anything is shown again', async ({ page }) => {
+    const proxy = await startProxy(server.url);
+    try {
+      await page.goto(proxy.url);
+      await connect(page);
+      await composer(page).fill('Only for me');
+      await page.getByRole('button', { name: 'Send prompt' }).click();
+      await expect(page.locator('.message-card-footer')).toBeVisible();
+      await expectSavedOnDevice(page);
+
+      proxy.instead = (path) => (path.startsWith('/api/') ? 'drop' : null);
+      await signOut(page);
+      await expect(page.getByRole('heading', { name: 'Your Mac cannot be reached' })).toBeVisible();
+      await expect(page.getByText('for your Mac this device is still connected')).toBeVisible();
+      await page.reload();
+      await expect(page.getByText('for your Mac this device is still connected')).toBeVisible();
+      await expect(page.getByText('Only for me')).toHaveCount(0);
+
+      proxy.instead = () => null;
+      const asked: string[] = [];
+      page.on('request', (r) => r.url().includes('/api/') && asked.push(new URL(r.url()).pathname));
+      await page.reload();
+      await expect(signIn(page)).toBeVisible();
+      expect(asked).toEqual(['/api/auth/logout', '/api/auth/status']);
+      expect((await page.request.get(`${proxy.url}/api/threads`)).status()).toBe(401);
+
+      // Connected once more, the device stays connected.
+      await connect(page);
+      await page.reload();
+      await expect(composer(page)).toBeVisible();
+    } finally {
+      await proxy.stop();
+    }
+  });
+
+  test('counts when the app is closed before the Mac answered, also for a new code', async ({ page }) => {
+    const proxy = await startProxy(server.url);
+    try {
+      await page.goto(proxy.url);
+      await connect(page);
+      const sessions = async () =>
+        ((await (await page.request.get(`${proxy.url}/api/auth/sessions`)).json()) as { sessions: unknown[] })
+          .sessions.length;
+      const before = await sessions();
+
+      proxy.instead = (path) => (path.startsWith('/api/') ? 'hang' : null);
+      await signOut(page);
+      await expect(composer(page)).toBeHidden();
+      await page.goto('about:blank');
+      proxy.instead = () => null;
+      const { link } = await offer();
+      await page.goto(link.replace(server.url, proxy.url));
+      await expect(composer(page)).toBeVisible();
+      await page.reload();
+      await expect(composer(page)).toBeVisible();
+      // The new one is there in place of the old one.
+      expect(await sessions()).toBe(before);
+    } finally {
+      await proxy.stop();
+    }
+  });
 });
 
 test.describe('Notifications', () => {

@@ -94,6 +94,7 @@ import {
 } from './lib/saved-teams.js';
 import { useSavedTeams } from './lib/use-saved-teams.js';
 import { useTeamsSheet } from './lib/use-teams-sheet.js';
+import { forgetSignOut, signOut, signOutWaits } from './lib/sign-out.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { useChanges } from './lib/use-changes.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
@@ -686,6 +687,7 @@ export function App() {
     setAuthAccessError(null);
     let answered = false;
     const showSaved = async (state: ConnectionState): Promise<boolean> => {
+      if (signOutWaits()) return false;
       const cached = await loadCachedThreadsList();
       if (!cached || cached.length === 0) return false;
       // The Mac may have answered while the copy was being read.
@@ -714,6 +716,12 @@ export function App() {
       if (!quiet) void showSaved('reconnecting');
     }, SHOW_SAVED_AFTER_MS);
     try {
+      // Before anything is shown, and before the device is connected once more.
+      if (signOutWaits()) {
+        await clearCachedConversations();
+        await signOut();
+      }
+
       // Check #token=... QR pairing fragment and strip immediately from URL/history
       const hash = window.location.hash;
       const tokenMatch = hash.match(/token=([^&]+)/);
@@ -738,6 +746,8 @@ export function App() {
       }
 
       const status = await api.getAuthStatus();
+      // Signed out here while the Mac was being asked.
+      if (signOutWaits()) return;
       answered = true;
       if (status.authenticated) setAuthStatus({ ...status, offlineCache: false });
       else await shutOut(status.accessEnded);
@@ -2779,16 +2789,16 @@ export function App() {
   };
 
   const handleSignOut = async () => {
-    try {
-      await api.logout();
-    } catch {
-      // Proceed to wipe local cache even if offline
-    }
+    setSettingsOpen(false);
+    setAuthLoading(true);
+    // What is saved on this device goes in any case. What the Mac did not hear is told to it later.
+    const heard = await signOut().then(() => true, () => false);
     await clearOfflineCache();
     clearAllDrafts();
     setDraft('');
-    setSettingsOpen(false);
-    setAuthStatus({ authenticated: false, offlineCache: false });
+    setAuthStatus({ authenticated: false, offlineCache: false, noAnswer: !heard });
+    if (!heard) setConnectionState(navigator.onLine ? 'unreachable' : 'offline');
+    setAuthLoading(false);
     setServingOfflineCache(false);
     setThreads([]);
     setActiveThread(null);
@@ -2826,6 +2836,7 @@ export function App() {
     return (
       <NoConnectionView
         offline={connectionState === 'offline'}
+        signedOut={signOutWaits()}
         onRetry={() => void checkAuthAndBootstrap()}
       />
     );
@@ -2842,6 +2853,7 @@ export function App() {
           void checkAuthAndBootstrap();
         }}
         onPaired={() => {
+          forgetSignOut();
           justPairedRef.current = true;
           setPairingError(null);
           setAuthAccessError(null);
