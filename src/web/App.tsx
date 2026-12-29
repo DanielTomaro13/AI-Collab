@@ -2821,7 +2821,8 @@ export function App() {
     setAuthLoading(true);
     // What is saved on this device goes in any case. What the Mac did not hear is told to it later.
     const heard = await signOut().then(() => true, () => false);
-    await clearOfflineCache();
+    // The app itself has to open without the Mac until then, or nobody would tell it.
+    await (heard ? clearOfflineCache() : clearCachedConversations());
     clearAllDrafts();
     setDraft('');
     setAuthStatus({ authenticated: false, offlineCache: false, noAnswer: !heard });

@@ -96,6 +96,28 @@ test('without a connection and without saved conversations it says so, and goes 
   await expect(composer(page)).toBeVisible();
 });
 
+test('after signing out without a connection the app still opens, and tells the Mac by itself', async ({
+  page,
+}) => {
+  await openInstalled(page);
+  await ask(page, 'For the train');
+  await page.context().setOffline(true);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const settings = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
+  await settings.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await settings.getByRole('button', { name: /^Tap again/ }).click();
+  const waits = page.getByText('for your Mac this device is still connected');
+  await expect(waits).toBeVisible();
+  await page.reload();
+  await expect(waits).toBeVisible();
+  await expect(page.getByText('For the train')).toHaveCount(0);
+
+  const told = page.waitForResponse('**/api/auth/logout');
+  await page.context().setOffline(false);
+  expect((await told).status()).toBe(200);
+  await expect(waits).toHaveCount(0);
+});
+
 test('saved conversations are gone when the Mac was not reached for two weeks', async ({ page }) => {
   await openInstalled(page);
   await ask(page, 'For the train');
