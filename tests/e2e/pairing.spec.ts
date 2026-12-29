@@ -102,6 +102,45 @@ test('a device whose Tailscale account is not let in hears that, and not that it
   await expect(signIn(page)).toBeVisible();
 });
 
+test('a code that was scanned with the wrong account leaves nothing behind once that is put right', async ({ page }) => {
+  await page.setExtraHTTPHeaders({ 'Tailscale-User-Login': 'owner@example.invalid' });
+  await page.goto((await offer()).link);
+  await expect(page.getByRole('alert')).toContainText('No account is allowed yet');
+
+  await page.setExtraHTTPHeaders({});
+  await page.getByRole('button', { name: 'Retry connection' }).click();
+  await expect(signIn(page)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('an open app says so when the account of the device is not let in any more', async ({ page }) => {
+  await page.goto((await offer()).link);
+  await expect(composer(page)).toBeVisible();
+  await page.setExtraHTTPHeaders({ 'Tailscale-User-Login': 'owner@example.invalid' });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('alert')).toContainText('No account is allowed yet');
+});
+
+test('settings show a QR code only for an address that a phone can open', async ({ page }) => {
+  const settings = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
+  await page.goto((await offer()).link);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await settings.getByRole('tab', { name: 'Phone & Devices' }).click();
+  await settings.getByRole('button', { name: 'Make a code' }).click();
+  await expect(settings.getByText('Your phone cannot connect yet')).toBeVisible();
+  await expect(settings.getByRole('img', { name: /QR code/ })).toHaveCount(0);
+
+  await page.route('**/api/auth/pair/create', (route) =>
+    route.fulfill({
+      status: 201,
+      json: { qrUrl: 'https://example.ts.net/#token=abc', pin: '123456', expiresAt: Date.now() + 300_000 },
+    }),
+  );
+  await settings.getByRole('button', { name: 'Make a code' }).click();
+  await expect(settings.getByRole('img', { name: /QR code/ })).toBeVisible();
+});
+
 test.describe('Signing out without the Mac', () => {
   const settings = (page: Page) => page.locator('dialog[aria-labelledby="settings-sheet-title"]');
 

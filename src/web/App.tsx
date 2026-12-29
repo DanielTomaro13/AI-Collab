@@ -756,6 +756,8 @@ export function App() {
       if (err instanceof ApiClientError && err.status === 403) {
         answered = true;
         await shutOut();
+        // A code was refused for the same reason. It would still stand there when this is put right.
+        setPairingError(null);
         setAuthAccessError(err);
         return;
       }
@@ -831,12 +833,9 @@ export function App() {
         // The next list tries again
       });
 
-      // Update app badge with total unread count, without the conversation that is being read
+      // The app icon counts the unread conversations, as notifications do, without the one being read
       const readingId = document.visibilityState === 'visible' ? activeThreadIdRef.current : null;
-      const totalUnread = list.reduce(
-        (sum, t) => sum + (t.id === readingId ? 0 : t.unreadCount || 0),
-        0
-      );
+      const totalUnread = list.filter((t) => t.id !== readingId && t.unreadCount > 0).length;
       if (typeof navigator !== 'undefined' && 'setAppBadge' in navigator) {
         const nav = navigator as Navigator & {
           setAppBadge?: (n?: number) => Promise<void>;

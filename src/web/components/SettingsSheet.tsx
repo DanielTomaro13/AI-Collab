@@ -420,11 +420,19 @@ export function SettingsSheet({
 
               {pairingOffer && qrDataUrl && (
                 <div className="qr-preview-box">
-                  <img
-                    src={qrDataUrl}
-                    alt="QR code to scan with your phone"
-                    className="qr-preview-img"
-                  />
+                  {/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(pairingOffer.qrUrl) ? (
+                    <span className="option-card-desc" role="status">
+                      Your phone cannot connect yet. First fill in AI_COLLAB_PUBLIC_URL in the file .env
+                      (npm run doctor shows the right line), restart AI-Collab, and make a new code. The
+                      PIN below is for a browser on this Mac.
+                    </span>
+                  ) : (
+                    <img
+                      src={qrDataUrl}
+                      alt="QR code to scan with your phone"
+                      className="qr-preview-img"
+                    />
+                  )}
                   <div className="pin-display">{pairingOffer.pin}</div>
                   <span className="option-card-desc">
                     Works until{' '}

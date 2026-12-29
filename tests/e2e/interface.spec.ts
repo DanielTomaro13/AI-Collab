@@ -98,6 +98,31 @@ test.describe('One conversation at a time', () => {
     await expect(row.locator('.unread-dot')).toHaveCount(0);
     await expect(row.getByText('New', { exact: true })).toHaveCount(0);
   });
+
+  test('the number on the app icon counts conversations, as a notification does', async ({ page, request }) => {
+    await page.addInitScript(() => {
+      const page = window as unknown as { __badge: number };
+      page.__badge = 0;
+      Object.assign(navigator, {
+        setAppBadge: async (n: number) => void (page.__badge = n),
+        clearAppBadge: async () => void (page.__badge = 0),
+      });
+    });
+    const { thread } = (await (await request.post('/api/threads', { data: {} })).json()) as { thread: { id: string } };
+    await request.post(`/api/threads/${thread.id}/runs`, { data: { content: 'Nobody looks at this one' } });
+    const unread = async () => {
+      const { threads } = (await (await request.get('/api/threads')).json()) as {
+        threads: Array<{ id: string; unreadCount: number; activeRunId: string | null }>;
+      };
+      const done = threads.some((t) => t.id === thread.id && t.unreadCount > 0 && !t.activeRunId);
+      return done ? threads.filter((t) => t.unreadCount > 0).length : 0;
+    };
+    await expect.poll(unread).toBeGreaterThan(0);
+    await page.goto('/');
+    const badge = () => page.evaluate(() => (window as unknown as { __badge: number }).__badge);
+    await expect.poll(badge).toBeGreaterThan(0);
+    expect(await badge()).toBe(await unread());
+  });
 });
 
 test.describe('Nothing typed gets lost', () => {

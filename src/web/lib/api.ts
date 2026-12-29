@@ -80,7 +80,7 @@ const SLOW_TIMEOUT_MS = 60_000;
 
 let authLostListener: (() => void) | null = null;
 
-/** Called when the Mac no longer knows this device: it was signed out there, or its time was up. */
+/** Called when the Mac no longer lets this device in: it was signed out there, its time was up, or its account changed. */
 export function onAuthLost(listener: () => void): () => void {
   authLostListener = listener;
   return () => {
@@ -143,6 +143,8 @@ async function apiFetch<T>(
       | (Partial<ApiErrorEnvelope> & { activeRunId?: string; message?: string })
       | null;
     const errObj = env?.error;
+    // The account of this device is not let in any more, for example after it was changed in Tailscale.
+    if (errObj?.reason && !path.startsWith('/api/auth/')) authLostListener?.();
     throw new ApiClientError({
       code: errObj?.code ?? `HTTP_${res.status}`,
       message: errObj?.message ?? env?.message ?? `Request failed (${res.status})`,
