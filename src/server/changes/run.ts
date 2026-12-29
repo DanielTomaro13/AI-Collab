@@ -11,7 +11,7 @@ import { shortList } from './copy.js';
 import { diffText, digestOf } from './lines.js';
 import { buildFollowUp, buildMaterial, canTryAgain } from './material.js';
 import { placeBlocks } from './place.js';
-import { pathProblem, textProblem } from './rules.js';
+import { fileMeant, pathProblem, textProblem } from './rules.js';
 import type { ChangeStore, StoredFile, StoredSet } from './store.js';
 import type {
   Block,
@@ -175,34 +175,49 @@ export class ProjectCopy implements ChangeRun {
     return new CopyTurn(this, o);
   }
 
-  recordCheck({ agent, whole, found, solved }: Parameters<ChangeRun['recordCheck']>[0]): void {
+  fileMeant(written: string): string | null {
+    return this.meant(written, this.waiting());
+  }
+
+  private meant(written: string, changed: readonly StoredFile[]): string | null {
+    const { name, path: folder } = this.project;
+    return fileMeant(written, {
+      changed: changed.map((file) => file.path),
+      inCopy: (file) => this.names.get(keyOf(file)) ?? null,
+      folders: [this.dir, folder, path.basename(folder), name],
+    });
+  }
+
+  recordCheck({ agent, whole, found, solved, foundMore = false }: Parameters<ChangeRun['recordCheck']>[0]): void {
     const { db, store } = this.host;
-    const nameOf = (name: string): string =>
-      keyOf((name.startsWith(`${this.dir}/`) ? name.slice(this.dir.length + 1) : name).replace(/^(?:\.\/)+/, ''));
-    const problems = found.map(({ path: name, problem }) => ({ name: nameOf(name), problem: problem.replace(TURN_MARKS, '').trim() }));
-    const solvedNames = new Set(solved.map(nameOf));
     const read = new Map<string, FileRef>(whole.map((ref) => [keyOf(ref.path), ref]));
     const saved = db.transaction(() => {
       const set = store.openSet(this.threadId);
+      const files = set ? store.files(set.id) : [];
+      const problems = found
+        .map(({ path: name, problem }) => ({ name: this.meant(name, files), problem: problem.replace(TURN_MARKS, '').trim() }))
+        .filter(({ problem }) => problem !== '');
+      const solvedNames = new Set(solved.map((name) => this.meant(name, files)));
+      // Something that belongs to no known file could be in any of them, so no file counts as good.
+      const unplaced = foundMore || problems.some(({ name }) => name === null);
       let any = false;
-      for (const file of set ? store.files(set.id) : []) {
-        const name = keyOf(file.path);
-        const mine = problems.filter((p) => p.name === name && p.problem !== '');
-        const digest = read.get(name)?.digest;
+      for (const file of files) {
+        const mine = problems.filter(({ name }) => name === file.path);
+        const digest = read.get(keyOf(file.path))?.digest;
         // Nobody can say that his own work is good, or a version that he did not get whole.
         const counts = digest !== undefined && file.by.every((by) => by.agent !== agent);
         const next = { ...file, checks: [...file.checks], findings: file.findings.map((f) => ({ ...f })) };
+        const version = digest ?? file.digest;
+        if (unplaced || mine.length > 0) next.checks = next.checks.filter((c) => c.agent !== agent || c.digest !== version);
         for (const { problem } of mine) {
-          const version = digest ?? file.digest;
-          next.checks = next.checks.filter((c) => c.agent !== agent || c.digest !== version);
           const known = next.findings.find((f) => f.agent === agent && f.problem === problem);
           if (known) Object.assign(known, { digest: version, solvedBy: null });
           else next.findings.push({ agent, problem, digest: version, solvedBy: null });
         }
-        if (counts && mine.length === 0 && !next.checks.some((c) => c.agent === agent && c.digest === digest)) {
+        if (counts && !unplaced && mine.length === 0 && !next.checks.some((c) => c.agent === agent && c.digest === digest)) {
           next.checks.push({ agent, digest });
         }
-        if (counts && digest === file.digest && solvedNames.has(name)) {
+        if (counts && digest === file.digest && solvedNames.has(file.path)) {
           // Only what was found in an earlier version can be solved by this one.
           for (const f of next.findings) if (f.digest !== digest) f.solvedBy ??= agent;
         }

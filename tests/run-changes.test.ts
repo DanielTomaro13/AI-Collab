@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { fileMeant } from '../src/server/changes/rules.js';
 import type { ChangedSoFar } from '../src/server/changes/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { addUsage, describeResult, joinTexts, partsOwning, wantedFiles } from '../src/server/orchestrator/run-changes.js';
@@ -72,6 +73,31 @@ it('finds the part that a problem in a file goes back to', () => {
   expect([...partsOwning(['b.js'], files, parts)]).toEqual(['s2']);
   expect([...partsOwning(['c.js'], files, parts)]).toEqual(['s1']);
   expect([...partsOwning(['d.js', 'nowhere.js'], files, parts)]).toEqual([]);
+});
+
+describe('the file that a model means', () => {
+  const meant = (written: string, changed: string[], others: string[] = []) =>
+    fileMeant(written, {
+      changed,
+      inCopy: (name) => [...changed, ...others].find((file) => file === name) ?? null,
+      folders: ['/tmp/copies/run', 'shop'],
+    });
+
+  it('is the one that is written exactly, before any other', () => {
+    expect(meant('a.js:12', ['a.js', 'a.js:12'])).toBe('a.js:12');
+    expect(meant('shop/a.js', ['a.js'], ['shop/a.js'])).toBe('shop/a.js');
+    expect(meant('/tmp/copies/run/src/a.js#L3-L7', ['src/a.js'])).toBe('src/a.js');
+    expect(meant('Src/A.js', ['src/a.js', 'Src/A.js'])).toBe('Src/A.js');
+  });
+
+  it('is found by its name alone only when there is no doubt', () => {
+    expect(meant('index.js', ['src/index.js'])).toBe('src/index.js');
+    expect(meant('index.js', ['src/index.js', 'test/index.js'])).toBeNull();
+    // The problem is in the other file, which nobody changed.
+    expect(meant('index.js', ['src/index.js'], ['index.js'])).toBe('index.js');
+    expect(meant('lib/index.js', ['src/index.js'])).toBeNull();
+    expect(meant('', ['src/index.js'])).toBeNull();
+  });
 });
 
 it('shares parts with files between the agents that may change them', () => {

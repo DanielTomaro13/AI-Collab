@@ -345,6 +345,65 @@ describe('the reviews', () => {
     expect(t.of('converge')[0]!.system).toContain('the folder of the user is still as it was');
   });
 
+  /** The files after a run in which Grok, who read the change of Claude in full, wrote this review. */
+  const reviewed = async (body: Record<string, unknown>, before?: Record<string, unknown>) => {
+    const t = await bootChanges();
+    const thread = t.conversation();
+    t.h.script = script((call) => {
+      if (call.phase !== 'review' || call.agent !== 'grok') return undefined;
+      return review(before && t.of('review', 'grok').length === 1 ? before : body);
+    });
+    const run = await t.start(thread.id, 'collaborate');
+    await t.finish(run.id);
+    const cartNow = () =>
+      t.server.changes.list(thread.id)[0]!.files.find((file) => file.path === 'src/cart.js')!;
+    return { t, run, cartNow };
+  };
+
+  it.each([
+    'src/cart.js:1',
+    'src/cart.js (line 1)',
+    '`src/cart.js`, lines 1-2',
+    'cart.js',
+    'cart.js:1:4',
+    '/src/cart.js',
+    'Corner shop/src/cart.js',
+    'src/Cart.js',
+  ])('find the file that is written as %s', async (path) => {
+    const { t, cartNow } = await reviewed({ files: [{ path, problem: 'PROBLEM_TEXT' }] });
+    expect(cartNow()).toMatchObject({
+      checkedBy: [],
+      findings: [{ agent: 'grok', problem: 'PROBLEM_TEXT', state: 'open' }],
+    });
+    expect(t.of('revision').map(({ agent }) => agent)).toEqual(['claude']);
+  });
+
+  it.each([
+    ['a problem in an unknown file', { files: [{ path: 'src/basket.js', problem: 'P' }] }],
+    ['one problem for two files', { files: [{ path: 'src/cart.js, src/total.js', problem: 'P' }] }],
+    ['a problem without a file', { files: [{ problem: 'The cart is never empty.' }] }],
+    ['a critical gap', { criticalGap: true }],
+    ['a gap', { gaps: ['s1: the cart is never empty'] }],
+    ['a patch', { patchedSections: [{ section: 's1', patch: 'Let the cart be empty.' }] }],
+  ])('do not call a file good next to %s', async (_name, body) => {
+    const { cartNow } = await reviewed(body);
+    expect(cartNow().checkedBy).toEqual([]);
+  });
+
+  it('call a file good when nothing was found, or only something in a file that is as it was', async () => {
+    expect((await reviewed({})).cartNow().checkedBy).toEqual(['grok']);
+    const { cartNow } = await reviewed({ files: [{ path: 'README.md:1', problem: 'It says nothing about the cart.' }] });
+    expect(cartNow()).toMatchObject({ checkedBy: ['grok'], findings: [] });
+  });
+
+  it('no longer call a file good when the same agent finds something the second time', async () => {
+    const { t, run, cartNow } = await reviewed({ gaps: ['The cart is never empty.'] }, {});
+    expect(cartNow().checkedBy).toEqual(['grok']);
+    await t.retry(t.messages(run.id, 'team_review').find((m) => m.agentId === 'grok')!.id);
+    await t.server.engine.waitForIdle();
+    expect(cartNow().checkedBy).toEqual([]);
+  });
+
   it('can say later that a problem is solved', async () => {
     const t = await bootChanges();
     const thread = t.conversation();

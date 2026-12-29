@@ -9,6 +9,7 @@ import {
 } from '../../shared/types.js';
 
 const PlanQuestionSchema = TeamPlanSchema.shape.questions.unwrap().element;
+const FileProblemSchema = TeamReviewSchema.shape.files.unwrap().element;
 
 // =============================================================================
 // Reading: string-aware object scanner with JSON repair
@@ -470,6 +471,8 @@ const FIELD_ALIASES: Record<string, readonly string[]> = {
   dependsOn: ['dependencies'],
   patch: ['content', 'text'],
   patchedSections: ['patches', 'sectionpatches'],
+  path: ['file', 'filename', 'filepath'],
+  problem: ['issue', 'finding', 'description', 'details', 'message', 'comment'],
   top_risk: ['risk'],
   recommended_action: ['recommendation'],
 };
@@ -579,9 +582,10 @@ function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown
 
   const usable: unknown[] = [];
   const max = arrayLimit(schema, 'max_length') ?? Infinity;
-  for (const [index, item] of items.entries()) {
+  for (const [index, entry] of items.entries()) {
     if (usable.length >= max) break;
-    if (isPlaceholder(item)) continue;
+    if (isPlaceholder(entry)) continue;
+    const item = element === FileProblemSchema && typeof entry === 'string' ? { problem: entry } : entry;
     const coerced =
       element instanceof z.ZodObject && isPlainObject(item)
         ? coerceObject(element, item, index)
@@ -648,6 +652,9 @@ function fillDerivable(schema: unknown, result: Record<string, unknown>, index: 
     result.id ??= `option-${index + 1}`;
   } else if (schema === PlanQuestionSchema) {
     result.id ??= `q${index + 1}`;
+  } else if (schema === FileProblemSchema) {
+    // A problem that does not say where it is still counts as one.
+    result.path ??= 'a file';
   } else if (schema === TeamPlanSchema) {
     const subtasks = (result.subtasks ?? []) as Array<{ title: string }>;
     if (subtasks.length === 0) return;

@@ -265,6 +265,26 @@ const ACCEPTED: Array<{ name: string; kind: Tag; body: string; check: (verdict: 
     check: (v) => expect(v).toMatchObject({ patchedSections: [{ section: 'A', patch: 'Fix A' }] }),
   },
   {
+    name: 'review: problems in files that are written in other forms',
+    kind: 'review',
+    body: JSON.stringify({
+      criticalGap: false,
+      files: [
+        { file: 'a.js', issue: 'Tax twice.' },
+        { problem: 'No total.' },
+        'b.js: No price.',
+        { path: 'c.js', problem: '' },
+        'none',
+      ],
+    }),
+    check: (v) =>
+      expect((v as { files: unknown }).files).toEqual([
+        { path: 'a.js', problem: 'Tax twice.' },
+        { path: 'a file', problem: 'No total.' },
+        { path: 'a file', problem: 'b.js: No price.' },
+      ]),
+  },
+  {
     name: 'review: patch holds a code fence with an unbalanced brace',
     kind: 'review',
     body: JSON.stringify({
