@@ -192,6 +192,17 @@ test.describe('Changes that agents suggest', () => {
     await expect(row(page, 'page-10.js')).toBeInViewport();
   });
 
+  test('files that wait below the end of the screen are pointed out', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 560 });
+    await open(page, [file('a.js'), file('b.js')]);
+    const hint = button(page, '2 files to look at');
+    await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
+    await expect(hint).toBeVisible();
+    await hint.click();
+    await expect(button(page, 'Look at the changes')).toBeInViewport();
+    await expect(hint).toHaveCount(0);
+  });
+
   test('works with the keyboard alone', async ({ page }) => {
     const fake = await open(page, [file('a.js'), file('b.js')]);
     await button(page, 'Look at the changes').focus();
