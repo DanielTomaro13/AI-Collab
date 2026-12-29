@@ -144,7 +144,7 @@ const BASE_TEAM_CHANGE_FILES_PROMPT =
   'Change only the files that belong to your subtask, and others only when it cannot be done without that. What teammates that finished before you have changed is in the files already. Outside the blocks, say in a few sentences what you changed and why.';
 
 const BASE_TEAM_CHANGE_REVISION_PROMPT =
-  'Your changes to files are in the files already. Write blocks only for what still has to change, above all for the problems that a review lists for a file of yours, and do not change a file that is right as it is.';
+  'Your changes to files are in the files already, so a file that you wrote new is there now: use CHANGE for it, not NEW. Write blocks only for what still has to change, above all for the problems that a review lists for a file of yours, and do not change a file that is right as it is.';
 
 const BASE_TEAM_CHECK_FILES_PROMPT =
   'Teammates changed files of the project, and the differences come with this message. Check every file that somebody else changed: does it do what the goal asks for, does it fit the other files, does anything break? ' +
