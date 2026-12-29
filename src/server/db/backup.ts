@@ -5,6 +5,8 @@ import type { DatabaseSync } from 'node:sqlite';
 /** How many of the copies made before an upgrade are kept. */
 const KEPT_UPGRADE_COPIES = 3;
 const UPGRADE_COPY_RE = /^before-upgrade-\d+-\d{8}-\d{6}\.db$/;
+/** A copy that is not finished, with the PID of the program that makes it. */
+const UNFINISHED_COPY_RE = /\.db(?:\.restore-tmp)?(?:\.(\d+))?\.partial(?:-journal)?$/;
 /**
  * The search index takes three to four times the size of the texts, and an upgrade writes it twice:
  * first in SQLite's log and then in the file.
@@ -47,7 +49,25 @@ export function ensureBackupsDir(dataDir: string): string {
   const backupsDir = path.join(dataDir, 'backups');
   fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(backupsDir, 0o700);
+  for (const folder of [dataDir, backupsDir]) removeCutOffCopies(folder);
   return backupsDir;
+}
+
+/** Deletes unfinished copies whose program was ended, for example by a power cut. */
+function removeCutOffCopies(folder: string): void {
+  for (const name of fs.readdirSync(folder)) {
+    const unfinished = UNFINISHED_COPY_RE.exec(name);
+    if (unfinished && !isRunning(Number(unfinished[1] ?? 0))) fs.rmSync(path.join(folder, name), { force: true });
+  }
+}
+
+function isRunning(pid: number): boolean {
+  if (pid <= 0) return false;
+  try {
+    return process.kill(pid, 0);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 /**
@@ -59,7 +79,7 @@ export function ensureBackupsDir(dataDir: string): string {
  */
 export function backupDatabase(db: DatabaseSync, destPath: string): number {
   const dest = path.resolve(destPath);
-  const partial = `${dest}.partial`;
+  const partial = `${dest}.${process.pid}.partial`;
   fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
   fs.rmSync(partial, { force: true });
 

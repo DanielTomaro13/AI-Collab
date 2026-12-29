@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeUnreferencedAttachments } from '../src/server/attachments.js';
 import { acquirePidLock, findRunningServer } from '../src/server/boot.js';
+import { ensureBackupsDir } from '../src/server/db/backup.js';
 import { backupDatabase, DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 
@@ -209,6 +210,21 @@ describe('a copy before the database is upgraded', () => {
     const [copy] = listBackups();
     expect(message).toContain(copy);
     open(path.join(backupsDir, copy!), (client) => expect(versions(client)).not.toContain('006_fine.sql'));
+  });
+
+  it('deletes what is left of a copy that was cut off, and nothing of one that is being made', () => {
+    fs.mkdirSync(backupsDir);
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    const left = ['before-upgrade-008-20260101-120000.db.partial', `ai-collab-20260101-120000.db.${gone}.partial`];
+    const kept = ['ai-collab-20260101-120000.db', `ai-collab-20260101-120001.db.${process.pid}.partial`, 'notes.partial'];
+    for (const name of [...left.flatMap((name) => [name, `${name}-journal`]), ...kept]) {
+      fs.writeFileSync(path.join(backupsDir, name), 'x');
+    }
+    const restore = `ai-collab.db.restore-tmp.${gone}.partial`;
+    for (const name of [restore, 'ai-collab.db']) fs.writeFileSync(path.join(dir, name), 'x');
+    ensureBackupsDir(dir);
+    expect(listBackups()).toEqual(kept);
+    expect(fs.readdirSync(dir).sort()).toEqual(['ai-collab.db', 'backups']);
   });
 });
 
