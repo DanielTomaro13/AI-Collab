@@ -151,7 +151,21 @@ test('what is changed afterwards counts only here, and there is a way back', asy
   await expect(note(page)).toContainText('Changed for this conversation');
   expect((await listTeams(page))[0]).toMatchObject({ name: 'Newsletter', agents: NEWSLETTER.agents });
 
+  // Without the list from the Mac nobody knows whether the team is still there.
+  await page.route('**/api/teams', (route) => route.abort());
+  await removeTeams(page);
+  await page.reload();
+  await expect(note(page)).toContainText('The team “Newsletter” stays as you saved it.');
+  await page.unroute('**/api/teams');
+  await page.reload();
+  await expect(note(page)).toContainText('Changed for this conversation.');
+  await expect(note(page)).not.toContainText('stays as you saved it');
   await pill(page).click();
+  const state = modeSheet(page).locator('.team-status [role="status"]');
+  await expect(state).toHaveText('Changed for this conversation.');
+  await modeSheet(page).getByRole('button', { name: 'Change back' }).click();
+  await expect(state).toHaveText('This conversation uses “Newsletter”. The team was deleted, but it stays here.');
+
   await modeSheet(page).getByRole('button', { name: 'Go on without it' }).click();
   await modeSheet(page).getByRole('button', { name: 'Done' }).click();
   await expect(note(page)).toHaveCount(0);

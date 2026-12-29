@@ -2057,6 +2057,8 @@ export function App() {
     workspaceId: choices.workspaceId,
   };
   const teamChanged = teamNow !== null && isChanged(teamNow, setup);
+  const teamDeleted =
+    savedTeams.loaded && !savedTeams.teams.some((team) => team.id === teamNow?.id);
   // Said only once: below for a single agent, and by the last answer when it did without the same one.
   const teamAbsent =
     mentionOverride || intent === 'single'
@@ -3173,6 +3175,7 @@ export function App() {
               <TeamNote
                 name={teamNow.name}
                 changed={teamChanged}
+                deleted={teamDeleted}
                 absent={teamAbsent}
                 onChangeBack={() => applyTeam(teamNow)}
               />
@@ -3276,6 +3279,7 @@ export function App() {
               <TeamStatus
                 team={teamNow}
                 saved={savedTeams.teams.find((team) => team.id === teamNow.id) ?? null}
+                deleted={teamDeleted}
                 changed={teamChanged}
                 onChoose={applyTeam}
                 onLeave={() => changeChoices({ team: null })}
