@@ -118,6 +118,17 @@ describe('access rules', () => {
     expect(projectPathProblem(shop, config, home)).toMatch(/link/);
   });
 
+  it('rejects a folder when one above it becomes a link later', () => {
+    const { config } = server;
+    const shop = path.join(home, 'code/shop');
+    fs.mkdirSync(path.join(home, 'private/shop'), { recursive: true });
+    expect(projectPathProblem(shop, config, home)).toBeNull();
+    fs.renameSync(path.join(home, 'code'), path.join(home, 'before'));
+    fs.symlinkSync(path.join(home, 'private'), path.join(home, 'code'));
+    expect(fs.lstatSync(shop).isDirectory()).toBe(true);
+    expect(projectPathProblem(shop, config, home)).toMatch(/link/);
+  });
+
   it('takes access away mid-run when a limit is lowered or the folder is removed, and never adds any', () => {
     const { repo } = server;
     const project = repo.createProject({ name: 'shop', path: path.join(home, 'code/shop') });
