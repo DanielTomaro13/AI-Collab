@@ -268,16 +268,13 @@ interface SentMessage {
 type ChoicePatch = Partial<ConversationChoices> &
   Partial<Omit<TeamPatch, 'team'>> & { team?: ThreadTeam | null };
 
-const TAILSCALE_HTTPS_ACCESS_HINT =
-  'Open the Tailscale address of your Mac instead: https://<your-mac>.<your-tailnet>.ts.net.';
-
 export function App() {
   // Auth state
   const [authLoading, setAuthLoading] = useState(true);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [pairingInProgress, setPairingInProgress] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
-  const [authAccessError, setAuthAccessError] = useState<string | null>(null);
+  const [authAccessError, setAuthAccessError] = useState<ApiClientError | null>(null);
 
   // Navigation & Theme
   const [activeThreadId, setActiveThreadId] = useState<string | null>(() =>
@@ -744,11 +741,7 @@ export function App() {
       if (err instanceof ApiClientError && err.status === 403) {
         answered = true;
         await shutOut();
-        setAuthAccessError(
-          err.actionHint
-            ? `${TAILSCALE_HTTPS_ACCESS_HINT} ${err.message} — ${err.actionHint}`
-            : `${TAILSCALE_HTTPS_ACCESS_HINT} ${err.message}`
-        );
+        setAuthAccessError(err);
         return;
       }
 
@@ -2836,7 +2829,7 @@ export function App() {
         accessEnded={authStatus?.accessEnded ?? null}
         pairingInProgress={pairingInProgress}
         initialError={pairingError}
-        accessDeniedMessage={authAccessError}
+        accessDenied={authAccessError}
         onRetryAccess={() => {
           void checkAuthAndBootstrap();
         }}

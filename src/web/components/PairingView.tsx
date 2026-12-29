@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiClientError, type AccessEnded } from '../lib/api.js';
-import { ERROR_CODES } from '../../shared/errors.js';
+import { ERROR_CODES, type AccountProblem } from '../../shared/errors.js';
 
 const ENDED: Record<NonNullable<AccessEnded>, { title: string; text: string }> = {
   revoked: {
@@ -13,10 +13,27 @@ const ENDED: Record<NonNullable<AccessEnded>, { title: string; text: string }> =
   },
 };
 
+/** The address is right, but the Tailscale account of this device is not let in. */
+const ACCOUNT: Record<AccountProblem, { title: string; text: string }> = {
+  account_not_allowed: {
+    title: 'This account is not allowed yet',
+    text: 'AI-Collab does not let the Tailscale account of this device in. On your Mac, add the name of the account to the line TAILSCALE_ALLOWED_LOGINS in the file .env, with a comma between two names. Then restart AI-Collab.',
+  },
+  no_account_allowed: {
+    title: 'No account is allowed yet',
+    text: 'On your Mac, write the name of your Tailscale account into the line TAILSCALE_ALLOWED_LOGINS in the file .env. Then restart AI-Collab.',
+  },
+  account_changed: {
+    title: 'This device has changed its account',
+    text: 'It was connected with another Tailscale account. Choose that one again in the Tailscale app here. Or remove this device in AI-Collab on your Mac, under Settings → Phone & Devices, and connect it again.',
+  },
+};
+
 interface PairingViewProps {
   pairingInProgress: boolean;
   initialError: string | null;
-  accessDeniedMessage?: string | null;
+  /** The answer of the server, when it does not let anybody sign in from here. */
+  accessDenied?: ApiClientError | null;
   /** Set on a device that was signed in before. */
   accessEnded?: AccessEnded;
   onPaired: () => void;
@@ -26,7 +43,7 @@ interface PairingViewProps {
 export function PairingView({
   pairingInProgress,
   initialError,
-  accessDeniedMessage = null,
+  accessDenied = null,
   accessEnded = null,
   onPaired,
   onRetryAccess,
@@ -43,7 +60,7 @@ export function PairingView({
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
-  const accessDenied = Boolean(accessDeniedMessage);
+  const account = accessDenied?.reason ? ACCOUNT[accessDenied.reason] : undefined;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,14 +104,20 @@ export function PairingView({
             height={64}
           />
           <h1 id="pairing-title" className="sheet-title">
-            {accessDenied ? 'Open your Tailscale address' : 'Connect this device'}
+            {account
+              ? 'Your Tailscale account'
+              : accessDenied
+                ? 'Open your Tailscale address'
+                : 'Connect this device'}
           </h1>
           <p className="option-card-desc">
-            {accessDenied
-              ? 'This address does not go through Tailscale, so you cannot sign in here.'
-              : pairingInProgress
-                ? 'Checking the code…'
-                : 'Scan the QR code on your Mac, or type in the 6-digit PIN it shows.'}
+            {account
+              ? 'The address is right, but this device cannot connect yet.'
+              : accessDenied
+                ? 'This address does not go through Tailscale, so you cannot sign in here.'
+                : pairingInProgress
+                  ? 'Checking the code…'
+                  : 'Scan the QR code on your Mac, or type in the 6-digit PIN it shows.'}
           </p>
         </div>
 
@@ -107,8 +130,11 @@ export function PairingView({
 
         {accessDenied && (
           <div className="error-box" role="alert">
-            <span className="error-box-title">Wrong address</span>
-            <span>{accessDeniedMessage}</span>
+            <span className="error-box-title">{account?.title ?? 'Wrong address'}</span>
+            <span>
+              {account?.text ??
+                `Open the Tailscale address of your Mac instead: https://<your-mac>.<your-tailnet>.ts.net. ${accessDenied.message}`}
+            </span>
           </div>
         )}
 
@@ -165,7 +191,12 @@ export function PairingView({
         )}
 
         <p className="option-card-desc">
-          {accessDenied ? (
+          {account ? (
+            <>
+              The Tailscale app shows the account of this device. On the Mac,{' '}
+              <code>npm run doctor</code> checks the line in .env.
+            </>
+          ) : accessDenied ? (
             <>
               On your phone or Mac, open{' '}
               <code>https://&lt;your-mac&gt;.&lt;your-tailnet&gt;.ts.net</code> after running{' '}

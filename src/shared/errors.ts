@@ -46,6 +46,9 @@ export const ERROR_CODES = {
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 
+/** What is wrong with the Tailscale account of a device whose address is right. */
+export type AccountProblem = 'account_not_allowed' | 'no_account_allowed' | 'account_changed';
+
 export interface ApiErrorEnvelope {
   error: {
     code: ErrorCode;
@@ -56,6 +59,7 @@ export interface ApiErrorEnvelope {
     resetsAtMs?: number;
     /** The files that are in the way. */
     files?: FileProblem[];
+    reason?: AccountProblem;
   };
 }
 
@@ -67,6 +71,7 @@ export class AppError extends Error {
   readonly actionHint?: string;
   readonly resetsAtMs?: number;
   readonly files?: FileProblem[];
+  readonly reason?: AccountProblem;
 
   constructor(opts: {
     code: ErrorCode;
@@ -77,6 +82,7 @@ export class AppError extends Error {
     actionHint?: string;
     resetsAtMs?: number;
     files?: FileProblem[];
+    reason?: AccountProblem;
   }) {
     super(opts.message);
     this.name = 'AppError';
@@ -87,6 +93,7 @@ export class AppError extends Error {
     this.actionHint = opts.actionHint;
     this.resetsAtMs = opts.resetsAtMs;
     this.files = opts.files;
+    this.reason = opts.reason;
   }
 
   toEnvelope(): ApiErrorEnvelope {
@@ -99,6 +106,7 @@ export class AppError extends Error {
         ...(this.actionHint ? { actionHint: this.actionHint } : {}),
         ...(this.resetsAtMs ? { resetsAtMs: this.resetsAtMs } : {}),
         ...(this.files ? { files: this.files } : {}),
+        ...(this.reason ? { reason: this.reason } : {}),
       },
     };
   }

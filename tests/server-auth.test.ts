@@ -37,6 +37,7 @@ interface Reply {
   headers: http.IncomingHttpHeaders;
   text: string;
   code: string | undefined;
+  reason: string | undefined;
 }
 
 async function boot(env: Record<string, string> = {}): Promise<RunningServer> {
@@ -81,13 +82,13 @@ function send(
       res.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));
       res.on('end', () => {
         req.destroy();
-        let code: string | undefined;
+        let error: { code?: string; reason?: string } | undefined;
         try {
-          code = (JSON.parse(text) as { error?: { code?: string } }).error?.code;
+          error = (JSON.parse(text) as { error?: typeof error }).error;
         } catch {
           // Not every answer is JSON
         }
-        resolve({ status: res.statusCode ?? 0, headers: res.headers, text, code });
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, text, code: error?.code, reason: error?.reason });
       });
     });
     req.on('error', reject);
@@ -184,6 +185,24 @@ describe('the paired device', () => {
     odd.config.tailscaleAllowedLogins.push(`${ALICE}, ${BOB}`);
     const headers = { ...viaTailscale([ALICE, BOB]), cookie: device(odd, { login: null }).cookie };
     expect(await send(odd, 'GET', '/api/threads', headers)).toMatchObject({ status: 403 });
+  });
+
+  it('hears whether its account or its address is the problem, and never which account is right', async () => {
+    const status = (to: RunningServer, headers: Headers) => send(to, 'GET', '/api/auth/status', headers);
+    const replies = [
+      await status(server, viaTailscale('eve@example.com')),
+      await status(await boot({ TAILSCALE_ALLOWED_LOGINS: '' }), viaTailscale('eve@example.com')),
+      await status(server, { ...viaTailscale(BOB), cookie: device(server).cookie }),
+      await status(server, { host: HOST }),
+    ];
+    expect(replies.map((reply) => reply.reason)).toEqual(['account_not_allowed', 'no_account_allowed', 'account_changed', undefined]);
+    for (const { status: code, text } of replies) {
+      expect(code).toBe(403);
+      expect(text).not.toContain('@');
+    }
+    expect((await send(server, 'POST', '/api/auth/pair', { ...viaTailscale('eve@example.com'), 'content-type': 'application/json' }, '{}')).reason).toBe(
+      'account_not_allowed',
+    );
   });
 
   it('is told apart by capital letters in a login only', async () => {

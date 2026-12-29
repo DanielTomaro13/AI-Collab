@@ -68,6 +68,39 @@ test('the QR code works once, and revoking signs out a phone that is in use', as
   await expect(composer(page)).toHaveValue('');
 });
 
+test('a device whose Tailscale account is not let in hears that, and not that its address is wrong', async ({ page }) => {
+  const problem = page.getByRole('alert');
+  // The server of this test lets no account in yet.
+  await page.setExtraHTTPHeaders({ 'Tailscale-User-Login': 'owner@example.invalid' });
+  await page.goto(server.url);
+  await expect(problem).toContainText('No account is allowed yet');
+  await expect(problem).toContainText('TAILSCALE_ALLOWED_LOGINS');
+  await expect(page.getByText('Wrong address')).toHaveCount(0);
+
+  const answer = (reason?: string) =>
+    page.route('**/api/auth/status', (route) =>
+      route.fulfill({
+        status: 403,
+        json: { error: { code: 'TAILSCALE_USER_DENIED', message: 'Not authorized.', retryable: false, reason } },
+      }),
+    );
+  for (const [reason, title] of [
+    ['account_not_allowed', 'This account is not allowed yet'],
+    ['account_changed', 'This device has changed its account'],
+    [undefined, 'Wrong address'],
+    ['one_from_a_newer_server', 'Wrong address'],
+  ] as const) {
+    await answer(reason);
+    await page.getByRole('button', { name: 'Retry connection' }).click();
+    await expect(problem).toContainText(title);
+  }
+
+  await page.unroute('**/api/auth/status');
+  await page.setExtraHTTPHeaders({});
+  await page.getByRole('button', { name: 'Retry connection' }).click();
+  await expect(signIn(page)).toBeVisible();
+});
+
 test.describe('Notifications', () => {
   test.use({ serviceWorkers: 'allow' });
 
