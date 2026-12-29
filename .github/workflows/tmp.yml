@@ -1,0 +1,47 @@
+name: Older Macs (temporary)
+
+on:
+  push:
+    branches: ["claude/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [unit, programs, browser-1, browser-2]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.part == 'programs' && '25.x' || '22.16.0' }}
+          cache: "npm"
+      - run: npm ci
+      - if: matrix.part == 'unit'
+        run: npm test
+      - if: matrix.part == 'programs'
+        run: |
+          npm install --global @anthropic-ai/claude-code @xai-official/grok @openai/codex
+          AI_COLLAB_REAL_CLAUDE="$(command -v claude)" AI_COLLAB_REAL_GROK="$(command -v grok)" AI_COLLAB_REAL_CODEX="$(command -v codex)" npx vitest run tests/real-clis.test.ts
+      - if: ${{ !cancelled() && matrix.part == 'programs' }}
+        run: |
+          brew install --cask antigravity-cli
+          AI_COLLAB_REAL_AGY="$(command -v agy)" npx vitest run tests/real-agy.test.ts
+      - if: ${{ !cancelled() && matrix.part == 'programs' }}
+        run: AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run tests/real-agy.test.ts
+      - if: startsWith(matrix.part, 'browser')
+        run: npm run build && npx playwright install webkit
+      - if: startsWith(matrix.part, 'browser')
+        run: npx playwright test --project "iPhone 15 (WebKit)" --shard "${PART#browser-}/2"
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
+          PART: ${{ matrix.part }}
