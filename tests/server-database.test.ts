@@ -213,6 +213,20 @@ describe('a copy before the database is upgraded', () => {
     open(path.join(backupsDir, copy!), (client) => expect(versions(client)).not.toContain('006_fine.sql'));
   });
 
+  it('undoes a step that stops halfway, so that the next start can finish the upgrade', () => {
+    createVersion5();
+    const step = 'ALTER TABLE threads ADD COLUMN extra INTEGER NOT NULL DEFAULT 7;\n';
+    const stops = migrationsUpTo5({ '006_two_parts.sql': `${step}SELECT nothing;` });
+    expect(() => new DbClient(dbPath, { migrationsDir: stops })).toThrow(/006_two_parts\.sql/);
+    open(dbPath, (client) => expect(client.get('SELECT * FROM threads')).not.toHaveProperty('extra'));
+
+    const works = migrationsUpTo5({ '006_two_parts.sql': step });
+    const client = new DbClient(dbPath, { migrationsDir: works });
+    expect(client.all('SELECT extra FROM threads')).toEqual([{ extra: 7 }]);
+    expect(versions(client)).toContain('006_two_parts.sql');
+    client.close();
+  });
+
   it('waits its turn when another program upgrades the same database', () => {
     createVersion5();
     open(dbPath, (other) => {
