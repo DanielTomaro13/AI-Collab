@@ -385,4 +385,27 @@ describe('retry in the other modes', () => {
       'https://example.com/grok',
     ]);
   });
+
+  it.each([
+    ['interrupted', 'completed'],
+    ['aborted', 'completed'],
+    ['failed', 'completed_degraded'],
+  ] as const)('a moderator answer ends a run that was %s', async (before, after) => {
+    const t = await bootEngine();
+    const { id } = await t.finish((await t.start(t.openThread().id, 'council')).id);
+    t.server.repo.updateRunStatus(id, before, { errorMessage: 'cut off' });
+    await t.retry(last(t, id, 'critique', 'grok').id);
+    expect(t.server.repo.getRun(id)!.status).toBe(before);
+    await t.retry(last(t, id, 'synthesis').id);
+    expect(t.server.repo.getRun(id)).toMatchObject({ status: after, errorMessage: null });
+    expect(completions(t, id).at(-1)).toMatchObject({ status: after, consensus: 'majority' });
+  });
+
+  it('the answer of the only agent ends a run that a restart cut off', async () => {
+    const t = await bootEngine();
+    const { id } = await t.finish((await t.start(t.openThread().id, 'parallel', { selectedAgents: ['claude'] })).id);
+    t.server.repo.updateRunStatus(id, 'interrupted', { errorMessage: 'cut off' });
+    await t.retry(last(t, id, 'reply').id);
+    expect(t.server.repo.getRun(id)).toMatchObject({ status: 'completed', errorMessage: null });
+  });
 });

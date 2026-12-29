@@ -1679,7 +1679,7 @@ export class OrchestrationEngine {
             standIns: !opts?.forceApiFallback,
           });
 
-          if (outcome.ok && (run.status === 'completed_degraded' || run.status === 'failed')) {
+          if (outcome.ok && (run.status === 'completed_degraded' || endedEarly(run.status))) {
             // One answer is enough for a run that had none; a whole run needs one from every agent
             if (run.mode === 'parallel') {
               const msgs = this.repo.listMessagesByRun(run.id);
@@ -7099,6 +7099,12 @@ export class OrchestrationEngine {
         attachments,
         verdictSchema: SynthesisVerdictSchema,
         transformVerdict: (verdict) => withDecisionId(verdict as SynthesisVerdict),
+        ...(round ? { round } : {}),
+        finished: async (outcome) => {
+          if (!outcome.ok || !endedEarly(run.status)) return;
+          const status = run.status === 'failed' ? 'completed_degraded' : 'completed';
+          await this.finishRetriedRun(run, round, outcome, status, copy);
+        },
       };
     }
 
@@ -7482,7 +7488,7 @@ export class OrchestrationEngine {
       });
     }
     const verdict = outcome.parsedVerdict as SynthesisVerdict | null;
-    this.recordFinalAnswer(ref, { ...outcome, parsedVerdict: verdict });
+    if (run.mode === 'collaborate') this.recordFinalAnswer(ref, { ...outcome, parsedVerdict: verdict });
     this.repo.updateRunStatus(run.id, status, { errorCode: null, errorMessage: null });
     const facts = {
       status,
