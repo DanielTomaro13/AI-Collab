@@ -152,7 +152,11 @@ const BASE_TEAM_CHECK_FILES_PROMPT =
   'List a file in "solvedFiles" when a problem that was found in it earlier is solved in the version you were sent. Leave both out when there is nothing to say, and never claim that you ran or tested anything.';
 
 const BASE_TEAM_CHANGED_FILES_RULE =
-  'Teammates suggested changes to files of the project. You change no files yourself. The user looks at every file and decides, so say in a few plain sentences what the changes do together and which problems are still open, do not repeat their text, and never say that something is changed, saved, or tested.';
+  'Teammates suggested changes to files of the project, and these changes are what the team delivers. You change no files yourself. ' +
+  'The files that you can read have the changes in them already, but the folder of the user is still as it was: the user looks at every file and then applies it or not. ' +
+  'So keep the answer short. Say in a few plain sentences, for somebody who may not be a programmer, what the suggested changes do together, and then which problems are still open in them. ' +
+  'Do not repeat their text, leave out problems that were solved on the way, and never say that something is changed, saved, or tested, or that it is on the disk. ' +
+  'Before anything else can be tried, the user has to look at the changes and apply them.';
 
 const BASE_TEAM_SUBTASK_PROMPT =
   'You are a specialist on a collaborative team. Complete ONLY your assigned subtask. Do not rewrite teammates\' work or answer the entire original problem. Use the fenced work plan and your subtask as the scope boundary.';

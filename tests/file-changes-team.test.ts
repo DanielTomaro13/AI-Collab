@@ -246,6 +246,7 @@ describe('the reviews', () => {
     expect(t.service.waiting(thread.id).get('src/cart.js')!.findings).toHaveLength(1);
     expect(t.of('converge')[0]!.prompt).toContain('PROBLEM_TEXT');
     expect(t.of('converge')[0]!.system).toContain('never say that something is changed, saved, or tested');
+    expect(t.of('converge')[0]!.system).toContain('the folder of the user is still as it was');
   });
 
   it('can say later that a problem is solved', async () => {
