@@ -293,9 +293,10 @@ describe('the one project folder of a turn', () => {
       '.env', '.env.local', 'api/.env.production', 'server.pem', 'certs/site.key', 'id_rsa', 'keys/id_ed25519.pub',
       'deploy/production.env', 'AuthKey.p8', 'login.ppk', 'app/release.jks', 'release.keystore', 'all.kdbx',
       '.git/config', 'vendor/x/.git/config', '.npmrc', '.netrc', 'credentials.json', '.aws/credentials', '.ssh/known_hosts',
+      'serviceAccountKey.json', 'shop-firebase-adminsdk-x1.json', 'google-credentials.json', 'aws_credentials',
     ];
     expect(secrets.filter((name) => canRead(`${projectDir}/${name}`, params))).toEqual([]);
-    const ordinary = ['.git/HEAD', '.gitignore', 'src/environment.ts', 'docs/keys.md', 'src/credentials.ts', 'package.json'];
+    const ordinary = ['.git/HEAD', '.gitignore', 'src/environment.ts', 'docs/keys.md', 'src/credentials.ts', 'package.json', 'locales/en/auth.json', 'credentials.json.example'];
     expect(ordinary.filter((name) => !canRead(`${projectDir}/${name}`, params))).toEqual([]);
   });
 
