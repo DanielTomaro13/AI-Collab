@@ -75,6 +75,15 @@ export function checkService(service: Service | null, answers: boolean): Service
       detail: `If this stays, look at the end of ${ERROR_LOG}.`,
     };
   }
+  // What macOS says (EX_CONFIG) when it finds no program to start. Then nothing is in the log.
+  if (service.lastExitCode === '78') {
+    return {
+      name,
+      status: 'fail',
+      summary: 'macOS cannot start AI-Collab. Node.js or the folder of AI-Collab is no longer where it was',
+      detail: 'Run: ./scripts/install-launchd.sh',
+    };
+  }
   return {
     name,
     status: 'fail',

@@ -522,12 +522,22 @@ function formatTable(checks: DoctorCheck[]): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** An address that the server refuses must not keep this check from showing the right one. */
+function readConfig(): { config: AppConfig; badAddress: boolean } {
+  try {
+    return { config: loadConfig(), badAddress: false };
+  } catch (err) {
+    if (!(err instanceof Error) || !err.message.includes('AI_COLLAB_PUBLIC_URL')) throw err;
+    return { config: loadConfig({ AI_COLLAB_PUBLIC_URL: '' }), badAddress: true };
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const asJson = argv.includes('--json');
   const redact = argv.includes('--redact');
 
-  const config = loadConfig();
+  const { config, badAddress } = readConfig();
   const checks: DoctorCheck[] = [];
 
   checks.push(await checkNodeAndSqlite());
@@ -551,6 +561,11 @@ async function main(): Promise<void> {
   checks.push(checkFolders(config, { hideNames: redact }));
   if (process.platform === 'darwin') checks.push(checkService(service, answers));
   checks.push(...(await checkTailscale(config, (binary, args) => runCommandSafe(binary, args, TAILSCALE_ENV))));
+  const address = checks.find((check) => check.name === '.env AI_COLLAB_PUBLIC_URL');
+  if (badAddress && address) {
+    address.status = 'fail';
+    address.summary = 'is not an address with https:// at its beginning, so AI-Collab cannot start with it';
+  }
 
   // Costs model calls, so only when asked for.
   if (argv.includes('--check-access')) {

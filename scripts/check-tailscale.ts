@@ -122,12 +122,21 @@ interface MacInTailscale {
   /** Its full name, such as your-mac.your-tailnet.ts.net. */
   name: string | null;
   login: string | null;
+  /** Its own address in Tailscale. */
+  ip: string | null;
+}
+
+const NOT_KNOWN: MacInTailscale = { problem: null, name: null, login: null, ip: null };
+
+function loginOf(user: unknown): string | null {
+  const login = asObject(user).LoginName;
+  return typeof login === 'string' && login.includes('@') ? login.toLowerCase() : null;
 }
 
 /** Reads `tailscale status --json`. Its form may change, so what is not there counts as not known. */
 export function readStatus(result: CommandResult): MacInTailscale {
   const json = result.ok ? parseJson(result.stdout) : null;
-  if (!json) return { problem: null, name: null, login: null };
+  if (!json) return NOT_KNOWN;
   const problems: Record<string, string> = {
     Stopped: 'is switched off',
     NeedsLogin: 'is not signed in',
@@ -137,11 +146,12 @@ export function readStatus(result: CommandResult): MacInTailscale {
   const name = typeof self.DNSName === 'string' ? self.DNSName.replace(/\.$/, '').toLowerCase() : '';
   // The numbers can be longer than JavaScript keeps exactly, so both sides are read the same way.
   const user = Object.entries(asObject(json.User)).find(([id]) => Number(id) === Number(self.UserID))?.[1];
-  const login = asObject(user).LoginName;
+  const ip: unknown = Array.isArray(self.TailscaleIPs) ? self.TailscaleIPs[0] : null;
   return {
     problem: problems[String(json.BackendState)] ?? null,
     name: name.includes('.') ? name : null,
-    login: typeof login === 'string' && login.includes('@') ? login.toLowerCase() : null,
+    login: loginOf(user),
+    ip: typeof ip === 'string' ? ip : null,
   };
 }
 
@@ -173,6 +183,12 @@ function checkFunnel(addresses: Address[], command: string, ourPort: number): Ta
   };
 }
 
+/** Where AI-Collab can be opened beside other apps. */
+function freePort(addresses: Address[]): number {
+  const taken = new Set(addresses.filter((address) => !address.isOurs).map((address) => address.port));
+  return [443, 8443, 10_000].find((candidate) => !taken.has(candidate)) ?? 443;
+}
+
 function checkServe(addresses: Address[], mac: MacInTailscale, command: string, ourPort: number): TailscaleCheck {
   const name = 'Tailscale Serve';
   const ours = addresses.filter((address) => address.isOurs);
@@ -181,8 +197,7 @@ function checkServe(addresses: Address[], mac: MacInTailscale, command: string, 
     const address = `https://${here.host}${here.port === 443 ? '' : `:${here.port}`}`;
     return { name, status: 'pass', summary: `AI-Collab is open to your own devices at ${address}` };
   }
-  const taken = new Set(addresses.filter((address) => !address.isOurs).map((address) => address.port));
-  const port = [443, 8443, 10_000].find((candidate) => !taken.has(candidate)) ?? 443;
+  const port = freePort(addresses);
   return {
     name,
     status: 'warn',
@@ -209,7 +224,8 @@ export function checkEnvLines(config: AppConfig, mac: MacInTailscale, addresses:
   const open = addresses.filter((address) => address.isOurs && (!mac.name || address.host === mac.name));
   const ours = open.find((address) => address.port === urlPort) ?? open[0];
   const name = mac.name ?? ours?.host ?? null;
-  const port = ours?.port ?? urlPort;
+  // Without an address yet, the lines name the port that checkServe suggests.
+  const port = ours?.port ?? (url?.port ? urlPort : freePort(addresses));
   const host = name === null ? null : `${name}${port === 443 ? '' : `:${port}`}`;
   const line = (key: string, problem: string | null, right: string | null, known: boolean): TailscaleCheck =>
     problem === null
@@ -286,7 +302,7 @@ export async function checkTailscale(
         summary: 'The command tailscale was not found. Without it your phone cannot connect.',
         detail: 'Install Tailscale from https://tailscale.com/download and sign in. Then run this again.',
       },
-      ...checkEnvLines(config, { problem: null, name: null, login: null }, []),
+      ...checkEnvLines(config, NOT_KNOWN, []),
     ];
   }
 
@@ -296,6 +312,11 @@ export async function checkTailscale(
     run(binary, ['serve', 'status', '--json']),
   ]);
   const mac = readStatus(status);
+  if (mac.login === null && mac.ip !== null) {
+    // Before version 1.100 the status names the account only together with all other devices.
+    const whois = await run(binary, ['whois', '--json', mac.ip]);
+    mac.login = whois.ok ? loginOf(parseJson(whois.stdout)?.UserProfile) : null;
+  }
   const json = asJson.ok ? parseJson(asJson.stdout) : null;
   const asText = json ? null : await run(binary, ['serve', 'status']);
   const addresses = json

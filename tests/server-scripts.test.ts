@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NO_ENV_FILE } from './no-env-file.js';
 import { parseEnvFile } from '../src/server/config.js';
 
 let root: string;
@@ -64,6 +65,24 @@ it('install-launchd.sh creates the sandbox folder in the home folder', () => {
   });
   expect(fs.readdirSync(path.join(root, 'home'))).toEqual(['.local']);
   expect(fs.existsSync(path.join(root, 'home/.local/state/box'))).toBe(true);
+});
+
+it('doctor shows the right lines also when the address in .env cannot be read', () => {
+  const { status, stdout } = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/doctor.ts', '--json'], {
+    env: {
+      ...NO_ENV_FILE,
+      PATH: path.join(root, 'none'),
+      HOME: path.join(root, 'home'),
+      AI_COLLAB_DATA_DIR: path.join(root, 'data'),
+      AI_COLLAB_PUBLIC_URL: 'https://<your-mac>.<your-tailnet>.ts.net',
+      AI_COLLAB_DEFAULT_TRANSPORT: 'mock',
+    },
+    encoding: 'utf8',
+  });
+  expect(status).toBe(1);
+  const checks = (JSON.parse(stdout) as { checks: Array<{ name: string; status: string }> }).checks;
+  expect(checks.filter((check) => check.status === 'fail').map((check) => check.name)).toEqual(['.env AI_COLLAB_PUBLIC_URL']);
+  expect(checks.map((check) => check.name)).toContain('.env TAILSCALE_ALLOWED_LOGINS');
 });
 
 /** The scripts in a folder whose name has a space, with stand-ins for what belongs to macOS. */

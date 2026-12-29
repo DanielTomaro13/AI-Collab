@@ -32,11 +32,12 @@ const STATUS = {
 };
 
 /** The answers of the command line. Without `json` it is a version that does not know --json here. */
-function tailscale(answers: { status?: object | CommandResult; json?: unknown; text?: string | CommandResult }) {
+function tailscale(answers: { status?: object | CommandResult; json?: unknown; text?: string | CommandResult; whois?: object }) {
   const result = (value: unknown) =>
     value && typeof value === 'object' && 'ok' in value ? (value as CommandResult) : said(JSON.stringify(value));
   return async (_binary: string, args: string[]): Promise<CommandResult> => {
     if (args[0] === 'status') return result(answers.status ?? STATUS);
+    if (args[0] === 'whois') return answers.whois && args[2] === '100.64.0.1' ? result(answers.whois) : failed('peer not found');
     if (args.includes('--json')) return 'json' in answers ? result(answers.json) : failed('flag provided but not defined: -json');
     return typeof answers.text === 'string' ? said(answers.text) : (answers.text ?? failed('no'));
   };
@@ -108,6 +109,16 @@ describe('doctor: Tailscale', () => {
     expect(serve.detail).toContain(`tailscale serve --bg --https=${port} ${OURS}`);
   });
 
+  it.each([
+    ['are empty', { publicUrl: null, allowedHosts: [] }],
+    ['have no port', {}],
+  ])('names the lines for .env with the port that is free, when another app has 443 and they %s', async (_how, lines) => {
+    const checks = await check({ json: { Web: web(`${MAC}:443`, 'http://127.0.0.1:3000') } }, lines);
+    expect(checks['Tailscale Serve']!.detail).toContain('--https=8443');
+    expect(checks['.env ALLOWED_HOSTS']).toMatchObject({ status: 'warn', detail: `Right for this Mac: ALLOWED_HOSTS=${MAC}:8443` });
+    expect(checks['.env AI_COLLAB_PUBLIC_URL']).toMatchObject({ status: 'warn', detail: expect.stringContaining(`=https://${MAC}:8443\n`) });
+  });
+
   it('notices an address under an old name of this Mac, and one without https', async () => {
     const old = await check({ json: { Web: web('example.ts.net:443', OURS) } });
     expect(old['Tailscale Serve']).toMatchObject({ status: 'warn', summary: expect.stringContaining('another name') });
@@ -168,6 +179,16 @@ describe('doctor: Tailscale', () => {
     expect(checks['.env AI_COLLAB_PUBLIC_URL']!.detail).toMatch(new RegExp(`AI_COLLAB_PUBLIC_URL=https://${MAC}\n`));
   });
 
+  it('asks for the account of this Mac when an older Tailscale leaves it out of its status', async () => {
+    const status = { BackendState: 'Running', Self: { DNSName: `${MAC}.`, UserID: 1, TailscaleIPs: ['100.64.0.1', 'fd7a::1'] }, User: null };
+    const whois = { Node: { Name: `${MAC}.` }, UserProfile: { LoginName: 'Owner@Example.invalid' } };
+    const line = '.env TAILSCALE_ALLOWED_LOGINS';
+    expect((await check({ status, whois, json: privately }))[line]).toMatchObject({ status: 'pass', summary: 'fits this Mac' });
+    const other = await check({ status, whois, json: privately }, { tailscaleAllowedLogins: ['other@example.invalid'] });
+    expect(other[line]).toMatchObject({ status: 'warn', detail: expect.stringContaining(`TAILSCALE_ALLOWED_LOGINS=${OWNER}`) });
+    expect((await check({ status, json: privately }))[line]!.summary).toBe('filled in');
+  });
+
   it('accepts a second account, and a name that the public address covers', async () => {
     const checks = await check({ json: privately }, { allowedHosts: [], tailscaleAllowedLogins: ['second@example.invalid', OWNER] });
     expect(Object.values(checks).every((one) => one.status === 'pass')).toBe(true);
@@ -197,6 +218,7 @@ describe('doctor: the service', () => {
     ['was just restarted', service({ state: 'spawn scheduled' }), false, 'warn', 'is starting'],
     ['was just restarted for the second time', service({ state: 'spawn scheduled', lastExitCode: '0' }), false, 'warn', 'is starting'],
     ['starts again and again', service({ state: 'spawn scheduled', lastExitCode: '1' }), false, 'fail', 'ended with code 1'],
+    ['no longer finds Node.js', service({ state: 'spawn scheduled', lastExitCode: '78' }), false, 'fail', 'no longer where it was Run: ./scripts/install-launchd.sh'],
   ] as const)('says what is wrong when it %s', (_how, found, answers, status, words) => {
     const result = checkService(found, answers);
     expect(result.status).toBe(status);
