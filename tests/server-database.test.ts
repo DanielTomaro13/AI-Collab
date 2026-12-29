@@ -9,6 +9,7 @@ import { acquirePidLock, findRunningServer } from '../src/server/boot.js';
 import { ensureBackupsDir } from '../src/server/db/backup.js';
 import { backupDatabase, DbClient, runMigrations } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 const MIGRATIONS = path.resolve('src/server/db/migrations');
 const TITLE = 'Trip to Oslo';
@@ -284,7 +285,7 @@ function script(name: string, args: string[], env: Record<string, string> = {}) 
     ['--disable-warning=ExperimentalWarning', '--import', 'tsx', `scripts/${name}.ts`, ...args],
     {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH ?? '', HOME: dir, TMPDIR: dir, PORT: '0', AI_COLLAB_DATA_DIR: dir, ...env },
+      env: { ...NO_ENV_FILE, PATH: process.env.PATH ?? '', HOME: dir, TMPDIR: dir, PORT: '0', AI_COLLAB_DATA_DIR: dir, ...env },
     },
   );
   return { status: res.status, out: res.stdout, err: res.stderr };

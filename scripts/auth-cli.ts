@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import { isStrictlyLoopbackHost } from '../src/server/security/auth.js';
 
 const PAIRING_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const PAIRING_MAX_ATTEMPTS = 5;
@@ -49,13 +50,18 @@ async function cmdPair(repo: Repository, baseUrl: string): Promise<void> {
   });
 
   const pairUrl = `${baseUrl}/#token=${rawQrToken}`;
-  const asciiQr = await QRCode.toString(pairUrl, { type: 'terminal', small: true });
   const expiresIso = new Date(expiresAt).toISOString();
 
   process.stdout.write('\nAI-Collab Device Pairing\n');
   process.stdout.write('============================================================\n');
-  process.stdout.write('Scan this QR code on your phone (over Tailscale HTTPS):\n\n');
-  process.stdout.write(`${asciiQr}\n`);
+  if (isStrictlyLoopbackHost(new URL(baseUrl).host)) {
+    process.stdout.write('Your phone cannot open this address. It works only on this Mac.\n');
+    process.stdout.write('Fill in AI_COLLAB_PUBLIC_URL in .env (npm run doctor shows the right line), restart\n');
+    process.stdout.write('AI-Collab, and run this again.\n\n');
+  } else {
+    process.stdout.write('Scan this QR code on your phone (over Tailscale HTTPS):\n\n');
+    process.stdout.write(`${await QRCode.toString(pairUrl, { type: 'terminal', small: true })}\n`);
+  }
   process.stdout.write(`Pairing URL : ${pairUrl}\n`);
   process.stdout.write(`6-Digit PIN : ${rawPin.slice(0, 3)} ${rawPin.slice(3)}\n`);
   process.stdout.write(`Expires At  : ${expiresIso} (5 minutes)\n`);

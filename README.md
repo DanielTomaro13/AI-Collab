@@ -50,7 +50,7 @@ You need:
 | Grok | `grok` | `npm run grok:login` |
 | ChatGPT (optional) | `codex` | `npm run codex:login` |
 
-Grok and ChatGPT get a sign-in of their own for AI-Collab, so run those two in the AI-Collab folder after step 1.
+Each step can be done again at any time; nothing is lost by that.
 
 **1. Get the app and its settings file.**
 
@@ -60,7 +60,11 @@ cd AI-Collab
 ./scripts/setup.sh
 ```
 
-**2. Say who may use it.** Open the file `.env` in the AI-Collab folder and fill in these three lines. `tailscale status --self` shows the name of your Mac; the first line takes the email address of your Tailscale account.
+It ends with **Setup complete!**. A `WARN` before that is fine: it names a step that is still to come. If it stops with `ERROR`, the line says why, for example that Node.js is too old. Put that right and run the last line again.
+
+Now sign in to your agents with the commands from the table. Grok and ChatGPT get a sign-in of their own for AI-Collab, so run those two in the AI-Collab folder.
+
+**2. Say who may use it.** Three lines in the file `.env` need your values. `npm run doctor` shows the right ones for your Mac, next to **.env** at the end. `open -e .env` opens the file.
 
 ```dotenv
 TAILSCALE_ALLOWED_LOGINS=owner@example.invalid
@@ -68,11 +72,15 @@ ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net
 AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net
 ```
 
+The first line is the name of your Tailscale account, usually your email address. If it shows no values, open the Tailscale app, sign in, and run it again. Or `tailscale whois $(tailscale ip -4)` shows both names.
+
 **3. Install it as a service.** It then starts by itself when you log in to the Mac.
 
 ```bash
 npm run deploy:mac
 ```
+
+It ends with **AI-Collab is running.** and the next steps. If it says that AI-Collab could not start, the reason stands right below. Put it right and run the same line again.
 
 **4. Open it to your own devices** (never use `tailscale funnel`, which opens it to the whole internet):
 
@@ -80,19 +88,31 @@ npm run deploy:mac
 tailscale serve --bg http://127.0.0.1:8787
 ```
 
-**5. Check everything.** This names what is missing and how to fix it.
+It shows your `https://` address. If something else happens:
+
+- **"command not found":** write `/Applications/Tailscale.app/Contents/MacOS/Tailscale` in place of `tailscale`. Or [switch the command on](docs/phone-tailscale-setup.md#1-prepare-tailscale) in the Tailscale app.
+- **A link that asks you to enable something:** open it, allow HTTPS, and run the line again.
+- **Another app already uses port 443:** step 3 tells you so, and shows the line to use instead.
+
+**5. Check everything.**
 
 ```bash
 npm run doctor
 ```
 
-**6. Connect your phone.** This shows a QR code and a PIN. They work once, for five minutes.
+**Service on this Mac**, **Tailscale Serve**, and the three **.env** lines should say `PASS`. For `WARN` and `FAIL`, the line below says what to do. After a change in `.env`, [restart the app](#update).
+
+**6. Connect your phone.** Switch Tailscale on on the phone. This line shows a QR code and a PIN. They work once, for five minutes.
 
 ```bash
 npm run auth:pair
 ```
 
 Scan the code with the phone, then add the page to the Home Screen: in Safari with **Share → Add to Home Screen**, in Chrome with **⋮ → Install app**. On the Mac, open the same `https://` address in Safari and choose **File → Add to Dock**.
+
+- **The page does not open:** is Tailscale on, on both devices? Is everything in step 5 right?
+- **It shows only a line with `FORBIDDEN_HOST`:** `ALLOWED_HOSTS` or `AI_COLLAB_PUBLIC_URL` is not the name of your Mac (step 2).
+- **It says "Your Tailscale account":** the account of the phone is missing in `TAILSCALE_ALLOWED_LOGINS` (step 2).
 
 The [phone guide](docs/phone-tailscale-setup.md) has every step in detail, notifications, a shortcut for the iPhone's Action button, and what to do when port 443 is already taken.
 
@@ -270,27 +290,31 @@ The first line lists the changes that are in your folders, with their numbers.
 npm run db:backup
 git checkout -- package-lock.json
 git pull
-npm ci
-npm run build
-launchctl kickstart -k gui/$(id -u)/com.ai-collab.server
+npm run deploy:mac
 npm run doctor
 ```
 
-Run these lines in the AI-Collab folder. In words: save a copy of your conversations, undo what npm may have changed in its own list, get the new version, get the packages it needs, build it, restart the service, and check. If you start the app yourself with `npm start`, stop it and start it again instead of the `launchctl` line.
+Run these lines in the AI-Collab folder. In words: save a copy of your conversations, undo what npm may have changed in its own list, get the new version, install it, and check. `npm run deploy:mac` is the same step as for the first installation: it gets the packages, builds the app, and starts the service again. Your `.env` and your data stay as they are.
+
+If you start the app yourself with `npm start`, run `npm ci` and `npm run build` instead of `npm run deploy:mac`, then stop the app and start it again.
 
 **This time:**
 
-- `npm ci` is needed. The app has a new part that reads PDFs, and other packages have a new major version. Use it instead of `npm install`, which can change `package-lock.json`. Then `git pull` stops with "Your local changes … would be overwritten"; the `git checkout` line above puts that right.
-- Node.js must be **22.16 or newer**. After a new Node.js, run `./scripts/install-launchd.sh` instead of the `launchctl` line, so that the service uses it.
+- The packages changed. `npm run deploy:mac` gets them. Do not use `npm install`, which can change `package-lock.json`. Then `git pull` stops with "Your local changes … would be overwritten"; the `git checkout` line above puts that right.
+- Node.js must be **22.16 or newer**. When you change how Node.js is installed, run `npm run deploy:mac` again, so that the service finds it.
 - If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`. With the old values long answers are cut off. `npm run doctor` tells you.
 - The database gets an upgrade at the first start. AI-Collab makes its own copy first, in `data/backups/`, and keeps the newest three of these copies. If the copy does not work, it changes nothing and says why.
-- The first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test. Until then the phone says that your Mac cannot be reached. Do not stop the app in that time; if it is stopped anyway, the next start goes on with it.
+- The first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test. Until then the phone says that your Mac cannot be reached, and `npm run deploy:mac` can end with "has not answered yet". Do not stop the app in that time; if it is stopped anyway, the next start goes on with it.
 - The upgrade needs free space of about seven times the size of `data/ai-collab.db`, and the database stays almost three times as big as before. With too little space nothing is changed, and the message says how much is needed.
 - Nothing new is switched on by the update. Agents can change no files until you [allow it](#let-agents-suggest-file-changes).
 
 On the phone, tap **Reload** when the app says that a new version is there.
 
-**After you change `.env`,** restart with the same `launchctl` line. Settings are read only at the start.
+**After you change `.env`,** restart the app. Settings are read only at the start:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.ai-collab.server
+```
 
 ---
 
@@ -309,9 +333,10 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 | **Suggest file changes** cannot be switched on | The app shows the command that opens the folder on the Mac. If the switch of an agent in **Settings → Access** is grey, this agent cannot do it yet. |
 | **"Not sent. …"** above the message box | A message for later could not be sent, and the line says why. **Put it back** brings your text back into the box. |
 | The card with file changes says that the Mac stopped in the middle and the folder cannot be reached | The old texts are kept. Connect the disk with the folder, then tap **Try again** on the card, and the app puts the files back. |
+| The phone says **"Your Tailscale account"** | The account that the phone uses in Tailscale is not in `TAILSCALE_ALLOWED_LOGINS`. Add it to that line in `.env`, then [restart the app](#update). |
 | The phone asks for a PIN | Run `npm run auth:pair` on the Mac. Five wrong PINs lock a code; just make a new one. |
 | The phone still shows the old version | Close the app completely and open it again. |
-| Nothing opens at all | Restart the service with the `launchctl` line above, then look at the end of `data/logs/launchd-stderr.log`. |
+| Nothing opens at all | `npm run doctor` says whether the service runs. If it does not, `./scripts/install-launchd.sh` starts it again and shows why it could not start. |
 | You lost a phone | `npm run auth:revoke` on the Mac signs out all devices at once. |
 
 More problems and their causes are in the [troubleshooting guide](docs/troubleshooting.md).

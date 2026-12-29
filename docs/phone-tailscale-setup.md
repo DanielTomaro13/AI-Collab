@@ -12,20 +12,30 @@ The short version is in the [README](../README.md#set-it-up-on-your-mac). Here i
 
 1. Install Tailscale on the Mac and on the phone, and sign in to the same account on both.
 2. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), on the page **DNS**, switch on **MagicDNS** and **HTTPS Certificates**.
-3. In a terminal on the Mac, look up the name of your Mac:
+3. In a terminal on the Mac, look up the name of your Mac and of your account:
    ```bash
-   tailscale status --self
+   tailscale whois $(tailscale ip -4)
    ```
-   It looks like `<your-mac>.<your-tailnet>.ts.net`. You also need the email address of your Tailscale account.
+   Under **Machine** stands the name of the Mac, such as `<your-mac>.<your-tailnet>.ts.net`, and under **User** the name of your account, usually your email address. `tailscale status` cuts both off.
+
+   If AI-Collab is already on the Mac, `npm run doctor` shows both as finished lines for `.env`.
+
+**"command not found: tailscale"?** The app for the Mac does not always switch this command on by itself. Two ways:
+
+- In the Tailscale app, open **Settings**, look for **CLI integration**, and follow **Show me how**. The version from the App Store may not have this.
+- Or use the program inside the app. It takes the same words:
+  ```bash
+  /Applications/Tailscale.app/Contents/MacOS/Tailscale status
+  ```
 
 ---
 
 ## 2. Fill in `.env`
 
-`./scripts/setup.sh` creates the file `.env` in the AI-Collab folder. Fill in these three lines:
+`./scripts/setup.sh` creates the file `.env` in the AI-Collab folder. `open -e .env` opens it. Fill in these three lines:
 
 ```dotenv
-# Who may use it: the email address of your Tailscale account
+# Who may use it: the name of your Tailscale account. A comma stands between two.
 TAILSCALE_ALLOWED_LOGINS=owner@example.invalid
 
 # The name of your Mac, and the address that the QR code and links use
@@ -34,6 +44,8 @@ AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net
 ```
 
 Leave `HOST=127.0.0.1`, `ALLOW_NON_LOOPBACK=false`, and `AI_COLLAB_DEV_NO_AUTH=false` as they are. They keep the app closed to everything except Tailscale.
+
+`npm run doctor` compares the three lines with your Mac and shows the right ones.
 
 Settings are read only at the start. After a change, restart the service:
 
@@ -51,6 +63,8 @@ AI-Collab itself listens only on the Mac (`127.0.0.1:8787`). `tailscale serve` p
 tailscale serve --bg http://127.0.0.1:8787
 ```
 
+It answers with your `https://` address. If it shows a link instead, HTTPS is not yet allowed in your Tailscale network: open the link, allow it, and run the line again.
+
 **If another app already uses port 443,** leave that one alone and take port 8443:
 
 ```bash
@@ -64,7 +78,7 @@ ALLOWED_HOSTS=<your-mac>.<your-tailnet>.ts.net:8443
 AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net:8443
 ```
 
-Check the result with `tailscale serve status` and `npm run doctor`.
+Check the result with `npm run doctor`. `tailscale serve status` should show your address with `(tailnet only)` behind it, not `(Funnel on)`.
 
 > [!CAUTION]
 > **Never use `tailscale funnel` for AI-Collab.** Funnel opens an app to the whole internet. AI-Collab refuses every request that comes through Funnel (`403`), but it must not be switched on for its port. A Funnel for another app on another port can stay.
@@ -86,6 +100,16 @@ This shows a QR code and a PIN. They work once and for five minutes. Five wrong 
 3. Give the phone a name, such as `iPhone`, so that you recognise it later.
 
 A device that is connected can also make the code for the next one, under **Settings → Phone & Devices → Make a code**. The same page lists all connected devices and signs them out. A device stays connected for 30 days.
+
+**If it does not work:**
+
+| What you see | What to do |
+| :--- | :--- |
+| `npm run auth:pair` says that your phone cannot open this address | `AI_COLLAB_PUBLIC_URL` in `.env` is empty. Fill it in, restart, and make a new code. |
+| The page does not open at all | Is Tailscale on, on both devices? Then `npm run doctor` on the Mac. |
+| Only a line with `FORBIDDEN_HOST` | The name in the address is not in `ALLOWED_HOSTS`. With port 8443, the port belongs there too. |
+| **Your Tailscale account** | The address is right, but the account of the phone is not in `TAILSCALE_ALLOWED_LOGINS`. |
+| **Wrong address** | You opened `http://127.0.0.1:8787` or another address that does not go through Tailscale. Use the `https://` address. |
 
 The QR code carries a one-time token behind the `#` of the address. The app exchanges it for a cookie and removes it from the address.
 
@@ -129,17 +153,27 @@ A tap opens the conversation. A phone that was off gets the message up to a day 
 ## 7. The service on the Mac
 
 ```bash
-npm run deploy:mac               # sets up, builds, and starts the service
-./scripts/install-launchd.sh     # the same without the set-up
+npm run deploy:mac               # gets the packages, builds, and starts the service
+./scripts/install-launchd.sh     # only builds and starts the service
 ```
+
+Both are for the first installation and for every later one. They stop the old service, start the new one, and wait up to a minute for its answer. They end with one of these:
+
+| What they say | What it means |
+| :--- | :--- |
+| **AI-Collab is running.** | All is well. |
+| "AI-Collab could not start. It says: …" | The reason stands below, for example a wrong value in `.env`. Put it right and run the line again. |
+| "AI-Collab has not answered yet." | The first start after an update can take a few minutes, because the database is prepared. Wait, then run `npm run doctor`. |
+| "AI-Collab already runs outside of the service" | You started it in a terminal window. Stop it there with **Ctrl+C**; the service takes over. |
+| "macOS did not start the service" | Wait a minute and run `./scripts/install-launchd.sh` again. If that does not help, restart the Mac first. |
 
 The service `com.ai-collab.server` starts by itself when you log in to the Mac. For those who want the details:
 
 - It is a LaunchAgent in `~/Library/LaunchAgents/com.ai-collab.server.plist`, in your own session (`LimitLoadToSessionType = Aqua`), so that the agents' programs can read their sign-in from the keychain.
-- It starts `node` directly, with a fixed path to the program. If you change Node.js, run the installer again. It refuses the temporary paths of `fnm`.
+- It starts `node` directly, with a fixed path to the program. With Homebrew that path stays the same when Node.js is updated. If you change how Node.js is installed, run the installer again. It refuses the temporary paths of `fnm`.
 - It sets a `PATH` that includes Homebrew and `~/.local/bin`, and names each agent's program that it would not find there.
 - It always uses the strict sandbox (`SANDBOX_MODE=strict`), whatever `.env` says.
-- Files are readable only for you (`Umask = 63`). Logs are in `data/logs/` and are shortened when they get large.
+- Files are readable only for you (`Umask = 63`). The log is `data/logs/server.log`. A new file is begun when it gets large. What goes wrong before the log is open stands in `data/logs/launchd-stderr.log`.
 - It warns when one of the three lines from section 2 is missing.
 
 The server keeps the Mac awake with `caffeinate`. `CAFFEINATE_MODE` in `.env` decides when: `ac` (on power, the default), `always`, or `off`.

@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { defineConfig } from '@playwright/test';
+import { NO_ENV_FILE } from './tests/no-env-file.js';
 
 const E2E_PORT = Number(process.env.AI_COLLAB_E2E_PORT ?? '18787');
 const E2E_BASE_URL = `http://127.0.0.1:${E2E_PORT}`;
@@ -30,6 +31,7 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
     env: {
+      ...NO_ENV_FILE,
       ...process.env,
       HOST: '127.0.0.1',
       PORT: String(E2E_PORT),

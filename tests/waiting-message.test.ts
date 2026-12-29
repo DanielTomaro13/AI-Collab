@@ -8,6 +8,7 @@ import { DbClient } from '../src/server/db/client.js';
 import type { ProviderId, RunRecord } from '../src/shared/types.js';
 import type { MessageForLater, WaitingMessage } from '../src/shared/waiting.js';
 import { bootEngine, closeAll } from './engine-harness.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -356,7 +357,7 @@ describe('a message that cannot be sent', () => {
     await t.close();
 
     await promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/restore-db.ts', '--from', backup, '--yes'], {
-      env: { PATH: process.env.PATH ?? '', HOME: t.root, TMPDIR: t.root, PORT: '0', AI_COLLAB_DATA_DIR: dataDir },
+      env: { ...NO_ENV_FILE, PATH: process.env.PATH ?? '', HOME: t.root, TMPDIR: t.root, PORT: '0', AI_COLLAB_DATA_DIR: dataDir },
     });
     const restored = new DbClient(t.server.config.paths.dbPath);
     expect(restored.all('SELECT id, problem FROM waiting_messages')).toEqual([

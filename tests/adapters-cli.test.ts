@@ -212,6 +212,11 @@ const FAILURES: Record<ProviderId, Failure[]> = {
       code: ERROR_CODES.CLI_AUTH_EXPIRED, retryable: false, circuit: 'open_auth',
     },
     {
+      what: 'nobody signed in, in other words',
+      body: exits(1, 'Error: Please sign in to view available models.'),
+      code: ERROR_CODES.CLI_AUTH_EXPIRED, retryable: false, circuit: 'open_auth',
+    },
+    {
       what: 'an argument it does not know',
       body: exits(2, 'unknown flag: --settings'),
       code: ERROR_CODES.SANDBOX_ERROR, retryable: false, circuit: 'closed', message: /agy/,
@@ -346,6 +351,8 @@ describe('The check whether a CLI is signed in', () => {
   it.each([
     ['claude', says('auth', '{"loggedIn": false, "authMethod": "none"}', 1)],
     ['grok', says('models', 'You are not authenticated.\n\nDefault model: grok-4.6')],
+    ['antigravity', says('login', 'Not signed in', 1)],
+    ['antigravity', says('login', '', 1)],
   ] as const)('%s: a signed-out CLI is not ready, and says what to do', async (provider, side) => {
     const { registry, root } = setupCli(provider, '', { side });
     const health = await registry.getHealth(provider, true);
@@ -361,6 +368,7 @@ describe('The check whether a CLI is signed in', () => {
   it.each([
     ['claude', says('auth', '{"loggedIn": true, "authMethod": "claude.ai"}')],
     ['grok', says('models', 'You are logged in with grok.com.')],
+    ['antigravity', says('login', 'Signed in')],
   ] as const)('%s: a good answer is kept for a while', async (provider, side) => {
     const { registry, root } = setupCli(provider, '', { side });
     for (let i = 0; i < 3; i++) {
@@ -372,13 +380,29 @@ describe('The check whether a CLI is signed in', () => {
   it.each([
     ['claude', says('auth', 'error: unknown command', 1)],
     ['grok', says('models', 'Could not reach the server', 1)],
-    ['antigravity', ''],
+    ['antigravity', says('login', 'unknown command', 2)],
+    ['antigravity', says('login', 'Could not reach the login server', 1)],
   ] as const)('%s: no clear answer counts as unknown, and the CLI stays usable', async (provider, side) => {
     const { registry, root } = setupCli(provider, '', { side });
     for (let i = 0; i < 2; i++) {
       expect(await registry.getHealth(provider, true)).toMatchObject({ ready: true, authStatus: 'unknown' });
     }
-    expect(asked(root)).toBe(side ? 1 : 0);
+    expect(asked(root)).toBe(1);
+  });
+
+  it.each(['1.5.27', 'agy (unknown version)'])('antigravity: %s is not asked, because it could try to sign in', async (version) => {
+    const { registry, root } = setupCli('antigravity', '', { side: says('login', 'Opening your browser', 1), version });
+    expect(await registry.getHealth('antigravity', true)).toMatchObject({ ready: true, authStatus: 'unknown' });
+    expect(asked(root)).toBe(0);
+  });
+
+  it('antigravity: 1.5.28 is asked with the words of its changelog', async () => {
+    const { registry, root } = setupCli('antigravity', '', {
+      side: `if (argv[0] === 'login') { fs.writeFileSync(__dirname + '/asked', argv.join(' ')); process.exit(1); }`,
+      version: 'agy 1.5.28',
+    });
+    expect((await registry.getHealth('antigravity', true)).authStatus).toBe('expired');
+    expect(fs.readFileSync(path.join(root, 'asked'), 'utf8')).toBe('login --status');
   });
 });
 

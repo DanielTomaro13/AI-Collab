@@ -949,7 +949,10 @@ describe('doctor --check-access', () => {
     expect(
       await statuses(() => [{ type: 'activity', activity: { kind: 'other', outcome: 'used' } }, error(ERROR_CODES.SANDBOX_ERROR)]),
     ).toEqual(['fail', 'fail']);
-    expect(await statuses(() => [error(ERROR_CODES.CLI_AUTH_EXPIRED)])).toEqual(['warn', 'warn']);
+    const signedOut = await checkAccess([agent(() => [error(ERROR_CODES.CLI_AUTH_EXPIRED)])]);
+    expect(signedOut.map((c) => c.status)).toEqual(['warn', 'warn']);
+    for (const check of signedOut) expect(check.detail).toContain('npm run grok:login');
+    expect(await checkAccess([agent(() => [error(ERROR_CODES.CLI_TIMEOUT_WALL)])])).toMatchObject([{ detail: 'm' }, { detail: 'm' }]);
     expect(await statuses(() => [says('NO')])).toEqual(['pass', 'warn']);
   });
 
@@ -1008,7 +1011,12 @@ describe('doctor --check-access', () => {
     it('are a warning when the CLI did not answer, and left out for an agent that has no access at all', async () => {
       const error = { type: 'error', code: ERROR_CODES.CLI_AUTH_EXPIRED, message: 'Sign in again.', retryable: false } as AdapterEvent;
       expect(await checkChanges([agent(() => [error])])).toEqual([
-        { name: 'Changes: grok', status: 'warn', summary: 'could not be checked', detail: 'Sign in again.' },
+        {
+          name: 'Changes: grok',
+          status: 'warn',
+          summary: 'could not be checked, because nobody is signed in',
+          detail: 'Grok is not signed in. Run `npm run grok:login` on your Mac.',
+        },
       ]);
       const none = { ...agent(() => []), capabilities: {} } as unknown as ProviderAdapter;
       expect(await checkChanges([none])).toEqual([]);

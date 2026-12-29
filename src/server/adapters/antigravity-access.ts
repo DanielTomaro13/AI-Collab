@@ -19,16 +19,25 @@ import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolSte
 const SETTINGS_SINCE = [1, 5, 8] as const;
 const UPDATE_FIX = 'Run `agy update` on your Mac, then `npm run doctor -- --check-access`.';
 
-/** Null when the version is unknown, which is treated like a current one. */
-export function agyTakesSettings(versionLine: string | undefined): boolean | null {
+/** The first version whose changelog names `agy login --status`. */
+const LOGIN_STATUS_SINCE = [1, 5, 28] as const;
+
+/** Null when the version is unknown. */
+function isSince(versionLine: string | undefined, since: readonly number[]): boolean | null {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(versionLine ?? '');
   if (!match) return null;
-  for (const [i, wanted] of SETTINGS_SINCE.entries()) {
+  for (const [i, wanted] of since.entries()) {
     const part = Number(match[i + 1]);
     if (part !== wanted) return part > wanted;
   }
   return true;
 }
+
+/** Null when the version is unknown, which is treated like a current one. */
+export const agyTakesSettings = (versionLine: string | undefined): boolean | null => isSince(versionLine, SETTINGS_SINCE);
+
+/** An older version could take the question for a wish to sign in, and open a browser. */
+export const agyTellsLogin = (versionLine: string | undefined): boolean => isSince(versionLine, LOGIN_STATUS_SINCE) === true;
 
 export const AGY_TOO_OLD_MESSAGE = `This version of Antigravity cannot be limited to one folder or to web search. ${UPDATE_FIX}`;
 

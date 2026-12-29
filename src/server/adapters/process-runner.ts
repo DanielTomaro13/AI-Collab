@@ -90,6 +90,8 @@ export interface CliProbeResult {
   version?: string;
   /** Everything it printed, up to a limit. */
   output?: string;
+  /** Null when it was ended by a signal. */
+  exitCode?: number | null;
   error?: string;
 }
 
@@ -1006,6 +1008,7 @@ export async function probeCliBinary(
     found: true,
     resolvedPath,
     output: `${result.stdout}\n${result.stderr}`,
+    exitCode: result.code,
     ...(version ? { version } : {}),
     ...(result.code === 0 ? {} : { error: `Probe exited with code ${result.code ?? 'null'}` }),
   };

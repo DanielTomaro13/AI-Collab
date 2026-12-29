@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MessageRecord, RunMode, RunRecord, ThreadRecord } from '../src/shared/types.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ALL_AGENTS = ['claude', 'grok', 'antigravity'];
@@ -58,6 +59,7 @@ async function startEntrypoint(
     {
       cwd: REPO_ROOT,
       env: {
+        ...NO_ENV_FILE,
         PATH: process.env.PATH ?? '',
         HOME: tmpRoot,
         HOST: '127.0.0.1',

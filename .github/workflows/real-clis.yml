@@ -43,8 +43,10 @@ jobs:
           npm install --global @anthropic-ai/claude-code @xai-official/grok @openai/codex
           brew install --cask antigravity-cli
 
+      # A program that is missing would only skip its tests, so each step looks for it first.
       - name: Run Claude, Grok and Codex against a stand-in for their models
         run: |
+          for program in claude grok codex; do command -v "$program"; done
           AI_COLLAB_REAL_CLAUDE="$(command -v claude)" \
           AI_COLLAB_REAL_GROK="$(command -v grok)" \
           AI_COLLAB_REAL_CODEX="$(command -v codex)" \
@@ -52,8 +54,12 @@ jobs:
 
       - name: Run Antigravity against a stand-in for its model
         if: ${{ !cancelled() }}
-        run: AI_COLLAB_REAL_AGY="$(command -v agy)" npx vitest run tests/real-agy.test.ts
+        run: |
+          command -v agy
+          AI_COLLAB_REAL_AGY="$(command -v agy)" npx vitest run tests/real-agy.test.ts
 
       - name: Run Antigravity in the Mac sandbox as well
         if: ${{ !cancelled() }}
-        run: AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run tests/real-agy.test.ts
+        run: |
+          command -v agy
+          AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run tests/real-agy.test.ts

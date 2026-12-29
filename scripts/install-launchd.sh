@@ -64,6 +64,16 @@ try_stable_node() {
   if is_ephemeral_node_path "${resolved}"; then
     return 1
   fi
+  # Homebrew keeps each version in a folder of its own and removes it when it updates Node. The
+  # link to it stays, so the service gets the link.
+  case "${resolved}" in
+    *"/Cellar/"*)
+      if is_ephemeral_node_path "${candidate}"; then
+        return 1
+      fi
+      resolved="${candidate}"
+      ;;
+  esac
   printf '%s' "${resolved}"
   return 0
 }
@@ -124,53 +134,58 @@ rotate_log_if_large() {
   fi
 }
 
+MISSING_REMOTE_ENV=0
 warn_missing_remote_env() {
   local missing=0
   local value=""
   if [ ! -f "${REPO_DIR}/.env" ]; then
-    echo "[warn] .env is missing. Copy .env.example to .env and set TAILSCALE_ALLOWED_LOGINS, ALLOWED_HOSTS, and AI_COLLAB_PUBLIC_URL before phone access." >&2
+    echo "[warn] .env is missing. Run ./scripts/setup.sh first. It makes the file." >&2
     return 0
   fi
   for key in TAILSCALE_ALLOWED_LOGINS ALLOWED_HOSTS AI_COLLAB_PUBLIC_URL; do
     value="$(env_get "${key}")"
     if [ -z "${value}" ]; then
-      echo "[warn] .env is missing ${key}. Remote Tailscale access will fail closed until this is set." >&2
+      echo "[warn] .env ${key} is empty. Your phone needs it: README, step 2 of the set-up." >&2
       missing=1
     fi
   done
+  MISSING_REMOTE_ENV="${missing}"
   if [ "${missing}" -eq 0 ]; then
     echo "[ok] .env has TAILSCALE_ALLOWED_LOGINS, ALLOWED_HOSTS, and AI_COLLAB_PUBLIC_URL"
   fi
 }
 
-funnel_active_on_443() {
-  local combined=""
-  if ! command -v tailscale >/dev/null 2>&1; then
-    return 1
-  fi
-  combined="$(
-    {
-      tailscale serve status 2>/dev/null || true
-      echo
-      tailscale funnel status 2>/dev/null || true
-      echo
-      tailscale serve status --json 2>/dev/null || true
+PORT="$(env_get PORT)"
+case "${PORT}" in
+  '' | *[!0-9]*) PORT=8787 ;;
+esac
+
+# The program inside the Mac app works too. There, `tailscale` has to be switched on first.
+TAILSCALE="tailscale"
+TAILSCALE_APP="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+if ! command -v tailscale >/dev/null 2>&1 && [ -x "${TAILSCALE_APP}" ]; then
+  TAILSCALE="${TAILSCALE_APP}"
+fi
+
+# What Tailscale does with this Mac: "ours" (AI-Collab is open to the owner's devices), "public"
+# (and to the whole internet), "taken" (something else has port 443), or "free".
+tailscale_state() {
+  { TAILSCALE_BE_CLI=1 "${TAILSCALE}" serve status 2>/dev/null || true; } | awk -v port="${PORT}" '
+    /^https?:\/\// { first = ($1 ~ /^https:/ && $1 !~ /:[0-9]+$/); open = /[Ff]unnel on/; next }
+    /^\|--/ {
+      if ($0 ~ ("(127\\.0\\.0\\.1|localhost):" port "/?$")) { ours = 1; if (open) public = 1 }
+      else if (first || $0 ~ /:443 \(/) taken = 1
     }
-  )"
+    END { print public ? "public" : ours ? "ours" : taken ? "taken" : "free" }'
+}
 
-  # JSON AllowFunnel map: "host:443": true
-  if printf '%s' "${combined}" | grep -Eq ':443"[[:space:]]*:[[:space:]]*true'; then
-    return 0
-  fi
+service_is_loaded() {
+  launchctl print "${SERVICE_TARGET}" >/dev/null 2>&1
+}
 
-  # Text status: Funnel on for a URL with explicit :443, or default host with no port.
-  if printf '%s' "${combined}" | grep -Eqi 'https://[^[:space:]]+:443([^0-9]|$).*\(Funnel on\)'; then
-    return 0
-  fi
-  if printf '%s' "${combined}" | grep -Eqi 'https://[^[:space:]:]+[[:space:]]+\(Funnel on\)'; then
-    return 0
-  fi
-  return 1
+app_answers() {
+  curl --silent --max-time 2 --noproxy '*' "http://127.0.0.1:${PORT}/api/health" 2>/dev/null \
+    | grep -q '"status":"ok"'
 }
 
 NODE_BIN="$(resolve_stable_node)"
@@ -208,8 +223,8 @@ LOGS_DIR="${DATA_DIR}/logs"
 mkdir -p "${DATA_DIR}" "${LOGS_DIR}"
 chmod 700 "${DATA_DIR}" "${LOGS_DIR}"
 
-rotate_log_if_large "${LOGS_DIR}/launchd-stdout.log"
-rotate_log_if_large "${LOGS_DIR}/launchd-stderr.log"
+ERROR_LOG="${LOGS_DIR}/launchd-stderr.log"
+rotate_log_if_large "${ERROR_LOG}"
 
 SANDBOX_DIR="${HOME}/.local/state/ai-collab/sandbox"
 if [ -f "${REPO_DIR}/.env" ]; then
@@ -251,6 +266,7 @@ done
 
 echo "==> Writing LaunchAgent plist (${PLIST_PATH})..."
 umask 077
+# The server writes its log to data/logs/server.log itself and keeps it small.
 cat > "${PLIST_PATH}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -286,9 +302,9 @@ cat > "${PLIST_PATH}" <<EOF
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>StandardOutPath</key>
-  <string>${LOGS_DIR}/launchd-stdout.log</string>
+  <string>/dev/null</string>
   <key>StandardErrorPath</key>
-  <string>${LOGS_DIR}/launchd-stderr.log</string>
+  <string>${ERROR_LOG}</string>
 </dict>
 </plist>
 EOF
@@ -303,29 +319,126 @@ UID_NUM="$(id -u)"
 DOMAIN_TARGET="gui/${UID_NUM}"
 SERVICE_TARGET="${DOMAIN_TARGET}/${LABEL}"
 
-echo "==> Bootstrapping ${SERVICE_TARGET}..."
+echo "==> Starting ${SERVICE_TARGET}..."
 launchctl bootout "${SERVICE_TARGET}" 2>/dev/null || true
-launchctl bootstrap "${DOMAIN_TARGET}" "${PLIST_PATH}"
-launchctl kickstart -k "${SERVICE_TARGET}"
+# The old one needs a moment to stop, and macOS refuses a new one until then. After 20 s macOS ends it.
+waited=0
+while [ "${waited}" -lt 25 ] && service_is_loaded; do
+  sleep 1
+  waited=$((waited + 1))
+done
+
+STARTED_BY_HAND=0
+if ! service_is_loaded && app_answers; then
+  STARTED_BY_HAND=1
+fi
+
+log_size() {
+  if [ -f "${ERROR_LOG}" ]; then wc -c < "${ERROR_LOG}" | tr -d ' '; else echo 0; fi
+}
+LOG_BEFORE="$(log_size)"
+new_errors() {
+  if [ -f "${ERROR_LOG}" ]; then tail -c "+$((LOG_BEFORE + 1))" "${ERROR_LOG}"; fi
+}
+
+LOADED=0
+REFUSAL=""
+for attempt in 1 2 3; do
+  if REFUSAL="$(launchctl bootstrap "${DOMAIN_TARGET}" "${PLIST_PATH}" 2>&1)"; then
+    LOADED=1
+    break
+  fi
+  if [ "${attempt}" -lt 3 ]; then
+    echo "macOS did not take the service yet. Trying again..."
+    sleep 3
+  fi
+done
+if [ "${LOADED}" -ne 1 ]; then
+  echo "" >&2
+  echo "ERROR: macOS did not start the service, so AI-Collab is not running now." >&2
+  echo "       Wait a minute and run this again: ./scripts/install-launchd.sh" >&2
+  echo "       If that does not help, restart the Mac and run it once more." >&2
+  # Only the first line. The rest advises to use root, which would install it for the wrong user.
+  echo "       What macOS said: ${REFUSAL%%$'\n'*}" >&2
+  exit 1
+fi
+# It starts by itself now. This only helps when macOS puts that off. With -k it would stop a start
+# that may just be upgrading the database.
+launchctl kickstart "${SERVICE_TARGET}" || true
 
 echo ""
-echo "AI-Collab LaunchAgent installed and started!"
+echo "The service is installed. It starts by itself when you log in to the Mac."
 echo "  Service : ${SERVICE_TARGET}"
 echo "  Node    : ${NODE_BIN}"
-echo "  Plist   : ${PLIST_PATH} (mode 0600, Aqua session, umask 0077)"
-echo "  Logs    : ${LOGS_DIR}/launchd-stdout.log & launchd-stderr.log"
+echo "  Plist   : ${PLIST_PATH}"
+echo "  Logs    : ${LOGS_DIR}/server.log and launchd-stderr.log"
 echo ""
-echo "Next steps for private phone access over Tailscale HTTPS:"
-if funnel_active_on_443; then
-  echo "  [warn] Tailscale Funnel is already active on port 443."
-  echo "         Do NOT clobber that listener. Publish AI-Collab on 8443 instead:"
-  echo "  tailscale serve --bg --https=8443 http://127.0.0.1:8787"
-  echo "  # Then set AI_COLLAB_PUBLIC_URL=https://<your-mac>.<your-tailnet>.ts.net:8443"
-  echo "  # and add <your-mac>.<your-tailnet>.ts.net:8443 to ALLOWED_HOSTS"
-else
-  echo "  tailscale serve --bg http://127.0.0.1:8787"
-  echo "  # If Funnel or another Serve app already owns 443, use:"
-  echo "  # tailscale serve --bg --https=8443 http://127.0.0.1:8787"
+
+if [ "${STARTED_BY_HAND}" -eq 1 ]; then
+  echo "[warn] AI-Collab already runs outside of the service, probably in a terminal window." >&2
+  echo "       Stop it there with Ctrl+C. The service takes over a few seconds later." >&2
+  exit 0
 fi
-echo "  # Then open the Tailscale HTTPS URL in Safari (never http://127.0.0.1:8787 on the phone)"
-echo "  # and run: npm run auth:pair"
+
+printf 'Waiting for AI-Collab to answer'
+ANSWERS=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  if app_answers; then
+    ANSWERS=1
+    break
+  fi
+  if new_errors | grep -q 'AI-Collab failed to start'; then
+    break
+  fi
+  printf '.'
+  sleep 2
+done
+echo ""
+
+if [ "${ANSWERS}" -ne 1 ]; then
+  ERRORS="$(new_errors | tail -n 10)"
+  if printf '%s' "${ERRORS}" | grep -q 'AI-Collab failed to start'; then
+    echo "[warn] AI-Collab could not start. It says:" >&2
+    printf '%s\n' "${ERRORS}" >&2
+    echo "       Put that right, then run this again: ./scripts/install-launchd.sh" >&2
+  else
+    echo "[warn] AI-Collab has not answered yet. The first start after an update can take a few minutes." >&2
+    echo "       Do not stop it. In a while, npm run doctor says whether it runs." >&2
+    if [ -n "${ERRORS}" ]; then
+      echo "       The end of ${ERROR_LOG}:" >&2
+      printf '%s\n' "${ERRORS}" >&2
+    fi
+  fi
+  exit 0
+fi
+
+echo "AI-Collab is running."
+echo ""
+echo "Next steps (nothing to do here if this was an update):"
+if [ "${MISSING_REMOTE_ENV}" -eq 1 ]; then
+  echo "  0. Fill in the empty lines for your phone in .env. npm run doctor shows the right ones. Then restart:"
+  echo "       launchctl kickstart -k ${SERVICE_TARGET}"
+fi
+STATE="$(tailscale_state)"
+case "${STATE}" in
+  ours)
+    echo "  1. It is open to your own devices already."
+    ;;
+  public)
+    echo "  1. [warn] Tailscale Funnel opens it to the whole internet. npm run doctor says how to close it."
+    ;;
+  taken)
+    echo "  1. Open it to your own devices. Another app has port 443, so use 8443 here:"
+    echo "       ${TAILSCALE} serve --bg --https=8443 http://127.0.0.1:${PORT}"
+    echo "     Then :8443 belongs into .env as well, after the name of your Mac in ALLOWED_HOSTS and"
+    echo "     AI_COLLAB_PUBLIC_URL. Then restart: launchctl kickstart -k ${SERVICE_TARGET}"
+    ;;
+  *)
+    echo "  1. Open it to your own devices (never with 'tailscale funnel'):"
+    echo "       ${TAILSCALE} serve --bg http://127.0.0.1:${PORT}"
+    ;;
+esac
+echo "  2. Check everything:   npm run doctor"
+echo "  3. Connect your phone: npm run auth:pair"
+echo "     Then add the page to the Home Screen. On the Mac, open the same https:// address in Safari"
+echo "     and choose File > Add to Dock."

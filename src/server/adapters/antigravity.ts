@@ -27,7 +27,7 @@ import {
   thinkingTokensIn,
   UnreadEventTally,
 } from './reply-checks.js';
-import { cliReadiness } from './login-check.js';
+import { cliReadiness, LoginCheck } from './login-check.js';
 import {
   probeCliBinary,
   resolveBinaryOnPath,
@@ -38,6 +38,7 @@ import {
   agyLimitsRejected,
   agyModeProblem,
   agyTakesSettings,
+  agyTellsLogin,
   AgyToolReader,
   isAgyToolStep,
   writeAgyAccessSettings,
@@ -133,7 +134,7 @@ function classifyAgyCliError(
   const clean = text.trim() || 'Antigravity CLI returned an error.';
   if (
     mentionsHttp401(clean) ||
-    /\b(UNAUTHENTICATED|not logged in|agy login|authentication|invalid credentials|oauth|token expired|unauthorized|PERMISSION_DENIED)\b/i.test(
+    /\b(UNAUTHENTICATED|not logged in|please sign in|agy login|authentication|invalid credentials|oauth|token expired|unauthorized|PERMISSION_DENIED)\b/i.test(
       clean,
     )
   ) {
@@ -494,10 +495,12 @@ export class AntigravityCliAdapter implements ProviderAdapter {
   private readonly logger?: Logger;
   /** Whether the installed agy takes a settings file, by path and time of its binary. */
   private readonly takesSettings = new Map<string, boolean>();
+  private readonly login: LoginCheck;
 
   constructor(config: AppConfig, logger?: Logger) {
     this.config = config;
     this.logger = logger;
+    this.login = new LoginCheck('antigravity', config.providers.antigravity.bin);
     this.capabilities = {
       supportsImages: false,
       supportsJsonSchema: true,
@@ -511,9 +514,9 @@ export class AntigravityCliAdapter implements ProviderAdapter {
 
   async healthCheck(): Promise<ProviderHealth> {
     const bin = this.config.providers.antigravity.bin;
-    const probe = await probeCliBinary(bin, {
-      extraEnv: { ...this.config.cliEnv.antigravity, ...AGY_ENV },
-    });
+    const extraEnv = { ...this.config.cliEnv.antigravity, ...AGY_ENV };
+    const probe = await probeCliBinary(bin, { extraEnv });
+    const login = !probe.error && agyTellsLogin(probe.version) ? await this.login.ask(extraEnv) : 'unknown';
     return {
       provider: 'antigravity',
       enabled: true,
@@ -526,7 +529,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       hasApiFallback: Boolean(this.config.providers.antigravity.apiKey),
       capabilities: this.capabilities,
       lastCheckedAt: Date.now(),
-      ...cliReadiness('antigravity', probe, 'unknown'),
+      ...cliReadiness('antigravity', probe, login),
       ...(!probe.error && agyTakesSettings(probe.version) === false
         ? { detail: `Chat only. ${AGY_TOO_OLD_MESSAGE}` }
         : {}),

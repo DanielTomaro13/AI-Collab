@@ -34,8 +34,13 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Unit, integration & security tests
-        run: npm test
+      # Whoever uses the app has filled in this file, and a test that reads it then behaves differently.
+      # Every program of the app refuses this line.
+      - name: Unit, integration & security tests, beside an .env that no test may read
+        run: |
+          echo 'MAX_DAILY_COST_USD=not-a-number' > .env
+          npm test
+          rm .env
 
       - name: Build server & PWA
         run: npm run build
@@ -65,8 +70,10 @@ jobs:
       - name: Build server & PWA
         run: npm run build
 
-      - name: Run Playwright E2E tests
-        run: npm run test:e2e
+      - name: Run Playwright E2E tests, beside an .env that no test may read
+        run: |
+          echo 'MAX_DAILY_COST_USD=not-a-number' > .env
+          npm run test:e2e
 
   mac:
     name: Mac sandbox & Safari engine

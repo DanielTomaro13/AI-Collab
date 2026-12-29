@@ -23,7 +23,7 @@ import type {
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
-import type { ApiErrorEnvelope } from '../../shared/errors.js';
+import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-teams.js';
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
@@ -39,6 +39,7 @@ export class ApiClientError extends Error {
   readonly activeRunId?: string;
   /** Files of a set of changes that are in the way, each with the reason. */
   readonly files?: FileProblem[];
+  readonly reason?: AccountProblem;
 
   constructor(opts: {
     code: string;
@@ -49,6 +50,7 @@ export class ApiClientError extends Error {
     resetsAtMs?: number;
     activeRunId?: string;
     files?: FileProblem[];
+    reason?: AccountProblem;
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -59,6 +61,7 @@ export class ApiClientError extends Error {
     this.resetsAtMs = opts.resetsAtMs;
     this.activeRunId = opts.activeRunId;
     this.files = opts.files;
+    this.reason = opts.reason;
   }
 }
 
@@ -148,6 +151,7 @@ async function apiFetch<T>(
       actionHint: errObj?.actionHint,
       resetsAtMs: errObj?.resetsAtMs,
       files: errObj?.files,
+      reason: errObj?.reason,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj

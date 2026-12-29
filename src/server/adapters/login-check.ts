@@ -12,9 +12,9 @@ type LoginStatus = 'ok' | 'expired' | 'unknown';
  */
 const KEEP_MS = 10 * 60 * 1000;
 
-/** How to ask a CLI whether somebody is signed in, without using the plan. Antigravity has no such command yet. */
+/** How to ask a CLI whether somebody is signed in, without using the plan. */
 const QUESTIONS: Partial<
-  Record<ProviderId, { args: string[]; read: (output: string) => LoginStatus }>
+  Record<ProviderId, { args: string[]; read: (output: string, exitCode: number | null) => LoginStatus }>
 > = {
   claude: {
     args: ['auth', 'status', '--json'],
@@ -33,6 +33,16 @@ const QUESTIONS: Partial<
           ? 'ok'
           : 'unknown',
   },
+  antigravity: {
+    // Only since the version that agyTellsLogin names. Its changelog promises 0 when somebody is signed
+    // in and 1 when not. Any other error can end with 1 as well, and then its words are about that.
+    args: ['login', '--status'],
+    read: (output, exitCode) => {
+      if (exitCode === 0) return 'ok';
+      const signedOut = output.trim() === '' || /\b(sign(ed)? in|log(ged)? in|signed out|logged out)|authenticated/i.test(output);
+      return exitCode === 1 && signedOut ? 'expired' : 'unknown';
+    },
+  },
 };
 
 /** Remembers whether one CLI is signed in. A CLI that gives no clear answer counts as `unknown`. */
@@ -49,7 +59,7 @@ export class LoginCheck {
     const question = QUESTIONS[this.provider];
     if (!question) return 'unknown';
     const probe = await probeCliBinary(this.bin, { extraEnv, args: question.args });
-    const status = question.read(probe.output ?? '');
+    const status = question.read(probe.output ?? '', probe.exitCode ?? null);
     this.kept = status === 'expired' ? null : { status, until: Date.now() + KEEP_MS };
     return status;
   }

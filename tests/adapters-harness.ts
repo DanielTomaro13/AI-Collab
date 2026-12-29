@@ -58,7 +58,7 @@ export const prints = (lines: unknown[]): string =>
 /** Side questions that a health check asks before or besides the turn. */
 const SIDE_COMMANDS: Record<ProviderId, string> = {
   claude: `if (argv[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }`,
-  antigravity: '',
+  antigravity: `if (argv[0] === 'login') { console.log('Signed in'); process.exit(0); }`,
   grok: `if (argv[0] === 'models') { console.log('You are logged in with grok.com.'); process.exit(0); }`,
   codex: `if (argv[0] === 'login') { console.error('Logged in using ChatGPT'); process.exit(0); }`,
 };
@@ -79,7 +79,7 @@ export interface FakeRun {
 export function setupCli(
   provider: ProviderId,
   body: string,
-  opts: { env?: Record<string, string>; side?: string; registry?: Partial<AdapterRegistryOptions> } = {},
+  opts: { env?: Record<string, string>; side?: string; version?: string; registry?: Partial<AdapterRegistryOptions> } = {},
 ) {
   const root = makeTempDir();
   const bin = path.join(root, `${provider}.cjs`);
@@ -90,7 +90,7 @@ export function setupCli(
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const argv = process.argv.slice(2);
-if (argv[0] === '--version') { console.log(${JSON.stringify(VERSIONS[provider])}); process.exit(0); }
+if (argv[0] === '--version') { console.log(${JSON.stringify(opts.version ?? VERSIONS[provider])}); process.exit(0); }
 ${opts.side ?? SIDE_COMMANDS[provider]}
 const promptFile = argv[argv.indexOf('--system-prompt-file') + 1];
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig, parseEnvFile } from '../src/server/config.js';
 import { bootEngine, closeAll } from './engine-harness.js';
+import { NO_ENV_FILE } from './no-env-file.js';
 
 const TSX = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
 const children: ChildProcess[] = [];
@@ -26,6 +27,7 @@ function cli(e: Engine, args: string[]) {
     {
       cwd: elsewhere,
       env: {
+        ...NO_ENV_FILE,
         PATH: process.env.PATH ?? '',
         HOME: e.root,
         PORT: String(e.server.port),

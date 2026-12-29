@@ -464,6 +464,7 @@ export function verifyTailscaleIdentity(
         message: 'TAILSCALE_ALLOWED_LOGINS must be configured before accepting Tailscale Serve requests.',
         status: 403,
         retryable: false,
+        reason: 'no_account_allowed',
       }),
     };
   }
@@ -520,6 +521,7 @@ export function verifyTailscaleIdentity(
         message: 'Tailscale user is not authorized for this AI-Collab instance.',
         status: 403,
         retryable: false,
+        reason: 'account_not_allowed',
       }),
     };
   }
@@ -684,6 +686,7 @@ export function evaluateRequestAuth(
         message: 'Session identity does not match Tailscale login.',
         status: 403,
         retryable: false,
+        reason: 'account_changed',
       }),
     };
   }

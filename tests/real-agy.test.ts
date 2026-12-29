@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AntigravityCliAdapter } from '../src/server/adapters/antigravity.js';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
 import { loadConfig } from '../src/server/config.js';
@@ -118,6 +118,22 @@ describe.runIf(program)('the real agy inside our limits', () => {
   }
 
   const problems = (events: AdapterEvent[]) => events.filter((event) => event.type === 'error');
+
+  it('says that nobody is signed in', async () => {
+    const empty = path.join(root, 'empty-home');
+    fs.mkdirSync(empty, { recursive: true });
+    vi.stubEnv('HOME', empty);
+    try {
+      const config = loadConfig(
+        { AI_COLLAB_DATA_DIR: path.join(root, 'app', 'data'), ANTIGRAVITY_BIN: program! },
+        { envFilePath: null, baseEnv: {} },
+      );
+      const health = await new AntigravityCliAdapter(config).healthCheck();
+      expect(health).toMatchObject({ ready: false, authStatus: 'expired' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('answers without tools', async () => {
     const { events, raw } = await turn();

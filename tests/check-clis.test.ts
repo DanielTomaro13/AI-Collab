@@ -47,7 +47,7 @@ describe('doctor: the CLIs', () => {
     });
     const check = await checkCli(config, registry, 'antigravity');
     expect(check).toMatchObject({ status: 'warn', detail: expect.stringContaining(`does not list ${without}, which`) });
-    expect(check.summary).toMatch(/sign-in could not be checked$/);
+    expect(check.summary).toMatch(/, signed in$/);
   });
 
   it('warns when the CLI is missing, and does not look when it is not used', async () => {

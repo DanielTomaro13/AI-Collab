@@ -126,7 +126,7 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
 
 Before hosting AI-Collab for daily mobile use:
 1. Run `npm run doctor -- --redact` and confirm zero security warnings.
-2. Confirm Funnel is not enabled on AI-Collab's Serve port (`tailscale funnel status`). An unrelated Funnel on another port should stay off AI-Collab; if 443 is occupied, use `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
+2. Confirm Funnel is not enabled on AI-Collab's Serve port: `tailscale serve status` shows `(tailnet only)` behind its address, not `(Funnel on)`. An unrelated Funnel on another port should stay off AI-Collab; if 443 is occupied, use `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
 3. Confirm `AI_COLLAB_DEV_NO_AUTH=false`, `ALLOW_NON_LOOPBACK=false`, and `SANDBOX_MODE=strict` (under `launchd`).
 4. Confirm `TAILSCALE_ALLOWED_LOGINS` is restricted exclusively to your own Tailscale login.
 5. Before you give agents access to files or web search or let them suggest file changes, and after updating a CLI, run `npm run doctor -- --check-access` and confirm that every line passes.
