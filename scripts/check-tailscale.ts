@@ -183,13 +183,19 @@ function checkFunnel(addresses: Address[], command: string, ourPort: number): Ta
   };
 }
 
-/** Where AI-Collab can be opened beside other apps. */
-function freePort(addresses: Address[]): number {
-  const taken = new Set(addresses.filter((address) => !address.isOurs).map((address) => address.port));
-  return [443, 8443, 10_000].find((candidate) => !taken.has(candidate)) ?? 443;
+/** The port in the address in .env. One without https:// is the port of the app itself, or a mistake. */
+function portInEnv(config: AppConfig): number | null {
+  const port = /^https:/.test(config.publicUrl ?? '') ? new URL(config.publicUrl!).port : '';
+  return port ? Number(port) : null;
 }
 
-function checkServe(addresses: Address[], mac: MacInTailscale, command: string, ourPort: number): TailscaleCheck {
+/** Where AI-Collab can be opened beside other apps. The port that the phone may know already comes first. */
+function freePort(addresses: Address[], known: number | null): number {
+  const taken = new Set(addresses.filter((address) => !address.isOurs).map((address) => address.port));
+  return [known ?? 443, 443, 8443, 10_000].find((candidate) => !taken.has(candidate)) ?? 443;
+}
+
+function checkServe(addresses: Address[], mac: MacInTailscale, command: string, config: AppConfig): TailscaleCheck {
   const name = 'Tailscale Serve';
   const ours = addresses.filter((address) => address.isOurs);
   const here = ours.find((address) => !mac.name || address.host === mac.name);
@@ -197,7 +203,8 @@ function checkServe(addresses: Address[], mac: MacInTailscale, command: string, 
     const address = `https://${here.host}${here.port === 443 ? '' : `:${here.port}`}`;
     return { name, status: 'pass', summary: `AI-Collab is open to your own devices at ${address}` };
   }
-  const port = freePort(addresses);
+  const known = portInEnv(config);
+  const port = freePort(addresses, known);
   return {
     name,
     status: 'warn',
@@ -205,10 +212,10 @@ function checkServe(addresses: Address[], mac: MacInTailscale, command: string, 
       ? `AI-Collab is only open under another name of this Mac (${ours[0].host}), so your phone cannot reach it`
       : 'AI-Collab is not open to your devices yet, so your phone cannot reach it',
     detail:
-      `Run: ${serveCommand(command, port, ourPort)}` +
-      (port === 443
+      `Run: ${serveCommand(command, port, config.port)}` +
+      (port === (known ?? 443)
         ? ''
-        : `\nAnother app has port 443. So :${port} belongs into ALLOWED_HOSTS and AI_COLLAB_PUBLIC_URL in .env as well.`),
+        : `\nAnother app has port ${known ?? 443}. So :${port} belongs into ALLOWED_HOSTS and AI_COLLAB_PUBLIC_URL in .env as well.`),
   };
 }
 
@@ -220,12 +227,12 @@ export function checkEnvLines(config: AppConfig, mac: MacInTailscale, addresses:
   } catch {
     // Settings are checked when they are read.
   }
-  const urlPort = Number(url?.port || 443);
+  const urlPort = portInEnv(config) ?? 443;
   const open = addresses.filter((address) => address.isOurs && (!mac.name || address.host === mac.name));
   const ours = open.find((address) => address.port === urlPort) ?? open[0];
   const name = mac.name ?? ours?.host ?? null;
   // Without an address yet, the lines name the port that checkServe suggests.
-  const port = ours?.port ?? (url?.port ? urlPort : freePort(addresses));
+  const port = ours?.port ?? freePort(addresses, portInEnv(config));
   const host = name === null ? null : `${name}${port === 443 ? '' : `:${port}`}`;
   const line = (key: string, problem: string | null, right: string | null, known: boolean): TailscaleCheck =>
     problem === null
@@ -354,7 +361,7 @@ export async function checkTailscale(
   }
   return [
     funnel,
-    checkServe(addresses, mac, command, config.port),
+    checkServe(addresses, mac, command, config),
     ...lines,
   ];
 }

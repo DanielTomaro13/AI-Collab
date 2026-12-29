@@ -119,6 +119,22 @@ describe('doctor: Tailscale', () => {
     expect(checks['.env AI_COLLAB_PUBLIC_URL']).toMatchObject({ status: 'warn', detail: expect.stringContaining(`=https://${MAC}:8443\n`) });
   });
 
+  it.each([
+    ['only a local address', OURS, 443, []],
+    ['only a local address, beside another app', OURS, 8443, [443]],
+    ['a port of its own, which is free', `https://${MAC}:8443`, 8443, []],
+    ['a port of its own, which another app has', `https://${MAC}:8443`, 10000, [443, 8443]],
+  ])('names one and the same port everywhere when .env has %s', async (_what, publicUrl, port, taken) => {
+    const json = { Web: Object.assign({}, ...taken.map((one) => web(`${MAC}:${one}`, 'http://127.0.0.1:3000'))) as object };
+    const host = port === 443 ? MAC : `${MAC}:${port}`;
+    const checks = await check({ json }, { publicUrl, allowedHosts: [] });
+    expect(checks['Tailscale Serve']!.detail).toContain(`serve --bg ${port === 443 ? '' : `--https=${port} `}${OURS}`);
+    expect(checks['.env ALLOWED_HOSTS']!.detail).toContain(`ALLOWED_HOSTS=${host}`);
+    const address = checks['.env AI_COLLAB_PUBLIC_URL']!;
+    if (publicUrl === `https://${host}`) expect(address.status).toBe('pass');
+    else expect(address.detail).toMatch(new RegExp(`=https://${host}\n`));
+  });
+
   it('notices an address under an old name of this Mac, and one without https', async () => {
     const old = await check({ json: { Web: web('example.ts.net:443', OURS) } });
     expect(old['Tailscale Serve']).toMatchObject({ status: 'warn', summary: expect.stringContaining('another name') });
