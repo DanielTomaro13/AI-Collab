@@ -174,6 +174,8 @@ Conversations
 - An answer that is nested thousands of levels deep is shown as plain text instead of leaving the app empty.
 - After a restart of AI-Collab, an open page no longer shows a cut-off answer as still being written. It shows what is there and offers Retry.
 - A finished answer stays finished when AI-Collab restarts while one step is being repeated.
+- A Work It Out or a single answer that was cut off counts as finished once you retried its final answer.
+- The app waits longer when a very long conversation is deleted.
 
 Phone and Mac
 - The app opens with the saved conversations when the Mac does not answer, and a half-loaded update no longer replaces the version that works.
@@ -190,6 +192,10 @@ Phone and Mac
 - The app asks for Node.js 22.16 or newer. It never started on 22.13 to 22.15.
 - A comment after a quoted value in `.env` is no longer part of the value.
 - `./scripts/setup.sh` no longer creates a folder called `~`.
+- Two AI-Collab programs that start at the same moment can no longer both use the same data. Commands wait while the database is being upgraded, and say so.
+- Copies of the database that were cut off are deleted.
+- `npm run projects` finds folders with accents in their names.
+- `ai-collab ask … | head` ends quietly.
 
 ### Security
 - The check for keys knows many more kinds of keys, and passwords in addresses. It no longer stops harmless text that only looks like a key. The log leaves keys out too.
