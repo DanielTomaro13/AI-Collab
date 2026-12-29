@@ -104,6 +104,19 @@ describe('text files of a message that waits', () => {
   });
 });
 
+it.each(['block', 'redact'])('the text of a message for later is checked for keys before it is stored (%s)', async (mode) => {
+  const t = await bootEngine({ env: { SECRET_GUARD_MODE: mode } });
+  const thread = t.thread();
+  const first = await writing(t, thread.id);
+  const key = `sk-ant-${'a1B2'.repeat(8)}`;
+  const { status } = await queue(t, thread.id, { content: `Use ${key} please` });
+  const rows = JSON.stringify(t.server.repo.db.all('SELECT * FROM waiting_messages'));
+  expect(rows).not.toContain(key);
+  expect([status, rows.includes('Use ')]).toEqual(mode === 'block' ? [422, false] : [202, true]);
+  first.finish();
+  await t.finish(first.run.id);
+});
+
 describe('a message that waits for the answer before it', () => {
   it('is sent once when the answer is done, with what was chosen for it', async () => {
     const t = await bootEngine();
@@ -262,6 +275,42 @@ describe('a message that waits for the answer before it', () => {
     expect(updates.map((e) => e.payload)).toEqual([{}, {}]);
   });
 
+  it('cannot be taken back in the moment it is sent, so that the question is not there twice', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const first = await writing(t, thread.id);
+    await queue(t, thread.id);
+    const { engine } = t.server;
+    const startRun = engine.startRun.bind(engine);
+    let taken = 0;
+    engine.startRun = async (options) => {
+      taken = (await t.api(`/api/threads/${thread.id}/waiting/wait-1`, 'DELETE')).status;
+      return startRun(options);
+    };
+    first.finish();
+    await t.waitFor(() => sentRun(t, thread.id), 'the message to be sent');
+    expect(taken).toBe(409);
+  });
+
+  it('is not sent when it was taken back while the agents were asked whether they are ready', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const first = await writing(t, thread.id);
+    await queue(t, thread.id);
+    const { adapters } = t.server;
+    const getHealth = adapters.getHealth.bind(adapters);
+    let taken = 0;
+    adapters.getHealth = async (agent, fresh) => {
+      if (fresh && !taken) taken = (await t.api(`/api/threads/${thread.id}/waiting/wait-1`, 'DELETE')).status;
+      return getHealth(agent, fresh);
+    };
+    first.finish();
+    await t.waitFor(() => taken, 'the message to be taken back');
+    await pause(1200);
+    expect(taken).toBe(200);
+    expect(sentRun(t, thread.id)).toBeUndefined();
+  });
+
   it('goes on waiting for the agent when that one is at its limit by then', async () => {
     const t = await bootEngine();
     const thread = t.thread();
@@ -356,6 +405,7 @@ describe('a message that cannot be sent', () => {
 
   it.each([
     ['the web was switched off', 'The web was switched off for this conversation.'],
+    ['no folder was chosen', 'The folder of this conversation was changed.'],
     ['another folder was chosen', 'The folder of this conversation was changed.'],
     ['the agent may do less', 'Claude may do less now than when you wrote this.'],
     ['the folder is gone', 'The folder is not there any more.'],
@@ -365,7 +415,12 @@ describe('a message that cannot be sent', () => {
     const first = await writing(t, thread.id);
     await queue(t, thread.id);
     if (what.includes('web')) await t.api(`/api/threads/${thread.id}`, 'PATCH', { webAccess: false });
-    if (what.includes('chosen')) await t.api(`/api/threads/${thread.id}`, 'PATCH', { workspaceId: null });
+    if (what.includes('chosen')) {
+      const other = path.join(t.root, 'other');
+      fs.mkdirSync(other);
+      const workspaceId = what.includes('another') ? t.server.repo.createProject({ name: 'Other', path: other }).id : null;
+      expect((await t.api(`/api/threads/${thread.id}`, 'PATCH', { workspaceId })).status).toBe(200);
+    }
     if (what.includes('less')) t.server.repo.setAccessLimit('claude', { web: true, files: false, changes: false });
     if (what.includes('gone')) fs.rmSync(t.projectDir, { recursive: true });
     first.finish();
