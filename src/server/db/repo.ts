@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
 import {
   CouncilConfigSchema,
@@ -712,18 +713,6 @@ function mapMessage(row: MessageRow): MessageRecord {
   };
 }
 
-function mapAttachment(row: AttachmentRow): AttachmentRecord {
-  return {
-    id: row.id,
-    messageId: row.message_id,
-    filename: row.filename,
-    mimeType: row.mime_type,
-    sizeBytes: row.size_bytes,
-    storagePath: row.storage_path,
-    createdAt: row.created_at,
-  };
-}
-
 function mapThreadSummaryRecord(row: ThreadSummaryRow): ThreadSummaryRecord {
   return {
     id: row.id,
@@ -826,7 +815,14 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 // =============================================================================
 
 export class Repository {
-  constructor(readonly db: DbClient) {}
+  /**
+   * `attachmentsDir` is where pictures and added files are now. Their rows hold the path from when
+   * they were stored, which is another one after the data folder was moved or copied to another Mac.
+   */
+  constructor(
+    readonly db: DbClient,
+    private readonly attachmentsDir?: string,
+  ) {}
 
   // ---------------------------------------------------------------------------
   // Profiles CRUD
@@ -2218,6 +2214,19 @@ export class Repository {
     });
   }
 
+  private mapAttachment(row: AttachmentRow): AttachmentRecord {
+    const { storage_path: stored } = row;
+    return {
+      id: row.id,
+      messageId: row.message_id,
+      filename: row.filename,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      storagePath: this.attachmentsDir ? path.join(this.attachmentsDir, path.basename(stored)) : stored,
+      createdAt: row.created_at,
+    };
+  }
+
   createAttachment(input: CreateAttachmentInput): AttachmentRecord {
     const id = input.id ?? crypto.randomUUID();
     const now = Date.now();
@@ -2245,7 +2254,7 @@ export class Repository {
 
   getAttachment(id: string): AttachmentRecord | undefined {
     const row = this.db.get<AttachmentRow>('SELECT * FROM attachments WHERE id = ?', id);
-    return row ? mapAttachment(row) : undefined;
+    return row ? this.mapAttachment(row) : undefined;
   }
 
   listAttachmentsByMessage(messageId: string): AttachmentRecord[] {
@@ -2253,7 +2262,7 @@ export class Repository {
       'SELECT * FROM attachments WHERE message_id = ? ORDER BY created_at ASC',
       messageId,
     );
-    return rows.map(mapAttachment);
+    return rows.map((row) => this.mapAttachment(row));
   }
 
   listAttachmentsByThread(threadId: string): AttachmentRecord[] {
@@ -2262,7 +2271,7 @@ export class Repository {
        WHERE m.thread_id = ? ORDER BY a.created_at ASC, a.rowid ASC`,
       threadId,
     );
-    return rows.map(mapAttachment);
+    return rows.map((row) => this.mapAttachment(row));
   }
 
   // ---------------------------------------------------------------------------
