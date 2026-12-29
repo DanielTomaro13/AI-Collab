@@ -6,7 +6,7 @@ import { listAvailableAgents, listReadyProviders } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { copyName, emptyTeam, pickSettings, teamIdeas } from '../lib/saved-teams.js';
 import type { SavedTeams } from '../lib/use-saved-teams.js';
-import { newTeam, type TeamsSheetState } from '../lib/use-teams-sheet.js';
+import { newTeam, type EditedTeam, type TeamsSheetState } from '../lib/use-teams-sheet.js';
 import { CloseIcon, EditIcon, PlusIcon } from './Icons.js';
 import { TeamCard } from './MyTeams.js';
 import { TeamEditor } from './TeamEditor.js';
@@ -18,10 +18,12 @@ interface TeamsSheetProps extends SavedTeams {
   access: AccessOverview | null;
   onChoose: (team: SavedTeam) => void;
   onSaved: (team: SavedTeam, isNew: boolean) => void;
+  /** A team was left before it was saved. `putBack` opens it again. */
+  onLeft: (name: string, putBack: () => void) => void;
 }
 
 export function TeamsSheet({
-  sheet: { open, from, editing, edit, close: onClose },
+  sheet: { open, from, editing, edit, putBack, close: onClose },
   teams,
   chosenId,
   providers,
@@ -30,13 +32,24 @@ export function TeamsSheet({
   remove,
   onChoose,
   onSaved,
+  onLeft,
 }: TeamsSheetProps) {
   const dialogRef = useSheet(open);
-  const editedId = editing?.id;
-  const dirtyRef = useRef(false);
+  const draftRef = useRef<TeamSettings | null>(null);
+  const shownRef = useRef<EditedTeam | null>(null);
+  const latest = useRef({ onLeft, putBack });
+  latest.current = { onLeft, putBack };
   useEffect(() => {
-    dirtyRef.current = false;
-  }, [open, editedId]);
+    const left = shownRef.current;
+    const draft = draftRef.current;
+    shownRef.current = open ? editing : null;
+    if (!left || !draft || shownRef.current?.id === left.id) return;
+    draftRef.current = null;
+    latest.current.onLeft(draft.name, () => {
+      draftRef.current = draft;
+      latest.current.putBack({ ...left, team: draft });
+    });
+  }, [open, editing]);
 
   const full = teams.length >= MAX_SAVED_TEAMS;
   const ideas = teamIdeas(listAvailableAgents(providers)).filter(
@@ -51,6 +64,7 @@ export function TeamsSheet({
       edit({ ...editing, basedOn: result.basedOn });
       return result.message;
     }
+    draftRef.current = null;
     onSaved(result.team, editing.basedOn === undefined);
     if (from) onClose();
     else edit(null);
@@ -70,7 +84,7 @@ export function TeamsSheet({
       }}
       onClick={(e) => {
         // A tap next to the sheet must not throw away what was typed.
-        if (e.target === dialogRef.current && !dirtyRef.current) onClose();
+        if (e.target === dialogRef.current && !draftRef.current) onClose();
       }}
     >
       <div className="sheet-header">
@@ -90,14 +104,14 @@ export function TeamsSheet({
           providers={providers}
           access={access}
           onSave={handleSave}
-          onDirty={() => {
-            dirtyRef.current = true;
-          }}
+          draftRef={draftRef}
           onCancel={() => (from ? onClose() : edit(null))}
-          onCopy={(team) =>
-            edit(newTeam({ ...team, name: copyName(team.name, teams.map((t) => t.name)) }))
-          }
+          onCopy={(team) => {
+            draftRef.current = null;
+            edit(newTeam({ ...team, name: copyName(team.name, teams.map((t) => t.name)) }));
+          }}
           onDelete={() => {
+            draftRef.current = null;
             if (known) void remove(known);
             edit(null);
           }}

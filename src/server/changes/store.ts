@@ -126,6 +126,9 @@ const toInfo = (row: FileInfoRow): StoredFileInfo => ({
 });
 const toFile = (row: FileRow): StoredFile => ({ ...toInfo(row), before: row.before_text, after: row.after_text });
 
+/** page-2 comes before page-10. */
+const byName = new Intl.Collator('en', { numeric: true });
+
 /** The tables of suggested changes. Decides nothing; several calls that belong together need a transaction. */
 export class ChangeStore {
   constructor(private readonly db: DbClient) {}
@@ -186,7 +189,10 @@ export class ChangeStore {
   }
 
   infos(setId: string): StoredFileInfo[] {
-    return this.db.all<FileInfoRow>(`SELECT ${INFO} FROM changed_files WHERE set_id = ? ORDER BY path`, setId).map(toInfo);
+    return this.db
+      .all<FileInfoRow>(`SELECT ${INFO} FROM changed_files WHERE set_id = ? ORDER BY path`, setId)
+      .map(toInfo)
+      .sort((a, b) => byName.compare(a.path, b.path));
   }
 
   files(setId: string): StoredFile[] {

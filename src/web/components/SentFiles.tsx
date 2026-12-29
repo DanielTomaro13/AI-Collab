@@ -66,7 +66,7 @@ function FileCard({ file, onExpand }: FileCardProps) {
     >
       <FileIcon />
       <span className="sent-file-text">
-        <span className="sent-file-name">{file.filename}</span>
+        <span className="sent-file-name" dir="auto">{file.filename}</span>
         <span className="sent-file-facts" aria-live="polite">
           {opening === 'no' ? facts : OPENING_LABELS[opening]}
         </span>

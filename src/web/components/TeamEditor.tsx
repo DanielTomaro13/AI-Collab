@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import type { AccessOverview } from '../../shared/access.js';
 import { MAX_TEAM_NAME_CHARS, teamProblem, type TeamSettings } from '../../shared/saved-teams.js';
 import {
@@ -59,7 +59,8 @@ interface TeamEditorProps {
   access: AccessOverview | null;
   /** Resolves to what went wrong, or null when it was saved. */
   onSave: (team: TeamSettings) => Promise<string | null>;
-  onDirty: () => void;
+  /** What was typed so far, once something was changed. */
+  draftRef: RefObject<TeamSettings | null>;
   onCancel: () => void;
   onCopy: (team: TeamSettings) => void;
   onDelete: () => void;
@@ -71,7 +72,7 @@ export function TeamEditor({
   providers,
   access,
   onSave,
-  onDirty,
+  draftRef,
   onCancel,
   onCopy,
   onDelete,
@@ -84,12 +85,12 @@ export function TeamEditor({
   const [saving, setSaving] = useState(false);
 
   const change = (patch: Partial<TeamSetup>) => {
-    onDirty();
+    markChanged();
     setProblem(null);
     setSetup((prev) => ({ ...prev, ...patch }));
   };
   const setJob = (id: ProviderId, job: string) => {
-    onDirty();
+    markChanged();
     setJobs((prev) => ({ ...prev, [id]: job }));
   };
 
@@ -101,6 +102,12 @@ export function TeamEditor({
     name.trim(),
     jobs,
   );
+  const markChanged = () => {
+    draftRef.current ??= current;
+  };
+  useEffect(() => {
+    if (draftRef.current) draftRef.current = current;
+  });
   const absent = describeAbsent(current.agents, providers);
   const projects = access?.projects ?? [];
   const folderGone = setup.workspaceId !== null && !projects.some((p) => p.id === setup.workspaceId);
@@ -143,7 +150,7 @@ export function TeamEditor({
             placeholder="For example: Newsletter"
             value={name}
             onChange={(e) => {
-              onDirty();
+              markChanged();
               setProblem(null);
               setName(e.target.value);
             }}

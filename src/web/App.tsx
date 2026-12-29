@@ -3310,6 +3310,13 @@ export function App() {
           teamsSheet.close();
         }}
         onSaved={handleTeamSaved}
+        onLeft={(name, putBack) =>
+          pushToast(`${name ? `“${name}”` : 'Your team'} was not saved.`, {
+            actionLabel: 'Put it back',
+            onAction: putBack,
+            durationMs: 8000,
+          })
+        }
       />
 
       <AccessSheet

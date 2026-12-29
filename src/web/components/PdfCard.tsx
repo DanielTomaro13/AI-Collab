@@ -87,7 +87,7 @@ export function PdfCard({ pdf, lookers, roomForPictures, onUnlock, onDraw, onRem
         <span className="attachment-thumb attachment-file-icon">
           <FileIcon />
         </span>
-        <span className="attachment-name">{pdf.name}</span>
+        <span className="attachment-name" dir="auto">{pdf.name}</span>
         {pdf.step === 'reading' && (
           <span className="pdf-progress" role="status">
             {progress}

@@ -22,6 +22,8 @@ export interface TeamsSheetState {
   /** Opens the list, or the editor with a team to save. */
   show: (from?: TeamSettings) => void;
   edit: (team: EditedTeam | null) => void;
+  /** Opens the editor again with a team that was left before it was saved. */
+  putBack: (team: EditedTeam) => void;
   close: () => void;
   /** Going back leads from the editor to the list and from there to the conversation. */
   panels: Record<'teams' | 'team', { open: boolean; close: () => void }>;
@@ -42,6 +44,10 @@ export function useTeamsSheet(): TeamsSheetState {
       setOpen(true);
     },
     edit: setEditing,
+    putBack: (team) => {
+      setEditing(team);
+      setOpen(true);
+    },
     close,
     panels: {
       teams: { open, close },

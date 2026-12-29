@@ -413,7 +413,7 @@ export function Composer({
                   <FileIcon />
                 </span>
               )}
-              <span className="attachment-name">{att.attachment.filename}</span>
+              <span className="attachment-name" dir="auto">{att.attachment.filename}</span>
               <button
                 type="button"
                 className="icon-btn attachment-remove-btn"

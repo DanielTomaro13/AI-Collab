@@ -392,6 +392,52 @@ test('back leads from the editor to the list and from there to the conversation'
   await expect(page.locator('.empty-state')).toBeVisible();
 });
 
+test('a team that was left before it was saved can be put back', async ({ page }) => {
+  await saveTeam(page, 'newsletter-1', NEWSLETTER);
+  await page.goto('/');
+  const sheet = await openTeams(page);
+  const name = sheet.getByRole('textbox', { name: 'Name' });
+  const job = sheet.getByRole('textbox', { name: 'Job of Claude' });
+  const lost = page.locator('.toast-item', { hasText: 'was not saved.' });
+
+  // Nothing was typed, so nothing is lost.
+  await sheet.getByRole('button', { name: 'Change Newsletter' }).click();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet.getByRole('button', { name: 'Change Newsletter' })).toBeVisible();
+  await expect(lost).toHaveCount(0);
+
+  await sheet.getByRole('button', { name: 'New team' }).click();
+  await name.fill('Bakery');
+  await job.fill('Writes the menu');
+  await page.goBack();
+  await expect(lost).toContainText('“Bakery” was not saved.');
+  await lost.getByRole('button', { name: 'Put it back' }).click();
+  await expect(name).toHaveValue('Bakery');
+  await expect(job).toHaveValue('Writes the menu');
+
+  // Closed as a whole, and left a second time without another word.
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toBeHidden();
+  await lost.last().getByRole('button', { name: 'Put it back' }).click();
+  await expect(sheet).toBeVisible();
+  await expect(job).toHaveValue('Writes the menu');
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet.getByRole('button', { name: 'Change Bakery' })).toBeVisible();
+  expect((await listTeams(page)).map((team) => team.name).sort()).toEqual(['Bakery', 'Newsletter']);
+
+  // A saved team keeps its place, and the new words go to that team.
+  await sheet.getByRole('button', { name: 'Change Newsletter' }).click();
+  await job.fill('Writes the text and the title');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  await lost.last().getByRole('button', { name: 'Put it back' }).click();
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect
+    .poll(async () => (await listTeams(page)).find((team) => team.name === 'Newsletter')?.jobs.claude)
+    .toBe('Writes the text and the title');
+  expect(await listTeams(page)).toHaveLength(2);
+});
+
 test('a team with another folder switches off suggesting changes to files', async ({ page }) => {
   await saveTeam(page, 'newsletter-1', NEWSLETTER);
   await page.goto('/');

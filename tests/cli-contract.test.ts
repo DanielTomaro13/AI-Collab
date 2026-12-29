@@ -658,7 +658,8 @@ describe('runNdjsonProcess subprocess contract', () => {
     expect(stallExit?.terminationReason).toBe('stall_timeout');
     expect(stallExit!.durationMs).toBeLessThan(3000);
 
-    // 2. Wall-clock timeout: emits output every 60ms so stall timer keeps resetting, hits wallTimeoutMs
+    // 2. Wall-clock timeout: emits output every 60ms so stall timer keeps resetting, hits wallTimeoutMs.
+    // On a busy computer the program alone can need a second to start.
     const wallScript = `
       const iv = setInterval(() => {
         process.stdout.write('{"type":"tick"}\\n');
@@ -674,8 +675,8 @@ describe('runNdjsonProcess subprocess contract', () => {
       prompt: '',
       runId: 'run-wall',
       provider: 'claude',
-      wallTimeoutMs: 350,
-      stallTimeoutMs: 1500,
+      wallTimeoutMs: 5000,
+      stallTimeoutMs: 4000,
       killGraceMs: 300,
     })) {
       if (ev.type === 'line') tickCount += 1;

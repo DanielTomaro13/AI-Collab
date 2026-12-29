@@ -18,6 +18,7 @@ File changes
 - **Apply** writes all chosen files or none. If the Mac stops in the middle, the app puts everything back at its next start.
 - **Undo** puts the files back for 90 days, as long as nobody changed them after that. On the Mac, `npm run projects -- applied` lists what is in your folders, `-- undo <number>` puts it back, and `-- give-up <number>` ends changes that got stuck, without writing anything.
 - ChatGPT cannot open files, so where changes are on the app sends it the files it needs as text.
+- When files wait below the end of the screen, the button "↓ 4 files to look at" leads to them.
 - Files with passwords or keys, hidden files, links, and folders that tools fill are never changed. Agents still cannot run commands.
 - `npm run doctor` says which folders are open for changes. `npm run doctor -- --check-access` also asks each program for three small changes and counts how many the app could use.
 
@@ -52,7 +53,7 @@ Teams
 - **Check the team's plan first** (Never, Deep runs, or Always): give parts to other agents, leave parts out, add a note, let one agent answer, or stop. Without an answer the team starts after 5 minutes (`PLAN_APPROVAL_TIMEOUT_MS`). A notification says when a plan is ready.
 - **Ask the whole team →** hands a single answer to the team.
 - The team's work is shown with a short notice when the final answer fails, is stopped, or comes back empty.
-- **Your own teams:** who takes part, how they work, and a job for each agent in your own words. One tap starts a team, on every device. The search, saved conversations, and "Who does what" name the team.
+- **Your own teams:** who takes part, how they work, and a job for each agent in your own words. One tap starts a team, on every device. The search, saved conversations, and "Who does what" name the team. A team you leave before it is saved can be put back.
 - In a team's Relay, others of the team do the steps of an agent that is not ready, and the app says who does them.
 - **Wait for me** on a plan stops the clock. It also stops as soon as you change or type something there. What you typed stays on the device, also when the team started without it.
 - The plan says how many of the team's questions are still open.
