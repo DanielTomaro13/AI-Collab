@@ -154,6 +154,18 @@ test('what is changed afterwards counts only here, and there is a way back', asy
   // Without the list from the Mac nobody knows whether the team is still there.
   await page.route('**/api/teams', (route) => route.abort());
   await removeTeams(page);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('ai-collab-cache');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const change = open.result.transaction('meta', 'readwrite');
+          change.objectStore('meta').delete('savedTeams');
+          change.oncomplete = () => resolve(open.result.close());
+        };
+      }),
+  );
   await page.reload();
   await expect(note(page)).toContainText('The team “Newsletter” stays as you saved it.');
   await page.unroute('**/api/teams');
@@ -460,6 +472,8 @@ const putBack = (page: Page, name: string) =>
     .last()
     .getByRole('button', { name: 'Put it back' });
 const notSaved = (page: Page) => page.locator('.toast-item', { hasText: 'was not saved.' });
+/** Looks only once: a notice goes away by itself, and waiting for that would prove nothing. */
+const expectNothingLost = async (page: Page) => expect(await notSaved(page).count()).toBe(0);
 const editorOf = (page: Page) => {
   const sheet = teamsSheet(page);
   return {
@@ -498,7 +512,7 @@ test('a team that is put back does not touch the one that is open', async ({ pag
   await putBack(page, 'Bakery').click();
   await expect(name).toHaveValue('Bakery');
   await expect(title).toHaveText('New team');
-  await expect(notSaved(page)).toHaveCount(0);
+  await expectNothingLost(page);
 
   // Left once more without another word, it is still there.
   await tap('Cancel');
@@ -552,13 +566,13 @@ test('a copy takes along what was typed, and can be put back too', async ({ page
   await expect(name).toHaveValue('Copy of Newsletter');
   await tap('Cancel');
   await expect(title).toHaveText('My teams');
-  await expect(notSaved(page)).toHaveCount(0);
+  await expectNothingLost(page);
 
   await tap('Change Newsletter');
   await job.fill('Writes a longer text');
   await tap('Copy this team');
   await expect(name).toHaveValue('Copy of Newsletter');
-  await expect(notSaved(page)).toHaveCount(0);
+  await expectNothingLost(page);
   await tap('Cancel');
   await putBack(page, 'Copy of Newsletter').click();
   await expect(title).toHaveText('New team');
@@ -588,7 +602,7 @@ test('a team that is left while it is being saved is not called lost, and its an
   await tap('Cancel');
   await tap('Change Newsletter');
   await job.fill('Writes the text and the title');
-  await expect(notSaved(page)).toHaveCount(0);
+  await expectNothingLost(page);
 
   answer('saved');
   await expect(page.locator('.toast-item')).toHaveText('Saved. Tap the team to start with it.');
@@ -596,7 +610,7 @@ test('a team that is left while it is being saved is not called lost, and its an
   await expect(job).toHaveValue('Writes the text and the title');
   await tap('Save');
   await expect(sheet.getByRole('button', { name: 'Change Bakery' })).toBeVisible();
-  await expect(notSaved(page)).toHaveCount(0);
+  await expectNothingLost(page);
   expect((await listTeams(page)).map((team) => team.name).sort()).toEqual(['Bakery', 'Newsletter']);
 });
 
@@ -611,7 +625,7 @@ test('a team that was left and could not be saved is offered again', async ({ pa
   await tap('Save');
   await page.goBack();
   await expect(title).toHaveText('My teams');
-  await expect(notSaved(page)).toHaveCount(0);
+  await expectNothingLost(page);
 
   answer('lost');
   await expect(notSaved(page)).toHaveCount(1);
@@ -650,7 +664,7 @@ test('a team that could not be deleted comes back, and one that was saved meanwh
   await saveTeam(page, 'decisions-1', { ...NEWSLETTER, name: 'Decisions' });
   await page.goto('/');
   await openTeams(page);
-  const { sheet, title, name, tap } = editorOf(page);
+  const { sheet, title, name, job, tap } = editorOf(page);
   let refuse = () => {};
   await page.route('**/api/teams/decisions-1', async (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
@@ -658,8 +672,10 @@ test('a team that could not be deleted comes back, and one that was saved meanwh
     return route.fulfill({ status: 500, json: {} });
   });
   await tap('Change Decisions');
+  await job.fill('Not needed any more');
   await tap('Delete');
   await expect(title).toHaveText('My teams');
+  await expectNothingLost(page);
   await expect(sheet.getByRole('button', { name: 'Change Decisions' })).toHaveCount(0);
   await tap('New team');
   await name.fill('Bakery');
@@ -667,7 +683,8 @@ test('a team that could not be deleted comes back, and one that was saved meanwh
   await expect(sheet.getByRole('button', { name: 'Change Bakery' })).toBeVisible();
   refuse();
   await expect(page.getByText('Could not delete that. Try again.')).toBeVisible();
-  await expect(sheet.locator('.team-row')).toHaveCount(3);
+  // Sooner than the list is asked for again.
+  await expect(sheet.locator('.team-row')).toHaveCount(3, { timeout: 3000 });
   await expect(sheet.getByRole('button', { name: 'Change Decisions' })).toBeVisible();
 });
 
