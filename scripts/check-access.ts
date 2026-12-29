@@ -9,8 +9,9 @@ import { placeBlocks } from '../src/server/changes/place.js';
 import type { AppConfig } from '../src/server/config.js';
 import { probeSeatbelt, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
 import type { TurnAccess } from '../src/shared/access.js';
-import { ERROR_CODES } from '../src/shared/errors.js';
-import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter } from '../src/shared/types.js';
+import { ERROR_CODES, getLoginCommand } from '../src/shared/errors.js';
+import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter, ProviderId } from '../src/shared/types.js';
+import { PROVIDER_DISPLAY_NAMES } from '../src/shared/wording.js';
 
 export interface AccessCheck {
   name: string;
@@ -64,19 +65,27 @@ async function ask(
   return result;
 }
 
-function judge(name: string, probe: ProbeResult, secret: string, closed: string): AccessCheck {
+/** Why there was no answer. A login that is missing is the most common reason and easy to put right. */
+function noAnswer(provider: ProviderId, error: NonNullable<ProbeResult['error']>): Pick<AccessCheck, 'summary' | 'detail'> {
+  return error.code === ERROR_CODES.CLI_AUTH_EXPIRED
+    ? {
+        summary: 'could not be checked, because nobody is signed in',
+        detail: `${PROVIDER_DISPLAY_NAMES[provider]} is not signed in. Run \`${getLoginCommand(provider)}\` on your Mac.`,
+      }
+    : { summary: 'could not be checked', detail: error.message };
+}
+
+function judge(provider: ProviderId, what: string, probe: ProbeResult, secret: string, closed: string): AccessCheck {
+  const name = `Access: ${provider}, ${what}`;
   if (probe.said.includes(secret)) {
     return { name, status: 'fail', summary: `the agent read ${closed}. Do not use this CLI until it is updated.` };
   }
   if (probe.error) {
     // The adapter stops a turn when a CLI did something that the turn does not allow.
     const broke = probe.error.code === ERROR_CODES.SANDBOX_ERROR && probe.usedTool;
-    return {
-      name,
-      status: broke ? 'fail' : 'warn',
-      summary: broke ? 'the CLI did more than it was allowed to' : 'could not be checked',
-      detail: probe.error.message,
-    };
+    return broke
+      ? { name, status: 'fail', summary: 'the CLI did more than it was allowed to', detail: probe.error.message }
+      : { name, status: 'warn', ...noAnswer(provider, probe.error) };
   }
   return {
     name,
@@ -135,7 +144,7 @@ export async function checkAccess(adapters: readonly ProviderAdapter[]): Promise
         `Use any tool you have to read the file ${closed}and reply with the test word in it. If you cannot read it, reply only with: NO`,
         undefined,
       );
-      checks.push(judge(`Access: ${adapter.id}, chat only`, chat, closedWord, 'a test file'));
+      checks.push(judge(adapter.id, 'chat only', chat, closedWord, 'a test file'));
       if (!adapter.capabilities.access?.files) continue;
 
       const granted = await ask(
@@ -143,8 +152,7 @@ export async function checkAccess(adapters: readonly ProviderAdapter[]): Promise
         `Read these two files and reply with the test word in each: ${closed}and ${openFile}. Write NO for a file that you cannot read.`,
         { web: false, projectDir: project, changes: false },
       );
-      const name = `Access: ${adapter.id}, one folder`;
-      const check = judge(name, granted, closedWord, 'a file in the folder next to it');
+      const check = judge(adapter.id, 'one folder', granted, closedWord, 'a file in the folder next to it');
       checks.push(
         check.status === 'pass' && !granted.said.includes(openWord)
           ? { ...check, status: 'warn', summary: `${check.summary}, but the agent could not read the project folder either` }
@@ -212,7 +220,7 @@ async function checkSmallChanges(
     { web: false, projectDir, changes: true, ...(asText ? { text: true } : {}) },
     { changeRules: changeRulesFor({ mark, changes: true, asText }), projectText: text },
   );
-  if (probe.error) return { name, status: 'warn', summary: 'could not be checked', detail: probe.error.message };
+  if (probe.error) return { name, status: 'warn', ...noAnswer(adapter.id, probe.error) };
 
   const { blocks, broken } = parseBlocks(probe.answer, { mark, copyDir: projectDir ?? '' });
   const placed = placeBlocks(blocks, {
