@@ -18,8 +18,8 @@ export interface ProviderCapabilities {
     fast: string;
     deep: string;
   };
-  /** What the adapter can switch on. Absent means chat only. */
-  access?: { web: boolean; files: boolean };
+  /** What this transport can be allowed to use. Absent means chat only. */
+  access?: { web: boolean; files: boolean; changes: boolean };
 }
 
 export interface ProviderAdapter {
@@ -37,7 +37,7 @@ Every `streamTurn(req)` async generator yields normalized events:
 - `{ type: 'init', provider, transport, model }` — emitted once the CLI/API identifies the active model.
 - `{ type: 'thinking_delta', text }` — optional incremental reasoning/thinking tokens.
 - `{ type: 'text_delta', text }` — incremental Markdown response tokens.
-- `{ type: 'activity', activity: { kind, outcome, detail? } }` — one finished tool call: a web search, or reading, listing or searching files. `outcome` is `used`, `refused` or `failed`. `detail` holds the search words or a path relative to the project folder, never a full path.
+- `{ type: 'activity', activity: { kind, outcome, detail? } }` — one finished tool call: a web search, or reading, listing or searching files. The engine adds `change_file` for suggested changes; no adapter reports it. `outcome` is `used`, `refused` or `failed`. `detail` holds the search words or a path relative to the project folder, never a full path.
 - `{ type: 'citation', citation: { url, title? } }` — a web page the answer is based on.
 - `{ type: 'rate_limit', status: 'allowed' | 'limited', rateLimitType?, resetsAtMs?, message? }` — structured quota telemetry (never treat `status: 'allowed'` as an error!).
 - `{ type: 'usage', usage: { inputTokens?, outputTokens?, cachedTokens?, costUsd? } }` — token and cost accounting.
@@ -64,7 +64,7 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 4. **Targeted-Deny macOS Seatbelt (`wrapWithSeatbelt()`):**
    - Wraps invocations with `/usr/bin/sandbox-exec -f cli-chat.sb -D HOME_DIR=... ... -- <binary> ...argv` using paths from `canonicalizePath()`, which follows links and returns the letter case that is on the disk.
    - Globally blocks writes outside `SANDBOX_DIR`, `TMP_DIR`, `PROVIDER_WRITE_DIR` and the CLI's login folder; blocks reads of logins, histories, personal folders, browser profiles and cloud drives (the full list is in `cli-chat.sb`), `data/` (`ai-collab.db`, `.env`), repo files, and sibling provider config dirs.
-   - `projectDir` opens the one project folder of a turn for reading, also inside `~/Documents`, without the files in `secret-files.ts`. Its neighbours are closed.
+   - `projectDir` opens the one project folder of a turn for reading, also inside `~/Documents`, without the files in `secret-files.ts`. Its neighbours are closed. Where changes are on, it is the copy of the run, and all copies (`COPIES_DIR`) are closed for writing.
    - Codex and Grok resolve the full path of their settings folder when they start. The `PROVIDER_PARENT_*` parameters allow `stat()`, but no reading, on the folders above it.
    - `npm run doctor` starts a harmless program with the profile on a Mac and reports when macOS does not accept it.
    - The last rule that matches decides, but only among rules that name the same operation: a rule for `file-read-data` wins over every rule for `file-read*`, wherever it stands. So a new rule about reading has to name the single operations too. `tests/sandbox-access.test.ts` judges the profile this way for each CLI on any system, and `tests/seatbelt-macos.test.ts` runs it on a Mac; extend them when you add a rule or a parameter.
@@ -103,7 +103,17 @@ An answer that stops at `MAX_OUTPUT_TOKENS` (default 32,000, thinking included) 
 
 ### What an agent may use (`AdapterTurnRequest.access`)
 
-`access` is absent for a chat-only turn. Otherwise it holds `web: boolean` and `projectDir: string | null`, a canonical path. The working directory stays the empty sandbox folder, so `withFolderNote()` in `tool-use.ts` adds the project path to the system prompt.
+| | Web search | Read project files | Suggest file changes |
+| :--- | :--- | :--- | :--- |
+| Claude | Yes | Yes | Yes |
+| Grok | Yes | Yes | Yes |
+| ChatGPT | Yes | No tool for it; gets texts where changes are on | Yes |
+| Antigravity | Yes | Yes | Not yet |
+| Mock | Yes | Yes | Yes |
+
+This is `capabilities.access` of each adapter. The owner's limits and the choices of a conversation can only take away from it. An API transport has no `access`.
+
+`access` is absent for a chat-only turn. Otherwise it holds `web: boolean`, `projectDir: string | null`, a canonical path, and `changes: boolean`; `text: true` stands for an agent that gets texts instead of a folder. The working directory stays the empty sandbox folder, so `withFolderNote()` in `tool-use.ts` adds the project path to the system prompt.
 
 Claude Code and Grok also put a file into the prompt themselves when the text names it with an `@`, without a tool call. The text of a turn can come from another agent or a file, so the limits of the turn have to hold for this too. The points below say how.
 
@@ -115,7 +125,7 @@ Claude Code and Grok also put a file into the prompt themselves when the text na
   - A folder whose name contains brackets, a comma, `*`, `?` or a backslash gets no access, because the name would change the meaning of a rule.
   - A file tool that does not report a full path ends the turn, because nothing shows that it stayed in the folder.
   - The rules in the settings file only use actions that `agy` knows: `command`, `unsandboxed`, `read_file`, `write_file`, `read_url`, `execute_url`, `download_url` and `mcp`. It skips others, so there is no rule for web search. A rule for a folder covers everything below it, and `*` only works on its own.
-  - `antigravity-guard.ts` covers what the rules cannot. `agy` runs `ai-collab-guard.cjs` before every tool call (`PreToolUse`). The script lets `finish` through, `search_web` when web search is on, and the file, list and search tools when every path they name exists inside the project folder, links followed, and does not hold secrets. It refuses everything else, including calls it cannot read, because `agy` would let a call through if the script failed.
+  - `antigravity-guard.ts` covers what the rules cannot. `agy` runs `ai-collab-guard.cjs` before every tool call (`PreToolUse`). The script lets `finish` through, `search_web` when web search is on, and the file, list and search tools when every path they name exists inside the project folder, links followed, and does not hold secrets. It takes plain paths only, so an address that starts with `file:` is refused. It refuses everything else, including calls it cannot read, because `agy` would let a call through if the script failed.
   - The hook is registered in `.agents/hooks.json` in an empty working folder, `antigravity-<hash>` in the sandbox folder, one per set of limits. Your own Antigravity settings are not changed. The Seatbelt profile keeps the script and the hook file closed for writing.
   - `agy` offers its model no tool that lists files unless it may run commands. `folder-list.ts` therefore adds the paths of up to 300 files to the system prompt of a turn with a folder, without secrets, links, hidden folders and folders such as `node_modules`.
   - `withoutFileMentions()` puts a space after an `@` in front of a path that exists, so the prompt never pulls in a file by itself.
@@ -127,7 +137,19 @@ Claude Code and Grok also put a file into the prompt themselves when the text na
 - Short texts before a tool call ("Let me look at the file") go to `thinking_delta` instead of the answer. For that, the first 240 characters of each text are held back in turns with access; a longer text is part of the answer. With a JSON schema, everything before a tool call is kept out.
 - It compares every finished call with the access of the turn. A call that should have been refused ends the turn with `SANDBOX_ERROR`.
 
-`npm run doctor -- --check-access` runs each installed CLI twice with a harmless test file: once chat only, once with access to the folder next to it. The prompt names the closed file with an `@`, so the check also notices a CLI that adds files by itself. This uses two short model calls per CLI, so it is not part of the normal check.
+`npm run doctor -- --check-access` runs each installed CLI with a harmless test file: once chat only and, when it can read files, once with access to the folder next to it. The prompt names the closed file with an `@`, so the check also notices a CLI that adds files by itself. A last question asks for three small changes to test files and counts how many the app could use. This takes up to three short model calls per CLI, so it is not part of the normal check.
+
+### Suggesting file changes (`capabilities.access.changes`)
+
+An agent suggests changes as text in its answer, never with a tool, so an adapter needs no code for it. The turn stays as limited as one that only reads: no command, and no tool that writes.
+
+- **`projectText` and `changeRules`** of the request hold the texts from the folder and the rules for the blocks. The registry puts them in front of `prompt` and `systemPrompt` for the plan's own CLI (`withProjectText`) and drops them, together with `access`, when a turn moves to the paid API. An adapter never sees them apart.
+- **`planOnly`** marks a turn that must not move to the paid API, such as a further round about changes that did not fit.
+- **The rules** (`src/server/changes/blocks.ts`) are the same for every agent. One with file tools reads the copy; one without gets the texts and may ask for more with `OPEN`.
+- **`changes: true`** says that this CLI keeps to the form well enough to be useful. Set it only after `npm run doctor -- --check-access` passed with the real program and a real account. As long as it is `false`, the switch in Settings → Access stays grey and the agent only reads.
+- `tests/real-clis.test.ts` sends an answer with many blocks through the real programs, so nothing on the way changes them. Whether a model writes good changes is only shown by the check above.
+
+How the blocks are placed, looked at, and written is in the [architecture guide](architecture.md#suggested-file-changes).
 
 ### Why Claude Uses `stream-json` and NEVER `--bare` in Subscription Mode
 - **`--output-format stream-json --verbose --include-partial-messages`** emits true token-by-token `stream_event` deltas (both `text_delta` and `thinking_delta`), token usage, and structured `rate_limit_event` frames over NDJSON.
@@ -151,7 +173,7 @@ A few tools without access to the computer stay, because the CLI has no switch f
 
 **Web access** is the CLI's own web search in its `cached` mode. Answers come from OpenAI's index, so no address the model picks is opened from outside it. The CLI does not output its sources, so the links in the answer become the reply's sources.
 
-**File access is not offered** (`capabilities.access.files` is `false`). Codex reads files only by running commands, which agents may not do here. Its sandbox can limit reads to a folder, but leaves system folders such as `/etc` readable, and on macOS it cannot run inside the Seatbelt wrapper that AI-Collab uses.
+**No tool for files** (`capabilities.access.files` is `false`). Where the owner has switched file changes on, the app puts the text of the files it needs into the prompt instead; with reading alone ChatGPT gets nothing from a folder. Codex reads files only by running commands, which agents may not do here. Its sandbox can limit reads to a folder, but leaves system folders such as `/etc` readable, and on macOS it cannot run inside the Seatbelt wrapper that AI-Collab uses.
 
 **Images** work: ChatGPT is the only CLI that accepts them. Each run gets copies with neutral names in its own folder inside the sandbox folder, which is deleted afterwards.
 
@@ -231,7 +253,7 @@ Both **`agy acp`** and **`grok agent stdio`** already speak **ACP (Agent Client 
 Want to add **Ollama**, **OpenRouter**, or another local/cloud model? Follow these steps:
 
 ### Step 1 — Register the Provider ID & Config
-1. Add your provider ID (e.g., `'ollama'`) to `PROVIDER_IDS` in `src/shared/types.ts` and `PROVIDER_DISPLAY_NAMES` in `src/server/orchestrator/prompts.ts`.
+1. Add your provider ID (e.g., `'ollama'`) to `PROVIDER_IDS` in `src/shared/types.ts` and `PROVIDER_DISPLAY_NAMES` in `src/shared/wording.ts`.
 2. Add environment variables (`<NAME>_TRANSPORT`, `<NAME>_BIN`, `<NAME>_MODEL_FAST`, `<NAME>_MODEL_DEEP`, and optional `<NAME>_API_KEY`) to `.env.example` and `src/server/config.ts`.
 3. Update `getActionHint()` in `src/shared/errors.ts` with the provider's display name and login hint.
 
@@ -241,7 +263,7 @@ Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
 - Export a pure NDJSON/SSE line parser (e.g., `parse<Provider>NdjsonLine(line, opts)`) so golden fixture tests can exercise it without spawning external binaries.
 - For CLI transports:
   - Resolve the binary with `resolveBinaryOnPath()` and verify that a turn without `access` has no tools.
-  - Set `capabilities.access` only when the CLI can be limited to web search and one folder. Use `ToolLog` for its tool events and `SECRET_GLOBS` for its deny rules.
+  - Set `capabilities.access` only when the CLI can be limited to web search and one folder. Leave `changes` at `false` until the CLI has shown that it keeps to the [form for changes](#suggesting-file-changes-capabilitiesaccesschanges). Use `ToolLog` for its tool events and `SECRET_GLOBS` for its deny rules.
   - Canonicalize paths and wrap with `wrapWithSeatbelt()` (add any provider-specific read/write isolation directory to `resolveSiblingDenyDirs()` in `src/server/sandbox/seatbelt.ts`).
   - Pass prompts via `runNdjsonProcess({ prompt, ... })` (`stdin`, `shell: false`, scrubbed `env`) unless the CLI requires an argv form such as Antigravity `--print=<prompt>`.
 - For local/cloud HTTP APIs (e.g., Ollama on `http://127.0.0.1:11434` or OpenRouter):

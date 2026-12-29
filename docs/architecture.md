@@ -2,7 +2,7 @@
 
 AI-Collab is one local server that runs several agent CLIs and an app for phone and Mac. It is built on Node.js (`>=22.16.0`, with its own `node:sqlite`), Hono, and a React/Vite PWA. For what the app does, start with the [README](../README.md).
 
-**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
+**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
 
 ---
 
@@ -48,12 +48,13 @@ flowchart TB
 ```
 
 ### Layer Responsibilities
-1. **HTTP & Security Edge (`src/server/index.ts`, `src/server/routes/`):** Enforces loopback binding (`127.0.0.1:8787`), rejects `Tailscale-Funnel-Request` (`403`), validates `Host` / `Origin` / `Sec-Fetch-Site`, caps request bodies at `256 KB` (`6 MB` for a message, which can hold images), sends the app's files (`static.ts`) and compresses them and large JSON answers, never event streams (`compress.ts`), sets strict zero-`'unsafe-inline'` CSP and `Referrer-Policy: no-referrer`, and enforces Dual-Layer Auth.
+1. **HTTP & Security Edge (`src/server/index.ts`, `src/server/routes/`):** Enforces loopback binding (`127.0.0.1:8787`), rejects `Tailscale-Funnel-Request` (`403`), validates `Host` / `Origin` / `Sec-Fetch-Site`, caps request bodies at `256 KB` (`8 MB` for a message, which can hold pictures and text files), sends the app's files (`static.ts`) and compresses them and large JSON answers, never event streams (`compress.ts`), sets strict zero-`'unsafe-inline'` CSP and `Referrer-Policy: no-referrer`, and enforces Dual-Layer Auth.
 2. **Lifecycle Hooks (`src/server/hooks/`):** Typed in-process intercepting and observer hooks for outbound secret guarding (`secret-guard.ts`), budget/circuit-breaker checks, telemetry, and push notifications.
 3. **Orchestration Engine (`src/server/orchestrator/`):** Executes `parallel`, `council`, `relay`, and `collaborate` workflows, optionally auto-routes prompts across healthy providers, assembles cache-friendly 3-tier context windows, wraps peer outputs in per-run XML nonces, and parses hybrid Markdown + JSON verdict trailers.
 4. **ThreadEventBus (`src/server/orchestrator/event-bus.ts`):** Buffers streaming token deltas (`message.delta`, `message.thinking`) into 60ms `BEGIN IMMEDIATE` transactions (one per thread, so a failed write stays within its thread), flushes synchronously before any structural lifecycle event, drops events for deleted threads, and guarantees zero-gap `Last-Event-ID` SSE replay.
 5. **Adapter & Sandbox Layer (`src/server/adapters/`, `src/server/sandbox/`):** Enforces global (`MAX_CONCURRENT_CHILDREN`, default `6`) and per-provider (`MAX_CONCURRENT_PER_PROVIDER`, default `2`) semaphores, consults SQLite-backed circuit breakers, wraps CLIs in macOS Seatbelt, and manages detached `-pgid` process lifecycles.
-6. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Images are files in `data/attachments/` (`src/server/attachments.ts`). Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
+6. **File changes (`src/server/changes/`):** The only code that copies a project folder or writes to one. The engine opens a copy for a run and hands it the answers; the routes look, apply, undo, and throw away. See [Suggested File Changes](#suggested-file-changes).
+7. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`). Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
 
 ---
 
@@ -124,17 +125,65 @@ stateDiagram-v2
 
 ### Access, Plan Check, and Retries
 
-- **Access (`src/shared/access.ts`, `src/server/access.ts`):** an agent gets something only when the owner's limit, the conversation's switch, and the transport all allow it. A run stores what each agent may use when it starts (`configSnapshot.access`). Before every turn the engine checks this again against the current limits, so access can be taken away during a run but never added. Routing, title, and summary calls get none, and a turn that moves to the paid API loses it.
+- **Access (`src/shared/access.ts`, `src/server/access.ts`):** web search, reading one project folder, and suggesting changes to its files. An agent gets something only when the owner's limit, the conversation's switch, and the transport all allow it; for changes the folder has to be open for them as well. A run stores what each agent may use when it starts (`configSnapshot.access`). Before every turn the engine checks this again against the current limits, so access can be taken away during a run but never added. Routing, title, and summary calls get none, and a turn that moves to the paid API loses it.
 - **Activity and sources:** adapters report `activity` and `citation` events. `turn-sources.ts` checks, limits, and cleans them before they are stored or shown. Links go along with an agent's text to its teammates, and the final answer lists its own links together with the ones it was given.
-- **Plan check:** after `team.plan` a run can go to `waiting_steer` and publish `team.plan.waiting` with a deadline. The wait ends exactly once: by the user's answer, the deadline, or a stop. An answer that arrived before the deadline wins, even if its note is still being checked. The wait lives in memory, so a restart ends the run as `interrupted`.
+- **Plan check:** after `team.plan` a run can go to `waiting_steer` and publish `team.plan.waiting` with a deadline. The wait ends exactly once: by the user's answer, the deadline, or a stop. The deadline goes away for good once the owner starts to work on the plan (`plan/hold`); the plan then waits for an answer or a stop. An answer that arrived before the deadline wins, even if its note is still being checked. The wait lives in memory, so a restart ends the run as `interrupted`.
 - **Retries:** a retry of a team step is rebuilt from the stored plan, the newest version of each part, the reviews, and the user's notes, with the same prompt builders as the run itself. A step that cannot be rebuilt is refused with `409`.
+- **Try again** (`POST /api/runs/:id/again`, `routes/again.ts`) starts a new run with the question, agents, choices, files, and team of one that ended early. A Relay with finished steps goes on after the last of them in the same run. With `agentId` it asks one other agent the same question.
+- **An agent at its limit:** when Auto's single choice turns out to be at its limit, the engine asks another agent, never over a paid API, and stores the first one as `insteadOf`. Agents that were asked for but do not take part are in `leftOut`, with the reason (`src/shared/readiness.ts`).
 - **Plan usage:** `adapters/usage-readings.ts` turns what the CLIs report into usage windows, without any I/O. `adapters/usage.ts` stores readings that arrive during subscription turns and, on request, runs the CLIs' own usage commands with the same isolation as turns, one at a time and at most once per five minutes per provider. There is no background polling and no login file is read. A window whose reset time has passed counts as empty until a new reading arrives.
+
+### Suggested File Changes
+
+Agents get no tool that writes. They describe changes in their answers, the server works them out in a copy, and the owner decides about each file. The code is in `src/server/changes/`; `engine.ts` uses it through `orchestrator/run-changes.ts`.
+
+```mermaid
+flowchart LR
+    F["Project folder"] -->|"copy.ts"| C["Copy for one run"]
+    C -->|"read, or sent as text"| A["Agents"]
+    A -->|"blocks in the answer"| P["place.ts"]
+    P --> C
+    P --> S[("Change set\n(SQLite)")]
+    S -->|"look at each file"| O["Owner"]
+    O -->|"apply or undo"| W["swap.ts"]
+    W --> F
+```
+
+- **Who can write:** a single answer, and the parts and revisions of a team, when changes are on for the folder, the conversation, and the agent. Parallel, Council, and Relay runs only read. An agent that may read but not change gets the same copy.
+- **The copy** (`copy.ts`, `copies-dir.ts`) is in a folder beside the sandbox folder, `copies-<name of the sandbox folder>/<project>/<run>`, by default `~/.local/state/ai-collab/copies-sandbox`. The first agent that needs it has it made, all agents of the run share it, and changes that already wait in the conversation are laid on top. It is deleted when the run ends or stops and while a plan waits for the owner. What a crash leaves behind is deleted at the next start. At most 20,000 files and 200 MB are copied; a larger folder is only read, and a notice says so.
+- **What is left out** (`rules.ts`, `read.ts`): names for passwords and keys (`src/server/sandbox/secret-files.ts`), text in which the secret guard finds a key, links, folders that tools fill, settings of agent programs, files over 2 MB, and everything that is not UTF-8 text. Names that start with a dot are copied but closed for changes, except a short list such as `.gitignore`. The review lists what was left out, with the reason.
+- **Blocks** (`blocks.ts`): every line of a block that is not file text starts with a random mark that is new for each message. `ABOUT` says what a change is for, `CHANGE … TO … END` replaces lines, `NEW … END` adds a file, `DELETE` removes one. A file that is deleted and added elsewhere in one answer is shown as moved. The blocks are taken out while the answer arrives, so nobody sees them.
+- **Placing** (`place.ts`): the old lines of a `CHANGE` must be in the file exactly once. When one block of a file does not fit, nothing of that file is used, and the agent gets one more round with the reasons. An agent without file tools gets texts in its prompt (`material.ts`, at most 60,000 characters) and can ask once for more files with `OPEN`. One set holds at most 300 files and 5 MB.
+- **In a team** the plan names the files of each part, and each file belongs to one part. Reviewers get the changed files and report problems by file. A problem stays with the file until a reviewer calls it solved, and revisions go to the part that owns the file. The final answer sums up and changes nothing.
+- **The review** (`service.ts`, `store.ts`): a conversation has at most one open set. Each version of a file has a digest, and `look` stores the digest that the owner saw. `apply` takes a list of paths and digests, and refuses all of them when one was not looked at or is no longer the newest. Files that are not in the list stay behind in an open set of their own. When a file changed on the Mac, changes in other lines are joined and have to be looked at again; changes in the same lines are a clash, which can only be left out or made again.
+- **Writing** (`swap.ts`) happens under one lock per folder, and folders that lie in each other share it (`folder-locks.ts`). The rules, the real files, and the free space are checked again. The old and new texts are saved durably before the first file is touched. New texts are written beside their files as `.ai-collab-<set>-<n>.tmp`, every file is compared once more, and then all are exchanged without a pause. When something fails, everything is taken back. On a disk without hard links new files are written in place, and the set remembers that.
+- **Undo** writes the old texts back in the same way, all or none, and is refused when a file was changed after that. It works for 90 days (`CHANGE_LIMITS.keepDays`), also when the folder was closed for changes since. After that the next start of the server removes the texts, and the list of files stays. Applied sets outlive their conversation and can then be undone on the Mac (`npm run projects -- applied`).
+- **After a crash** every set that was being written is taken back at the next start, each on its own. If that is not possible, for example because a disk is missing, the set is marked as stuck. It is tried again before the next run in that folder and with **Try again** in the app. `npm run projects -- give-up <number>` ends it without writing and names the files that may be half done. Until then the conversation cannot be deleted.
+- **Lower limits count at once:** the engine asks again before each turn and the service again before it stores or writes anything. A turn that moves to a paid API gets nothing from the folder.
+- **Texts stay on the Mac:** events carry only the number of files, notifications too, and the log never names a file. The app keeps the list of files for reading without the Mac, but no text.
+
+### Saved Teams
+
+`src/shared/saved-teams.ts` describes a team: a name, up to four agents with a job each (or Relay steps with a job), the way of working, quality, lens, moderator, web search, and a project folder. `routes/saved-teams.ts` keeps up to 30 of them.
+
+- **A conversation holds a copy** of its team (`threads.team_json`), and so does each run (`configSnapshot.team`). Changing or deleting the saved team changes neither. Try again, a changed question, and a message for later start from the team of the run or the message.
+- **Jobs** are added to the prompts by `orchestrator/job-prompts.ts` as an assignment from the user. They pass the secret guard when the team is saved, and they never change what an agent may use. A team does not hold **Suggest file changes**.
+- **Somebody is missing:** a team works without them. In a Relay `coverMissingSteps` gives their steps to others of the team, and the run says who does them.
+- **Two devices:** a save names the version that it builds on (`basedOn`), so a change made elsewhere is not overwritten without notice.
+
+### Messages for Later
+
+`src/server/waiting-messages.ts` keeps at most one message per conversation (`waiting_messages`) and looks every second whether it can go.
+
+- It waits for the **answer** that is being written, however that ends, or for **agents** at their limit: for the first that is back with Auto, for two with a team, and for all chosen ones otherwise. If they are at their limit again when the answer is done, it goes on waiting for them.
+- It keeps the choices of the moment it was written, and is sent once and never over a paid API by itself. When less is allowed since, an agent was signed out, or the conversation was archived, it is not sent. It then stays with the reason, so that its text can be put back.
+- It survives a restart of the server. In a backup that is restored, waiting messages are marked as not sent.
 
 ### Who Does What
 
 `src/server/workload.ts` works out who did what from `messages`, `runs`, and `work_items`; the only thing stored for it is the share that the owner chose for each agent.
 
-- **A step is one message of an agent.** It starts at `created_at` and lasts `latency_ms`; while its run goes on, a step that is being written lasts until now. `updated_at` is not used, because a retry, a star, or an edit changes it. A finished message without `latency_ms` is a copy and does not count. A step that a restart left open counts as failed, without time.
+- **A step is one message of an agent.** It starts at `created_at` and lasts `latency_ms`; while its run goes on, a step that is being written lasts until now. `updated_at` is not used, because a retry, a star, or an edit changes it. A finished message without `latency_ms` is a copy and does not count. A step that a restart cut off counts as failed, with the time from its start to the last event of its run.
 - **Overlaps count once.** `measureWork` in `src/shared/workload.ts` divides the time of overlapping steps of one agent between their kinds of work, so the kinds add up to the total. The server and the app use the same function, so the picture of one run and the totals follow the same rules.
 - **Days** start at midnight in the server's time zone, and a step across midnight is split.
 - Word counts of finished texts are kept in memory, so the first 30-day answer after a start is slower.
@@ -205,19 +254,22 @@ Implemented in `src/server/orchestrator/context-budget.ts`, AI-Collab assembles 
 [3] <project_brief>                (Tier 1 — max 4,000 chars, thread-attached project profile)
 [4] <room_brief>                   (Tier 1 — max 6,000 chars, pinned thread Decision Ledger)
 [5] <thread_summary>               (Tier 2 — max 8,000 chars, rolling Facts / Decisions / Open Loops)
-[6] Recent Carryover Turns         (Tier 2 — whole while they fit; Council carries ONLY prompt + Final Synthesis)
-[7] Current User Prompt            (Tier 3 — volatile current turn)
-[8] <peer_output ...> / Relay Prev (Tier 3 — volatile round inputs)
+[6] <attached_file ...>            (Tier 2 — texts of added files, never summarised)
+[7] Recent Carryover Turns         (Tier 2 — whole while they fit; Council carries ONLY prompt + Final Synthesis)
+[8] Current User Prompt            (Tier 3 — volatile current turn)
+[9] <peer_output ...> / Relay Prev (Tier 3 — volatile round inputs)
 ```
 
 ### Key Budgeting Rules
-- **Consensus Carryover (No Debate Bloat):** When carrying prior turns into future turns, `formatRunForCarryover()` includes **only the user prompt + Final Synthesis** for Council turns (never all intermediate Round 1/Round 2 chatter), **starred replies** (or all replies when none is starred) for Parallel turns, the **final completed step** for Relay turns, and the **converged answer** for Collaborate turns.
+- **Consensus Carryover (No Debate Bloat):** When carrying prior turns into future turns, `formatRunForCarryover()` includes **only the user prompt + Final Synthesis** for Council turns (never all intermediate Round 1/Round 2 chatter), **all replies** for Parallel turns, with the starred ones marked as preferred and not shortened, the **final completed step** for Relay turns, and the **converged answer** for Collaborate turns.
+- **Added Files (`attached-files.ts`):** the files of the current message come first, then earlier ones from new to old while they fit into 48,000 bytes or half of the budget, whichever is less. Of the others only the name is given. The texts are marked as material from outside.
 - **Recent Turns Stay Whole:** Carried turns share the room left in `CONTEXT_BUDGET_TOKENS` after the pinned blocks, the current prompt, and any round inputs assembled with it. Going from the newest turn back, each one is carried word for word while it fits, so a follow-up such as "fix the bug in `fn_7`" sees the whole earlier answer. Carried turns never push the prompt over the budget.
 - **What Gets Shortened:** A turn that no longer fits is shortened with `truncateHeadTail()`, longest message first, and leaves up to half of the history room to the turns before it. Side-by-side Parallel answers also give way when older turns need the room; they keep at least their compact size (`1,600` chars per answer, `4,000` for other messages) where that fits. Turns older than that are left out and reach the model only through `<thread_summary>`.
 - **Pinned `Room Brief` Immunity:** The thread's `brief_md` (4 headings: `Goal & Constraints`, `Locked Decisions`, `Open Questions`, `Working Plan`) is injected read-only ahead of `<thread_summary>` so locked decisions are never lost during rolling compaction. Agents can only *propose* updates via `brief_patch`; the user applies them with one tap.
 - **75% Head + 25% Tail Truncation:** Whenever a draft or history item exceeds its character cap (`truncateHeadTail()`), AI-Collab preserves the **first 75%** and **last 25%** with an explicit `[...truncated N chars...]` marker—ensuring final recommendations and verdict trailers at the end of a draft are never sliced off. Text that agents pass to each other within a run has no fixed cap: it is sent in full while it fits `CONTEXT_BUDGET_TOKENS`, with up to a quarter of that kept for earlier turns, and past that only the longest texts are trimmed. The Antigravity CLI takes its prompt as a command-line argument, so when it may receive such text, the text and the earlier turns are trimmed further to keep the prompt under 116 KiB on Linux and 768 KiB elsewhere. At the default budget only long texts in non-Latin scripts get that large.
 - **Compaction Trigger:** When estimated tokens (`~4 chars/token`) reach `75%` of `CONTEXT_BUDGET_TOKENS` (default `24000`), or a turn had to be left out, rolling background compaction condenses older turns into `<thread_summary>` (`## Facts`, `## Decisions`, `## Open Loops`). At least the two newest turns, and as many more as fit in half of the history room, are kept out of the summary.
 - **Summary Input and Safety:** Summaries are written from the full text of the turns, not from shortened copies. A backlog above `120,000` chars is covered over several runs, and a single larger turn is spread over up to four requests. A summary replaces older turns only when the provider finished it: after an error, a timeout, an API output limit, or an empty reply nothing is saved, the previous summary stays in use, and the next run tries again.
+- **Titles (`thread-titles.ts`):** the first words of the first question are the title at once. After the first completed run a model writes a better one. A title that the owner wrote is never replaced.
 
 ---
 
@@ -228,11 +280,11 @@ Implemented in `src/server/sandbox/seatbelt.ts` and `src/server/sandbox/cli-chat
 - **Why Targeted-Deny Instead of `(deny default)`:** A blanket `(deny default)` SBPL profile breaks macOS Mach IPC (`securityd`, `trustd`, `mDNSResponder`) needed by `claude`, `agy`, and `grok` to validate TLS certificates and refresh OAuth tokens in `login.keychain-db`.
 - **Policy Structure (`cli-chat.sb`):**
   1. Starts with `(allow default)`, then **globally blocks all filesystem writes** with `(deny file-write*)`.
-  2. Re-allows writes strictly to `SANDBOX_DIR` (`~/.local/state/ai-collab/sandbox`), `TMP_DIR`, `PROVIDER_WRITE_DIR` (e.g., isolated `data/grok-home` for Grok), the login and state folder of the CLI (`PROVIDER_AUTH_DIR`, `PROVIDER_STATE_DIR`), `/dev/null`, and `/dev/tty`. A project folder is never writable.
+  2. Re-allows writes strictly to `SANDBOX_DIR` (`~/.local/state/ai-collab/sandbox`), `TMP_DIR`, `PROVIDER_WRITE_DIR` (e.g., isolated `data/grok-home` for Grok), the login and state folder of the CLI (`PROVIDER_AUTH_DIR`, `PROVIDER_STATE_DIR`), `/dev/null`, and `/dev/tty`. A project folder is never writable, and neither is `COPIES_DIR`, the folder with the copies for suggested changes.
   3. Explicitly denies reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.config/gh`, shell and tool histories, personal folders such as `~/Documents` and `~/Desktop`, mail, messages, browser profiles, cloud drives, `APP_DATA_DIR` (`data/ai-collab.db`, `.env`, `cli-token`, `vapid.json`, traces), and `REPO_DIR`.
   4. Re-allows `file-read-metadata` (`stat()`) on the literal `APP_DATA_DIR` container and `file-read*` on `SANDBOX_DIR` and `PROVIDER_WRITE_DIR`.
   5. Denies reads and writes of `DENY_SIBLING_1` to `DENY_SIBLING_3` last, so that sibling providers cannot read or modify each other's config directories (`claude` cannot access `data/grok-home` or `~/.gemini/antigravity-cli`; `grok` cannot access `~/.claude`).
-  6. `PROJECT_DIR` opens the one folder of the turn for reading, without the names listed in `secret-files.ts`. An unused parameter names a path that does not exist.
+  6. `PROJECT_DIR` opens the one folder of the turn for reading, without the names listed in `secret-files.ts`. Where changes are on, it is the copy of the run; the other copies stay closed. An unused parameter names a path that does not exist.
   7. The files that limit a CLI are not writable by it. Claude can renew its login in `~/.claude`, but cannot write the settings, hooks, commands, agents, skills, or `CLAUDE.md` there, because the owner's own Claude Code sessions use them.
 - **Which rule decides:** the last one that matches, but only among rules that name the same operation. A rule that names a single operation such as `file-read-data` wins over every rule for `file-read*`, wherever it stands. So every rule about reading names the single operations as well. The [tests](#9-tests) judge the profile the same way.
 - **Safe Parameterization:** All paths are canonicalized with `canonicalizePath()` (it follows links such as `/tmp` → `/private/tmp` and returns the letter case on the disk), validated against control/NUL bytes, and passed via `-D KEY=VALUE` flags to the static `.sb` file—never string-interpolated into `-p`.
@@ -261,8 +313,18 @@ AI-Collab uses Node's built-in synchronous `node:sqlite` (`DatabaseSync`) with z
 - **Checkpoints:** periodic `PRAGMA wal_checkpoint(PASSIVE)` and a clean `TRUNCATE` on shutdown.
 - **Backups (`src/server/db/backup.ts`):** `npm run db:backup` writes a snapshot with `VACUUM INTO` while the server runs. The file is called `.partial` until it is complete.
 - **A copy before every upgrade:** the same function copies a database that holds conversations to `data/backups/before-upgrade-….db` before migrations run, and keeps the newest three. If the copy fails, no migration runs and the server says why. Migrations that rebuild tables need up to four times the used size of the database for a short time, so the free space is checked first.
-- **Images** are written to `data/attachments/` (`0600`) and removed with their conversation. At start, images that have belonged to no message for 7 days are removed.
+- **Pictures and added files** are written to `data/attachments/` (`0600`) and removed with their conversation. At start, files that have belonged to no message for 7 days are removed.
+- **Restoring a backup** never touches a project folder. Changes that were being written when the backup was made wait for the owner again (`scripts/restore-db.ts`).
 - **Room for branches (`001_init.sql`):** `runs.parent_turn_id` can hold the turn that a run branches from. The app does not use it yet. `threads.workspace_id` holds the project folder, and `runs.forked_from_run_id` the run that was handed to the team.
+
+### Search
+
+`GET /api/search` (`db/search.ts`) finds conversations that hold every word, in their title or their messages. Those with all words in the title come first, then the newest.
+
+- `009_search.sql` adds `search_entries`, a lasting number for each message, and `search_index` (FTS5). Three letters in a row are one entry, so parts of words are found, and so are languages without spaces. Accents do not matter for most letters. Words of one or two letters are looked up in the texts themselves.
+- The index reads the texts from `messages` instead of storing them twice. Three triggers keep it current; text that is still being written is added when it is finished. A migration that builds `messages` anew has to create the triggers again.
+- Deleting a conversation takes its texts out of the index at once (`secure-delete`), message by message, so that the server can answer meanwhile.
+- The texts of added files, and those of suggested changes, are not searched.
 
 ### Crash & Orphan Process Recovery (`reconcileOnBoot()`)
 Every server start generates a fresh `server_boot_id` and records every spawned child CLI (`pid`, `pgid`, `run_id`, `message_id`, `provider`, `cmd_basename`, `server_boot_id`) in `active_processes`.
@@ -271,6 +333,8 @@ Before binding the HTTP port on boot, `reconcileOnBoot()` runs:
 1. **Orphan Process Reaping with PID-Reuse Guard:** For every row in `active_processes` from a prior boot, checks `ps -o command= -p <pid>` to verify the running command still matches `cmd_basename` before sending `SIGTERM` → 3s grace → `SIGKILL` to `-pgid`. If the OS recycled the PID for an unrelated process, it skips killing and cleans up the row.
 2. **Stale Run & Message Reconciliation:** Transitions prior-boot `queued` / `running` / `waiting_steer` runs (and `streaming` messages) to `interrupted`, preserving all partial text already flushed to SQLite.
 3. **Client Notification:** Appends a `run.interrupted` event to `run_events` so reconnecting phones immediately reconcile their UI state.
+
+Then the server deletes copies that were left behind and takes back file changes that were being written; see [Suggested File Changes](#suggested-file-changes).
 
 ---
 
@@ -304,6 +368,7 @@ The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, 
 
 - **Opening a conversation** closes the event stream, loads the conversation, and opens a new stream from the sequence number that was loaded. Nothing is missed, and nothing is applied to another conversation.
 - **Without the Mac:** requests have time limits. When the Mac does not answer, the copy in IndexedDB (`offline-cache.ts`, at most 25 conversations) is shown after two seconds. The service worker (`src/web/public/sw.js`) gives the server 2.5 seconds before it opens the saved app, and saves a new page only together with the scripts it needs. The copy is deleted on sign-out, as soon as the server says that the device was signed out, and after 14 days without the Mac.
+- **PDFs** are read in the browser (`pdf-reader.ts`, `pdf-pages.ts`) with `pdfjs-dist`, in a worker of their own that is always ended. The library is loaded with the first PDF. Only the text goes to the server, with a mark for each page and under the name of the PDF. Of a page without text a picture can be made on the device; the app does not recognise letters in it. The server refuses a file that is a PDF itself.
 - **New text** is collected for 100 ms, and only the turn that changed is drawn (`live-text.ts`).
 - **Sending** keeps one idempotency key per message, so a repeated send does not start a second run.
 - **Critiques** name the agents: `labelMapJson` of the round turns `proposal_A` back into a name. A critique that was repeated saw an order that is not stored, so its letters stay.
@@ -345,4 +410,4 @@ Because `ProviderAdapter` is already transport-agnostic (`'cli-oneshot' | 'acp-s
 - **Warm Process Pooling:** Keeps a bounded idle pool of ACP-capable CLI processes (`agy acp`, `grok agent stdio`) and allocates a fresh `session/new` per turn—cutting multi-round Council cold-start overhead from 5–12s down to **<500ms** while preserving per-run isolation.
 - **ACP Registry Unlock:** Any agent implementing the Agent Client Protocol (`gemini`, `opencode`, `codex`, `copilot`, `cursor-agent`, `kimi`, etc.) plugs into the same adapter with zero custom NDJSON parsers.
 - **Claude Compatibility:** Claude remains on `cli-oneshot` (`claude -p --output-format stream-json`) or official Anthropic API mode, respecting consumer OAuth boundaries.
-- **Future Phase 4 Opt-In Workspace Mode:** Leverages the existing `threads.workspace_id` schema seam with per-agent Git Worktrees, `apple/container` / Docker sandboxing, and hash-bound mobile approval cards (never auto-approving peer-triggered tool calls).
+- **Later:** agents that run commands, for example the tests of a project, would need a sandbox of their own such as a container. Until there is one, they [suggest changes](#suggested-file-changes) and run nothing.

@@ -107,8 +107,6 @@ The tasks and grading always come from the checkout you run the command in, so b
 
 The temporary server takes over your provider settings from `.env` and the environment, including the paths of the programs (`CLAUDE_BIN` and so on). It always listens on `127.0.0.1` only and never switches from a subscription to a paid API. A provider that you set to `api` is used and billed as usual, within your `MAX_RUN_COST_USD` and `MAX_DAILY_COST_USD`; reaching the daily limit ends the benchmark. Without such a provider both limits are off, because subscription CLIs report only an estimated price.
 
-Grok keeps its login inside the app's data folder, so the benchmark points `AI_COLLAB_GROK_HOME_DIR` at your existing `data/grok-home`. The benchmark does not write login files. As in normal use, the server renews its own `config.toml` policy there, and the Grok CLI may refresh its login. When you run an older checkout with `--server-dir`, do it while the app is idle.
-
-ChatGPT keeps its login in `data/codex-home`, and there is no setting that points the temporary server at it. ChatGPT is therefore not signed in there, and its tasks are skipped.
+Grok and ChatGPT keep their logins inside the app's data folder, so the benchmark points `AI_COLLAB_GROK_HOME_DIR` at your existing `data/grok-home` and `AI_COLLAB_CODEX_HOME_DIR` at `data/codex-home`. The benchmark does not write login files. As in normal use, the server renews its own `config.toml` policy there, and the CLIs may refresh their logins. When you run an older checkout with `--server-dir`, do it while the app is idle.
 
 Hard questions can take longer than the app's own limit for one reply. If the report lists `CLI_TIMEOUT_WALL` errors, raise it for the run (the default is 15 minutes): `WALL_TIMEOUT_MS=1800000 npm run bench -- --suite exam --quality deep`.

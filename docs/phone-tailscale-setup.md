@@ -113,14 +113,16 @@ AI-Collab can tell you when an answer is ready or when it needs you.
 2. Open **Settings → General → Notifications**, tap **Turn on**, and allow them.
 3. Tap **Send a test**.
 
-The lock screen never shows your question or an answer, only a short line such as:
+The lock screen never shows your question, the name of the conversation or of a file, or an answer, only a short line such as:
 
-- *Replies ready — Tap to open*
+- *Claude has answered*
+- *The team is done. A decision waits for you.*
+- *The answers are ready. 3 files are waiting for you.*
 - *Your team's plan is ready to check*
-- *Council split — Decision needed*
-- *Relay paused — Tap to retry*
+- *The team has questions for you*
+- *Your message was not sent. Tap to see why.*
 
-A tap opens the conversation. The keys for sending are created by themselves in `data/vapid.json`. `VAPID_SUBJECT` in `.env` can hold a contact address for the notification services.
+A tap opens the conversation. A phone that was off gets the message up to a day later, and the one about a plan only as long as the plan waits. The keys for sending are created by themselves in `data/vapid.json`. `VAPID_SUBJECT` in `.env` can hold a contact address for the notification services.
 
 ---
 

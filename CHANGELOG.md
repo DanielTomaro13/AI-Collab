@@ -7,9 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**When you update:** run `npm run db:backup`, `git pull`, `npm install`, `npm run build`, restart, and `npm run doctor`; see [Update](README.md#update). The packages changed, so `npm install` is needed, and Node.js must be 22.16 or newer. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
+**When you update:** run `npm run db:backup`, `git pull`, `npm install`, `npm run build`, restart, and `npm run doctor`; see [Update](README.md#update). The packages changed, so `npm install` is needed, and Node.js must be 22.16 or newer. The first start upgrades the database and prepares the search: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
 
 ### Added
+
+File changes
+- **Agents can suggest changes to the files of a project folder.** They work on a copy. You look at each file, before and after, and nothing in your folder changes until you say yes. See [how to switch it on](README.md#let-agents-suggest-file-changes).
+- Off at first in three places: for each folder (`npm run projects -- changes <name> on`, on the Mac only), for each agent in Settings → Access, and for each conversation.
+- In a team the plan says who changes which file. The others check the changes, and what they find stands with the file until it is solved.
+- **Apply** writes all chosen files or none. If the Mac stops in the middle, the app puts everything back at its next start.
+- **Undo** puts the files back for 90 days, as long as nobody changed them after that. On the Mac, `npm run projects -- applied` lists what is in your folders, `-- undo <number>` puts it back, and `-- give-up <number>` ends changes that got stuck, without writing anything.
+- ChatGPT cannot open files, so where changes are on the app sends it the files it needs as text.
+- Files with passwords or keys, hidden files, links, and folders that tools fill are never changed. Agents still cannot run commands.
+- `npm run doctor` says which folders are open for changes. `npm run doctor -- --check-access` also asks each program for three small changes and counts how many the app could use.
+
+Asking
+- **Text files and PDFs in a message**, up to three, for every agent and without an API key. A PDF is read on your phone or Mac, and only its text is sent. Scanned pages can go along as pictures. Long files are shortened, and a tap on the file shows exactly what the agents got.
+- **Try again** for a team, a Work It Out, or a Relay that was stopped, failed, or cut off by a restart. A Relay goes on after its last finished step.
+- **A menu on each message you sent:** copy it, change it and ask again, or ask another agent.
+- **A message for later:** "Send when this answer is done" or "Send when Claude is back", with the time. One can wait in each conversation. You see it on all your devices and can change or cancel it. If it cannot be sent, the app says why and keeps your text.
+- **Another agent steps in** when Auto chose one that turns out to be at its limit, and the page says so. This never uses a paid API, and an agent you chose or named yourself is never replaced.
+
+Finding
+- **Search** finds words, parts of words, and "words between quotes" in titles, questions, and answers, in any language, and opens the conversation at that place.
+- **Archive** puts a conversation away without deleting it. The search still finds it, and a new message brings it back.
+- The conversations stand under Pinned, Today, Yesterday, Last 7 days, and Earlier.
+- **Tap the title** of a conversation to rename, pin, save, archive, or delete it.
 
 Who does what
 - **A picture of every run** with more than one step: a line for each agent, a bar for each step, and how much each did by time, text, or steps. Tap a bar for its details and the full text.
@@ -29,6 +52,11 @@ Teams
 - **Check the team's plan first** (Never, Deep runs, or Always): give parts to other agents, leave parts out, add a note, let one agent answer, or stop. Without an answer the team starts after 5 minutes (`PLAN_APPROVAL_TIMEOUT_MS`). A notification says when a plan is ready.
 - **Ask the whole team →** hands a single answer to the team.
 - The team's work is shown with a short notice when the final answer fails, is stopped, or comes back empty.
+- **Your own teams:** who takes part, how they work, and a job for each agent in your own words. One tap starts a team, on every device. The search, saved conversations, and "Who does what" name the team.
+- In a team's Relay, others of the team do the steps of an agent that is not ready, and the app says who does them.
+- **Wait for me** on a plan stops the clock. It also stops as soon as you change or type something there. What you typed stays on the device, also when the team started without it.
+- The plan says how many of the team's questions are still open.
+- An answer says which agents are missing from it, and why.
 
 Agents and what they may use
 - **ChatGPT as an optional fourth agent**, through the official Codex CLI and your ChatGPT plan (`npm run codex:login`). It can look at pictures and, when allowed, search the web.
@@ -44,6 +72,10 @@ Phone and desktop
 - Text follows the text size set on the phone or in the browser.
 - **New text** leads to the end of an answer that is being written, and from there the page follows.
 - **Retry** on the message that the Mac cannot be reached.
+- **Back closes the open panel** and stays in the conversation.
+- The message box says who cannot answer and until when, and offers an agent who can.
+- Without the Mac, the list marks the conversations that are "Only on your Mac".
+- A conversation that was deleted on another device says so. What you typed there goes into a new one.
 - The pictures you sent stand above your question and open large on a tap.
 - A decision shows what it will do before you choose it, and one that changed the Room Brief can be undone.
 - Tabs can be moved through with the arrow keys, Home, and End.
@@ -51,19 +83,26 @@ Phone and desktop
 On the Mac
 - **A copy before every database upgrade**, in `data/backups/`. The newest three are kept. Without a copy the database is not changed.
 - `npm run doctor` checks the sign-in of each agent, whether its program still knows the options AI-Collab uses, the models of paid APIs when a key is set, old time limits in `.env`, and that macOS accepts the sandbox.
-- `npm run doctor -- --check-access` tests with a harmless file that each program keeps to its limits. It takes two short model calls per program.
+- `npm run doctor -- --check-access` tests with a harmless file that each program keeps to its limits. It takes up to three short model calls per program.
 - Proxy and certificate settings such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS` reach the agents' programs.
 - The models of the paid APIs can be set apart from those of the subscriptions: `CLAUDE_API_MODEL_FAST` and `_DEEP`, `ANTIGRAVITY_API_MODEL_FAST` and `_DEEP`, `GROK_API_MODEL_FAST` and `_DEEP`.
-- `AI_COLLAB_GROK_HOME_DIR` for a Grok sign-in outside the data folder.
+- `AI_COLLAB_GROK_HOME_DIR` and `AI_COLLAB_CODEX_HOME_DIR` for a Grok or ChatGPT sign-in outside the data folder. The benchmark can use an existing one.
 - `npm run bench` compares agents, ways of working, and versions of the app, and writes a readable report. See the [guide](docs/benchmark.md) and the [first results](docs/benchmark-results.md).
 
 For programs that use the API
-- `GET /api/workload`, `PUT /api/workload/share/:provider`, `POST /api/runs/:id/work-items/:itemId/assign`, `GET /api/usage`, and `GET /api/attachments/:id`; `accessEnded` in `/api/auth/status`; the error codes `MODEL_NO_ANSWER` and `CLI_MODEL_UNAVAILABLE`. See the [reference](docs/api-reference.md).
+- `GET /api/workload`, `PUT /api/workload/share/:provider`, `POST /api/runs/:id/work-items/:itemId/assign`, `GET /api/usage`, and `GET /api/attachments/:id`; the routes for file changes, saved teams, messages for later, and the search; `POST /api/runs/:id/again` and `/plan/hold`; `accessEnded` in `/api/auth/status`; the error codes `MODEL_NO_ANSWER`, `CLI_MODEL_UNAVAILABLE`, `CHANGES_OUTDATED`, `CHANGES_CLOSED`, and `CHANGES_WAITING`. `deadlineMs` of a waiting plan can be `null`. See the [reference](docs/api-reference.md).
 
 ### Changed
 - **Long answers get more time.** They end after 2 minutes without new text (before: 1) or 15 minutes in total (before: 3). Paid APIs may write up to 32,000 tokens (before: 4,096), so a long answer can cost more.
 - The live card of a team shows what each agent does and for how long. Afterwards the answer comes first, followed by **How the team did it**.
 - Your question stays on screen while the answer is written.
+- **Every answer counts.** All answers to a question are passed on to the next one. A star marks the ones you prefer.
+- **Notifications say what happened**, such as "Claude has answered", "The team has questions for you", or "Grok is at its limit until 9:52 PM". They reach a phone that was off for up to a day.
+- A conversation is named after your first question as soon as you send it.
+- When an agent cannot take part, a line under your question says who, why, and until when.
+- A saved conversation reads like the screen, with names, your local time, the jobs of a team, and the sources. The file is named after the conversation. Saving moved from Settings to the menu behind the title, and so did renaming.
+- Renaming, pinning, or archiving no longer moves a conversation to the top.
+- A part you stopped is shown as "Stopped", not "Failed". An agent that gave its part away is "Free". An agent with more than one part shows which comes next.
 - Each way of working has one name everywhere, also in the shortcuts of the app icon.
 - **Work It Out** shows drafts, criticism, and the final answer in the order they are written, with the names of the agents.
 - A team starts only when you ask the agents as a group or set a task with several distinct parts. Topic words, lists, length, and pasted text no longer start one. When Auto is not sure and gets no quick answer, one agent answers.
@@ -118,6 +157,16 @@ Conversations
 - Plans, checks, and verdicts are never shown as raw data, and small mistakes in them no longer make them useless.
 - A conversation with more than 50 messages keeps its structure.
 - A decision counts only when it could be carried out, and only once.
+- A team does all parts of its plan, also when there are more parts than agents.
+- "Ask the whole team" asks the whole team, also when the question names one agent.
+- The same text is added to the Room Brief only once.
+- When one answer cannot be shown, the rest of the conversation stays on screen.
+- Stop is there again on every open page when a finished run gets one more round.
+- Notices about the first message of a new conversation, for example that a key was taken out, are shown.
+- The list says at once that the open conversation waits for your answer to a plan.
+- A conversation you have read is not marked as new because its title changed.
+- An agent's limit is no longer forgotten when an older answer of it ends.
+- Answers cut off by a restart count with their time in "How much each did".
 - Pictures stay with their conversation and are deleted with it. Deleting a conversation stops its work first, and deleted ones no longer come back.
 - Summaries of long conversations are made from the full text, and one that failed is not saved.
 - In a follow-up to side-by-side answers, each agent knows which earlier answer is its own.
@@ -147,6 +196,8 @@ Phone and Mac
 - Grok's own records of a conversation are deleted after each answer.
 - Going back to an older copy of the database does not give removed devices and keys their access back.
 - Files that a message names with an `@` follow the limits of the conversation for every agent.
+- Only the app writes to a project folder, and only the versions of files that you looked at and applied. The copies that agents work on are closed for writing by their programs.
+- Added files are checked for keys and passwords as a whole before they are stored or sent.
 - More kinds of key and password files stay closed.
 - On a Mac, the agents' programs can no longer read shell histories, Docker and package sign-ins, browser profiles, cloud drives, or the Pictures, Movies, and Music folders. Each program can read only its own sign-in.
 
