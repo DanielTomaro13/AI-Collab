@@ -200,14 +200,25 @@ export class WaitingMessages {
   private async check(): Promise<void> {
     if (this.checking || this.deps.repo.db.isClosed) return;
     this.checking = true;
+    // Without room on the disk not even the reason can be noted. The message is tried again then.
+    const logFailure = (err: unknown) =>
+      this.deps.logger.warn('waiting_messages_check_failed', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    let more = true;
     try {
       for (const threadId of this.waitingThreads()) {
-        await this.attend(threadId).catch((err: unknown) => this.keepUnsent(threadId, err));
+        await this.attend(threadId)
+          .catch((err: unknown) => this.keepUnsent(threadId, err))
+          .catch(logFailure);
       }
+      more = this.running && this.waitingThreads().length > 0;
+    } catch (err) {
+      logFailure(err);
     } finally {
       this.checking = false;
     }
-    if (this.running && this.waitingThreads().length > 0) this.checkSoon();
+    if (more) this.checkSoon();
   }
 
   private async attend(threadId: string): Promise<void> {
@@ -254,6 +265,8 @@ export class WaitingMessages {
         ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
       });
       if (deduplicated) removeAttachmentFiles(files);
+      // They belong to the question now, whatever happens to the waiting line.
+      files = [];
       this.remove(waiting);
     } catch (err) {
       removeAttachmentFiles(files);

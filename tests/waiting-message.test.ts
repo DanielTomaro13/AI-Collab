@@ -170,6 +170,44 @@ describe('a message that waits for the answer before it', () => {
     expect(again.server.repo.listRuns(thread.id, -1)).toHaveLength(2);
   });
 
+  it('is sent when there is room on the disk again, and holds up no other conversation', async () => {
+    const t = await bootEngine();
+    const [full, other] = [t.thread(), t.thread()];
+    limit(t, 'claude', 1500);
+    for (const { id } of [full, other]) await queue(t, id, { waitsFor: 'agents', agents: ['claude'] });
+    const { db } = t.server.repo;
+    const noRoom = (what: string, when: string) =>
+      db.exec(`CREATE TEMP TRIGGER full_${what.split(' ')[0]} BEFORE ${what} WHEN ${when} = '${full.id}'
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    noRoom('INSERT ON runs', 'new.thread_id');
+    noRoom('UPDATE ON waiting_messages', 'old.thread_id');
+
+    await t.waitFor(() => sentRun(t, other.id), 'the message of the other conversation');
+    expect(sentRun(t, full.id)).toBeUndefined();
+    db.exec('DROP TRIGGER full_INSERT; DROP TRIGGER full_UPDATE');
+    await t.waitFor(() => sentRun(t, full.id), 'the message to be sent');
+  });
+
+  it('is sent once and keeps its picture when the disk is full right after it was sent', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const { db } = t.server.repo;
+    for (const what of ['UPDATE', 'DELETE']) {
+      db.exec(`CREATE TEMP TRIGGER full_${what} BEFORE ${what} ON waiting_messages
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    }
+    await queue(t, thread.id, {
+      attachments: [{ filename: 'a.png', mimeType: 'image/png', sizeBytes: 70, dataBase64: PNG }],
+    });
+    const run = await t.waitFor(() => sentRun(t, thread.id), 'the message to be sent');
+    await t.finish(run.id);
+    db.exec('DROP TRIGGER full_UPDATE; DROP TRIGGER full_DELETE');
+    await t.waitFor(() => db.all('SELECT 1 FROM waiting_messages').length === 0, 'the line to go');
+    expect(t.server.repo.listRuns(thread.id, -1)).toHaveLength(1);
+    const [picture] = t.server.repo.listAttachmentsByMessage(run.triggerMsgId!);
+    expect(fs.existsSync(picture!.storagePath)).toBe(true);
+  });
+
   it('survives a restart', async () => {
     const t = await bootEngine();
     const thread = t.thread();
