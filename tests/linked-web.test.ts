@@ -15,6 +15,7 @@ import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
 import { BeforeSending } from '../src/web/components/BeforeSending.js';
 import { LinkedAis } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
+import { RoutingBadge } from '../src/web/components/RoutingBadge.js';
 import { NEW_CONVERSATION, describeAgentAccess } from '../src/web/lib/access.js';
 import {
   countTeam,
@@ -275,6 +276,38 @@ describe('who can be asked', () => {
     expect(countTeam({ selectedAgents: [STUDY_ID] }, mac(views([STUDY, CLOUD]), NOBODY))).toBe(1);
     expect(countTeam({ selectedAgents: [] }, mac(views([CLOUD]), NOBODY))).toBe(0);
     expect(countTeam({ selectedAgents: ['claude'] }, mac(views([STUDY, CLOUD])))).toBe(4);
+  });
+});
+
+describe('above an answer', () => {
+  const HINT = 'The team needs two agents that are ready';
+  const CHOSEN = { policy: 'manual', source: 'manual', outcome: 'single', resolvedMode: 'parallel', quality: 'fast', taskClass: 'other', confidence: 1, reason: 'Chosen' };
+  const badge = (selectedAgents: ProviderId[], providers: ProviderHealth[]): string =>
+    renderToStaticMarkup(
+      createElement(RoutingBadge, {
+        run: { id: 'r', status: 'completed', mode: 'parallel', selectedAgents, configSnapshot: { routing: { ...CHOSEN, agents: selectedAgents } } } as unknown as RunRecord,
+        providers,
+        onEscalate: () => {},
+      }),
+    );
+
+  it('nobody who has linked one AI alone is told of a team', () => {
+    expect(badge([STUDY_ID], mac(views([STUDY]), NOBODY))).toBe('');
+    expect(badge([CLOUD_ID], mac(views([CLOUD]), NOBODY))).toBe('');
+  });
+
+  it('nobody is told that two are missing who could choose a second one', () => {
+    const claude = [healthOf('claude')];
+    expect(badge(['claude'], mac(views([CLOUD]), claude))).toBe('');
+    expect(badge(['claude'], mac(views([STUDY, CLOUD]), claude))).toBe('');
+    expect(badge(['claude'], mac(viewsWith(CLOUD, { state: 'no_credit' }), claude))).toContain(HINT);
+  });
+
+  it('for the four it is as before', () => {
+    expect(badge(['claude'], THE_FOUR)).toContain('Ask the whole team');
+    expect(badge(['claude'], [healthOf('claude'), ...NOBODY.slice(1)])).toContain(HINT);
+    expect(badge(['claude'], THE_FOUR)).not.toContain('Goes to');
+    expect(badge([CLOUD_ID], mac(views([CLOUD])))).toContain('Goes to Cloud Example (api.example.com) and costs money.');
   });
 });
 

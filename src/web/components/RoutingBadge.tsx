@@ -2,6 +2,7 @@ import { isBuiltIn, type ProviderHealth, type RunRecord } from '../../shared/typ
 import {
   countTeam,
   formatRoutingBadgeLabel,
+  listReadyProviders,
   shouldShowRoutingBadge,
 } from '../lib/format.js';
 import { sayPlaceAndMoney } from '../lib/linked.js';
@@ -32,9 +33,14 @@ export function RoutingBadge({
     escalateAvailable &&
     healthyCount >= 2 &&
     Boolean(onEscalate);
-  // Somebody who has linked one AI and has nobody else is not told so above every answer.
+  // Not above every answer of the one AI that somebody has linked, and not where a second one can be chosen by hand.
   const showEscalateHint =
-    completed && escalateAvailable && healthyCount < 2 && run.selectedAgents.every(isBuiltIn) && Boolean(onEscalate);
+    completed &&
+    escalateAvailable &&
+    healthyCount < 2 &&
+    listReadyProviders(providers).length < 2 &&
+    run.selectedAgents.every(isBuiltIn) &&
+    Boolean(onEscalate);
   if (!label && !canEscalate && !showEscalateHint) return null;
 
   return (
