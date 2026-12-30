@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { FIRST_TIME, ONLY_NEWS } from '../../src/server/schedules/briefing.js';
 import { sayProblem } from '../../src/shared/library-words.js';
 import type { RunExtras } from '../../src/shared/run-extras.js';
+import { isNothingNew } from '../../src/shared/schedules.js';
 import type { MessageRecord, ProviderId, QualityTier } from '../../src/shared/types.js';
 import { ApiFailure, type StartRunBody, type ThreadChoices } from '../client.js';
 import { Conversation, InfraError, NotTestedError, readTurn, type ConversationOptions } from '../conversation.js';
@@ -88,16 +89,17 @@ export class Player {
   private howFor({ item, allInOne, task }: LibraryCase, way: Way, earlier: readonly string[], choices: ThreadChoices): How {
     const { client } = this.opts.session;
     if (task) {
-      const more = [...task.earlier.map(({ title }, i) => ({ title, text: earlier[i]! })).reverse(), ...task.more];
+      // As in the app: a time without news is no result to go on from.
+      const before = task.earlier.map(({ title }, i) => ({ title, text: earlier[i]! })).filter(({ text }) => !isNothingNew(text));
       const text = [
         ...(way === 'ours' ? [item.text] : []),
         task.now,
-        ...(task.earlier.length === 0 ? [FIRST_TIME] : []),
+        ...(item.schedule!.remembers > 0 && before.length === 0 ? [FIRST_TIME] : []),
         ...(item.schedule!.tell === 'news' ? [ONLY_NEWS] : []),
       ].join('\n\n');
       const begin = this.beginWith({
         texts: [{ kind: 'step', name: item.title, short: item.card, text }],
-        reads: { conversation: false, results: [], more },
+        reads: { conversation: false, results: [], more: [...before.reverse(), ...task.more] },
         unattended: true,
         partOf: { workflow: randomUUID(), part: 1, of: 1, title: item.title, task: { id: item.id, dueAt: task.dueAt, zone: ZONE } },
       });

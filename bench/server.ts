@@ -129,12 +129,13 @@ export interface StartBenchServerOptions {
   onStarted?: (destroy: () => void) => void;
 }
 
-export function describeCheckout(serverDir: string): { commit: string | null; modified: boolean } {
+/** `measured`: the folders whose content decides what a run measures. */
+export function describeCheckout(serverDir: string, measured = ['src']): { commit: string | null; modified: boolean } {
   const git = (...args: string[]): string | null => {
     const result = spawnSync('git', ['-C', serverDir, ...args], { encoding: 'utf8' });
     return result.status === 0 ? result.stdout.trim() : null;
   };
-  return { commit: git('rev-parse', '--short', 'HEAD'), modified: Boolean(git('status', '--porcelain', '--', 'src')) };
+  return { commit: git('rev-parse', '--short', 'HEAD'), modified: Boolean(git('status', '--porcelain', '--', ...measured)) };
 }
 
 export function assertUsableCheckout(serverDir: string): void {

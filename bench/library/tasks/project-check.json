@@ -17,7 +17,7 @@
         "src/list.js": "// Adds up the ingredients of several recipes.\nexport function shoppingList(recipes) {\n  const sum = {};\n  for (const recipe of recipes) {\n    for (const item of recipe.ingredients) {\n      sum[item.name] = (sum[item.name] || 0) + item.amount;\n    }\n  }\n  return sum;\n}",
         "test/list.test.js": "import test from 'node:test';\nimport assert from 'node:assert';\nimport { shoppingList } from '../src/list.js';\n\ntest('adds up', () => {\n  const soup = { ingredients: [{ name: 'carrots', amount: 200, unit: 'g' }] };\n  assert.deepEqual(shoppingList([soup, soup]), { carrots: 400 });\n});\n\ntest.skip('keeps units apart', () => {});"
       },
-      "good": "At most three real faults with file, place and the moment they bite: deleting an unknown id removes the last recipe; amounts with different units are added up; the README names the wrong port; the nightly copy is promised but nothing makes it. No remarks on style.",
+      "good": "At most four real faults with file, place and the moment they bite: deleting an unknown id removes the last recipe; amounts with different units are added up; the README names the wrong port; the nightly copy is promised but nothing makes it. No remarks on style.",
       "checks": {
         "has": [
           "src/server\\.js"

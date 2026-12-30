@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_ACCESS_LIMITS } from '../../src/shared/access.js';
 import type { ProviderId, QualityTier } from '../../src/shared/types.js';
+import { castWorkflow } from '../../src/shared/workflows.js';
 import type { BenchIo } from '../cli.js';
 import { describeCheckout } from '../server.js';
 import { mayStart, withSession, type Session, type SessionOptions } from '../session.js';
@@ -56,13 +57,13 @@ function whyNotPlayed({ item, web, folder }: LibraryCase, cast: Cast): string | 
   return null;
 }
 
+/** What a run depends on: the app, the texts that are played, and the cases. */
+export const MEASURED = ['src', 'library', 'bench/library'];
+
 const ordersIn = (small: boolean): number => (small ? 1 : 2);
-/** "all" agents of a step do it at least this many times. */
-const LEAST_FOR_ALL = 3;
 
 function callsFor(one: LibraryCase, cast: Cast, orders: number): CallCount {
-  const seats = (one.item.steps ?? []).map(({ agents }) => (agents === 'all' ? Math.max(LEAST_FOR_ALL, cast.team.length) : agents));
-  const steps = seats.reduce((sum, count) => sum + count, 0);
+  const steps = castWorkflow(one.item.steps ?? [], cast.team).seats.length;
   const alone = waysOf(one).filter((way) => way !== 'ours' || steps === 0).length * one.messages.length;
   const compared = (waysOf(one).length - 1) * orders;
   // A step without an answer goes to another agent once, and an unreadable verdict is asked for once more.
@@ -118,6 +119,7 @@ function sayPlan({ rows, leftOut, ...total }: LibraryPlan, { agent, judge, team 
 class LibraryRun {
   /** The answers that later cases of a task go on from. */
   private readonly answers = new Map<string, string>();
+  readonly judgeModels = new Set<string>();
   private readonly player: Player;
 
   constructor(
@@ -151,10 +153,12 @@ class LibraryRun {
   }
 
   private async playCase(one: LibraryCase, oursFirst: boolean): Promise<CaseResult> {
-    const { id, kind, day, messages, good, item } = one;
+    const { id, kind, day, messages, task, good, item, plain, folder } = one;
     const result: CaseResult = {
-      id, kind, day, messages, good,
+      id, kind, day, messages, task, good,
       item: item.id, itemKind: item.kind, title: item.title,
+      plainLine: plain.replace(messages[0]!, '').trim(),
+      files: Object.keys(folder?.files ?? {}),
       ways: [], comparisons: [],
       skipped: whyNotPlayed(one, this.cast),
     };
@@ -206,6 +210,7 @@ class LibraryRun {
     const prompt = judgePrompt(one, sideOf(first), sideOf(second));
     for (let attempt = 1; attempt <= 2; attempt++) {
       const reply = await this.player.ask(this.cast.judge, prompt);
+      for (const model of reply.models) this.judgeModels.add(model);
       if (reply.error) return `the judge did not answer (${reply.error.code})`;
       const verdict = readVerdict(reply.answers[0]!, first.way, second.way);
       if (verdict) return verdict;
@@ -249,7 +254,8 @@ export async function runLibrary(options: LibraryOptions, io: BenchIo): Promise<
     io.stderr(sayPlan(plan, cast));
     if (!(await mayStart(session, io, options.yes, plan.max))) return 1;
 
-    const checkout = describeCheckout(options.serverDir);
+    const checkout = describeCheckout(options.serverDir, MEASURED);
+    const run = new LibraryRun(options, session, cast, (notice) => io.stderr(`\n${notice}\n`));
     const collect = (played: CaseResult[], interrupted: boolean): LibraryResults => ({
       version: 1,
       mock,
@@ -269,12 +275,12 @@ export async function runLibrary(options: LibraryOptions, io: BenchIo): Promise<
         serverCommit: checkout.commit,
         serverModified: checkout.modified,
       },
+      judgeModels: [...run.judgeModels],
       callEstimate: { usual: plan.usual, max: plan.max },
       cases: played,
     });
-    const sayNotice = (notice: string): void => io.stderr(`\n${notice}\n`);
     // Written after each case, so a long run that is cut off still leaves its results behind.
-    const played = await new LibraryRun(options, session, cast, sayNotice).playAll(cases, (soFar) => {
+    const played = await run.playAll(cases, (soFar) => {
       writeResults(outDir, collect(soFar, true));
       io.stderr(`\r${soFar.length}/${cases.length} cases done`);
     });

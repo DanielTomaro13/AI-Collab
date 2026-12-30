@@ -19,10 +19,14 @@ export interface Comparison {
   problem: string | null;
 }
 
-export interface CaseResult extends Pick<LibraryCase, 'id' | 'kind' | 'day' | 'messages' | 'good'> {
+export interface CaseResult extends Pick<LibraryCase, 'id' | 'kind' | 'day' | 'messages' | 'task' | 'good'> {
   item: string;
   itemKind: LibraryKind;
   title: string;
+  /** What a person would type besides the message when there is no library. */
+  plainLine: string;
+  /** Paths in the project folder that was handed along. */
+  files: string[];
   ways: PlayedWay[];
   comparisons: Comparison[];
   /** Why the case was not played. */
@@ -48,6 +52,8 @@ export interface LibraryResults {
   startedAt: string;
   finishedAt: string;
   settings: LibrarySettings;
+  /** What compared the answers, by the names that came with them. */
+  judgeModels: string[];
   callEstimate: { usual: number; max: number };
   cases: CaseResult[];
 }

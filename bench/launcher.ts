@@ -11,7 +11,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { StartRunOptions } from '../src/server/orchestrator/engine.js';
 import { systemClock } from '../src/server/clock.js';
-import { AppError } from '../src/shared/errors.js';
 import type { RunRecord } from '../src/shared/types.js';
 
 type ConfigModule = typeof import('../src/server/config.js');
@@ -65,7 +64,8 @@ async function main(): Promise<void> {
       .then(
         (reply): LauncherReply => ({ id, reply }),
         (err: unknown): LauncherReply => {
-          const { code = 'BENCH_ERROR', status = 500 } = err instanceof AppError ? err : {};
+          // The class of these errors belongs to the checkout that runs here, so only their shape tells them apart.
+          const { code = 'BENCH_ERROR', status = 500 } = (err ?? {}) as { code?: string; status?: number };
           return { id, error: { code, status, message: err instanceof Error ? err.message : String(err) } };
         },
       )

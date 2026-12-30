@@ -1,3 +1,5 @@
+import { isNothingNew } from '../../../src/shared/schedules.js';
+
 /**
  * Test cases for the ready-made scheduled tasks. Each task has one JSON file with the line that a
  * person would type instead, written before the first run, and a few cases with invented people.
@@ -63,9 +65,6 @@ export interface TaskCases {
   news?: boolean;
   cases: TaskCase[];
 }
-
-const isNothingNew = (answer: string) =>
-  /^nothing new$/i.test((answer.trim().split('\n')[0] ?? '').replace(/[*_#.!\s]+/g, ' ').trim());
 
 const wordCount = (answer: string) =>
   answer.replace(/\]\([^)]*\)/g, ']').split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;

@@ -53,7 +53,7 @@ function countsAsWarning({ mock, interrupted, settings }: LibraryResults): strin
 }
 
 export function buildLibraryReport(results: LibraryResults): string {
-  const { settings, cases } = results;
+  const { settings, cases, judgeModels } = results;
   const played = cases.filter(({ skipped }) => skipped === null);
   const skipped = cases.filter(({ skipped: reason }) => reason !== null);
   const models = [...new Set(played.flatMap(({ ways }) => ways.flatMap((way) => way.models)))];
@@ -64,7 +64,7 @@ export function buildLibraryReport(results: LibraryResults): string {
     [
       `- Started ${results.startedAt}, finished ${results.finishedAt}`,
       `- One agent alone: ${settings.agent}${models.length > 0 ? ` (all models: ${models.join(', ')})` : ''}, quality ${settings.quality}`,
-      `- Compared by ${settings.judge}, quality deep`,
+      `- Compared by ${settings.judge}${judgeModels.length > 0 ? ` (${judgeModels.join(', ')})` : ''}, quality deep`,
       `- Commit ${settings.serverCommit ?? 'unknown'}${settings.serverModified ? ', with changes that are not committed' : ''}`,
     ].join('\n'),
     '## Items',
@@ -102,6 +102,19 @@ export function buildLibraryReport(results: LibraryResults): string {
 
 const quote = (text: string): string => text.trim().split('\n').map((line) => `> ${line}`.trimEnd()).join('\n');
 
+/** What whoever answered knew besides the message. Without it nobody can say which answer fits better. */
+function sayWhatElse({ task, files }: CaseResult): string[] {
+  const earlier = (task?.earlier ?? []).map(({ title, text, from }) => ({
+    title,
+    text: text ?? `The answer to ${from}, each time from the same side.`,
+  }));
+  return [
+    ...(task ? [task.now] : []),
+    ...[...earlier, ...(task?.more ?? [])].map(({ title, text }) => `**${title}**\n\n${quote(text)}`),
+    ...(files.length > 0 ? [`**Files:** ${files.map((file) => `\`${file}\``).join(', ')}`] : []),
+  ];
+}
+
 /** Everything about one item, for a person who wants to judge for themselves. */
 export function buildPairs(cases: readonly CaseResult[]): string {
   const [{ title, itemKind }] = cases as [CaseResult];
@@ -110,10 +123,12 @@ export function buildPairs(cases: readonly CaseResult[]): string {
     ...cases.flatMap((one) => [
       `## ${one.id} (${one.kind})`,
       ...one.messages.map((message, i) => `**${one.messages.length > 1 ? `Message ${i + 1}` : 'Message'}**\n\n${quote(message)}`),
+      ...sayWhatElse(one),
       `**What a good answer does:** ${one.good}`,
       ...(one.skipped ? [`Not played: ${one.skipped}`] : []),
       ...one.ways.flatMap((way) => [
         `### ${WAY_NAMES[way.way]}`,
+        ...(way.way === 'plain' ? [one.plainLine ? `The line: ${one.plainLine}` : 'Only the message.'] : []),
         ...(way.error ? [`No whole answer: ${way.error.detail} (${way.error.code})`] : []),
         ...way.answers.map(quote),
         ...(way.problems ? [`Checks: ${way.problems.length > 0 ? way.problems.join('; ') : 'passed'}`] : []),

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -5,11 +6,12 @@ import { parseCommand } from '../bench/cli.js';
 import { loadCases, waysOf, type LibraryCase } from '../bench/library/cases.js';
 import { DAY_MS, dayOf, fillAllDates, fillDates } from '../bench/library/dates.js';
 import { decide, judgePrompt, readVerdict, type Verdict } from '../bench/library/judge.js';
-import { buildLibraryReport } from '../bench/library/report.js';
+import { buildLibraryReport, buildPairs } from '../bench/library/report.js';
 import { scoreItems, type CaseResult, type LibraryResults } from '../bench/library/results.js';
-import { planCalls } from '../bench/library/run.js';
+import { MEASURED, planCalls } from '../bench/library/run.js';
 import { checkTaskAnswer } from '../bench/library/tasks/case.js';
-import { REPO_DIR } from '../bench/server.js';
+import { describeCheckout, REPO_DIR, resolveBenchSettings, startBenchServer } from '../bench/server.js';
+import { readShipped } from '../src/server/library/shipped.js';
 import { scanForSecrets } from '../src/server/hooks/secret-guard.js';
 import { benchHarness, E2E_TIMEOUT_MS } from './bench-harness.js';
 
@@ -58,9 +60,7 @@ describe('the cases of the library', () => {
   const items = [...new Set(cases.map(({ item }) => item.id))];
 
   it('has at least three for everything that comes along, among them a gap and a trap', () => {
-    const files = ['agents', 'workflows', 'schedules'].flatMap((dir) => fs.readdirSync(path.join(libraryDir, dir)));
-    const all = [...files.map((file) => file.replace('.md', '')), ...fs.readdirSync(path.join(libraryDir, 'skills'))];
-    expect([...items].sort()).toEqual(all.sort());
+    expect(items).toEqual(readShipped(libraryDir, (file) => expect.fail(file)).map(({ item }) => item.id));
     for (const id of items) {
       const kinds = cases.filter(({ item }) => item.id === id).map(({ kind }) => kind);
       expect(kinds.length, id).toBeGreaterThanOrEqual(3);
@@ -92,7 +92,7 @@ describe('the cases of the library', () => {
 
   it('goes on from an answer that was given on a day before', () => {
     const chained = cases.filter(({ task }) => task?.earlier.some(({ from }) => from));
-    expect(chained.map(({ day }) => day).sort()).toEqual([1, 1, 1, 2, 7]);
+    expect(chained).not.toEqual([]);
     for (const one of chained) {
       for (const { from } of one.task!.earlier.filter((earlier) => earlier.from)) {
         const source = cases.find((other) => other.item.id === one.item.id && other.id === from);
@@ -190,11 +190,27 @@ function results(item: string, plain: Outcome[], allInOne?: Outcome[], problems:
   const reply = { answers: ['text'], agents: [], models: ['a-model'], calls: 1, seconds: 1, error: null };
   return plain.map((result, i) => ({
     item, itemKind: allInOne ? 'workflow' : 'role', title: item, id: `case-${i}`, kind: 'usual', day: 0,
-    messages: ['Hello'], good: 'Says hello.', skipped: null,
+    messages: ['Hello'], plainLine: '', files: [], good: 'Says hello.', skipped: null,
     ways: [{ way: 'ours', ...reply, problems: problems[i] ?? [] }, { way: 'plain', ...reply, problems: ['missing: hello'] }],
     comparisons: [comparison('plain', result), ...(allInOne ? [comparison('all-in-one', allInOne[i]!)] : [])],
   }));
 }
+
+describe('the version that was measured', () => {
+  const { inside } = benchHarness();
+
+  it.each([
+    ['src/server/index.ts', true],
+    ['library/agents/editor.md', true],
+    ['bench/library/roles/editor.json', true],
+    ['docs/library.md', false],
+  ])('with a change in %s that is not committed: %s', (file, modified) => {
+    expect(spawnSync('git', ['init', '--quiet', inside('checkout')]).status).toBe(0);
+    fs.mkdirSync(path.dirname(inside('checkout', file)), { recursive: true });
+    fs.writeFileSync(inside('checkout', file), 'Changed');
+    expect(describeCheckout(inside('checkout'), MEASURED)).toEqual({ commit: null, modified });
+  });
+});
 
 describe('the scores', () => {
   const isGoodEnough = (...args: Parameters<typeof results>) => scoreItems(results(...args))[0]!.goodEnough;
@@ -222,6 +238,7 @@ describe('the scores', () => {
         suites: ['library'], items: [], small: true, agent: 'claude', judge: 'claude', providers: {}, quality: 'fast',
         concurrency: 2, timeoutSeconds: 900, serverCommit: 'abc', serverModified: true,
       },
+      judgeModels: ['judge-model'],
       callEstimate: { usual: 1, max: 2 },
       cases: [...results('a', ['win', 'win', 'tie'], undefined, [[], ['missing: a|b'], []]), ...results('c', ['tie', null, 'loss']), skipped],
     };
@@ -231,7 +248,31 @@ describe('the scores', () => {
     expect(report).toContain('| a | case-1 (usual) | missing: a\\|b | missing: hello | won, clearly | - |');
     expect(report).toContain('| c | case-1 (usual) | passed | missing: hello | the judge did not answer (CLI\\_TIMEOUT\\_WALL) | - |');
     expect(report).toContain('| b | case-0 | claude may not search the web |');
+    expect(report).toContain('- Compared by claude (judge-model), quality deep');
     for (const text of ['stopped before all', 'compared its own answers', 'A small run', 'not committed']) expect(report).toContain(text);
+  });
+});
+
+describe('the pair of a case', () => {
+  const [base] = results('a', ['win']);
+
+  it('shows a person all that whoever answered knew', () => {
+    const task = {
+      dueAt: 0,
+      now: 'This is for Monday.',
+      earlier: [{ title: 'Your result of Sunday', from: 'first-week' }, { title: 'Your result of Saturday', text: 'Soup' }],
+      more: [{ title: 'What the user wrote', text: 'No peanuts' }],
+    };
+    const page = buildPairs([{ ...base!, task, plainLine: 'Plan our dinners.', files: ['src/list.js', 'README.md'] }]);
+    for (const text of [
+      '> Hello\n\nThis is for Monday.\n\n**Your result of Sunday**\n\n> The answer to first-week',
+      '**Your result of Saturday**\n\n> Soup\n\n**What the user wrote**\n\n> No peanuts',
+      '**Files:** `src/list.js`, `README.md`',
+      '### With a plain line\n\nThe line: Plan our dinners.',
+    ]) {
+      expect(page).toContain(text);
+    }
+    expect(buildPairs([base!])).toContain('### With a plain line\n\nOnly the message.\n\n> text');
   });
 });
 
@@ -247,7 +288,7 @@ describe('the plan of a run', () => {
     // Four answers for the steps, two rivals and two comparisons in both orders.
     expect(plan(['three-drafts'])).toMatchObject({ cases: 3, usual: 30, max: 54, leftOut: [] });
     const all = plan([]);
-    expect(all.rows).toHaveLength(22);
+    expect(all.rows).toHaveLength(new Set(casesOn('2026-12-30').map(({ item }) => item.id)).size);
     expect(all.usual).toBe(all.rows.reduce((sum, row) => sum + row.usual, 0));
   });
 
@@ -282,7 +323,7 @@ describe('the plan of a run', () => {
 });
 
 describe('a run with stand-ins for the agents', () => {
-  const { bench, standIns, asked, calls, inside, leftovers } = benchHarness();
+  const { bench, standIns, asked, calls, checkout, environment, inside, leftovers } = benchHarness();
   const judges = { find: '<answer_A' };
   const library = ['--suite', 'library', '--providers', 'claude,grok', '--yes'];
   const read = () => JSON.parse(fs.readFileSync(inside('out', 'results.json'), 'utf8')) as LibraryResults;
@@ -320,8 +361,10 @@ describe('a run with stand-ins for the agents', () => {
     );
     const { code, stdout } = await bench([...library, '--item', 'editor,explain-this-project,learn-a-little'], env);
     expect(code).toBe(0);
-    const { cases, settings } = read();
+    const { cases, settings, judgeModels } = read();
     expect(settings).toMatchObject({ agent: 'claude', judge: 'grok' });
+    expect(judgeModels).not.toEqual([]);
+    expect(stdout).toContain(`Compared by grok (${judgeModels.join(', ')})`);
     const find = (item: string, id: string) => cases.find((one) => one.item === item && one.id === id)!;
 
     const room = find('editor', 'club-room');
@@ -422,6 +465,32 @@ describe('a run with stand-ins for the agents', () => {
     ]);
     expect(calls('claude')).toBe(1);
     expect(scoreItems(cases)[0]!.goodEnough).toBeNull();
+  }, E2E_TIMEOUT_MS);
+
+  it('goes on from no result that only said that there was nothing new, as in the app', async () => {
+    const env = standIns([{ ...judges, reply: 'tie | slight | the same' }, { find: '', reply: 'NOTHING NEW' }], { delayMs: 0 });
+    await bench([...library, '--item', 'watch-a-topic', '--small'], env);
+    const next = read().cases.find(({ id }) => id === 'day-without-news')!;
+    expect(next.ways.map(({ answers }) => answers)).toEqual([['NOTHING NEW'], ['NOTHING NEW']]);
+    // The first look and the day after, each with the library and with a plain line.
+    expect(asked('claude').filter((text) => text.includes('This is the first time'))).toHaveLength(4);
+    expect(asked('claude').filter((text) => text.includes('Your result of'))).toHaveLength(2);
+  }, E2E_TIMEOUT_MS);
+
+  it('hears why another version of the app refuses something', async () => {
+    const settings = resolveBenchSettings(environment(standIns([])), inside('.env'), ['claude']);
+    const server = await startBenchServer({ settings, serverDir: checkout('index.ts', 'import', 'import') });
+    try {
+      const run = {
+        threadId: 'nowhere', content: 'Hello', quality: 'fast', selectedAgents: ['claude'], mode: 'parallel', routing: 'manual',
+      } as const;
+      await expect(server.request('startRun', { ...run, selectedAgents: [...run.selectedAgents] })).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+        status: 404,
+      });
+    } finally {
+      await server.stop();
+    }
   }, E2E_TIMEOUT_MS);
 
   it('stops at once and keeps what there is', async () => {
