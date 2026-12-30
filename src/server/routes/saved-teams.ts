@@ -52,7 +52,7 @@ export function guardJobs<T extends { team?: ThreadTeam | null; relayConfig?: Re
 export function registerSavedTeamRoutes<E extends Env>(
   app: Hono<E>,
   authed: MiddlewareHandler,
-  deps: { repo: Repository; config: Pick<AppConfig, 'secretGuardMode'>; adapters: Pick<AdapterRegistryLike, 'has'> },
+  deps: { repo: Repository; config: Pick<AppConfig, 'secretGuardMode'>; adapters: Pick<AdapterRegistryLike, 'has' | 'linkedMentions'> },
 ): SavedTeamStore {
   const teams = new SavedTeamStore(deps.repo.db);
 

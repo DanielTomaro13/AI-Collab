@@ -23,7 +23,7 @@ function invalid(message: string): AppError {
 export function registerWorkloadRoutes<E extends Env>(
   app: Hono<E>,
   authed: MiddlewareHandler,
-  { repo, adapters }: { repo: Repository; adapters: Pick<AdapterRegistryLike, 'ids' | 'has'> },
+  { repo, adapters }: { repo: Repository; adapters: Pick<AdapterRegistryLike, 'ids' | 'has' | 'linkedMentions'> },
 ): void {
   const workload = new WorkloadService(repo, Date.now, () => adapters.ids());
 
