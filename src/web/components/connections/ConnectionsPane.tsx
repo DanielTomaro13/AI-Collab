@@ -4,13 +4,14 @@ import { nameAgents } from '../../../shared/wording.js';
 import { AGENT_META } from '../../lib/format.js';
 import { CONNECT_COMMAND, describeNews, describeState, describeTools, isToolOn } from '../../lib/connections.js';
 import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
-import { faceWords, whyNoYes } from '../../lib/yes.js';
+import { faceWords } from '../../lib/yes.js';
 import { AgentMark } from '../AgentMark.js';
 import { ConfirmButton } from '../ConfirmButton.js';
 import { CheckIcon, ChevronIcon, PlugIcon } from '../Icons.js';
 import { SecondTap } from '../SecondTap.js';
 import { AddSkill } from './AddSkill.js';
 import { CommandLine } from './CommandLine.js';
+import { SetUpYes } from './SetUpYes.js';
 
 interface ConnectionsPaneProps {
   connections: ConnectionsState;
@@ -218,8 +219,6 @@ function Tool({ tool, onLower }: { tool: ToolView; onLower: (change: LowerBody) 
   );
 }
 
-const DIGITS = 6;
-
 interface SayingYesProps {
   yesKey: ConnectionsOverview['yesKey'];
   isEmpty: boolean;
@@ -229,54 +228,8 @@ interface SayingYesProps {
 /** The number comes from the Mac, so that a device that only got hold of a sign-in cannot say yes. */
 function SayingYes({ yesKey, isEmpty, onSetUp }: SayingYesProps) {
   const id = useId();
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
   const face = faceWords();
-  const cannot = whyNoYes();
-
-  const form = cannot ? (
-    <p className="option-card-desc">{cannot}</p>
-  ) : (
-    <form
-      className="saying-yes"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setBusy(true);
-        setProblem(null);
-        void onSetUp(code.replaceAll(/\D/g, ''))
-          .then((why) => {
-            setProblem(why);
-            if (!why) setCode('');
-          })
-          .finally(() => setBusy(false));
-      }}
-    >
-      <label htmlFor={`${id}-code`} className="option-card-desc">
-        Get a number on your Mac with <code>{CONNECT_COMMAND}</code>, then enter it here.
-      </label>
-      <div className="saying-yes-row">
-        <input
-          id={`${id}-code`}
-          className="field-input"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          placeholder="000 000"
-          maxLength={DIGITS + 3}
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-        />
-        <button type="submit" className="btn-primary" disabled={busy || code.replaceAll(/\D/g, '').length !== DIGITS}>
-          {busy ? 'Setting up…' : /^\S+ ID$/.test(face) ? `Set up ${face}` : 'Set up'}
-        </button>
-      </div>
-      {problem && (
-        <p className="question-problem" role="alert">
-          {problem}
-        </p>
-      )}
-    </form>
-  );
+  const form = <SetUpYes onSetUp={onSetUp} />;
 
   const later = (words: string) => (
     // Closed again once it worked.

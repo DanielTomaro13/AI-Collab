@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AccessOverview } from '../../../shared/access.js';
+import type { OwnerProof, TaskYes } from '../../../shared/connections.js';
 import type { LibraryEntry } from '../../../shared/library.js';
 import { SCHEDULE_LIMITS, type ScheduledTask, type ScheduleView } from '../../../shared/schedules.js';
 import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
@@ -18,14 +19,19 @@ import {
   whenProblem,
 } from '../../lib/schedule-draft.js';
 import { sayFirst, sayState, sayWhatWillHappen, usefulChoices, zoneHere } from '../../lib/schedule-words.js';
+import { connectionsOfTask, isSameYes, whyNotForTask, withConnections } from '../../lib/task-connections.js';
+import type { ConnectionsState } from '../../lib/use-connections.js';
 import { wordsOf } from '../../lib/use-task-acts.js';
+import { faceWords, sayYes } from '../../lib/yes.js';
 import { AgentMark } from '../AgentMark.js';
 import { SegmentedChoice, SwitchRow } from '../Choices.js';
 import { ConfirmButton } from '../ConfirmButton.js';
 import { GlobeIcon } from '../Icons.js';
 import type { EditedSchedule } from './ScheduleSheet.js';
+import { ConnectionChoice } from './ConnectionChoice.js';
 import { NewerWords } from './NewerWords.js';
 import { TaskHistory } from './TaskHistory.js';
+import { TaskYesStep } from './TaskYesStep.js';
 import { WhenFields } from './WhenFields.js';
 import { ZoneHint } from './ZoneHint.js';
 
@@ -33,6 +39,7 @@ interface ScheduleFormProps extends EditedSchedule {
   entries: LibraryEntry[];
   access: AccessOverview | null;
   providers: ProviderHealth[];
+  services: ConnectionsState | null;
   onOpenThread: (threadId: string) => void;
   onOpenSettings: () => void;
   /** Something is stored now that was not before. */
@@ -49,9 +56,20 @@ const TELL: ReadonlyArray<{ value: ScheduledTask['tell']; label: string }> = [
   { value: 'news', label: 'Only when there is something new' },
 ];
 
+/** What was tapped: it comes at its times from now on, or it is done once. */
+type Going = 'on' | 'try';
+
+/** The Mac asked for a yes, and what is waiting for it. */
+interface Asking {
+  going: Going;
+  yes: TaskYes;
+  /** Why the last yes did not count. */
+  problem: string | null;
+}
+
 /** Everything the owner decides about a task, what follows from it, and what became of it so far. */
 export function ScheduleForm(props: ScheduleFormProps) {
-  const { entry, question, hasFiles, chosen = [], typed, entries, access, providers, onOpenThread, onOpenSettings, onSaved, onClose } = props;
+  const { entry, question, hasFiles, chosen = [], connections: wereOn = [], typed, entries, access, providers, services, onOpenThread, onOpenSettings, onSaved, onClose } = props;
   const { onTyped, onSwitchedOn, onToast } = props;
   const fieldId = useId();
   const [saved, setSaved] = useState<ScheduleView | null>(props.task ?? null);
@@ -59,7 +77,10 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const [draft, setDraft] = useState<ScheduledTask>(() => typed ?? props.task?.task ?? newTask({ entry, question }, zoneHere()));
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState<Asking | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const goRef = useRef<HTMLButtonElement | null>(null);
+  const scrolled = useRef(0);
 
   const change = (patch: Partial<ScheduledTask>) => {
     const next = { ...draft, ...patch };
@@ -77,18 +98,45 @@ export function ScheduleForm(props: ScheduleFormProps) {
     if (typed) onTyped(typed);
   }, []);
 
+  const connected = services?.overview ?? null;
+  /** The question of a conversation keeps its connections, as far as a task can use them. Each takes a yes all the same. */
+  const wanted = useRef(typed || props.task ? [] : wereOn);
+  useEffect(() => {
+    if (!connected || wanted.current.length === 0) return;
+    const ids = wanted.current.filter((one) => connected.connections.some((it) => it.id === one && whyNotForTask(it) === null));
+    wanted.current = [];
+    if (ids.length > 0) setDraft((before) => withConnections(before, [...(before.connections ?? []), ...ids]));
+  }, [connected]);
+
+  /** The form keeps its place while the question before the yes stands there. */
+  const isAsking = asking !== null;
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (wasAsking.current && !isAsking) {
+      if (bodyRef.current) bodyRef.current.scrollTop = scrolled.current;
+      goRef.current?.focus({ preventScroll: true });
+    }
+    wasAsking.current = isAsking;
+  }, [isAsking]);
+
   const state = saved?.state ?? 'off';
   const fromId = entry?.item.id ?? props.task?.fromId;
   const original = entries.find(({ item }) => item.kind === 'schedule' && item.id === fromId);
   const newer = saved && newerWords(saved.task, original);
   const paid = paidAgents(providers).filter((agent) => listAvailableAgents(providers).includes(agent));
-  const missing = missingNeed(draft) ?? (access ? null : 'Waiting for your Mac…');
+  const agents = draft.who.length > 0 ? draft.who : listAvailableAgents(providers).filter((agent) => !paid.includes(agent));
+  const inConnections = connected && connectionsOfTask(draft, connected, agents);
+  const isLoaded = access !== null && (!draft.connections || connected !== null);
+  const missing = missingNeed(draft) ?? (isLoaded ? (inConnections?.problem ?? null) : 'Waiting for your Mac…');
   const nobodySearches = access !== null && !canAnyone('web', draft, access, paid);
   const wrong = draftProblem(draft);
   const neverComes = whenProblem(draft.rule, draft.zone);
 
   /** What another device has done meanwhile is told, and what was typed here is not lost. */
   const failed = async (err: unknown) => {
+    setAsking(null);
+    // What a connection may do can have changed on the Mac.
+    if (draft.connections) void services?.refresh();
     const code = err instanceof ApiClientError ? err.problem : undefined;
     if (code === 'gone') {
       setSaved(null);
@@ -111,24 +159,40 @@ export function ScheduleForm(props: ScheduleFormProps) {
   };
 
   const isChanged = !saved || JSON.stringify(draft) !== JSON.stringify(saved.task);
-  const save = async (on: boolean): Promise<ScheduleView | null> => {
+  /** Null: it was not saved, and the screen says why or asks for the yes. */
+  const save = async (going: Going, proof?: OwnerProof): Promise<ScheduleView | null> => {
     const title = draft.title.trim();
+    const on = going === 'on' || state === 'on';
     try {
       const view = await schedulesApi.save(id, {
         task: { ...draft, title, question: draft.question.trim() },
         on,
+        ...(on || !draft.connections ? {} : { tryIt: true }),
+        ...(proof ? { proof } : {}),
         ...(access ? { ceiling: ceilingOf(draft, access) } : {}),
         ...(saved ? { basedOn: saved.updatedAt } : {}),
         ...(fromId && !saved ? { from: fromId } : {}),
       });
       show(view);
+      setAsking(null);
       onSaved();
       return view;
     } catch (err) {
-      await failed(err);
+      const yes = err instanceof ApiClientError && err.problem === 'needs_yes' ? err.needsYes : undefined;
+      if (yes) askFor(going, yes, proof ? wordsOf(err) : null);
+      // Another try is one tap away once the Mac can be reached.
+      else if (asking && err instanceof ApiClientError && err.status === 0) setAsking({ ...asking, problem: wordsOf(err) });
+      else await failed(err);
       return null;
     }
   };
+  const askFor = (going: Going, yes: TaskYes, problem: string | null) => {
+    if (!asking && bodyRef.current) scrolled.current = bodyRef.current.scrollTop;
+    const isOther = asking !== null && !isSameYes(asking.yes, yes);
+    setAsking({ going, yes, problem: isOther ? 'What it may do there has changed meanwhile. Look at it again.' : problem });
+    if (!credentialId && yes.challenge) void services?.refresh();
+  };
+  const credentialId = connected?.yesKey?.credentialId ?? null;
 
   const run = async (how: Omit<DoNow, 'id'>, view: ScheduleView | null) => {
     if (!view) return;
@@ -154,12 +218,34 @@ export function ScheduleForm(props: ScheduleFormProps) {
   };
 
   const now = saved && sayState(saved);
-  const tryIt = () => act(async () => run(now?.act?.how ?? {}, isChanged ? await save(state === 'on') : saved));
-  const switchOn = () =>
-    act(async () => {
-      const view = await save(true);
-      if (view) onSwitchedOn(state === 'on' ? 'Saved' : sayFirst(view));
-    });
+  const go = async (going: Going, proof?: OwnerProof) => {
+    // With a connection the Mac knows whether there was a yes to it.
+    const isSaved = going === 'try' && !isChanged && (state === 'on' || !draft.connections);
+    const view = isSaved ? saved : await save(going, proof);
+    if (going === 'try') await run(now?.act?.how ?? {}, view);
+    else if (view) onSwitchedOn(state === 'on' ? 'Saved' : sayFirst(view));
+  };
+  /** Signing has to begin in the tap itself. */
+  const sayYesToIt = async ({ going, yes }: Asking) => {
+    if (!yes.challenge || !credentialId) return;
+    const say = (words: string) => setAsking({ going, yes, problem: words });
+    setSaving(true);
+    try {
+      const proof = await sayYes(yes.challenge, credentialId);
+      if (proof) await go(going, proof);
+      else say(`${faceWords()} was not finished, so nothing was ${going === 'on' ? 'switched on' : 'done'}.`);
+    } catch {
+      say('That did not work. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  /** Now there is something for this device to sign. */
+  const setUp = async (code: string): Promise<string | null> => {
+    const why = services ? await services.setUp(code) : 'Could not set that up. Try again.';
+    if (!why && asking) void act(() => go(asking.going));
+    return why;
+  };
   const pause = () => act(async () => void (saved && (await switchOff(saved))), false);
   const switchOff = async (view: ScheduleView) => {
     try {
@@ -192,9 +278,25 @@ export function ScheduleForm(props: ScheduleFormProps) {
       }
     }, false);
 
+  const goLabel = state === 'on' ? 'Save' : state === 'paused' ? 'Go on' : 'Switch it on';
+  const tryLabel = state === 'off' ? 'Try it once' : (now?.act?.label ?? 'Do it now');
   return (
     <>
-      <div ref={bodyRef} className="sheet-body" inert={saving}>
+      {asking && services && (
+        <TaskYesStep
+          title={draft.title.trim()}
+          yes={asking.yes}
+          label={`Yes, ${lowerFirst(asking.going === 'on' ? goLabel : tryLabel)}`}
+          isTry={asking.going === 'try' && state !== 'on'}
+          problem={asking.problem}
+          saving={saving}
+          credentialId={credentialId}
+          onSetUp={setUp}
+          onBack={() => setAsking(null)}
+          onYes={() => void sayYesToIt(asking)}
+        />
+      )}
+      <div ref={bodyRef} className="sheet-body" inert={saving} hidden={isAsking}>
         {saved && now ? (
           <div className={now.isProblem ? 'schedule-now is-problem' : 'schedule-now'}>
             <p role="status">{now.words}</p>
@@ -269,6 +371,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
         )}
 
         <Folder id={`${fieldId}-folder`} task={draft} access={access} onChange={(projectId) => change({ projectId })} />
+        {inConnections && <ConnectionChoice {...inConnections} onChange={(ids) => change({ connections: withConnections(draft, ids).connections })} />}
         <Who task={draft} agents={listAvailableAgents(providers)} paid={paid} onChange={(who) => change({ who })} />
 
         <div className="field-group">
@@ -312,7 +415,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
 
         <section className="schedule-box" aria-label="What will happen">
           <h3 className="field-label">What will happen</h3>
-          {(neverComes ? [neverComes] : sayWhatWillHappen(draft, access)).map((line) => (
+          {(neverComes ? [neverComes] : sayWhatWillHappen(draft, access, Date.now(), connected)).map((line) => (
             <p key={line}>{line}</p>
           ))}
         </section>
@@ -328,22 +431,30 @@ export function ScheduleForm(props: ScheduleFormProps) {
         )}
       </div>
 
-      <div className="sheet-footer">
+      <div className="sheet-footer" hidden={isAsking}>
         {(problem ?? missing) && (
           <p className="attachment-warning team-problem" role={problem ? 'alert' : 'status'}>
             {problem ?? missing}
           </p>
         )}
-        <button type="button" className="btn-secondary" disabled={saving || missing !== null} onClick={() => void tryIt()}>
-          {state === 'off' ? 'Try it once' : (now?.act?.label ?? 'Do it now')}
+        <button type="button" className="btn-secondary" disabled={saving || missing !== null} onClick={() => void act(() => go('try'))}>
+          {tryLabel}
         </button>
-        <button type="button" className="btn-primary" disabled={saving || missing !== null} onClick={() => void switchOn()}>
-          {saving ? 'One moment…' : state === 'on' ? 'Save' : state === 'paused' ? 'Go on' : 'Switch it on'}
+        <button
+          ref={goRef}
+          type="button"
+          className="btn-primary"
+          disabled={saving || missing !== null}
+          onClick={() => void act(() => go('on'))}
+        >
+          {saving ? 'One moment…' : goLabel}
         </button>
       </div>
     </>
   );
 }
+
+const lowerFirst = (words: string): string => `${words.charAt(0).toLowerCase()}${words.slice(1)}`;
 
 interface FolderProps {
   id: string;

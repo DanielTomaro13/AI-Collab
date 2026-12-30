@@ -1,4 +1,5 @@
 import type { AccessOverview } from '../../shared/access.js';
+import type { ConnectionsOverview, TaskYes } from '../../shared/connections.js';
 import { becauseOf, sayProblem, shortProblem, type WordFacts } from '../../shared/library-words.js';
 import {
   isWorkdays,
@@ -19,6 +20,7 @@ import {
 } from '../../shared/schedules.js';
 import { AGENT_META, joinNames } from './format.js';
 import { likeQuestions } from './library.js';
+import { REST_IS_LEFT_OUT, sayMixing, usesOf } from './task-connections.js';
 
 /** Times stand in the zone of the task, because that is where they count. */
 
@@ -153,19 +155,25 @@ export function usefulChoices({ rule, usefulMinutes }: Pick<ScheduledTask, 'rule
 // What it does
 // ---------------------------------------------------------------------------
 
-function sayMay({ web, projectId, connections }: ScheduledTask, access: AccessOverview | null): string {
-  const folder = access?.projects.find(({ id }) => id === projectId)?.name ?? 'your project folder';
-  const services = connections ? 'do in your connections what needs no yes from you' : '';
+function sayMay({ web, projectId, connections }: ScheduledTask, folder: string, names: string[]): string {
+  const services = connections ? `use ${joinNames(names) || 'what you have connected'}` : '';
   const may = [web ? 'search the web' : '', projectId ? `read the files in ${folder}` : '', services].filter(Boolean);
   const never = `change files${connections ? '' : ', send anything'} or use a paid API`;
   if (may.length === 0) return `It cannot search the web, ${never}.`;
-  const both = web && projectId ? ' With web search and files both on, text from files could end up in searches.' : '';
+  const both = web && projectId && !connections ? ' With web search and files both on, text from files could end up in searches.' : '';
   return `It may ${joinNames(may)}. It cannot ${never}.${both}`;
 }
 
 /** "What will happen", in full sentences. */
-export function sayWhatWillHappen(task: ScheduledTask, access: AccessOverview | null, now = Date.now()): string[] {
-  const { rule, zone, remembers } = task;
+export function sayWhatWillHappen(
+  task: ScheduledTask,
+  access: AccessOverview | null,
+  now = Date.now(),
+  services: ConnectionsOverview | null = null,
+): string[] {
+  const { rule, zone, remembers, projectId, web } = task;
+  const folder = access?.projects.find(({ id }) => id === projectId)?.name ?? 'your project folder';
+  const uses = usesOf(task, services);
   const next = nextTimes(rule, zone, now, 3).map((at) => shortDay(at, zone));
   const count = questionsPerMonth(rule, questionsEachTime(task));
   const often = rule.every === 'once' ? '' : ' a month';
@@ -173,10 +181,17 @@ export function sayWhatWillHappen(task: ScheduledTask, access: AccessOverview | 
   return [
     `${sayRule(rule)}, time in ${cityOf(zone)}. ${likeQuestions(count).replace(/^l/, 'L')}${often} from your plans.`,
     next.length > 0 ? `Next: ${next.join(' · ')}.` : 'This time is over. Choose another one.',
-    sayMay(task, access),
+    sayMay(task, folder, uses.map(({ name }) => name)),
+    ...sayInConnections({ uses, web, folder: projectId && folder }),
     'Your Mac has to be on and signed in. A MacBook sleeps when its lid is closed or when it runs on battery.',
     `Each time starts fresh. It knows your question, your wishes${results}.`,
   ];
+}
+
+function sayInConnections(what: Omit<TaskYes, 'challenge'>): string[] {
+  if (what.uses.length === 0) return [];
+  const mixing = sayMixing(what);
+  return [REST_IS_LEFT_OUT, ...(mixing ? [mixing] : [])];
 }
 
 /** `On. The first one comes on Monday at 6:50.` */

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ConnectionView } from '../../../shared/connections.js';
+import type { ScheduledTask } from '../../../shared/schedules.js';
 import type { ProviderId } from '../../../shared/types.js';
 import { nameAgents } from '../../../shared/wording.js';
 import {
@@ -10,6 +11,7 @@ import {
   describeUnable,
   describeWithout,
 } from '../../lib/connections.js';
+import { sayTaskHere } from '../../lib/task-connections.js';
 import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
 import { whyNoYes } from '../../lib/yes.js';
 import { SwitchRow } from '../Choices.js';
@@ -19,6 +21,8 @@ interface ConnectionSwitchesProps {
   connections: ConnectionsState;
   /** The agents that may answer the next message. */
   agents: ProviderId[];
+  /** The scheduled task whose conversation this is. */
+  task?: Pick<ScheduledTask, 'title' | 'connections'>;
   onOpenPane: () => void;
   onToast: (msg: string) => void;
 }
@@ -30,7 +34,7 @@ function hintOf(connection: ConnectionView): string {
 }
 
 /** In "What agents can use here", below the folder. Nothing while nothing is connected. */
-export function ConnectionSwitches({ connections: state, agents, onOpenPane, onToast }: ConnectionSwitchesProps) {
+export function ConnectionSwitches({ connections: state, agents, task, onOpenPane, onToast }: ConnectionSwitchesProps) {
   const [changing, setChanging] = useState<string | null>(null);
   const [mustSetUp, setMustSetUp] = useState(false);
   const { overview, on, isOnHere, switchOn, switchOff } = state;
@@ -38,6 +42,7 @@ export function ConnectionSwitches({ connections: state, agents, onOpenPane, onT
 
   const canUse = agents.filter((id) => overview.agents[id] === 'yes');
   const notes = [
+    ...(task ? sayTaskHere(task, on) : []),
     ...on.flatMap(describeAlways),
     ...on.flatMap((one) => describeWithout(one, agents, overview)),
     ...(on.length > 0 ? describeUnable(agents, overview) : []),

@@ -156,6 +156,12 @@ export function readRunAccess(run: RunRecord): string | null {
   );
 }
 
+/** Ids of the connections that were on for a run. */
+export function connectionsOfRun(run: RunRecord | null): string[] {
+  const { connections = [] } = (run?.configSnapshot?.access ?? {}) as Partial<RunAccessSnapshot>;
+  return connections.map(({ id }) => id);
+}
+
 /** What of that the agents of a run may still use, by the limits and folders of now. */
 export function describeAccessLeft(
   run: RunRecord,

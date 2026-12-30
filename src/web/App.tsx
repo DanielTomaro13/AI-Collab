@@ -507,7 +507,7 @@ export function App() {
   const services = useConnections({
     live: canUseLiveSession,
     allowed: canViewApp,
-    shown: librarySheet.open || accessSheetOpen || settingsOpen,
+    shown: librarySheet.open || accessSheetOpen || settingsOpen || editedSchedule !== null,
     threadId: draftThreadId,
     idsOn: activeThread && activeThread.id === draftThreadId ? activeThread.connections : undefined,
     hasQuestion: Boolean(threads.find(({ id }) => id === activeThreadId)?.waitingCalls),
@@ -3321,7 +3321,7 @@ export function App() {
           workflows={extras.workflows}
           task={extras.task}
           onWorkflowAct={handleWorkflowAct}
-          onRepeat={(message, hasFiles, chosen) => setEditedSchedule({ question: message.content, hasFiles, chosen })}
+          onRepeat={(message, hasFiles, chosen, connections) => setEditedSchedule({ question: message.content, hasFiles, chosen, connections })}
           onDifferent={(said) => extras.task && setEditedWish({ task: extras.task, said })}
           onApplyPreset={(nextIntent, nextAgents) => {
             if (teamNow) changeChoices({ team: null });
@@ -3670,6 +3670,7 @@ export function App() {
         entries={library.entries}
         access={access}
         providers={providers}
+        services={services}
         onOpenThread={(threadId) => {
           setEditedSchedule(null);
           librarySheet.close();
@@ -3701,6 +3702,7 @@ export function App() {
             <ConnectionSwitches
               connections={services}
               agents={nextAgents}
+              task={extras.task?.task}
               onOpenPane={() => {
                 setAccessSheetOpen(false);
                 librarySheet.show('connections');
