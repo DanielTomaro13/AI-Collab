@@ -1,11 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AccessOverview } from '../../../shared/access.js';
+import type { LibraryEntry } from '../../../shared/library.js';
 import { SCHEDULE_LIMITS, type ScheduledTask, type ScheduleView } from '../../../shared/schedules.js';
 import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
 import { ApiClientError, generateIdempotencyKey } from '../../lib/api.js';
 import { schedulesApi, type DoNow } from '../../lib/api-schedules.js';
 import { AGENT_META, joinNames, listAvailableAgents } from '../../lib/format.js';
-import { canAnyone, ceilingOf, draftProblem, MAX_TITLE, missingNeed, newTask, paidAgents, whenProblem } from '../../lib/schedule-draft.js';
+import {
+  canAnyone,
+  ceilingOf,
+  draftProblem,
+  MAX_TITLE,
+  missingNeed,
+  newerWords,
+  newTask,
+  paidAgents,
+  whenProblem,
+} from '../../lib/schedule-draft.js';
 import { sayFirst, sayState, sayWhatWillHappen, usefulChoices, zoneHere } from '../../lib/schedule-words.js';
 import { wordsOf } from '../../lib/use-task-acts.js';
 import { AgentMark } from '../AgentMark.js';
@@ -13,11 +24,13 @@ import { SegmentedChoice, SwitchRow } from '../Choices.js';
 import { ConfirmButton } from '../ConfirmButton.js';
 import { GlobeIcon } from '../Icons.js';
 import type { EditedSchedule } from './ScheduleSheet.js';
+import { NewerWords } from './NewerWords.js';
 import { TaskHistory } from './TaskHistory.js';
 import { WhenFields } from './WhenFields.js';
 import { ZoneHint } from './ZoneHint.js';
 
 interface ScheduleFormProps extends EditedSchedule {
+  entries: LibraryEntry[];
   access: AccessOverview | null;
   providers: ProviderHealth[];
   onOpenThread: (threadId: string) => void;
@@ -38,7 +51,7 @@ const TELL: ReadonlyArray<{ value: ScheduledTask['tell']; label: string }> = [
 
 /** Everything the owner decides about a task, what follows from it, and what became of it so far. */
 export function ScheduleForm(props: ScheduleFormProps) {
-  const { entry, question, typed, access, providers, onOpenThread, onOpenSettings, onSaved, onClose } = props;
+  const { entry, question, hasFiles, typed, entries, access, providers, onOpenThread, onOpenSettings, onSaved, onClose } = props;
   const { onTyped, onSwitchedOn, onToast } = props;
   const fieldId = useId();
   const [saved, setSaved] = useState<ScheduleView | null>(props.task ?? null);
@@ -62,22 +75,42 @@ export function ScheduleForm(props: ScheduleFormProps) {
 
   useEffect(() => {
     if (typed) onTyped(typed);
-    // Whoever looks here knows what did not run.
-    const [newest] = props.task?.history ?? [];
-    if (!newest || newest.seenAt !== null || (newest.state !== 'missed' && newest.state !== 'failed')) return;
-    void schedulesApi.seen(id).then(onSaved, () => {
-      // It stays news.
-    });
   }, []);
 
   const state = saved?.state ?? 'off';
-  const isOwn = !entry && !saved?.fromId;
+  const fromId = entry?.item.id ?? props.task?.fromId;
+  const original = entries.find(({ item }) => item.kind === 'schedule' && item.id === fromId);
+  const newer = saved && newerWords(saved.task, original);
   const paid = paidAgents(providers).filter((agent) => listAvailableAgents(providers).includes(agent));
   const missing = missingNeed(draft) ?? (access ? null : 'Waiting for your Mac…');
   const nobodySearches = access !== null && !canAnyone('web', draft, access, paid);
   const wrong = draftProblem(draft);
   const neverComes = whenProblem(draft.rule, draft.zone);
 
+  /** What another device has done meanwhile is told, and what was typed here is not lost. */
+  const failed = async (err: unknown) => {
+    const code = err instanceof ApiClientError ? err.problem : undefined;
+    if (code === 'gone') {
+      setSaved(null);
+      setId(generateIdempotencyKey());
+      setProblem('This task was deleted on another device. Switch it on to keep it.');
+      return;
+    }
+    const other = code === 'changed_elsewhere' ? await askAgain() : undefined;
+    if (other && isChanged) {
+      setSaved(other);
+      setProblem('This was changed on another device a moment ago. Save again to keep yours, or close this to keep the other one.');
+      return;
+    }
+    if (other) show(other);
+    setProblem(wordsOf(err));
+  };
+  const askAgain = async () => {
+    const now = await schedulesApi.overview().catch(() => null);
+    return now?.tasks.find((task) => task.id === id);
+  };
+
+  const isChanged = !saved || JSON.stringify(draft) !== JSON.stringify(saved.task);
   const save = async (on: boolean): Promise<ScheduleView | null> => {
     const title = draft.title.trim();
     try {
@@ -86,27 +119,15 @@ export function ScheduleForm(props: ScheduleFormProps) {
         on,
         ...(access ? { ceiling: ceilingOf(draft, access) } : {}),
         ...(saved ? { basedOn: saved.updatedAt } : {}),
-        ...(entry && !saved ? { from: entry.item.id } : {}),
+        ...(fromId && !saved ? { from: fromId } : {}),
       });
       show(view);
       onSaved();
       return view;
     } catch (err) {
-      setProblem(wordsOf(err));
-      if (err instanceof ApiClientError && err.problem === 'changed_elsewhere') await showNewer();
-      if (err instanceof ApiClientError && err.problem === 'gone') {
-        setSaved(null);
-        setId(generateIdempotencyKey());
-      }
+      await failed(err);
       return null;
     }
-  };
-  const showNewer = async () => {
-    const newer = await schedulesApi
-      .overview()
-      .then(({ tasks }) => tasks.find((task) => task.id === id))
-      .catch(() => undefined);
-    if (newer) show(newer);
   };
 
   const run = async (how: Omit<DoNow, 'id'>, view: ScheduleView | null) => {
@@ -116,7 +137,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
       onSaved();
       if (threadId) onOpenThread(threadId);
     } catch (err) {
-      setProblem(wordsOf(err));
+      await failed(err);
     }
   };
 
@@ -132,7 +153,6 @@ export function ScheduleForm(props: ScheduleFormProps) {
     setSaving(false);
   };
 
-  const isChanged = !saved || JSON.stringify(draft) !== JSON.stringify(saved.task);
   const now = saved && sayState(saved);
   const tryIt = () => act(async () => run(now?.act?.how ?? {}, isChanged ? await save(state === 'on') : saved));
   const switchOn = () =>
@@ -147,16 +167,16 @@ export function ScheduleForm(props: ScheduleFormProps) {
       setSaved(now);
       onSaved();
     } catch (err) {
-      setProblem(wordsOf(err));
+      await failed(err);
     }
   };
-  const takeBack = (place: number) =>
+  const takeBack = (wish: string) =>
     act(async () => {
       try {
-        setSaved(await schedulesApi.wish(id, { remove: place }));
+        setSaved(await schedulesApi.wish(id, { remove: wish }));
         onSaved();
       } catch (err) {
-        setProblem(wordsOf(err));
+        await failed(err);
       }
     }, false);
   const remove = () =>
@@ -187,8 +207,9 @@ export function ScheduleForm(props: ScheduleFormProps) {
         ) : (
           entry && <p className="schedule-card">{entry.item.card}</p>
         )}
+        {newer && <NewerWords newer={newer} taken={!newerWords(draft, original)} onTake={() => change(newer)} />}
 
-        {(isOwn || saved) && (
+        {(!entry || saved) && (
           <div className="field-group" data-field="title">
             <label htmlFor={`${fieldId}-title`} className="field-label">
               Name
@@ -217,6 +238,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
             value={draft.question}
             onChange={(e) => change({ question: e.target.value })}
           />
+          {hasFiles && <span className="option-card-desc">Only the words come along, not the pictures or files.</span>}
         </div>
 
         <div data-field="when">
@@ -271,10 +293,10 @@ export function ScheduleForm(props: ScheduleFormProps) {
           <section className="field-group" aria-label="Your wishes">
             <h3 className="field-label">From now on</h3>
             <ul className="schedule-wishes">
-              {saved.wishes.map((wish, place) => (
+              {saved.wishes.map((wish) => (
                 <li key={wish}>
                   <span>{wish}</span>
-                  <button type="button" className="btn-ghost" aria-label={`Take back: ${wish}`} onClick={() => void takeBack(place)}>
+                  <button type="button" className="btn-ghost" aria-label={`Take back: ${wish}`} onClick={() => void takeBack(wish)}>
                     Take back
                   </button>
                 </li>
