@@ -9,7 +9,7 @@ import type { RunAccessSnapshot } from '../src/shared/access.js';
 import type { ProviderId, RunRecord } from '../src/shared/types.js';
 import type { WorkflowView } from '../src/shared/workflows.js';
 import { closeAll } from './engine-harness.js';
-import { bootWorkflows, READERS, THREE, WRITE } from './workflow-harness.js';
+import { bootWorkflows, planOf, READERS, THREE, WRITE } from './workflow-harness.js';
 
 type Workflows = Awaited<ReturnType<typeof bootWorkflows>>;
 interface Answer {
@@ -87,6 +87,14 @@ describe('beginning a workflow', () => {
     expect((await begin(t, 'none')).status).toBe(404);
     expect(await begin(t, id, { workflowId: 'other' })).toMatchObject({ status: 404, body: { error: { problem: 'gone' } } });
     expect(await begin(t, id, { question: ' ' })).toMatchObject({ status: 400, body: { error: { message: 'Write something first.' } } });
+    const { id: elsewhere } = t.thread();
+    t.workflows.begin('taken', elsewhere, planOf(READERS));
+    expect(await begin(t, id, { id: 'taken' })).toMatchObject({
+      status: 422,
+      body: { error: { message: 'This workflow began in another conversation.' } },
+    });
+    await t.until(elsewhere, 'done', 'taken');
+    t.calls.length = 0;
     t.only('grok');
     expect(await begin(t, id)).toMatchObject({
       status: 422,

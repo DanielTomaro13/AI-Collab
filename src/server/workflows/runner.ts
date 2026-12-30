@@ -93,6 +93,7 @@ export class Runner implements WorkflowRunner {
     if (!repo.threadExists(threadId)) throw gone('This conversation is no longer there.');
     const known = this.store.find(id);
     if (known?.threadId === threadId) return this.viewOf(known);
+    if (known) throw invalid('This workflow began in another conversation.');
     if (plan.parts.length === 0) throw refusal('nobody_ready', 422);
     this.assertFree(threadId);
     const active = repo.getActiveRun(threadId);
