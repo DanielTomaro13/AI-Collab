@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { linkedOnes } from '../../shared/linked.js';
 import {
   PROVIDER_IDS,
   DecisionOptionSchema,
@@ -8,6 +9,7 @@ import {
   TeamReviewSchema,
   type ProviderId,
 } from '../../shared/types.js';
+import { agentName, promptName } from '../../shared/wording.js';
 
 const PlanQuestionSchema = TeamPlanSchema.shape.questions.unwrap().element;
 const FileProblemSchema = TeamReviewSchema.shape.files.unwrap().element;
@@ -465,6 +467,19 @@ const PROVIDER_ALIASES = new Map<string, ProviderId>([
   ['gpt', 'codex'],
 ]);
 
+/** What the linked AIs of a run may be called in a trailer, in small letters. */
+export type AgentAliases = ReadonlyMap<string, ProviderId>;
+
+/** Only those who take part count, so a trailer cannot bring in anybody else. */
+export const aliasesOf = (participants: Iterable<ProviderId>): AgentAliases =>
+  new Map(
+    linkedOnes(participants).flatMap((id) =>
+      [agentName(id), promptName(id)].map((name): [string, ProviderId] => [name.toLowerCase(), id]),
+    ),
+  );
+
+const NO_ALIASES: AgentAliases = new Map();
+
 const FIELD_ALIASES: Record<string, readonly string[]> = {
   owner: ['agent', 'assignee', 'assignedto'],
   title: ['name'],
@@ -512,27 +527,27 @@ function arrayLimit(schema: z.ZodArray, check: 'min_length' | 'max_length'): num
 const namesAgent = (schema: unknown): boolean => schema === ProviderIdSchema;
 const isChoice = (schema: unknown): boolean => schema instanceof z.ZodEnum || namesAgent(schema);
 
-function coerceAgent(value: unknown, field: string): string | undefined {
+function coerceAgent(value: unknown, field: string, aliases: AgentAliases): string | undefined {
   if (typeof value !== 'string') return undefined;
   const written = value.trim().toLowerCase();
   // Dissenters may be named by the label their draft carried in the prompt.
   const name = field === 'dissent_by' ? written.replace(/_round[12]$/, '') : written;
-  return PROVIDER_ALIASES.get(name);
+  return PROVIDER_ALIASES.get(name) ?? aliases.get(name);
 }
 
-function coerce(schema: unknown, value: unknown, field: string): unknown {
+function coerce(schema: unknown, value: unknown, field: string, aliases: AgentAliases): unknown {
   if (value === undefined || value === null) return undefined;
   if (schema instanceof z.ZodOptional) {
-    return isPlaceholder(value) ? undefined : coerce(schema.unwrap(), value, field);
+    return isPlaceholder(value) ? undefined : coerce(schema.unwrap(), value, field, aliases);
   }
-  if (schema instanceof z.ZodDefault) return coerce(schema.unwrap(), value, field);
+  if (schema instanceof z.ZodDefault) return coerce(schema.unwrap(), value, field, aliases);
   if (schema instanceof z.ZodString) return coerceString(schema, value);
   if (schema instanceof z.ZodNumber) return coerceNumber(schema, value);
   if (schema instanceof z.ZodBoolean) return coerceBoolean(value);
-  if (namesAgent(schema)) return coerceAgent(value, field);
+  if (namesAgent(schema)) return coerceAgent(value, field, aliases);
   if (schema instanceof z.ZodEnum) return coerceEnum(schema, value, field);
-  if (schema instanceof z.ZodArray) return coerceArray(schema, value, field);
-  if (schema instanceof z.ZodObject) return isPlainObject(value) ? coerceObject(schema, value) : undefined;
+  if (schema instanceof z.ZodArray) return coerceArray(schema, value, field, aliases);
+  if (schema instanceof z.ZodObject) return isPlainObject(value) ? coerceObject(schema, value, { aliases }) : undefined;
   return value;
 }
 
@@ -581,7 +596,12 @@ function coerceEnum(schema: z.ZodEnum, value: unknown, field: string): string | 
   return aliases && Object.hasOwn(aliases, word) ? aliases[word] : undefined;
 }
 
-function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown[] | undefined {
+function coerceArray(
+  schema: z.ZodArray,
+  value: unknown,
+  field: string,
+  aliases: AgentAliases,
+): unknown[] | undefined {
   const element: unknown = schema.element;
   let items: unknown[];
   if (Array.isArray(value)) items = value;
@@ -596,8 +616,8 @@ function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown
     const item = element === FileProblemSchema && typeof entry === 'string' ? { problem: entry } : entry;
     const coerced =
       element instanceof z.ZodObject && isPlainObject(item)
-        ? coerceObject(element, item, index)
-        : coerce(element, item, field);
+        ? coerceObject(element, item, { index, aliases })
+        : coerce(element, item, field, aliases);
     if (coerced === undefined) continue;
     if (isChoice(element) && usable.includes(coerced)) continue;
     usable.push(coerced);
@@ -613,8 +633,7 @@ function listsItems(value: unknown): boolean {
 function coerceObject(
   schema: z.ZodObject,
   value: Record<string, unknown>,
-  index = 0,
-  deriveMissing = true,
+  { index = 0, deriveMissing = true, aliases }: { index?: number; deriveMissing?: boolean; aliases: AgentAliases },
 ): Record<string, unknown> | undefined {
   const byName = new Map<string, unknown>();
   for (const [key, entry] of Object.entries(value)) {
@@ -627,7 +646,7 @@ function coerceObject(
     const names = [canonical(field), ...(FIELD_ALIASES[field] ?? [])];
     const exact = Object.hasOwn(value, field) ? value[field] : undefined;
     const raw = exact ?? byName.get(names.find((name) => byName.has(name)) ?? '');
-    const coerced = coerce(fieldSchema, raw, field);
+    const coerced = coerce(fieldSchema, raw, field, aliases);
     if (coerced !== undefined) result[field] = coerced;
     if (schema === (TeamPlanSchema as z.ZodObject) && field === 'subtasks') {
       lostSubtasks = listsItems(raw) && !listsItems(coerced);
@@ -695,13 +714,13 @@ export function hasExactRequiredFields(value: Record<string, unknown>, schema: u
 export function normalizeTrailer<T>(
   value: Record<string, unknown>,
   schema: z.ZodType<T>,
-  opts: { deriveMissing: boolean },
+  { deriveMissing, aliases = NO_ALIASES }: { deriveMissing: boolean; aliases?: AgentAliases },
 ): T | null {
   if (!(schema instanceof z.ZodObject)) return null;
   const entries = Object.values(value);
   const candidates = [value, ...(entries.length === 1 && isPlainObject(entries[0]) ? [entries[0]] : [])];
   for (const candidate of candidates) {
-    const coerced = coerceObject(schema, candidate, 0, opts.deriveMissing);
+    const coerced = coerceObject(schema, candidate, { deriveMissing, aliases });
     const validated = coerced ? schema.safeParse(coerced) : undefined;
     if (validated?.success) return validated.data as T;
   }

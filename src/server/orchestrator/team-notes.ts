@@ -10,6 +10,7 @@ import {
   findTrailerBlocks,
   normalizeTrailer,
   removeSpans,
+  type AgentAliases,
   type LooseObject,
 } from './trailer-json.js';
 
@@ -38,7 +39,7 @@ function isEmpty(notes: TeamNotes): boolean {
  * Notes whose tag was forgotten. All their fields are optional, so they have to be the last thing in
  * the section, with at least two of the fields and no others. Other JSON is part of the work.
  */
-function notesWithoutTag(text: string): LooseObject | null {
+function notesWithoutTag(text: string, aliases?: AgentAliases): LooseObject | null {
   if (!/[}`~]\s*$/.test(text)) return null;
   const last = findLooseObjects(text).at(-1);
   if (!last || last.end < text.trimEnd().length) return null;
@@ -50,22 +51,25 @@ function notesWithoutTag(text: string): LooseObject | null {
   // Agents name each other as people do. A question that cannot be read stays where the others see it.
   const asked = question && typeof question === 'object' ? (question as { question?: unknown }).question : question;
   const isAsked = typeof asked === 'string' ? asked.trim() !== '' : asked != null;
-  return !isAsked || readNotes(last)?.question ? last : null;
+  return !isAsked || readNotes(last, aliases)?.question ? last : null;
 }
 
-const readNotes = (block: { value: Record<string, unknown> }): TeamNotes | null =>
-  normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true });
+const readNotes = (block: { value: Record<string, unknown> }, aliases?: AgentAliases): TeamNotes | null =>
+  normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true, aliases });
 
-/** Takes the notes off the end of a section. */
-export function extractTeamNotes(text: string): { cleanText: string; notes: TeamNotes | null } {
+/** Takes the notes off the end of a section. `aliases`: what the linked AIs of the run are called. */
+export function extractTeamNotes(
+  text: string,
+  aliases?: AgentAliases,
+): { cleanText: string; notes: TeamNotes | null } {
   const blocks = findTrailerBlocks(text);
   const cleanText = removeSpans(text, blocks);
   for (const block of blocks.filter((b) => b.tag === TEAM_NOTES_TAG).reverse()) {
-    const notes = block.value && normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true });
+    const notes = block.value && normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true, aliases });
     if (notes) return { cleanText, notes: isEmpty(notes) ? null : notes };
   }
-  const untagged = notesWithoutTag(cleanText);
-  const notes = untagged && readNotes(untagged);
+  const untagged = notesWithoutTag(cleanText, aliases);
+  const notes = untagged && readNotes(untagged, aliases);
   if (untagged && notes) return { cleanText: removeSpans(cleanText, [untagged]), notes: isEmpty(notes) ? null : notes };
   return { cleanText, notes: null };
 }

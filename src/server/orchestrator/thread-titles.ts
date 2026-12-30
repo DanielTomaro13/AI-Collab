@@ -5,7 +5,7 @@ import type { ThreadEventBus } from './event-bus.js';
 
 /** The title of a conversation that nobody named and in which nothing was asked. */
 const UNTITLED = 'New Conversation';
-const MENTION_RE = /(^|\s)@\w+/g;
+const MENTION_RE = /(^|\s)@\w+(?:-\w+)*/g;
 
 /** The first words of a question, or null when it has none that a title may show. */
 export function titleFromQuestion(question: string): string | null {

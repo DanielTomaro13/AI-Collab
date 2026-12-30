@@ -20,6 +20,7 @@ import {
   hasExactRequiredFields,
   normalizeTrailer,
   removeSpans,
+  type AgentAliases,
 } from './trailer-json.js';
 
 export const PROMPT_BUNDLE_VERSION = 'ai-collab-v1.5.0';
@@ -1164,12 +1165,13 @@ export interface ExtractedVerdict<T> {
  * and removes every trailer block from the display text. A block that cannot be read or
  * validated is removed as well, with `verdict: null`. Without a usable tagged block, the
  * last JSON object elsewhere in the reply that has the required fields is accepted. NEVER
- * throws.
+ * throws. `aliases`: what the linked AIs of the run are called.
  */
 export function extractFencedTrailer<T>(
   rawText: string,
   languageTag: string,
   schema: z.ZodType<T>,
+  aliases?: AgentAliases,
 ): ExtractedVerdict<T> {
   const blocks = findTrailerBlocks(rawText);
   const cleanText = removeSpans(rawText, blocks);
@@ -1180,13 +1182,14 @@ export function extractFencedTrailer<T>(
     if (!block.value) continue;
     const verdict = normalizeTrailer(block.value, schema, {
       deriveMissing: block.tag === languageTag.toLowerCase(),
+      aliases,
     });
     if (verdict) return { cleanText, verdict, rawJson: block.rawJson };
   }
 
   for (const object of findLooseObjects(cleanText).reverse()) {
     if (!hasExactRequiredFields(object.value, schema)) continue;
-    const verdict = normalizeTrailer(object.value, schema, { deriveMissing: false });
+    const verdict = normalizeTrailer(object.value, schema, { deriveMissing: false, aliases });
     if (verdict) {
       return { cleanText: removeSpans(cleanText, [object]), verdict, rawJson: object.rawJson };
     }
@@ -1198,8 +1201,9 @@ export function extractFencedTrailer<T>(
 export function extractVerdictTrailer<T>(
   rawText: string,
   schema: z.ZodType<T>,
+  aliases?: AgentAliases,
 ): ExtractedVerdict<T> {
-  return extractFencedTrailer(rawText, 'ai-collab-verdict', schema);
+  return extractFencedTrailer(rawText, 'ai-collab-verdict', schema, aliases);
 }
 
 /** Removes every trailer block from text that is shown without being parsed. */
