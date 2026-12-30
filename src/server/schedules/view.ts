@@ -49,7 +49,8 @@ function newsOf(store: ScheduleStore, { id, task, threadId }: StoredTask): Sched
   const isOld = !line || line.seenAt !== null || (line.state === 'ready' && store.wasOpened(line)) || line.why === 'stopped';
   if (isOld) return [];
   const { lastDueAt: dueAt, state, why, times, finishedAt } = line;
-  return [{ taskId: id, title: task.title, threadId: line.threadId ?? threadId, dueAt, state, why, times, finishedAt }];
+  const { title, zone, rule } = task;
+  return [{ taskId: id, title, threadId: line.threadId ?? threadId, dueAt, state, why, times, finishedAt, at: rule.at, zone }];
 }
 
 export function overviewOf(store: ScheduleStore, usedToday: number): SchedulesOverview {

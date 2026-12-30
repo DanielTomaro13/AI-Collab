@@ -41,6 +41,13 @@ export interface ProblemFacts {
   last?: string;
 }
 
+/** Fills "This task needs …, and it is switched off now." */
+export const NEED_WORDS: Record<NonNullable<ProblemFacts['need']>, string> = {
+  web: 'web search',
+  folder: 'its project folder',
+  connection: 'a connection',
+};
+
 /** One time of a task, or several in a row that were missed. */
 export interface ScheduledRun {
   dueAt: number;
@@ -89,6 +96,9 @@ export interface ScheduleNews {
   /** One line can stand for several times that were missed. */
   times: number;
   finishedAt: number | null;
+  /** The time of day of the task, and where that counts. */
+  at: string;
+  zone: string;
 }
 
 /** All tasks, for the list and the empty conversation. */

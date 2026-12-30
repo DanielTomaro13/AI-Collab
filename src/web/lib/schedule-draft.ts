@@ -1,0 +1,93 @@
+import type { AccessOverview, RunCeiling } from '../../shared/access.js';
+import { LIBRARY_LIMITS, withNote, type LibraryEntry } from '../../shared/library.js';
+import { needsFolder, needsWeb, nextTimes, SCHEDULE_LIMITS, type ScheduledTask, type TimeRule } from '../../shared/schedules.js';
+import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import { shorten } from './saved-teams.js';
+
+const MORNING: TimeRule = { every: 'day', at: '07:00' };
+
+/** What the sheet begins with when nothing was typed yet. Web search and a folder are for the owner to switch on. */
+export function newTask(from: { entry?: LibraryEntry; question?: string }, zone: string): ScheduledTask {
+  const { entry, question = '' } = from;
+  const own = {
+    zone,
+    question: question.trim(),
+    who: [],
+    web: false,
+    projectId: null,
+  };
+  if (!entry) {
+    return {
+      ...own,
+      title: shorten(question, 40),
+      ask: 'What should it do each time?',
+      text: '',
+      needs: [],
+      rule: MORNING,
+      usefulMinutes: 300,
+      tell: 'always',
+      remembers: 1,
+      prefer: [],
+    };
+  }
+  const { title, ask, text, steps, needs, prefer, speed, schedule } = entry.item;
+  return {
+    ...own,
+    title,
+    ask,
+    text: withNote(text, entry.note),
+    ...(steps ? { steps: steps.map((step) => ({ ...step, text: withNote(step.text, entry.note) })) } : {}),
+    needs,
+    rule: schedule?.rule ?? MORNING,
+    usefulMinutes: schedule?.usefulMinutes ?? 300,
+    tell: schedule?.tell ?? 'always',
+    remembers: schedule?.remembers ?? 1,
+    prefer,
+    ...(speed ? { speed } : {}),
+  };
+}
+
+/** Those who cost money here. A task only uses the plans. */
+export const paidAgents = (providers: readonly ProviderHealth[]): ProviderId[] =>
+  providers.filter(({ transport }) => transport === 'api').map(({ provider }) => provider);
+
+/** Whether somebody who may do the task could search the web or read files. */
+export function canAnyone(what: 'web' | 'files', task: ScheduledTask, access: AccessOverview, paid: readonly ProviderId[]): boolean {
+  return access.agents.some(
+    ({ provider, limit, supported }) =>
+      limit[what] && supported[what] && !paid.includes(provider) && (task.who.length === 0 || task.who.includes(provider)),
+  );
+}
+
+/** What each agent may use for this task, as the sheet says it. */
+export function ceilingOf(task: ScheduledTask, access: AccessOverview): RunCeiling {
+  return Object.fromEntries(
+    access.agents.map(({ provider, limit, supported }) => [
+      provider,
+      {
+        web: task.web && limit.web && supported.web,
+        files: task.projectId !== null && limit.files && supported.files,
+        changes: false,
+      },
+    ]),
+  );
+}
+
+/** What the task needs and does not have. Shown all the time, because it holds up the buttons. */
+export function missingNeed(task: ScheduledTask): string | null {
+  if (needsWeb(task) && !task.web) return 'It needs web search.';
+  return needsFolder(task) && task.projectId === null ? 'It needs a project folder.' : null;
+}
+
+/** What has to be typed or chosen before it can be saved, and the field where that is. */
+export function draftProblem(task: ScheduledTask, now = Date.now()): { field: 'title' | 'question' | 'when'; words: string } | null {
+  const { title, question, ask, rule, zone } = task;
+  if (!title.trim()) return { field: 'title', words: 'Give it a name.' };
+  if (!question.trim()) return { field: 'question', words: `Answer this first: ${ask}` };
+  if (question.length > SCHEDULE_LIMITS.question) return { field: 'question', words: 'This text is too long. 4,000 characters are possible.' };
+  if (rule.every === 'week' && rule.days.length === 0) return { field: 'when', words: 'Choose at least one day.' };
+  if (nextTimes(rule, zone, now, 1).length === 0) return { field: 'when', words: 'This time is over. Choose another one.' };
+  return null;
+}
+
+export const MAX_TITLE = LIBRARY_LIMITS.title;
