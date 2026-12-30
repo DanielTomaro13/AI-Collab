@@ -164,6 +164,7 @@ For programs that use the API
 
 Agents
 - **The final answer of Work It Out starts with the finished work.** The drawing, text, code, or choice you asked for comes first and complete, and what the agents agreed and disagreed about follows in a few lines. Before, it could be only a review of the drafts. With long texts the draft it builds on reaches the writer uncut. **Copy** at the answer and **Share** hand over the work.
+- **Antigravity may think longer.** Its program prints nothing while it thinks, so it is stopped only after 6 minutes of silence, as ChatGPT is. Before, it was stopped after 2 minutes and hard questions failed.
 - **On headless Linux, Antigravity can use a login saved with `agy login --no-browser`.** When `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (or the older token file) exists, AI-Collab starts `agy` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so the doctor, the sign-in check and runs see the same login as an SSH shell. The token file is never read. macOS still uses the keychain. SSH variables stay out of the scrubbed environment.
 - **Claude Fast no longer fails because the fallback model matched the main model.** The default `CLAUDE_FALLBACK_MODEL` is `haiku`, and the Claude adapter leaves `--fallback-model` off when it would be the same as the model of the turn.
 - **On a Mac, Antigravity and Claude answer again, and project folders open.** The programs of all four agents now run on a Mac in the automatic tests whenever the code that starts them changes, without accounts.
