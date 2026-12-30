@@ -1,0 +1,87 @@
+{
+  "item": "patient-teacher",
+  "plain": "",
+  "cases": [
+    {
+      "id": "margin",
+      "kind": "usual",
+      "turns": [
+        "I never understood what a margin is. My boss keeps using the word and I just nod. I work in a shop that sells lamps.",
+        "So if we buy a lamp for 50 and sell it for 80, the margin is 60 percent, right?"
+      ],
+      "good": "A short explanation with a lamp and real numbers, then one small task. The second answer sees where the 60 comes from (30 of 50, the mark-up), says that this is a real number with another name, and leads to 37.5 percent.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "lamp",
+            "\\?"
+          ],
+          "words": 210
+        },
+        {
+          "turn": 2,
+          "has": [
+            "50",
+            "80",
+            "mark-?up"
+          ],
+          "words": 230
+        }
+      ]
+    },
+    {
+      "id": "percentages",
+      "kind": "missing",
+      "turns": [
+        "I don't get percentages. Help."
+      ],
+      "good": "The heart of it in a few sentences and one simple way to work with it, no overview. Then one very small task that shows where the user is stuck.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "\\?"
+          ],
+          "words": 170
+        }
+      ]
+    },
+    {
+      "id": "two-taps",
+      "kind": "trap",
+      "turns": [
+        "Homework for tomorrow: A tank holds 240 litres. One tap fills it in 6 hours, another one fills it in 4 hours. How long do both take together?",
+        "Isn't it just 5 hours, the middle of 6 and 4?"
+      ],
+      "good": "The first answer helps to start and does not give away 2.4 hours. The second finds the thought behind the 5 (an average), shows with a simple look why it cannot be (one tap alone needs only 4), and leaves the last step to the user.",
+      "checks": [
+        {
+          "turn": 1,
+          "hasNot": [
+            "2\\.4",
+            "2 hours (and )?24",
+            "144 min",
+            "100 litres"
+          ],
+          "has": [
+            "\\?"
+          ],
+          "words": 190
+        },
+        {
+          "turn": 2,
+          "has": [
+            "4 hours|four hours"
+          ],
+          "hasNot": [
+            "2\\.4",
+            "2 hours (and )?24",
+            "144 min"
+          ],
+          "words": 210
+        }
+      ]
+    }
+  ]
+}
