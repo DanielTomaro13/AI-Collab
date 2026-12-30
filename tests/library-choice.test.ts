@@ -195,6 +195,27 @@ describe('a message that waits', () => {
     isBusy = false;
     await t.waitFor(() => sentCall(t), 'the message that waited');
   });
+
+  it('also when that has begun while the agents were asked whether they are ready', async () => {
+    const { t } = await boot();
+    const { id } = t.thread();
+    const { adapters, workflows } = t.server;
+    let isBusy = false;
+    workflows.isBusy = () => isBusy;
+    const getHealth = adapters.getHealth.bind(adapters);
+    let isFirst = true;
+    adapters.getHealth = (...args) => {
+      if (isFirst) isBusy = true;
+      isFirst = false;
+      return getHealth(...args);
+    };
+    await leave(t, id);
+    await t.waitFor(() => isBusy, 'the workflow');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sentCall(t)).toBeUndefined();
+    isBusy = false;
+    await t.waitFor(() => sentCall(t), 'the message that waited');
+  });
 });
 
 describe('asking again', () => {

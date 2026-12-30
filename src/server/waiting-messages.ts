@@ -255,9 +255,10 @@ export class WaitingMessages {
     if (limited.length > 0) return this.waitForAgents(waiting, limited);
 
     const notReady = await this.notReady(waiting);
-    // Asking the agents takes a while. The owner may have cancelled it, or switched something off.
+    // Asking the agents takes a while. The owner may have cancelled it, switched something off or
+    // begun a workflow.
     const now = repo.getThread(threadId);
-    if (this.find(threadId)?.id !== waiting.id || !this.running || !now) return;
+    if (this.find(threadId)?.id !== waiting.id || !this.running || !now || this.deps.isBusy(threadId)) return;
     if (now.archived) return this.keepUnsent(threadId, 'This conversation was archived.');
     const problem = this.lessAllowed(waiting, now) ?? notReady;
     if (problem) return this.keepUnsent(threadId, problem);
