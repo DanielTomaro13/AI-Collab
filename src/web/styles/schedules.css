@@ -245,6 +245,8 @@
   width: 100%;
   min-height: 44px;
   color: inherit;
+  font: inherit;
+  font-weight: 500;
   text-align: left;
 }
 
