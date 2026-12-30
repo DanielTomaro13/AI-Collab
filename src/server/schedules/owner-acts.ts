@@ -1,8 +1,8 @@
-import type { RunCeiling } from '../../shared/access.js';
+import { inBoth, underCeiling, type RunCeiling } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
 import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
-import type { ThreadRecord } from '../../shared/types.js';
+import type { ProviderId, ThreadRecord } from '../../shared/types.js';
 import { ConnectionStore } from '../connections/store.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
@@ -20,6 +20,17 @@ const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.s
 /** Whether a task asks for the same access as before. Its words and its times may be others. */
 const usesTheSame = (a: ScheduledTask, b: ScheduledTask): boolean =>
   isSame([a.web, a.projectId, a.who, a.needs, a.connections], [b.web, b.projectId, b.who, b.needs, b.connections]);
+
+/** What both allow, for each agent. */
+function lowerOf(some: RunCeiling, others: RunCeiling): RunCeiling {
+  return Object.fromEntries(
+    Object.entries(some).flatMap(([agent, access]) => {
+      const most = others[agent as ProviderId];
+      const tools = inBoth(access.tools, most?.tools);
+      return most ? [[agent, { ...underCeiling(access, most), ...(tools.length > 0 ? { tools } : {}) }]] : [];
+    }),
+  );
+}
 
 /** What the owner does with tasks. Each of these runs inside of one transaction. */
 export class OwnerActs {
@@ -170,11 +181,18 @@ export class OwnerActs {
     return { state: before?.state ?? 'off', why: before?.why ?? null, about: before?.about ?? null };
   }
 
-  /** What is allowed never grows without the owner seeing it: it is what the screen said, or what it was. */
+  /**
+   * What is allowed never grows without the owner seeing it: it is what the screen said, or what it was. With connections
+   * it grows only when the task is switched on, because that is what the owner says yes to.
+   */
   private ceilingFor(task: ScheduledTask, { ceiling, on }: SaveSchedule, before?: StoredTask): RunCeiling | null {
-    if (ceiling) return this.gate.ceilingOf(task, ceiling);
+    if (ceiling) {
+      const shown = this.gate.ceilingOf(task, ceiling);
+      return on || !task.connections ? shown : lowerOf(shown, before?.ceiling ?? {});
+    }
     const same = before?.ceiling && usesTheSame(task, before.task);
-    if (on && !same) throw refuse('Look at what this task may do, then switch it on again.');
+    const isSeen = same && (!task.connections || before.state === 'on');
+    if (on && !isSeen) throw refuse('Look at what this task may do, then switch it on again.');
     return same ? before.ceiling : null;
   }
 
@@ -190,7 +208,7 @@ export class OwnerActs {
     const allowed = this.gate.whoMay(task, whereOf(task), stored.ceiling ?? {});
     if ('why' in allowed) throw task.connections && allowed.about?.need === 'connection' ? cannotUse() : refuseFor(allowed);
     const wasOn = before?.state === 'on';
-    const isAgreed = !task.connections || (wasOn && isSame([before.ceiling, before.task.connections], [stored.ceiling, task.connections]));
+    const isAgreed = !task.connections || (wasOn && isSame(lowerOf(stored.ceiling!, before.ceiling!), stored.ceiling));
     const connect = isAgreed ? undefined : this.permitted(stored, permit);
     if (this.store.state().all_paused) this.pauseOthers(stored.id);
     const there = this.withConversation(stored);

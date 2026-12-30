@@ -264,6 +264,40 @@ describe('a task that runs while nobody is there', () => {
     expect(t.calls).toEqual([]);
   });
 
+  it.each([
+    ['is saved without being switched on', false],
+    ['is paused in the same moment', true],
+  ])('gets nothing more by a change without a yes when it %s', async (_when, isOn) => {
+    const w = await taskThat('Look');
+    const save = async (rest: object) => {
+      const { updatedAt } = await w.view();
+      return w.put('my-task-1', { ...w.save([w.id], { question: 'Look closer' }), basedOn: updatedAt, ...rest });
+    };
+    if (!isOn) expect((await save({ on: false, ceiling: undefined })).status).toBe(200);
+    ruleFor(w.id, 'create_page', 'free');
+    expect((await save({ on: false })).body.task.state).toBe('paused');
+    await w.phone.ask('/api/schedules/my-task-1/now', 'POST', { id: 'tap-number-1' });
+    await t.waitFor(() => t.calls.length === 1, 'the try');
+    expect(toolsOf(t.calls[0]!)).toEqual(['notes_fetch', 'notes_search']);
+    expect(await save({ ceiling: undefined })).toMatchObject({ status: 422, body: { error: { message: 'Look at what this task may do, then switch it on again.' } } });
+    expect(await save({})).toMatchObject({ status: 403, body: { needsYes: { uses: [{ changes: ['Create page'] }] } } });
+  });
+
+  it('needs no other yes when it may do less than before', async () => {
+    const w = await taskThat('Look');
+    const [, , create] = t.store.get(w.id)!.tools;
+    expect(create).toMatchObject({ name: 'create_page', rule: 'ask' });
+    ruleFor(w.id, 'fetch', 'ask');
+    const { updatedAt } = await w.view();
+    expect(await w.put('my-task-1', { ...w.save([w.id], { question: 'Look closer' }), basedOn: updatedAt })).toMatchObject({ status: 200, body: { task: { state: 'on' } } });
+    // What it may not do any more needs one before it is back.
+    ruleFor(w.id, 'fetch', 'free');
+    const now = await w.view();
+    expect((await w.put('my-task-1', { ...w.save([w.id]), basedOn: now.updatedAt })).status).toBe(403);
+    await w.runs('ready');
+    expect(toolsOf(t.calls[0]!)).toEqual(['notes_search']);
+  });
+
   it('takes a connection out of its conversation that it does not use any more', async () => {
     const w = await taskThat('Look');
     const { updatedAt } = await w.view();
