@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { tryOut, TryStep } from '../src/server/linked/adapter.js';
 import { KNOWN_AIS } from '../src/server/linked/known-ais.js';
+import { openLink } from '../src/server/linked/link.js';
 import { permitsOf } from '../src/server/linked/permit.js';
 import { LinkedStore } from '../src/server/linked/store.js';
 import type { LinkedAi, OpenLink } from '../src/server/linked/types.js';
@@ -10,6 +11,7 @@ import { Repository } from '../src/server/db/repo.js';
 import { MAX_LINKED } from '../src/shared/linked.js';
 import { addLinked, CLOUD, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
 import { openMac, send, type Visitor, type VisitedMac } from './mac-page-visitor.js';
+import { startStandInChat } from './stand-in-chat.js';
 import { ollama, others, Reply, startLists, type Lists } from './stand-in-lists.js';
 
 const KEY = 'made-up-key-of-a-company';
@@ -91,6 +93,28 @@ describe('from “I have Ollama” to the first question', () => {
     expect(tested[0]!.ai.settings).toMatchObject({ models: { fast: 'small:8b' }, context: 16_384 });
   });
 
+  it('asks for real, with the room that the owner chose, and needs nothing afterwards', async () => {
+    const chat = await startStandInChat();
+    try {
+      const v = await open({ ais: { look: [{ port: chat.port, choice: 'ollama' }], tryOut: undefined } });
+      await v.press('Look for AIs on this Mac');
+      await v.press('Ollama');
+      await v.press('Go on', { fast: 'small:8b', tokens: '8192' });
+      expect(chat.questions()).toEqual([]);
+      await v.press('Link it', { name: 'Study', choice: 'app' });
+      expect(v.title).toBe('Study is linked');
+      expect(chat.questions().map(({ path, body }) => [path, body.model, (body.options as { num_ctx: number }).num_ctx])).toEqual([['/api/chat', 'small:8b:local', 8_192]]);
+      expect(openLink({ db: mac.db, dataDir: mac.config.dataDir }, only().id)).toMatchObject({ ai: { name: 'Study' }, permit: { address: chat.url } });
+      chat.habit = 'no-model';
+      await openAi(only());
+      await v.press('Test it again');
+      expect(v.note).toMatch(/small:8b.* Nothing was changed\.$/);
+      expect(only().isOn).toBe(true);
+    } finally {
+      await chat.close();
+    }
+  });
+
   it('says what to do when Ollama is not open, has no model, or is too old', async () => {
     const v = await open();
     expect(v.text).toContain('Do you have Ollama or LM Studio?');
@@ -114,12 +138,12 @@ describe('from “I have Ollama” to the first question', () => {
     expect(mac.visitor.note).toContain('This Ollama is too old');
   });
 
-  it('asks with two models when the owner wants another one for Deep, and tests both', async () => {
+  it('asks with two models when the owner wants another one for Deep, with the room that both have', async () => {
     const v = await lookFor(await serve(ollama([{ name: 'small:8b' }, { name: 'large:30b', most: 8_192 }])));
     await v.press('Ollama');
     await v.press('Go on', { fast: 'small:8b', deep: 'large:30b', tokens: '16384' });
     await v.press('Link it', { choice: 'me' });
-    expect(tested.map(({ ai }) => ai.settings.models)).toEqual([{ fast: 'small:8b', deep: 'small:8b' }, { fast: 'large:30b', deep: 'large:30b' }]);
+    expect(tested.map(({ ai }) => ai.settings.models)).toEqual([{ fast: 'small:8b', deep: 'large:30b' }]);
     expect(only()).toMatchObject({ byItself: false, settings: { models: { fast: 'small:8b', deep: 'large:30b' }, context: 8_192 } });
   });
 
@@ -264,8 +288,7 @@ describe('a company', () => {
     const v = await openAi(ai);
     await v.press('Test it again');
     const repo = new Repository(mac.db);
-    // Fast and Deep.
-    expect(repo.getDailySpend().costUsd).toBeCloseTo(0.5);
+    expect(repo.getDailySpend().costUsd).toBeCloseTo(0.25);
     repo.addSpend(mac.config.maxDailyCostUsd);
     tested = [];
     await v.press('Test it again');

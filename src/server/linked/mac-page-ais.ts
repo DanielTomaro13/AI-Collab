@@ -316,24 +316,19 @@ class AiDesk {
     if (ai.speaks === 'ollama' && (await ollamaAt({ ai: next, permit }, signal)) !== 'yes') {
       throw new PageError('Another program answers there now, or an Ollama that is too old. Update Ollama and try again.');
     }
-    const speeds: (LinkedSpeed | null)[] = [];
-    const { fast, deep } = settings.models;
-    for (const model of new Set([fast, deep])) {
-      const link: OpenLink = { ai: { ...next, settings: { ...settings, models: { fast: model, deep: model } } }, permit };
-      speeds.push(await this.tryModel(link, live, signal));
-    }
+    const speed = await this.tryIt({ ai: next, permit }, live, signal);
     // Only a model that is loaded says how much room it has at these programs.
-    const { now } = ai.speaks !== 'ollama' && ai.place !== 'company' ? await factsOf({ ai: next, permit }, fast, signal) : {};
+    const { now } = ai.speaks !== 'ollama' && ai.place !== 'company' ? await factsOf({ ai: next, permit }, settings.models.fast, signal) : {};
     if (now && now < LEAST_CONTEXT) throw new PageError(`It answers, but it has too little room. Set the context of the model to at least ${LEAST_CONTEXT} there, and test it again.`);
     if (signal.aborted) throw new PageError(STOPPED);
     // Removed meanwhile, on another page. Then no key is left behind either.
     if (!this.store.there().some((one) => one.id === ai.id)) throw new PageError(GONE.words);
     this.permits.write(ai.id, permit);
     this.widen.change(ai.id, { ...change, address: permit.address, settings: { ...change.settings, ...(now ? { context: now } : {}) } });
-    this.widen.passed(ai.id, speeds[0] ?? null, isFirst);
+    this.widen.passed(ai.id, speed, isFirst);
   }
 
-  private async tryModel(link: OpenLink, live: { words: string }, signal: AbortSignal): Promise<LinkedSpeed | null> {
+  private async tryIt(link: OpenLink, live: { words: string }, signal: AbortSignal): Promise<LinkedSpeed | null> {
     const { config } = this.desk;
     if (link.ai.place === 'company' && config.maxDailyCostUsd > 0 && this.repo.getDailySpend().costUsd >= config.maxDailyCostUsd) {
       throw new PageError('Your limit for today is reached, so nothing was asked. Try again tomorrow.');
