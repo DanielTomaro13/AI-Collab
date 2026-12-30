@@ -528,6 +528,14 @@ export function agyCliEnv(opts: AgyCliEnvOptions = {}): Record<string, string> {
   return env;
 }
 
+/** What is left of a run that ended well without a word: the turn goes on where it was. */
+interface Silence {
+  spentMs: number;
+  emittedInit: boolean;
+  /** Spaces and line breaks that were already passed on. */
+  blank: string;
+}
+
 export class AntigravityCliAdapter implements ProviderAdapter {
   readonly id = 'antigravity' as const;
   readonly transport = 'cli-oneshot' as const;
@@ -590,10 +598,24 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     return answer ?? true;
   }
 
+  /** Now and then agy ends as if all were well and has not said a word. Asked once more, it answers. */
   async *streamTurn(
     req: AdapterTurnRequest,
     runtimeOpts?: StreamTurnRuntimeOptions,
   ): AsyncGenerator<AdapterEvent, void, void> {
+    const silence = yield* this.runOnce(req, runtimeOpts);
+    if (silence) yield* this.runOnce(req, runtimeOpts, silence);
+  }
+
+  /**
+   * Runs the CLI once. `before` is what the first run left behind, when this is the second one. Returns that when it is
+   * worth a second one: nothing is reported then.
+   */
+  private async *runOnce(
+    req: AdapterTurnRequest,
+    runtimeOpts: StreamTurnRuntimeOptions | undefined,
+    before?: Silence,
+  ): AsyncGenerator<AdapterEvent, Silence | void, void> {
     if (req.attachments && req.attachments.length > 0) {
       yield {
         type: 'error',
@@ -636,6 +658,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     }
 
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
+    const spentMs = before?.spentMs ?? 0;
     const quietLimitMs = QUIET_FACTOR * (req.stallTimeoutMs ?? this.config.stallTimeoutMs);
     // agy counts the time in which it waits for a tool as well. The app's own limit ends the turn earlier.
     const printTimeoutSec =
@@ -708,8 +731,8 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       return;
     }
 
-    let emittedInit = false;
-    let fullText = '';
+    let emittedInit = before?.emittedInit ?? false;
+    let fullText = before?.blank ?? '';
     let thinking = '';
     let ttftMs: number | undefined;
     let usage: TokenUsage = {};
@@ -726,7 +749,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const extraEnv = { ...this.config.cliEnv.antigravity, ...agyCliEnv() };
     const answer = (text: string): AdapterEvent[] => {
       if (!text) return [];
-      if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+      if (ttftMs === undefined) ttftMs = spentMs + Date.now() - startedAt;
       fullText += text;
       return [{ type: 'text_delta', text }];
     };
@@ -749,7 +772,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
       // Without the key: agy hands its environment to the owner's own tool servers.
       extraEnv: { ...extraEnv, ...(req.gateway ? reachesThisMac(extraEnv) : {}) },
-      wallTimeoutMs,
+      wallTimeoutMs: wallTimeoutMs > 0 ? Math.max(1, wallTimeoutMs - spentMs) : wallTimeoutMs,
       stallTimeoutMs: quietLimitMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
@@ -900,6 +923,11 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       }
 
       if (fullText.trim().length === 0) {
+        // Whatever the owner has seen, or a service has got, is not done a second time.
+        if (!before && !thinking.trim() && !reader.sawTool && !req.gateway?.used()) {
+          this.logger?.warn('antigravity_silent', { durationMs: ev.durationMs, unreadEvents: unread.counts });
+          return { spentMs: Date.now() - startedAt, emittedInit, blank: fullText };
+        }
         yield blankCliReply('antigravity', 'Antigravity', unread, this.logger);
         return;
       }
@@ -913,7 +941,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         type: 'done',
         fullText,
         thinking,
-        durationMs: ev.durationMs,
+        durationMs: spentMs + ev.durationMs,
         ...(ttftMs !== undefined ? { ttftMs } : {}),
         ...(Object.keys(usage).length > 0 ? { usage } : {}),
       };
