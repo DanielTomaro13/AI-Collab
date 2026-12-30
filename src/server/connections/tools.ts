@@ -15,12 +15,18 @@ const FIELD_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 const MAX_PARTS = 5_000;
 /** Hints for checking a value that all four programs know. Some leave out a tool with any other one. */
 const KNOWN_FORMATS = new Set(['date-time', 'date', 'time', 'duration', 'email', 'hostname', 'ipv4', 'ipv6', 'uri', 'uuid']);
-/** Names of the owner's own fields and not words of the schema. */
+/** Texts of the service for the agents. */
+const TEXTS = new Set(['title', 'description']);
+/** Hold names of the service's own fields and not words of the schema. */
 const FIELD_MAPS = new Set(['properties', 'patternProperties', 'dependentSchemas']);
-/** Values and not schemas. */
-const VALUES = new Set(['const', 'dependentRequired', 'type']);
+const SCHEMAS = new Set(['items', 'prefixItems', 'contains', 'additionalProperties', 'propertyNames', 'anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else']);
+/** Say what a value has to be. Every other word is left out, because agents would read whatever stands behind it. */
+const VALUES = new Set([
+  'type', 'const', 'pattern', 'dependentRequired', 'nullable', 'uniqueItems', 'multipleOf',
+  'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
+  'minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties', 'minContains', 'maxContains',
+]);
 const LISTS = new Set(['enum', 'required']);
-const LEFT_OUT = new Set(['default', 'definitions', 'examples']);
 const LOOKING_UP = new Set(['get', 'list', 'search', 'read', 'fetch']);
 
 /** Why agents cannot use a tool, in a sentence for the owner. */
@@ -90,24 +96,24 @@ class Simplifier {
       const named = partAt(this.root, place);
       return { ...this.schema(named, [...within, place]), ...this.schema(beside, within) };
     }
-    const kept = Object.entries(part).filter(([word]) => !LEFT_OUT.has(word) && !/^(\$|x-)/.test(word));
-    return Object.fromEntries(kept.flatMap(([word, value]) => {
+    return Object.fromEntries(Object.entries(part).flatMap(([word, value]) => {
       const simple = this.word(word, value, within);
       return simple === undefined ? [] : [[word, simple]];
     }));
   }
 
+  /** Undefined leaves the word out. */
   private word(word: string, value: unknown, within: readonly string[]): unknown {
+    if (word === 'format') return KNOWN_FORMATS.has(value as string) ? value : undefined;
     if (VALUES.has(word)) return value;
     if (LISTS.has(word)) return Array.isArray(value) ? value : undefined;
+    if (TEXTS.has(word)) return typeof value === 'string' ? plainText(value, TOOL_LIMITS.fieldDescriptionChars) : undefined;
+    if (FIELD_MAPS.has(word)) return isObject(value) ? this.fields(value, within, word === 'properties') : undefined;
+    if (!SCHEMAS.has(word)) return undefined;
     if (word === 'items' && Array.isArray(value)) return { anyOf: value.map((item) => this.schema(item, within)) };
-    if (word === 'format') return KNOWN_FORMATS.has(value as string) ? value : undefined;
-    if (word === 'title' || word === 'description') {
-      return typeof value === 'string' ? plainText(value, TOOL_LIMITS.fieldDescriptionChars) : undefined;
-    }
-    if (FIELD_MAPS.has(word) && isObject(value)) return this.fields(value, within, word === 'properties');
     if (Array.isArray(value)) return value.map((item) => this.schema(item, within));
-    return isObject(value) ? this.schema(value, within) : value;
+    if (typeof value === 'boolean') return value;
+    return isObject(value) ? this.schema(value, within) : undefined;
   }
 
   private fields(fields: JsonObject, within: readonly string[], areNames: boolean): JsonObject {

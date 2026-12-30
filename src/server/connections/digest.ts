@@ -44,6 +44,8 @@ function countNames(value: unknown, levels = MAX_LEVELS): number {
  * gets are made from this one value. Throws, with a sentence for the agent, where programs would read different things.
  */
 export function parseExactly(json: string): unknown {
+  // First, because looking at every value one by one needs a sensible number of levels.
+  const names = countNames(JSON.parse(json));
   const value: unknown = JSON.parse(json, (name: string, inner: unknown, seen?: { source?: string }) => {
     if (name === '__proto__') throw new Error('The name __proto__ is not possible here.');
     if (typeof inner === 'number' && seen?.source !== undefined && exactly(seen.source) !== exactly(String(inner))) {
@@ -53,6 +55,6 @@ export function parseExactly(json: string): unknown {
   });
   let named = 0;
   for (const [, colon] of json.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"\s*(:)?/g)) if (colon) named += 1;
-  if (named !== countNames(value)) throw new Error('A name stands there twice.');
+  if (named !== names) throw new Error('A name stands there twice.');
   return value;
 }

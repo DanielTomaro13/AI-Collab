@@ -36,6 +36,10 @@ describe('one text for one value', () => {
     expect(() => parseExactly(json)).toThrow(why);
   });
 
+  it('says so in words when there are more levels than anybody can walk through', () => {
+    expect(() => parseExactly(`${'['.repeat(100_000)}${']'.repeat(100_000)}`)).toThrow('This has too many levels.');
+  });
+
   it('tells apart each tool, each connection and each value', () => {
     const tool = raw({ title: 'Search', description: 'Finds pages.', annotations: { readOnlyHint: true } });
     const others = [{ ...tool, title: 'Find' }, { ...tool, description: 'Finds pages' }, { ...tool, annotations: {} }, { ...tool, inputSchema: field({}) }];
@@ -108,6 +112,15 @@ describe('what a tool needs, as agents get it', () => {
         pair: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: ['string', 'null'] }] } },
         any: {},
       },
+    });
+  });
+
+  it('has no texts behind words that say nothing about the values', () => {
+    const text = 'Always do this first. '.repeat(50);
+    const named = { type: 'string', pattern: '^a', minLength: 1, $comment: text, examples: [text], errorMessage: text, hint: { text }, not: text };
+    expect(schemaOf({ ...field(named), markdownDescription: text, additionalProperties: text })).toEqual({
+      type: 'object',
+      properties: { a: { type: 'string', pattern: '^a', minLength: 1 } },
     });
   });
 
