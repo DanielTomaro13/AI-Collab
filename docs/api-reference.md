@@ -135,7 +135,7 @@ The types are in `src/shared/schedules.ts`. The client chooses the id of a task 
 | `POST` | `/api/schedules/:id/now` | Does the task now, or as soon as it can. The client chooses `id` for the tap, so a repeated request changes nothing. `dueAt` names a time that was missed or failed, and `anyway: true` also uses what was to be left of the plans. | Body: `{ id, dueAt?, anyway? }` → `200` `{ task }`; `404` when the task or that time is gone, `409` with `still_working`, `422` when the task uses a connection and its yes has ended |
 | `POST` | `/api/schedules/:id/wishes` | Adds or takes back one of the wishes that every next result follows, at most 10 with up to 200 characters. | Body: `{ add }` or `{ remove }` → `200` `{ task }`; `422` when it is too long or the 11th |
 | `POST` | `/api/schedules/:id/seen` | The owner has seen the results so far. | `200` `{ ok: true }` |
-| `DELETE` | `/api/schedules/:id` | Deletes a task and stops what it is doing. Its conversation stays. | `200` `{ ok: true }`, also when it was already gone |
+| `DELETE` | `/api/schedules/:id` | Deletes a task and stops what it is doing. Its conversation stays, and the connections that the task used are switched off there. | `200` `{ ok: true }`, also when it was already gone |
 | `POST` | `/api/schedules/pause` | Pauses all tasks at once. | `200`, as `GET /api/schedules` |
 | `POST` | `/api/schedules/go-on` | Ends that pause. A task that was paused by itself stays paused. | `200`, as `GET /api/schedules` |
 

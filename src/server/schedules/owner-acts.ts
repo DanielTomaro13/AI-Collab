@@ -133,6 +133,12 @@ export class OwnerActs {
     return this.store.putTask(this.touched({ ...stored, wishes }, device, this.deps.clock.now()));
   }
 
+  /** Its conversation stays, without the connections that the owner let the task use there. */
+  remove(id: string): void {
+    this.takeAway(this.store.task(id), {});
+    this.store.removeTask(id);
+  }
+
   /** What the owner did not ask for. It is news until they have seen why. */
   pause(stored: StoredTask, why: LibraryCode, about: ProblemFacts | null = null): StoredTask {
     this.dropWaiting(stored.id, { why, ...(about ? { about } : {}) });
@@ -290,7 +296,7 @@ export class OwnerActs {
   }
 
   /** What the task does not use any more is off in its conversation too. */
-  private takeAway(before: StoredTask | undefined, { connections = [] }: ScheduledTask): void {
+  private takeAway(before: StoredTask | undefined, { connections = [] }: Pick<ScheduledTask, 'connections'>): void {
     if (!before?.threadId) return;
     for (const id of before.task.connections ?? []) {
       if (!connections.includes(id)) this.connections.switchOff(before.threadId, id);

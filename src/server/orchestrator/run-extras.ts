@@ -12,10 +12,11 @@ export function storedExtras({ texts, ...rest }: RunExtras): RunExtras | undefin
 /**
  * For asking the question of a run once more: with the same words and under the same limits, but as a
  * question of its own. What is chosen in the conversation by now does not count. Another agent that
- * is asked instead gets the words of the first one.
+ * is asked instead gets the words of the first one. Somebody is there who asks for it, also where it
+ * was a scheduled task.
  */
 export function extrasToRepeat(run: RunRecord, agent?: ProviderId): RunExtras {
-  const { partOf: _part, sameQuestionAs: _question, texts = [], ...same } = readExtras(run) ?? {};
+  const { partOf: _part, sameQuestionAs: _question, unattended: _alone, texts = [], ...same } = readExtras(run) ?? {};
   const [first] = run.selectedAgents;
   const handedOn = texts.filter(({ only }) => !only || only === first).map(({ only: _only, ...text }) => text);
   return { texts: agent ? handedOn : texts, ...same };

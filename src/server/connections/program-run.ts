@@ -24,6 +24,8 @@ export interface ProgramDeps {
 }
 
 const IDLE_MS = 5 * 60_000;
+/** How often a program that nobody uses looks whether its connection was switched off. The page on the Mac does that from a process of its own. */
+const LOOK_MS = 1_000;
 /** How long a program may take to end once its input is closed, and again after it was told to end. */
 const END_GRACE_MS = 1_500;
 /** Enough for the longest key. Of one that was cut in two the rest would not be found. */
@@ -152,12 +154,16 @@ export class RunningProgram {
 
   private idleOrEnd(): void {
     if (this.isStuck) return void this.end();
-    this.idle = setTimeout(() => void this.end(), this.deps.idleMs ?? IDLE_MS);
+    const { db, idleMs = IDLE_MS } = this.deps;
+    const until = performance.now() + idleMs;
+    this.idle = setInterval(() => {
+      if (performance.now() >= until || isSwitchedOff(db, this.connection.id)) void this.end();
+    }, Math.min(idleMs, LOOK_MS));
     this.idle.unref();
   }
 
   private stopIdling(): void {
-    if (this.idle) clearTimeout(this.idle);
+    if (this.idle) clearInterval(this.idle);
     this.idle = null;
   }
 
@@ -183,6 +189,9 @@ export class RunningProgram {
     await gone;
   }
 }
+
+const isSwitchedOff = (db: DbClient, id: string): boolean =>
+  !db.isClosed && db.get<{ is_on: number }>('SELECT is_on FROM connections WHERE id = ?', id)?.is_on === 0;
 
 function ownVariables(name: string, target: ProgramTarget, keys: ConnectionKeys): Record<string, string> {
   return Object.fromEntries(
