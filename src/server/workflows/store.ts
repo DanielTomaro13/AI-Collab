@@ -15,6 +15,7 @@ export interface Work {
   /** Counts from 1, like the steps. */
   part: number;
   problem: (WorkflowProblem & { next?: Seat['agent'] }) | null;
+  createdAt: number;
 }
 
 /** One time that a part was given to agents. */
@@ -38,6 +39,7 @@ interface WorkRow {
   state: WorkflowState;
   part: number;
   problem_json: string | null;
+  created_at: number;
 }
 
 interface TryRow {
@@ -58,6 +60,7 @@ const toWork = (row: WorkRow): Work => ({
   state: row.state,
   part: row.part,
   problem: row.problem_json ? (JSON.parse(row.problem_json) as Work['problem']) : null,
+  createdAt: row.created_at,
 });
 
 const toTry = (row: TryRow): Try => ({

@@ -43,6 +43,7 @@ import { useFoundMessage } from '../lib/found-message.js';
 import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
 import { formatCount } from '../lib/work.js';
+import { addUnbegun } from '../lib/workflows.js';
 import { ChangesCard, type ChangeCardActions } from './ChangesCard.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
@@ -291,6 +292,12 @@ const TurnBlock = memo(function TurnBlock({
         </div>
       )}
 
+      {!turn.promptMessage && !turn.run && workflow?.question && (
+        <div className="user-bubble-wrap">
+          <div className="user-bubble">{workflow.question.text}</div>
+        </div>
+      )}
+
       {turn.interjections.map((inj) => (
         <div key={inj.id} className="interjection-pill" data-message-id={inj.id}>
           <span className="interjection-label">Your note</span>
@@ -304,10 +311,10 @@ const TurnBlock = memo(function TurnBlock({
       {turn.workflow ? (
         <WorkflowTurnView
           view={workflow}
-          question={turn.promptMessage}
           runs={turn.workflow.runs}
           messages={turn.messages}
           providers={providers}
+          busy={busy}
           onAct={onWorkflowAct}
           onExpand={onExpand}
           onToggleStar={onToggleStar}
@@ -420,12 +427,13 @@ function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
 function useTurns(
   runs: RunRecord[],
   rounds: RunRoundRecord[],
-  messages: MessageRecord[]
+  messages: MessageRecord[],
+  workflows: WorkflowView[]
 ): TurnGroup[] {
   const beforeRef = useRef<TurnGroup[]>([]);
   return useMemo(() => {
     const before = new Map(beforeRef.current.map((turn) => [turn.key, turn]));
-    const turns = groupThreadTurns(runs, rounds, messages).map((turn) => {
+    const turns = addUnbegun(groupThreadTurns(runs, rounds, messages), workflows).map((turn) => {
       const old = before.get(turn.key);
       const same =
         old &&
@@ -439,7 +447,7 @@ function useTurns(
     });
     beforeRef.current = turns;
     return turns;
-  }, [runs, rounds, messages]);
+  }, [runs, rounds, messages, workflows]);
 }
 
 const NO_TEAMS: SavedTeam[] = [];
@@ -508,7 +516,7 @@ const FeedView = memo(function FeedView({
       }),
   });
 
-  const turns = useTurns(runs, rounds, messages);
+  const turns = useTurns(runs, rounds, messages, workflows);
   const picturesOf = useMemo(() => {
     const byMessage = new Map<string, AttachmentInfo[]>();
     for (const picture of pictures) {
@@ -662,7 +670,10 @@ const FeedView = memo(function FeedView({
   const [announcement, setAnnouncement] = useState('');
   const workingRunRef = useRef<string | null>(null);
   const latestStatus = latestRun?.status;
+  // The block of a workflow says itself how far it is.
+  const isPart = Boolean(readExtras(latestRun)?.partOf);
   useEffect(() => {
+    if (isPart) return;
     if (isRunActive(latestStatus)) {
       holdAnswerRef.current = false;
       workingRunRef.current = latestRunId;
@@ -681,7 +692,7 @@ const FeedView = memo(function FeedView({
     placedRunRef.current = latestRunId;
     holdAnswerRef.current = true;
     setHasUnseenBelow(false);
-  }, [latestRunId, latestStatus, latestRun?.mode, showAnswerTop]);
+  }, [latestRunId, latestStatus, latestRun?.mode, isPart, showAnswerTop]);
 
   const empty = turns.length === 0;
   const lastTurnKey = turns.at(-1)?.key;

@@ -217,7 +217,7 @@ describe('when an agent does not answer', () => {
     const { id } = t.thread();
     t.only();
     t.workflows.begin('w', id, planOf(WRITE));
-    expect(await t.until(id, 'stuck')).toMatchObject({ question: 'LEASE fair?', runIds: [], problem: { code: 'limit' } });
+    expect(await t.until(id, 'stuck')).toMatchObject({ question: { text: 'LEASE fair?' }, runIds: [], problem: { code: 'limit' } });
     t.ready('grok');
     t.workflows.act('w', { do: 'from', part: 1 });
     expect(await t.until(id, 'done')).not.toHaveProperty('question');
