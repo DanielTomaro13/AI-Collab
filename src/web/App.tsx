@@ -156,6 +156,7 @@ import { LibrarySheet } from './components/library/LibrarySheet.js';
 import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
 import { TaskLine } from './components/schedules/TaskLine.js';
 import { TaskList } from './components/schedules/TaskList.js';
+import { WishSheet, type EditedWish } from './components/schedules/WishSheet.js';
 
 const THEME_STORAGE_KEY = 'ai_collab_theme';
 const INTENT_PREFIX = 'ai_collab_intent_';
@@ -385,6 +386,7 @@ export function App() {
   const teamsSheet = useTeamsSheet(activeThreadId);
   const librarySheet = useLibrarySheet();
   const [editedSchedule, setEditedSchedule] = useState<EditedSchedule | null>(null);
+  const [editedWish, setEditedWish] = useState<EditedWish | null>(null);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
   const [briefSaving, setBriefSaving] = useState(false);
   const [previousBrief, setPreviousBrief] = useState<{ threadId: string; briefMd: string } | null>(
@@ -411,6 +413,7 @@ export function App() {
     ...teamsSheet.panels,
     ...librarySheet.panels,
     schedule: { open: editedSchedule !== null, close: () => setEditedSchedule(null) },
+    wish: { open: editedWish !== null, close: () => setEditedWish(null) },
     brief: { open: briefSheetOpen, close: () => setBriefSheetOpen(false) },
     profiles: { open: profileSheetOpen, close: () => setProfileSheetOpen(false) },
     settings: { open: settingsOpen, close: () => setSettingsOpen(false) },
@@ -1996,6 +1999,7 @@ export function App() {
     live: canUseLiveSession,
     allowed: canViewApp,
     shown: librarySheet.open || editedSchedule !== null || !activeThreadId,
+    openTask: editedSchedule?.task ?? extras.task,
   });
 
   /** What is switched on for a conversation that does not exist yet. */
@@ -3156,6 +3160,7 @@ export function App() {
           <TaskList
             overview={schedules.overview}
             onAnswer={schedules.put}
+            onRefresh={() => void schedules.refresh()}
             onOpen={(task) => setEditedSchedule({ task })}
             onToast={pushToast}
           />
@@ -3286,7 +3291,8 @@ export function App() {
           workflows={extras.workflows}
           task={extras.task}
           onWorkflowAct={handleWorkflowAct}
-          onRepeat={(message) => setEditedSchedule({ question: message.content })}
+          onRepeat={(message, hasFiles) => setEditedSchedule({ question: message.content, hasFiles })}
+          onDifferent={(said) => extras.task && setEditedWish({ task: extras.task, said })}
           onApplyPreset={(nextIntent, nextAgents) => {
             if (teamNow) changeChoices({ team: null });
             agentSelectionLockedRef.current = true;
@@ -3622,6 +3628,7 @@ export function App() {
       <ScheduleSheet
         open={editedSchedule !== null}
         {...editedSchedule}
+        entries={library.entries}
         access={access}
         providers={providers}
         onOpenThread={(threadId) => {
@@ -3638,6 +3645,7 @@ export function App() {
         onEdit={setEditedSchedule}
         onToast={pushToast}
       />
+      <WishSheet edited={editedWish} onClose={() => setEditedWish(null)} onToast={pushToast} />
 
       <AccessSheet
         open={accessSheetOpen}

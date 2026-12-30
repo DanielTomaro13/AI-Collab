@@ -32,7 +32,8 @@ export interface DoNow {
   anyway?: boolean;
 }
 
-export type WishChange = { add: string } | { remove: number };
+/** A wish is taken back by its words: its place may be another one since it was read. */
+export type WishChange = { add: string } | { remove: string };
 
 export interface Schedules {
   start(): void;
@@ -50,4 +51,6 @@ export interface Schedules {
   pauseAll(): void;
   goOnWithAll(): void;
   remove(id: string): void;
+  /** How many tasks pause when this device is signed out. */
+  countOf(sessionId: string): number;
 }

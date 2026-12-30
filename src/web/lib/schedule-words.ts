@@ -214,10 +214,15 @@ export interface TaskState {
   isProblem: boolean;
   /** What helps right away. */
   act?: { label: string; how: { dueAt?: number; anyway?: boolean } };
+  /** What to change about it, when that helps more than waiting. */
+  change?: string;
 }
 
+/** Its last time is over, so it cannot be switched on as it is. */
+export const isOver = ({ rule, zone }: ScheduledTask, now = Date.now()): boolean => nextTimes(rule, zone, now, 1).length === 0;
+
 export function sayState(view: ScheduleView, now = Date.now()): TaskState {
-  const { task, state, nextDueAt, history } = view;
+  const { task, state, history } = view;
   const { zone } = task;
   const rule = shortRule(task.rule);
   const newest = history[0];
@@ -228,17 +233,22 @@ export function sayState(view: ScheduleView, now = Date.now()): TaskState {
     return { words: `${sayPast(newest.dueAt, zone, now)} waits. ${sayWhy(newest, now)}`, isProblem: true, ...act };
   }
   if (state === 'paused') return { words: sayWhy(view, now), isProblem: view.why !== 'paused_by_you' };
-  if (state === 'off') {
-    if (nextTimes(task.rule, zone, now, 1).length === 0) return { words: `${rule} · this time is over`, isProblem: false };
-    return { words: newest ? 'This was a try. It is not switched on yet.' : `${rule} · not switched on yet`, isProblem: false };
+  const next = sayNext(view, now);
+  if (isAlwaysAsleep(view)) {
+    return { words: `Your Mac is always asleep at ${sayTimeOfDay(task.rule.at)}.`, isProblem: true, change: 'Choose another time' };
   }
-  const next = nextDueAt === null ? '' : ` · next ${sayWhichDay(nextDueAt, zone, now)}`;
-  if (isAlwaysAsleep(view)) return { words: `Your Mac is always asleep at ${sayTimeOfDay(task.rule.at)}.`, isProblem: true };
   if (newest && needsMakingUp(newest)) {
     const act = { label: 'Do it now', how: { dueAt: newest.lastDueAt } };
     return { words: `${sayRun(newest, zone, now)}${next}`, isProblem: true, act };
   }
-  return { words: `${rule}${next}`, isProblem: false };
+  const wasTry = state === 'off' && newest && !isOver(task, now);
+  return { words: wasTry ? 'This was a try. It is not switched on yet.' : `${rule}${next}`, isProblem: false };
+}
+
+/** Goes on after the times of a task, or after what went wrong last. */
+function sayNext({ state, task, nextDueAt }: ScheduleView, now: number): string {
+  if (state !== 'on') return isOver(task, now) ? ' · this time is over' : ' · not switched on yet';
+  return nextDueAt === null ? '' : ` · next ${sayWhichDay(nextDueAt, task.zone, now)}`;
 }
 
 const needsMakingUp = ({ state, why }: ScheduledRun): boolean => (state === 'missed' || state === 'failed') && why !== 'stopped';
@@ -247,6 +257,17 @@ const needsMakingUp = ({ state, why }: ScheduledRun): boolean => (state === 'mis
 export function sayPast(at: number, zone: string, now = Date.now()): string {
   const isRecent = daysAhead(at, zone, now) > -7;
   return `${isRecent ? sayDate(at, zone, { weekday: 'short' }) : dayAndMonth(at, zone)} ${sayClock(at, zone)}`;
+}
+
+/** Times in a row that were missed for one and the same reason stand in one line. The newest comes first. */
+export function joinMissed(history: readonly ScheduledRun[]): ScheduledRun[] {
+  const lines: ScheduledRun[] = [];
+  for (const run of history) {
+    const last = lines.at(-1);
+    if (last?.state !== 'missed' || run.state !== 'missed' || last.why !== run.why) lines.push(run);
+    else lines[lines.length - 1] = { ...last, dueAt: run.dueAt, times: last.times + run.times };
+  }
+  return lines;
 }
 
 /** `Mon 6:50 ready`, `Wed 6:50 missed, Mac asleep` or `Missed 4 times, 7 Jan to 10 Jan: your Mac was off` */
@@ -288,6 +309,7 @@ export function sayNews({ title, state, why, times, finishedAt, dueAt }: Schedul
     const day = daysAhead(at, zoneHere(), now) === 0 ? '' : `${sayDate(at, zoneHere(), { weekday: 'long' })}, `;
     return `${title} · ready since ${day}${sayClock(at)}`;
   }
+  if (state === 'paused') return `${title} is paused`;
   const often = times > 1 ? ` ${times} times` : '';
   if (state === 'failed') return `${title} did not work: ${shortProblem(why ?? '')}`;
   return `${title} did not run${often}: ${shortProblem(why ?? '')}`;

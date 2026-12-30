@@ -88,8 +88,10 @@ interface TurnActions extends ChangeCardActions {
   onTryAgain: (runId: string) => Promise<void>;
   onChangeMessage: (message: MessageRecord, run: RunRecord | null) => void;
   onAskOther: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
-  /** Makes a scheduled task of a message. */
-  onRepeat?: (message: MessageRecord) => void;
+  /** Makes a scheduled task of a message. Only its words come along. */
+  onRepeat?: (message: MessageRecord, hasFiles: boolean) => void;
+  /** Something should be different in the next results of a task. `said`: what the owner wrote below the last one. */
+  onDifferent: (said?: string) => void;
   onWorkflowAct: (id: string, what: WorkflowAct) => Promise<void>;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
@@ -183,8 +185,6 @@ interface TurnBlockProps extends TurnActions {
   toolCalls?: ToolCallView[];
   workflow: WorkflowView | null;
   task: ScheduleView | null;
-  /** What the owner wrote last below the results of a scheduled task. */
-  saidBelow?: string;
   changesOnline: boolean;
   providers: ProviderHealth[];
   access: AccessOverview | null;
@@ -194,6 +194,7 @@ interface TurnBlockProps extends TurnActions {
   escalateAvailable: boolean;
   /** An answer is being written somewhere in this conversation. */
   busy: boolean;
+  isNewest: boolean;
 }
 
 const roleOf = (run: RunRecord | null | undefined): string | null =>
@@ -209,7 +210,6 @@ const TurnBlock = memo(function TurnBlock({
   toolCalls,
   workflow,
   task,
-  saidBelow,
   changesOnline,
   providers,
   access,
@@ -218,6 +218,7 @@ const TurnBlock = memo(function TurnBlock({
   escalating,
   escalateAvailable,
   busy,
+  isNewest,
   onExpand,
   onProceedRun,
   onAddCouncilRound,
@@ -235,6 +236,7 @@ const TurnBlock = memo(function TurnBlock({
   onChangeMessage,
   onAskOther,
   onRepeat,
+  onDifferent,
   onWorkflowAct,
   onRetryMessage,
   onCancelAgent,
@@ -266,7 +268,7 @@ const TurnBlock = memo(function TurnBlock({
             busy={busy}
             onChange={(message) => onChangeMessage(message, turn.run)}
             onAsk={onAskOther}
-            onRepeat={onRepeat}
+            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length)))}
             onToast={onToast}
           />
           <div className="user-bubble" data-message-id={turn.promptMessage.id}>
@@ -436,7 +438,15 @@ const TurnBlock = memo(function TurnBlock({
         <TryAgain run={singleRun} messages={turn.messages} access={access} onTryAgain={onTryAgain} />
       )}
 
-      {turn.run && task && <NextTime run={turn.run} task={task} said={saidBelow} onToast={onToast} />}
+      {task && (
+        <NextTime
+          run={turn.run}
+          task={task}
+          isLast={isNewest && !busy}
+          onDifferent={() => onDifferent(turn.workflow ? undefined : turn.promptMessage?.content)}
+          onToast={onToast}
+        />
+      )}
     </section>
   );
 });
@@ -541,7 +551,6 @@ const FeedView = memo(function FeedView({
 
   const turns = useTurns(runs, rounds, messages, workflows);
   const newestTurn = turns.at(-1);
-  const saidBelow = task && !readExtras(newestTurn?.run)?.partOf ? newestTurn?.promptMessage?.content : undefined;
   const picturesOf = useMemo(() => {
     const byMessage = new Map<string, AttachmentInfo[]>();
     for (const picture of pictures) {
@@ -931,7 +940,6 @@ const FeedView = memo(function FeedView({
                   toolCalls={callsOf.get(turn.key)}
                   workflow={workflows.find(({ id }) => id === turn.workflow?.id) ?? null}
                   task={task}
-                  saidBelow={saidBelow}
                   changesOnline={changesOnline}
                   providers={providers}
                   access={access}
@@ -940,6 +948,7 @@ const FeedView = memo(function FeedView({
                   escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
                   escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
                   busy={hasActiveRun}
+                  isNewest={turn === newestTurn}
                   {...actions}
                 />
               </RoleOfRun.Provider>

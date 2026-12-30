@@ -1,11 +1,12 @@
 import type { ScheduleView } from '../../../shared/schedules.js';
-import { sayRun } from '../../lib/schedule-words.js';
+import { joinMissed, sayRun } from '../../lib/schedule-words.js';
 
 const SHOWN = 10;
 
 /** What ran, what did not, and why. The newest comes first. */
 export function TaskHistory({ view, onOpen }: { view: ScheduleView; onOpen: (threadId: string) => void }) {
-  const { history, task, threadId } = view;
+  const { task, threadId } = view;
+  const history = joinMissed(view.history);
   if (history.length === 0) return null;
   const row = (run: (typeof history)[number]) => (
     <li key={run.dueAt} className={run.state === 'missed' || run.state === 'failed' ? 'task-history-problem' : undefined}>

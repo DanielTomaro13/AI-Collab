@@ -4,10 +4,10 @@ import type { LibraryEntry } from '../src/shared/library.js';
 import type { ScheduledRun, ScheduledTask, ScheduleNews, ScheduleView, TimeRule } from '../src/shared/schedules.js';
 import type { ProviderHealth } from '../src/shared/types.js';
 import { emptyItem } from '../src/web/lib/library.js';
-import { canAnyone, ceilingOf, draftProblem, missingNeed, newTask, paidAgents } from '../src/web/lib/schedule-draft.js';
+import { canAnyone, ceilingOf, draftProblem, missingNeed, newerWords, newTask, paidAgents } from '../src/web/lib/schedule-draft.js';
 import {
-  isAlwaysAsleep, sayFirst, sayHeading, sayLeftOut, sayNews, sayRule, sayRun, sayState, sayWhatWillHappen, sayWhichDay, shortRule, showSameTime,
-  usefulChoices, zoneHere,
+  isAlwaysAsleep, joinMissed, sayFirst, sayHeading, sayLeftOut, sayNews, sayRule, sayRun, sayState, sayWhatWillHappen, sayWhichDay, shortRule,
+  showSameTime, usefulChoices, zoneHere,
 } from '../src/web/lib/schedule-words.js';
 
 /** The words about scheduled tasks. Times are written as the device writes them, so tests ask for that. */
@@ -128,6 +128,19 @@ describe('how a task goes', () => {
     expect(says({ task: once, state: 'off', nextDueAt: null, history: [run('2027-01-02 06:50')] }).words).toMatch(/ · this time is over$/);
   });
 
+  it('says as well what became of a try, and of a time that was meant for once', () => {
+    const failed = run('2027-01-03 11:00', { state: 'failed', why: 'agent_failed' });
+    const act = { label: 'Do it now', how: { dueAt: failed.dueAt } };
+    expect(says({ state: 'off', nextDueAt: null, history: [failed] })).toEqual({
+      words: `Sun ${clock('11:00')} did not work, no answer · not switched on yet`, isProblem: true, act,
+    });
+    const once: ScheduledTask = { ...task, rule: { every: 'once', date: '2027-01-02', at: '06:50' } };
+    const missed = run('2027-01-02 06:50', { state: 'missed', why: 'off', startedAt: null });
+    expect(says({ task: once, state: 'off', nextDueAt: null, history: [missed] })).toEqual({
+      words: `Sat ${clock('06:50')} missed, Mac off · this time is over`, isProblem: true, act: { ...act, how: { dueAt: missed.dueAt } },
+    });
+  });
+
   it('says what it waits for, by name and with the time', () => {
     const until = SUNDAY + 3 * 3_600_000;
     const waits = (why: string | null, about?: ScheduledRun['about']) =>
@@ -142,7 +155,9 @@ describe('how a task goes', () => {
     const asleep = (wall: string, more = {}) => run(wall, { state: 'missed', why: 'asleep', startedAt: null, ...more });
     const three = [asleep('2027-01-01 06:50'), asleep('2026-12-31 06:50'), asleep('2026-12-30 06:50')];
     expect(isAlwaysAsleep(view({ history: three }))).toBe(true);
-    expect(says({ history: three }).words).toBe(`Your Mac is always asleep at ${clock('06:50')}.`);
+    expect(says({ history: three })).toEqual({
+      words: `Your Mac is always asleep at ${clock('06:50')}.`, isProblem: true, change: 'Choose another time',
+    });
     expect(isAlwaysAsleep(view({ history: [asleep('2026-12-30 06:50', { times: 3 })] }))).toBe(true);
     expect(isAlwaysAsleep(view({ history: three.slice(1) }))).toBe(false);
     expect(isAlwaysAsleep(view({ history: three.map((one, i) => (i === 1 ? { ...one, why: 'off' } : one)) }))).toBe(false);
@@ -160,6 +175,17 @@ describe('how a task goes', () => {
     expect(line({}, '2026-12-01 06:50')).toMatch(/^(1 Dec|Dec 1) /);
     const many = line({ state: 'missed', why: 'off', times: 4, lastDueAt: at('2027-01-10 06:50') }, '2027-01-07 06:50');
     expect(many).toMatch(/^Missed 4 times, .*7.* to .*10.*: your Mac was off$/);
+  });
+
+  it('stands in one line for all that were missed in a row for one reason', () => {
+    const missed = (wall: string, why = 'asleep', more: Partial<ScheduledRun> = {}) => run(wall, { state: 'missed', why, startedAt: null, ...more });
+    const joined = joinMissed([
+      missed('2027-01-09 06:50'), missed('2027-01-08 06:50'), missed('2027-01-06 06:50', 'asleep', { times: 2, lastDueAt: at('2027-01-07 06:50') }),
+      missed('2027-01-05 06:50', 'offline'), run('2027-01-04 06:50'), missed('2027-01-03 06:50', 'offline'),
+    ]);
+    expect(joined.map(({ dueAt, lastDueAt, times, why }) => [new Date(dueAt).getUTCDate(), new Date(lastDueAt).getUTCDate(), times, why])).toEqual([
+      [6, 9, 4, 'asleep'], [5, 5, 1, 'offline'], [4, 4, 1, null], [3, 3, 1, 'offline'],
+    ]);
   });
 
   it('heads its result with the day, and says why it came later', () => {
@@ -181,6 +207,7 @@ describe('how a task goes', () => {
     expect(sayNews(news, SUNDAY + 2 * 86_400_000)).toBe(`Morning briefing · ready since Sunday, ${time}`);
     expect(sayNews({ ...news, state: 'missed', why: 'asleep' }, SUNDAY)).toBe('Morning briefing did not run: Mac asleep');
     expect(sayNews({ ...news, state: 'missed', why: 'off', times: 4 }, SUNDAY)).toBe('Morning briefing did not run 4 times: Mac off');
+    expect(sayNews({ ...news, state: 'paused', why: 'device_signed_out' }, SUNDAY)).toBe('Morning briefing is paused');
     expect(sayNews({ ...news, state: 'failed', why: 'agent_failed' }, SUNDAY)).toBe('Morning briefing did not work: no answer');
   });
 
@@ -209,6 +236,18 @@ describe('setting a task up', () => {
     expect(missingNeed({ ...draft, needs: ['folder'] })).toBe('It needs a project folder.');
     const short = { ...entry, item: { ...entry.item, schedule: { ...entry.item.schedule!, usefulMinutes: 5 } } };
     expect(newTask({ entry: short }, ZONE).usefulMinutes).toBe(30);
+  });
+
+  it('knows when the ready-made one has other words by now', () => {
+    const made = newTask({ entry }, ZONE);
+    expect(newerWords(made, entry)).toBeNull();
+    expect(newerWords(made, undefined)).toBeNull();
+    // What the owner has typed and chosen is no other version.
+    expect(newerWords({ ...made, question: 'Leeds', title: 'News', web: true }, entry)).toBeNull();
+    const changed = { ...entry, item: { ...entry.item, text: 'Write it in five lines.' } };
+    expect(newerWords(made, changed)?.text).toMatch(/^Write it in five lines\./);
+    const step = { title: 'Look', agents: 1, who: 'any' as const, reads: 'conversation' as const, text: 'Look.' };
+    expect(newerWords(made, { ...entry, item: { ...entry.item, steps: [step] } })?.steps).toHaveLength(1);
   });
 
   it('takes a question of the owner as it is', () => {

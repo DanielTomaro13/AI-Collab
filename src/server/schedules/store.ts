@@ -17,6 +17,8 @@ export interface StoredTask {
   state: ScheduleState;
   why: string | null;
   about: ProblemFacts | null;
+  /** Since when it is news that it is paused. */
+  newsAt: number | null;
   failures: number;
   nextDueAt: number | null;
   threadId: string | null;
@@ -67,6 +69,7 @@ const toTask = (row: Row): StoredTask => ({
   state: row.state as ScheduleState,
   why: row.why as string | null,
   about: parse<ProblemFacts>(row.about_json),
+  newsAt: row.news_at as number | null,
   failures: row.failures as number,
   nextDueAt: row.next_due_at as number | null,
   threadId: row.thread_id as string | null,
@@ -158,6 +161,7 @@ export class ScheduleStore {
       state: task.state,
       why: task.why,
       about_json: store(task.about),
+      news_at: task.newsAt,
       failures: task.failures,
       next_due_at: task.nextDueAt,
       thread_id: task.threadId,
@@ -269,6 +273,7 @@ export class ScheduleStore {
   }
 
   markSeen(taskId: string, now: number): void {
+    this.db.run('UPDATE scheduled_tasks SET news_at = NULL WHERE id = ?', taskId);
     this.db.run(
       `UPDATE scheduled_runs SET seen_at = ? WHERE task_id = ? AND seen_at IS NULL AND NOT ${OPEN}`,
       now,

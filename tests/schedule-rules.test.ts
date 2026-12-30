@@ -92,6 +92,22 @@ describe('before a task starts', () => {
     expect(mac.history(id)).toEqual(['2027-01-04 06:50 ready busy']);
   });
 
+  it('it waits as well when the owner asks something there just as it begins', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    const { threadId } = mac.view(id);
+    let asked: string | null = null;
+    mac.justBefore = () => {
+      asked ??= mac.repo.createRun({ threadId: threadId!, mode: 'parallel', quality: 'fast', selectedAgents: ['claude'], status: 'running' }).run.id;
+    };
+    await mac.until('2027-01-04 07:00');
+    expect(mac.view(id).history).toMatchObject([{ state: 'waiting', why: 'busy' }]);
+    expect(mac.told).toEqual([]);
+    mac.repo.updateRunStatus(asked!, 'completed');
+    await mac.pass(3 * MINUTE);
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 ready busy']);
+  });
+
   it('it never takes an agent that costs money, also when that is the only one left', async () => {
     const mac = new FakeMac();
     mac.transports.claude = 'api';

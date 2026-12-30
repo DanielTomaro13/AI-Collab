@@ -29,6 +29,7 @@ export const NO_SCHEDULES: Schedules = {
   pauseAll: () => {},
   goOnWithAll: () => {},
   remove: () => {},
+  countOf: () => 0,
 };
 
 export const createSchedules = (deps: ScheduleDeps, world: World = thisMac()): Schedules => new Scheduler(deps, world);
