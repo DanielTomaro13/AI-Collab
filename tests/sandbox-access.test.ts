@@ -136,6 +136,10 @@ describe('what the macOS sandbox closes for every CLI', () => {
     '.local/share/fish/fish_history',
     '.antigravity/state.json',
     '.gemini/oauth_creds.json',
+    '.ollama/id_ed25519',
+    '.lmstudio/conversations/1.json',
+    '.cache/lm-studio/conversations/1.json',
+    '.cache/huggingface/token',
     'Documents/letter.txt',
     'Desktop/notes.txt',
     'Downloads/file.zip',
@@ -385,12 +389,12 @@ describe('the copy of a project folder that agents work on', () => {
   });
 });
 
-describe('what belongs to the connections', () => {
+describe('what belongs to the connections and to linked AIs', () => {
   it.each(['/private/var/folders/xy/T/sandbox', `${HOME}/.ai-collab/sandbox`, `${HOME}/Documents/ai/sandbox`])(
     'is closed for every agent when the work folder is %s',
     (sandboxDir) => {
       const programs = programsDirFor(sandboxDir);
-      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`];
+      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`, `${DATA}/linked`, `${DATA}/linked/study00001.json`];
       for (const provider of ALL) {
         for (const projectDir of [undefined, `${HOME}/Documents/shop`]) {
           const params = paramsFor(provider, { sandboxDir, projectDir });
@@ -401,12 +405,14 @@ describe('what belongs to the connections', () => {
     },
   );
 
-  it('stays closed when the data folder is where agents may write', () => {
+  it('stays closed when the data folder is where agents may write or read', () => {
     const appDataDir = '/private/var/folders/xy/T/app/data';
-    for (const provider of ALL) {
-      const params = paramsFor(provider, { appDataDir });
-      expect(canWrite(`${appDataDir}/connections/c1.json`, params)).toBe(false);
-      expect(canRead(`${appDataDir}/connections/c1.json`, params)).toBe(false);
+    for (const [provider, more] of ALL.flatMap((id) => [[id, {}], [id, { sandboxDir: appDataDir }]] as const)) {
+      const params = paramsFor(provider, { appDataDir, ...more });
+      for (const file of ['connections/c1.json', 'linked/study00001.json']) {
+        expect(canWrite(`${appDataDir}/${file}`, params)).toBe(false);
+        expect(canRead(`${appDataDir}/${file}`, params)).toBe(false);
+      }
     }
   });
 });
