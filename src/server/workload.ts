@@ -190,7 +190,7 @@ function groupByAgent(steps: readonly MeasuredStep[]): Map<ProviderId, MeasuredS
 }
 
 /** Linked AIs bring along how much they should do. `shares` stays a list of the four, as older apps know it. */
-export type LinkedWork = AgentWork & { share: WorkShare };
+export type LinkedWork = AgentWork & Required<Pick<AgentWork, 'share'>>;
 
 export type WorkloadScope = { days: WorkloadDays } | { threadId: string; since: number };
 

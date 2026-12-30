@@ -2905,7 +2905,7 @@ export class OrchestrationEngine {
       prompt: handle.triggerPrompt,
       hasAttachments: Boolean(handle.attachments?.length),
       hasSameAccess: (id) => canDoWorkOf(mayUse(id), mayUse(agentId)),
-      prefer: PROVIDER_IDS.filter((id) => mayUse(id).changes),
+      prefer: this.adapters.ids().filter((id) => mayUse(id).changes),
     });
     const run = this.repo.getRun(handle.runId);
     if (!standIn || !run || handle.abortController.signal.aborted) return null;

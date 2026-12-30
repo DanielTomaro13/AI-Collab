@@ -94,8 +94,11 @@ export function apiHttpError(
 
 const CUT_OFF_NOTE = '_The answer stops here because it reached its length limit. Ask for the rest to continue._';
 
+type AnswerWanted = Pick<AdapterTurnRequest, 'jsonSchema' | 'maxOutputTokens'>;
+type AnswerRoom = Pick<AppConfig, 'maxOutputTokens'>;
+
 /** A caller with a small limit of its own, or with a format, can only use a complete text. */
-function needsWholeText(req: AdapterTurnRequest, config: AppConfig): boolean {
+function needsWholeText(req: AnswerWanted, config: AnswerRoom): boolean {
   return (
     req.jsonSchema !== undefined ||
     (req.maxOutputTokens !== undefined && req.maxOutputTokens < config.maxOutputTokens)
@@ -109,8 +112,8 @@ function needsWholeText(req: AdapterTurnRequest, config: AppConfig): boolean {
 export function howReplyEnded(
   displayName: string,
   reply: { text: string; stopReason: string; closed: boolean },
-  req: AdapterTurnRequest,
-  config: AppConfig,
+  req: AnswerWanted,
+  config: AnswerRoom,
 ): { error?: ErrorEvent; note?: string } {
   if (!reply.stopReason && !reply.closed) {
     return {

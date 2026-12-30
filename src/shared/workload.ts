@@ -124,6 +124,8 @@ export interface AgentWork {
   outputTokens: number;
   toolUses: number;
   byKind: Partial<Record<WorkKind, { steps: number; workingMs: number }>>;
+  /** How much it should do. Only with a linked AI: `shares` stays a list of the four, as older apps know it. */
+  share?: WorkShare;
 }
 
 /** One thing an agent is doing now or will do next in a run that is still going. */

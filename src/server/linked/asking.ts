@@ -1,10 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ERROR_CODES } from '../../shared/errors.js';
 import type { AnswerStage } from '../../shared/linked.js';
-import type { AdapterEvent, AdapterTurnRequest, QualityTier } from '../../shared/types.js';
+import type { AdapterEvent, QualityTier } from '../../shared/types.js';
 import { howReplyEnded } from '../adapters/api-replies.js';
 import { ranOutOfTime } from '../adapters/reply-checks.js';
-import type { AppConfig } from '../config.js';
 import { piecesOf, readText, type SafeResponse } from '../connections/safe-fetch.js';
 import { askServer, type AskOptions } from './ask.js';
 import { chatBody, loadingBody, ollamaBody, plainerForm, USUAL_FORM, type Form, type Picture, type Question } from './body.js';
@@ -531,7 +530,7 @@ class Asking {
     this.turn.onTimed?.(this.timing());
     if (text.trim() === '') throw new Stopped(this.withoutAnswer(ending!, thinking !== ''));
     const reply = { text, stopReason: ending!, closed: true };
-    const { error, note = '' } = howReplyEnded(name, reply, (needsWhole ? { jsonSchema: {} } : {}) as AdapterTurnRequest, {} as AppConfig);
+    const { error, note = '' } = howReplyEnded(name, reply, needsWhole ? { jsonSchema: {} } : {}, { maxOutputTokens: 0 });
     if (error) throw new Stopped({ ...error, retryable: false });
     if (note) this.emit({ type: 'text_delta', text: note });
     this.tellCost();

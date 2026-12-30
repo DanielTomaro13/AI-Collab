@@ -130,6 +130,11 @@ describe('what a device may know', () => {
     ]);
   });
 
+  it('names no more pages than the app gives to anybody', () => {
+    const roomy = addLinked(db, { ...STUDY, id: 'own:roomy00001' as LinkedId, name: 'Roomy', settings: { ...STUDY.settings, context: 262_144 } });
+    expect(viewOf(roomy, { state: 'ready' }, [roomy], 24_000).pages).toBe(27);
+  });
+
   it('says who shares a computer, and never that two companies do', () => {
     const second = { ...STUDY, id: 'own:second0001' as LinkedId, name: 'Second' };
     const rows = [STUDY, second, CLOUD, { ...CLOUD, id: 'own:cloud00002' as LinkedId, name: 'Other' }].map((input) =>

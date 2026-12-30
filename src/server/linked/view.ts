@@ -59,7 +59,7 @@ export function viewOf(
     sharesWith: server ? others.filter((other) => serverOf(other) === server).map((other) => other.id) : [],
     passesOn: settings.passesOn,
     models: settings.models,
-    pages: Math.max(1, Math.round(roomFor(ai, 'fast', most) / TOKENS_PER_PAGE)),
+    pages: Math.max(1, Math.round(Math.min(most, roomFor(ai, 'fast', most)) / TOKENS_PER_PAGE)),
     seesPictures: settings.seesPictures,
     worksInTeams: settings.context >= TEAM_CONTEXT,
     canLead: settings.mayLead && settings.context >= LEAD_CONTEXT,
