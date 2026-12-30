@@ -48,4 +48,6 @@ export interface Schedules {
   remove(id: string): void;
   /** How many tasks pause when this device is signed out. */
   countOf(sessionId: string): number;
+  /** The same device under a new session. What only paused because its time was up goes on. */
+  signedInAgain(before: string, device: AskingDevice): void;
 }

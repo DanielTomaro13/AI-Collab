@@ -166,6 +166,20 @@ export class Scheduler implements Schedules {
     return this.store.tasks().filter(({ state, onSessionId }) => state === 'on' && onSessionId === sessionId).length;
   }
 
+  signedInAgain(before: string, device: AskingDevice): void {
+    if (this.stopTimer) this.check();
+    for (const { id, state, why, onSessionId } of this.store.tasks()) {
+      const isPausedForIt = state === 'paused' && why === ('device_signed_out' satisfies LibraryCode);
+      if (onSessionId !== before || (state !== 'on' && !isPausedForIt)) continue;
+      try {
+        this.act(id, () => this.owner.goOnFor(id, device));
+      } catch (err) {
+        // It stays paused, and says why once the owner switches it on.
+        this.log(err);
+      }
+    }
+  }
+
   private act(id: string, change: () => StoredTask): ScheduleView {
     // What is due already belongs to the task as it was.
     if (this.stopTimer) this.check();
