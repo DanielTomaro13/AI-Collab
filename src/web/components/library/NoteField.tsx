@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { LIBRARY_LIMITS, type LibraryEntry } from '../../../shared/library.js';
+import type { LibraryEntry } from '../../../shared/library.js';
 import type { LibraryNotes, NoteState } from '../../lib/use-library-notes.js';
 
 const STATE_WORDS: Record<Exclude<NoteState, object | 'asks'>, string> = {
@@ -23,7 +23,6 @@ export function NoteField({ entry, notes }: { entry: LibraryEntry; notes: Librar
         id={id}
         rows={3}
         className="library-words"
-        maxLength={LIBRARY_LIMITS.note}
         placeholder="What should it always know? For example: I run a small bakery. British spelling."
         value={text}
         onChange={(e) => notes.type(entry, e.target.value)}

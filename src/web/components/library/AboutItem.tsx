@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import type { LibraryEntry, LibraryItem } from '../../../shared/library.js';
+import type { ProviderId } from '../../../shared/types.js';
 import type { Cast } from '../../../shared/workflows.js';
-import { AGENT_META, joinNames } from '../../lib/format.js';
-import { KIND_NAMES, describeAmount, describeCast, describeNeeds } from '../../lib/library.js';
+import { KIND_NAMES, describeAmount, describeNeeds, describeWho, isMine } from '../../lib/library.js';
 import type { LibraryNotes } from '../../lib/use-library-notes.js';
 import { MarkdownView } from '../MarkdownView.js';
 import { CopyIcon, EditIcon, TrashIcon } from '../Icons.js';
@@ -13,6 +13,8 @@ interface AboutItemProps {
   notes: LibraryNotes;
   /** Who would do which step of a workflow now. */
   cast: Cast;
+  /** Who can answer now. */
+  ready: ProviderId[];
   onUse: () => void;
   /** Uses it with its example. */
   onExample: () => void;
@@ -52,15 +54,6 @@ function Folded({ text }: { text: string }) {
   );
 }
 
-function describeWhoDoesIt({ kind, steps, prefer }: LibraryItem, cast: Cast): string {
-  if (steps) {
-    const who = describeCast(steps, cast);
-    return who ? `${who.charAt(0).toUpperCase()}${who.slice(1)}.` : 'No agent is ready to answer.';
-  }
-  const best = prefer.length > 0 ? ` Best with ${joinNames(prefer.map((id) => AGENT_META[id].name), 'or')}.` : '';
-  return `${kind === 'schedule' ? 'Whoever has room.' : 'Whoever answers here.'}${best}`;
-}
-
 /** The words of the original, for the owner to compare them with their own. */
 function Newer({ original, onRemove, onKeepMine }: { original: LibraryItem } & Pick<AboutItemProps, 'onRemove' | 'onKeepMine'>) {
   const [looking, setLooking] = useState(false);
@@ -93,9 +86,11 @@ function Newer({ original, onRemove, onKeepMine }: { original: LibraryItem } & P
 
 /** What a thing of the library asks for and gives, and what the owner can do with it. */
 export function AboutItem(props: AboutItemProps) {
-  const { entry, notes, cast, onUse, onExample, onEdit, onCopy, onRemove, onKeepMine } = props;
-  const { item, from, changed, newerOriginal, original } = entry;
+  const { entry, notes, cast, ready, onUse, onExample, onEdit, onCopy, onRemove, onKeepMine } = props;
+  const { item, from, changed, newerOriginal, original, source } = entry;
   const isTask = item.kind === 'schedule';
+  // A sample and what was tried belong to the words as they came, not to what the owner made of them.
+  const isOurs = !isMine(entry);
   return (
     <>
       <div className="sheet-body">
@@ -127,17 +122,17 @@ export function AboutItem(props: AboutItemProps) {
             </button>
           )}
         </Part>
-        {item.sample && (
+        {item.sample && (isOurs || source) && (
           <Part title="You get">
             <Folded text={item.sample} />
           </Part>
         )}
         <Part title="Who">
-          <p>{describeWhoDoesIt(item, cast)}</p>
-          {from === 'app' && !changed && <p className="option-card-desc">Tried with Claude models only so far.</p>}
+          <p>{describeWho(item, cast, ready)}</p>
+          {isOurs && <p className="option-card-desc">Tried with Claude models only so far.</p>}
         </Part>
         <Part title="Needs">
-          <p>{describeNeeds(item, isTask ? 'Nothing.' : 'Nothing. Paste a text and go.')}</p>
+          <p>{describeNeeds(item)}</p>
         </Part>
 
         <NoteField entry={entry} notes={notes} />

@@ -150,6 +150,12 @@ dialog.library-sheet[open] {
   min-width: 0;
 }
 
+/* A name of the owner's can be one long word. */
+.library-row .option-card,
+.ready-cards .option-card {
+  overflow-wrap: anywhere;
+}
+
 .library-row .icon-btn {
   color: var(--text-secondary);
 }

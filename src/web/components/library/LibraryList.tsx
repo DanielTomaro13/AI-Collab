@@ -35,11 +35,13 @@ function EntryRow({ entry, ready, onUse, onAbout }: { entry: LibraryEntry } & Pi
 /** Everything that is ready to go, in one list. */
 export function LibraryList({ entries, ready, tasks, onUse, onAbout, onMake, onTeams }: LibraryListProps) {
   const [query, setQuery] = useState('');
-  const found = searchEntries(entries, query);
+  const canSearch = entries.length >= SEARCH_FROM;
+  // The field goes when the list gets short, and what stood in it must not hide anything then.
+  const found = canSearch ? searchEntries(entries, query) : entries;
   return (
     <>
       <div className="sheet-body">
-        {entries.length >= SEARCH_FROM && (
+        {canSearch && (
           <input
             type="search"
             className="field-input"
@@ -49,7 +51,7 @@ export function LibraryList({ entries, ready, tasks, onUse, onAbout, onMake, onT
             onChange={(e) => setQuery(e.target.value)}
           />
         )}
-        {found.length === 0 && <p role="status">Nothing here has these words. Just ask for it.</p>}
+        {canSearch && found.length === 0 && <p role="status">Nothing here has these words. Just ask for it.</p>}
         {sectionsOf(found).map(({ title, hint, entries: list, kind }) => (
           <section key={title} className="library-section" aria-label={title}>
             <h3 className="field-label">{title}</h3>
