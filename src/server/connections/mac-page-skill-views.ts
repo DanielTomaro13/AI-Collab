@@ -2,7 +2,7 @@ import { html } from 'hono/html';
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem } from '../../shared/library.js';
 import { diffLines, hasHidden, splitLines } from '../changes/lines.js';
 import type { Found, FoundWhat } from './found-here.js';
-import type { Html, Sheet } from './mac-page-frame.js';
+import { chevron, type Html, type Sheet } from './mac-page-frame.js';
 import { act, back, field, inText, noteBox, type Note, type Typed } from './mac-page-views.js';
 import { size, wholeText, type Parcel, type ParcelList, type ParcelText } from './parcel.js';
 
@@ -57,7 +57,7 @@ ${noteBox(note)}
 ${entries.length <= FEW ? '' : html`<form class="form" method="get" action="${base}/skills/pick/${id}">${field({ name: 'find', label: `Search in ${entries.length}`, value: search })}<div class="btns"><button class="btn">Search</button></div></form>`}
 ${found.length === 0 ? html`<p class="note">Nothing here is called that.</p>` : html`<form method="post" action="${base}/skills/pick/${id}"><ul class="rows">${found.map(({ name: title, about, source, why, at }) =>
       source
-        ? html`<li><button class="row" name="at" value="${at}"><span class="text"><span class="name">${title}</span><span class="about short">${inText(about)}</span></span></button></li>`
+        ? html`<li><button class="row" name="at" value="${at}"><span class="text"><span class="name">${title}</span><span class="about short">${inText(about)}</span></span><span class="go">${chevron()}</span></button></li>`
         : html`<li><div class="row"><span class="text"><span class="name">${title}</span><span class="about">Not possible: ${why}</span></span></div></li>`)}</ul></form>`}`,
   };
 }

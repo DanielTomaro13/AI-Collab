@@ -168,6 +168,9 @@ describe('a plugin', () => {
     await look(link('list'));
     expect(at().title).toBe('Many');
     expect(at().text).toContain('far Not possible: It lies outside of this place.');
+    // Only what can be opened has the arrow.
+    expect([...at().document.querySelectorAll('.row')].filter((row) => row.querySelector('.go')).every(({ tagName }) => tagName === 'BUTTON')).toBe(true);
+    expect(at().document.querySelectorAll('.row .go')).toHaveLength(names.length);
     await at().press('Search', { find: 'PART-7' });
     expect(at().document.querySelectorAll('button.row')).toHaveLength(1);
     await at().press('part-7');
