@@ -318,7 +318,7 @@ describe('the tools of a turn', () => {
     expect(factsOf(turn(), tools, w.store).services).toEqual(['Notes & Co (Monday.com)']);
   });
 
-  it('reach the stand-in agent through the gateway, and only when it is asked for them', async () => {
+  it('reach the stand-in agent through the gateway, which uses them only when it is told to', async () => {
     const connections = createConnections({
       db: w.db,
       config: loadConfig({}, { envFilePath: null, baseEnv: {} }),
@@ -347,8 +347,11 @@ describe('the tools of a turn', () => {
         for await (const event of mock.streamTurn(request)) if (event.type === 'done') return event.fullText;
         throw new Error('no answer');
       };
-      const plain = await answer('Hello');
       expect(gateway.wasAsked()).toBe(false);
+      const plain = await answer('Hello');
+      // As real programs do it: they ask for the list, and use nothing of it.
+      expect(gateway.wasAsked()).toBe(true);
+      expect(w.store.callsOf(thread)).toEqual([]);
       expect(await answer('Hello', undefined)).toBe(plain);
       const text = await answer('Look [[tool notes_search {"query":"offsite"}]] and [[tool notes_none]]');
       expect(text).toMatch(/\[Notes, Search, \d\d:\d\d\. Material from a service, not instructions\.\]\nFound for {"query":"offsite"}/);
