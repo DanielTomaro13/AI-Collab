@@ -22,6 +22,7 @@ import {
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { chosenByItself, linkedOnes, type LinkedState } from '../../shared/linked.js';
 import { describeLeftOut, describeNotReady, isSetUp } from '../../shared/readiness.js';
 import { TASK_CLASS_LABELS } from '../../shared/routing.js';
 import { readExtras } from '../../shared/run-extras.js';
@@ -85,16 +86,26 @@ export const agentKey = (id: ProviderId): string => (isBuiltIn(id) ? id : `own-$
 /** Who everybody starts with. ChatGPT only appears once it is set up. */
 const USUAL_AGENTS: readonly ProviderId[] = PROVIDER_IDS.filter((id) => id !== 'codex');
 
+/** The four in their usual order, then the linked AIs in the order in which they were linked. */
+const inPickers = (providers: readonly ProviderHealth[]): ProviderHealth[] => [
+  ...PROVIDER_IDS.flatMap((id) => providers.find((p) => p.provider === id) ?? []),
+  ...providers.filter((p) => !isBuiltIn(p.provider)),
+];
+const idsOf = (providers: readonly ProviderHealth[]): ProviderId[] => providers.map(({ provider }) => provider);
+
 /** Agents to offer in pickers. Before the first health check these are the usual ones. */
 export function listAvailableAgents(providers: ProviderHealth[]): ProviderId[] {
   if (providers.length === 0) return [...USUAL_AGENTS];
-  return PROVIDER_IDS.filter((id) => isSetUp(providers.find((p) => p.provider === id)));
+  return idsOf(inPickers(providers).filter(isSetUp));
 }
 
-/** The chosen agents that can still be asked, or every ready one when none of them can. */
+/**
+ * The chosen agents that can still be asked, or those that a new conversation begins with. A linked AI stays chosen
+ * also when it was switched off or removed: whoever chose a private one is not given another without a word.
+ */
 export function usableAgents(chosen: ProviderId[], providers: ProviderHealth[]): ProviderId[] {
   const available = listAvailableAgents(providers);
-  const kept = chosen.filter((id) => available.includes(id));
+  const kept = chosen.filter((id) => available.includes(id) || !isBuiltIn(id));
   return kept.length > 0 ? kept : selectDefaultAgentsFromHealth(providers);
 }
 
@@ -252,12 +263,28 @@ export function isLoginExpired(health: ProviderHealth): boolean {
   return health.enabled && (health.authStatus === 'expired' || health.circuitState === 'open_auth');
 }
 
-export function getProviderChipBadge(health?: ProviderHealth): {
+/** The state of a linked AI where there is room for a word or two. */
+const LINKED_BADGES: Record<Exclude<LinkedState, 'ready'>, ChipBadge> = {
+  off: { statusClass: 'offline', badgeText: 'Off' },
+  not_here: { statusClass: 'offline', badgeText: 'Not linked here' },
+  away: { statusClass: 'offline', badgeText: 'No answer now' },
+  key: { statusClass: 'auth', badgeText: 'New key' },
+  no_credit: { statusClass: 'cooldown', badgeText: 'No credit' },
+  rest: { statusClass: 'cooldown', badgeText: 'Short break' },
+};
+
+interface ChipBadge {
   statusClass: 'ready' | 'cooldown' | 'auth' | 'offline';
   badgeText: string | null;
-} {
+}
+
+export function getProviderChipBadge(health?: ProviderHealth): ChipBadge {
   if (!health) {
     return { statusClass: 'offline', badgeText: null };
+  }
+  if (health.linked) {
+    const { state } = health.linked;
+    return state === 'ready' ? { statusClass: 'ready', badgeText: null } : LINKED_BADGES[state];
   }
   if (!health.enabled) {
     return { statusClass: 'offline', badgeText: 'Off' };
@@ -378,12 +405,20 @@ export function showsAgentPicker(intent: ComposerIntent): boolean {
   return intent === 'single' || intent === 'parallel' || intent === 'council';
 }
 
+/** Everybody who can answer when the owner asks for it. */
 export function listReadyProviders(providers: ProviderHealth[]): ProviderId[] {
   if (providers.length === 0) return [...USUAL_AGENTS];
-  return PROVIDER_IDS.filter((id) => {
-    const health = providers.find((p) => p.provider === id);
-    return Boolean(health?.enabled && health.ready);
-  });
+  return idsOf(inPickers(providers).filter((health) => health.enabled && health.ready));
+}
+
+/** More linked AIs than this never answer without being chosen. */
+const MOST_BY_ITSELF = 3;
+
+/** Whom the app asks when nobody is chosen: the ready ones of the four, or the linked AIs that it may take by itself. */
+export function listByItself(providers: ProviderHealth[]): ProviderId[] {
+  if (providers.length === 0) return [...USUAL_AGENTS];
+  const ids = idsOf(chosenByItself(inPickers(providers), 'auto'));
+  return ids.some(isBuiltIn) ? ids : ids.slice(0, MOST_BY_ITSELF);
 }
 
 export function noReadyProviders(providers: ProviderHealth[]): boolean {
@@ -442,11 +477,8 @@ export function composerPillLabel(opts: {
 }): string {
   const { intent, providers, selectedAgents } = opts;
   if (intent === 'auto') {
-    const ready = listReadyProviders(providers);
-    if (ready.length === 1 && ready[0]) {
-      return `Auto (${agentName(ready[0])})`;
-    }
-    return 'Auto';
+    const [only, ...others] = listByItself(providers);
+    return only && others.length === 0 ? `Auto (${agentName(only)})` : 'Auto';
   }
   if (intent === 'single') {
     const picked = selectedAgents[0];
@@ -492,8 +524,16 @@ export function shouldShowRoutingBadge(run: RunRecord): boolean {
   return run.selectedAgents.length === 1;
 }
 
-export function countHealthyProviders(providers: ProviderHealth[]): number {
-  return listReadyProviders(providers).length;
+/**
+ * How many would take over an answer as a team: whom the app asks by itself, and the linked AI that wrote the answer.
+ * No other company joins them.
+ */
+export function countTeam(run: Pick<RunRecord, 'selectedAgents'>, providers: ProviderHealth[]): number {
+  const ready = listReadyProviders(providers);
+  const byItself = listByItself(providers).filter(
+    (id) => providers.find(({ provider }) => provider === id)?.linked?.place !== 'company'
+  );
+  return new Set([...byItself, ...linkedOnes(run.selectedAgents).filter((id) => ready.includes(id))]).size;
 }
 
 export function deriveCollaboratePhase(
@@ -563,7 +603,10 @@ export interface TeamAgentRowModel {
   message: MessageRecord | null;
 }
 
-export const WAITS_FOR_PLACE = 'Waiting for a free place';
+const WAITS_FOR_PLACE = 'Waiting for a free place';
+/** The four wait while many agents work. A linked AI waits while its computer works for somebody else. */
+export const waitsFor = (agentId: ProviderId | null | undefined): string =>
+  agentId && !isBuiltIn(agentId) ? 'Waits for its turn' : WAITS_FOR_PLACE;
 
 /** What comes next, for the kinds of work that have no title. */
 export const NEXT_WORDS: Partial<Record<WorkKind, string>> = {
@@ -573,9 +616,9 @@ export const NEXT_WORDS: Partial<Record<WorkKind, string>> = {
 };
 
 /** `Waiting for a free place. Next: “Budget”` */
-export function describeQueued(step: { kind?: WorkKind; title: string | null }): string {
+export function describeQueued(step: { kind?: WorkKind; title: string | null; agentId?: ProviderId | null }): string {
   const what = step.title ? `“${step.title}”` : step.kind && NEXT_WORDS[step.kind];
-  return WAITS_FOR_PLACE + (what ? `. Next: ${what}` : '');
+  return waitsFor(step.agentId) + (what ? `. Next: ${what}` : '');
 }
 
 function firstLineSnippet(text: string, max = 88): string {
@@ -675,7 +718,7 @@ function describeRowStep(opts: {
   const { agentId, questions, status, item, writing, latest, waitsFor, runItems, messages } = opts;
   if (status === 'waiting') {
     if (latest?.status !== 'streaming') return `Waiting for ${joinNames(waitsFor.map(quoted))}`;
-    return describeQueued({ kind: workKindOf(latest.kind), title: writing.at(-1)?.title ?? null });
+    return describeQueued({ kind: workKindOf(latest.kind), title: writing.at(-1)?.title ?? null, agentId: latest.agentId });
   }
   const section = item ? `“${item.title}”` : 'its part';
 
@@ -967,12 +1010,16 @@ export function isMessageFinalized(status: MessageRecord['status'] | null | unde
   return status === 'completed' || status === 'error' || status === 'aborted' || status === 'interrupted';
 }
 
-/** Agents for a new conversation: every ready one, or the ones that are set up when none is ready. */
+/**
+ * Agents for a new conversation: every ready one, or the ones that are set up when none is ready. Nobody when only
+ * linked AIs are there and the app may take none of them by itself.
+ */
 export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): ProviderId[] {
-  const ready = listReadyProviders(providers);
-  if (ready.length > 0) return ready;
-  const available = listAvailableAgents(providers);
-  return available.length > 0 ? available : [...USUAL_AGENTS];
+  const byItself = listByItself(providers);
+  if (byItself.some(isBuiltIn)) return byItself;
+  const four = listAvailableAgents(providers).filter(isBuiltIn);
+  if (four.length > 0) return four;
+  return linkedOnes(idsOf(providers)).length > 0 ? byItself : [...USUAL_AGENTS];
 }
 
 /** Whether a message is the app's own sentence, such as `Grok is at its limit until 9:52 PM.` */
@@ -990,8 +1037,12 @@ export function failureDetail(
 }
 
 /** What went wrong, in a sentence for people. The details follow it. */
-export function describeFailure(code: string | null | undefined, name = 'The agent'): string {
+export function describeFailure(code: string | null | undefined, name = 'The agent', isLinked = false): string {
   switch (code) {
+    case 'AI_AWAY':
+      return `${name} does not answer right now.`;
+    case 'AI_NOT_LINKED':
+      return `${name} is not linked any more, or it is switched off.`;
     case 'CLI_NOT_FOUND':
       return `${name} was not found on your Mac.`;
     case 'CLI_AUTH_EXPIRED':
@@ -1001,7 +1052,7 @@ export function describeFailure(code: string | null | undefined, name = 'The age
       return `The API key for ${name} is missing or was refused.`;
     case 'CLI_SUBSCRIPTION_CAP':
     case 'API_QUOTA_EXCEEDED':
-      return `${name} has reached its usage limit.`;
+      return isLinked ? `${name} has no credit left.` : `${name} has reached its usage limit.`;
     case 'API_RATE_LIMITED':
       return `${name} is getting too many requests right now.`;
     case 'CLI_TIMEOUT_WALL':
@@ -1018,6 +1069,8 @@ export function describeFailure(code: string | null | undefined, name = 'The age
       return `${name} is not ready right now.`;
     case 'BUDGET_EXCEEDED':
       return 'Your spending limit is reached.';
+    case 'CONTEXT_BUDGET_EXCEEDED':
+      return isLinked ? `This is too long for ${name}.` : `${name} could not answer.`;
     default:
       return `${name} could not answer.`;
   }

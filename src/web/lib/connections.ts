@@ -1,7 +1,8 @@
 import type { ConnectionsOverview, ConnectionView, ToolView } from '../../shared/connections.js';
 import { sayNews } from '../../shared/connection-words.js';
 import { isToolOn, TOOL_LIMITS } from '../../shared/connections.js';
-import type { ProviderId } from '../../shared/types.js';
+import { linkedOnes } from '../../shared/linked.js';
+import { isBuiltIn, type ProviderId } from '../../shared/types.js';
 import { agentName, joinNames, nameAgents } from '../../shared/wording.js';
 import type { AccessBlock } from './access.js';
 import { isUsable } from './use-connections.js';
@@ -76,15 +77,18 @@ export function describeWithout(connection: ConnectionView, asked: readonly Prov
 /** Agents that cannot use any connection at all. */
 export function describeUnable(asked: readonly ProviderId[], overview: ConnectionsOverview): string[] {
   const old = asked.filter((id) => overview.agents[id] === 'too_old');
-  const paid = asked.filter((id) => overview.agents[id] === 'not_here');
+  const paid = asked.filter((id) => isBuiltIn(id) && overview.agents[id] === 'not_here');
+  const linked = linkedOnes(asked);
   return [
     ...(old.length > 0 ? [`Update ${nameAgents(old)} on your Mac to use connections.`] : []),
     ...paid.map((id) => `${agentName(id)} answers over the paid API here, so it cannot use connections.`),
+    ...(linked.length > 0 ? [`${nameAgents(linked)} cannot use connections.`] : []),
   ];
 }
 
 /** Why an agent does not get one that is on, in the list of what each agent gets. */
 export function blockOf(agent: ProviderId, connection: ConnectionView, overview: ConnectionsOverview): AccessBlock {
+  if (!isBuiltIn(agent)) return 'linked';
   if (overview.agents[agent] === 'too_old') return 'too_old';
   if (overview.agents[agent] !== 'yes') return 'paid';
   return connection.agents.includes(agent) ? null : 'mac';

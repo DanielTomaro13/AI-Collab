@@ -2,7 +2,7 @@ import type { LibraryEntry } from '../../shared/library.js';
 import { sayFewer, sayProblem, sayShortened, sayStuck } from '../../shared/library-words.js';
 import { describeNotReady } from '../../shared/readiness.js';
 import { readExtras } from '../../shared/run-extras.js';
-import type { MessageRecord, ProviderHealth, ProviderId, RunRecord } from '../../shared/types.js';
+import { isBuiltIn, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName } from '../../shared/wording.js';
 import { gotPlace } from '../../shared/workload.js';
@@ -15,17 +15,25 @@ import {
   type WorkflowViewSeat,
   type WorkflowViewStep,
 } from '../../shared/workflows.js';
-import { agentMeta, joinNames, listReadyProviders, type TurnGroup } from './format.js';
+import { agentMeta, joinNames, listByItself, listReadyProviders, type TurnGroup } from './format.js';
 import { visibleText } from './readable.js';
 import type { MessageHere } from './tool-calls.js';
 
+/** Whom a workflow can use: whoever the app may take by itself, and linked AIs that have a step of their own in it. */
+export function agentsFor({ item }: Pick<LibraryEntry, 'item'>, providers: ProviderHealth[]): ProviderId[] {
+  const byItself = listByItself(providers);
+  const named = listReadyProviders(providers).filter((id) => !byItself.includes(id) && item.steps?.some(({ who }) => who === id));
+  return [...byItself, ...named];
+}
+
 /** Who would do which step if the workflow began now. `agents` goes along, so that it begins like this. */
 export function castNow(
-  { item }: LibraryEntry,
+  entry: LibraryEntry,
   providers: ProviderHealth[],
   usage: UsageOverview | null,
 ): { agents: ProviderId[]; cast: Cast } {
-  const agents = orderAgents(item.prefer, listReadyProviders(providers), usage ?? { providers: [] });
+  const { item } = entry;
+  const agents = orderAgents(item.prefer, agentsFor(entry, providers), usage ?? { providers: [] });
   return { agents, cast: castWorkflow(item.steps ?? [], agents) };
 }
 
@@ -90,7 +98,11 @@ function describeAtWork(seats: WorkflowViewSeat[], messages: readonly MessageRec
   const writing = own.find((message) => message?.status === 'streaming');
   const soFar = seats.length > 1 ? `, ${ready} of ${seats.length} ready` : '';
   if (writing) {
-    const doing = writing.waitsForYes ? 'waits for your yes' : gotPlace(writing) ? 'is writing' : 'waits for a free place';
+    const doing = writing.waitsForYes ? 'waits for your yes' : gotPlace(writing)
+        ? 'is writing'
+        : isBuiltIn(seat!.agent)
+          ? 'waits for a free place'
+          : 'waits for its turn';
     return withStandIn(seat!, `${name} ${doing}`) + soFar;
   }
   if (ready === seats.length) return withStandIn(seat!, `${name} is ready`);

@@ -212,7 +212,7 @@ const withTitle = (words: string, step: Described) =>
   step.title ? `${words} “${step.title}”` : step.kind === 'part' ? `${words} its part` : words;
 
 /** `Writing “Budget”`, or that it waits for a free place or for the owner */
-export function describeDoing(step: Described & { state?: string; waitsForYes?: boolean }, mode?: RunMode): string {
+export function describeDoing(step: Described & { state?: string; waitsForYes?: boolean; agentId?: ProviderId }, mode?: RunMode): string {
   if (step.state === 'queued') return describeQueued(step);
   const doing = withTitle(kindWords(step.kind, mode).doing, step);
   return step.waitsForYes ? `${doing} · Waits for your yes` : doing;
@@ -661,6 +661,8 @@ export function listHelpers(opts: {
   except: ProviderId;
   active: ReadonlyArray<Described & { agentId: ProviderId; state: string }>;
   usage: UsageOverview | null;
+  /** What has to be known before a part goes to a linked AI. */
+  whereTo?: (id: ProviderId) => string | null;
 }): Helper[] {
   return opts.ready
     .filter((id) => id !== opts.except)
@@ -669,6 +671,8 @@ export function listHelpers(opts: {
       const full = highestWarning(opts.usage, agentId);
       const notes = [busy ? describeDoing(busy) : 'Free now'];
       if (full?.utilization) notes.push(`${toPercent(full.utilization)}% of its limit used`);
+      const where = opts.whereTo?.(agentId);
+      if (where) notes.push(where);
       return { agentId, note: notes.join(' · '), busy: Boolean(busy) };
     });
 }
