@@ -74,6 +74,21 @@ async function newTask(page: Page, name: string, question: string): Promise<void
   await sheet(page).getByRole('textbox').first().fill(question);
 }
 
+test('leaves room to type below a long message, with very large text and the keyboard', async () => {
+  const { page } = phone;
+  await page.setViewportSize({ width: 360, height: 330 });
+  await newTask(page, 'Learn a little', 'What is new?');
+  await page.evaluate(() => (document.documentElement.style.fontSize = '32px'));
+  await places(page).getByRole('switch', { name: 'Mail' }).click();
+  await press(sheet(page), 'Grok').click();
+  await expect(sheet(page).locator('.team-problem')).toHaveText('None of its agents can use Mail. Choose other agents.');
+  await sheet(page).getByRole('textbox').first().focus();
+  expect(await sheet(page).locator('.sheet-body').evaluate((el) => el.clientHeight)).toBeGreaterThan(80);
+  await sheet(page).locator('.sheet-footer').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(press(sheet(page), 'Switch it on')).toBeInViewport({ ratio: 1 });
+  await expectFits(page);
+});
+
 test('is chosen in the sheet, and a device is set up on the way without losing anything', async () => {
   const { page, key } = phone;
   await page.setViewportSize({ width: 360, height: 640 });
@@ -246,6 +261,10 @@ test('waits for a new yes on the device that is signed in again', async ({ brows
   const task = (await tasks(page)).find(({ task: { title } }) => title === 'Learn a little')!;
   await page.goto(`${mac.url}/t/${task.threadId}`);
   await expect(taskLine(page)).toContainText('It uses a connection, so it waits for a new yes from you.');
+  // By hand it does nothing without one either.
+  await press(taskLine(page), 'Change').click();
+  await press(sheet(page), 'Do it now').click();
+  await expect(step(page)).toContainText('This device cannot say yes yet.');
   await setUpYes(phone, mac.code());
   await page.goto(`${mac.url}/t/${task.threadId}`);
   await press(taskLine(page), 'Go on').click();
