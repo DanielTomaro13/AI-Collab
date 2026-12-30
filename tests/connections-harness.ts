@@ -33,14 +33,16 @@ export interface ConnectOptions {
   /** `ask` for all, or for each by its name. */
   rules?: ToolRule | Record<string, ToolRule>;
   url?: string;
+  /** A service on this computer. */
+  atHome?: true;
 }
 
 /** Goes through the steps of the page on the Mac: add, look at the tools, choose, say who, switch on. */
 export function connect(db: DbClient, o: ConnectOptions = {}): ConnectionRecord {
   const store = new ConnectionStore(db);
   const widen = new Widen(db);
-  const { name = 'Notes', tools = [SEARCH, CREATE], agents = [...PROVIDER_IDS], rules = 'ask', url = 'https://notes.example.com/mcp' } = o;
-  const { id } = widen.add({ slug: name, name, service: null, kind: 'web', target: { url }, fromPlugin: null });
+  const { name = 'Notes', tools = [SEARCH, CREATE], agents = [...PROVIDER_IDS], rules = 'ask', url = 'https://notes.example.com/mcp', atHome } = o;
+  const { id } = widen.add({ slug: name, name, service: null, kind: 'web', target: { url, ...(atHome ? { atHome } : {}) }, fromPlugin: null });
   const shown = store.takeNews(id, offers(...tools))!;
   const changes = shown.tools.map((tool) => ({ name: tool.name, digest: tool.digest, rule: typeof rules === 'string' ? rules : (rules[tool.name] ?? 'off') }));
   widen.saveTools(id, changes, shown.updatedAt);
