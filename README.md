@@ -606,7 +606,7 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
   ```
 
   The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In conversations they are all off, and a scheduled task with a connection waits for a new yes from you.
-- **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too. Then delete the folder. If you have connections, take each one away first with **Remove** on the page of `npm run connections`: this also deletes the programs that belong to them, which are in a folder outside of `data/`.
+- **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too, and the programs that were installed for your connections. Then delete the folder.
 
 ---
 

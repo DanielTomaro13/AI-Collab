@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NO_ENV_FILE } from './no-env-file.js';
 import { parseEnvFile } from '../src/server/config.js';
+import { programsDirFor } from '../src/server/connections/programs-dir.js';
 
 let root: string;
 beforeEach(() => {
@@ -278,6 +279,32 @@ esac`,
     fs.writeFileSync(stateFile('calls'), '');
     expect(run('uninstall-launchd.sh')).toMatchObject({ status: 0, said: expect.stringContaining('uninstall complete') });
     expect(calls()).toEqual(['launchctl bootout', 'launchctl print']);
+  });
+
+  it.each([
+    ['where they are at first', null],
+    ['beside the folder that .env names', '~/boxes/my box/'],
+    ['beside a folder in that of the app', 'boxes/one'],
+    ['beside a folder elsewhere', 'ROOT/elsewhere/one'],
+  ])('takes the programs of connections away with the data only when asked, %s', (_where, setting) => {
+    const named = setting?.replace('ROOT', root);
+    if (named) fs.appendFileSync(path.join(app, '.env'), `AI_COLLAB_SANDBOX_DIR="${named}"\n`);
+    const home = path.join(root, 'home');
+    const sandbox = named ? path.resolve(app, named.replace(/^~/, home)) : path.join(home, '.local/state/ai-collab/sandbox');
+    const [data, programs] = [path.join(app, 'data'), programsDirFor(sandbox)];
+    for (const dir of [data, sandbox, path.join(programs, 'one/state/closed'), `${programs}-of-another-app`]) fs.mkdirSync(dir, { recursive: true });
+    fs.symlinkSync(sandbox, path.join(programs, 'one/state/link'));
+    fs.writeFileSync(path.join(sandbox, 'note'), 'stays');
+    fs.chmodSync(path.join(programs, 'one/state/closed'), 0o000);
+    const left = () => [data, programs, `${programs}-of-another-app`, path.join(sandbox, 'note')].map((file) => fs.existsSync(file));
+
+    expect(run('uninstall-launchd.sh')).toMatchObject({ status: 0, said: expect.stringContaining(`Preserved ${data} and ${programs}`) });
+    expect(left()).toEqual([true, true, true, true]);
+    expect(run('uninstall-launchd.sh', '--purge-data')).toMatchObject({ status: 0, said: expect.stringContaining(`Deleted ${programs}\n`) });
+    expect(left()).toEqual([false, false, true, true]);
+    const again = run('uninstall-launchd.sh', '--purge-data');
+    expect(again).toMatchObject({ status: 0, said: expect.stringContaining('uninstall complete') });
+    expect(again.said).not.toContain('programs-');
   });
 
   it('gives the service a path to Node.js that stays when Homebrew or fnm changes something', () => {

@@ -143,10 +143,7 @@ const FORBIDDEN_ITEMS = new Map([
   ['sub_agent_activity', 'another agent'],
 ]);
 
-/**
- * Tools the CLI always offers and that do nothing worth reporting. The resource tools ask
- * connected MCP servers, of which there are none.
- */
+/** Tools the CLI always offers and that do nothing worth reporting. */
 const HARMLESS_TOOLS = new Set([
   'wait',
   'curr_time',

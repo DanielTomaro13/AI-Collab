@@ -507,6 +507,7 @@ A program that worked and then says that something is missing may need a step du
 - **It may only look things up.** When several agents answer the same question, in a plan, in a check, and in the final answer of a team, no agent can change anything. Ask one agent.
 - **"… cannot take all the tools of your connections at once."** The descriptions are too long for the program of this agent. Switch off tools that you do not need. This happens first with Antigravity.
 - **"… could not reach your connections and answered without them."** Tap **Retry**. If it keeps happening, `data/logs/server.log` has a line `connections_not_opened`.
+- **"ChatGPT could not reach your connections, so it did not answer. Tap Retry."** The program of ChatGPT does not start without them. Tap **Retry**. If it keeps happening, switch the connections off in this conversation and ask again.
 - **A tool is gone:** the service changed it. `npm run connections` says "Something changed"; look at the tool and choose again.
 
 ### A step was not done
