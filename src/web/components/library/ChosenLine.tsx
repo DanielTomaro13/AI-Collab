@@ -62,6 +62,24 @@ function Line({ children, buttons }: { children: ReactNode; buttons: ReactNode }
   );
 }
 
+/** A button that is gone once it was tapped, or whose sheet gives the focus back to a line that is gone. */
+function LastTap({ label, name, onTap }: { label: string; name?: string; onTap: () => void }) {
+  return (
+    <button
+      type="button"
+      className="btn-ghost"
+      aria-label={name}
+      onClick={() => {
+        // Not the message box, which would bring up the keyboard of a phone.
+        document.querySelector<HTMLElement>('.mode-pill-btn')?.focus({ preventScroll: true });
+        onTap();
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
 /** Says above the message box what is chosen, and nothing when nothing is. */
 export function ChosenLine({ entries, chosen, cast, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
   const rows = rowsOf(chosen, cast);
@@ -78,13 +96,9 @@ export function ChosenLine({ entries, chosen, cast, has, onSwitchOn, onAbout, on
                 About
               </button>
               {canStay && !chosen.workflow && (
-                <button type="button" className="btn-ghost" aria-label={`Keep ${name} on`} onClick={() => onKeep(id)}>
-                  Keep it on
-                </button>
+                <LastTap label="Keep it on" name={`Keep ${name} on`} onTap={() => onKeep(id)} />
               )}
-              <button type="button" className="btn-ghost" aria-label={`Take ${name} off`} onClick={() => onTakeOff(id)}>
-                Take off
-              </button>
+              <LastTap label="Take off" name={`Take ${name} off`} onTap={() => onTakeOff(id)} />
             </>
           }
         >
@@ -96,11 +110,7 @@ export function ChosenLine({ entries, chosen, cast, has, onSwitchOn, onAbout, on
       {missingWishes(rows, entries, has).map(({ wish, isNeed }) => (
         <Line
           key={wish}
-          buttons={
-            <button type="button" className="btn-ghost" onClick={() => onSwitchOn(wish)}>
-              {wish === 'folder' ? 'Choose one' : 'Switch it on'}
-            </button>
-          }
+          buttons={<LastTap label={wish === 'folder' ? 'Choose one' : 'Switch it on'} onTap={() => onSwitchOn(wish)} />}
         >
           <span>
             {isNeed ? 'Needs' : 'Works better with'} {wishName(wish)}. {wish === 'folder' ? 'None is chosen here.' : 'It is off here.'}

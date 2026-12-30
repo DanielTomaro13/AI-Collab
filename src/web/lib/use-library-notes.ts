@@ -5,6 +5,8 @@ import type { LibraryEntries } from './use-library-entries.js';
 
 /** So long after the last letter the note is saved. */
 const SAVE_AFTER_MS = 1000;
+/** So long after a try that did not reach the Mac comes the next one. */
+const TRY_AGAIN_MS = 15_000;
 
 /** What was typed and is not on the Mac yet. */
 interface TypedNote {
@@ -69,16 +71,17 @@ export function useLibraryNotes(opts: {
     if (!allowed) setStates({});
   }, [allowed]);
 
+  /** Resolves to whether the Mac was reached. */
   const send = useCallback(
-    async (key: string): Promise<void> => {
+    async (key: string): Promise<boolean> => {
       const at = key.indexOf('/');
       const kind = key.slice(0, at) as LibraryKind;
       const id = key.slice(at + 1);
       const mine = typedRef.current[key];
-      if (!mine) return;
+      if (!mine) return true;
       const result = await save(kind, id, { note: mine.note, basedOn: mine.basedOn });
       const now = typedRef.current[key];
-      if (!now) return;
+      if (!now) return true;
       if (result.ok) {
         if (now.note === mine.note) setNote(key, null);
         else setNote(key, { note: now.note, before: result.entry.note, basedOn: result.entry.updatedAt ?? undefined });
@@ -88,13 +91,14 @@ export function useLibraryNotes(opts: {
         const isOnlyMine = there === mine.before;
         setNote(key, { ...now, before: there, basedOn: result.basedOn });
         // Something else of it was changed there, which does not touch the note.
-        if (isOnlyMine && result.basedOn !== mine.basedOn) await send(key);
-        else setState(key, 'asks');
+        if (isOnlyMine && result.basedOn !== mine.basedOn) return send(key);
+        setState(key, 'asks');
       } else if (result.why === 'gone') {
         setNote(key, null);
       } else {
         setState(key, result.why === 'offline' ? 'offline' : { problem: result.message });
       }
+      return result.ok || result.why !== 'offline';
     },
     [save, setNote, setState],
   );
@@ -102,9 +106,14 @@ export function useLibraryNotes(opts: {
   /** One after the other, so that each builds on what the one before has saved. */
   const flushKey = useCallback(
     (key: string): Promise<void> => {
-      window.clearTimeout(timers.current.get(key));
-      timers.current.delete(key);
-      const next = (underway.current.get(key) ?? Promise.resolve()).then(() => send(key));
+      const wait = (ms: number) => {
+        window.clearTimeout(timers.current.get(key));
+        if (ms > 0) timers.current.set(key, window.setTimeout(() => void flushKey(key), ms));
+      };
+      wait(0);
+      const next = (underway.current.get(key) ?? Promise.resolve()).then(async () => {
+        if (!(await send(key))) wait(TRY_AGAIN_MS);
+      });
       underway.current.set(key, next);
       return next;
     },

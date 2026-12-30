@@ -73,6 +73,11 @@
   color: var(--accent-ink);
 }
 
+/* A question can be longer than one line */
+.composer-textarea {
+  field-sizing: content;
+}
+
 /* The sheet */
 dialog.library-sheet[open] {
   height: 92dvh;
@@ -272,10 +277,6 @@ dialog.library-sheet[open] {
 }
 
 @media (min-width: 900px) {
-  .ready-cards {
-    max-width: 640px;
-  }
-
   dialog.library-sheet {
     width: min(720px, 92vw);
   }
