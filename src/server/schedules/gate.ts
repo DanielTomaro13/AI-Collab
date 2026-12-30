@@ -131,6 +131,12 @@ export class StartGate {
     return connections.length > 0 ? { connections, tools } : {};
   }
 
+  isSignedOut(sessionId: string | null): boolean {
+    if (!sessionId) return false;
+    const session = this.deps.repo.getSession(sessionId);
+    return !session || session.revokedAt !== null || session.expiresAt <= this.deps.clock.now();
+  }
+
   /** Whether a run that nobody answered ended because of the connection. */
   async lostConnection(agent: ProviderId): Promise<boolean> {
     if (!this.usesInternet(agent)) return false;

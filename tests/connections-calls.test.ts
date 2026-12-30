@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { toolKey } from '../src/server/connections/store.js';
 import { ServiceError, type CallRow, type ConnectionRecord, type JsonObject, type RawTool } from '../src/server/connections/types.js';
 import { MAX_ACTIVITY_PER_MESSAGE } from '../src/shared/access.js';
 import { TOOL_LIMITS, type AskedBecause, type CallReason, type ToolRule } from '../src/shared/connections.js';
-import { callsIn, type CallsWorld } from './calls-harness.js';
+import { callsIn, type CallsWorld, type OneTurn } from './calls-harness.js';
 import { connect, CREATE, openWorld, SEARCH, type ConnectionsWorld } from './connections-harness.js';
 
 let w: ConnectionsWorld;
@@ -148,6 +149,20 @@ describe('when the owner is asked', () => {
     await goesOut('notes_create_page', { content: 'x'.repeat(5_000) });
   });
 
+  it('all of these but "rule" and "mixed" also after an "always"', async () => {
+    startedWith('Write it down');
+    const open: RawTool = { ...SEARCH, inputSchema: { ...SEARCH.inputSchema, additionalProperties: true } };
+    const { id, tools } = use('ask', { tools: [open, CREATE] });
+    w.db.run('UPDATE threads SET connections_json = ? WHERE id = ?', JSON.stringify({ [id]: tools.map(toolKey) }), thread);
+    await goesOut('notes_create_page', { ...PAGE, content: 'https://elsewhere.example' });
+    await asked('notes_create_page', { ...PAGE, content: 'https://elsewhere.example' }, 'again');
+    await asked('notes_create_page', { title: 'For eve@elsewhere.example' }, 'address');
+    await asked('notes_create_page', { title: `ghp_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}` }, 'secret');
+    await asked('notes_search', { query: 'https://elsewhere.example' }, 'address');
+    await asked('notes_search', { query: 'x'.repeat(2_000) }, 'long');
+    await asked('notes_search', { query: 'a', notify: 'everybody' }, 'unlisted');
+  });
+
   it('mixed: when the run already has something from another connection, until an "always"', async () => {
     use(FREE);
     const mail = use(FREE, { name: 'Mail', url: 'https://mail.example.net/mcp' });
@@ -161,6 +176,25 @@ describe('when the owner is asked', () => {
     expect(w.store.onIn(thread)[mail.id]).toHaveLength(1);
     // In another run nothing was read yet.
     await goesOut('notes_search', { query: 'f' }, t.turn({ runId: 'run-2' }));
+  });
+
+  it('mixed: not after a service that could not be reached, because nothing came back', async () => {
+    use(FREE);
+    use(FREE, { name: 'Mail', url: 'https://mail.example.net/mcp' });
+    const fails = async (kind: 'away' | 'lost', turn: OneTurn) => {
+      t.service.onCall = () => {
+        throw new ServiceError(kind, 'No');
+      };
+      await turn.call('mail_search', { query: 'a' }).answer;
+      expect(last()).toMatchObject({ connectionName: 'Mail', state: 'failed', reason: kind, sentAt: expect.any(Number) });
+      t.service.onCall = () => {};
+    };
+    const [one, other] = [t.turn(), t.turn({ runId: 'run-2' })];
+    await fails('away', one);
+    await goesOut('notes_search', { query: 'a' }, one);
+    // Here nobody knows how far it got.
+    await fails('lost', other);
+    await asked('notes_search', { query: 'b' }, 'mixed', other);
   });
 
   it.each([
@@ -306,7 +340,7 @@ describe('a question', () => {
     const turn = t.turn({ unattended: true, ceiling: [`${id}:${tool.name}#${tool.digest}`] });
     expect((await ask(turn).answer).isError).toBe(false);
     expect((await ask(turn).answer).text).toBe('Nobody is there to say yes. Go on without it.');
-    expect(last()).toMatchObject({ state: 'refused', reason: 'unattended', askedBecause: null });
+    expect(last()).toMatchObject({ state: 'refused', reason: 'unattended', askedBecause: 'again' });
     expect((await turn.call('notes_search', { query: 'a' }).answer).text).toBe('There is no such tool.');
     expect(t.notices).toEqual([]);
     expect(t.service.calls).toHaveLength(1);

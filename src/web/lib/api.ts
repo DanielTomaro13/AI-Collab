@@ -24,7 +24,7 @@ import type {
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
-import type { AnswerResult, ConnectionCode } from '../../shared/connections.js';
+import type { AnswerResult, ConnectionCode, TaskYes } from '../../shared/connections.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
@@ -49,6 +49,8 @@ export class ApiClientError extends Error {
   readonly problem?: LibraryCode | ConnectionCode;
   /** What became of an answer to an agent's question. */
   readonly result?: AnswerResult;
+  /** With the problem `needs_yes`: what the owner has to say yes to. */
+  readonly needsYes?: TaskYes;
 
   constructor(opts: {
     code: string;
@@ -62,6 +64,7 @@ export class ApiClientError extends Error {
     reason?: AccountProblem;
     problem?: LibraryCode | ConnectionCode;
     result?: AnswerResult;
+    needsYes?: TaskYes;
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -75,6 +78,7 @@ export class ApiClientError extends Error {
     this.reason = opts.reason;
     this.problem = opts.problem;
     this.result = opts.result;
+    this.needsYes = opts.needsYes;
   }
 }
 
@@ -153,7 +157,7 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const env = (body && typeof body === 'object' ? body : null) as
-      | (Partial<ApiErrorEnvelope> & { activeRunId?: string; message?: string; result?: AnswerResult })
+      | (Partial<ApiErrorEnvelope> & { activeRunId?: string; message?: string; result?: AnswerResult; needsYes?: TaskYes })
       | null;
     const errObj = env?.error;
     // The account of this device is not let in any more, for example after it was changed in Tailscale.
@@ -169,6 +173,7 @@ export async function apiFetch<T>(
       reason: errObj?.reason,
       problem: errObj?.problem,
       result: env?.result,
+      needsYes: env?.needsYes,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj

@@ -24,8 +24,8 @@ export const toolDigest = (tool: RawTool): string =>
 export const callDigest = (connectionId: string, tool: Pick<ConnectionTool, 'name' | 'digest'>, args: JsonObject): string =>
   digestOf([connectionId, tool.name, tool.digest, args]);
 
-/** What a yes to a scheduled task is for: exactly what it may use while nobody is there. */
-export const ceilingDigest = (ceiling: RunCeiling): string => digestOf(ceiling);
+/** What a yes to a scheduled task is for: exactly what it may use while nobody is there, and the folder that it reads. */
+export const ceilingDigest = (ceiling: RunCeiling, projectId: string | null): string => digestOf([ceiling, projectId]);
 
 /** Digits and the place of the point: the same for `10`, `10.0` and `1e1`. */
 function exactly(number: string): string {

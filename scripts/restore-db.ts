@@ -5,11 +5,14 @@ import { keepAttachmentsAfterRestore } from '../src/server/attachments.js';
 import { acquirePidLock, findRunningServer, releasePidLock } from '../src/server/boot.js';
 import { FileChanges } from '../src/server/changes/service.js';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
+import { ConnectionStore } from '../src/server/connections/store.js';
+import type { ConnectionRecord } from '../src/server/connections/types.js';
 import { backupDatabase, backupTimestamp, ensureBackupsDir } from '../src/server/db/backup.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import type { LibraryCode } from '../src/shared/library-words.js';
 import { nextTimes, type ScheduledTask } from '../src/shared/schedules.js';
+import { keepConnectionsLow } from './restored-connections.js';
 
 /** What was there before an older backup was restored. */
 const SAFETY_COPY = 'pre-restore-';
@@ -190,11 +193,13 @@ interface TasksNow {
   allPaused: boolean;
 }
 
+/** When a restore is taken back, the current database is the older one. */
+const isTakenBack = (sourcePath: string): boolean => path.basename(sourcePath).startsWith(SAFETY_COPY);
+
 const TASKS_ON = "SELECT id, task_json FROM scheduled_tasks WHERE state = 'on'";
 
-/** Null as well when a restore is taken back: the current database is the older one then. */
 const readTasksNow = (dbPath: string, sourcePath: string): TasksNow | null =>
-  path.basename(sourcePath).startsWith(SAFETY_COPY)
+  isTakenBack(sourcePath)
     ? null
     : askCurrent(dbPath, (live) => ({
         on: live.all<{ id: string }>(TASKS_ON).map(({ id }) => id),
@@ -245,6 +250,9 @@ function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: numbe
     ? []
     : ['Scheduled tasks are on again as they were when this backup was made. Look through them in the Library of the app.\n'];
 }
+
+const readConnectionsNow = (dbPath: string, sourcePath: string): ConnectionRecord[] | null =>
+  isTakenBack(sourcePath) ? null : askCurrent(dbPath, (live) => new ConnectionStore(live).list());
 
 const hasChanges = (client: DbClient): boolean => hasTable(client, 'change_sets');
 
@@ -401,6 +409,9 @@ async function main(): Promise<void> {
       const now = Date.now();
       keepWorkflowsStill(sourceClient, now);
       notes.push(...keepTasksPaused(sourceClient, readTasksNow(dbPath, sourcePath), now));
+      if (hasTable(sourceClient, 'connections')) {
+        notes.push(...keepConnectionsLow(sourceClient, config, readConnectionsNow(dbPath, sourcePath), now));
+      }
       keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {

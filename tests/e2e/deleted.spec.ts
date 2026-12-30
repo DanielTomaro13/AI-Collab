@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openList } from './list.js';
 import { copiesOnDevice, expectSavedOnDevice } from './saved.js';
 
 const box = (page: Page) => page.locator('.composer-textarea');
@@ -132,7 +133,7 @@ test('leaves no copy when the app is closed while there is still time for Undo',
   expect((await page.request.patch(`/api/threads/${id}`, { data: { title: 'All about newts' } })).status()).toBe(200);
   await expectSavedOnDevice(page);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open conversations' }).click();
+  await openList(page);
   const row = page.locator('.thread-item', { hasText: 'about newts' }).first();
   await row.getByRole('button', { name: 'Delete conversation' }).click();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();

@@ -20,6 +20,8 @@ export interface ProviderCapabilities {
   };
   /** What this transport can be allowed to use. Absent means chat only. */
   access?: { web: boolean; files: boolean; changes: boolean };
+  /** Whether it can use connections. Absent: this transport cannot. `too_old`: a newer version of the program could. */
+  connections?: 'yes' | 'too_old';
 }
 
 export interface ProviderAdapter {
@@ -37,7 +39,7 @@ Every `streamTurn(req)` async generator yields normalized events:
 - `{ type: 'init', provider, transport, model }` — emitted once the CLI/API identifies the active model.
 - `{ type: 'thinking_delta', text }` — optional incremental reasoning/thinking tokens.
 - `{ type: 'text_delta', text }` — incremental Markdown response tokens.
-- `{ type: 'activity', activity: { kind, outcome, detail? } }` — one finished tool call: a web search, or reading, listing or searching files. The engine adds `change_file` for suggested changes; no adapter reports it. `outcome` is `used`, `refused` or `failed`. `detail` holds the search words or a path relative to the project folder, never a full path.
+- `{ type: 'activity', activity: { kind, outcome, detail? } }` — one finished tool call: a web search, or reading, listing or searching files. The engine adds `change_file` for suggested changes and `connection`, with a `callId`, for a step in a connection; no adapter reports these. `outcome` is `used`, `refused` or `failed`. `detail` holds the search words or a path relative to the project folder, never a full path.
 - `{ type: 'citation', citation: { url, title? } }` — a web page the answer is based on.
 - `{ type: 'rate_limit', status: 'allowed' | 'limited', rateLimitType?, resetsAtMs?, message? }` — structured quota telemetry (never treat `status: 'allowed'` as an error!).
 - `{ type: 'usage', usage: { inputTokens?, outputTokens?, cachedTokens?, costUsd? } }` — token and cost accounting.
@@ -71,7 +73,7 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 5. **Detached Process Group Reaping (`-pgid`) & Caps:**
    - Spawns with `detached: true` and registers `{ pid, pgid, runId, provider, cmdBasename }` in SQLite `active_processes` for boot-time crash recovery.
    - Any output counts as progress for the stall timer, so tool use keeps a turn alive.
-   - Enforces `StringDecoder('utf8')` NDJSON framing, `2 MB` stdout (`24 MB` for turns with access, whose streams contain what the agent read) / `64 KB` stderr caps, an inactivity limit (`STALL_TIMEOUT_MS`, default 2 minutes; three times that for ChatGPT and Antigravity, whose programs print nothing while they think) and a generous limit for the whole answer (`WALL_TIMEOUT_MS`, default 15 minutes), and sends `SIGTERM` → `3s` grace → `SIGKILL` to `-pgid` (canceling the escalation timer on `exit` to avoid PID-reuse races).
+   - Enforces `StringDecoder('utf8')` NDJSON framing, `2 MB` stdout (`24 MB` for turns with access or with connections, whose streams contain what the agent read) / `64 KB` stderr caps, an inactivity limit (`STALL_TIMEOUT_MS`, default 2 minutes; three times that for ChatGPT and Antigravity, whose programs print nothing while they think) and a generous limit for the whole answer (`WALL_TIMEOUT_MS`, default 15 minutes; the time in which a step in a connection is open does not count for the first, and waiting for the owner's yes does not count for either), and sends `SIGTERM` → `3s` grace → `SIGKILL` to `-pgid` (canceling the escalation timer on `exit` to avoid PID-reuse races).
    - The turn ends when the CLI itself ends, even when a helper that it started still holds its output open. Helpers left in the process group are then stopped (`SIGTERM`, after 1 second `SIGKILL`), for every CLI and also after a normal end.
 6. **Per-Provider & Global Concurrency Semaphores:**
    - `MAX_CONCURRENT_PER_PROVIDER` (default `2`) prevents concurrent invocations of the same CLI from racing on macOS Keychain OAuth token refreshes; `MAX_CONCURRENT_CHILDREN` (default `6`) caps total active subprocesses.
@@ -105,15 +107,15 @@ An answer that stops at `MAX_OUTPUT_TOKENS` (default 32,000, thinking included) 
 
 ### What an agent may use (`AdapterTurnRequest.access`)
 
-| | Web search | Read project files | Suggest file changes |
-| :--- | :--- | :--- | :--- |
-| Claude | Yes | Yes | Yes |
-| Grok | Yes | Yes | Yes |
-| ChatGPT | Yes | No tool for it; gets texts where changes are on | Yes |
-| Antigravity | Yes | Yes | Yes |
-| Mock | Yes | Yes | Yes |
+| | Web search | Read project files | Suggest file changes | Connections, from version |
+| :--- | :--- | :--- | :--- | :--- |
+| Claude | Yes | Yes | Yes | 2.1.120 |
+| Grok | Yes | Yes | Yes | 1.0.116 |
+| ChatGPT | Yes | No tool for it; gets texts where changes are on | Yes | 0.180.0 |
+| Antigravity | Yes | Yes | Yes | 1.6.5 |
+| Mock | Yes | Yes | Yes | Yes |
 
-This is `capabilities.access` of each adapter. The owner's limits and the choices of a conversation can only take away from it. An API transport has no `access`.
+The first three are `capabilities.access` of each adapter, the last one is `capabilities.connections` ([below](#connections-adapterturnrequestgateway)). The owner's limits and the choices of a conversation can only take away from it. An API transport has no `access`.
 
 `access` is absent for a chat-only turn. Otherwise it holds `web: boolean`, `projectDir: string | null`, a canonical path, and `changes: boolean`; `text: true` stands for an agent that gets texts instead of a folder. The working directory stays the empty sandbox folder, so `withFolderNote()` in `tool-use.ts` adds the project path to the system prompt.
 
@@ -127,7 +129,7 @@ Claude Code and Grok also put a file into the prompt themselves when the text na
   - A folder whose name contains brackets, a comma, `*`, `?` or a backslash gets no access, because the name would change the meaning of a rule.
   - A file tool that does not report a full path ends the turn, because nothing shows that it stayed in the folder.
   - The rules in the settings file only use actions that `agy` knows: `command`, `unsandboxed`, `read_file`, `write_file`, `read_url`, `execute_url`, `download_url` and `mcp`. It skips others, so there is no rule for web search. A rule for a folder covers everything below it, and `*` only works on its own.
-  - `antigravity-guard.ts` covers what the rules cannot. `agy` runs `ai-collab-guard.cjs` before every tool call (`PreToolUse`). The script lets `finish` through, `search_web` when web search is on, and the file, list and search tools when every path they name exists inside the project folder, links followed, and does not hold secrets. It takes plain paths only, so an address that starts with `file:` is refused. It refuses everything else, including calls it cannot read, because `agy` would let a call through if the script failed.
+  - `antigravity-guard.ts` covers what the rules cannot. `agy` runs `ai-collab-guard.cjs` before every tool call (`PreToolUse`). The script lets `finish` through, `search_web` when web search is on, and the file, list and search tools when every path they name exists inside the project folder, links followed, and does not hold secrets. It takes plain paths only, so an address that starts with `file:` is refused. It refuses everything else, apart from the tools of a turn with connections, and also refuses calls it cannot read, because `agy` would let a call through if the script failed.
   - The hook is registered in `.agents/hooks.json` in an empty working folder, `antigravity-<hash>` in the sandbox folder, one per set of limits. Your own Antigravity settings are not changed. The Seatbelt profile keeps the script and the hook file closed for writing.
   - `agy` offers its model no tool that lists files unless it may run commands. `folder-list.ts` therefore adds the paths of up to 300 files to the system prompt of a turn with a folder, without secrets, links, hidden folders and folders such as `node_modules`.
   - `withoutFileMentions()` puts a space after an `@` in front of a path that exists, so the prompt never pulls in a file by itself.
@@ -153,6 +155,28 @@ An agent suggests changes as text in its answer, never with a tool, so an adapte
 
 How the blocks are placed, looked at, and written is in the [architecture guide](architecture.md#suggested-file-changes).
 
+### Connections (`AdapterTurnRequest.gateway`)
+
+An agent's program never reaches a service itself. For each turn with connections the engine opens the app's own gateway: an MCP server at `http://127.0.0.1:<random port>/mcp` with a key that ends with the turn (`src/server/connections/gateway.ts`). It offers exactly the tools of this turn, decides about every call, and waits in the call while the owner is asked. The [architecture guide](architecture.md#connections) has the rest.
+
+`gateway` of the request holds the port, the key and the names of the tools. An adapter does two things with it: it registers this one server under the name `collab`, and it opens the way to its tools while everything else stays closed. What all of them share is in `turn-gateway.ts`:
+
+- **From which version on** (`TOOLS_SINCE`). An older program refuses the settings and gives no answer at all, so it gets no gateway. A version that cannot be read counts as too old. `AdapterRegistry.learnVersions` asks the programs when it is not known yet.
+- **The key** never stands in the arguments of a program, because other programs can see them. It is in the variable `AI_COLLAB_GATEWAY_KEY`, for Antigravity in a file.
+- **No proxy:** `NO_PROXY` gets `127.0.0.1` and `localhost` in addition.
+- **Long calls:** the programs may wait an hour for a call. The limits of the app end a turn earlier: `heldMs()` and `ownerMs()` of the gateway say how much of the time a call was open and how much of it was the owner's (`clocks` in `process-runner.ts`).
+
+| | How the server is registered | What opens its tools |
+| :--- | :--- | :--- |
+| **Claude** | `--mcp-config` with `${AI_COLLAB_GATEWAY_KEY}` in place of the key, and `alwaysLoad`. `--strict-mcp-config` stays, so no other server is loaded | an allow rule for `mcp__collab` in `dontAsk` mode. `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` and `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0` keep a call from being left behind |
+| **Grok** | a third home, `data/grok-home/tools`, whose `config.toml` names the server, with the port and the key from the environment. `GROK_MANAGED_MCPS_ENABLED=0` and `GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED=0` leave out servers from an xAI account or a company | `--tools` with `search_tool` and `use_tool`, `--allow 'MCPTool(collab__*)'`, and a rule in the script that decides about every call |
+| **ChatGPT** | `-c mcp_servers.collab={…}` with `bearer_token_env_var` and `required=true`, so a turn without the gateway fails instead of answering without it | `default_tools_approval_mode="approve"`, because the app asks the owner itself, and `direct_only_tool_namespaces`, so that the model can call the tools directly |
+| **Antigravity** | a folder for this turn inside the sandbox folder, `antigravity-<random>`, with `.agents/plugins/ai-collab/mcp_config.json` (`0600`). `agy` fills in no variables, so the key stands there; the folder is removed after the turn | an allow rule for this server in the settings file, and the names of the tools in the script `ai-collab-guard-tools.cjs` |
+
+- **Too much for one program:** at most 60 tools are offered, with 200,000 bytes of descriptions, for Antigravity 55,000. What does not fit is named in a notice (`leftOut`). A long result comes in parts that the program takes over whole, and the tool `app_read_more` reads on.
+- **The paid API** gets no gateway. A turn that has already sent something to a service is never begun anew over the paid API, because the second try would not know of it (`mayBeginAnew` in `registry.ts`).
+- **Tested** in `tests/adapters-gateway.test.ts` with the command lines, and in `tests/real-gateway.test.ts` with the real programs against stand-ins for their models: each one sees exactly these tools, waits long enough for a call, and everything else stays closed. The mock calls the tools that a message names (`mock-tools.ts`).
+
 ### Why Claude Uses `stream-json` and NEVER `--bare` in Subscription Mode
 - **`--output-format stream-json --verbose --include-partial-messages`** emits true token-by-token `stream_event` deltas (both `text_delta` and `thinking_delta`), token usage, and structured `rate_limit_event` frames over NDJSON.
 - **Why `--bare` is intentionally NOT passed in OAuth/subscription mode:** In Claude Code CLI, `--bare` bypasses macOS Keychain / OAuth login loading and strictly requires `ANTHROPIC_API_KEY`. Instead, AI-Collab achieves zero-tool, zero-persistence isolation safely with `--no-session-persistence --no-chrome --disable-slash-commands --strict-mcp-config --setting-sources "" --tools ""`, preserving personal subscription OAuth while preventing any local project/MCP/session writes.
@@ -165,13 +189,14 @@ ChatGPT is the fourth subscription and is **optional**. Until the official [Code
 
 **Chat only.** Codex is a coding agent, and its read-only sandbox still lets the model run commands that read files. AI-Collab therefore takes the tools away instead:
 
-- `config.toml` switches off the shell, image viewing, apps, plugins, MCP, hooks, subagents, memories, browser and computer use, and the project instructions.
+- `config.toml` switches off the shell, image viewing, apps, plugins, hooks, subagents, memories, browser and computer use, and the project instructions.
 - `environments.toml` contains `include_local = false`, which leaves the CLI without a computer to work on. A patch or command the model asks for anyway is refused by the CLI, and shown as refused.
 - `HOME` points at the same private folder, because a `$name` in a message would otherwise load a skill from the owner's home folder.
 - `--strict-config` stops a CLI version that does not know one of these settings. The reply then fails with `SANDBOX_ERROR` instead of running with more access.
-- If a command, file change, or connected app shows up in the output in spite of all this, the adapter ends the process and the reply fails.
+- It names no MCP server. Only a turn with [connections](#connections-adapterturnrequestgateway) gets one, that of the app, on the command line.
+- If a command, a file change, or an app that is not from AI-Collab shows up in the output in spite of all this, the adapter ends the process and the reply fails.
 
-A few tools without access to the computer stay, because the CLI has no switch for them: a JavaScript calculator without files, network or modules, a clock, and a list of connected servers, which is empty.
+A few tools without access to the computer stay, because the CLI has no switch for them: a JavaScript calculator without files, network or modules, a clock, and a list of connected servers, which is empty or names only that of the app.
 
 **Web access** is the CLI's own web search in its `cached` mode. Answers come from OpenAI's index, so no address the model picks is opened from outside it. The CLI does not output its sources, so the links in the answer become the reply's sources.
 
@@ -266,6 +291,7 @@ Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
 - For CLI transports:
   - Resolve the binary with `resolveBinaryOnPath()` and verify that a turn without `access` has no tools.
   - Set `capabilities.access` only when the CLI can be limited to web search and one folder. Leave `changes` at `false` until the CLI has shown that it keeps to the [form for changes](#suggesting-file-changes-capabilitiesaccesschanges). Use `ToolLog` for its tool events and `SECRET_GLOBS` for its deny rules.
+  - `TOOLS_SINCE` in `turn-gateway.ts` names the first version that can use [connections](#connections-adapterturnrequestgateway). Take one with which `tests/real-gateway.test.ts` passed.
   - Canonicalize paths and wrap with `wrapWithSeatbelt()` (add any provider-specific read/write isolation directory to `resolveSiblingDenyDirs()` in `src/server/sandbox/seatbelt.ts`).
   - Pass prompts via `runNdjsonProcess({ prompt, ... })` (`stdin`, `shell: false`, scrubbed `env`) unless the CLI requires an argv form such as Antigravity `--print=<prompt>`.
 - For local/cloud HTTP APIs (e.g., Ollama on `http://127.0.0.1:11434` or OpenRouter):

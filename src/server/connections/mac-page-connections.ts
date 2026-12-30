@@ -12,7 +12,7 @@ import {
 } from './mac-page-views.js';
 import { checkAddress } from './safe-fetch.js';
 import { plainText } from './tools.js';
-import type { ConnectionKeys, ConnectionRecord, ConnectionTool, ToolChange } from './types.js';
+import { ServiceError, type ConnectionKeys, type ConnectionRecord, type ConnectionTool, type ToolChange } from './types.js';
 import { isUnfinished } from './words.js';
 
 const RULES: readonly string[] = ['off', 'ask', 'free'] satisfies ToolRule[];
@@ -156,17 +156,28 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
 
   // --- One connection ---
 
+  /** With `unreadable` nobody here can read them. The owner can still give new ones, or remove the connection. */
+  const keysFor = (id: string): ConnectionKeys & { unreadable?: string } => {
+    try {
+      return desk.keys.read(id);
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+      return { unreadable: error.message };
+    }
+  };
   const accessOf = ({ id, kind, target, service, problem }: ConnectionRecord): 'sign_in' | 'key' | 'none' => {
     if ('variables' in target) return target.variables.length > 0 ? 'key' : 'none';
-    const { signIn, headers, url } = desk.keys.read(id);
+    const { signIn, headers, url, unreadable } = keysFor(id);
     const how = KNOWN_SERVICES.find(({ key }) => key === service)?.how;
     if (!signIn && (headers || url || target.restInKeys || how === 'key')) return 'key';
-    return signIn || how === 'sign_in' || problem?.kind === 'sign_in' || kind !== 'web' ? 'sign_in' : 'none';
+    return signIn || unreadable || how === 'sign_in' || problem?.kind === 'sign_in' || kind !== 'web' ? 'sign_in' : 'none';
   };
 
   app.get('/c/:id', (c) => {
     const connection = connectionOf(c);
-    return desk.show(c, connectionSheet(base, connection, { access: accessOf(connection), note: desk.noteOf(c) }));
+    const { unreadable } = keysFor(connection.id);
+    const note = desk.noteOf(c) ?? (unreadable ? { words: unreadable } : null);
+    return desk.show(c, connectionSheet(base, connection, { access: accessOf(connection), note }));
   });
   app.post('/c/:id/look', (c) => {
     const { id, name } = connectionOf(c);
@@ -180,6 +191,7 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
   });
   app.post('/c/:id/sign-in', (c) => {
     const connection = connectionOf(c);
+    desk.keys.clearUnreadable(connection.id);
     return desk.work(c, `Asking ${connection.name} where to sign in`, 'This takes a few seconds.', (signal) =>
       connections.beginSignIn(connection, signal).catch((error: unknown) => ({ to: desk.pathWith(`/c/${connection.id}/sign-in`, { words: wordsOf(error) }) })),
     );
@@ -192,7 +204,7 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     const note = desk.noteOf(c);
     if ('variables' in target) return desk.show(c, newKeysSheet(base, connection, programKeys(target.variables), note));
     if (target.restInKeys) {
-      const isThere = desk.keys.read(id).url !== undefined;
+      const isThere = keysFor(id).url !== undefined;
       const whole: Field = { name: 'address', label: 'The whole address', type: 'password', required: !isThere, hint: `It begins with ${target.url}.${isThere ? ' Leave it empty to keep the one that you entered.' : ''}` };
       const beside: Field = { name: 'key', label: 'A key beside it', type: 'password', hint: html`Only when the service gave you one that is not in the address. It goes only to <strong>${new URL(target.url).host}</strong>.` };
       return desk.show(c, newKeysSheet(base, connection, [whole, beside], note));
@@ -219,6 +231,7 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     const connection = connectionOf(c);
     let next: ConnectionKeys;
     try {
+      desk.keys.clearUnreadable(connection.id);
       next = newKeys(connection, await typedIn(c));
     } catch (error) {
       return desk.go(c, `/c/${connection.id}/key`, { words: wordsOf(error) });

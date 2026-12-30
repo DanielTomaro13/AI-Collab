@@ -264,7 +264,9 @@ const TOOLS_MATERIAL_RULE =
 const TOOLS_LOOK_ONLY =
   'In this step you can only look things up. If something should be created, changed or sent, write it as a suggestion in your answer.';
 
-const TOOLS_UNATTENDED = 'Nobody is there to say yes now. Calls that need a yes are refused at once.';
+const TOOLS_UNATTENDED =
+  'Nobody is there to say yes now. Calls that need a yes are refused at once. ' +
+  'When the task needs a step for which you have no tool here, leave it out and say in your answer which one.';
 
 const TOOLS_DONE = 'Already done in this run, do not do it again:';
 

@@ -54,7 +54,7 @@ function main(): void {
     // Not when the database is of an older version.
     const hasTable = client.get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'connections'`);
     if (hasTable && client.get('SELECT 1 FROM connections')) {
-      process.stdout.write('The sign-ins of your connections are not in the backup. After going back to it, sign in again: npm run connections\n');
+      process.stdout.write('The sign-ins of your connections are not in the backup. On another Mac you have to sign in again: npm run connections\n');
     }
   } finally {
     client.close();

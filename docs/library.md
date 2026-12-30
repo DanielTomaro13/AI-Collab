@@ -9,11 +9,11 @@ The library holds texts that tell an agent how to work, so that you do not have 
 | **Workflow** | several steps, each done by its own agent | one message |
 | **Scheduled task** | a question that comes back by itself | until you pause it |
 
-None of them lets an agent use more than you have allowed in Settings.
+None of them lets an agent use more than you have allowed.
 
 **In the app:** open **Library** (beside **New conversation**), tap **Make your own**, and choose a kind. A name and two lines are enough. You can also open one that comes with the app and add two lines of your own, change every word, or make a copy.
 
-**As a file:** what comes with the app lies in [`library/`](../library). Add a file there when you want to change what everybody gets. `npm run build` copies the folder, and the app reads it when it starts. The rest of this page describes these files. A skill has the open `SKILL.md` form, so skills written for other programs look the same.
+**As a file:** what comes with the app lies in [`library/`](../library). Add a file there when you want to change what everybody gets. `npm run build` copies the folder, and the app reads it when it starts. The rest of this page describes these files. A skill has the open `SKILL.md` form, so skills written for other programs look the same. To use one of those, [take it over from its link](#from-somebody-else).
 
 ## A role
 
@@ -48,7 +48,7 @@ The lines between `---` are for the app, the text below them is for the agent. W
 | `description` | One sentence for the list, at most 120 characters |
 | `ask` | The grey text in the message box, at most 120 characters |
 | `example` | What somebody could type |
-| `needs`, `helps` | `[web]`, `[folder]` or both: does not work without it, or works better with it. The app says so and switches nothing on by itself |
+| `needs`, `helps` | `[web]`, `[folder]`, or a connection by its name, such as `[connection:linear]`: does not work without it, or works better with it. The app says so and switches nothing on by itself |
 | `prefer` | Agents, the best first: `[claude, chatgpt, antigravity, grok]`. Leave it out when you have not tried it |
 | `speed` | `fast` or `deep` |
 | `group` | `code` puts it under "For code projects" |
@@ -147,6 +147,25 @@ If the user wrote something below your last result, follow it. Nobody can answer
 | `remembers` | How many of its last results it reads, 0 to 5 |
 | `tell` | `always`, or `news`: then it keeps quiet when there is nothing new |
 | `workflow` | Name of a workflow that does the work, in place of a text. Its steps do not get the conversation; those without `sees` read the last results |
+
+**A connection** is chosen in the settings of the task, with [a yes in advance](../README.md#in-a-scheduled-task). The file can only say that the task needs one.
+
+## From somebody else
+
+`npm run connections` on the Mac opens a page. Under **Skills and plugins**, enter a link that begins with `https://` or the path of a folder, for example of a project on GitHub, of one skill in it, or of a plugin for Claude Code. The page shows every text before anything is taken over. The [README](../README.md#skills-and-plugins-from-somebody-else) has the steps.
+
+| In the project or plugin | What becomes of it |
+| --- | --- |
+| A folder with a `SKILL.md` | A skill. The texts beside it that it speaks of come along |
+| Files in `commands/` | Skills |
+| Files in `agents/` | Roles, when they say what they are for |
+| Services (`.mcp.json`) | Are listed. You connect each one yourself |
+| Hooks, scripts, and other programs | Are left out and never run |
+
+- **It has more room than your own texts:** 20,000 characters with the texts beside it. It goes along with each message for which you choose it, so a long one uses more of your plan.
+- **What it wants to use** counts as `helps`: the app says that it works better with web search, a folder, or a connection, and switches nothing on.
+- **A skill that starts programs** cannot do that here. The page says "may not work here".
+- **Its page in the library** says where it is from, which version it is, and what was left out. A newer version comes only when you press **Look for a newer one** on the Mac and take it. If you had changed the text yourself, your changes are replaced; the page says so first.
 
 ## What makes a text good
 

@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keysOf } from '../src/server/connections/keys.js';
 import { openMacPage } from '../src/server/connections/mac-page.js';
 import { TOOL_LIMITS } from '../src/shared/connections.js';
 import { Widen } from '../src/server/connections/store-widen.js';
+import { backupDatabase } from '../src/server/db/client.js';
 import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
+import { connect } from './connections-harness.js';
 import { openMac, send, Visitor, type MacWorld } from './mac-page-visitor.js';
 import { answerAt, notebook, STAND_IN_KEY, startStandInService, type StandInOptions, type StandInService } from './stand-in-service.js';
 
@@ -144,6 +146,22 @@ describe('the address of the page', () => {
     expect(mac.visitor.title).toBe('This page is closed');
     await mac.page.ended;
     await expect(send(mac.page.url)).rejects.toThrow();
+  });
+});
+
+describe('a backup that is restored while the page is open', () => {
+  it('ends the page, because what it shows and saves does not count any more', async () => {
+    const notes = connect(mac.db, { rules: 'free' });
+    const at = await mac.visitor.open(`${mac.page.url}c/${notes.id}`);
+    const { dbPath } = mac.config.paths;
+    // As `npm run db:restore` puts it there.
+    backupDatabase(mac.db.db, `${dbPath}.new`);
+    fs.renameSync(`${dbPath}.new`, dbPath);
+    await at.press('Switch off');
+    expect(at.title).toBe('This page is closed');
+    expect(at.text).toContain('Meanwhile a backup was restored');
+    expect(mac.store.get(notes.id)!.isOn).toBe(true);
+    await mac.page.ended;
   });
 });
 
@@ -434,6 +452,34 @@ describe('a key', () => {
       expect(keysOf(mac.config.dataDir).read(id)).toEqual({});
     } finally {
       await slow.close();
+    }
+  });
+
+  it('that nobody here can read is said, and a new one takes its place', async () => {
+    const at = await connectTo({ access: 'key' });
+    await at.press('Go on', { key: STAND_IN_KEY });
+    const { id } = only();
+    new Widen(mac.db).turnOn(id);
+    const file = path.join(mac.config.dataDir, 'connections', `${id}.json`);
+    const { readFileSync } = fs;
+    // As after a command was started with sudo. Whoever runs the tests may be allowed to read everything.
+    fs.chmodSync(file, 0);
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof readFileSync>) => {
+      if (args[0] === file && (fs.statSync(file, { throwIfNoEntry: false })?.mode ?? 0o600) % 0o1000 === 0) throw Object.assign(new Error('no'), { code: 'EACCES' });
+      return readFileSync(...args);
+    }) as typeof readFileSync);
+    try {
+      await at.open(`${mac.page.url}c/${id}`);
+      expect([at.title, at.note]).toEqual(['Notes', expect.stringContaining('belong to another user of this Mac')]);
+      expect(at.link('Remove')).toBeTruthy();
+      await at.press('Sign in again');
+      await at.press('Go on');
+      expect(at.title).toBe('Notes works with a key');
+      await at.press('Save', { key: STAND_IN_KEY });
+      expect([at.title, at.note]).toEqual(['Notes has 3 tools', '']);
+      expect(keys().headers).toEqual({ Authorization: `Bearer ${STAND_IN_KEY}` });
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 

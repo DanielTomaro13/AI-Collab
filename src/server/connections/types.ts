@@ -48,6 +48,8 @@ export interface CallRow {                  // the columns of tool_calls
   askedBecause: AskedBecause | null; decidedBy: 'owner' | 'rule' | null; decidedOn: string | null; reason: CallReason | null; words: string | null;
   resultText: string | null; resultChars: number | null;
   askedAt: number; untilAt: number | null; decidedAt: number | null; sentAt: number | null; endedAt: number | null;
+  /** With `unknown`: when the owner had looked what became of it. */
+  clearedAt: number | null;
 }
 export type NewCall = Pick<CallRow, 'id' | 'threadId' | 'runId' | 'messageId' | 'agentId' | 'connectionId' | 'connectionName' | 'tool' | 'title' | 'looks' | 'argsJson' | 'digest' | 'state' | 'askedAt'> & Partial<CallRow>;
 export type CallPatch = Partial<Omit<CallRow, 'id' | 'threadId' | 'argsJson' | 'digest' | 'state'>>;

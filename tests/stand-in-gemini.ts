@@ -37,6 +37,7 @@ export type Script = (tools: DeclaredTool[], told: string) => { name: string; ar
  */
 export async function startStandInGemini(marker: string) {
   let script: Script = () => null;
+  let says = (_told: string, _results: string[]): string => 'Finished.';
   let tools: DeclaredTool[] = [];
   let results: string[] = [];
   let told = '';
@@ -55,10 +56,10 @@ export async function startStandInGemini(marker: string) {
     }
     if (responses.length > 0) {
       results = responses.map((part) => JSON.stringify(part.functionResponse?.response ?? null));
-      return [{ text: 'Finished.' }];
+      return [{ text: says(told, results) }];
     }
     const call = script(tools, told);
-    if (!call || typeof call === 'string') return [{ text: call ?? 'Finished.' }];
+    if (!call || typeof call === 'string') return [{ text: call ?? says(told, []) }];
     return [{ functionCall: { name: call.name, args: call.args } }];
   };
 
@@ -88,8 +89,9 @@ export async function startStandInGemini(marker: string) {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     paths,
-    play(next: Script) {
+    play(next: Script, answer: typeof says = () => 'Finished.') {
       script = next;
+      says = answer;
       results = [];
     },
     get tools() {

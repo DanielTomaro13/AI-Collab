@@ -45,6 +45,9 @@ export type CallState = 'waiting' | 'allowed' | 'running' | 'done' | 'failed' | 
 export type CallReason =                                       // tool_calls.reason; the screen has one sentence for each
   | 'said_no' | 'nobody' | 'unattended' | 'switched_off' | 'tool_changed' | 'too_many' | 'too_big' | 'away' | 'sign_in'
   | 'too_slow' | 'lost' | 'service_error' | 'restarted' | 'program_gone';
+/** It went out to the service, and something may have come back, if only the words of a refusal. */
+export const mayHaveAnswered = ({ state, reason }: { state: CallState; reason?: CallReason | null }): boolean =>
+  state === 'done' || state === 'unknown' || (state === 'failed' && ['service_error', 'lost', 'too_slow'].includes(reason ?? ''));
 /** Why a call waits for a yes. `mixed`: this run already got something from another connection or from project files. */
 export type AskedBecause = 'rule' | 'secret' | 'again' | 'address' | 'long' | 'mixed' | 'unlisted';
 export interface ToolCallView {
@@ -52,6 +55,7 @@ export interface ToolCallView {
   connection: string; tool: string; title: string; looks: boolean; short: string;   // first text value, at most 80 characters
   state: CallState; because?: AskedBecause; reason?: CallReason; words?: string;    // words: of the service or of the owner's No
   decidedBy?: 'owner' | 'rule'; decidedOn?: string; doneBeforeAt?: number;
+  holdsTask?: boolean;                                         // a scheduled task leaves out the same change until the owner has looked
   askedAt: number; untilAt?: number; decidedAt?: number; endedAt?: number;
   question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[] };
 }                                                              // question: only while state = 'waiting'; addresses: with because = 'address'
@@ -71,6 +75,9 @@ export interface TaskYes {
   challenge: string | null;
   /** The connections with the titles of the tools that would run without asking. */
   uses: { name: string; looks: string[]; changes: string[] }[];
+  /** What else it reads. Something of all that can end up in a connection, because nobody is asked. */
+  web: boolean;
+  folder: string | null;
 }
 export type LowerBody = { isOn?: false; withoutAgents?: ProviderId[]; tools?: Record<string, 'off' | 'ask'> };
 

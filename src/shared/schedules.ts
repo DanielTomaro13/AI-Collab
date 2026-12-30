@@ -68,6 +68,8 @@ export interface ScheduledRun {
   seenAt: number | null;
   /** Steps in connections that needed the owner's yes, so they were not done. Missing: none. */
   leftOut?: number;
+  /** Steps in connections of which nobody knows whether they were done. The owner has not looked yet. Missing: none. */
+  unsure?: number;
 }
 
 /** What the screens show of one task. */

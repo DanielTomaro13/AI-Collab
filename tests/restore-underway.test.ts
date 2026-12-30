@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SchedulesOverview, ScheduleView } from '../src/shared/schedules.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { closeAll } from './engine-harness.js';
-import { NO_ENV_FILE } from './no-env-file.js';
+import { dbOf, newRoot, removeRoots, restore } from './restore-harness.js';
 import { BRIEFING, LESSON } from './schedule-harness.js';
 import { bootWorkflows, planOf, WRITE } from './workflow-harness.js';
 
@@ -16,27 +13,11 @@ type App = Awaited<ReturnType<typeof bootWorkflows>>;
 const DAY = 86_400_000;
 const WEB = { web: true, files: true, changes: false };
 const CEILING: Partial<Record<ProviderId, typeof WEB>> = { antigravity: WEB, claude: WEB, grok: WEB };
-const roots: string[] = [];
 
 afterEach(async () => {
   await closeAll();
-  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+  removeRoots();
 });
-
-function newRoot(): string {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-restore-')));
-  roots.push(root);
-  return root;
-}
-
-const dbOf = (root: string) => path.join(root, 'app/data/ai-collab.db');
-
-async function restore(root: string, copy: string): Promise<string> {
-  const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/restore-db.ts', '--from', copy, '--yes'], {
-    env: { ...NO_ENV_FILE, PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, PORT: '0', AI_COLLAB_DATA_DIR: path.dirname(dbOf(root)) },
-  });
-  return stdout;
-}
 
 async function save(app: App, id: string, task: object, on = true): Promise<ScheduleView> {
   const { status, body } = await app.api<{ task: ScheduleView }>(`/api/schedules/${id}`, 'PUT', { task, on, ceiling: CEILING });

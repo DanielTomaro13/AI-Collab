@@ -34,6 +34,8 @@ export function TaskList({ overview, onAnswer, onRefresh, onOpen, onToast }: Tas
     }
   };
   const toggle = async (view: ScheduleView) => {
+    // What it may do in its connections stands in its sheet, and takes a yes there.
+    if (view.state !== 'on' && view.task.connections) return onOpen(view);
     // A task that only failed to run is already on. Its row stays as it is while the Mac answers.
     const now = await switchTo(view, view.state !== 'on');
     if (now?.state === 'on') sayItIsOn(now, onToast);

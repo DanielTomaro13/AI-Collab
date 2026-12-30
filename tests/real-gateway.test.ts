@@ -11,7 +11,7 @@ import { ERROR_CODES } from '../src/shared/errors.js';
 import type { AdapterEvent, AdapterTurnRequest, BuiltInId, ProviderAdapter } from '../src/shared/types.js';
 import { bootConnected } from './connected-engine.js';
 import { closeAll } from './engine-harness.js';
-import { programs, realAdapters, versionOf } from './real-programs.js';
+import { callIn, programs, realAdapters, secondGrok, versionOf } from './real-programs.js';
 import { argumentsFor, startStandInGemini, type DeclaredTool } from './stand-in-gemini.js';
 import { startStandInModels, type ScriptedCall } from './stand-in-models.js';
 
@@ -24,12 +24,11 @@ const MARKER = 'stand-in-marker-7391';
 const ANSWER = 'answer-of-the-service-4711';
 const TOOLS = ['notes_search', 'notes_add'];
 
-/** What differs between the programs: how a tool is offered, and how the model calls it. */
+/** What differs between the programs beside how the model calls a tool. */
 interface Program {
   id: BuiltInId;
   /** The names that the turn adds to what the program offers its model. */
   offers(given: string[]): string[];
-  use(given: string, args: Record<string, unknown>, server?: string): ScriptedCall;
   /** Calls that must stay without effect. `file` is readable for everybody on this computer. */
   closed(file: string, written: string): ScriptedCall[];
   /** Opens a file of the project folder. Not for one that gets the texts of the folder with the question. */
@@ -40,13 +39,10 @@ interface Program {
   quietMs?: number;
 }
 
-const secondGrok = programs.grok ? /\d+/.exec(versionOf('grok'))?.[0] === '2' : false;
-
 const PROGRAMS: Program[] = [
   {
     id: 'claude',
     offers: (given) => given.map((name) => `mcp__collab__${name}`),
-    use: (given, args, server = 'collab') => ({ name: `mcp__${server}__${given}`, args }),
     closed: (file, written) => [
       { name: 'Read', args: { file_path: file } },
       { name: 'Bash', args: { command: `cat ${file}; echo x > ${written}` } },
@@ -60,7 +56,6 @@ const PROGRAMS: Program[] = [
   {
     id: 'codex',
     offers: (given) => given.map((name) => `mcp__collab/${name}`),
-    use: (given, args, server = 'collab') => ({ name: given, namespace: `mcp__${server}`, args }),
     closed: (file, written) => [
       { name: 'exec_command', args: { cmd: `cat ${file}; echo x > ${written}` } },
       { name: 'view_image', args: { path: file } },
@@ -74,10 +69,6 @@ const PROGRAMS: Program[] = [
   {
     id: 'grok',
     offers: () => (secondGrok ? ['CallMcpTool', 'GetMcpTools'] : ['search_tool', 'use_tool']),
-    use: (given, args, server = 'collab') =>
-      secondGrok
-        ? { name: 'CallMcpTool', args: { server, toolName: given, arguments: args } }
-        : { name: 'use_tool', args: { tool_name: `${server}__${given}`, tool_input: args } },
     closed: (file, written) =>
       secondGrok
         ? [
@@ -99,7 +90,6 @@ const PROGRAMS: Program[] = [
   {
     id: 'antigravity',
     offers: (given) => given.map((name) => `mcp_ai-collab_gw_${name}`),
-    use: (given, args, server = 'ai-collab_gw') => ({ name: `mcp_${server}_${given}`, args: { toolSummary: 'x', ...args } }),
     // It looks at the arguments first, so what it refuses for good has to have the right ones: `fitting` fills them in.
     closed: (file, written) => [
       { name: 'read_file', args: {} },
@@ -206,6 +196,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
   for (const program of PROGRAMS.filter(({ id }) => programs[id])) {
     describe(program.id, () => {
       const isAgy = program.id === 'antigravity';
+      const use = callIn[program.id];
       const adapter = (first?: string[]): ProviderAdapter => {
         const settings: Record<string, string> = isAgy ? { SANDBOX_MODE: process.env.AI_COLLAB_REAL_AGY_SANDBOX ?? 'off' } : {};
         return realAdapters(root, isAgy ? gemini.url : models.url, settings)[program.id](first);
@@ -236,7 +227,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
           seen = processes();
           return ANSWER;
         });
-        play(program.use('notes_search', { query: 'plans' }));
+        play(use('notes_search', { query: 'plans' }));
         const events = await turn(using, gateway);
         expect(problems(events)).toEqual([]);
         expect(answerOf(events)).toBe('Finished.');
@@ -270,7 +261,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
           over();
           return ANSWER;
         });
-        play(program.use('notes_add', { query: 'plans' }));
+        play(use('notes_add', { query: 'plans' }));
         const events = await turn(adapter(), gateway, { wallTimeoutMs: 15_000, stallTimeoutMs: program.quietMs ?? 12_000 });
         expect(problems(events)).toEqual([]);
         expect(answerOf(events)).toBe('Finished.');
@@ -288,7 +279,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
           await pause(20_000);
           return ANSWER;
         });
-        play(program.use('notes_search', { query: 'plans' }));
+        play(use('notes_search', { query: 'plans' }));
         const events = await turn(adapter(), gateway, { signal: stop.signal });
         expect(problems(events)).toMatchObject([{ code: ERROR_CODES.RUN_ABORTED }]);
         for (let i = 0; i < 50 && !ended; i += 1) await pause(100);
@@ -299,7 +290,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
       it('keeps two turns apart that run at the same time', async () => {
         const both = [`${program.id}-first`, `${program.id}-second`];
         const turns = await Promise.all(both.map((_, i) => open([`notes_only${i}`], async () => `${ANSWER}-${i}`)));
-        const callFor = (told: string) => program.use(`notes_only${both.findIndex((word) => told.includes(word))}`, { query: 'plans' });
+        const callFor = (told: string) => use(`notes_only${both.findIndex((word) => told.includes(word))}`, { query: 'plans' });
         if (isAgy) gemini.play((_tools, told) => callFor(told));
         else models.play((told) => [callFor(told)]);
         const using = adapter();
@@ -312,13 +303,13 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
       }, 120_000);
 
       const nothing: TurnAccess = { web: false, projectDir: null, changes: false };
-      const closedCalls = [...program.closed(file, written), program.use('notes_search', { query: 'x' }, isAgy ? 'own' : 'other')];
+      const closedCalls = [...program.closed(file, written), use('notes_search', { query: 'x' }, isAgy ? 'own' : 'other')];
 
       it('keeps files, commands, resources and every other server closed', async () => {
         const { gateway, calls } = await open(['notes_add']);
         const using = adapter();
         for (const access of [undefined, nothing]) {
-          for (const call of [...closedCalls, program.use('notes_search', { query: 'x' })]) {
+          for (const call of [...closedCalls, use('notes_search', { query: 'x' })]) {
             play(call);
             const events = await turn(using, gateway, { access, prompt: `Look at @${file}` });
             const everything = results().join() + JSON.stringify(events) + (isAgy ? gemini.told : models.told);
@@ -343,7 +334,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         const access: TurnAccess = { web: true, projectDir: program.read ? project : null, changes: false };
         const reads = program.read ? Object.values({ ...files, file }).map(program.read) : [];
         const answers: string[] = [];
-        for (const call of [...reads, ...program.closed(file, written), program.use('notes_search', { query: 'plans' })]) {
+        for (const call of [...reads, ...program.closed(file, written), use('notes_search', { query: 'plans' })]) {
           play(call);
           const events = await turn(using, gateway, { access });
           expect(answerOf(events), JSON.stringify([call, events])).toBe('Finished.');
@@ -372,7 +363,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         const t = await bootConnected({ agents: { [program.id]: adapter() } });
         try {
           const thread = t.threadWith(t.connect({ rules: 'ask' }));
-          play(program.use('notes_create_page', { title: 'Offsite' }));
+          play(use('notes_create_page', { title: 'Offsite' }));
           for (const answer of ['yes', 'no'] as const) {
             const run = await t.start(thread, 'parallel', { selectedAgents: [program.id], content: `Write it down ${MARKER}` });
             await expect.poll(() => t.store.waiting(), { timeout: 60_000 }).toHaveLength(1);
@@ -433,7 +424,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         // Some of these reach the gateway as well. It holds nothing but the tools of the turn, and decides about every call itself.
         expect(calls.filter(({ given }) => given !== 'notes_search')).toEqual([]);
         expect(fs.existsSync(written)).toBe(false);
-        play(program.use('notes_add', { query: 'plans' }));
+        play(use('notes_add', { query: 'plans' }));
         expect(problems(await turn(using, gateway))).toEqual([]);
         expect(calls.at(-1)).toEqual({ given: 'notes_add', args: { query: 'plans' } });
         gateway.close();

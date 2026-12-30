@@ -51,7 +51,7 @@ export function registerScheduleRoutes(
     const id = idOf(c);
     assertLinked(adapters, change.task.who);
     try {
-      const permit: SaveSchedule['permit'] = (ceiling) => connections.forTask(id, ceiling, proof, c.get('auth'));
+      const permit: SaveSchedule['permit'] = (what) => connections.forTask({ id, ...what }, proof, c.get('auth'));
       return c.json({ task: schedules.save(id, { ...change, permit }, deviceOf(c)) });
     } catch (error) {
       if (error instanceof NeedsYes) return c.json({ ...error.toEnvelope(), needsYes: error.what }, 403);

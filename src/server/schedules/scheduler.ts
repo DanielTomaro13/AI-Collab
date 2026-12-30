@@ -351,7 +351,7 @@ export class Scheduler implements Schedules {
     this.deps.repo.db.transaction(() => {
       const stored = this.store.task(line.taskId)!;
       // Another device than the one that switched it on may have asked for this time.
-      const isOnlyThisTime = hold.why === 'device_signed_out' && !this.isSignedOut(stored.onSessionId);
+      const isOnlyThisTime = hold.why === 'device_signed_out' && !this.gate.isSignedOut(stored.onSessionId);
       if (stored.state === 'on' && !isOnlyThisTime) this.pause(stored, hold);
       const waits = this.store.line(line.taskId, line.dueAt);
       if (waits?.state === 'waiting') this.endLine(waits, { state: 'missed', why: hold.why, about: hold.about ?? null });
@@ -530,12 +530,13 @@ export class Scheduler implements Schedules {
   private whatIsGone({ threadId, onSessionId }: StoredTask): LibraryCode | null {
     const thread = threadId ? this.deps.repo.getThread(threadId) : undefined;
     if (!thread || thread.archived) return 'conversation_gone';
-    return this.isSignedOut(onSessionId) ? 'device_signed_out' : null;
+    return this.gate.isSignedOut(onSessionId) ? 'device_signed_out' : null;
   }
 
-  /** Whoever has asked for this time, or has switched the task on. */
-  private isForSignedOut({ onSessionId }: StoredTask, { byHand, askedBy }: Line): boolean {
-    return this.isSignedOut(byHand ? askedBy : onSessionId);
+  /** Whoever has asked for this time, or has switched the task on. The yes to connections ends with the latter in any case. */
+  private isForSignedOut({ onSessionId, task }: StoredTask, { byHand, askedBy }: Line): boolean {
+    const needsYes = task.connections !== undefined;
+    return (byHand && this.gate.isSignedOut(askedBy)) || ((!byHand || needsYes) && this.gate.isSignedOut(onSessionId));
   }
 
   /** What has begun for a device does not go on without it either. */
@@ -548,12 +549,6 @@ export class Scheduler implements Schedules {
 
   private whyStopped(line: Line): LibraryCode {
     return this.isForSignedOut(this.store.task(line.taskId)!, line) ? 'device_signed_out' : 'stopped';
-  }
-
-  private isSignedOut(sessionId: string | null): boolean {
-    if (!sessionId) return false;
-    const session = this.deps.repo.getSession(sessionId);
-    return !session || session.revokedAt !== null || session.expiresAt <= this.deps.clock.now();
   }
 
   private pause(stored: StoredTask, { why, about }: Hold): void {

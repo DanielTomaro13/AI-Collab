@@ -64,6 +64,14 @@
   white-space: normal;
 }
 
+/* As low as with the keyboard: what is typed stays in view, and a long message scrolls with the buttons */
+@media (max-height: 480px) {
+  .schedule-sheet .sheet-footer {
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
+}
+
 .when-row {
   display: flex;
   flex-wrap: wrap;

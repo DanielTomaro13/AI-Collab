@@ -3182,6 +3182,12 @@ dialog.sheet-dialog.fullscreen-dialog {
   gap: 14px;
 }
 
+/* One step of a sheet waits while another one is on screen */
+.sheet-body[hidden],
+.sheet-footer[hidden] {
+  display: none;
+}
+
 /* A sheet that is full scrolls; its rows keep the height their text needs */
 .sheet-body > * {
   flex-shrink: 0;

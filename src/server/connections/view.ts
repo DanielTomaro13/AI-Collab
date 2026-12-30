@@ -1,5 +1,9 @@
 import { TOOL_LIMITS, type ConnectionView, type ToolCallDetail, type ToolCallView } from '../../shared/connections.js';
+import type { Repository } from '../db/repo.js';
+import { addressesElsewhere, shownAddresses } from './addresses.js';
+import { runFactsOf } from './run-facts.js';
 import { shownArgs } from './shown.js';
+import type { ConnectionStore } from './store.js';
 import { oneLine } from './tools.js';
 import type { CallRow, ConnectionRecord } from './types.js';
 
@@ -27,6 +31,22 @@ export interface CallViews {
   challengesOf(call: CallRow): { once: string; always: string } | null;
   /** Where it would go, when the owner is asked because of an address. */
   addressesIn(call: CallRow): string[];
+  /** Whether a scheduled task leaves out the same change until the owner has looked what became of this one. */
+  holdsTask(call: CallRow): boolean;
+}
+
+/** What the owner reads about the steps of a conversation, in the app and on the page of the Mac. */
+export function factsOfCalls(threadId: string, repo: Repository, store: ConnectionStore): Omit<CallViews, 'challengesOf'> {
+  const runs = runFactsOf(repo.db);
+  return {
+    among: store.callsOf(threadId),
+    webIn: (messageId) => (repo.getMessage(messageId)?.activity ?? []).filter(({ kind, outcome }) => kind === 'web_search' && outcome === 'used').length,
+    addressesIn({ connectionId, argsJson, looks, runId }) {
+      const connection = store.get(connectionId);
+      return connection ? shownAddresses(addressesElsewhere(JSON.parse(argsJson), { looks, connection, ownWords: runs.ownWords(runId) })) : [];
+    },
+    holdsTask: (call) => store.holdsTask(call),
+  };
 }
 
 /** When exactly this change was made before, or may have been. */
@@ -40,13 +60,13 @@ function doneBefore(call: CallRow, among: readonly CallRow[]): number | undefine
 const present = <T extends object>(fields: T): { [K in keyof T]?: NonNullable<T[K]> } =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined)) as { [K in keyof T]?: NonNullable<T[K]> };
 
-export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesIn }: CallViews): ToolCallView {
+export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesIn, holdsTask }: CallViews): ToolCallView {
   const { id, runId, messageId, agentId, connectionName, tool, title, looks, argsJson, digest, state, askedAt } = call;
   return {
     id, runId, messageId, agent: agentId, connection: connectionName, tool, title, looks, short: shortOf(argsJson), state, askedAt,
     ...present({
       because: call.askedBecause, reason: call.reason, words: call.words, decidedBy: call.decidedBy, decidedOn: call.decidedOn,
-      doneBeforeAt: doneBefore(call, among), untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
+      doneBeforeAt: doneBefore(call, among), holdsTask: holdsTask(call) || null, untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
       question: state !== 'waiting' ? null : {
         args: shownArgs(argsJson), webInTurn: webIn(messageId), digest, challenges: challengesOf(call),
         ...(call.askedBecause === 'address' ? { addresses: addressesIn(call) } : {}),

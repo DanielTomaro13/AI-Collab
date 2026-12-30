@@ -58,6 +58,11 @@ export const connectionsApi = {
     return resultOf(`${callAt(id)}/answer`, answer);
   },
 
+  /** The owner has looked what became of a step that may have been done. A scheduled task may do the same again. */
+  async looked(id: string): Promise<void> {
+    await apiFetch(`${callAt(id)}/looked`, { method: 'POST', body: '{}' });
+  },
+
   /** From then on this device may say yes. `code` are the six digits on the Mac. */
   async setYesKey(key: { code: string; credentialId: string; spki: string; alg: number }): Promise<void> {
     await apiFetch('/api/yes-key', { method: 'POST', body: JSON.stringify(key) });

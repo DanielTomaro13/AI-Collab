@@ -218,8 +218,16 @@ type ToolList = Awaited<ReturnType<ServiceClient['listTools']>>;
  * stays here. The name of a tool and what it takes are left as they are, because it could not be called without them.
  */
 function withoutKeys(opened: Promise<ServiceClient>, clean: (text: string) => string): Promise<ServiceClient> {
+  /** Without the keys nobody sees the words. That says nothing about what became of a call, so `kind` does. */
+  const cleanOr = (kind: ServiceError['kind'], text: string): string => {
+    try {
+      return clean(text);
+    } catch {
+      throw new ServiceError(kind, 'The app cannot read the keys of this connection, so it does not show the answer.');
+    }
+  };
   const cleaned = (error: unknown): never => {
-    throw error instanceof ServiceError ? new ServiceError(error.kind, clean(error.message)) : error;
+    throw error instanceof ServiceError ? new ServiceError(error.kind, cleanOr(error.kind, error.message)) : error;
   };
   const cleanList = (list: ToolList): ToolList => {
     const json = JSON.stringify(list);
@@ -231,7 +239,7 @@ function withoutKeys(opened: Promise<ServiceClient>, clean: (text: string) => st
   return opened.then(
     (client) => ({
       listTools: (signal) => client.listTools(signal).then(cleanList, cleaned),
-      call: (tool, args, o) => client.call(tool, args, o).then((result) => ({ ...result, text: clean(result.text) }), cleaned),
+      call: (tool, args, o) => client.call(tool, args, o).then((result) => ({ ...result, text: cleanOr('lost', result.text) }), cleaned),
       close: () => client.close(),
     }),
     cleaned,

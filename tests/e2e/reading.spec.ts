@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { RUN_ID, THREAD_ID, emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
+import { openList } from './list.js';
 
 const VERDICT = JSON.stringify({
   consensus: 'split',
@@ -283,7 +284,7 @@ test('another conversation opens at its latest question, wherever the last one w
   await expect(page.getByText('The second question in Shop')).toBeInViewport({ ratio: 1 });
   const feed = page.locator('main.feed-container');
   await feed.evaluate((el) => el.scrollTo(0, 200));
-  await page.getByRole('button', { name: 'Open conversations' }).click();
+  await openList(page);
   await page.getByRole('button', { name: /^Garden/ }).click();
   await expect(page.getByText('The second question in Garden')).toBeInViewport({ ratio: 1 });
 });

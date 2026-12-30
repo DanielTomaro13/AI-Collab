@@ -24,6 +24,7 @@ const TOO_SOON_MS = 600;
 const WHY_CHARS = 300;
 /** Closer to the end of a text than this counts as being there. */
 const NEAR_END_PX = 8;
+const LOOK_AGAIN_MS = 300;
 
 /**
  * Under an answer that waits: what the agent wants to do, for the owner to allow or refuse. A question that ended keeps
@@ -299,10 +300,12 @@ function useSeenToEnd(isOn: boolean, ...contents: DependencyList) {
       setIsSeen(wasSeen.current);
     };
     look();
-    // Any box that scrolls can move it.
+    // Any box that scrolls can move it, and so does what grows or shrinks above it, which nothing tells.
+    const again = window.setInterval(look, LOOK_AGAIN_MS);
     document.addEventListener('scroll', look, { capture: true, passive: true });
     window.addEventListener('resize', look);
     return () => {
+      window.clearInterval(again);
       document.removeEventListener('scroll', look, { capture: true });
       window.removeEventListener('resize', look);
     };

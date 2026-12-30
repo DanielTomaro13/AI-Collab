@@ -16,6 +16,8 @@ export interface ConnectionKeyFiles {
   /** With `ifRefreshToken` only while the file still holds that one. False: somebody else was faster. */
   write(id: string, keys: ConnectionKeys, ifRefreshToken?: string): boolean;
   remove(id: string): void;
+  /** Makes room for new keys where nobody here can read the old ones. */
+  clearUnreadable(id: string): void;
   /** Takes the connection's own keys out of a text, in every form in which a service may send them back. */
   scrub(id: string, text: string): string;
   /** Runs `work` while no other process of the app reads, renews and writes the keys of this connection. */
@@ -144,6 +146,12 @@ export function keysOf(dataDir: string): ConnectionKeyFiles {
       throw new ServiceError('sign_in', 'The keys of this connection belong to another user of this Mac, so the app cannot read them.');
     }
   };
+  const remove = (id: string): void => {
+    const file = path.basename(fileOf(folder, id, 'json'));
+    const names = fs.existsSync(folder) ? fs.readdirSync(folder) : [];
+    // Also what a crash left behind while the file was written.
+    for (const name of names.filter((n) => n.startsWith(file))) fs.rmSync(path.join(folder, name), { force: true });
+  };
   return {
     read,
     write(id, keys, ifRefreshToken) {
@@ -151,11 +159,14 @@ export function keysOf(dataDir: string): ConnectionKeyFiles {
       writePrivately(fileOf(folder, id, 'json'), `${JSON.stringify(keys, null, 2)}\n`);
       return true;
     },
-    remove(id) {
-      const file = path.basename(fileOf(folder, id, 'json'));
-      const names = fs.existsSync(folder) ? fs.readdirSync(folder) : [];
-      // Also what a crash left behind while the file was written.
-      for (const name of names.filter((n) => n.startsWith(file))) fs.rmSync(path.join(folder, name), { force: true });
+    remove,
+    clearUnreadable(id) {
+      try {
+        read(id);
+      } catch (error) {
+        if (!(error instanceof ServiceError)) throw error;
+        remove(id);
+      }
     },
     scrub: (id, text) => takeOut(secretsIn(read(id)), text),
     async alone(id, work) {

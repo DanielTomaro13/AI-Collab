@@ -98,7 +98,7 @@ describe('what will happen', () => {
     expect(says({ web: false, projectId: 'shop' })[2]).toBe('It may read the files in Recipe box. It cannot change files, send anything or use a paid API.');
     expect(says({ web: false })[2]).toBe('It cannot search the web, change files, send anything or use a paid API.');
     expect(says({ web: true, connections: ['notes'] })[2]).toBe(
-      'It may search the web and do in your connections what needs no yes from you. It cannot change files or use a paid API.',
+      'It may search the web and use what you have connected. It cannot change files or use a paid API.',
     );
     expect(says({ remembers: 0 })[4]).toBe('Each time starts fresh. It knows your question, your wishes and what you wrote below the last result.');
     const step = { title: 'Look', agents: 2, who: 'any' as const, reads: 'conversation' as const, text: 'Look.' };

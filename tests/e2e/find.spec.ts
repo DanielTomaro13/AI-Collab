@@ -12,6 +12,7 @@ import {
   teamConversation,
   type FakeConversation,
 } from './fakes.js';
+import { openList } from './list.js';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
 const field = (page: Page) => page.getByRole('searchbox', { name: 'Search your conversations' });
@@ -35,7 +36,6 @@ async function ask(page: Page, text: string): Promise<string> {
 /** A word that no other test and no earlier run has used, because they share one server. */
 const newWord = () => `w${Math.random().toString(36).replace(/[^a-z]/g, '').slice(0, 8)}`;
 
-const openList = (page: Page) => button(page, 'Open conversations').click();
 const openMenu = (page: Page) => page.locator('.top-bar-title').getByRole('button').click();
 
 /** The search of a conversation that only the test knows. */

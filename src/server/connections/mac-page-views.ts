@@ -72,7 +72,7 @@ ${questions > 0 ? html`<a class="note look" href="${base}/questions"><span>${cou
 ${connections.length === 0 ? nothingYet() : html`<ul class="rows">${connections.map((one) => connectionRow(base, one))}</ul>`}
 <p class="btns wide"><a class="btn main" href="${base}/new">Connect a service</a></p>
 <section class="part"><h2>More</h2><ul class="rows">
-  ${linkRow(`${base}/found`, 'Found on this Mac', 'Bring over what you already use in the apps of Claude, ChatGPT and Cursor.')}
+  ${linkRow(`${base}/found`, 'Found on this Mac', 'Bring over what you already use in Claude, Claude Code, Codex and Cursor.')}
   ${linkRow(`${base}/skills`, 'Skills and plugins', 'Instructions and roles that somebody else wrote for agents.')}
   ${linkRow(`${base}/phone`, 'Let a phone say yes', 'Answer the questions of your agents with Face ID, wherever you are.')}
 </ul></section>
@@ -261,7 +261,7 @@ export function toolsSheet(base: string, connection: Connection, { isFirst, star
     title: `Tools of ${name}`,
     body: html`${back(base, isFirst ? '/' : `/c/${id}`, isFirst ? 'Connections' : name)}
 <div class="head">${isFirst ? step(2) : ''}<h1>${name} has ${count(there.length, 'tool')}</h1>
-<p>${isFirst ? 'Every tool asks you first, until you say otherwise here.' : 'What agents may do with it, and what always asks you first.'}</p></div>
+<p>${isFirst ? 'Every tool asks you first, until you say otherwise here.' : 'What agents may do with it, and what asks you first.'}</p></div>
 ${noteBox(note)}
 ${tools.length >= TOOL_LIMITS.tools ? html`<p class="note">No more than ${TOOL_LIMITS.tools} tools are kept. If ${name} has others, they are not here.</p>` : ''}
 ${there.length === 0 ? html`<p class="note">There is nothing here that agents could use.</p>` : ''}
@@ -272,7 +272,7 @@ ${isFirst && usable.length > TOOL_LIMITS.hintAt ? html`<div class="note"><p>Thes
 ${gone.length > 0 ? html`<div class="card"><h2>No longer there</h2><p>${name} does not offer ${gone.length === 1 ? 'this tool' : 'these tools'} any more: ${joinNames(gone.map(({ title }) => title))}. When you save, ${gone.length === 1 ? 'it is' : 'they are'} taken off the list.</p>
 ${gone.map(({ digest }) => html`<input type="hidden" name="gone.${digest}" value="yes">`)}</div>` : ''}
 ${news.length > 0 ? group('Look at these first', newsInWords({ name, tools: news }) ?? '', news, () => null) : ''}
-${toFree.length > 0 ? html`<div class="part">${tick('freeAll', `Let ${toFree.length === 1 ? 'this one' : `these ${toFree.length}`} run without asking: ${joinNames(toFree.map(({ title }) => title))}`, false, 'They only look things up. It counts for those that are not off below.', true)}</div>` : ''}
+${toFree.length > 0 ? html`<div class="part">${tick('freeAll', `Let ${toFree.length === 1 ? 'this one' : `these ${toFree.length}`} run without asking: ${joinNames(toFree.map(({ title }) => title))}`, false, toFree.length === 1 ? 'It only looks things up. It counts unless it is off below.' : 'They only look things up. It counts for those that are not off below.', true)}</div>` : ''}
 ${usable.length > 0 ? html`<p class="quiet">${name} itself says which tools only look things up. The app cannot check it, so correct it here.</p>` : ''}
 ${group('Only look things up', '', looking, ruleOf)}
 ${group('Can change something', '', usable.filter((tool) => !tool.looks), ruleOf)}

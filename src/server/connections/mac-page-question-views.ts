@@ -1,5 +1,5 @@
 import { html } from 'hono/html';
-import { TOOL_LIMITS } from '../../shared/connections.js';
+import { mayHaveAnswered, TOOL_LIMITS, type ToolCallView } from '../../shared/connections.js';
 import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
 import { AGAIN, agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
 import { act, back, noteBox, type Note } from './mac-page-views.js';
@@ -34,43 +34,49 @@ ${questions.length > 0 ? html`<ul class="rows">${questions.map(({ call, where })
 }
 
 /** What was read for this answer already, and so could travel along. */
-function whatCouldGo(call: CallRow, among: readonly CallRow[]): string {
-  const others = among.filter((one) => one.runId === call.runId && one.state === 'done' && one.connectionId !== call.connectionId);
-  const own = others.filter((one) => one.agentId === call.agentId);
+function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
+  const others = all.filter((one) => one.runId === call.runId && mayHaveAnswered(one) && one.connection !== call.connection);
+  const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
-  if (from.length === 0) return `Files of your project were read for this answer. Part of them could go to ${call.connectionName} with this.`;
-  return `${nameOf(from[0]!)} has already read something in ${joinNames([...new Set(from.map((one) => one.connectionName))])}. Part of it could go to ${call.connectionName} with this.`;
+  if (from.length === 0) return `Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`;
+  const places = joinNames([...new Set(from.map((one) => one.connection))]);
+  return `${agentName(from[0]!.agent)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`;
+}
+
+function whereItGoes(addresses: readonly string[] = []): string {
+  if (addresses.length === 0) return 'It would send something to an address that is not from you. Look at it closely.';
+  const what = addresses.length === 1 ? 'an address that is' : 'addresses that are';
+  return `It would send something to ${what} not from you: ${joinNames([...addresses])}.`;
 }
 
 export interface QuestionFacts extends Question {
-  /** Every step of the conversation. */
-  among: readonly CallRow[];
-  /** How often the agent searched the web in this answer. */
-  webInTurn: number;
-  /** When exactly the same was done before. */
-  doneBeforeAt: number | null;
+  /** The same question as the app gets it, and every step of the conversation. */
+  view: ToolCallView;
+  all: readonly ToolCallView[];
   isRunning: boolean;
   note: Note | null;
 }
 
-/** What the owner should know before a yes, beside the values themselves. */
-function warningsOf({ call, among, webInTurn, doneBeforeAt }: QuestionFacts): string[] {
-  const name = call.connectionName;
-  const twin = among.find((one) => one.id !== call.id && one.state === 'waiting' && one.digest === call.digest);
-  const because = {
-    rule: '',
-    secret: 'The text contains something that looks like a password.',
-    again: `The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`,
-    address: 'It would send something to an address that is not from you. Look at it closely.',
-    long: 'This is a lot of text for looking something up.',
-    mixed: whatCouldGo(call, among),
-    unlisted: `${name} did not say what one of these fields does.`,
-  }[call.askedBecause ?? 'rule'];
+/**
+ * What the owner should know before a yes, beside the values themselves. The app says the same: `warningsOf` in
+ * src/web/lib/tool-calls.ts, and tests/mac-page-questions.test.ts compares them.
+ */
+function warningsOf({ view, all }: QuestionFacts): string[] {
+  const { agent, because, connection, doneBeforeAt, looks, question } = view;
+  const twin = all.find((one) => one.id !== view.id && one.question && one.question.digest === question?.digest);
+  const webInTurn = question?.webInTurn ?? 0;
   return [
-    ...(because ? [because] : []),
-    ...(webInTurn > 0 ? [`Before this, ${nameOf(call)} searched the web ${webInTurn === 1 ? 'once' : `${webInTurn} times`}.`] : []),
-    ...(twin ? [`${nameOf(twin)} asks for exactly the same in another question.`] : []),
-    ...(call.looks ? ['It is marked as only looking things up. AI-Collab cannot check that.'] : []),
+    ...(because === 'secret' ? ['The text contains something that looks like a password.'] : []),
+    ...(because === 'again' || doneBeforeAt
+      ? [`The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`]
+      : []),
+    ...(because === 'address' ? [whereItGoes(question?.addresses)] : []),
+    ...(because === 'long' ? ['This is a lot of text for looking something up.'] : []),
+    ...(because === 'mixed' ? [whatCouldGo(view, all)] : []),
+    ...(because === 'unlisted' ? [`${connection} did not say what one of these fields does.`] : []),
+    ...(webInTurn > 0 ? [`Before this, ${agentName(agent)} searched the web ${webInTurn === 1 ? 'once' : `${webInTurn} times`}.`] : []),
+    ...(twin ? [`${agentName(twin.agent)} asks for exactly the same in another question.`] : []),
+    ...(looks ? ['It is marked as only looking things up. AI-Collab cannot check that.'] : []),
   ];
 }
 
@@ -122,7 +128,7 @@ export function phoneSheet(base: string, { code, devices, note }: PhoneFacts): S
   return {
     title: 'May your phone say yes?',
     body: html`${back(base)}
-<div class="head"><h1>May your phone say yes?</h1><p>When an agent wants to change something, your phone asks you, and you answer with Face ID, Touch ID or its code. It can never connect a new service or free a tool: that stays on this Mac.</p></div>
+<div class="head"><h1>May your phone say yes?</h1><p>When an agent wants to change something, your phone asks you, and you answer with Face ID, Touch ID or its code. It can also let a tool run without asking, but only in one conversation. For all of them, and to connect a service, it takes this Mac.</p></div>
 ${noteBox(note)}
 ${code ? html`<div class="card"><p>Open <strong>Library &gt; Connections</strong> on your phone and enter this number there:</p><p class="code">${code.code.slice(0, 3)} ${code.code.slice(3)}</p>
 <p class="small">The number works until ${formatMoment(code.until)}, for one phone.</p></div><div class="btns wide">${act(`${base}/phone`, 'Another number')}<a class="btn" href="${base}/">Done</a></div>` : html`<div class="btns">${act(`${base}/phone`, 'Show me the number', 'main')}</div>`}
