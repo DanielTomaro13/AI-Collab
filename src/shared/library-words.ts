@@ -129,7 +129,7 @@ const PROBLEMS = {
   changed_elsewhere: {
     say: () => 'This was changed on another device a moment ago. Here is the newer version.',
   },
-  nobody_ready: { say: () => 'No agent is ready to answer.', because: 'no agent was ready', short: 'no agent ready' },
+  nobody_ready: { say: ({ agent }) => (agent ? `${agent} is not ready to answer.` : 'No agent is ready to answer.'), because: 'no agent was ready', short: 'no agent ready' },
   too_few_agents: {
     say: ({ title = 'This workflow', need = 'more agents', agent = 'one' }) => `${title} needs ${need}. Only ${agent} can answer now.`,
   },

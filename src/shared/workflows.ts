@@ -1,7 +1,7 @@
 import { LIBRARY_LIMITS } from './library.js';
 import { sayProblem, type LibraryCode } from './library-words.js';
 import type { ResultRef, RunCeiling, RunReads } from './run-extras.js';
-import type { ProviderId, QualityTier } from './types.js';
+import { isBuiltIn, type ProviderId, type QualityTier } from './types.js';
 import { HIGH_USAGE, type UsageOverview, type UsageWindow } from './usage.js';
 import { nameAgents } from './wording.js';
 
@@ -136,7 +136,7 @@ const agentsOf = (seats: readonly Seat[], step: number): ProviderId[] =>
   seats.filter((seat) => seat.step === step).map(({ agent }) => agent);
 
 function whoCan(who: Who, seats: readonly Seat[], ready: readonly ProviderId[]): readonly ProviderId[] {
-  if (typeof who === 'string') return who !== 'any' && ready.includes(who) ? [who] : ready;
+  if (typeof who === 'string') return who !== 'any' && (ready.includes(who) || !isBuiltIn(who)) ? [who] : ready;
   if ('same' in who) return agentsOf(seats, who.same);
   const authors = who.not.flatMap((step) => agentsOf(seats, step));
   const others = ready.filter((agent) => !authors.includes(agent));

@@ -62,6 +62,10 @@ describe('what the app says when something does not work', () => {
     expect(sayProblem('restored', { need: 'a connection' })).toBe('An older backup was restored. It uses a connection, so it waits for a new yes from you.');
   });
 
+  it('names the agent that a task waits for', () => {
+    expect(sayProblem('nobody_ready', { agent: 'Study' })).toBe('Study is not ready to answer.');
+  });
+
   it.each(LIBRARY_CODES)('%s', (code) => {
     const [facts, sentence] = SENTENCES[code];
     expect(sayProblem(code, facts)).toBe(sentence);

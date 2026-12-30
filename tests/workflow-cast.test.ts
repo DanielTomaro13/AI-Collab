@@ -41,6 +41,11 @@ describe('who does which step', () => {
     expect(say(steps, ready)).toBe(expected);
   });
 
+  it('shows a linked AI that a step names also while it is not ready, and not somebody else', () => {
+    const { seats } = castWorkflow([{ ...WRITE[0]!, who: 'own:study00001' }], THREE);
+    expect(seats.map(({ agent }) => agent)).toEqual(['own:study00001']);
+  });
+
   it('is empty when nobody is ready', () => {
     expect(castWorkflow(WRITE, [])).toEqual({ seats: [], parts: [] });
   });
