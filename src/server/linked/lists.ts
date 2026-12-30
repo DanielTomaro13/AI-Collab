@@ -5,7 +5,8 @@ import { ServiceError, type JsonObject } from '../connections/types.js';
 import { askServer, type AskOptions } from './ask.js';
 import { knownAi, type KnownAi } from './known-ais.js';
 import { newLinkedId } from './names.js';
-import { NEW_SETTINGS, type LinkedAi, type OpenLink, type Price } from './types.js';
+import { scrubKey } from './permit.js';
+import { NEW_SETTINGS, type LinkedAi, type OpenLink, type Permit, type Price } from './types.js';
 
 /* What a server says about its models. Every text from there is only shown, and a name goes back only to that server. */
 
@@ -38,7 +39,9 @@ export interface ModelList {
 
 /** Letters, digits and the signs that names of models have. Nothing that means something on a page or in a command. */
 const MODEL_NAME = /^[!-~]{1,200}$/;
-const isUsable = (name: string): boolean => MODEL_NAME.test(name) && !/[<>"'\\`]/.test(name);
+/** Not the key either: a name is kept in the database and shown on the phone. */
+export const isNameOfModel = (name: string, permit: Pick<Permit, 'key'> = {}): boolean =>
+  MODEL_NAME.test(name) && !/[<>"'\\`]/.test(name) && scrubKey(permit, name) === name;
 
 const numberIn = (value: unknown, most: number): number | null => {
   const number = typeof value === 'string' && value.trim() ? Number(value) : value;
@@ -120,7 +123,7 @@ function modelIn(entry: JsonObject, name: string): Model {
 }
 
 /** Reads the lists of every server that the app knows: `data`, `models`, or a list by itself. */
-export function readModels(answer: unknown): ModelList {
+export function readModels(answer: unknown, permit?: Pick<Permit, 'key'>): ModelList {
   const given = isObject(answer) ? (Array.isArray(answer.data) ? answer.data : answer.models) : answer;
   const list: ModelList = { models: [], elsewhere: 0, odd: 0 };
   const seen = new Set<string>();
@@ -129,7 +132,7 @@ export function readModels(answer: unknown): ModelList {
     if (!name || seen.has(name) || !isForTexts(entry)) continue;
     seen.add(name);
     if (isElsewhere(entry, name)) list.elsewhere += 1;
-    else if (!isUsable(name) || isPlaceOfFile(name)) list.odd += 1;
+    else if (!isNameOfModel(name, permit) || isPlaceOfFile(name)) list.odd += 1;
     else if (list.models.length < MAX_MODELS) list.models.push(modelIn(entry, name));
   }
   return list;
@@ -167,13 +170,13 @@ export async function modelsOf(link: OpenLink, signal: AbortSignal): Promise<Mod
   if (known.key === 'lm-studio') {
     // Here it also says how much room each model has, and what it can see. An older one does not know the address.
     const { status, body } = await askFor(link, known.facts!, { fromTop: true, signal });
-    if (isGood(status) && isObject(body)) return readModels(body);
+    if (isGood(status) && isObject(body)) return readModels(body, link.permit);
   }
   const { status, body } = await askFor(link, link.ai.speaks === 'ollama' ? '/api/tags' : known.list, { signal });
   if (status === 401 || status === 403) throw new ServiceError('sign_in', link.permit.key ? 'It did not take this key.' : 'It wants a key.');
   if (status >= 500 || status === 429) throw new ServiceError('away', `It answers, but only with an error (${status}).`);
   const looksLikeOne = isGood(status) && (Array.isArray(body) || (isObject(body) && (Array.isArray(body.data) || Array.isArray(body.models))));
-  return looksLikeOne ? readModels(body) : null;
+  return looksLikeOne ? readModels(body, link.permit) : null;
 }
 
 /** What only one model says about itself, once it was chosen. Never fails: then nothing is known. */
