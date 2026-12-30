@@ -29,6 +29,8 @@ const LEAST_PROJECT = 400;
 const TURNS_FULL = 0.8;
 const TURNS_KEPT = 0.5;
 const TURNS_SHARE_WITH_PROJECT = 0.5;
+/** What a reader asked for comes before everything that could as well be left out. */
+const ASKED_FOR_SHARE = 0.75;
 /** The room of a reader changes a little from turn to turn. Within one such step the window stays the same. */
 const ROOM_STEP = 500;
 /** With fewer tokens a piece of a text says too little to be worth its place. */
@@ -50,6 +52,8 @@ const CUT_NOTE = `Some of the texts here were too long to be passed on whole. ${
 export interface AroundQuestion {
   /** File texts of the project in at most so many tokens. Empty when they do not fit. */
   project?: (tokens: number) => string;
+  /** The same for texts without which it makes no sense to ask once more. */
+  askedFor?: (tokens: number) => string;
   /** Directly before the question. */
   before?: readonly string[];
   /** After everything else. */
@@ -211,20 +215,21 @@ export function fitIntoRoom(matter: ReadingMatter, room: number, around: AroundQ
   let fitted = build(matter, target, around);
   for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS; attempt += 1) {
     const over = tokensOf(fitted.prompt) - room;
-    if (over <= 0) return { ...fitted, fits: true };
+    if (over <= 0) break;
     // Not every part gives way when there is less room, so the others give more than what is missing.
     target -= over * 2;
     const next = build(matter, target, around);
     if (next.prompt === fitted.prompt) break;
     fitted = next;
   }
-  return { ...fitted, fits: tokensOf(fitted.prompt) <= room };
+  const { prompt, missed, hasAskedFor } = fitted;
+  return { prompt, missed, fits: hasAskedFor && tokensOf(prompt) <= room };
 }
 
 /** Whoever comes first gets what the later ones do not need, and always half of what is there. */
 const shareOf = (free: number, laterNeed: number): number => Math.max(free / 2, free - laterNeed);
 
-function build(matter: ReadingMatter, room: number, around: AroundQuestion): Omit<FittedPrompt, 'fits'> {
+function build(matter: ReadingMatter, room: number, around: AroundQuestion): Omit<FittedPrompt, 'fits'> & { hasAskedFor: boolean } {
   const { question, results, files } = matter;
   const { before = [], behind = [] } = around;
   const missed = new Set<Missed>();
@@ -234,6 +239,8 @@ function build(matter: ReadingMatter, room: number, around: AroundQuestion): Omi
     free = Math.max(0, free - sizeOf(sections));
     return sections;
   };
+  const askedFor = around.askedFor?.(Math.floor(free * ASKED_FOR_SHARE)) ?? '';
+  if (askedFor) take([askedFor]);
 
   const texts = [...results.map(({ text }) => text), ...matter.texts];
   const whole = matter.whole === undefined ? results.findIndex((one) => one.whole) : results.length + matter.whole;
@@ -277,10 +284,10 @@ function build(matter: ReadingMatter, room: number, around: AroundQuestion): Omi
 
   const sections = [
     ...[...sentNotes, ...sentFiles, ...turns],
-    ...[project, hasMark ? CUT_NOTE : '', ...before],
+    ...[project, hasMark ? CUT_NOTE : '', askedFor, ...before],
     question,
     ...[...ofResults, ...matter.before, ...ofTeam, ...matter.after, ...behind],
   ];
   const prompt = sections.map((section) => section.trim()).filter(Boolean).join(SECTION_SEPARATOR);
-  return { prompt, missed: [...missed] };
+  return { prompt, missed: [...missed], hasAskedFor: !around.askedFor || askedFor !== '' };
 }

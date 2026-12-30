@@ -190,7 +190,13 @@ const NO_ADVICE = 'agents cannot change this file. Leave it out.';
 export const canTryAgain = (failed: ReadonlyArray<{ why: FileReason }>): boolean =>
   failed.some(({ why }) => ADVICE[why] !== undefined);
 
-export const buildFollowUp: BuildFollowUp = ({ mark, asText, answer, failed, opens, read, maxChars }) => {
+export const buildFollowUp: BuildFollowUp = (o) => ({
+  projectText: textOfFollowUp(o),
+  shorterText: (maxChars) => textOfFollowUp({ ...o, maxChars: Math.min(maxChars, o.maxChars) }),
+  prompt: whatToDo(o.failed.length > 0, o.opens.length > 0, o.asText),
+});
+
+function textOfFollowUp({ mark, answer, failed, opens, read, maxChars }: Parameters<BuildFollowUp>[0]): string {
   const pack = new Pack(maxChars);
   if (failed.length > 0) {
     const why = failed.map((f) => `- ${f.path || 'a block without a path'}: ${ADVICE[f.why] ?? NO_ADVICE}`);
@@ -219,8 +225,8 @@ export const buildFollowUp: BuildFollowUp = ({ mark, asText, answer, failed, ope
     else send(path, (lines) => [[from - 1, Math.min(to, lines.length)]], from > 1);
   }
   if (refused.length > 0) pack.add('files that you cannot get', refused.join('\n').slice(0, 2000));
-  return { projectText: pack.text, prompt: whatToDo(failed.length > 0, opens.length > 0, asText) };
-};
+  return pack.text;
+}
 
 function whatToDo(failed: boolean, opened: boolean, asText: boolean): string {
   const redo =

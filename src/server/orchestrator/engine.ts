@@ -6323,7 +6323,8 @@ export class OrchestrationEngine {
             if (opts.fit && smallRoom !== null) {
               const around: AroundQuestion = {
                 ...(folderCopy ? { project: (tokens) => withinTokens(tokens, readFiles) } : {}),
-                before: [followUp?.projectText ?? '', turn?.rules ?? ''],
+                ...(followUp ? { askedFor: (tokens) => withinTokens(tokens, followUp!.shorterText) } : {}),
+                before: [turn?.rules ?? ''],
                 behind,
               };
               const small = this.fitToReader(opts, opts.fit, { systemPrompt, around }, smallRoom);

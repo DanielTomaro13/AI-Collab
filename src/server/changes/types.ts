@@ -178,6 +178,8 @@ export interface FollowUp {
   prompt: string;
   /** Takes the place of the first round's: the answer so far, what did not fit, and the current texts. */
   projectText: string;
+  /** The same for a reader who takes in less. */
+  shorterText(maxChars: number): string;
 }
 
 export interface ChangeResult {

@@ -1,9 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tokensOf } from '../src/server/linked/fit.js';
 import { titleFromQuestion } from '../src/server/orchestrator/thread-titles.js';
 import { readRunLinked } from '../src/shared/linked.js';
 import type { ProviderId, RunMode, RunRecord } from '../src/shared/types.js';
-import { bootChanges, change } from './changes-engine.js';
+import { ask, bootChanges, change } from './changes-engine.js';
 import { bootEngine, closeAll, fenced, section, teamPlan, type Call } from './engine-harness.js';
 import { CLOUD, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
 import { bootWorkflows, planOf as planOfSteps, WRITE } from './workflow-harness.js';
@@ -104,6 +106,30 @@ describe('changes to files in a team that nobody leads', () => {
     expect((await t.finish(run.id)).status).toBe('completed');
     return { t, run, cart: () => t.service.textOf(threadId, 'src/cart.js') };
   }
+
+  it('in a file that is longer than their room come after they have read as much of it as they can', async () => {
+    const long = Array.from({ length: 4_000 }, (_, i) => `export const v${i} = ${i};`).join('\n');
+    for (const first of ['asks', 'guesses']) {
+      const t = await bootChanges({ linked: [SHED], onlyLinked: true });
+      fs.writeFileSync(path.join(t.projectDir, 'src/long.js'), long);
+      t.limit(shed);
+      t.withoutTools(shed);
+      t.h.script = ({ prompt, ...call }) => {
+        const rules = { ...call, prompt, system: prompt };
+        if (t.calls.length > 1) return `Done.\n\n${change(rules, 'src/long.js', 'export const v1 = 1;', 'export const v1 = 7;')}`;
+        return first === 'asks' ? ask(rules, 'src/long.js') : change(rules, 'src/long.js', 'export let v1 = 1;', 'export const v1 = 7;');
+      };
+      const { id: threadId } = t.conversation();
+      const run = await t.start(threadId, 'parallel', { selectedAgents: [shed], content: 'Set v1 to 7, please.' });
+      expect((await t.finish(run.id)).status, first).toBe('completed');
+      const { system, prompt } = t.calls[1]!;
+      expect(prompt).toMatch(/lines 1 to \d+ of 4000 of src\/long\.js/);
+      expect(prompt).toContain('Set v1 to 7, please.');
+      expect(tokensOf(system) + tokensOf(prompt)).toBeLessThanOrEqual(8_192);
+      expect(t.service.textOf(threadId, 'src/long.js')).toContain('v1 = 7;');
+      await closeAll();
+    }
+  });
 
   it('that did not fit are asked for once more, and words that come again are shown once', async () => {
     for (const [again, shown] of [
