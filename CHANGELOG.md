@@ -13,9 +13,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What you notice first:** a new conversation begins with three suggestions and **See all 22**. The four ways of asking that stood there are now behind **Other ways to ask**, and as before behind **Auto**. A button **Library** stands beside **New conversation**.
 - **Off until you switch it on:** every scheduled task. Nothing runs by itself after the update.
 - **The same as before:** what an agent may use, your teams, and every message for which you choose nothing from the library.
-- **Good to know:** a scheduled task needs a Mac that is on and awake, and it pauses when the device that switched it on is signed out. Every device has to be connected again after 30 days. In the same browser its tasks then go on. See [the library](README.md#the-library) and [scheduled tasks](README.md#scheduled-tasks).
+- **Good to know:** a scheduled task needs a Mac that is on and awake, and it pauses when the device that switched it on is signed out. Every device has to be connected again after 30 days. In the same browser its tasks then go on; those with a connection wait for a new yes. See [the library](README.md#the-library) and [scheduled tasks](README.md#scheduled-tasks).
+
+**New as well: connections**
+- **What it is:** your agents can look things up in services that you use, such as Notion, Linear, or GitHub, and change something there after you said yes. Skills and plugins from other projects can go into your library.
+- **Nothing is connected** after the update, and your conversations work as before. `npm run connections` on the Mac is the only way to connect something.
+- **Good to know:** no service was tried with a real account yet. Figma, Vercel, and Canva do not let AI-Collab in, and Google and Slack want you to have a developer account. See [connections](README.md#connections).
 
 ### Added
+
+Connections
+- **`npm run connections`** opens a page on the Mac: connect a service by signing in or with a key, connect a program from npm, bring over what Claude, Claude Code, Codex, and Cursor already use, and take over a skill or a plugin from a link. `-- list` shows what is connected, and `-- off <name>` or `-- off all` stops it.
+- **For each tool:** Off, Asks first, or Runs without asking. At first every tool asks. A tool that the service changes is off until you have looked at it.
+- **In a conversation** you switch a connection on with the button above the prompt. Every conversation begins without one.
+- **Your phone says yes** with Face ID, Touch ID, or the code of the device, to exactly what stands on the card: **Allow once**, **Always in this conversation**, or **No**. A line below the answer shows each step, with what was sent and what came back.
+- **A change is made once.** It is not repeated without asking you, also when the connection broke off in the middle and nobody knows whether it was done.
+- **Agents never see a key,** and they reach no service themselves. Sign-ins and keys stay in files on the Mac that only you can read, and are not in a backup.
+- **Programs** run in a sandbox of their own that is closed except for one folder, which they can only read, and the internet if you allow it. Steps of their installation never run.
+- **Library → Connections** on the phone shows everything and can only take away.
+- **A scheduled task** can use the tools that run without asking. Before you switch it on, the app says what it may look up and do, and you say yes to that. Everything else is left out, and the result says so. It can make the same change again each time it comes.
+- `npm run doctor` has a line for each connection. `TOOL_YES_TIMEOUT_MS` says how long an agent waits for a yes (10 minutes).
+- Needs Claude Code 2.1.120, Codex 0.180.0, Grok 1.0.116, or Antigravity 1.6.5, or newer. Paid APIs cannot use connections.
 
 The library
 - **22 ready-made things:** 8 roles, 5 skills, 3 workflows, and 6 scheduled tasks. Each shows an example of what you give and what you get, who does it, and what it needs.
@@ -29,7 +47,7 @@ The library
 Scheduled tasks
 - **Your Mac asks a question by itself**, every day, on weekdays, on some days, once a month, or once. **Do this regularly…** in the menu of a message makes a task of a question you have asked already.
 - Before you switch it on, **What will happen** says when it comes, how many questions a month it takes, and what it may do. **Try it once** shows a result at once.
-- It may search the web and read one project folder when you allow that. It never changes files, never sends anything, and never uses a paid API. Lowering a limit in Settings also counts for tasks; raising one does not.
+- It may search the web and read one project folder when you allow that. It can use connections when you have said yes to that in advance. It never changes files and never uses a paid API. Lowering a limit in Settings also counts for tasks; raising one does not.
 - All tasks together ask at most 30 questions in 24 hours, and an agent whose subscription is more than 85% used is left for you.
 - When the Mac was asleep, a task runs once it is awake again, as long as that is not too late. You choose how late. What was missed says why, with **Do it now**.
 - **Different next time…** keeps a wish for all later results.
@@ -119,6 +137,7 @@ On the Mac
 - A [live benchmark run](docs/benchmark-live-results.md) on 30 December 2026 used the real Claude, Antigravity, and Grok programs. The [earlier stand-in results](docs/benchmark-results.md) stay on their own page.
 
 For programs that use the API
+- The routes for connections: `/api/connections`, `/api/connections/use`, `/api/threads/:id/connections/:connection`, `/api/threads/:id/tool-calls`, `/api/tool-calls/:id`, and `/api/yes-key`; the event `tools.updated`; `connections` when a conversation is made; `needs_mac`, `too_many_tools`, `switch_on_again`, and `needs_yes` as `problem`; `proof` and `tryIt` when a scheduled task is saved, and `POST /api/tool-calls/:id/looked`.
 - The routes for the library, workflows, and scheduled tasks: `/api/library`, `/api/threads/:id/extras`, `/api/threads/:id/workflows`, `/api/workflows/:id`, and `/api/schedules`; the events `workflow.updated` and `schedule.updated`; `skills` when asking, and `role`, `keepSkill`, and `dropSkill` for a conversation; `problem` in some errors, with a short code for what is wrong.
 - `GET /api/workload`, `PUT /api/workload/share/:provider`, `POST /api/runs/:id/work-items/:itemId/assign`, `GET /api/usage`, and `GET /api/attachments/:id`; the routes for file changes, saved teams, messages for later, and the search; `POST /api/runs/:id/again` and `/plan/hold`; `accessEnded` in `/api/auth/status`; the error codes `MODEL_NO_ANSWER`, `CLI_MODEL_UNAVAILABLE`, `CHANGES_OUTDATED`, `CHANGES_CLOSED`, and `CHANGES_WAITING`. `deadlineMs` of a waiting plan can be `null`. See the [reference](docs/api-reference.md).
 

@@ -459,6 +459,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
             updatedThreads: result.updatedThreads,
           });
         }
+        new ConnectionStore(activeDb).forgetOldResults(Date.now());
       } catch (err) {
         logger.warn('periodic_run_event_prune_failed', {
           error: err instanceof Error ? err.message : String(err),

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RawTool } from '../src/server/connections/types.js';
 import type { ProviderId, RunMode } from '../src/shared/types.js';
 import { bootConnected, RAW, useTool, type ConnectedEngine } from './connected-engine.js';
@@ -453,6 +453,27 @@ describe('a team that waits for the owner', () => {
     const moved = t.events(run.id, 'team.subtask.reassigned').map(({ payload }) => (payload as { to: ProviderId }).to);
     expect(moved[0]).toBe('grok');
   });
+});
+
+it('forgets what a service sent back after 90 days, also when the app is never started anew', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const months = await bootConnected();
+  try {
+    const thread = months.threadWith(months.connect({ rules: FREE }));
+    const look = async (query: string) =>
+      months.finish((await months.start(thread, 'parallel', { selectedAgents: ['claude'], content: `[[tool notes_search {"query":"${query}"}]]` })).id);
+    await look('long ago');
+    const [old] = months.store.callsOf(thread);
+    months.server.repo.db.run('UPDATE tool_calls SET ended_at = ? WHERE id = ?', Date.now() - 91 * 86_400_000, old!.id);
+    await look('today');
+    expect(months.store.callsOf(thread).every(({ resultText }) => resultText !== null)).toBe(true);
+
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(months.store.callsOf(thread).map(({ resultText }) => resultText !== null)).toEqual([false, true]);
+  } finally {
+    vi.useRealTimers();
+    await months.service.close();
+  }
 });
 
 it('stays as it was for whoever has no connections', async () => {
