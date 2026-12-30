@@ -163,11 +163,28 @@ describe('thinking inside the text', () => {
   });
 
   it('is not what an answer says about the mark', () => {
-    for (const text of ['Close it with `</think>` and go on.', 'So:\n```\n<think>\n</think>\n```\nDone.', '<thinking> is another tag.', '<', '  Two spaces.']) {
-      expect(read(stream(text, 2)), text).toMatchObject({ text, thinking: '' });
+    for (const text of [
+      'Close it with `</think>` and go on.',
+      'So:\n```\n<think>\n</think>\n```\nDone.',
+      'The marks <think> and </think> stand around what it thinks.',
+      '<thinking> is another tag.',
+      '<',
+      '  Two spaces.',
+    ]) {
+      for (const size of [1, 2, 200]) expect(read(stream(text, size)), text).toMatchObject({ text, thinking: '' });
     }
+    // Whoever thinks about the mark still ends with it.
+    const about = 'He asks about <think> and `</think>`.\n```\n```\n';
+    expect(read(stream(`${about}</think>\n\nBoth are marks.`, 3))).toMatchObject({ text: 'Both are marks.', thinking: about });
     const apart = said({ thinking: 'Hm.' }) + stream('Then comes\n</think>\nin the text.', 5);
     expect(read(apart)).toMatchObject({ text: 'Then comes\n</think>\nin the text.', thinking: 'Hm.' });
+  });
+
+  it('is looked for quickly in a long answer about the mark', () => {
+    const text = 'Write `</think>` here.\n'.repeat(60_000);
+    const began = performance.now();
+    expect(read(stream(text, 4_000)).text).toHaveLength(text.length);
+    expect(performance.now() - began).toBeLessThan(2_000);
   });
 
   it('that never ends leaves no answer', () => {

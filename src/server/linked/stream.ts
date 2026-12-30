@@ -121,10 +121,30 @@ export function errorIn(body: unknown): string | null {
 const OPENS = '<think>';
 const CLOSES = '</think>';
 
-/** Whether somebody writes about the mark at this place and does not use it. */
-function isQuoted(text: string, at: number): boolean {
-  const before = text.slice(0, at);
-  return /[`'"]$/.test(before) || (before.match(/^\s*```/gm)?.length ?? 0) % 2 === 1;
+const FENCE = /^[ \t]*```/;
+/** So much of both ends of a long line is enough to know what stands in it. */
+const LINE_END = 60;
+
+/** Whether somebody who writes a mark behind this text writes about it and does not use it. */
+class Mentions {
+  /** The line that is not complete yet. */
+  private line = '';
+  private isInCode = false;
+  /** Both marks in the middle of a sentence. */
+  private hasNamed = false;
+
+  add(text: string): void {
+    const lines = (this.line + text).split('\n');
+    this.hasNamed ||= lines.some((line) => line.slice(0, Math.max(0, line.indexOf(OPENS))).trim() !== '');
+    this.line = lines.pop()!;
+    for (const line of lines) if (FENCE.test(line)) this.isInCode = !this.isInCode;
+    if (this.line.length > 2 * LINE_END) this.line = `${this.line.slice(0, LINE_END)}${this.line.slice(-LINE_END)}`;
+  }
+
+  get isOne(): boolean {
+    if (/[`'"]$/.test(this.line) || this.isInCode !== FENCE.test(this.line)) return true;
+    return this.hasNamed && this.line.trim() !== '';
+  }
 }
 
 /** Parts thinking from the answer where a server leaves both in one text, however the text is cut into pieces. */
@@ -132,8 +152,8 @@ class ThinkingInText {
   private at: 'start' | 'inside' | 'behind' | 'text' = 'start';
   /** Not handed on yet, because a mark may have begun in it. */
   private held = '';
-  /** The text so far while a mark can still turn it into thinking. */
-  private sofar: string | null = '';
+  /** While a mark can still turn the text so far into thinking. */
+  private sofar: Mentions | null = new Mentions();
 
   /** `isBefore`: all text that came before this part was thinking. */
   push(more: string, isEnd = false): Array<AnswerPart & { isBefore?: true }> {
@@ -170,8 +190,8 @@ class ThinkingInText {
         const end = this.held.indexOf(CLOSES);
         const chars = end >= 0 ? end : this.held.length - (isEnd ? 0 : begunAtEnd(this.held, CLOSES));
         const text = take(chars);
-        this.sofar += text;
-        if (end >= 0 && !isQuoted(this.sofar, this.sofar.length)) {
+        this.sofar.add(text);
+        if (end >= 0 && !this.sofar.isOne) {
           parts.push({ kind: 'thinking', text, isBefore: true });
           take(CLOSES.length);
           this.at = 'behind';
@@ -180,7 +200,7 @@ class ThinkingInText {
         parts.push({ kind: 'text', text });
         if (end < 0) return parts;
         const mark = take(CLOSES.length);
-        this.sofar += mark;
+        this.sofar.add(mark);
         parts.push({ kind: 'text', text: mark });
       }
     }
