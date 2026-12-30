@@ -229,7 +229,7 @@ describe('what the macOS sandbox closes for every CLI', () => {
 
   it('keeps the files that limit a CLI closed for writing', () => {
     const grok = paramsFor('grok');
-    for (const name of ['config.toml', 'access/config.toml', 'access/guard.cjs']) {
+    for (const name of ['config.toml', 'access/config.toml', 'access/guard.cjs', 'tools/config.toml', 'tools/guard.cjs']) {
       expect(canWrite(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(false);
       expect(canRead(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(true);
     }
@@ -242,15 +242,19 @@ describe('what the macOS sandbox closes for every CLI', () => {
     for (const name of ['auth.json', 'state_5.sqlite', 'log/x']) {
       expect(canWrite(`${WRITE_DIRS.codex}/${name}`, codex), name).toBe(true);
     }
-    expect(canWrite(`${WRITE_DIRS.grok}/access/sessions/x`, grok)).toBe(true);
+    for (const folder of ['access', 'tools']) expect(canWrite(`${WRITE_DIRS.grok}/${folder}/sessions/x`, grok)).toBe(true);
     const agy = paramsFor('antigravity');
     const workspace = `${agy.SANDBOX_DIR}/antigravity-0a1b2c3d4e5f`;
+    const turnFolder = `${agy.SANDBOX_DIR}/antigravity-0a1b2c3d4e5f6a7b`;
     for (const file of [
       `${WRITE_DIRS.antigravity}/ai-collab-limits-0a1b2c3d4e5f.json`,
       `${WRITE_DIRS.antigravity}/ai-collab-guard.cjs`,
+      `${WRITE_DIRS.antigravity}/ai-collab-guard-tools.cjs`,
       workspace,
       `${workspace}/.agents`,
       `${workspace}/.agents/hooks.json`,
+      `${turnFolder}/.agents/hooks.json`,
+      `${turnFolder}/.agents/plugins/ai-collab/mcp_config.json`,
     ]) {
       expect(canWrite(file, agy), file).toBe(false);
       expect(canRead(file, agy), file).toBe(true);

@@ -277,9 +277,11 @@
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/environments.toml"))
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/config.toml"))
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/guard.cjs"))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/tools/config.toml"))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/tools/guard.cjs"))
   (require-all
     (subpath (param "PROVIDER_WRITE_DIR"))
-    (regex #"/ai-collab-(limits-[0-9a-f]+\.json|guard\.cjs)$"))
+    (regex #"/ai-collab-(limits-[0-9a-f]+\.json|guard(-tools)?\.cjs)$"))
   (require-all
     (subpath (param "SANDBOX_DIR"))
     (regex #"/antigravity-[0-9a-f]+(/\.agents(/.*)?)?$")))

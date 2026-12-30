@@ -868,6 +868,8 @@ export class OrchestrationEngine {
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
   private readonly threadDeletions = new Map<string, Promise<boolean>>();
   private readonly decisionsInProgress = new Set<string>();
+  /** The runs and agents for which the owner knows that tools were left out. */
+  private readonly toldLeftOut = new Set<string>();
   private readonly folderLooks = new FolderLooks((folder) => lookAtFolder(folder, this.config));
   private shuttingDown = false;
 
@@ -6832,7 +6834,7 @@ export class OrchestrationEngine {
     const { threadId, runId, agentId: agent, message } = turn;
     const unattended = extras?.unattended === true;
     try {
-      return await this.connections.open({
+      const gateway = await this.connections.open({
         threadId,
         runId,
         messageId: message.id,
@@ -6844,11 +6846,25 @@ export class OrchestrationEngine {
         ...(unattended ? { ceiling: extras.ceiling?.[agent]?.tools ?? [] } : {}),
         onActivity,
       });
+      if (gateway?.leftOut?.length) this.tellLeftOut(turn, gateway.leftOut);
+      return gateway;
     } catch (err) {
       this.logger.warn('connections_not_opened', { runId, error: err instanceof Error ? err.message : String(err) });
       this.tellNotConnected(turn);
       return null;
     }
+  }
+
+  /** Once for each agent of a run, also when it writes several times. */
+  private tellLeftOut({ runId, threadId, agentId }: RunRef & { agentId: ProviderId }, tools: readonly string[]): void {
+    const key = `${runId} ${agentId}`;
+    if (this.toldLeftOut.has(key)) return;
+    this.toldLeftOut.add(key);
+    const more = tools.length > 3 ? ` and ${tools.length - 3} more` : '';
+    this.publishNotice(
+      { runId, threadId },
+      `${PROVIDER_DISPLAY_NAMES[agentId]} cannot take all the tools of your connections at once. It does without ${tools.slice(0, 3).join('; ')}${more}. Switch off those that you do not need.`,
+    );
   }
 
   private tellNotConnected(turn: RunRef & { agentId: ProviderId }): void {

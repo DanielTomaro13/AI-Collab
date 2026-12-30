@@ -78,6 +78,8 @@ export type LowerBody = { isOn?: false; withoutAgents?: ProviderId[]; tools?: Re
 export interface TurnGateway {
   readonly port: number; readonly key: string;
   readonly tools: readonly { given: string; title: string }[];
+  /** Tools that were too much for this agent, with their connection: 'Notes, Create page'. */
+  readonly leftOut?: readonly string[];
   readonly facts: { services: string[]; mayAct: boolean; unattended: boolean; done: string[] };   // for prependTurnFacts
   /** Time so far with at least one open call. The quiet limit does not count it. */
   heldMs(): number;

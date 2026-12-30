@@ -6,7 +6,12 @@ import zlib from 'node:zlib';
 export interface ScriptedCall {
   name: string;
   args: unknown;
+  /** The group that the tool belongs to, for a program that offers tools in groups. */
+  namespace?: string;
 }
+
+/** What the "model" calls first. A function decides by what it was told, for turns that run side by side. */
+export type Calls = ScriptedCall | ScriptedCall[] | null | ((told: string) => ScriptedCall[]);
 
 type Json = Record<string, unknown>;
 
@@ -27,7 +32,7 @@ export const FOUND = { url: 'https://example.com/lts', says: 'Version 24 is curr
  * Both have the web searched in a request of its own, which offers nothing but the search.
  */
 export async function startStandInModels() {
-  let script: ScriptedCall[] = [];
+  let script: (told: string) => ScriptedCall[] = () => [];
   let answer = 'Finished.';
   let told: string[] = [];
   let results: string[] = [];
@@ -61,15 +66,23 @@ export async function startStandInModels() {
       const id = `call_${(count += 1)}`;
       /** Its place in the script, because programs may hand the results back in another order. */
       const place = (callId: unknown): number => Number(text(callId).split('_').at(-1));
-      const names = list(body.tools).map((tool) => text(((tool.function as Json | undefined) ?? tool).name ?? tool.type));
+      // Codex describes its tools beside the messages for some models.
+      const described = list(body.input).filter((item) => item.type === 'additional_tools').flatMap((item) => list(item.tools));
+      const names = [...list(body.tools), ...described].flatMap((tool) =>
+        tool.type === 'namespace'
+          ? list(tool.tools).map((inner) => `${text(tool.name)}/${text(inner.name)}`)
+          : [text(((tool.function as Json | undefined) ?? tool).name ?? tool.type)],
+      );
       /** The calls to make now, or none once their results are back. */
       const next = (back: Array<{ id: unknown; value: unknown }>): Array<ScriptedCall & { id: string }> => {
-        told.push(textsIn(body).join('\n'));
+        const now = textsIn(body).join('\n');
+        told.push(now);
         // Grok asks for a title of the conversation on the side.
         if (names.includes('session_title')) return [];
-        if (names.length > 0 || script.length > 0) offered = names;
+        const calls = script(now);
+        if (names.length > 0 || calls.length > 0) offered = names;
         if (back.length > 0) results = back.sort((a, b) => place(a.id) - place(b.id)).map(({ value }) => text(value));
-        return back.length === 0 ? script.map((call, i) => ({ ...call, id: `${id}_${i}` })) : [];
+        return back.length === 0 ? calls.map((call, i) => ({ ...call, id: `${id}_${i}` })) : [];
       };
 
       if (url.includes('/v1/messages') && !url.includes('count_tokens')) {
@@ -133,7 +146,7 @@ export async function startStandInModels() {
             ? calls.map((call) =>
                 typeof call.args === 'string'
                   ? { type: 'custom_tool_call', call_id: call.id, name: call.name, input: call.args }
-                  : { type: 'function_call', id: `fc_${call.id}`, call_id: call.id, name: call.name, arguments: JSON.stringify(call.args), status: 'completed' },
+                  : { type: 'function_call', id: `fc_${call.id}`, call_id: call.id, ...(call.namespace ? { namespace: call.namespace } : {}), name: call.name, arguments: JSON.stringify(call.args), status: 'completed' },
               )
             : [{ type: 'message', id: `msg_${count}`, role: 'assistant', status: 'completed', phase: 'final_answer', content: [{ type: 'output_text', text: answer, annotations: [] }] }];
         const usage = { input_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens: 3, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 8 };
@@ -162,8 +175,8 @@ export async function startStandInModels() {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     /** From now on: the tool calls that come first, and the answer after them. */
-    play(calls: ScriptedCall | ScriptedCall[] | null, says = 'Finished.') {
-      script = calls === null ? [] : [calls].flat();
+    play(calls: Calls, says = 'Finished.') {
+      script = typeof calls === 'function' ? calls : () => (calls === null ? [] : [calls].flat());
       answer = says;
       told = [];
       results = [];

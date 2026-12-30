@@ -40,6 +40,11 @@ export interface StreamWithControlOptions {
 
 export interface AdapterRegistryLike {
   getCapabilities(provider: ProviderId): ProviderCapabilities;
+  /**
+   * Finds out which versions the programs of these agents have, as far as `getCapabilities` does not know yet that
+   * they can use connections. To be awaited before a run with connections begins. It never takes long and never fails.
+   */
+  learnVersions?(providers: readonly ProviderId[]): Promise<void>;
   getConfiguredTransport(provider: ProviderId): TransportMode;
   hasApiFallback(provider: ProviderId): boolean;
   getHealth(provider: ProviderId, forceRefresh?: boolean): Promise<ProviderHealth>;

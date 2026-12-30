@@ -9,7 +9,7 @@ import type { MockFaultOptions } from './adapters/mock.js';
 import { AdapterRegistry } from './adapters/registry.js';
 import { ProviderSemaphore } from './adapters/semaphore.js';
 import { createUsageRecorder } from './adapters/usage.js';
-import type { ProviderAdapter, ProviderId } from '../shared/types.js';
+import { PROVIDER_IDS, type ProviderAdapter, type ProviderId } from '../shared/types.js';
 import { removeUnreferencedAttachments } from './attachments.js';
 import {
   acquirePidLock,
@@ -26,6 +26,7 @@ import { openServiceWith } from './connections/client.js';
 import { createConnections, type Connections } from './connections/index.js';
 import { keysOf } from './connections/keys.js';
 import { openProgram, stopPrograms } from './connections/program.js';
+import { ConnectionStore } from './connections/store.js';
 import { DbClient, checkpointWal } from './db/client.js';
 import { Repository } from './db/repo.js';
 import { HookRegistry } from './hooks/registry.js';
@@ -332,6 +333,8 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       },
     });
     connections.recover();
+    // Everything that starts now asks which agents can use them.
+    if (new ConnectionStore(db).usable().length > 0) await adapters.learnVersions(PROVIDER_IDS);
 
     // 10. Orchestration Engine
     const engine = new OrchestrationEngine({

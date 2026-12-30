@@ -13,16 +13,21 @@ const SLUG = /^[a-z][a-z0-9]{1,13}$/;
 const FIELD_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 /** Parts of a schema, before the parts it refers to have been put in place. More is never looked at. */
 const MAX_PARTS = 5_000;
+/** How deep the parts may lie in each other. Some programs read none of the tools when one lies deeper. */
+const MAX_DEPTH = 60;
 /** Hints for checking a value that all four programs know. Some leave out a tool with any other one. */
 const KNOWN_FORMATS = new Set(['date-time', 'date', 'time', 'duration', 'email', 'hostname', 'ipv4', 'ipv6', 'uri', 'uuid']);
 /** Texts of the service for the agents. */
 const TEXTS = new Set(['title', 'description']);
 /** Hold names of the service's own fields and not words of the schema. */
-const FIELD_MAPS = new Set(['properties', 'patternProperties', 'dependentSchemas']);
+const FIELD_MAPS = new Set(['properties', 'dependentSchemas']);
 const SCHEMAS = new Set(['items', 'prefixItems', 'contains', 'additionalProperties', 'propertyNames', 'anyOf', 'oneOf', 'allOf', 'not', 'if', 'then', 'else']);
-/** Say what a value has to be. Every other word is left out, because agents would read whatever stands behind it. */
+/**
+ * Say what a value has to be. Every other word is left out, because agents would read whatever stands behind it. A
+ * `pattern` as well: the programs read it in different ways, and one does not start with a pattern that it does not know.
+ */
 const VALUES = new Set([
-  'type', 'const', 'pattern', 'dependentRequired', 'nullable', 'uniqueItems', 'multipleOf',
+  'type', 'const', 'dependentRequired', 'nullable', 'uniqueItems', 'multipleOf',
   'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
   'minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties', 'minContains', 'maxContains',
 ]);
@@ -96,7 +101,10 @@ class Simplifier {
       const named = partAt(this.root, place);
       return { ...this.schema(named, [...within, place]), ...this.schema(beside, within) };
     }
-    return Object.fromEntries(Object.entries(part).flatMap(([word, value]) => {
+    const { patternProperties, ...words } = part;
+    // Which names these are can only be said with a pattern.
+    if (isObject(patternProperties)) words.additionalProperties = true;
+    return Object.fromEntries(Object.entries(words).flatMap(([word, value]) => {
       const simple = this.word(word, value, within);
       return simple === undefined ? [] : [[word, simple]];
     }));
@@ -137,10 +145,19 @@ function asOneForm(schema: JsonObject): JsonObject {
   return { ...rest, type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
 }
 
+const depthOf = (value: unknown): number =>
+  typeof value === 'object' && value !== null ? 1 + Math.max(0, ...Object.values(value).map(depthOf)) : 0;
+
+/** Half of a character is no text to some programs, and then they read none of the tools. */
+function assertWhole(name: string, value: unknown): unknown {
+  if (/\p{Cs}/u.test(name) || (typeof value === 'string' && /\p{Cs}/u.test(value))) throw new Unusable('It needs a text that agents cannot write.');
+  return value;
+}
+
 /** What agents read about the values of a tool. Throws `Unusable` when it cannot be put simply. */
 function simpleSchema(schema: JsonObject): JsonObject {
   const simple = asOneForm(new Simplifier(schema).schema(schema));
-  if (Buffer.byteLength(JSON.stringify(simple)) > TOOL_LIMITS.schemaBytes) throw tooLong();
+  if (Buffer.byteLength(JSON.stringify(simple, assertWhole)) > TOOL_LIMITS.schemaBytes || depthOf(simple) > MAX_DEPTH) throw tooLong();
   return simple;
 }
 

@@ -70,6 +70,7 @@ export class StartGate {
     if (!thread) return { hold: { why: 'conversation_gone' }, pauses: true };
     if (runner.isBusy(thread.id) || repo.getActiveRun(thread.id)) return waits('busy');
     if (await this.isStillOffline(this.onPlan(task), line)) return waits('offline');
+    if (task.connections) await this.deps.adapters.learnVersions?.(this.onPlan(task));
     const allowed = this.whoMay(task, thread, ceiling ?? {});
     if ('why' in allowed) return { hold: allowed, pauses: allowed.why !== 'nobody_ready' };
     const ready = await this.whoCan(allowed.who, line.anyway);

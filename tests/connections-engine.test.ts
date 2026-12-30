@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { RawTool } from '../src/server/connections/types.js';
 import type { ProviderId, RunMode } from '../src/shared/types.js';
-import { bootConnected, useTool, type ConnectedEngine } from './connected-engine.js';
+import { bootConnected, RAW, useTool, type ConnectedEngine } from './connected-engine.js';
 import { AGENTS, closeAll, fenced, review, teamPlan, type Call, type Phase } from './engine-harness.js';
 
 /** Real runs of every kind, with mock agents and a service that they can use. */
@@ -158,6 +159,19 @@ describe('one agent', () => {
     const run = await t.start(thread, 'parallel', { selectedAgents: ['grok'] });
     await t.finish(run.id);
     expect(notices(run.id)).toEqual(['Grok could not reach your connections and answered without them.']);
+  });
+
+  it('says once in a run which tools were too much for an agent', async () => {
+    const properties = Object.fromEntries(Array.from({ length: 10 }, (_, n) => [`f${n}`, { type: 'string', description: 'x'.repeat(200) }]));
+    const long = Array.from({ length: 30 }, (_, i): RawTool => ({ ...RAW[0]!, name: `get-${i}`, title: `Look ${i}`, inputSchema: { type: 'object', properties } }));
+    const thread = t.threadWith(t.connect({ rules: 'free', tools: long }));
+    const run = await t.start(thread, 'council', { selectedAgents: ['claude', 'antigravity'] });
+    await t.finish(run.id);
+    expect(t.calls.filter(({ agent }) => agent === 'antigravity').length).toBeGreaterThan(1);
+    const told = notices(run.id).filter((notice) => notice.includes('all the tools'));
+    expect(told).toEqual([
+      expect.stringMatching(/^Antigravity cannot take all the tools of your connections at once\. It does without Notes, Look \d+; Notes, Look \d+; Notes, Look \d+ and \d+ more\. Switch off those that you do not need\.$/),
+    ]);
   });
 
   it('gets no tools over the paid API', async () => {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskYes, ToolRule } from '../src/shared/connections.js';
 import { SCHEDULE_LIMITS, type ScheduledTask, type ScheduleView } from '../src/shared/schedules.js';
 import { bootConnected, RAW, useTool, type ConnectedEngine } from './connected-engine.js';
@@ -264,6 +264,17 @@ describe('a task that runs while nobody is there', () => {
     expect(await w.runs('missed')).toMatchObject({ state: 'paused', history: [{ why: 'not_allowed', about: { need: 'connection' } }] });
     expect(t.calls).toEqual([]);
     expect(t.service.calls).toEqual([]);
+  });
+
+  it('waits for the versions of the programs before it says that nobody can use its connection', async () => {
+    const w = await taskThat('Look');
+    const { adapters } = t.server;
+    const capabilitiesOf = adapters.getCapabilities.bind(adapters);
+    let isKnown = false;
+    vi.spyOn(adapters, 'getCapabilities').mockImplementation((agent) => ({ ...capabilitiesOf(agent), connections: isKnown ? 'yes' : 'too_old' }));
+    vi.spyOn(adapters, 'learnVersions').mockImplementation(async () => void (isKnown = true));
+    await w.runs('ready');
+    expect(toolsOf(t.calls[0]!)).toEqual(['notes_fetch', 'notes_search']);
   });
 
   it('is not connected again by trying it', async () => {

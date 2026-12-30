@@ -1,6 +1,7 @@
 import type { DbClient } from '../db/client.js';
 import { TurnCalls, type CallDeps } from './calls.js';
 import { GatewayServer } from './gateway.js';
+import { plainName } from './results.js';
 import { runFactsOf } from './run-facts.js';
 import { ConnectionStore } from './store.js';
 import { factsOf, READ_MORE, toolsOfTurn } from './turn-tools.js';
@@ -20,7 +21,7 @@ export function createConnections({ db, now = Date.now, ...deps }: ConnectionsDe
   const gateway = new GatewayServer();
   return {
     async open(turn) {
-      const { tools } = toolsOfTurn(turn, store);
+      const { tools, leftOut } = toolsOfTurn(turn, store);
       if (tools.length === 0) return null;
       const calls = new TurnCalls({ ...deps, store, runs, now }, turn, tools);
       const opened = await gateway.open({
@@ -33,7 +34,7 @@ export function createConnections({ db, now = Date.now, ...deps }: ConnectionsDe
         close();
         calls.close();
       };
-      return opened;
+      return Object.assign(opened, { leftOut: leftOut.map(({ title, connection }) => `${plainName(connection.name)}, ${plainName(title)}`) });
     },
     recover: () => store.recover(now()),
     stop: () => gateway.stop(),
