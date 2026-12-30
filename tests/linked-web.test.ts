@@ -493,6 +493,14 @@ describe('an answer', () => {
   });
 });
 
+it('one that was switched off or removed while it wrote is not asked with "what is still there"', () => {
+  const stopped = { errorCode: 'ACCESS_LOWERED', agentId: STUDY_ID } as MessageRecord;
+  expect(describeFailure('ACCESS_LOWERED', 'Study', true)).toBe('Study was stopped, because something was switched off or changed.');
+  expect(hintFor(stopped)).toBe('Tap Retry, or ask another agent.');
+  expect(describeFailure('ACCESS_LOWERED', 'Claude')).toContain('because something it was using was switched off');
+  expect(hintFor({ ...stopped, agentId: 'claude' })).toContain('Claude then uses only what is still there.');
+});
+
 describe('money, files and tasks', () => {
   const providers = () => mac(views([STUDY, GARAGE, CLOUD]));
 

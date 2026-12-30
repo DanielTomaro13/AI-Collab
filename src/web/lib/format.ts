@@ -1063,6 +1063,8 @@ export function describeFailure(code: string | null | undefined, name = 'The age
     case 'MODEL_NO_ANSWER':
       return `${name} stopped without an answer.`;
     case 'ACCESS_LOWERED':
+      // Of a linked AI it can be the AI itself that was switched off or removed.
+      if (isLinked) return `${name} was stopped, because something was switched off or changed.`;
       return `${name} was stopped, because something it was using was switched off or is not there any more.`;
     case 'CIRCUIT_OPEN':
     case 'PROVIDER_UNAVAILABLE':

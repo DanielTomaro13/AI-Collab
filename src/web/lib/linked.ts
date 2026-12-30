@@ -361,7 +361,7 @@ export const hasNoPrice = (
 export function hintFor({ errorCode, agentId }: Pick<MessageRecord, 'errorCode' | 'agentId'>, resetsAtMs?: number): string {
   const isLinked = agentId && !isBuiltIn(agentId);
   if (isLinked && errorCode === ERROR_CODES.CLI_TIMEOUT_WALL) return 'Try again. It goes on where it stopped.';
-  if (isLinked && errorCode === ERROR_CODES.CLI_TIMEOUT_STALL) return 'Tap Retry, or ask another agent.';
+  if (isLinked && (errorCode === ERROR_CODES.CLI_TIMEOUT_STALL || errorCode === ERROR_CODES.ACCESS_LOWERED)) return 'Tap Retry, or ask another agent.';
   return getActionHint(errorCode ?? ERROR_CODES.INTERNAL_ERROR, agentId ?? undefined, resetsAtMs);
 }
 
