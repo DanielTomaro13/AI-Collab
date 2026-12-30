@@ -119,16 +119,36 @@ export function withFinishedWork(text: string, from: AnswerMaterial): string {
     .join('\n\n');
 }
 
-const CONTRIBUTIONS = /^ {0,3}(?:#{1,6}\s+)?[*_]{0,3}What each agent contributed\b/im;
+const CONTRIBUTIONS = /^ {0,3}(#{0,6})\s*[*_]{0,3}What each agent contributed\b/i;
+const HEADING = /^ {0,3}(#{1,6})\s/;
+/** What a small writer puts above the work, and nothing that could be the work. */
+const USUAL_TITLE = /^(?:(?:the|our|team|final|finished|complete|merged|unified|whole|answer|deliverable|result|response|version|work)\b\W*)+$/i;
+
+const LONGEST_TITLE = 200;
+const wordsOfLine = (line: string): string => line.trim().slice(0, LONGEST_TITLE).replace(/^[\s#*_"'-]+|[\s*_"']+$/g, '');
+
+/** `# Final answer` and `**The answer:**`, but not `**Yes**` and no title that the team was asked to find. */
+function isTitle(line: string, parts: ReadonlySet<string>): boolean {
+  if (line.trim().length > LONGEST_TITLE) return false;
+  const words = wordsOfLine(line);
+  if (words === '' || words.endsWith(':') || USUAL_TITLE.test(words)) return true;
+  return HEADING.test(line) && !/[.!?]$/.test(words) && !parts.has(words.toLowerCase());
+}
 
 /**
  * The final answer of a team, whose prompt asks for the work and then for who did what. A small writer can leave out
  * the first of the two, and then the parts stand in for it.
  */
 export function withPartsFirst(text: string, parts: string): string {
-  const before = text.slice(0, Math.max(0, text.search(CONTRIBUTIONS)));
-  // A title by itself is no work.
-  const hasWork = !CONTRIBUTIONS.test(text) || before.replace(/^\s*(?:#.*|\*\*[^*]*\*\*:?)\s*$/gm, '').trim() !== '';
-  if (hasWork || !parts) return text;
+  const lines = text.split('\n');
+  const at = lines.findIndex((line) => CONTRIBUTIONS.test(line));
+  if (at < 0 || !parts) return text;
+  const found = new Set(parts.split('\n').filter((line) => !HEADING.test(line)).map((line) => wordsOfLine(line).toLowerCase()));
+  if (!lines.slice(0, at).every((line) => isTitle(line, found))) return text;
+
+  // The work can also stand behind it, under a heading of its own.
+  const level = CONTRIBUTIONS.exec(lines[at]!)![1]!.length || 6;
+  const next = lines.findIndex((line, i) => i > at && !CONTRIBUTIONS.test(line) && (HEADING.exec(line)?.[1]!.length ?? 7) <= level);
+  if (next > 0 && lines.slice(next).join('\n').length >= SHORT_SHARE * parts.length) return text;
   return [parts, 'This time the final answer only said who did what, so the parts above are as each one wrote them.', text.trim()].join('\n\n');
 }

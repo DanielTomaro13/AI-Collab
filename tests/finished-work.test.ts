@@ -301,6 +301,20 @@ describe('the final answer of a team by a small writer', () => {
     for (const text of [`Soup and a band.\n\n${WHO}`, 'Soup and a band.', `**Soup** and a band.\n${WHO}`]) expect(withPartsFirst(text, PARTS)).toBe(text);
     expect(withPartsFirst(WHO, '')).toBe(WHO);
   });
+
+  it('stays as it is when the work is short, or stands behind', () => {
+    const last = `${WHO}\n\n## The party\n\nThere is soup for all, and then a band plays.`;
+    for (const text of [`**Yes**\n\n${WHO}`, `## Budget\n\n**42**\n\n${WHO}`, `# We go.\n\n${WHO}`, last]) expect(withPartsFirst(text, PARTS), text).toBe(text);
+    // The title that they were asked to find.
+    expect(withPartsFirst(`# The Sea\n\n${WHO}`, '## Title (Study)\n\n**"The Sea"**')).toBe(`# The Sea\n\n${WHO}`);
+    for (const text of [`# Our party\n\n---\n\n${WHO}`, `${WHO}\n\n## Open points\n\nNone.`]) expect(withPartsFirst(text, PARTS)).not.toBe(text);
+  });
+
+  it('is read quickly, whatever it looks like', () => {
+    const began = performance.now();
+    for (const line of ['\n', '**', ' ', '# ', '*\n']) withPartsFirst(`${line.repeat(100_000)}x\n${WHO}`, PARTS);
+    expect(performance.now() - began).toBeLessThan(2_000);
+  });
 });
 
 describe('the last word of the other ways to work together', () => {
