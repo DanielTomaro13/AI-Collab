@@ -3,7 +3,10 @@ import { keysOf } from '../src/server/connections/keys.js';
 import { ConnectionStore } from '../src/server/connections/store.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
 import type { DbClient } from '../src/server/db/client.js';
+import type { RunCeiling } from '../src/shared/access.js';
 import { KNOWN_SERVICES } from '../src/shared/known-services.js';
+import type { ScheduledTask } from '../src/shared/schedules.js';
+import { PROVIDER_IDS } from '../src/shared/types.js';
 import { joinNames } from '../src/shared/wording.js';
 
 /** Whether it surely does not work without its keys. Of an address that the owner typed only the service can tell. */
@@ -54,4 +57,27 @@ export function keepConnectionsLow(backup: DbClient, config: AppConfig, connecti
     ...(signInAgain.length > 0 ? [`The sign-ins of your connections are not in a backup. ${joinNames(signInAgain)} ${signInAgain.length === 1 ? 'needs' : 'need'} yours again: npm run connections\n`] : []),
     ...(wereOn ? ['Connections are on again as they were when this backup was made. Look through them: npm run connections\n'] : []),
   ];
+}
+
+/** What the database says about a scheduled task that is on. */
+export interface TaskRow {
+  id: string;
+  task_json: string;
+  ceiling_json: string | null;
+}
+
+/** Whether a task with connections could do more in the copy than what the owner agrees to now. */
+export function mayDoMore(copy: TaskRow, now: TaskRow): boolean {
+  const read = ({ task_json: task, ceiling_json: ceiling }: TaskRow) => ({
+    task: JSON.parse(task) as ScheduledTask,
+    ceiling: JSON.parse(ceiling ?? '{}') as RunCeiling,
+  });
+  const [then, today] = [read(copy), read(now)];
+  if (!then.task.connections) return false;
+  const isSameFolder = then.task.projectId === today.task.projectId;
+  return PROVIDER_IDS.some((agent) => {
+    const { web, files, tools = [] } = then.ceiling[agent] ?? {};
+    const most = today.ceiling[agent];
+    return (web && !most?.web) || (files && !(most?.files && isSameFolder)) || tools.some((tool) => !most?.tools?.includes(tool));
+  });
 }

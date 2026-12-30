@@ -12,7 +12,7 @@ import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import type { LibraryCode } from '../src/shared/library-words.js';
 import { nextTimes, type ScheduledTask } from '../src/shared/schedules.js';
-import { keepConnectionsLow } from './restored-connections.js';
+import { keepConnectionsLow, mayDoMore, type TaskRow } from './restored-connections.js';
 
 /** What was there before an older backup was restored. */
 const SAFETY_COPY = 'pre-restore-';
@@ -189,27 +189,28 @@ function keepWorkflowsStill(backup: DbClient, now: number): void {
 }
 
 interface TasksNow {
-  on: string[];
+  on: TaskRow[];
   allPaused: boolean;
 }
 
 /** When a restore is taken back, the current database is the older one. */
 const isTakenBack = (sourcePath: string): boolean => path.basename(sourcePath).startsWith(SAFETY_COPY);
 
-const TASKS_ON = "SELECT id, task_json FROM scheduled_tasks WHERE state = 'on'";
+const TASKS_ON = "SELECT id, task_json, ceiling_json FROM scheduled_tasks WHERE state = 'on'";
 
 const readTasksNow = (dbPath: string, sourcePath: string): TasksNow | null =>
   isTakenBack(sourcePath)
     ? null
     : askCurrent(dbPath, (live) => ({
-        on: live.all<{ id: string }>(TASKS_ON).map(({ id }) => id),
+        on: live.all<TaskRow>(TASKS_ON),
         allPaused: Boolean(live.get('SELECT 1 FROM schedule_state WHERE all_paused = 1')),
       }));
 
 /**
  * The times until now are over, also those that have not run in this copy. What the owner has paused or
- * deleted since does not begin again. Returns what they have to know: that some are paused, which on
- * another Mac can be all of them, or that nobody can tell which ones were.
+ * deleted since does not begin again, nor does a task with connections that may do less now. Returns what
+ * they have to know: that some are paused, which on another Mac can be all of them, or that nobody can
+ * tell which ones were.
  */
 function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: number): string[] {
   if (!hasTable(backup, 'scheduled_tasks')) return [];
@@ -222,10 +223,12 @@ function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: numbe
   );
   if (tasksNow?.allPaused) backup.run('UPDATE schedule_state SET all_paused = 1');
   const isPaused = Boolean(backup.get('SELECT 1 FROM schedule_state WHERE all_paused = 1'));
-  const wereOn = backup.all<{ id: string; task_json: string }>(TASKS_ON);
+  const wereOn = backup.all<TaskRow>(TASKS_ON);
   let paused = 0;
-  for (const { id, task_json: json } of wereOn) {
-    if (tasksNow && !tasksNow.on.includes(id)) {
+  for (const row of wereOn) {
+    const { id, task_json: json } = row;
+    const today = tasksNow?.on.find((task) => task.id === id);
+    if (tasksNow && (!today || mayDoMore(row, today))) {
       paused += 1;
       backup.run("UPDATE scheduled_tasks SET state = 'paused', why = ?, next_due_at = NULL WHERE id = ?", RESTORED, id);
       continue;
@@ -242,7 +245,7 @@ function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: numbe
   }
   if (paused > 0) {
     return [
-      `Paused scheduled tasks: ${paused}. The data that was replaced did not have them switched on. ` +
+      `Paused scheduled tasks: ${paused}. The data that was replaced did not have them switched on, or let them do less. ` +
         'Look through them in the Library of the app.\n',
     ];
   }

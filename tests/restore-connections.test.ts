@@ -5,11 +5,14 @@ import { keepConnectionsLow } from '../scripts/restored-connections.js';
 import { keysOf } from '../src/server/connections/keys.js';
 import { toolKey } from '../src/server/connections/store.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
-import type { ConnectionsOverview, ToolCallView } from '../src/shared/connections.js';
+import type { ConnectionsOverview, TaskYes, ToolCallView } from '../src/shared/connections.js';
+import type { ScheduleView } from '../src/shared/schedules.js';
 import { reasonOf } from '../src/web/lib/tool-calls.js';
 import { bootConnected, type ConnectedEngine } from './connected-engine.js';
 import { closeAll } from './engine-harness.js';
 import { backUp, dbOf, newRoot, removeRoots, restore } from './restore-harness.js';
+import { LESSON } from './schedule-harness.js';
+import { Phone } from './signed-in-phone.js';
 import { STAND_IN_KEY } from './stand-in-service.js';
 
 const services: ConnectedEngine['service'][] = [];
@@ -28,6 +31,7 @@ const PAGE = { selectedAgents: ['claude' as const], content: 'Write it down [[to
 const FREE = { search: 'free', create_page: 'free' } as const;
 const overview = async (t: ConnectedEngine) => (await t.api<ConnectionsOverview>('/api/connections')).body;
 const callsOf = async (t: ConnectedEngine, thread: string) => (await t.api<{ calls: ToolCallView[] }>(`/api/threads/${thread}/tool-calls`)).body.calls;
+const tasksOf = async (t: ConnectedEngine) => (await t.api<{ tasks: ScheduleView[] }>('/api/schedules')).body.tasks;
 const giveKey = (t: ConnectedEngine, { id }: ConnectionRecord) =>
   keysOf(t.server.config.dataDir).write(id, { headers: { Authorization: `Bearer ${STAND_IN_KEY}` } });
 
@@ -121,5 +125,36 @@ describe('the connections in an older backup', { timeout: 60_000 }, () => {
       vi.restoreAllMocks();
     }
     expect(t.store.get(notes.id)!.problem).toMatchObject({ kind: 'sign_in' });
+  });
+
+  it('do not give a scheduled task back what the owner has taken from it since', async () => {
+    const root = newRoot();
+    const copy = path.join(root, 'copy.db');
+    const t = await boot(root);
+    const [notes, mail] = ['Notes', 'Mail'].map((name) => t.connect({ name, rules: FREE }).id) as [string, string];
+    const phone = await new Phone(t, 'My phone').setUp();
+    /** As the sheet does it: look at what the task may do, sign, send again. */
+    const switchOn = async (id: string, connections: string[]) => {
+      const basedOn = (await tasksOf(t)).find((task) => task.id === id)?.updatedAt;
+      const put = (proof?: object) =>
+        phone.ask<{ task: ScheduleView; needsYes?: TaskYes }>(`/api/schedules/${id}`, 'PUT', {
+          task: { ...LESSON, who: ['claude'], connections }, on: true, ceiling: { claude: { web: true, files: true, connections } }, basedOn, proof,
+        });
+      const { body } = await put();
+      expect((body.needsYes ? await put(phone.device.says(body.needsYes.challenge!)) : { body }).body.task.state).toBe('on');
+    };
+    await switchOn('less-task', [notes, mail].sort());
+    await switchOn('same-task', [notes]);
+    await switchOn('more-task', [notes]);
+    await backUp(root, copy);
+    await switchOn('less-task', [notes]);
+    await switchOn('more-task', [notes, mail].sort());
+    await t.close();
+
+    expect(await restore(root, copy)).toContain('Paused scheduled tasks: 1.');
+    const later = await boot(root);
+    expect(Object.fromEntries((await tasksOf(later)).map(({ id, state, why }) => [id, [state, why]]))).toEqual({
+      'less-task': ['paused', 'restored'], 'same-task': ['on', null], 'more-task': ['on', null],
+    });
   });
 });
