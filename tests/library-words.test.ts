@@ -25,6 +25,7 @@ const SENTENCES: Record<LibraryCode, [facts: WordFacts, sentence: string]> = {
   daily_limit: [{}, 'Your scheduled tasks have used their 30 questions for one day.'],
   agent_failed: [{ agent: 'Claude' }, 'Claude did not answer, and no other agent could step in.'],
   cut_off: [{}, 'AI-Collab was stopped twice in the middle of it.'],
+  restored: [{}, 'An older backup was restored.'],
   stopped: [{}, 'You stopped it.'],
   paused_by_you: [{}, 'You paused it.'],
   not_allowed: [{ need: 'web search' }, 'This task needs web search, and it is switched off now.'],

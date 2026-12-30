@@ -88,6 +88,11 @@ const PROBLEMS = {
     because: 'AI-Collab was stopped in the middle of it',
     short: 'cut off',
   },
+  restored: {
+    say: () => 'An older backup was restored.',
+    because: 'an older backup was restored',
+    short: 'older backup restored',
+  },
   stopped: { say: () => 'You stopped it.', because: 'you stopped it', short: 'stopped' },
 
   // A task that is paused

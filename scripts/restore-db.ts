@@ -8,6 +8,8 @@ import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { backupDatabase, backupTimestamp, ensureBackupsDir } from '../src/server/db/backup.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import type { LibraryCode } from '../src/shared/library-words.js';
+import { nextTimes, type ScheduledTask } from '../src/shared/schedules.js';
 
 const SQLITE_HEADER = 'SQLite format 3\0';
 
@@ -121,17 +123,13 @@ interface EndedAccess {
   revoked_at: number;
 }
 
-/** The devices and tokens that were removed. Null when the current database cannot tell. */
-function readEndedAccess(dbPath: string): EndedAccess[] | null {
+/** What the current database says. Null when there is none, or when it cannot tell. */
+function askCurrent<T>(dbPath: string, ask: (live: DbClient) => T): T | null {
   if (!fs.existsSync(dbPath)) return null;
   try {
     const live = new DbClient(dbPath, { autoMigrate: false });
     try {
-      return (['sessions', 'automation_tokens'] as const).flatMap((table) =>
-        live
-          .all<Omit<EndedAccess, 'table'>>(`SELECT id, revoked_at FROM ${table} WHERE revoked_at IS NOT NULL`)
-          .map((row) => ({ table, ...row })),
-      );
+      return ask(live);
     } finally {
       live.close();
     }
@@ -139,6 +137,16 @@ function readEndedAccess(dbPath: string): EndedAccess[] | null {
     return null;
   }
 }
+
+/** The devices and tokens that were removed. */
+const readEndedAccess = (dbPath: string): EndedAccess[] | null =>
+  askCurrent(dbPath, (live) =>
+    (['sessions', 'automation_tokens'] as const).flatMap((table) =>
+      live
+        .all<Omit<EndedAccess, 'table'>>(`SELECT id, revoked_at FROM ${table} WHERE revoked_at IS NOT NULL`)
+        .map((row) => ({ table, ...row })),
+    ),
+  );
 
 /** Going back to older conversations does not give a device back the access it lost since. */
 function keepAccessEnded(backup: DbClient, ended: readonly EndedAccess[]): void {
@@ -150,15 +158,81 @@ function keepAccessEnded(backup: DbClient, ended: readonly EndedAccess[]): void 
   );
 }
 
+const hasTable = (client: DbClient, name: string): boolean =>
+  Boolean(client.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name));
+
 /** A message that waited when the backup was made may have been sent long ago. */
 function keepWaitingMessagesUnsent(backup: DbClient): void {
-  const kept = backup.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'waiting_messages'");
-  if (!kept) return;
+  if (!hasTable(backup, 'waiting_messages')) return;
   backup.run('UPDATE waiting_messages SET problem = ? WHERE problem IS NULL', 'An older backup was restored.');
 }
 
-const hasChanges = (client: DbClient): boolean =>
-  Boolean(client.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'change_sets'"));
+const RESTORED: LibraryCode = 'restored';
+
+/** A workflow that was at work when the backup was made has ended since. It only goes on when the owner says so. */
+function keepWorkflowsStill(backup: DbClient, now: number): void {
+  if (!hasTable(backup, 'workflow_runs')) return;
+  const cutOff: LibraryCode = 'cut_off';
+  backup.run("UPDATE workflow_tries SET state = 'failed', why = ? WHERE state IN ('starting', 'running')", cutOff);
+  const isOfTask = "json_type(plan_json, '$.task') = 'object'";
+  backup.run(
+    `UPDATE workflow_runs SET state = CASE WHEN ${isOfTask} THEN 'gaps' ELSE 'stuck' END,
+       finished_at = CASE WHEN ${isOfTask} THEN ? END, problem_json = json_object('code', ?) WHERE state = 'working'`,
+    now,
+    RESTORED,
+  );
+}
+
+interface TasksNow {
+  on: string[];
+  allPaused: boolean;
+}
+
+const TASKS_ON = "SELECT id, task_json FROM scheduled_tasks WHERE state = 'on'";
+
+const readTasksNow = (dbPath: string): TasksNow | null =>
+  askCurrent(dbPath, (live) => ({
+    on: live.all<{ id: string }>(TASKS_ON).map(({ id }) => id),
+    allPaused: Boolean(live.get('SELECT 1 FROM schedule_state WHERE all_paused = 1')),
+  }));
+
+/**
+ * The times until now are over, also those that have not run in this copy. What the owner has paused or
+ * deleted since does not begin again. Returns what they have to know when that cannot be told.
+ */
+function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: number): string[] {
+  if (!hasTable(backup, 'scheduled_tasks')) return [];
+  backup.run(
+    `UPDATE scheduled_runs SET state = 'missed', why = ?, about_json = NULL, finished_at = ?, seen_at = ?
+      WHERE state IN ('waiting', 'running')`,
+    RESTORED,
+    now,
+    now,
+  );
+  if (tasksNow?.allPaused) backup.run('UPDATE schedule_state SET all_paused = 1');
+  const isPaused = Boolean(backup.get('SELECT 1 FROM schedule_state WHERE all_paused = 1'));
+  const wereOn = backup.all<{ id: string; task_json: string }>(TASKS_ON);
+  for (const { id, task_json: json } of wereOn) {
+    if (tasksNow && !tasksNow.on.includes(id)) {
+      backup.run("UPDATE scheduled_tasks SET state = 'paused', why = ?, next_due_at = NULL WHERE id = ?", RESTORED, id);
+      continue;
+    }
+    const { rule, zone } = JSON.parse(json) as ScheduledTask;
+    const next = nextTimes(rule, zone, now, 1)[0] ?? null;
+    // While all are paused, each only keeps that it was on.
+    backup.run(
+      'UPDATE scheduled_tasks SET state = ?, next_due_at = ? WHERE id = ?',
+      next || isPaused ? 'on' : 'off',
+      isPaused ? null : next,
+      id,
+    );
+  }
+  return tasksNow || isPaused || wereOn.length === 0
+    ? []
+    : ['Scheduled tasks are on again as they were when this backup was made. Look through them in the Library of the app.\n'];
+}
+
+const hasChanges = (client: DbClient): boolean => hasTable(client, 'change_sets');
 
 /**
  * The older data knows nothing of what the app wrote to project folders since. Files that were half
@@ -310,6 +384,9 @@ async function main(): Promise<void> {
       endedAccess = readEndedAccess(dbPath);
       if (endedAccess) keepAccessEnded(sourceClient, endedAccess);
       keepWaitingMessagesUnsent(sourceClient);
+      const now = Date.now();
+      keepWorkflowsStill(sourceClient, now);
+      notes.push(...keepTasksPaused(sourceClient, readTasksNow(dbPath), now));
       keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {
