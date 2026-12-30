@@ -64,5 +64,9 @@ export interface ConnectionKeys {
   /** The full address, when a part of it is a key. */
   url?: string;
   headers?: Record<string, string>; variables?: Record<string, string>;
-  signIn?: { issuer: string; clientId: string; clientSecret?: string; accessToken: string; refreshToken?: string; endsAt?: number };
+  signIn?: {
+    issuer: string; clientId: string; clientSecret?: string; accessToken: string; refreshToken?: string; endsAt?: number;
+    /** Where and for which service the key is renewed. Without them it is not. */
+    tokenUrl?: string; resource?: string; secretInHeader?: boolean;
+  };
 }

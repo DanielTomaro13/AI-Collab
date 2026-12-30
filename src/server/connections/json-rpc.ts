@@ -65,8 +65,8 @@ export function readMessages(json: string): RpcMessage[] {
   return (Array.isArray(parsed) ? parsed : [parsed]).filter((m): m is RpcMessage => isObject(m) && m.jsonrpc === '2.0');
 }
 
-/** Cuts a stream of bytes into lines. A line that is too long ends it. */
-function byLine(onLine: (line: string) => void, onTooLong: () => void): (chunk: Buffer) => void {
+/** Cuts a stream of bytes into lines, also empty ones. A line that is too long ends it. */
+export function byLine(onLine: (line: string) => void, onTooLong: () => void): (chunk: Buffer) => void {
   let parts: Buffer[] = [];
   let size = 0;
   let over = false;
@@ -88,7 +88,7 @@ function byLine(onLine: (line: string) => void, onTooLong: () => void): (chunk: 
       const line = Buffer.concat(parts).toString('utf8').trim();
       parts = [];
       size = 0;
-      if (line && !over) onLine(line);
+      if (!over) onLine(line);
     }
     if (!over) add(chunk.subarray(start));
   };
@@ -187,6 +187,7 @@ class ServiceSession implements ServiceClient {
   private version = SESSION_VERSIONS[0]!;
   /** The tools as this client listed them last. */
   private listed = new Map<string, string>();
+  private ended = false;
 
   constructor(
     private readonly transport: RpcTransport,
@@ -240,7 +241,7 @@ class ServiceSession implements ServiceClient {
         const broke = why instanceof ServiceError && why.kind === 'away' && !(why instanceof SessionLost) && sent;
         reject(broke ? new ServiceError('lost', 'The connection ended before the answer came.') : why);
       };
-      if (o.signal.aborted) return aborted();
+      if (o.signal.aborted || this.ended) return aborted();
       o.signal.addEventListener('abort', aborted, { once: true });
       this.waiting.set(id, {
         fail,
@@ -297,14 +298,15 @@ class ServiceSession implements ServiceClient {
     const cursors = new Set<unknown>();
     let cursor: unknown;
     do {
-      if (cursors.size >= MAX_PAGES || found.length > MAX_TOOLS) {
-        throw new ServiceError('refused', `The service has more than ${MAX_TOOLS} tools.`);
-      }
       const limitMs = Math.max(1, Math.min(this.limits.connectMs, until - Date.now()));
       const page = await this.ask('tools/list', cursor === undefined ? {} : { cursor }, { signal, limitMs }).catch(asAwayRejection);
       if (Array.isArray(page.tools)) found.push(...page.tools.filter(isObject));
       cursors.add(cursor);
       cursor = page.nextCursor ?? undefined;
+      const more = cursor !== undefined && !cursors.has(cursor);
+      if (found.length > MAX_TOOLS || (more && cursors.size >= MAX_PAGES)) {
+        throw new ServiceError('refused', `The service has more than ${MAX_TOOLS} tools.`);
+      }
     } while (cursor !== undefined && !cursors.has(cursor));
     return this.sort(found);
   }
@@ -371,6 +373,7 @@ class ServiceSession implements ServiceClient {
   }
 
   async close(): Promise<void> {
+    this.ended = true;
     await this.transport.close();
     this.closed(new ServiceError('away', 'The connection was closed.'));
   }
