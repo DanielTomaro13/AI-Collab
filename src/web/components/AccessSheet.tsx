@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { allowChangesCommand, type AccessOverview } from '../../shared/access.js';
 import type { ProviderId } from '../../shared/types.js';
 import {
@@ -30,6 +31,8 @@ interface AccessSheetProps {
   /** ChatGPT is set up, which cannot open files itself. */
   hasChatGpt: boolean;
   answering: boolean;
+  /** The switches for connected services. */
+  connections?: ReactNode;
   onChange: (patch: Partial<ConversationChoices>) => void;
   onOpenSettings: () => void;
   onRetry: () => void;
@@ -46,6 +49,7 @@ export function AccessSheet({
   canWrite,
   hasChatGpt,
   answering,
+  connections,
   onChange,
   onOpenSettings,
   onRetry,
@@ -163,6 +167,8 @@ export function AccessSheet({
             )}
           </div>
         )}
+
+        {connections}
 
         {choices.webAccess && chosenProject && (
           <p className="notice-box">

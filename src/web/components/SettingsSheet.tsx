@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
+import type { ConnectionsOverview } from '../../shared/connections.js';
 import { getLoginCommand } from '../../shared/errors.js';
 import type { ProviderHealth, ProviderId, TransportMode } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
@@ -65,6 +66,8 @@ interface SettingsSheetProps {
   onRefreshUsage?: () => Promise<void>;
   /** Absent while there is nothing to connect. */
   onOpenConnections?: () => void;
+  /** What is connected, for the limits of each agent. */
+  connections?: ConnectionsOverview | null;
   onChangeTheme: (pref: ThemePref) => void;
   /** Resolves to whether the Mac answered. */
   onRefreshHealth: () => Promise<boolean>;

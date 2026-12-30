@@ -5,6 +5,8 @@ import { ChatIcon, EditIcon, FolderIcon, GlobeIcon, WarningIcon } from './Icons.
 interface AccessChipProps {
   choices: ConversationChoices;
   project: ProjectSummary | null;
+  /** Names of the connected services that are on. Absent: none. */
+  services?: string[];
   /** Something is switched on, but none of the agents that will answer can use it. */
   ineffective: boolean;
   loading?: boolean;

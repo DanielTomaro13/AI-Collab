@@ -23,7 +23,7 @@ import type {
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
-import type { ConnectionCode } from '../../shared/connections.js';
+import type { AnswerResult, ConnectionCode } from '../../shared/connections.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
@@ -46,6 +46,8 @@ export class ApiClientError extends Error {
   readonly reason?: AccountProblem;
   /** What is wrong with something from the library. */
   readonly problem?: LibraryCode | ConnectionCode;
+  /** What became of an answer to an agent's question. */
+  readonly result?: AnswerResult;
 
   constructor(opts: {
     code: string;
@@ -58,6 +60,7 @@ export class ApiClientError extends Error {
     files?: FileProblem[];
     reason?: AccountProblem;
     problem?: LibraryCode | ConnectionCode;
+    result?: AnswerResult;
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -70,6 +73,7 @@ export class ApiClientError extends Error {
     this.files = opts.files;
     this.reason = opts.reason;
     this.problem = opts.problem;
+    this.result = opts.result;
   }
 }
 
@@ -148,7 +152,7 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const env = (body && typeof body === 'object' ? body : null) as
-      | (Partial<ApiErrorEnvelope> & { activeRunId?: string; message?: string })
+      | (Partial<ApiErrorEnvelope> & { activeRunId?: string; message?: string; result?: AnswerResult })
       | null;
     const errObj = env?.error;
     // The account of this device is not let in any more, for example after it was changed in Tailscale.
@@ -163,6 +167,7 @@ export async function apiFetch<T>(
       files: errObj?.files,
       reason: errObj?.reason,
       problem: errObj?.problem,
+      result: env?.result,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj
@@ -424,6 +429,8 @@ export const api = {
     relayConfig?: RelayStepConfig[];
     profileId?: string | null;
     useUserProfile?: boolean;
+    /** Ids of connections that this device was just allowed to begin with. */
+    connections?: string[];
   } & ThreadChoiceInput & LibraryChoice): Promise<ThreadRecord> {
     const res = await apiFetch<{ thread: ThreadRecord } | ThreadRecord>('/api/threads', {
       method: 'POST',

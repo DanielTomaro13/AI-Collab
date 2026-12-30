@@ -18,6 +18,7 @@ import { readExtras } from '../../shared/run-extras.js';
 import type { ScheduleNews, ScheduleView } from '../../shared/schedules.js';
 import type { WorkflowView } from '../../shared/workflows.js';
 import type { ChangeSet } from '../../shared/changes.js';
+import type { ToolCallView } from '../../shared/connections.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
@@ -42,6 +43,7 @@ import { describeWriter, type FoundMessage } from '../lib/find.js';
 import { useFoundMessage } from '../lib/found-message.js';
 import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
+import type { AnswerCall } from '../lib/use-tool-calls.js';
 import { formatCount } from '../lib/work.js';
 import { ChangesCard, type ChangeCardActions } from './ChangesCard.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
@@ -59,6 +61,7 @@ import { SentPictures } from './SentPictures.js';
 import { StandInLine } from './StandInLine.js';
 import { TryAgain } from './TryAgain.js';
 import { UnsentAnswers } from './UnsentAnswers.js';
+import { QuestionCard } from './connections/QuestionCard.js';
 import { ReadyCards } from './library/ReadyCards.js';
 import { NewsCard } from './schedules/NewsCard.js';
 import { TaskHeading } from './schedules/TaskHeading.js';
@@ -91,6 +94,7 @@ interface TurnActions extends ChangeCardActions {
   onToggleStar: (messageId: string, starred: boolean) => void;
   onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
   onApplyBrief: (briefPatch: string) => void;
+  onAnswerCall: AnswerCall;
   onToast: (msg: string) => void;
 }
 
@@ -106,6 +110,8 @@ interface FeedProps extends TurnActions {
   teamQuestions?: TeamQuestion[];
   /** Changes to files that agents suggest in this conversation. */
   changeSets?: ChangeSet[];
+  /** Steps of the agents in connections, the oldest first. */
+  toolCalls?: ToolCallView[];
   /** False while nothing can be loaded or decided. */
   changesOnline?: boolean;
   providers: ProviderHealth[];
@@ -171,6 +177,8 @@ interface TurnBlockProps extends TurnActions {
   teamQuestions?: TeamQuestion[];
   /** The changes of this run. */
   changeSets?: ChangeSet[];
+  /** Its steps in connections. */
+  toolCalls?: ToolCallView[];
   workflow: WorkflowView | null;
   task: ScheduleView | null;
   changesOnline: boolean;
@@ -194,6 +202,7 @@ const TurnBlock = memo(function TurnBlock({
   workItems,
   teamQuestions,
   changeSets,
+  toolCalls,
   workflow,
   task,
   changesOnline,
@@ -230,6 +239,7 @@ const TurnBlock = memo(function TurnBlock({
   onOpenChanges,
   onUndoChanges,
   onRecoverChanges,
+  onAnswerCall,
   onToast,
 }: TurnBlockProps) {
   const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
@@ -392,6 +402,12 @@ const TurnBlock = memo(function TurnBlock({
         ))
       )}
 
+      {toolCalls && (
+        <ErrorBoundary fallback={null} drawn={toolCalls}>
+          <QuestionCard calls={toolCalls} online={changesOnline} onAnswer={onAnswerCall} />
+        </ErrorBoundary>
+      )}
+
       {changeSets?.map((set) => (
         <ErrorBoundary key={set.id} fallback={null} drawn={set}>
           <ChangesCard
@@ -456,6 +472,7 @@ const FeedView = memo(function FeedView({
   workItems,
   teamQuestions,
   changeSets,
+  toolCalls,
   changesOnline = false,
   providers,
   escalatingRunId,
@@ -530,6 +547,16 @@ const FeedView = memo(function FeedView({
     }
     return byTurn;
   }, [changeSets, runs]);
+
+  const callsOf = useMemo(() => {
+    const byTurn = new Map<string, ToolCallView[]>();
+    const turnOf = new Map(runs.map((run) => [run.id, turnKeyOf(run)]));
+    for (const call of toolCalls ?? []) {
+      const key = turnOf.get(call.runId) ?? call.runId;
+      byTurn.set(key, [...(byTurn.get(key) ?? []), call]);
+    }
+    return byTurn;
+  }, [toolCalls, runs]);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -880,6 +907,7 @@ const FeedView = memo(function FeedView({
                   workItems={workItems}
                   teamQuestions={teamQuestions}
                   changeSets={changesOf.get(turn.key)}
+                  toolCalls={callsOf.get(turn.key)}
                   workflow={workflows.find(({ id }) => id === turn.workflow?.id) ?? null}
                   task={task}
                   changesOnline={changesOnline}

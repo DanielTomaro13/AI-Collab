@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   AttachmentInfo,
@@ -98,9 +98,11 @@ import {
 } from './lib/saved-teams.js';
 import { useSavedTeams } from './lib/use-saved-teams.js';
 import { useTeamsSheet } from './lib/use-teams-sheet.js';
+import { useToolCalls } from './lib/use-tool-calls.js';
 import { forgetSignOut, signOut, signOutWaits } from './lib/sign-out.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { useChanges } from './lib/use-changes.js';
+import { useConnections } from './lib/use-connections.js';
 import { useLibrary } from './lib/use-library.js';
 import { useLibrarySheet } from './lib/use-library-sheet.js';
 import { useSchedules } from './lib/use-schedules.js';
@@ -145,6 +147,9 @@ import { TopBar } from './components/TopBar.js';
 import { WaitingLine } from './components/WaitingLine.js';
 import { WorkSheet } from './components/WorkSheet.js';
 import { WorkStepDetails } from './components/WorkStepDetails.js';
+import { ConnectionsPane } from './components/connections/ConnectionsPane.js';
+import { ConnectionSwitches } from './components/connections/ConnectionSwitches.js';
+import { QuestionBar } from './components/connections/QuestionBar.js';
 import { ChosenLine } from './components/library/ChosenLine.js';
 import { LibrarySheet } from './components/library/LibrarySheet.js';
 import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
@@ -491,6 +496,8 @@ export function App() {
   );
 
   const changes = useChanges(activeThreadId, pushToast);
+  const toolCalls = useToolCalls(activeThreadId);
+  const { reloadSoon: reloadCallsSoon } = toolCalls;
   const { show: showChanges, reload: reloadChanges, reloadSoon: reloadChangesSoon } = changes;
 
   // Sync URL with History API
@@ -1561,6 +1568,14 @@ export function App() {
           break;
         }
 
+        case 'tools.updated': {
+          reloadCallsSoon();
+          const waitingCalls = p.waiting;
+          if (typeof waitingCalls !== 'number') break;
+          setThreads((prev) => prev.map((t) => (t.id === ev.threadId ? { ...t, waitingCalls } : t)));
+          break;
+        }
+
         case 'run.notice': {
           if (typeof p.message === 'string') {
             showNotice(p.message);
@@ -1670,7 +1685,7 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads, reloadChangesSoon, reloadThread, showNotice, showSetup]
+    [forgetSentText, liveText, pushToast, refreshThreads, reloadCallsSoon, reloadChangesSoon, reloadThread, showNotice, showSetup]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle
@@ -1963,11 +1978,20 @@ export function App() {
     },
     onToast: pushToast,
   });
+  const services = useConnections({
+    live: canUseLiveSession,
+    allowed: canViewApp,
+    shown: librarySheet.open || accessSheetOpen || settingsOpen,
+    threadId: draftThreadId,
+  });
   const schedules = useSchedules({
     live: canUseLiveSession,
     allowed: canViewApp,
     shown: librarySheet.open || editedSchedule !== null || !activeThreadId,
   });
+
+  /** What is switched on for a conversation that does not exist yet. */
+  const newServices = services?.forNewThread.length ? { connections: services.forNewThread } : {};
 
   // A team chosen on the start screen waits there no longer when another conversation is opened.
   useEffect(() => {
@@ -2251,7 +2275,7 @@ export function App() {
             relayConfig: customRelay,
           }),
       profileId,
-      ...(draftThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam, ...library.forThread }),
+      ...(draftThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam, ...library.forThread, ...newServices }),
     });
     setNewChoices({ ...NEW_CONVERSATION });
     setNewTeam(null);
@@ -2509,6 +2533,7 @@ export function App() {
           ...newChoices,
           team: newTeam,
           ...library.forThread,
+          ...newServices,
         });
         targetThreadId = created.id;
         setNewChoices({ ...NEW_CONVERSATION });
@@ -2981,8 +3006,11 @@ export function App() {
     setFocusCount((n) => n + 1);
   };
 
-  const isOn = (wish: Wish): boolean =>
-    wish === 'web' ? choices.webAccess : wish === 'folder' && chosenProject !== null;
+  const isOn = (wish: Wish): boolean => {
+    if (wish === 'web') return choices.webAccess;
+    if (wish === 'folder') return chosenProject !== null;
+    return services?.isOn(wish.slice('connection:'.length)) ?? false;
+  };
   const switchOn = (wish: Wish) => {
     if (wish === 'web') changeChoices({ webAccess: true });
     else if (wish === 'folder') setAccessSheetOpen(true);
@@ -2998,7 +3026,7 @@ export function App() {
   };
 
   /** What stands behind the tab "Connections". */
-  const connections: ReactNode = null;
+  const connections = services && <ConnectionsPane connections={services} onToast={pushToast} />;
 
   const openChanges = (setId: string) => {
     const set = changes.sets.find((s) => s.id === setId);
@@ -3175,6 +3203,8 @@ export function App() {
           pictures={pictures}
           teamQuestions={teamQuestions}
           changeSets={changes.sets}
+          toolCalls={toolCalls.calls}
+          onAnswerCall={toolCalls.answer}
           changesOnline={canDecideChanges}
           onOpenChanges={openChanges}
           onUndoChanges={async (setId) => {
@@ -3316,6 +3346,12 @@ export function App() {
         {/* Thumb-Zone Bottom Dock */}
         <section ref={dockRef} className="bottom-dock" aria-label="Write a message">
           <div className="dock-inner">
+            <QuestionBar
+              threads={threads}
+              activeThreadId={activeThreadId}
+              calls={toolCalls.calls}
+              onOpenThread={navigateToThread}
+            />
             {waiting && (
               <WaitingLine
                 waiting={waiting}
@@ -3408,6 +3444,7 @@ export function App() {
                 <AccessChip
                   choices={choices}
                   project={chosenProject}
+                  services={services?.namesOn}
                   ineffective={accessIneffective}
                   loading={choicesLoading}
                   onOpen={() => setAccessSheetOpen(true)}
@@ -3562,6 +3599,19 @@ export function App() {
         canWrite={canWriteNext}
         hasChatGpt={listAvailableAgents(providers).includes('codex')}
         answering={Boolean(activeRun)}
+        connections={
+          services && (
+            <ConnectionSwitches
+              connections={services}
+              agents={nextAgents}
+              onOpenPane={() => {
+                setAccessSheetOpen(false);
+                librarySheet.show('connections');
+              }}
+              onToast={pushToast}
+            />
+          )
+        }
         onChange={changeChoices}
         onOpenSettings={() => {
           setAccessSheetOpen(false);
@@ -3643,6 +3693,7 @@ export function App() {
               }
             : undefined
         }
+        connections={services?.overview}
         themePref={themePref}
         onChangeTheme={setThemePref}
         onRefreshHealth={refreshHealth}
