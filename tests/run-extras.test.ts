@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { TurnText } from '../src/shared/library.js';
 import type { RunExtras } from '../src/shared/run-extras.js';
@@ -9,6 +9,14 @@ import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { writeChosenTexts } from '../src/server/db/chosen-texts.js';
 import { SavedTeamStore } from '../src/server/db/saved-teams.js';
 import { AGENTS, bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
+
+/** One argument of a program may be much longer on a Mac. The tests hold the short limit of Linux on every system. */
+const realPlatform = vi.hoisted(() => {
+  const real = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  return real;
+});
+Object.defineProperty(process, 'platform', { value: realPlatform });
 
 type Engine = Awaited<ReturnType<typeof bootEngine>>;
 

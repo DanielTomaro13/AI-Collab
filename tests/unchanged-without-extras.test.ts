@@ -180,9 +180,14 @@ function withoutPathRules(argv: string[]): string[] {
   return argv.filter((arg, i) => i > last - 4 || !(isPathRule(arg) || (arg === '--deny' && isPathRule(argv[i + 1]))));
 }
 
+/** macOS gives this to every program by itself. */
+const FROM_MACOS = '__CF_USER_TEXT_ENCODING';
+
 /** Everything one stand-in program was started with. */
 function describeStart(root: string, agent: ProviderId, run: FakeRun): string {
-  const env = Object.entries({ ...run.env, PATH: '<path>', ...(run.env.CLAUDE_CODE_TMPDIR ? { CLAUDE_CODE_TMPDIR: '<tmp>' } : {}) }).map(([key, value]) => `${key}=${value}`);
+  const env = Object.entries({ ...run.env, PATH: '<path>', ...(run.env.CLAUDE_CODE_TMPDIR ? { CLAUDE_CODE_TMPDIR: '<tmp>' } : {}) })
+    .filter(([key]) => key !== FROM_MACOS)
+    .map(([key, value]) => `${key}=${value}`);
   return tidy(
     root,
     [
