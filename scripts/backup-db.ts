@@ -51,6 +51,11 @@ function main(): void {
     const pages = backupDatabase(client.db, destPath);
     const sizeKb = (fs.statSync(destPath).size / 1024).toFixed(1);
     process.stdout.write(`Backup created: ${destPath} (${pages} pages, ${sizeKb} KiB, mode 0600)\n`);
+    // Not when the database is of an older version.
+    const hasTable = client.get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'connections'`);
+    if (hasTable && client.get('SELECT 1 FROM connections')) {
+      process.stdout.write('The sign-ins of your connections are not in the backup. After going back to it, sign in again: npm run connections\n');
+    }
   } finally {
     client.close();
   }

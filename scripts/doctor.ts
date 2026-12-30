@@ -18,6 +18,7 @@ import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS } from '../src/shared/types.js';
 import { checkAccess, checkChanges, sandboxProfileProblem } from './check-access.js';
 import { checkApiModels, checkCli, checkLimits, missingFlags } from './check-clis.js';
+import { checkConnections } from './check-connections.js';
 import { checkFolders } from './check-folders.js';
 import { appAnswers, checkPort, checkService, findService } from './check-service.js';
 import { checkTailscale, TAILSCALE_ENV } from './check-tailscale.js';
@@ -559,6 +560,7 @@ async function main(): Promise<void> {
   checks.push(checkSqliteDb(config));
   checks.push(checkExternalSandboxDir(config));
   checks.push(checkFolders(config, { hideNames: redact }));
+  checks.push(...(await checkConnections(config, { hideNames: redact })));
   if (process.platform === 'darwin') checks.push(checkService(service, answers));
   checks.push(...(await checkTailscale(config, (binary, args) => runCommandSafe(binary, args, TAILSCALE_ENV))));
   const address = checks.find((check) => check.name === '.env AI_COLLAB_PUBLIC_URL');
