@@ -112,7 +112,7 @@ Each step begins with `## ` and its name. Below it stand up to four lines, then 
 | `sees` | Names of earlier steps whose results it reads. Without it: the conversation. Your message always comes along |
 | `role` | Name of a role. Its text is put in front of this step |
 
-You read the result of the last step, so it has to say that it writes the finished thing. A workflow has at most 6 steps and costs as many questions as it has answers. `min-agents` is the number of agents without which it is not worth it.
+You read the result of the last step, so it has to say that it writes the finished thing. A workflow has at most 6 steps and 12 answers, and each answer costs one question. `min-agents` is the number of agents without which it is not worth it.
 
 ## A scheduled task
 
@@ -142,7 +142,7 @@ If the user wrote something below your last result, follow it. Nobody can answer
 
 | Key | Meaning |
 | --- | --- |
-| `when` | `daily 18:30`, `weekdays 06:50`, `saturday 08:00`, `monthly 1 09:00` or `monthly last 09:00` |
+| `when` | `daily 18:30`, `weekdays 06:50`, `saturday 08:00`, `monthly 1 09:00` (1 to 28) or `monthly last 09:00` |
 | `useful-for` | How late it may still come when the Mac was asleep: `5 hours`, `2 days` |
 | `remembers` | How many of its last results it reads, 0 to 5 |
 | `tell` | `always`, or `news`: then it keeps quiet when there is nothing new |
