@@ -198,6 +198,36 @@ describe('a question', () => {
     expect(turn.activity.map(({ outcome }) => outcome)).toEqual(['refused', 'refused', 'refused']);
   });
 
+  it.each([
+    ['switched the connection off', (question: CallRow) => w.elsewhere.store.switchOff(thread, question.connectionId)],
+    ['made it unnecessary', (question: CallRow) => w.elsewhere.widen.allow(question.id, question.digest, 'always', 'My phone')],
+  ])('is told to the phone again after the owner %s', async (_what, does) => {
+    use();
+    use('ask', { name: 'Mail', url: 'https://mail.example.net/mcp' });
+    const turn = t.turn();
+    const both = [ask(turn), ask(turn, { title: 'Two' })];
+    await expect.poll(() => w.store.waiting()[0]?.calls).toBe(2);
+    does(await t.question());
+    await Promise.all(both.map(({ answer }) => answer));
+    const next = turn.call('mail_create_page', PAGE);
+    await t.question();
+    expect(t.notices).toEqual(['question', 'question']);
+    next.stop();
+    await next.answer;
+  });
+
+  it('is not told again each time that a program gives up and asks anew', async () => {
+    use();
+    const turn = t.turn();
+    for (const title of ['One', 'Two', 'Three']) {
+      const { answer, stop } = ask(turn, { title });
+      await t.question();
+      stop();
+      await answer;
+    }
+    expect(t.notices).toEqual(['question']);
+  });
+
   it('is answered once, whoever is faster', async () => {
     use();
     const { answer } = ask();
