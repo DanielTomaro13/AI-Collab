@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderId } from '../../shared/types.js';
 import { copiesDirFor } from '../changes/copies-dir.js';
+import { programsDirFor } from '../connections/programs-dir.js';
 
 export const SEATBELT_MODES = ['strict', 'auto', 'off'] as const;
 export type SeatbeltMode = (typeof SEATBELT_MODES)[number];
@@ -72,6 +73,8 @@ export interface SeatbeltParams extends Record<(typeof PARENT_NAMES)[number], st
   REPO_DIR: string;
   /** Copies of project folders, one per run. A turn may read at most its own, as PROJECT_DIR. */
   COPIES_DIR: string;
+  /** Programs that the app starts for connections. No agent opens them. */
+  PROGRAMS_DIR: string;
   PROJECT_DIR: string;
   /** The folder around the project, whose other contents are closed. */
   PROJECT_PARENT_DIR: string;
@@ -596,6 +599,7 @@ export function buildSeatbeltParams(opts: {
     APP_DATA_DIR: realAppDataDir,
     REPO_DIR: realRepoDir,
     COPIES_DIR: assertSafeParamValue('COPIES_DIR', canonicalizePath(copiesDirFor(realSandboxDir))),
+    PROGRAMS_DIR: assertSafeParamValue('PROGRAMS_DIR', canonicalizePath(programsDirFor(realSandboxDir))),
     ...projectParams(opts, realHomeDir, realSandboxDir),
     DENY_SIBLING_1: assertSafeParamValue('DENY_SIBLING_1', sibling1),
     DENY_SIBLING_2: assertSafeParamValue('DENY_SIBLING_2', sibling2),

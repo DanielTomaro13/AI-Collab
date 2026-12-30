@@ -261,7 +261,16 @@
   (subpath (param "DENY_SIBLING_2"))
   (subpath (param "DENY_SIBLING_3")))
 
-;; 7. Prevent provider CLIs from modifying, unlinking, or replacing the files
+;; 7. The programs that the app runs for connections, and the keys of the
+;;    connections, belong to no agent.
+(deny file-read* file-read-data file-read-metadata file-read-xattr
+  (subpath (param "PROGRAMS_DIR"))
+  (subpath (string-append (param "APP_DATA_DIR") "/connections")))
+(deny file-write*
+  (subpath (param "PROGRAMS_DIR"))
+  (subpath (string-append (param "APP_DATA_DIR") "/connections")))
+
+;; 8. Prevent provider CLIs from modifying, unlinking, or replacing the files
 ;;    that limit them (last-match-wins).
 (deny file-write*
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/config.toml"))

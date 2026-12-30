@@ -15,6 +15,7 @@ import {
 import { AppError, ERROR_CODES } from '../shared/errors.js';
 import { PROVIDER_IDS, type ProviderCapabilities, type ProviderId, type ThreadRecord } from '../shared/types.js';
 import { copiesDirFor } from './changes/copies-dir.js';
+import { programsDirFor } from './connections/programs-dir.js';
 import type { ChangeService } from './changes/types.js';
 import type { AppConfig } from './config.js';
 import type { ProjectRecord, Repository } from './db/repo.js';
@@ -44,6 +45,7 @@ const closedPlaces = (config: AccessConfig, homeDir: string): string[] => [
   config.dataDir,
   config.sandboxDir,
   copiesDirFor(config.sandboxDir),
+  programsDirFor(config.sandboxDir),
 ];
 
 /** The rule behind the looks below. `real` and `places` are paths as they are on the disk. */

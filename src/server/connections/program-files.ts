@@ -5,16 +5,12 @@ import type { AppConfig } from '../config.js';
 import { scanForSecrets } from '../hooks/secret-guard.js';
 import { DISK_FULL, isInside } from '../sandbox/connection.js';
 import { canonicalizePath } from '../sandbox/seatbelt.js';
+import { programsDirFor } from './programs-dir.js';
 import { ServiceError, type ConnectionTarget } from './types.js';
 
+export { programsDirFor };
 export type ProgramTarget = Extract<ConnectionTarget, { package: string }>;
 export type ProgramConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'>;
-
-/** Next to the sandbox folder and never inside it, because agents' programs may write there. One folder per connection. */
-export function programsDirFor(sandboxDir: string): string {
-  const sandbox = path.resolve(sandboxDir);
-  return path.join(path.dirname(sandbox), `programs-${path.basename(sandbox)}`);
-}
 
 /**
  * `code` was installed and is only read from then on. `state` belongs to the program. The paths are those on the disk:

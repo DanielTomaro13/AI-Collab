@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
+import { programsDirFor } from '../src/server/connections/programs-dir.js';
 import {
   buildSeatbeltParams,
   DEFAULT_SEATBELT_PROFILE_PATH,
@@ -104,7 +105,7 @@ const WRITE_DIRS: Record<ProviderId, string> = {
 const CLIS = ['claude', 'antigravity', 'grok'] as const;
 const ALL = [...CLIS, 'codex'] as const;
 
-const paramsFor = (provider: ProviderId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string } = {}) =>
+const paramsFor = (provider: ProviderId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string } = {}) =>
   buildSeatbeltParams({
     provider,
     homeDir: HOME,
@@ -380,6 +381,32 @@ describe('the copy of a project folder that agents work on', () => {
   });
 });
 
+describe('what belongs to the connections', () => {
+  it.each(['/private/var/folders/xy/T/sandbox', `${HOME}/.ai-collab/sandbox`, `${HOME}/Documents/ai/sandbox`])(
+    'is closed for every agent when the work folder is %s',
+    (sandboxDir) => {
+      const programs = programsDirFor(sandboxDir);
+      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`];
+      for (const provider of ALL) {
+        for (const projectDir of [undefined, `${HOME}/Documents/shop`]) {
+          const params = paramsFor(provider, { sandboxDir, projectDir });
+          expect(places.filter((file) => canRead(file, params) || canStat(file, params))).toEqual([]);
+          expect(places.filter((file) => canWrite(file, params))).toEqual([]);
+        }
+      }
+    },
+  );
+
+  it('stays closed when the data folder is where agents may write', () => {
+    const appDataDir = '/private/var/folders/xy/T/app/data';
+    for (const provider of ALL) {
+      const params = paramsFor(provider, { appDataDir });
+      expect(canWrite(`${appDataDir}/connections/c1.json`, params)).toBe(false);
+      expect(canRead(`${appDataDir}/connections/c1.json`, params)).toBe(false);
+    }
+  });
+});
+
 it('hands every parameter that the profile uses to sandbox-exec', async () => {
   const wrapped = await wrapWithSeatbelt({
     mode: 'strict',
@@ -401,5 +428,6 @@ it('hands every parameter that the profile uses to sandbox-exec', async () => {
   expect(given.filter((name) => !used.has(name!))).toEqual([]);
   expect(wrapped.args).toContain(`PROJECT_DIR=${HOME}/Documents/app`);
   expect(wrapped.args).toContain(`COPIES_DIR=${HOME}/.ai-collab/copies-sandbox`);
+  expect(wrapped.args).toContain(`PROGRAMS_DIR=${HOME}/.ai-collab/programs-sandbox`);
   expect(wrapped.args).toContain(`DENY_SIBLING_3=${WRITE_DIRS.codex}`);
 });
