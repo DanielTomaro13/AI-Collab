@@ -85,9 +85,14 @@ export function draftProblem(task: ScheduledTask, now = Date.now()): { field: 't
   if (!title.trim()) return { field: 'title', words: 'Give it a name.' };
   if (!question.trim()) return { field: 'question', words: `Answer this first: ${ask}` };
   if (question.length > SCHEDULE_LIMITS.question) return { field: 'question', words: 'This text is too long. 4,000 characters are possible.' };
-  if (rule.every === 'week' && rule.days.length === 0) return { field: 'when', words: 'Choose at least one day.' };
-  if (nextTimes(rule, zone, now, 1).length === 0) return { field: 'when', words: 'This time is over. Choose another one.' };
-  return null;
+  const when = whenProblem(rule, zone, now);
+  return when ? { field: 'when', words: when } : null;
+}
+
+/** Why a task would never come at these times. */
+export function whenProblem(rule: TimeRule, zone: string, now = Date.now()): string | null {
+  if (rule.every === 'week' && rule.days.length === 0) return 'Choose at least one day.';
+  return nextTimes(rule, zone, now, 1).length === 0 ? 'This time is over. Choose another one.' : null;
 }
 
 export const MAX_TITLE = LIBRARY_LIMITS.title;
