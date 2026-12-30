@@ -428,6 +428,15 @@ describe('a question that is too long', () => {
     expect(roomFor(learned, 'fast', 24_000)).toBeLessThan(roomFor(ai, 'fast', 24_000));
   });
 
+  it('does not load the model again for each try, also when it has less room than was asked for', async () => {
+    server.context = 1_000;
+    const { request, rooms } = shrinking(3_000);
+    const told = await ask(link('ollama', { context: 4_096 }), request);
+    expect(told.text).toBe(ANSWER);
+    expect(rooms.length).toBeGreaterThan(1);
+    expect(told.stages).toEqual(['loading', 'reading']);
+  });
+
   it('is asked at most five times, and only once when nothing is left that can go', async () => {
     server.habit = 'too-long';
     server.loaded.add('small:8b');
