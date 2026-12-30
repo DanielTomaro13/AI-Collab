@@ -453,8 +453,10 @@ A task that is paused does nothing until you tap **Go on**.
 
 | What the page says | What to do |
 | :--- | :--- |
-| "This service did not let the app in." | It lets in only apps that it knows. Ask in its help pages for a key, and enter that with **I have a key instead**, if the page offers it. |
+| "This service lets in only apps that it knows. This app is not one of them.", "This service did not let the app in." | Figma, Vercel, and Canva are like this. Ask in its help pages for a key, and enter that with **I have a key instead**, if the page offers it. |
 | "There is no such service at this address." | Look at the address again. The one of the website is not the right one; the help page of the service has the address for MCP. |
+| "This service does not say where to sign in." | Then it wants a key, or the address is not the one for MCP. |
+| "The service sent the app on to another address. The app does not follow that." | Enter the address to which it leads, if you find it in its help page. |
 | "This address is not on the public internet." | If it is a device in your own home, tick **It is in my home network** below the address. |
 | "The address has to begin with https://." | The same. Only in your home network may it begin with `http://`. |
 | "… sends you to a sign-in that is not its own. The app stopped here.", "That can be a trick, so the app stopped here." | Do not go on, unless you know why this service signs people in at that place. |
@@ -471,6 +473,7 @@ A task that is paused does nothing until you tap **Go on**.
 | "Programs need the protection of macOS, and it does not work here." | Without the sandbox no such program starts, whatever `SANDBOX_MODE` says. See [section 6](#6-the-sandbox-does-not-start). |
 | "“…” is not a program that can be started." | The package is a building block for other programs. Look at the name in its help page again. |
 | "“…” 2.1.0 needs Node >=24. This Mac has Node 22.16.0." | Update Node.js, then run `npm run deploy:mac`. Or choose an older version of the program. |
+| "“…” needs “…”, which does not come from npm. AI-Collab cannot check it, so it was not installed." | It cannot be connected. |
 | "Give one exact version, such as 1.4.2." | Words such as `latest` work; ranges such as `^1.4` do not. |
 | "… did not start: …" | The words at the end are from the program itself. Often a key is missing, or it wants something that is closed to it: another folder, another program, or the internet. |
 | "It runs in Docker.", "It is written in Python.", "It starts a file of its own." | Only programs from npm can be connected. |
