@@ -125,6 +125,8 @@ Always use the `https://` address from `AI_COLLAB_PUBLIC_URL`, on the Mac too. `
 
 **Mac.** Open the address in **Safari**, connect the browser, then choose **File → Add to Dock**.
 
+**To say yes for connections,** each device needs one more step: **Library → Connections**, with a number from your Mac. The [README](../README.md#let-your-phone-say-yes) describes it. Face ID belongs to the address at which you set it up. If your Mac gets another `https://` address, set it up again.
+
 The app is the same everywhere. How to ask, see who does what, and step in is in the [README](../README.md#ask-a-question). You can lock the phone or close the app at any time: the agents go on, and the app catches up when you open it.
 
 ---
@@ -148,8 +150,10 @@ The lock screen never shows your question, the name of the conversation, of a fi
 - *Your workflow is ready.*
 - *Your 6:50 task is ready.*
 - *Your 6:50 task did not run, because your Mac was asleep.*
+- *An agent needs your yes. Tap to look.*
+- *A connection needs your sign-in on the Mac.*
 
-A tap opens the conversation. A phone that was off gets the message up to a day later, and the one about a plan only as long as the plan waits. The keys for sending are created by themselves in `data/vapid.json`. `VAPID_SUBJECT` in `.env` can hold a contact address for the notification services.
+A tap opens the conversation. A phone that was off gets the message up to a day later, the one about a plan only as long as the plan waits, and the one about a yes only as long as you can still answer. The keys for sending are created by themselves in `data/vapid.json`. `VAPID_SUBJECT` in `.env` can hold a contact address for the notification services.
 
 ---
 
