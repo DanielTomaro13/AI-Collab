@@ -13,6 +13,7 @@ import { reconcileOnBoot } from '../src/server/boot.js';
 import { keyAmong, programProblem, programsDirFor, type ProgramTarget } from '../src/server/connections/program-files.js';
 import { findNpm, lockProblem } from '../src/server/connections/program-install.js';
 import { installProgram, openProgram, removeProgram, resolvePackage, stopPrograms, type ProgramDeps } from '../src/server/connections/program.js';
+import { ConnectionStore } from '../src/server/connections/store.js';
 import { type ConnectionRecord } from '../src/server/connections/types.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
@@ -512,6 +513,24 @@ describe('a program that runs', { timeout: 30_000 }, () => {
     await b.call('look', {}, call);
     expect([row!.pid, helper].map(isAlive)).toEqual([true, true]);
     await vi.waitFor(() => expect([row!.pid, helper].map(isAlive)).toEqual([false, false]), 5_000);
+    expect(noted()).toEqual([]);
+  });
+
+  it('ends with its last step when its connection is switched off, also by another process', async () => {
+    place();
+    db.run(
+      "INSERT INTO connections (id, slug, name, kind, target_json, is_on, agents_json, tools_json, created_at, updated_at) VALUES ('c1', 'demo', 'Demo', 'program', ?, 1, '[]', '[]', 1, 1)",
+      JSON.stringify(target()),
+    );
+    const client = await openProgram(connection(), NEVER, deps);
+    const [{ pid } = { pid: 0 }] = noted();
+    await sleep(1_500);
+    expect(isAlive(pid)).toBe(true);
+    const other = new DbClient(path.join(config.dataDir, 'test.db'));
+    new ConnectionStore(other).lower('c1', { isOn: false });
+    other.close();
+    expect((await client.call('look', {}, call)).isError).toBe(false);
+    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 5_000);
     expect(noted()).toEqual([]);
   });
 
