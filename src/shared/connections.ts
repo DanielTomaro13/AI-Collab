@@ -28,6 +28,8 @@ export type ToolRule = 'off' | 'ask' | 'free';                 // free = "Runs w
 export type ToolNews = 'new' | 'changed' | 'gone';
 export type ProblemKind = 'sign_in' | 'away' | 'refused' | 'old_form' | 'not_finished' | 'no_sandbox';
 export interface ToolView { name: string; title: string; description: string; looks: boolean; rule: ToolRule; news?: ToolNews; unusable?: string }
+/** Agents may use it, if only after a yes. */
+export const isToolOn = ({ rule, news, unusable }: Pick<ToolView, 'rule' | 'news' | 'unusable'>): boolean => rule !== 'off' && !news && !unusable;
 export interface ConnectionView {
   id: string; name: string; service: string | null; kind: 'web' | 'program'; isOn: boolean;   // service answers the wish connection:<service>
   problem: { kind: ProblemKind; at: number } | null;
@@ -55,10 +57,11 @@ export interface ToolCallView {
   connection: string; tool: string; title: string; looks: boolean; short: string;   // first text value, at most 80 characters
   state: CallState; because?: AskedBecause; reason?: CallReason; words?: string;    // words: of the service or of the owner's No
   decidedBy?: 'owner' | 'rule'; decidedOn?: string; doneBeforeAt?: number;
+  mayBeDone?: boolean;                                         // with doneBeforeAt: nobody knows whether it was done then
   holdsTask?: boolean;                                         // a scheduled task leaves out the same change until the owner has looked
   askedAt: number; untilAt?: number; decidedAt?: number; endedAt?: number;
-  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[]; runs?: string[] };
-}                                                              // question: only while state = 'waiting'; addresses: with because = 'address'; runs: with because = 'mixed', those for the same question
+  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[]; runs?: string[]; isFree?: boolean };
+}                                                              // question: only while state = 'waiting'; addresses: with because = 'address'; runs: with because = 'mixed', those for the same question; isFree: this tool runs without asking otherwise
 export interface ToolCallDetail extends ToolCallView { args: [string, string][]; result: string | null; resultChars: number | null }
 export type OwnerAct =
   | { do: 'use'; thread: string | null; connection: string }   // null: the next conversation this device starts

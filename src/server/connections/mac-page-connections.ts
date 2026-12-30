@@ -3,9 +3,11 @@ import { html } from 'hono/html';
 import type { ToolRule } from '../../shared/connections.js';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
+import { Repository } from '../db/repo.js';
 import { splitAddress } from './address.js';
 import type { ConnectionDesk } from './mac-page.js';
 import { PageError, typedIn, wordsOf, type Desk } from './mac-page-desk.js';
+import { devicesThatSayYes } from './mac-page-questions.js';
 import {
   addressSheet, agentsSheet, back, chooseSheet, connectedSheet, connectionSheet, freeingSheet, keySheet, newKeysSheet, removeSheet,
   signInAgainSheet, signInSheet, startSheet, toolsSheet, type Field, type Note, type Typed,
@@ -270,7 +272,7 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     connections.turnOn(id);
     return desk.go(c, `/c/${id}/connected`);
   });
-  app.get('/c/:id/connected', (c) => desk.show(c, connectedSheet(base, connectionOf(c))));
+  app.get('/c/:id/connected', (c) => desk.show(c, connectedSheet(base, connectionOf(c), devicesThatSayYes(new Repository(desk.db)).length > 0)));
 
   app.post('/c/:id/off', (c) => {
     const { id, name } = connectionOf(c);

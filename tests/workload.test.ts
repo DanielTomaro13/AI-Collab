@@ -390,6 +390,23 @@ describe('who did how much', () => {
       ]);
     });
 
+    it('tells an agent that waits for a yes of the owner from one that works', () => {
+      const run = addRun({ status: 'running' });
+      const message = addStep({ ago: 5 * MINUTE, run, took: null, status: 'streaming' });
+      addStep({ ago: 5 * MINUTE, run, agent: 'grok', took: null, status: 'streaming' });
+      const ask = (id: string, state: string) =>
+        repo.db.run(
+          `INSERT INTO tool_calls (id, thread_id, run_id, message_id, agent_id, connection_id, connection_name, tool, title, looks, args_json, digest, state, asked_at)
+           VALUES (?, ?, ?, ?, 'claude', 'notes', 'Notes', 'create_page', 'Create page', 0, '{}', 'd', ?, ?)`,
+          id, threadId, run, message, state, now,
+        );
+      ask('before', 'done');
+      const waits = () => today().now[0]!.steps.slice(0, 2).map(({ agentId, waitsForYes }) => [agentId, waitsForYes ?? false]);
+      expect(waits()).toEqual([['claude', false], ['grok', false]]);
+      ask('now', 'waiting');
+      expect(waits()).toEqual([['claude', true], ['grok', false]]);
+    });
+
     it('lists the steps of a relay that come next', () => {
       const relay = [
         { agentId: 'grok', role: 'Draft', instructions: '' },

@@ -1,4 +1,5 @@
 import { html } from 'hono/html';
+import { sayAlways } from '../../shared/connection-words.js';
 import { mayHaveAnswered, TOOL_LIMITS, type ToolCallView } from '../../shared/connections.js';
 import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
 import { AGAIN, agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
@@ -63,13 +64,14 @@ export interface QuestionFacts extends Question {
  * src/web/lib/tool-calls.ts, and tests/mac-page-questions.test.ts compares them.
  */
 function warningsOf({ view, all }: QuestionFacts): string[] {
-  const { agent, because, connection, doneBeforeAt, looks, question } = view;
+  const { agent, because, connection, doneBeforeAt, looks, mayBeDone, question } = view;
   const twin = all.find((one) => one.id !== view.id && one.question && one.question.digest === question?.digest);
   const webInTurn = question?.webInTurn ?? 0;
+  const when = `in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`;
   return [
     ...(because === 'secret' ? ['The text contains something that looks like a password.'] : []),
     ...(because === 'again' || doneBeforeAt
-      ? [`The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`]
+      ? [mayBeDone ? `The same may have been done already ${when} Look in ${connection} first.` : `The same was already done ${when}`]
       : []),
     ...(because === 'address' ? [whereItGoes(question?.addresses)] : []),
     ...(because === 'long' ? ['This is a lot of text for looking something up.'] : []),
@@ -89,7 +91,8 @@ const valuesOf = ({ argsJson }: CallRow): Html => {
 
 /** Everything at its full length, and the buttons at the end. It does not load itself again, so no button moves. */
 export function questionSheet(base: string, facts: QuestionFacts): Sheet {
-  const { call, where, isRunning, note } = facts;
+  const { call, where, isRunning, note, view } = facts;
+  const isFree = view.question?.isFree;
   const warnings = warningsOf(facts);
   const at = `${base}/questions/${call.id}`;
   return {
@@ -99,7 +102,8 @@ export function questionSheet(base: string, facts: QuestionFacts): Sheet {
 ${noteBox(note)}
 <div class="card">${valuesOf(call)}</div>
 ${warnings.length > 0 ? html`<ul class="note look marked">${warnings.map((line) => html`<li>${line}</li>`)}</ul>` : ''}
-${isRunning ? html`<div class="btns wide">${act(at, 'Allow once', 'main', { answer: 'once', digest: call.digest })}${act(at, 'Always in this conversation', '', { answer: 'always', digest: call.digest })}${act(at, 'No', '', { answer: 'no', digest: call.digest })}</div>
+${isRunning ? html`<div class="btns wide">${act(at, 'Allow once', 'main', { answer: 'once', digest: call.digest })}${isFree ? '' : act(at, 'Always in this conversation', '', { answer: 'always', digest: call.digest })}${act(at, 'No', '', { answer: 'no', digest: call.digest })}</div>
+${isFree ? html`<p class="small">Otherwise ${call.title} runs without asking in this conversation.</p>` : ''}
 ${call.untilAt ? html`<p class="small">Without your answer by ${formatMoment(call.untilAt)}, ${nameOf(call)} goes on without it.</p>` : ''}
 <details><summary>No, and say why</summary><form class="form" method="post" action="${at}"><input type="hidden" name="digest" value="${call.digest}">
   <div class="field"><label for="why">Tell ${nameOf(call)} why, or what to do instead</label><input id="why" name="why" type="text" maxlength="${TOOL_LIMITS.wordsChars}" autocomplete="off"></div>
@@ -112,7 +116,7 @@ export function alwaysSheet(base: string, { call, where }: Question): Sheet {
   return {
     title: 'Always in this conversation?',
     body: html`${back(base, `/questions/${call.id}`, 'The question')}
-<div class="head"><h1>Always in this conversation?</h1><p>${nameOf(call)} and the others may then use ${call.title} in “${where}” ${call.looks ? 'without asking.' : 'with any content and any recipient, without asking.'}</p></div>
+<div class="head"><h1>Always in this conversation?</h1><p>${sayAlways(nameOf(call), { title: call.title, connection: call.connectionName, looks: call.looks }, `“${where}”`)}</p></div>
 <div class="btns wide">${act(at, 'Yes, always here', call.looks ? 'main' : 'danger-ink', { answer: 'always', digest: call.digest, sure: 'yes' })}${act(at, 'Only this once', call.looks ? '' : 'main', { answer: 'once', digest: call.digest })}</div>`,
   };
 }
@@ -129,7 +133,7 @@ export function phoneSheet(base: string, { code, devices, note }: PhoneFacts): S
   return {
     title: 'May your phone say yes?',
     body: html`${back(base)}
-<div class="head"><h1>May your phone say yes?</h1><p>When an agent wants to change something, your phone asks you, and you answer with Face ID, Touch ID or its code. It can also let a tool run without asking, but only in one conversation. For all of them, and to connect a service, it takes this Mac.</p></div>
+<div class="head"><h1>May your phone say yes?</h1><p>When an agent wants to change something, your phone asks you, and you answer with Face ID, Touch ID or its code. You need that too to switch a connection on in a conversation. It can also let a tool run without asking, but only in one conversation. For all of them, and to connect a service, it takes this Mac.</p></div>
 ${noteBox(note)}
 ${code ? html`<div class="card"><p>Open <strong>Library &gt; Connections</strong> on your phone and enter this number there:</p><p class="code">${code.code.slice(0, 3)} ${code.code.slice(3)}</p>
 <p class="small">The number works until ${formatMoment(code.until)}, for one phone.</p></div><div class="btns wide">${act(`${base}/phone`, 'Another number')}<a class="btn" href="${base}/">Done</a></div>` : html`<div class="btns">${act(`${base}/phone`, 'Show me the number', 'main')}</div>`}

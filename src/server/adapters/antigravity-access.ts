@@ -239,6 +239,8 @@ export class AgyToolReader {
   /** Finished steps without any output. The last event tells whether those were refused. */
   private unproven: Array<Omit<ToolCall, 'outcome'>> = [];
   private sawRefusal = false;
+  /** Whether any tool was tried, also one of the gateway. */
+  sawTool = false;
 
   constructor(private readonly connected = false) {}
 
@@ -251,6 +253,7 @@ export class AgyToolReader {
     const step = asRecord(obj.step_update) ?? asRecord(obj.step) ?? obj;
     const name = toolName(step);
     if (!name) return [];
+    this.sawTool = true;
     const state = asText(step.state) ?? asText(step.status) ?? '';
     const output = outputText(step);
     if (RUNNING_RE.test(state)) return [{ type: 'started' }];
@@ -283,6 +286,7 @@ export class AgyToolReader {
 
   private end(result: Record<string, unknown>): ToolStep[] {
     const denied = Array.isArray(result.denied_actions) ? result.denied_actions : [];
+    if (denied.length > 0) this.sawTool = true;
     const outcome = denied.length > 0 ? 'refused' : 'used';
     const steps = this.unproven.map((call): ToolStep => ({ type: 'call', call: { ...call, outcome } }));
     if (steps.length === 0 && !this.sawRefusal) {

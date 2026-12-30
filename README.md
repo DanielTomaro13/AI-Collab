@@ -414,7 +414,7 @@ This opens a page in your browser. Keep the Terminal window open while you use i
 
 It is then connected, and still off in every conversation until you [switch it on there](#use-it-in-a-conversation).
 
-- **Is each tool in the right group?** The service itself says which tools only look things up. AI-Collab goes by that and by the name of the tool, and cannot check it. Read the list once, and correct it with **Only looks things up**.
+- **Is each tool in the right group?** At first a tool counts as only looking things up when the service says so and its name fits, such as "search" or "list". AI-Collab cannot check that. Read the list once, and correct it with **Only looks things up**.
 - **When a service changes a tool** or adds one, that tool is off until you have looked at it on this page.
 - **The page closes by itself** after 30 minutes without use. Its address works only on this Mac and only until then. Do not pass it on.
 
@@ -507,7 +507,7 @@ Something that is connected can be chosen in the settings of a [scheduled task](
 - **With two connections, or with one and a folder or web search,** it also says what can end up where. This is the moment to think about it, because nobody asks later.
 - **Whatever else would need your yes is left out,** and the result says so. A tool that asks first does not exist for the task.
 - **The same change can be made again the next time,** such as one new line each morning, but not twice for the same time. When nobody knows whether a change was made, the task leaves it out from then on. Look in the service, then tap the step below the result, and **I have looked. It may do it again**.
-- When the device that said yes is signed out, also after 30 days, the task waits for a new yes. If you have changed the task on another device since, that device counts instead.
+- **The yes belongs to the device that gave it.** When that device is signed out, also after 30 days, the task pauses and waits for a new yes. You can change its words, its times, and its wishes on another device, but the yes stays with the first one.
 
 ### Take it back
 
@@ -605,8 +605,8 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
   ./scripts/install-launchd.sh
   ```
 
-  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In a conversation in which a connection was on, it is on again.
-- **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too. Then delete the folder. If you have connections, take each one away first with **Remove** on the page of `npm run connections`: this also deletes the programs that belong to them, which are in a folder outside of `data/`.
+  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In conversations they are all off, and a scheduled task with a connection waits for a new yes from you.
+- **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too, and the programs that were installed for your connections. Then delete the folder.
 
 ---
 

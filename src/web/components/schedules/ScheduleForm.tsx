@@ -23,7 +23,7 @@ import { sayFirst, sayState, sayWhatWillHappen, usefulChoices, zoneHere } from '
 import { connectionsOfTask, isSameYes, whyNotForTask, withConnections } from '../../lib/task-connections.js';
 import type { ConnectionsState } from '../../lib/use-connections.js';
 import { wordsOf } from '../../lib/use-task-acts.js';
-import { faceWords, sayYes } from '../../lib/yes.js';
+import { sayNotFinished, sayYes } from '../../lib/yes.js';
 import { AgentMark } from '../AgentMark.js';
 import { SegmentedChoice, SwitchRow } from '../Choices.js';
 import { ConfirmButton } from '../ConfirmButton.js';
@@ -126,7 +126,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const newer = saved && newerWords(saved.task, original);
   const paid = paidAgents(providers).filter((agent) => listAvailableAgents(providers).includes(agent));
   const agents = draft.who.length > 0 ? draft.who : listAvailableAgents(providers).filter((agent) => !paid.includes(agent));
-  const inConnections = connected && connectionsOfTask(draft, connected, agents);
+  const inConnections = connected && connectionsOfTask(draft, connected, agents, saved?.task.connections);
   const isLoaded = access !== null && (!draft.connections || connected !== null);
   /** By now it can be known here what stands behind a refusal, and what helps. */
   const refused = problem && (inConnections?.problem ?? problem);
@@ -236,7 +236,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
     try {
       const proof = await sayYes(yes.challenge, credentialId);
       if (proof) await go(going, proof);
-      else say(`${faceWords()} was not finished, so nothing was ${going === 'on' ? 'switched on' : 'done'}.`);
+      else say(sayNotFinished(`nothing was ${going === 'on' ? 'switched on' : 'done'}`));
     } catch {
       say('That did not work. Try again.');
     } finally {

@@ -5,6 +5,7 @@ import { PROVIDER_IDS } from '../../shared/types.js';
 import { agentName, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 import { showHidden } from '../changes/lines.js';
 import { agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
+import { leadsHere } from './safe-fetch.js';
 import type { ConnectionRecord, ConnectionTool, JsonObject } from './types.js';
 import { count, isUnfinished, newsInWords, newsIn, placeInWords, stateOf, toolsInWords } from './words.js';
 
@@ -125,7 +126,7 @@ ${noteBox(note)}
 <form class="form" method="post" action="${base}/new/address">${typed.plugin ? html`<input type="hidden" name="plugin" value="${typed.plugin}">` : ''}
   ${field({ name: 'address', label: 'Its address', type: 'text', value: typed.address, required: true, placeholder: 'https://…', hint: 'The service shows it on its help page. If there is a key in it, the key stays in a file of its own on this Mac.' })}
   ${field({ name: 'name', label: 'What do you want to call it?', value: typed.name, hint: 'You can leave this empty.' })}
-  ${tick('home', 'It is in my home network', typed.home === 'yes', 'Then the address may begin with http:// and lead to a device at home.')}
+  ${tick('home', 'It is in my home network', typed.home === 'yes', 'Then the address may begin with http:// and lead to a device at home or to this Mac.')}
   <div class="btns"><button class="btn main">Connect</button></div>
 </form>`,
   };
@@ -273,7 +274,7 @@ ${gone.length > 0 ? html`<div class="card"><h2>No longer there</h2><p>${name} do
 ${gone.map(({ digest }) => html`<input type="hidden" name="gone.${digest}" value="yes">`)}</div>` : ''}
 ${news.length > 0 ? group('Look at these first', newsInWords({ name, tools: news }) ?? '', news, () => null) : ''}
 ${toFree.length > 0 ? html`<div class="part">${tick('freeAll', `Let ${toFree.length === 1 ? 'this one' : `these ${toFree.length}`} run without asking: ${joinNames(toFree.map(({ title }) => title))}`, false, toFree.length === 1 ? 'It only looks things up. It counts unless it is off below.' : 'They only look things up. It counts for those that are not off below.', true)}</div>` : ''}
-${usable.length > 0 ? html`<p class="quiet">${name} itself says which tools only look things up. The app cannot check it, so correct it here.</p>` : ''}
+${usable.length > 0 ? html`<p class="quiet">At first a tool counts as only looking things up when ${name} says so and its name fits, such as “search” or “list”. The app cannot check that, so correct it here.</p>` : ''}
 ${group('Only look things up', '', looking, ruleOf)}
 ${group('Can change something', '', usable.filter((tool) => !tool.looks), ruleOf)}
 ${group('Agents cannot use these', '', known.filter((tool) => tool.unusable), () => 'off')}
@@ -313,12 +314,14 @@ ${PROVIDER_IDS.map((agent) => html`<label class="tick box"><input type="checkbox
   };
 }
 
-export function connectedSheet(base: string, { name, agents }: Connection): Sheet {
+/** `canSayYes`: a device is set up already with which the owner can switch it on. */
+export function connectedSheet(base: string, { name, agents }: Connection, canSayYes: boolean): Sheet {
   return {
     title: `${name} is connected`,
     body: html`<div class="head"><h1>${name} is connected</h1><p>${nameAgents(agents)} may use it now. It is off in every conversation until you switch it on there.</p></div>
+${canSayYes ? '' : html`<p class="note look">One step is left. You switch it on with Face ID, Touch ID or the code of your device, so let your phone say yes first.</p>`}
 <p class="note good">When ${agents.length === 1 ? 'the agent wants' : 'one of them wants'} to do something that you did not free, you are asked first: in the conversation, and on this page.</p>
-<div class="btns wide"><a class="btn main" href="${base}/">Done</a><a class="btn" href="${base}/new">Connect another service</a><a class="btn" href="${base}/phone">Let your phone say yes</a></div>`,
+<div class="btns wide">${canSayYes ? '' : html`<a class="btn main" href="${base}/phone">Let your phone say yes</a>`}<a class="btn ${canSayYes ? 'main' : ''}" href="${base}/">Done</a><a class="btn" href="${base}/new">Connect another service</a>${canSayYes ? html`<a class="btn" href="${base}/phone">Let your phone say yes</a>` : ''}</div>`,
   };
 }
 
@@ -358,7 +361,9 @@ ${lookedAt ? html`<p class="small">Its tools were last looked at ${formatMoment(
 function aboutIt({ target, fromPlugin }: Connection): Html {
   const from = fromPlugin ? html`<p>It came with “${fromPlugin}”.</p>` : '';
   if ('url' in target) {
-    return html`<p>At <strong>${placeInWords({ target })}</strong>${target.atHome ? ', in your home network' : ''}. What agents ask there leaves this Mac.</p>${from}`;
+    const { host } = new URL(target.url);
+    if (leadsHere(target.url)) return html`<p>On this Mac. The program at <strong>${host}</strong> gets what agents ask there.</p>${from}`;
+    return html`<p>At <strong>${host}</strong>${target.atHome ? ', in your home network' : ''}. What agents ask there leaves this Mac.</p>${from}`;
   }
   return html`<p>A program on this Mac: <strong>${placeInWords({ target })}</strong>.<br>${programLimits(target.folder, target.internet)}</p>
 <p class="small">To use another version or folder, remove it and connect it again.</p>${from}`;

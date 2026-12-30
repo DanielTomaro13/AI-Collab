@@ -239,6 +239,7 @@ export class WorkloadService {
       .flatMap(({ id, title }) => {
         const run = this.repo.getRun(id);
         if (!run) return [];
+        const asked = this.repo.db.all<{ id: string }>("SELECT message_id AS id FROM tool_calls WHERE run_id = ? AND state = 'waiting'", id);
         return [
           {
             runId: id,
@@ -250,7 +251,12 @@ export class WorkloadService {
             status: run.status as RunStatus,
             startedAt: run.startedAt,
             ...apartFromLinked(
-              describeActiveSteps(run, listSteps(this.repo, { runId: id }), this.repo.listWorkItemsByRun(id)),
+              describeActiveSteps(
+                run,
+                listSteps(this.repo, { runId: id }),
+                this.repo.listWorkItemsByRun(id),
+                new Set(asked.map((call) => call.id)),
+              ),
             ),
           },
         ];
@@ -280,11 +286,15 @@ function apartFromLinked(all: readonly ActiveStep[]): Pick<ActiveRun, 'steps' | 
   return { steps: all.filter(isOfFour), ...(linkedSteps.length > 0 ? { linkedSteps } : {}) };
 }
 
-/** What each agent does now in a run that is still going, and what is known to come after it. */
+/**
+ * What each agent does now in a run that is still going, and what is known to come after it. `waitForYes` are the
+ * messages whose agent has a question for the owner.
+ */
 export function describeActiveSteps(
   run: RunRecord,
   steps: readonly AgentStep[],
   workItems: readonly WorkItemRecord[],
+  waitForYes: ReadonlySet<string> = new Set(),
 ): ActiveStep[] {
   const working = steps.flatMap((step): ActiveStep[] => {
     const kind = workKindOf(step.kind);
@@ -298,6 +308,7 @@ export function describeActiveSteps(
         title: item?.title ?? (run.mode === 'relay' ? step.roleLabel : null),
         state: placed ? 'working' : 'queued',
         startedAt: placed ? workStart(step) : null,
+        ...(waitForYes.has(step.id) ? { waitsForYes: true } : {}),
         messageId: step.id,
         workItemId: item?.id ?? null,
         waitsFor: [],

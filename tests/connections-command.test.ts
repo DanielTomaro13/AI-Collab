@@ -36,6 +36,14 @@ describe('npm run connections', () => {
     );
   });
 
+  it('says of a program on this Mac where it is', async () => {
+    connect(world.db, { name: 'Notes', url: 'http://localhost:8123/mcp', atHome: true });
+    connect(world.db, { name: 'House', url: 'http://house.local:8123/mcp', atHome: true });
+    const { text } = await command('list');
+    expect(text).toContain('Ready. On this Mac, at localhost:8123\n');
+    expect(text).toContain('Ready. house.local:8123\n');
+  });
+
   it('switches one off by its name, or all of them', async () => {
     const [notes, linear] = [connect(world.db, { name: 'My Notes' }), connect(world.db, { name: 'Linear' })];
     const isOn = () => [notes, linear].map(({ id }) => world.store.get(id)!.isOn);

@@ -11,7 +11,7 @@ import {
   type WorkItemRecord,
 } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
-import { agentName } from '../../shared/wording.js';
+import { agentName, nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
   measureWork,
@@ -205,10 +205,11 @@ type Described = { kind: WorkKind; title: string | null };
 const withTitle = (words: string, step: Described) =>
   step.title ? `${words} “${step.title}”` : step.kind === 'part' ? `${words} its part` : words;
 
-/** `Writing “Budget”`, or that it waits for a free place */
-export function describeDoing(step: Described & { state?: string }, mode?: RunMode): string {
+/** `Writing “Budget”`, or that it waits for a free place or for the owner */
+export function describeDoing(step: Described & { state?: string; waitsForYes?: boolean }, mode?: RunMode): string {
   if (step.state === 'queued') return describeQueued(step);
-  return withTitle(kindWords(step.kind, mode).doing, step);
+  const doing = withTitle(kindWords(step.kind, mode).doing, step);
+  return step.waitsForYes ? `${doing} · Waits for your yes` : doing;
 }
 
 /** `Next: “Marketing”. Waits for Claude (“Budget”)` */
@@ -594,6 +595,7 @@ export function describeChange(
 /** `Team`, with the name of a saved one before it, and what the run waits for when it needs the owner. */
 export function describeRun(run: ActiveRun): { mode: string; needsYou: string | null } {
   const alone = run.mode === 'parallel' && run.agentCount === 1;
+  const asking = [...new Set(run.steps.filter((step) => step.waitsForYes).map((step) => step.agentId))];
   return {
     mode: `${run.team ? `${run.team} · ` : ''}${alone ? 'One agent' : MODE_LABELS[run.mode].label}`,
     needsYou:
@@ -601,7 +603,9 @@ export function describeRun(run: ActiveRun): { mode: string; needsYou: string | 
         ? 'Waits for you to check the plan'
         : run.status === 'paused_on_error'
           ? 'Waits for you: a step did not finish'
-          : null,
+          : asking.length > 0
+            ? `${nameAgents(asking)} ${asking.length === 1 ? 'waits' : 'wait'} for your yes`
+            : null,
   };
 }
 

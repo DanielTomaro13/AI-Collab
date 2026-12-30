@@ -119,9 +119,11 @@ describe.each(HOMES)('$setting', ({ id, setting, key, bin, variable }) => {
         runId: 'run', threadId: 'thread', provider, systemPrompt: '', prompt: 'Hello', quality: 'fast', signal: new AbortController().signal,
       } as AdapterTurnRequest;
       for await (const event of adapter.streamTurn(request)) void event;
-      expect(vi.mocked(wrapWithSeatbelt).mock.calls.map(([options]) => options), provider).toEqual([
-        expect.objectContaining({ provider, [key]: home }),
-      ]);
+      // This program says nothing, and Antigravity is started once more then.
+      const starts = provider === 'antigravity' ? 2 : 1;
+      expect(vi.mocked(wrapWithSeatbelt).mock.calls.map(([options]) => options), provider).toEqual(
+        Array.from({ length: starts }, () => expect.objectContaining({ provider, [key]: home })),
+      );
     }
   });
 });

@@ -81,11 +81,20 @@ describe('questions on the Mac', () => {
     const call = ask();
     await open(call);
     await at().press('Always in this conversation');
-    expect(at().text).toContain('Claude and the others may then use Create page in “Trip to Rome” with any content and any recipient, without asking.');
+    expect(at().text).toContain('Claude and the others may then use Create page in “Trip to Rome” without asking, whatever it sends. You are still asked when that holds something like a password, a mail address that you did not name, or a field that Notes did not describe, and before the same change is made again.');
     expect(mac.store.call(call.id)!.state).toBe('waiting');
     await at().press('Yes, always here');
     expect(mac.store.call(call.id)!.state).toBe('allowed');
     expect(mac.store.onIn('t')[notes.id]).toHaveLength(1);
+  });
+
+  it('offer "always" only where it changes something', async () => {
+    await open(ask());
+    await at().press('Always in this conversation');
+    await at().press('Yes, always here');
+    await open(ask(undefined, { askedBecause: 'secret' }));
+    expect([...at().document.querySelectorAll('main button')].map((one) => one.textContent)).toEqual(['Allow once', 'No', 'Send my no']);
+    expect(at().text).toContain('Otherwise Create page runs without asking in this conversation.');
   });
 
   it('take a no, with words for the agent', async () => {
@@ -209,6 +218,11 @@ describe('questions on the Mac', () => {
       expect(await said({ askedBecause: 'again' })).toEqual([before]);
       expect(await said({ askedBecause: 'rule' })).toEqual([before]);
       expect(await said({ askedBecause: 'secret' })).toEqual([expect.stringContaining('password'), before]);
+    });
+
+    it('that nobody knows whether the same was done before', async () => {
+      ask(undefined, { state: 'unknown', reason: 'lost', sentAt: Date.now() });
+      expect(await said({ askedBecause: 'again' })).toEqual([expect.stringMatching(/^The same may have been done already in this conversation at \d.*\. Look in Notes first\.$/)]);
     });
 
     it('what was read, and files of the project only when nothing else was', async () => {

@@ -1,9 +1,9 @@
-import { TOOL_LIMITS, type ConnectionView, type ToolCallDetail, type ToolCallView } from '../../shared/connections.js';
+import type { ConnectionView, ToolCallDetail, ToolCallView } from '../../shared/connections.js';
 import type { Repository } from '../db/repo.js';
 import { addressesElsewhere, shownAddresses } from './addresses.js';
 import { runFactsOf } from './run-facts.js';
 import { shownArgs } from './shown.js';
-import type { ConnectionStore } from './store.js';
+import { toolKey, type ConnectionStore } from './store.js';
 import { oneLine } from './tools.js';
 import type { CallRow, ConnectionRecord } from './types.js';
 
@@ -33,6 +33,8 @@ export interface CallViews {
   addressesIn(call: CallRow): string[];
   /** The runs for the same question. */
   runsOf(call: CallRow): string[];
+  /** This tool runs without asking in the conversation, so there is another reason to ask. */
+  isFree(call: CallRow): boolean;
   /** Whether a scheduled task leaves out the same change until the owner has looked what became of this one. */
   holdsTask(call: CallRow): boolean;
 }
@@ -48,32 +50,42 @@ export function factsOfCalls(threadId: string, repo: Repository, store: Connecti
       return connection ? shownAddresses(addressesElsewhere(JSON.parse(argsJson), { looks, connection, ownWords: runs.ownWords(runId) })) : [];
     },
     runsOf: ({ runId }) => runs.ofQuestion(runId),
+    isFree({ threadId: thread, connectionId, tool: name }) {
+      const tool = store.get(connectionId)?.tools.find((one) => one.name === name);
+      return tool !== undefined && (tool.rule === 'free' || (store.onIn(thread)[connectionId] ?? []).includes(toolKey(tool)));
+    },
     holdsTask: (call) => store.holdsTask(call),
   };
 }
 
-/** When exactly this change was made before, or may have been. */
-function doneBefore(call: CallRow, among: readonly CallRow[]): number | undefined {
-  if (call.askedBecause === null || call.looks) return undefined;
-  const same = among.filter((other) => other.id !== call.id && other.digest === call.digest && other.sentAt !== null && ['done', 'running', 'unknown'].includes(other.state));
-  return same.map((other) => other.sentAt!).filter((at) => call.sentAt === null || at <= call.sentAt).at(-1);
+/** When exactly this change was made before, or may have been. One that is known to be made counts more. */
+function doneBefore(call: CallRow, among: readonly CallRow[]): Pick<ToolCallView, 'doneBeforeAt' | 'mayBeDone'> {
+  if (call.askedBecause === null || call.looks) return {};
+  const same = among.filter((other) =>
+    other.id !== call.id && other.digest === call.digest && other.sentAt !== null && (call.sentAt === null || other.sentAt <= call.sentAt));
+  const last = (...states: CallRow['state'][]) => same.findLast(({ state }) => states.includes(state))?.sentAt;
+  const doneAt = last('done');
+  if (doneAt) return { doneBeforeAt: doneAt };
+  const sentAt = last('running', 'unknown');
+  return sentAt ? { doneBeforeAt: sentAt, mayBeDone: true } : {};
 }
 
 /** Leaves out what is not there. */
 const present = <T extends object>(fields: T): { [K in keyof T]?: NonNullable<T[K]> } =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined)) as { [K in keyof T]?: NonNullable<T[K]> };
 
-export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesIn, runsOf, holdsTask }: CallViews): ToolCallView {
+export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesIn, runsOf, isFree, holdsTask }: CallViews): ToolCallView {
   const { id, runId, messageId, agentId, connectionName, tool, title, looks, argsJson, digest, state, askedAt } = call;
   return {
     id, runId, messageId, agent: agentId, connection: connectionName, tool, title, looks, short: shortOf(argsJson), state, askedAt,
     ...present({
       because: call.askedBecause, reason: call.reason, words: call.words, decidedBy: call.decidedBy, decidedOn: call.decidedOn,
-      doneBeforeAt: doneBefore(call, among), holdsTask: holdsTask(call) || null, untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
+      ...doneBefore(call, among), holdsTask: holdsTask(call) || null, untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
       question: state !== 'waiting' ? null : {
         args: shownArgs(argsJson), webInTurn: webIn(messageId), digest, challenges: challengesOf(call),
         ...(call.askedBecause === 'address' ? { addresses: addressesIn(call) } : {}),
         ...(call.askedBecause === 'mixed' ? { runs: runsOf(call) } : {}),
+        ...(isFree(call) ? { isFree: true } : {}),
       },
     }),
   };
@@ -86,11 +98,3 @@ export const viewCallWhole = (call: CallRow, views: CallViews): ToolCallDetail =
   resultChars: call.resultChars,
 });
 
-/** The most tools that one agent would have with these connections. */
-export function mostTools(connections: readonly ConnectionRecord[], isOpen: (tool: ConnectionRecord['tools'][number]) => boolean): number {
-  const agents = new Set(connections.flatMap((connection) => connection.agents));
-  return Math.max(0, ...[...agents].map((agent) =>
-    connections.filter((connection) => connection.agents.includes(agent)).reduce((sum, { tools }) => sum + tools.filter(isOpen).length, 0)));
-}
-
-export const isTooMany = (tools: number): boolean => tools > TOOL_LIMITS.toolsInTurn;

@@ -16,7 +16,7 @@ describe('the look of the page on the Mac', () => {
   });
 
   it('uses no colour that it does not have', () => {
-    const page = String(sheet({ title: '', body: views.connectedSheet('', { name: '', agents: [] } as unknown as ConnectionRecord).body }));
+    const page = String(sheet({ title: '', body: views.connectedSheet('', { name: '', agents: [] } as unknown as ConnectionRecord, false).body }));
     const used = [...page.matchAll(/var\((--[\w-]+)\)/g)].map(([, name]) => name);
     expect([...new Set(used)].filter((name) => !TOKENS.includes(`${name}:`))).toEqual([]);
   });

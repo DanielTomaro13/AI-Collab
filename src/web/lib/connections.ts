@@ -1,5 +1,6 @@
 import type { ConnectionsOverview, ConnectionView, ToolView } from '../../shared/connections.js';
-import { TOOL_LIMITS } from '../../shared/connections.js';
+import { sayNews } from '../../shared/connection-words.js';
+import { isToolOn, TOOL_LIMITS } from '../../shared/connections.js';
 import type { ProviderId } from '../../shared/types.js';
 import { agentName, joinNames, nameAgents } from '../../shared/wording.js';
 import type { AccessBlock } from './access.js';
@@ -10,8 +11,6 @@ import { isUsable } from './use-connections.js';
 /** What the owner types on the Mac to connect something, or to allow more. */
 export const CONNECT_COMMAND = 'npm run connections';
 
-/** Agents may use it, if only after a yes. */
-export const isToolOn = ({ rule, news, unusable }: ToolView): boolean => rule !== 'off' && !news && !unusable;
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** `Ready`, or what is missing before agents can use it. */
@@ -45,11 +44,7 @@ export function describeTools({ tools }: Pick<ConnectionView, 'tools'>): string 
 }
 
 /** What waits for a look on the Mac. */
-export function describeNews({ name, tools }: Pick<ConnectionView, 'name' | 'tools'>): string | null {
-  const news = tools.filter((tool) => tool.news).length;
-  if (news === 0) return null;
-  return `${name} changed ${count(news, 'tool')}. ${news === 1 ? 'It is' : 'They are'} off until you look at ${news === 1 ? 'it' : 'them'} on your Mac.`;
-}
+export const describeNews = ({ name, tools }: Pick<ConnectionView, 'name' | 'tools'>): string | null => sayNews(name, tools, ' on your Mac');
 
 /** What the owner let run without asking in this conversation, and how to take that back. */
 export function describeAlways({ name, alwaysHere = [] }: Pick<ConnectionView, 'name' | 'alwaysHere'>): string[] {
