@@ -22,7 +22,7 @@ async function isRunning({ host, port }: AppConfig): Promise<boolean> {
 
 const OVER: Note = { words: 'This question is over. Nothing was done.' };
 const SAID: Record<'taken' | 'already' | 'over' | 'other', Note> = {
-  taken: { words: 'Allowed. It goes on now.', good: true },
+  taken: { words: 'Allowed. It goes on now.', kind: 'good' },
   already: { words: 'This question was answered already.' },
   over: OVER,
   other: { words: 'This is not the same question any more. Please read it again.' },
@@ -62,7 +62,7 @@ export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunni
     const { answer, digest = '', sure, why = '' } = await typedIn(c);
     if (!call) return desk.go(c, '/questions', OVER);
     if (!(await isAppRunning())) return desk.go(c, `/questions/${call.id}`, { words: NOT_RUNNING });
-    if (answer === 'no') return desk.go(c, '/questions', refuse(call, why) ? { words: 'You said no. It goes on without it.', good: true } : SAID.already);
+    if (answer === 'no') return desk.go(c, '/questions', refuse(call, why) ? { words: 'You said no. It goes on without it.', kind: 'good' } : SAID.already);
     if (answer === 'always' && !sure && call.state === 'waiting') return desk.show(c, alwaysSheet(base, about(call)));
     if (answer !== 'once' && answer !== 'always') return desk.go(c, `/questions/${call.id}`);
     const said = giving.allow(call.id, digest, answer);

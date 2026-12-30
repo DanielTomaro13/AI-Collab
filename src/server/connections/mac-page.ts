@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { serve, type ServerType } from '@hono/node-server';
 import { Hono } from 'hono';
@@ -13,6 +14,7 @@ import { connectionRoutes } from './mac-page-connections.js';
 import { Desk, PageError, wordsOf, type Giving } from './mac-page-desk.js';
 import { sheet } from './mac-page-frame.js';
 import type { Outcome } from './mac-page-jobs.js';
+import { programRoutes, type ProgramSteps } from './mac-page-programs.js';
 import { questionRoutes } from './mac-page-questions.js';
 import { saySheet, waitSheet, type SignInFacts, type Typed } from './mac-page-views.js';
 import { endProgram, openProgram, stopPrograms } from './program.js';
@@ -39,7 +41,9 @@ export interface MacPageDeps {
   /** Only tests set these. */
   port?: number;
   idleMs?: number;
-  isAppRunning?: () => Promise<boolean>;
+  home?: string;
+  isAppRunning?: PageOptions['isAppRunning'];
+  programs?: PageOptions['programs'];
 }
 
 const HOST = '127.0.0.1';
@@ -71,12 +75,12 @@ export class ConnectionDesk implements Giving {
   private readonly ways = new Map<string, SignInFacts>();
   private readonly begun = new Map<string, string>();
 
-  constructor(private readonly desk: Desk, private readonly backTo: string) {
+  constructor(private readonly desk: Desk, private readonly backTo: string, start = openProgram) {
     const { config, db, keys } = desk;
     const programs = { config, db, bootId: random(), keys };
     this.widen = new Widen(db);
     this.signIns = signInsOf(config);
-    this.openService = openServiceWith(config, { openProgram: (connection, signal) => openProgram(connection, signal, programs) });
+    this.openService = openServiceWith(config, { openProgram: (connection, signal) => start(connection, signal, programs) });
   }
 
   allow(callId: string, digest: string, answer: 'once' | 'always'): 'taken' | 'already' | 'over' | 'other' {
@@ -124,7 +128,7 @@ export class ConnectionDesk implements Giving {
     const now = store.takeNews(id, list);
     if (!now) throw new PageError('This connection was removed.');
     if (isUnfinished(now) || now.tools.some((tool) => tool.news)) return { to: `/c/${id}/tools` };
-    return { to: this.desk.pathWith(`/c/${id}`, { words: `${name} is as you know it.`, good: true }) };
+    return { to: this.desk.pathWith(`/c/${id}`, { words: `${name} is as you know it.`, kind: 'good' }) };
   }
 
   private async toolsOf(connection: ConnectionRecord, signal: AbortSignal): Promise<ToolList> {
@@ -200,16 +204,20 @@ export class ConnectionDesk implements Giving {
     const { id, kind } = connection;
     const { keys, db } = this.desk;
     const before = keys.read(id);
-    keys.write(id, next);
-    if (kind === 'program') await endProgram(id, db);
+    const use = async (some: ConnectionKeys): Promise<void> => {
+      keys.write(id, some);
+      if (kind === 'program') await endProgram(id, db);
+    };
+    await use(next);
+    let outcome: Outcome;
     try {
-      const outcome = await this.reach(connection, signal);
-      if (!('to' in outcome) || !outcome.to.startsWith(`/c/${id}/key`)) return outcome;
-      keys.write(id, before);
-      return outcome;
+      outcome = await this.reach(connection, signal);
+      if ('to' in outcome && !outcome.to.startsWith(`/c/${id}/key`)) return outcome;
     } catch (error) {
-      return { to: this.desk.pathWith(`/c/${id}/key`, { words: wordsOf(error) }) };
+      outcome = { to: this.desk.pathWith(`/c/${id}/key`, { words: wordsOf(error) }) };
     }
+    await use(before);
+    return outcome;
   }
 
   saveTools(id: string, changes: ToolChange[], basedOn: number): boolean {
@@ -230,10 +238,22 @@ export class ConnectionDesk implements Giving {
   }
 }
 
+interface PageOptions {
+  host: string;
+  once: string;
+  onUse(): void;
+  end(): void;
+  /** The folder of the owner, for what other apps keep there. */
+  home: string;
+  isAppRunning?: () => Promise<boolean>;
+  programs?: ProgramSteps & { openProgram: typeof openProgram };
+}
+
 /** The pages behind the random part of the address. */
-function insideRoutes(desk: Desk, connections: ConnectionDesk, o: { end(): void; isAppRunning?: () => Promise<boolean> }): Hono {
+function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono {
   const app = new Hono();
   connectionRoutes(app, desk, connections);
+  programRoutes(app, desk, connections, o.home, o.programs);
   questionRoutes(app, desk, connections, o.isAppRunning);
 
   app.get('/wait/:job', (c) => {
@@ -252,14 +272,6 @@ function insideRoutes(desk: Desk, connections: ConnectionDesk, o: { end(): void;
     return desk.show(c, saySheet('This page is closed', 'What you chose counts from now on. To open the page again, run “npm run connections” in the Terminal.'));
   });
   return app;
-}
-
-interface PageOptions {
-  host: string;
-  once: string;
-  onUse(): void;
-  end(): void;
-  isAppRunning?: () => Promise<boolean>;
 }
 
 function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono {
@@ -314,7 +326,7 @@ function listen(answer: (request: Request) => Response | Promise<Response>, port
 }
 
 /** The page on this Mac on which the owner connects services, chooses their tools and takes them away again. */
-export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = IDLE_MS, isAppRunning }: MacPageDeps): Promise<MacPage> {
+export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = IDLE_MS, home = os.homedir(), ...o }: MacPageDeps): Promise<MacPage> {
   const [secret, once] = [random(), random()];
   // Its address is known only once it listens, and nobody asks for anything before that.
   let app: Hono | null = null;
@@ -323,7 +335,7 @@ export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = I
   OWN_PORTS.add((server.address() as AddressInfo).port);
 
   const desk = new Desk(config, db, `/${secret}`);
-  const connections = new ConnectionDesk(desk, `http://${host}/back`);
+  const connections = new ConnectionDesk(desk, `http://${host}/back`, o.programs?.openProgram);
   let lastUse = Date.now();
   let sayEnded = (): void => {};
   const ended = new Promise<void>((resolve) => (sayEnded = resolve));
@@ -345,6 +357,6 @@ export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = I
   }, Math.min(30_000, idleMs));
   clock.unref();
 
-  app = pageApp(desk, connections, { host, once, onUse: () => (lastUse = Date.now()), end: () => void close(), isAppRunning });
+  app = pageApp(desk, connections, { host, once, onUse: () => (lastUse = Date.now()), end: () => void close(), home, ...o });
   return { url: `http://${host}/${secret}/`, once: `http://${host}/open/${once}`, ended, close };
 }

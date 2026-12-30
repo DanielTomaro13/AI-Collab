@@ -18,10 +18,11 @@ export const back = (base: string, to = '/', words = 'Connections'): Html => htm
 /** What is said above a page: something went wrong, or something is done. */
 export interface Note {
   words: string;
-  good?: true;
+  /** `info`: only to know. Without it something went wrong. */
+  kind?: 'good' | 'info';
 }
 export const noteBox = (note?: Note | null): Html | '' =>
-  note ? html`<p class="note ${note.good ? 'good' : 'bad'}" role="${note.good ? 'status' : 'alert'}">${note.words}</p>` : '';
+  note ? html`<p class="note ${note.kind ?? 'bad'}" role="${note.kind ? 'status' : 'alert'}">${note.words}</p>` : '';
 const step = (number: number): Html => html`<p class="step">Step ${number} of 3</p>`;
 
 /** A row that leads somewhere. */
@@ -115,13 +116,13 @@ ${noteBox(note)}
   };
 }
 
-export function addressSheet(base: string, typed: Typed = {}, note: Note | null = null, remark = ''): Sheet {
+export function addressSheet(base: string, typed: Typed = {}, note: Note | null = null): Sheet {
   return {
     title: 'Another address',
     body: html`${back(base, '/new', 'Connect a service')}
 <div class="head"><h1>Another address</h1><p>Other apps call these MCP servers. Connect only what you trust: your agents read what it says.</p></div>
-${noteBox(note)}${remark ? html`<p class="note">${remark}</p>` : ''}
-<form class="form" method="post" action="${base}/new/address">
+${noteBox(note)}
+<form class="form" method="post" action="${base}/new/address">${typed.plugin ? html`<input type="hidden" name="plugin" value="${typed.plugin}">` : ''}
   ${field({ name: 'address', label: 'Its address', type: 'text', value: typed.address, required: true, placeholder: 'https://…', hint: 'The service shows it on its help page. If there is a key in it, the key stays in a file of its own on this Mac.' })}
   ${field({ name: 'name', label: 'What do you want to call it?', value: typed.name, hint: 'You can leave this empty.' })}
   ${tick('home', 'It is in my home network', typed.home === 'yes', 'Then the address may begin with http:// and lead to a device at home.')}

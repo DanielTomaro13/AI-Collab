@@ -232,7 +232,7 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     const { changes, freed } = readTools(connection, { ...fields, ...(sure ? { sure } : {}) }, isUnfinished(connection));
     if (freed.length > 0) return desk.show(c, freeingSheet(base, connection, freed, fields));
     if (!connections.saveTools(id, changes, Number(fields.basedOn))) return desk.go(c, `/c/${id}/tools`, changedMeanwhile);
-    return isUnfinished(connection) ? desk.go(c, `/c/${id}/agents`) : desk.go(c, `/c/${id}`, { words: 'Saved.', good: true });
+    return isUnfinished(connection) ? desk.go(c, `/c/${id}/agents`) : desk.go(c, `/c/${id}`, { words: 'Saved.', kind: 'good' });
   });
 
   app.get('/c/:id/agents', (c) => {
@@ -247,7 +247,7 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     const isNobody = typed.all !== 'yes' && !PROVIDER_IDS.some((agent) => typed[`agent.${agent}`] === 'yes');
     if (isFirst && isNobody) return desk.go(c, `/c/${id}/agents`, { words: 'Choose at least one agent.' });
     if (!connections.saveAgents(id, typed)) return desk.go(c, `/c/${id}/agents`, changedMeanwhile);
-    if (!isFirst) return desk.go(c, `/c/${id}`, { words: 'Saved.', good: true });
+    if (!isFirst) return desk.go(c, `/c/${id}`, { words: 'Saved.', kind: 'good' });
     connections.turnOn(id);
     return desk.go(c, `/c/${id}/connected`);
   });
@@ -256,18 +256,18 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
   app.post('/c/:id/off', (c) => {
     const { id, name } = connectionOf(c);
     store.lower(id, { isOn: false });
-    return desk.go(c, `/c/${id}`, { words: `${name} is switched off, in every conversation.`, good: true });
+    return desk.go(c, `/c/${id}`, { words: `${name} is switched off, in every conversation.`, kind: 'good' });
   });
   app.post('/c/:id/on', (c) => {
     const connection = connectionOf(c);
     if (isUnfinished(connection)) return desk.go(c, `/c/${connection.id}`);
     connections.turnOn(connection.id);
-    return desk.go(c, `/c/${connection.id}`, { words: `${connection.name} is on again. Conversations use it once you switch it on there.`, good: true });
+    return desk.go(c, `/c/${connection.id}`, { words: `${connection.name} is on again. Conversations use it once you switch it on there.`, kind: 'good' });
   });
   app.get('/c/:id/remove', (c) => desk.show(c, removeSheet(base, connectionOf(c))));
   app.post('/c/:id/remove', async (c) => {
     const connection = connectionOf(c);
     await connections.remove(connection);
-    return desk.go(c, '/', { words: `${connection.name} is removed.`, good: true });
+    return desk.go(c, '/', { words: `${connection.name} is removed.`, kind: 'good' });
   });
 }
