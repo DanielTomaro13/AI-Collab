@@ -7,6 +7,7 @@ export const TEAMWORK_GROUPS = {
   recall: 'Remembers a detail from the middle of a long reply',
   correction: 'Keeps a correction sent while the team is working',
   handoff: 'Second part uses what the first part produced',
+  finished: 'Starts with the finished work itself',
   extraRound: '+1 Round keeps what was settled before',
   everyday: 'Auto keeps an everyday prompt with one model',
   teamRequest: 'Auto starts a team when asked for one',
@@ -203,6 +204,61 @@ function handoffTask(thing: string, id: string): Teamwork {
 }
 
 // -----------------------------------------------------------------------------
+// Finished work first: not a review of the drafts, and not the work below one
+// -----------------------------------------------------------------------------
+
+/** Room for a heading or one sentence before the work. */
+const MAX_LEAD_CHARS = 200;
+
+/** The reply has to hold lines 1 to `count` one after the other, with next to nothing before them. */
+export function gradeFinishedWork(reply: string, count: number): Omit<JudgedAnswer, 'agent' | 'text'> {
+  const expected = `lines 1 to ${count} at the start of the reply`;
+  let next = 1;
+  let start = 0;
+  let offset = 0;
+  for (const line of reply.split('\n')) {
+    const number = Number(/^[\s|>*_-]*0*(\d{1,3})\b/.exec(line)?.[1] ?? 0);
+    if (number === 1 && next <= count) {
+      start = offset;
+      next = 2;
+    } else if (number === next) next += 1;
+    else if (line.trim() && next <= count) next = 1;
+    offset += line.length + 1;
+  }
+  if (next <= count) return { outcome: 'invalid', given: null, expected, detail: 'The whole list is not in the reply' };
+  const lead = reply.slice(0, start).trim().length;
+  const given = `list after ${lead} characters`;
+  return lead <= MAX_LEAD_CHARS
+    ? { outcome: 'pass', given, expected, detail: 'Starts with the whole list' }
+    : { outcome: 'fail', given, expected, detail: `${lead} characters of other text come before the list` };
+}
+
+const LISTS = [
+  ['checklist for closing a summer cabin for the winter', 'one step'],
+  ['packing list for a week of sailing', 'one item and why it is needed'],
+  ['checklist for a school concert', 'one task'],
+  ['shopping list for a street breakfast for 40 people', 'one item with its amount'],
+] as const;
+
+function finishedTask([list, line]: (typeof LISTS)[number], count: number, id: string): Teamwork {
+  const prompt =
+    `Write a ${list} that can be printed and used as it is. Write exactly ${count} lines, numbered 1 to ${count}, ` +
+    `with ${line} per line and no blank lines or headings between them.`;
+  return {
+    id,
+    group: TEAMWORK_GROUPS.finished,
+    title: list,
+    prompt,
+    modes: ALL_MODES,
+    calls: turnCalls,
+    run: async (conversation) => {
+      const turn = await conversation.ask(prompt);
+      return turn.answers.map((a) => ({ agent: a.agent, text: a.text, ...gradeFinishedWork(a.text, count) }));
+    },
+  };
+}
+
+// -----------------------------------------------------------------------------
 // +1 Round
 // -----------------------------------------------------------------------------
 
@@ -355,14 +411,20 @@ export function teamworkTasks(seed: string, repeat: number): BenchTask[] {
   const registers = rng.sample(REGISTERS, 2);
   const ventures = rng.sample(VENTURES, 2);
   const events = rng.sample(NEIGHBOURHOOD_EVENTS, 2);
+  const early = correctionTask(rng, id('correction-early'), 'early');
+  const late = correctionTask(rng, id('correction-late'), 'late');
+  // Drawn last, so that a seed keeps the questions it always had.
+  const lists = rng.sample(LISTS, 2);
   const conversations = [
-    correctionTask(rng, id('correction-early'), 'early'),
+    early,
     recallTask(registers[0]!, id('recall-1')),
     handoffTask(ventures[0]!, id('handoff-1')),
+    finishedTask(lists[0]!, rng.int(14, 20), id('finished-1')),
     extraRoundTask(events[0]!, id('extra-round-1')),
-    correctionTask(rng, id('correction-late'), 'late'),
+    late,
     recallTask(registers[1]!, id('recall-2')),
     handoffTask(ventures[1]!, id('handoff-2')),
+    finishedTask(lists[1]!, rng.int(14, 20), id('finished-2')),
     extraRoundTask(events[1]!, id('extra-round-2')),
   ];
   const routing =

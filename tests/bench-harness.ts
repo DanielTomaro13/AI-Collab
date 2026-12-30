@@ -55,6 +55,9 @@ else if (place) {
   }).join('\\n');
 } else if (text.includes('Part 1 (naming)')) {
   reply = 'Part 1\\nLumivora, QX4071\\n\\nPart 2\\nLumivora opens tonight. Book Lumivora with code QX4071.\\n\\nANSWER: Lumivora, QX4071';
+} else if (text.includes('that can be printed and used as it is')) {
+  const count = Number(last(/Write exactly (\\d+) lines/g)[1]);
+  reply = Array.from({ length: count }, (_, i) => i + 1 + '. Thing to do').join('\\n');
 } else if (text.includes('Agree on a plan for a neighbourhood')) {
   const settled = last(/ANSWER: ([A-Z][a-z]+), (\\d{5})/g);
   const fresh = 'Green' + 'abcdefghij'[Date.now() % 10] + 'ale, ' + (10000 + (Date.now() % 80000));

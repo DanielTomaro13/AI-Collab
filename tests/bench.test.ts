@@ -24,7 +24,7 @@ import { parseEntries, readAvailability, type ItemOutcome, type ItemResult } fro
 import { resolveBenchSettings } from '../bench/server.js';
 import { overlaps, wilson } from '../bench/stats.js';
 import { DRAWING_CHECK_NOTE, buildContactSheet, checkSvg, extractSvg } from '../bench/svg.js';
-import { ROUTING_PROMPTS, TEAMWORK_GROUPS, gradeHandoff, middleEntry, parseRegister, teamworkTasks } from '../bench/teamwork.js';
+import { ROUTING_PROMPTS, TEAMWORK_GROUPS, gradeFinishedWork, gradeHandoff, middleEntry, parseRegister, teamworkTasks } from '../bench/teamwork.js';
 import { turnCalls } from '../bench/types.js';
 import { scanForSecrets } from '../src/server/hooks/secret-guard.js';
 import type { ProviderHealth, ProviderId } from '../src/shared/types.js';
@@ -383,6 +383,18 @@ describe('teamwork checks', () => {
     expect(gradeHandoff('ANSWER: Lumivora, QX4071').outcome).toBe('invalid');
   });
 
+  it('accepts a list only when the reply starts with the whole of it', () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, i) => `${i + 1}. Thing ${i + 1}`).join('\n');
+    const review = `## Consensus\nAll agents agree on the list. ${'Claude adds a point. '.repeat(12)}`;
+    const outcome = (reply: string) => gradeFinishedWork(reply, 15).outcome;
+    expect(outcome(lines(15))).toBe('pass');
+    expect(outcome(`## Packing list\n\n\`\`\`\n${lines(15)}\n\`\`\`\n\n## Agreement and open points\nAll agreed.`)).toBe('pass');
+    // The work below a review of the drafts, as earlier final answers had it.
+    expect(outcome(`${review}\n\n${lines(15)}`)).toBe('fail');
+    expect(outcome(`${review}\n\n## Recommended Action\nUse the list of Grok and change:\n${lines(3)}`)).toBe('invalid');
+    expect(outcome(lines(14))).toBe('invalid');
+  });
+
   it('covers every check early, uses each mode only where it applies, and asks routing prompts once', () => {
     const tasks = teamworkTasks('alpha', 1);
     expect(new Set(tasks.map((t) => t.group))).toEqual(new Set(Object.values(TEAMWORK_GROUPS)));
@@ -643,7 +655,7 @@ describe('benchmark runs against a temporary server', () => {
       standIns([]),
     );
     const items = results!.items;
-    expect(new Set(items.map((i) => i.group)).size).toBe(4);
+    expect(new Set(items.map((i) => i.group)).size).toBe(5);
     expect(items.filter((i) => i.outcome === 'infra' || i.outcome === 'invalid')).toEqual([]);
     // The stand-ins know nothing about the correction unless the app passes it on.
     const early = items.filter((i) => i.taskId.endsWith('correction-early'));

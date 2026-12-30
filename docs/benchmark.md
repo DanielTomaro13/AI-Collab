@@ -22,7 +22,7 @@ npm run bench -- --suite exam --modes single
 npm run bench -- --suite teamwork
 ```
 
-Before a run that uses at least one real provider, the command prints the usual and the highest possible number of model calls and asks before it starts. Tasks that need a second provider are left out of the estimate, and skipped, when only one is ready. All suites in all modes are about 1,000 calls with three providers and 1,300 with four, so start with one suite or add `--limit`. "At most" counts the calls the app itself can start; a CLI may repeat a request internally.
+Before a run that uses at least one real provider, the command prints the usual and the highest possible number of model calls and asks before it starts. Tasks that need a second provider are left out of the estimate, and skipped, when only one is ready. All suites in all modes are about 1,100 calls with three providers and 1,350 with four, so start with one suite or add `--limit`. "At most" counts the calls the app itself can start; a CLI may repeat a request internally.
 
 Results go to `bench-results/<date and time>/`:
 
@@ -48,6 +48,7 @@ The files are updated every few seconds during the run. The folder is ignored by
 | Remembers a detail from the middle of a long earlier reply | all |
 | Keeps a correction sent while the team is working | Council, Collaborate |
 | Second part uses what the first part produced | all |
+| Starts with the finished work itself, not with a review of the drafts | all |
 | +1 Round keeps what was settled before | Council |
 | Keeps an everyday prompt with one model | Auto |
 | Starts a team when asked for one | Auto |
