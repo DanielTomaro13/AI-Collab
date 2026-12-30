@@ -1,0 +1,294 @@
+import type { RunCeiling } from '../../shared/access.js';
+import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
+import { nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
+import type { ThreadRecord } from '../../shared/types.js';
+import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
+import { refusal } from '../library/refuse.js';
+import type { Hold, StartGate } from './gate.js';
+import type { ScheduleDeps } from './index.js';
+import { newLine, type Line, type ScheduleStore, type StoredTask } from './store.js';
+import type { AskingDevice, DoNow, SaveSchedule, WishChange } from './types.js';
+
+const MINUTE = 60_000;
+
+const NEEDS: Record<NonNullable<ProblemFacts['need']>, string> = {
+  web: 'web search',
+  folder: 'its project folder',
+  connection: 'a connection',
+};
+
+const refuse = (message: string): AppError => new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 422 });
+
+const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether a task asks for the same access as before. Its words and its times may be others. */
+const usesTheSame = (a: ScheduledTask, b: ScheduledTask): boolean =>
+  isSame([a.web, a.projectId, a.who, a.needs], [b.web, b.projectId, b.who, b.needs]);
+
+/** What the owner does with tasks. Each of these runs inside of one transaction. */
+export class OwnerActs {
+  constructor(
+    private readonly deps: ScheduleDeps,
+    private readonly store: ScheduleStore,
+    private readonly gate: StartGate,
+  ) {}
+
+  get(id: string): StoredTask {
+    const stored = this.store.task(id);
+    if (!stored) throw refusal('gone', 404);
+    return stored;
+  }
+
+  save(id: string, change: SaveSchedule, device: AskingDevice): StoredTask {
+    const now = this.deps.clock.now();
+    const before = this.store.task(id);
+    if (!before && change.basedOn !== undefined) throw refusal('gone', 404);
+    const task = this.guard(change.task);
+    const ceiling = this.ceilingFor(task, change, before);
+    const next: StoredTask = {
+      ...(before ?? this.emptyTask(id, change.from ?? null, now)),
+      task,
+      ceiling,
+      ...this.stateAfter(change.on, before),
+    };
+    const isAlreadyOn = before?.state === 'on' && !this.store.state().all_paused;
+    if (before && isSame([before.task, before.ceiling, before.state], [task, ceiling, next.state]) && (isAlreadyOn || !change.on)) {
+      return before;
+    }
+    if (before && before.updatedAt !== change.basedOn) throw refusal('changed_elsewhere', 409);
+    this.assertRoom(before, change.on);
+    const saved = this.store.putTask(this.touched(next, device, now));
+    if (before) this.renameConversation(before, task.title);
+    return change.on ? this.switchOn(saved, before, now) : this.switchOff(saved, before);
+  }
+
+  doNow(id: string, { id: tapId, dueAt, anyway = false }: DoNow, device: AskingDevice): StoredTask {
+    const now = this.deps.clock.now();
+    const stored = this.get(id);
+    if (this.store.lineOfTap(tapId)) return stored;
+    const lines = this.store.lines(id);
+    if (lines.some(({ state }) => state === 'running')) throw refusal('still_working', 409, { title: stored.task.title });
+    const waiting = lines.find(({ state }) => state === 'waiting');
+    const line = waiting ?? (dueAt === undefined ? newLine(id, now, { state: 'waiting' }) : this.takeOver(lines, dueAt));
+    this.store.putLine({
+      ...line,
+      state: 'waiting',
+      byHand: true,
+      tapId,
+      askedBy: device.sessionId,
+      anyway: line.anyway || anyway,
+      lateUntil: now + stored.task.usefulMinutes * MINUTE,
+      starts: 0,
+      finishedAt: null,
+      seenAt: null,
+    });
+    return this.withConversation(stored);
+  }
+
+  wish(id: string, change: WishChange, device: AskingDevice): StoredTask {
+    const stored = this.get(id);
+    const wishes = 'add' in change ? this.withWish(stored.wishes, change.add) : stored.wishes.filter((_, i) => i !== change.remove);
+    if (isSame(wishes, stored.wishes)) return stored;
+    return this.store.putTask(this.touched({ ...stored, wishes }, device, this.deps.clock.now()));
+  }
+
+  /** `why` is told where it is not the owner who pauses. */
+  pause(stored: StoredTask, why: LibraryCode, about: ProblemFacts | null = null): StoredTask {
+    this.dropWaiting(stored.id, { why, ...(about ? { about } : {}) });
+    return this.store.putTask({ ...stored, state: 'paused', why, about, nextDueAt: null });
+  }
+
+  /** They stay on, so that a task which was paused before does not go on with the others. */
+  pauseAll(): void {
+    this.store.pauseAll(true);
+    for (const stored of this.store.tasks().filter(({ state }) => state === 'on')) {
+      this.dropWaiting(stored.id, { why: 'paused_by_you' });
+      this.store.putTask({ ...stored, nextDueAt: null });
+    }
+  }
+
+  goOnWithAll(): void {
+    if (!this.store.state().all_paused) return;
+    this.store.pauseAll(false);
+    const now = this.deps.clock.now();
+    for (const stored of this.store.tasks().filter(({ state }) => state === 'on')) {
+      const [nextDueAt] = nextTimes(stored.task.rule, stored.task.zone, now, 1);
+      this.store.putTask({ ...stored, nextDueAt: nextDueAt ?? null, ...(nextDueAt ? {} : { state: 'off' }) });
+    }
+  }
+
+  createConversation(like: Pick<ThreadRecord, 'title' | 'webAccess' | 'workspaceId'>): ThreadRecord {
+    const { title, webAccess, workspaceId } = like;
+    return this.deps.repo.createThread({ title, webAccess, workspaceId });
+  }
+
+  private emptyTask(id: string, fromId: string | null, now: number): StoredTask {
+    return {
+      id,
+      fromId,
+      task: {} as ScheduledTask,
+      wishes: [],
+      ceiling: null,
+      state: 'off',
+      why: null,
+      about: null,
+      failures: 0,
+      nextDueAt: null,
+      threadId: null,
+      onSessionId: null,
+      onDevice: null,
+      onAt: null,
+      createdAt: now,
+      updatedAt: 0,
+    };
+  }
+
+  /** A version of its own for each change of the owner, also when the clock stands still. */
+  private touched(stored: StoredTask, device: AskingDevice, now: number): StoredTask {
+    return {
+      ...stored,
+      onSessionId: device.sessionId,
+      onDevice: device.label,
+      updatedAt: Math.max(now, stored.updatedAt + 1),
+    };
+  }
+
+  private stateAfter(on: boolean, before?: StoredTask): Pick<StoredTask, 'state' | 'why' | 'about'> {
+    if (on) return { state: 'on', why: null, about: null };
+    if (before?.state === 'on') return { state: 'paused', why: 'paused_by_you' satisfies LibraryCode, about: null };
+    return { state: before?.state ?? 'off', why: before?.why ?? null, about: before?.about ?? null };
+  }
+
+  /** What is allowed never grows without the owner seeing it: it is what the screen said, or what it was. */
+  private ceilingFor(task: ScheduledTask, { ceiling, on }: SaveSchedule, before?: StoredTask): RunCeiling | null {
+    if (ceiling) return this.gate.ceilingOf(task, ceiling);
+    const same = before?.ceiling && usesTheSame(task, before.task);
+    if (on && !same) throw refuse('Look at what this task may do, then switch it on again.');
+    return same ? before.ceiling : null;
+  }
+
+  private switchOn(stored: StoredTask, before: StoredTask | undefined, now: number): StoredTask {
+    const { task } = stored;
+    const [nextDueAt] = nextTimes(task.rule, task.zone, now, 1);
+    if (!nextDueAt) throw refuse('This time is over. Choose another one.');
+    const where = { webAccess: task.web, workspaceId: task.projectId };
+    const allowed = this.gate.whoMay(task, where, stored.ceiling ?? {});
+    if ('why' in allowed) throw refuseFor(allowed);
+    if (this.store.state().all_paused) this.pauseOthers(stored.id);
+    const wasOn = before?.state === 'on';
+    return this.store.putTask({
+      ...this.withConversation(stored),
+      nextDueAt,
+      onAt: wasOn ? before.onAt : now,
+      ...(wasOn ? {} : { failures: 0 }),
+    });
+  }
+
+  private switchOff(stored: StoredTask, before?: StoredTask): StoredTask {
+    if (before?.state === 'on') this.dropWaiting(stored.id, { why: 'paused_by_you' });
+    return this.store.putTask(this.withSettings({ ...stored, nextDueAt: null }));
+  }
+
+  /** One goes on while all others stay paused, so from now on each of them is paused by itself. */
+  private pauseOthers(id: string): void {
+    this.store.pauseAll(false);
+    for (const other of this.store.tasks().filter((one) => one.id !== id && one.state === 'on')) {
+      this.store.putTask({ ...other, state: 'paused', why: 'paused_by_you', nextDueAt: null });
+    }
+  }
+
+  private assertRoom(before: StoredTask | undefined, on: boolean): void {
+    const tasks = this.store.tasks();
+    if (!before && tasks.length >= SCHEDULE_LIMITS.kept) {
+      throw refuse(`You can keep ${SCHEDULE_LIMITS.kept} tasks. Delete one you do not need any more.`);
+    }
+    const others = tasks.filter(({ id, state }) => state === 'on' && id !== before?.id).length;
+    if (on && others >= SCHEDULE_LIMITS.on) throw refusal('too_many_tasks', 422);
+  }
+
+  /** The conversation the results come to. One that was put away is not taken again. */
+  private withConversation(stored: StoredTask): StoredTask {
+    const thread = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
+    if (thread && !thread.archived) return this.withSettings(stored);
+    const { title, web: webAccess, projectId: workspaceId } = stored.task;
+    const { id } = this.createConversation({ title, webAccess, workspaceId });
+    return this.store.putTask({ ...stored, threadId: id });
+  }
+
+  /** Unless the owner has given the conversation a name of its own. */
+  private renameConversation({ task, threadId }: StoredTask, title: string): void {
+    const thread = threadId ? this.deps.repo.getThread(threadId) : undefined;
+    if (thread && title !== task.title && thread.title === task.title) this.change(thread.id, { title });
+  }
+
+  private change(threadId: string, patch: { title: string } | Pick<ThreadRecord, 'webAccess' | 'workspaceId'>): void {
+    const thread = this.deps.repo.updateThread(threadId, patch)!;
+    this.deps.eventBus.publish({ threadId, type: 'thread.updated', payload: { thread } });
+  }
+
+  /** Web search and folder are the switches of the conversation, set from the sheet of the task. */
+  private withSettings(stored: StoredTask): StoredTask {
+    const { web: webAccess, projectId: workspaceId } = stored.task;
+    const thread = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
+    const isSet = !thread || (thread.webAccess === webAccess && thread.workspaceId === workspaceId);
+    if (!isSet) this.change(thread.id, { webAccess, workspaceId });
+    return stored;
+  }
+
+  /** What waited does not run any more. What it waited for stays the reason, where there was one. */
+  private dropWaiting(taskId: string, { why, about }: Hold): void {
+    const finishedAt = this.deps.clock.now();
+    for (const line of this.store.lines(taskId).filter(({ state, byHand }) => state === 'waiting' && !byHand)) {
+      this.store.putLine({ ...line, state: 'missed', why: line.why ?? why, about: line.why ? line.about : (about ?? null), finishedAt });
+    }
+  }
+
+  /** The newest time of a line that stands for several leaves it and gets one of its own. */
+  private takeOver(lines: readonly Line[], dueAt: number): Line {
+    const line = lines.find((one) => one.dueAt <= dueAt && one.lastDueAt >= dueAt);
+    if (!line || (line.state !== 'missed' && line.state !== 'failed')) throw refusal('gone', 404);
+    if (line.times === 1) return line;
+    const { task } = this.get(line.taskId);
+    const earlier = nextTimes(task.rule, task.zone, line.dueAt - 1, line.times).filter((time) => time < line.lastDueAt);
+    this.store.putLine({ ...line, times: line.times - 1, lastDueAt: earlier.at(-1) ?? line.dueAt });
+    return newLine(line.taskId, line.lastDueAt, { state: 'waiting', why: line.why });
+  }
+
+  private withWish(wishes: readonly string[], text: string): string[] {
+    const wish = this.guardText(text.replace(/\s+/g, ' ').trim());
+    if (wish.length > SCHEDULE_LIMITS.wishChars) throw refusal('too_long', 422, { max: SCHEDULE_LIMITS.wishChars });
+    if (!wish || wishes.includes(wish)) return [...wishes];
+    if (wishes.length >= SCHEDULE_LIMITS.wishes) {
+      throw refuse(`A task can keep ${SCHEDULE_LIMITS.wishes} wishes. Take one back first.`);
+    }
+    return [...wishes, wish];
+  }
+
+  private guard(task: ScheduledTask): ScheduledTask {
+    const { question, text } = SCHEDULE_LIMITS;
+    if (task.question.length > question) throw refusal('too_long', 422, { max: question });
+    if (task.text.length > text) throw refusal('too_long', 422, { max: text });
+    return {
+      ...task,
+      title: this.guardText(task.title),
+      ask: this.guardText(task.ask),
+      question: this.guardText(task.question),
+      text: this.guardText(task.text),
+      ...(task.steps
+        ? { steps: task.steps.map((step) => ({ ...step, title: this.guardText(step.title), text: this.guardText(step.text) })) }
+        : {}),
+    };
+  }
+
+  private guardText(text: string): string {
+    return applySecretGuardToStoredText(text, this.deps.config.secretGuardMode).text;
+  }
+}
+
+function refuseFor({ why, about }: Hold): AppError {
+  const facts: WordFacts = about?.need ? { need: NEEDS[about.need] } : {};
+  return why === 'folder_gone'
+    ? new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message: 'This folder is not there any more. Choose another one.', status: 422, problem: why })
+    : refusal(why, 422, facts);
+}
