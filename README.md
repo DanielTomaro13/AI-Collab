@@ -231,8 +231,8 @@ A team keeps who takes part, how they work, and what each agent does. You make i
 - **The round button beside each one** opens a page about it: an example, who does the work, and what it needs. In **Your two lines** you can write what it should always know, such as "I run a small bakery". **See and change every word** opens its text, and **Back to the original** takes your changes back.
 - One role and two skills can be on at once. **Keep it on** keeps a skill for the whole conversation.
 - **A workflow** says before you send who does which step. You read the last text; the others are below it under **How it came about**. You can close the app while it works. If a step fails, the workflow says why and keeps what is done, and one tap goes on.
-- **Make your own**, at the bottom of the library: a name and two lines are enough. More is in the [guide](docs/library.md).
-- **It never lets an agent do more than you have allowed.** When something needs web search or a project folder, the app says so, and you switch it on.
+- **Make your own**, at the bottom of the library: a name and two lines are enough. More is in the [guide](docs/library.md). A skill from somebody else can be taken over [from a link](#skills-and-plugins-from-somebody-else).
+- **It never lets an agent do more than you have allowed.** When something needs web search, a project folder, or a connection, the app says so, and you switch it on.
 - For a reply, a summary, or a translation, just ask. Nothing ready-made did that better when it was [measured](docs/library-results.md). Only Claude models were tried so far.
 
 ### Scheduled tasks
@@ -247,11 +247,11 @@ The results come into one conversation of their own. **Different next time…** 
 
 **What it needs from your Mac:** it has to be on, signed in, connected to the internet, and awake. AI-Collab cannot wake it. A MacBook sleeps when its lid is closed or when it runs on battery. If the Mac slept, the task runs when it wakes, as long as that is not too late; you choose how late. Otherwise the app says what was missed and why, and offers **Do it now**.
 
-**What it may do:** search the web, if you switch that on, and read one project folder, if you choose one. It never changes files, never sends anything, and never uses a paid API.
+**What it may do:** search the web, if you switch that on, and read one project folder, if you choose one. It can also use what you have [connected](#in-a-scheduled-task), when you say yes to that in advance. It never changes files and never uses a paid API.
 
 **What it takes from your subscriptions:** all tasks together ask at most 30 questions in 24 hours. An agent whose subscription is more than 85% used is left for you.
 
-**A task pauses by itself**, and the app says why, when it failed three times in a row, when you have not opened its last 10 results, when you archive or delete its conversation, or when something it needs is gone or switched off. It also pauses when the device that switched it on is signed out. Every device has to be connected again after 30 days. If you do that in the same browser, its tasks go on by themselves.
+**A task pauses by itself**, and the app says why, when it failed three times in a row, when you have not opened its last 10 results, when you archive or delete its conversation, or when something it needs is gone or switched off. It also pauses when the device that switched it on is signed out. Every device has to be connected again after 30 days. If you do that in the same browser, its tasks go on by themselves, except those with a connection: they wait for a new yes.
 
 **Pause all** in the library stops all of them at once.
 
@@ -485,6 +485,16 @@ Tap the button above the prompt and switch the connection on. Your phone asks fo
 **Only an agent that works alone can change something:** one agent, the steps of a Relay, and the parts of a team. When several agents answer the same question, they only look things up.
 
 **Below the answer** a line for each step says what was used and what you allowed. Tap it to see what was sent and what came back.
+
+### In a scheduled task
+
+Something that is connected can be chosen in the settings of a [scheduled task](#scheduled-tasks), below its folder. Nobody is there to be asked when the task runs, so it only gets the tools that **run without asking**. You choose those on the Mac.
+
+- **Before it is switched on, or tried once,** the app asks **Is this all right without you?** It names each connection, what the task may look up there, and what it may do there. You say yes with Face ID. When you give the task more to use later, the app asks again.
+- **With two connections, or with one and a folder or web search,** it also says what can end up where. This is the moment to think about it, because nobody asks later.
+- **Whatever else would need your yes is left out.** The result says how many steps that were.
+- **The same change can be made again the next time,** such as one new line each morning, but not twice for the same time. When nobody knows whether a change was made, the task leaves it out from then on. Look in the service, then tap the step below the result, and **I have looked. It may do it again**.
+- When the device that said yes is signed out, also after 30 days, the task waits for a new yes.
 
 ### Take it back
 

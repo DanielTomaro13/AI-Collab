@@ -48,7 +48,7 @@ The lines between `---` are for the app, the text below them is for the agent. W
 | `description` | One sentence for the list, at most 120 characters |
 | `ask` | The grey text in the message box, at most 120 characters |
 | `example` | What somebody could type |
-| `needs`, `helps` | `[web]`, `[folder]` or both: does not work without it, or works better with it. The app says so and switches nothing on by itself |
+| `needs`, `helps` | `[web]`, `[folder]`, or a connection by its name, such as `[connection:linear]`: does not work without it, or works better with it. The app says so and switches nothing on by itself |
 | `prefer` | Agents, the best first: `[claude, chatgpt, antigravity, grok]`. Leave it out when you have not tried it |
 | `speed` | `fast` or `deep` |
 | `group` | `code` puts it under "For code projects" |
@@ -147,6 +147,8 @@ If the user wrote something below your last result, follow it. Nobody can answer
 | `remembers` | How many of its last results it reads, 0 to 5 |
 | `tell` | `always`, or `news`: then it keeps quiet when there is nothing new |
 | `workflow` | Name of a workflow that does the work, in place of a text |
+
+**A connection** is chosen in the settings of the task, with [a yes in advance](../README.md#in-a-scheduled-task). The file can only say that the task needs one.
 
 ## From somebody else
 

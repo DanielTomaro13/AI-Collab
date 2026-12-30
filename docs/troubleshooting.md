@@ -400,14 +400,16 @@ A task that is paused does nothing until you tap **Go on**.
 | :--- | :--- |
 | "You paused it." | Tap **Go on**, or **Go on with all** in the library if you had paused all of them. |
 | "This task needs web search, and it is switched off now." | Switch it on in **Settings → Access**, then tap **Go on**. |
+| "This task needs a connection, and it is switched off now." | Something it uses is switched off, removed, or has no tool left that runs without asking. Look at it on the Mac with `npm run connections`, or switch it off for this task under **Change**. |
 | "Paused, because its folder is not there any more." | Connect the disk or move the folder back. Or choose another folder with **Change**. |
 | "Paused, because it did not work three times in a row: …" | The sentence at the end is the reason of the last time. |
 | "Paused, because you have not opened the last 10 results." | It stopped using your subscription for results that nobody reads. |
 | "Paused, because you put its conversation away. Switch it on again for a new one." | You archived or deleted the conversation. The old results stay in an archived one. |
 | "An older backup was restored." | You had paused or deleted the task after that copy was made. Tap **Go on** if you want it, or delete it again. |
-| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key) in the same browser, and its tasks go on by themselves. Otherwise tap **Go on** in each task. |
+| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key) in the same browser, and its tasks go on by themselves. Otherwise tap **Go on** in each task. One that "uses a connection" always waits for a new yes from you: tap **Go on**, look at what it may do, and say yes. |
 
 - **"Look at what this task may do, then switch it on again."** Tap **Change** and switch it on there, where it says what the task may do.
+- **"This task cannot use its connection. It has to be on, with tools that run without asking. You choose them on your Mac."** Open `npm run connections` there. A task only gets the tools that **run without asking**.
 - **"This time is over. Choose another one."** The task was meant for one day, and that day is gone.
 - **"You can have 10 tasks switched on. Pause one first."** or **"You can keep 20 tasks. Delete one you do not need any more."** There is no room for another one.
 - **A task does less than its conversation may:** what it may use is what stood on its page when you switched it on. If you allow more later, tap **Change** in the task and switch it on again.
@@ -514,6 +516,8 @@ The line below the answer has the reason.
 | The reason | What it means |
 | :--- | :--- |
 | "Nobody answered in time, so this was not done." | You had ten minutes. After that this answer asks you nothing more, unless you answer another question of it that is still open. `TOOL_YES_TIMEOUT_MS` in `.env` changes the time. |
+| "This needed your yes, and nobody was there." | A [scheduled task](../README.md#in-a-scheduled-task) only does what you said yes to in advance. |
+| "The same was done before, or may have been. Doing it again needed your yes, and nobody was there." | A task makes a change once each time. When it is not known whether an earlier one was made, look in the service. Then tap that earlier step and **I have looked. It may do it again**. |
 | "… changed this tool. It is off until you look at it on the Mac." | See above. |
 | "… could not be reached. Nothing was changed." | The service was down, or the Mac had no internet. |
 | "The connection broke before … answered. It may have been done. Look there before you try again." | Nobody knows. AI-Collab never sends such a change a second time by itself. |
