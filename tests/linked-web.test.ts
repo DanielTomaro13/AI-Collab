@@ -14,8 +14,10 @@ import { wordsFor, type Reason } from '../src/server/linked/problems.js';
 import { viewOf } from '../src/server/linked/view.js';
 import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
 import { BeforeSending } from '../src/web/components/BeforeSending.js';
+import { CouncilTurnView } from '../src/web/components/CouncilTurnView.js';
 import { LinkedAis } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
+import { ParallelTurnView } from '../src/web/components/ParallelTurnView.js';
 import { ProviderReconnect } from '../src/web/components/ProviderReconnect.js';
 import { RoutingBadge } from '../src/web/components/RoutingBadge.js';
 import { NEW_CONVERSATION, describeAgentAccess } from '../src/web/lib/access.js';
@@ -316,6 +318,51 @@ describe('above an answer', () => {
     expect(badge(['claude'], [healthOf('claude'), ...NOBODY.slice(1)])).toContain(HINT);
     expect(badge(['claude'], THE_FOUR)).not.toContain('Goes to');
     expect(badge([CLOUD_ID], mac(views([CLOUD])))).toContain('Goes to Cloud Example (api.example.com) and costs money.');
+  });
+});
+
+describe('below an answer that was worked out', () => {
+  const below = (selectedAgents: ProviderId[], writer: ProviderId, providers: ProviderHealth[]): string => {
+    const said = (id: string, kind: string, agentId: ProviderId) =>
+      ({ id, runId: 'r', role: 'assistant', kind, agentId, status: 'completed', content: 'Yes.', createdAt: 1, updatedAt: 1 }) as unknown as MessageRecord;
+    const html = renderToStaticMarkup(
+      createElement(CouncilTurnView, {
+        run: { id: 'r', status: 'completed', mode: 'council', selectedAgents, startedAt: 1, completedAt: 2, configSnapshot: {} },
+        rounds: [], messages: [...selectedAgents.map((id) => said(id, 'draft', id)), said('s', 'synthesis', writer)], providers,
+        onExpand: () => {}, onProceed: () => {}, onAddRound: () => {}, onSynthesize: () => {}, onRetryMessage: () => {}, onCancelAgent: () => {}, onToast: () => {},
+      } as unknown as Parameters<typeof CouncilTurnView>[0]),
+    );
+    return html.slice(html.lastIndexOf('One more round</button>')).replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
+  };
+
+  it('stands where one more round goes, and that it costs money', () => {
+    const providers = mac(views([STUDY, CLOUD]));
+    expect(below(['claude', CLOUD_ID, STUDY_ID], 'claude', providers)).toBe(
+      'One more round|Write the final answer again|One more round: goes to Cloud Example (api.example.com) and costs money.|',
+    );
+    expect(below(['claude', CLOUD_ID], CLOUD_ID, providers)).toContain('|Goes to Cloud Example (api.example.com) and costs money.|');
+    expect(below(['claude', STUDY_ID], STUDY_ID, providers)).toBe('One more round|Write the final answer again|');
+    expect(below(['claude', 'grok'], 'grok', THE_FOUR)).toBe('One more round|Write the final answer again|');
+  });
+});
+
+describe('below answers side by side', () => {
+  it('stands where they go when they are weighed against each other', () => {
+    const below = (selectedAgents: ProviderId[], providers: ProviderHealth[]): string => {
+      const messages = selectedAgents.map((agentId) => ({ id: agentId, runId: 'r', role: 'assistant', kind: 'reply', agentId, status: 'completed', content: 'Yes.', createdAt: 1, updatedAt: 1 }));
+      const html = renderToStaticMarkup(
+        createElement(ParallelTurnView, {
+          run: { id: 'r', status: 'completed', mode: 'parallel', selectedAgents, startedAt: 1, completedAt: 2, configSnapshot: {} },
+          messages, providers, onExpand: () => {}, onRetryMessage: () => {}, onCancelAgent: () => {}, onAddAgent: () => {}, onPromoteToCouncil: () => {}, onToast: () => {},
+        } as unknown as Parameters<typeof ParallelTurnView>[0]),
+      );
+      return html.slice(html.lastIndexOf('turn-followups">')).replace(/<[^>]+>/g, '|');
+    };
+    const claude = [healthOf('claude')];
+    expect(below(['claude', CLOUD_ID], mac(views([STUDY, CLOUD]), claude))).toContain('|Work It Out: goes to Cloud Example (api.example.com) and costs money.|');
+    expect(below(['claude', STUDY_ID], mac(views([STUDY, CLOUD]), claude))).not.toContain('Work It Out: ');
+    expect(below(['claude'], mac(views([STUDY, CLOUD]), claude))).not.toContain('Work It Out');
+    expect(below(['claude', 'grok'], THE_FOUR)).not.toContain('goes to');
   });
 });
 

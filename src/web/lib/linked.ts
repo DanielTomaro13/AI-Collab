@@ -199,6 +199,10 @@ export function sayBesideAsk(agents: readonly ProviderId[], providers: readonly 
   return companies.map(({ id, name }) => `${name}: ${sayWhereTo(id, providers)}.`).join(' ') || null;
 }
 
+/** Beside one of several buttons that ask these agents again: `Work It Out: goes to DeepSeek (api.deepseek.com) and costs money.` */
+export const sayOfButton = (button: string, agents: readonly ProviderId[], providers: readonly ProviderHealth[]): string | null =>
+  sayPlaceAndMoney(agents, providers)?.replace(/^G/, `${button}: g`) ?? null;
+
 function saySharing(views: readonly LinkedView[]): string | null {
   const [first] = views.filter((view) => views.some((other) => view.sharesWith.includes(other.id)));
   if (!first) return null;

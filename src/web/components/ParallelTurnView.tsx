@@ -8,7 +8,7 @@ import {
 } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import { isRunActive, readRunRouteDecision } from '../lib/format.js';
-import { canAskNow } from '../lib/linked.js';
+import { canAskNow, sayOfButton } from '../lib/linked.js';
 import { AgentMark } from './AgentMark.js';
 import { AskingCosts } from './AskingCosts.js';
 import { TabStrip } from './Choices.js';
@@ -82,6 +82,7 @@ export function ParallelTurnView({
   );
 
   const completedCount = messages.filter((m) => m.status === 'completed').length;
+  const asksAgain = completedCount >= 2 ? sayOfButton('Work It Out', participatingAgents, providers) : null;
   // A retry writes a new answer, so the attempt before it that did not work is not shown any more.
   const answers = messages.filter(
     (m, i) =>
@@ -165,6 +166,7 @@ export function ParallelTurnView({
             </button>
           )}
           <AskingCosts agents={missingAgents} providers={providers} />
+          {asksAgain && <span className="option-card-desc asking-costs">{asksAgain}</span>}
         </div>
       )}
     </div>
