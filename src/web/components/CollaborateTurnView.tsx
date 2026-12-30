@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
-import type {
-  DecisionOption,
-  MessageRecord,
-  PlanDecision,
-  ProviderHealth,
-  RunRecord,
-  RunRoundRecord,
-  WorkItemRecord,
+import {
+  isBuiltIn,
+  type DecisionOption,
+  type MessageRecord,
+  type PlanDecision,
+  type ProviderHealth,
+  type RunRecord,
+  type RunRoundRecord,
+  type WorkItemRecord,
 } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import type { TeamQuestion } from '../../shared/workload.js';
@@ -145,7 +146,10 @@ export function CollaborateTurnView({
       <PlanCard
         run={run}
         plan={plan}
-        agents={planWait?.participants ?? listReadyProviders(providers)}
+        agents={
+          planWait?.participants ??
+          listReadyProviders(providers).filter((id) => isBuiltIn(id) || run.selectedAgents.includes(id))
+        }
         wait={planWait ?? null}
         onDecide={onDecidePlan}
         onHold={onHoldPlan}

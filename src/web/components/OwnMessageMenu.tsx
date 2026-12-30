@@ -4,6 +4,7 @@ import { agentName } from '../../shared/wording.js';
 import { otherAgents, type OtherAgents } from '../lib/again.js';
 import { useSheet } from '../lib/hooks.js';
 import { AgentMark } from './AgentMark.js';
+import { AskingCosts } from './AskingCosts.js';
 import { ClockIcon, CloseIcon, CopyIcon, EditIcon, MoreIcon } from './Icons.js';
 
 interface OwnMessageMenuProps {
@@ -135,10 +136,11 @@ export function OwnMessageMenu({
                         onClick={() => choose(() => onAsk(run.id, id, others.how))}
                       >
                         <AgentMark agentId={id} size={18} />
-                        {agentName(id)}
+                        <bdi>{agentName(id)}</bdi>
                       </button>
                     ))}
                   </div>
+                  <AskingCosts agents={others.agents} providers={providers} />
                 </div>
               )}
               {busy && (
