@@ -281,7 +281,7 @@ function SayingYes({ yesKey, isEmpty, onSetUp }: SayingYesProps) {
           onChange={(e) => setCode(e.target.value)}
         />
         <button type="submit" className="btn-primary" disabled={busy || code.replaceAll(/\D/g, '').length !== DIGITS}>
-          {busy ? 'Setting up…' : /^\S+ ID$/.test(face) ? `Set up ${face}` : 'Set this device up'}
+          {busy ? 'Setting up…' : /^\S+ ID$/.test(face) ? `Set up ${face}` : 'Set up'}
         </button>
       </div>
       {problem && (

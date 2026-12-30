@@ -29,7 +29,7 @@ export function QuestionBar({ threads, activeThreadId, calls, onOpenThread }: Qu
         <button type="button" className="question-bar" onClick={() => onOpenThread(next.id)}>
           <QuestionIcon size={18} />
           <span>
-            An agent has a question for you in “{next.title}”
+            A question for you in “{next.title}”
             {elsewhere.length > 1 && ` and in ${elsewhere.length - 1} more`}
           </span>
           <ChevronIcon size={16} className="question-bar-go" />

@@ -369,7 +369,7 @@ describe('the way to a question', () => {
   it('leads to another conversation', async () => {
     const onOpenThread = vi.fn();
     await bar([thread('a'), thread('b', 1), thread('c', 2)], [], onOpenThread);
-    expect(host.textContent).toContain('An agent has a question for you in “About b” and in 1 more');
+    expect(host.textContent).toContain('A question for you in “About b” and in 1 more');
     await act(async () => host.querySelector('button')!.click());
     expect(onOpenThread).toHaveBeenCalledWith('b');
   });
