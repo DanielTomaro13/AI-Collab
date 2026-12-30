@@ -10,6 +10,7 @@ import type {
   AdapterTurnRequest,
   MessageKind,
   MessageRecord,
+  ProviderAdapter,
   ProviderId,
   RunMode,
   RunRecord,
@@ -147,9 +148,16 @@ export async function closeAll(): Promise<void> {
   while (cleanups.length > 0) await cleanups.pop()!();
 }
 
-/** Starts the real server on mock agents. `root` reuses the data of an earlier one. */
+/** Starts the real server on mock agents. `root` reuses the data of an earlier one, and `agents` are used in place of mocks. */
 export async function bootEngine(
-  opts: { planTimeoutMs?: number; env?: Record<string, string>; root?: string; clock?: Clock; libraryDir?: string } = {},
+  opts: {
+    planTimeoutMs?: number;
+    env?: Record<string, string>;
+    root?: string;
+    clock?: Clock;
+    libraryDir?: string;
+    agents?: Partial<Record<ProviderId, ProviderAdapter>>;
+  } = {},
 ) {
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-engine-')));
   const projectDir = path.join(root, 'shop');
@@ -176,6 +184,7 @@ export async function bootEngine(
     skipSignalHandlers: true,
     clock: opts.clock,
     libraryDir: opts.libraryDir,
+    primaryAdapterOverrides: opts.agents,
     pushSender: async (_subscription, payload, { TTL }) => {
       pushLifetimes.push(TTL);
       pushes.push(JSON.parse(payload) as LockScreenSafePushPayload);

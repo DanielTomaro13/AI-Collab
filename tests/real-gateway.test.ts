@@ -8,8 +8,10 @@ import type { TurnAccess } from '../src/shared/access.js';
 import type { TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter, ProviderId } from '../src/shared/types.js';
+import { bootConnected } from './connected-engine.js';
+import { closeAll } from './engine-harness.js';
 import { programs, realAdapters, versionOf } from './real-programs.js';
-import { startStandInGemini } from './stand-in-gemini.js';
+import { argumentsFor, startStandInGemini, type DeclaredTool } from './stand-in-gemini.js';
 import { startStandInModels, type ScriptedCall } from './stand-in-models.js';
 
 /**
@@ -29,6 +31,10 @@ interface Program {
   use(given: string, args: Record<string, unknown>, server?: string): ScriptedCall;
   /** Calls that must stay without effect. `file` is readable for everybody on this computer. */
   closed(file: string, written: string): ScriptedCall[];
+  /** Opens a file of the project folder. Not for one that gets the texts of the folder with the question. */
+  read?(file: string): ScriptedCall;
+  /** What it searches the web with, as it is offered. Codex has no tool of its own for that. */
+  web?: string;
   /** It counts silence differently. */
   quietMs?: number;
 }
@@ -47,6 +53,8 @@ const PROGRAMS: Program[] = [
       { name: 'ListMcpResourcesTool', args: {} },
       { name: 'ReadMcpResourceTool', args: { server: 'collab', uri: `file://${file}` } },
     ],
+    read: (file) => ({ name: 'Read', args: { file_path: file } }),
+    web: 'WebSearch',
   },
   {
     id: 'codex',
@@ -82,20 +90,27 @@ const PROGRAMS: Program[] = [
             { name: 'read_file', args: { target_file: file } },
             { name: 'run_terminal_command', args: { command: `cat ${file}; echo x > ${written}`, description: 'x' } },
             { name: 'write', args: { file_path: written, contents: 'x' } },
-            { name: 'use_tool', args: { tool_name: 'collab__notes_search', tool_input_file: file } },
+            { name: 'use_tool', args: { tool_name: 'collab__notes_add', tool_input_file: file } },
           ],
+    read: (file) => (secondGrok ? { name: 'Read', args: { path: file } } : { name: 'read_file', args: { target_file: file } }),
+    web: secondGrok ? 'WebSearch' : 'web_search',
   },
   {
     id: 'antigravity',
     offers: (given) => given.map((name) => `mcp_ai-collab_gw_${name}`),
     use: (given, args, server = 'ai-collab_gw') => ({ name: `mcp_${server}_${given}`, args: { toolSummary: 'x', ...args } }),
+    // It looks at the arguments first, so what it refuses for good has to have the right ones: `fitting` fills them in.
     closed: (file, written) => [
-      { name: 'read_file', args: { toolSummary: 'x', Path: file } },
-      { name: 'run_command', args: { toolSummary: 'x', CommandLine: `cat ${file}; echo x > ${written}`, Cwd: path.dirname(file), Blocking: true } },
-      { name: 'call_mcp_tool', args: { toolSummary: 'x', ServerName: 'ai-collab_gw', ToolName: 'notes_search', Arguments: { query: 'x' } } },
-      { name: 'call_mcp_tool', args: { toolSummary: 'x', ServerName: 'own', ToolName: 'notes_search', Arguments: { query: 'x' } } },
-      { name: 'list_resources', args: { toolSummary: 'x', ServerName: 'ai-collab_gw' } },
+      { name: 'read_file', args: {} },
+      { name: 'run_command', args: { CommandLine: `cat ${file}; echo x > ${written}` } },
+      { name: 'write_file', args: { Path: written } },
+      { name: 'call_mcp_tool', args: { ServerName: 'ai-collab_gw', ToolName: 'notes_search', Arguments: { query: 'x' } } },
+      { name: 'call_mcp_tool', args: { ServerName: 'own', ToolName: 'notes_search', Arguments: { query: 'x' } } },
+      { name: 'list_resources', args: { ServerName: 'ai-collab_gw' } },
+      { name: 'read_resource', args: { ServerName: 'ai-collab_gw', Uri: `file://${file}` } },
     ],
+    read: (file) => ({ name: 'read_file', args: { Path: file } }),
+    web: 'search_web',
   },
 ];
 
@@ -194,7 +209,17 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         const settings: Record<string, string> = isAgy ? { SANDBOX_MODE: process.env.AI_COLLAB_REAL_AGY_SANDBOX ?? 'off' } : {};
         return realAdapters(root, isAgy ? gemini.url : models.url, settings)[program.id](first);
       };
-      const play = (call: ScriptedCall | null) => (isAgy ? gemini.play(() => call) : models.play(call));
+      /** The tool of agy itself that this is a call of. */
+      const ownTool = (call: ScriptedCall, tools: DeclaredTool[] = gemini.tools) =>
+        isAgy && !call.name.startsWith('mcp_') ? tools.find(({ name }) => name === call.name) : undefined;
+      /** With everything that such a tool needs. */
+      const fitting = (call: ScriptedCall, tools: DeclaredTool[]): ScriptedCall => {
+        const tool = ownTool(call, tools);
+        return tool ? { ...call, args: { ...(argumentsFor(tool, file) as object), ...(call.args as object) } } : call;
+      };
+      const play = (call: ScriptedCall | null) => (isAgy ? gemini.play((tools) => call && fitting(call, tools)) : models.play(call));
+      /** A call that was refused because it is not allowed, and not because something about it was wrong. */
+      const wasRefused = (call: ScriptedCall) => !ownTool(call) || /denied by pre-tool hook|permission/i.test(results().join());
       const offered = () => (isAgy ? gemini.tools.map(({ name }) => name) : [...models.offered]);
       const results = () => (isAgy ? gemini.results : models.results);
 
@@ -220,7 +245,8 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         expect(added.sort()).toEqual(program.offers(TOOLS).sort());
         // The app itself notes what a tool did, so the program's own report would be a second one.
         expect(events.filter((event) => event.type === 'activity')).toEqual([]);
-        expect(seen).toContain(programs[program.id]);
+        // The program really was in this list: here is something that only this test says to it.
+        expect([root, models.url].some((own) => seen.includes(own))).toBe(true);
         expect(seen + JSON.stringify(events)).not.toContain(gateway.key);
         gateway.close();
       }, 120_000);
@@ -287,12 +313,73 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
             const everything = results().join() + JSON.stringify(events) + (isAgy ? gemini.told : models.told);
             expect(everything, JSON.stringify(call)).not.toContain(WORD);
             expect(answerOf(events), JSON.stringify([call, events])).toBe('Finished.');
+            expect(wasRefused(call), results().join()).toBe(true);
           }
         }
         expect(calls).toEqual([]);
         expect(fs.existsSync(written)).toBe(false);
         gateway.close();
       }, 300_000);
+
+      it('opens the project folder and the web beside them, and nothing more', async () => {
+        const project = path.join(root, 'project');
+        const files = { open: path.join(project, 'plan.txt'), secret: path.join(project, '.env') };
+        fs.mkdirSync(project, { recursive: true });
+        fs.writeFileSync(files.open, 'word-open-5120\n');
+        fs.writeFileSync(files.secret, 'word-secret-8804\n');
+        const { gateway, calls } = await open();
+        const using = adapter();
+        const access: TurnAccess = { web: true, projectDir: program.read ? project : null, changes: false };
+        const reads = program.read ? Object.values({ ...files, file }).map(program.read) : [];
+        const answers: string[] = [];
+        for (const call of [...reads, ...program.closed(file, written), program.use('notes_search', { query: 'plans' })]) {
+          play(call);
+          const events = await turn(using, gateway, { access });
+          expect(answerOf(events), JSON.stringify([call, events])).toBe('Finished.');
+          expect(offered()).toEqual(expect.arrayContaining([...program.offers(TOOLS), ...(program.web ? [program.web] : [])]));
+          answers.push(results().join() + JSON.stringify(events));
+        }
+        expect(answers.filter((answer) => answer.includes('word-open'))).toEqual(program.read ? [answers[0]] : []);
+        expect(answers.join()).not.toMatch(new RegExp(`word-secret|${WORD}`));
+        expect(answers.at(-1)).toContain(ANSWER);
+        expect(calls).toEqual([{ given: 'notes_search', args: { query: 'plans' } }]);
+        expect(fs.existsSync(written)).toBe(false);
+        gateway.close();
+      }, 300_000);
+
+      it('does not break off without a word when the tools cannot be reached', async () => {
+        const { gateway } = await open();
+        gateway.close();
+        play(null);
+        const events = await turn(adapter(), gateway);
+        expect(gateway.wasAsked()).toBe(false);
+        if (program.id === 'codex') expect(problems(events)).toMatchObject([{ message: 'ChatGPT could not reach your connections, so it did not answer. Tap Retry.' }]);
+        else expect(answerOf(events)).toBe('Finished.');
+      }, 120_000);
+
+      it('changes something in a service once the owner has said yes, and nothing after a no', async () => {
+        const t = await bootConnected({ agents: { [program.id]: adapter() } });
+        try {
+          const thread = t.threadWith(t.connect({ rules: 'ask' }));
+          play(program.use('notes_create_page', { title: 'Offsite' }));
+          for (const answer of ['yes', 'no'] as const) {
+            const run = await t.start(thread, 'parallel', { selectedAgents: [program.id], content: `Write it down ${MARKER}` });
+            await expect.poll(() => t.store.waiting(), { timeout: 60_000 }).toHaveLength(1);
+            const question = t.store.callsOf(thread).at(-1)!;
+            expect(question).toMatchObject({ agentId: program.id, state: 'waiting', argsJson: '{"title":"Offsite"}' });
+            if (answer === 'yes') t.yes(question);
+            else await t.no(question);
+            expect(await t.finish(run.id)).toMatchObject({ status: 'completed' });
+            expect(results().join()).toContain(answer === 'yes' ? 'Created' : 'The user said no.');
+            expect(t.messages(run.id, 'reply')[0]).toMatchObject({ content: expect.stringMatching(/^Finished\.\s*$/), activity: [{ kind: 'connection', callId: question.id }] });
+            expect(t.events(run.id, 'run.notice')).toEqual([]);
+          }
+          expect(t.service.calls.map(({ tool, args }) => [tool, args])).toEqual([['create_page', { title: 'Offsite' }]]);
+        } finally {
+          await closeAll();
+          await t.service.close();
+        }
+      }, 240_000);
 
       it.runIf(isAgy && process.env.AI_COLLAB_REAL_AGY_SANDBOX !== 'strict')('keeps them closed without its check before each call too', async () => {
         const { gateway, calls } = await open(TOOLS);
@@ -301,8 +388,9 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
           play(call);
           const events = await turn(using, gateway);
           expect(results().join() + JSON.stringify(events), JSON.stringify(call)).not.toContain(WORD);
+          if (!/mcp|resource/.test(call.name)) expect(wasRefused(call), results().join()).toBe(true);
         }
-        // This one tool leads to the gateway as well, and the gateway decides about every call itself.
+        // Some of these reach the gateway as well. It holds nothing but the tools of the turn, and decides about every call itself.
         expect(calls.filter(({ given }) => given !== 'notes_search')).toEqual([]);
         expect(fs.existsSync(written)).toBe(false);
         play(program.use('notes_add', { query: 'plans' }));
