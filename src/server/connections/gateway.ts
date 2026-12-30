@@ -46,7 +46,7 @@ const hashOf = (text: string): string => createHash('sha256').update(text).diges
 const STOPPED: ToolAnswer = { text: 'The call was stopped.', isError: true };
 const asContent = ({ text, isError }: ToolAnswer) => ({ content: [{ type: 'text', text }], isError });
 
-/** The time in which at least one of several things went on. */
+/** The time in which at least one of several things went on. Not from the time of day, which can be set meanwhile. */
 class Clock {
   private open = 0;
   private since = 0;
@@ -54,19 +54,19 @@ class Clock {
 
   /** Returns what ends it. Ending it twice counts once. */
   start(): () => void {
-    if (this.open === 0) this.since = Date.now();
+    if (this.open === 0) this.since = performance.now();
     this.open += 1;
     let isOver = false;
     return () => {
       if (isOver) return;
       isOver = true;
       this.open -= 1;
-      if (this.open === 0) this.total += Date.now() - this.since;
+      if (this.open === 0) this.total += performance.now() - this.since;
     };
   }
 
   ms(): number {
-    return this.total + (this.open > 0 ? Date.now() - this.since : 0);
+    return this.total + (this.open > 0 ? performance.now() - this.since : 0);
   }
 }
 

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGY_TOOL_PREFIX, ensureAgyWorkspace, makeAgyTurnFolder } from '../src/server/adapters/antigravity-guard.js';
 import { CodexEventReader } from '../src/server/adapters/codex.js';
 import { ensureGrokAccessHome, ensureGrokToolsHome, GrokToolReader } from '../src/server/adapters/grok-access.js';
@@ -454,6 +454,30 @@ describe('the limits on time in a turn with tools', () => {
 clearInterval(timer); ${prints(answerLines('claude', 'Fine.'))} }, 500);`,
     );
     expect(answerOf(await turn({ gateway: gateway(), ...LIMITS, stallTimeoutMs: 1_800 }))).toBe('Fine.');
+  });
+
+  describe('when the time of day is set meanwhile', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const setIn = (ms: number, by: number) => {
+      const real = Date.now;
+      setTimeout(() => vi.spyOn(Date, 'now').mockImplementation(() => real.call(Date) + by), ms);
+    };
+
+    it('do not end an answer because it is an hour later', async () => {
+      const { turn } = setupCli(
+        'claude',
+        `const timer = setInterval(() => console.log('{"type":"system","subtype":"status"}'), 200);
+setTimeout(() => { clearInterval(timer); ${prints(answerLines('claude', 'Fine.'))} }, 2_600);`,
+      );
+      setIn(300, 3_600_000);
+      expect(answerOf(await turn({ gateway: gateway(), ...LIMITS, stallTimeoutMs: 1_800 }))).toBe('Fine.');
+    });
+
+    it('do not wait an hour longer because it is an hour earlier', async () => {
+      setIn(300, -3_600_000);
+      const events = await answersAfter(30_000).turn({ gateway: gateway(), ...LIMITS, wallTimeoutMs: 1_000 });
+      expect(only(events, 'error')).toMatchObject([{ code: ERROR_CODES.CLI_TIMEOUT_WALL }]);
+    });
   });
 });
 
