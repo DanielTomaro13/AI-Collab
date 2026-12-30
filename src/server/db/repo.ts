@@ -582,7 +582,7 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-function getUtcDayString(date: Date = new Date()): string {
+export function getUtcDayString(date: Date = new Date()): string {
   return date.toISOString().slice(0, 10);
 }
 
@@ -2399,6 +2399,12 @@ export class Repository {
         updatedAt: row?.updated_at ?? now,
       };
     });
+  }
+
+  /** Takes back a part of what `addSpend` counted on that day, because the whole came to less. */
+  takeBackSpend(costUsd: number, dayUtc: string): void {
+    if (!Number.isFinite(costUsd) || costUsd <= 0) return;
+    this.db.run('UPDATE daily_spend SET cost_usd = MAX(0, cost_usd - ?), updated_at = ? WHERE day_utc = ?', costUsd, Date.now(), dayUtc);
   }
 
   getDailySpend(dayUtc: string = getUtcDayString()): DailySpendRecord {

@@ -176,7 +176,7 @@ import {
   wantedFiles,
   withoutBlocks,
 } from './run-changes.js';
-import { TurnBill } from './spend.js';
+import { SpendSoFar, TurnBill } from './spend.js';
 import {
   collectQuestions,
   extractTeamNotes,
@@ -6158,6 +6158,7 @@ export class OrchestrationEngine {
     let firstTokenEmitted = false;
     const usage: TokenUsage[] = [];
     const bill = new TurnBill(opts.agentId);
+    const spendSoFar = isLinked ? new SpendSoFar(this.repo) : null;
     let succeeded = false;
     let errorCode: string | undefined;
     let errorMessage: string | undefined;
@@ -6409,6 +6410,7 @@ export class OrchestrationEngine {
               },
             })) {
               bill.add(ev);
+              if (ev.type === 'usage') spendSoFar?.add(bill.paidUsd);
               if (ev.type === 'init') {
                 // Whoever answers over the API was not told how to change files.
                 cameFromApi = ev.transport === 'api';
@@ -6595,9 +6597,10 @@ export class OrchestrationEngine {
     const paidUsd = bill.paidUsd;
     if (paidUsd) {
       costUsd = paidUsd;
-      this.repo.addSpend(paidUsd);
+      if (!spendSoFar) this.repo.addSpend(paidUsd);
       if (opts.handle) opts.handle.runCostUsd += paidUsd;
     }
+    spendSoFar?.close(paidUsd);
 
     const latencyMs = waitsForPlace ? 0 : workedMs(waitsSince ?? undefined);
     const usageFacts = {

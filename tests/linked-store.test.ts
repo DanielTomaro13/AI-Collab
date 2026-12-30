@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { takeOut } from '../src/server/connections/keys.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
@@ -22,6 +22,7 @@ import {
 import { readAddress } from '../src/server/linked/place.js';
 import { LinkedStore } from '../src/server/linked/store.js';
 import { viewOf } from '../src/server/linked/view.js';
+import { SpendSoFar } from '../src/server/orchestrator/spend.js';
 import { ProviderIdSchema, type LinkedId } from '../src/shared/types.js';
 import { agentName } from '../src/shared/wording.js';
 import { CLOUD, GARAGE, STUDY, addLinked, linkedAi, noLinked, removeLinked } from './linked-harness.js';
@@ -237,6 +238,33 @@ describe('around it', () => {
     repo.addSpend(0.5);
     for (const odd of [Infinity, -1, NaN]) expect(repo.addSpend(odd).costUsd).toBe(0.5);
     expect(repo.addSpend(0.25).costUsd).toBe(0.75);
+    for (const odd of [Infinity, -1, NaN]) repo.takeBackSpend(odd, repo.getDailySpend().dayUtc);
+    expect(repo.getDailySpend().costUsd).toBe(0.75);
+    repo.takeBackSpend(0.5, repo.getDailySpend().dayUtc);
+    expect(repo.getDailySpend().costUsd).toBe(0.25);
+    repo.takeBackSpend(1, repo.getDailySpend().dayUtc);
+    expect(repo.getDailySpend().costUsd).toBe(0);
+  });
+
+  it('counts what an answer costs on the day on which it began, and a disk that is full does not end it', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 30, 23, 59, 55) });
+    try {
+      const repo = new Repository(db, dir);
+      const sums = () => ['2026-12-30', '2026-12-31'].map((day) => repo.getDailySpend(day).costUsd);
+      const spend = new SpendSoFar(repo);
+      spend.add(0.5);
+      vi.setSystemTime(Date.now() + 10_000);
+      const full = vi.spyOn(repo, 'addSpend').mockImplementationOnce(() => {
+        throw new Error('database or disk is full');
+      });
+      spend.add(0.75);
+      expect(full).toHaveBeenCalledOnce();
+      expect(sums()).toEqual([0.5, 0]);
+      spend.close(1);
+      expect(sums()).toEqual([1, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('takes a key out of a text in the forms in which it comes back', () => {
