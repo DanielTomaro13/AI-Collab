@@ -1,0 +1,158 @@
+import type { RunAgentAccess, RunCeiling } from '../../shared/access.js';
+import type { LibraryCode } from '../../shared/library-words.js';
+import { whyNotReady } from '../../shared/readiness.js';
+import {
+  needsFolder,
+  needsWeb,
+  questionsEachTime,
+  SCHEDULE_LIMITS,
+  type ProblemFacts,
+  type ScheduledTask,
+} from '../../shared/schedules.js';
+import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { HIGH_USAGE } from '../../shared/usage.js';
+import { orderAgents } from '../../shared/workflows.js';
+import { projectPathProblem, snapshotRunAccess } from '../access.js';
+import { currentWindows } from '../adapters/usage-readings.js';
+import { UsageService } from '../adapters/usage.js';
+import type { ScheduleDeps } from './index.js';
+import type { Line, ScheduleStore, StoredTask } from './store.js';
+import type { World } from './world.js';
+
+const DAY = 24 * 60 * 60_000;
+
+/** Why a task cannot start now. */
+export interface Hold {
+  why: LibraryCode;
+  about?: ProblemFacts;
+}
+
+/** Who may do a task, and who of them can answer now, best first. */
+export interface Starters {
+  who: ProviderId[];
+  ready: ProviderId[];
+}
+
+/** `pauses`: waiting does not help, the owner has to change something. */
+export type GateAnswer = { hold: Hold; pauses: boolean } | { starters: Starters };
+
+type Where = { webAccess: boolean; workspaceId: string | null };
+
+const HOST_OF: Record<ProviderId, string> = {
+  antigravity: 'generativelanguage.googleapis.com',
+  claude: 'api.anthropic.com',
+  grok: 'api.x.ai',
+  codex: 'chatgpt.com',
+};
+
+/** Whether a task may start, and with whom. */
+export class StartGate {
+  private readonly usage: UsageService;
+
+  constructor(
+    private readonly deps: ScheduleDeps,
+    private readonly store: ScheduleStore,
+    private readonly world: World,
+  ) {
+    this.usage = new UsageService({ repo: deps.repo, adapters: deps.adapters, now: () => deps.clock.now() });
+  }
+
+  async look({ task, ceiling, threadId }: StoredTask, line: Line): Promise<GateAnswer> {
+    const { repo, runner } = this.deps;
+    const thread = threadId ? repo.getThread(threadId) : undefined;
+    if (!thread) return { hold: { why: 'conversation_gone' }, pauses: true };
+    if (runner.isBusy(thread.id) || repo.getActiveRun(thread.id)) return waits('busy');
+    if (this.isOffline(this.onPlan(task))) return waits('offline');
+    const allowed = this.whoMay(task, thread, ceiling ?? {});
+    if ('why' in allowed) return { hold: allowed, pauses: allowed.why !== 'nobody_ready' };
+    const ready = await this.whoCan(allowed.who, line.anyway);
+    if ('why' in ready) return { hold: ready, pauses: false };
+    if (this.usedToday() + questionsEachTime(task) > SCHEDULE_LIMITS.questionsPerDay) return waits('daily_limit');
+    const usage = await this.usage.getOverview();
+    return { starters: { who: allowed.who, ready: orderAgents(task.prefer, ready.ready, usage) } };
+  }
+
+  usedToday(): number {
+    return this.store.questionsSince(this.deps.clock.now() - DAY);
+  }
+
+  /** Those with everything the task needs, under every limit there is, who do not cost money. */
+  whoMay(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Hold | { who: ProviderId[] } {
+    const onPlan = this.onPlan(task);
+    if (onPlan.length === 0) return { why: 'nobody_ready' };
+    if (task.needs.some((need) => need.startsWith('connection:'))) return { why: 'not_allowed', about: { need: 'connection' } };
+    if (task.projectId && this.isFolderGone(task.projectId)) return { why: 'folder_gone' };
+    const access = this.allowedNow(task, thread, ceiling);
+    const withWeb = onPlan.filter((agent) => !needsWeb(task) || access[agent]?.web);
+    if (withWeb.length === 0) return { why: 'not_allowed', about: { need: 'web' } };
+    const who = withWeb.filter((agent) => !needsFolder(task) || access[agent]?.files);
+    return who.length > 0 ? { who } : { why: 'not_allowed', about: { need: 'folder' } };
+  }
+
+  /** The lower of what stood on the screen and what is allowed now. Changes to files never belong to it. */
+  ceilingOf(task: ScheduledTask, shown: RunCeiling): RunCeiling {
+    const access = this.allowedNow(task, { webAccess: task.web, workspaceId: task.projectId }, shown);
+    return Object.fromEntries(
+      Object.entries(access).map(([agent, { web, files }]) => [agent, { web, files, changes: false }]),
+    );
+  }
+
+  /** Whether a run that nobody answered ended because of the connection. */
+  async lostConnection(agent: ProviderId): Promise<boolean> {
+    if (!this.usesInternet(agent)) return false;
+    return this.world.isOffline() || !(await this.world.canFind(HOST_OF[agent]));
+  }
+
+  private onPlan({ who }: ScheduledTask): ProviderId[] {
+    const { adapters } = this.deps;
+    return PROVIDER_IDS.filter(
+      (agent) => (who.length === 0 || who.includes(agent)) && adapters.getConfiguredTransport(agent) !== 'api',
+    );
+  }
+
+  private allowedNow(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Partial<Record<ProviderId, RunAgentAccess>> {
+    const { repo, adapters, config } = this.deps;
+    const agents = this.onPlan(task);
+    return snapshotRunAccess({ repo, adapters, config, thread: { ...thread, changeFiles: false }, agents, ceiling }).agents;
+  }
+
+  private isFolderGone(projectId: string): boolean {
+    const { repo, config } = this.deps;
+    const project = repo.getProject(projectId);
+    return !project || projectPathProblem(project.path, config) !== null;
+  }
+
+  private usesInternet(agent: ProviderId): boolean {
+    return this.deps.adapters.getConfiguredTransport(agent) !== 'mock';
+  }
+
+  private isOffline(agents: readonly ProviderId[]): boolean {
+    return agents.some((agent) => this.usesInternet(agent)) && this.world.isOffline();
+  }
+
+  /** An unknown or an old reading of a limit does not stop anybody. */
+  private isHighlyUsed(agent: ProviderId): boolean {
+    const windows = currentWindows(this.deps.repo.listUsageWindows(agent), this.deps.clock.now());
+    return windows.some(({ utilization }) => utilization !== null && utilization >= HIGH_USAGE);
+  }
+
+  private async whoCan(agents: readonly ProviderId[], anyway: boolean): Promise<Hold | { ready: ProviderId[] }> {
+    const healths = await Promise.all(agents.map((agent) => this.deps.adapters.getHealth(agent)));
+    const states = healths.map((health) => ({ agent: health.provider, problem: whyNotReady(health) }));
+    const able = states.filter(({ problem }) => !problem).map(({ agent }) => agent);
+    const ready = able.filter((agent) => anyway || !this.isHighlyUsed(agent));
+    if (ready.length > 0) return { ready };
+    if (able.length > 0) return { why: 'left_for_you' };
+    const [limit] = states
+      .filter(({ problem }) => problem?.why === 'limit')
+      .sort((a, b) => (a.problem?.untilMs ?? Infinity) - (b.problem?.untilMs ?? Infinity));
+    if (limit) {
+      const until = limit.problem?.untilMs;
+      return { why: 'limit', about: { agent: limit.agent, ...(until ? { until } : {}) } };
+    }
+    const signedOut = states.find(({ problem }) => problem?.why === 'login');
+    return signedOut ? { why: 'signed_out', about: { agent: signedOut.agent } } : { why: 'nobody_ready' };
+  }
+}
+
+const waits = (why: LibraryCode): GateAnswer => ({ hold: { why }, pauses: false });

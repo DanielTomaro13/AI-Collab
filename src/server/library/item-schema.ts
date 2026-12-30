@@ -7,18 +7,18 @@ import { workflowProblem, type Who, type WorkflowStep } from '../../shared/workf
 export const LIBRARY_KINDS = ['role', 'workflow', 'schedule', 'skill'] as const satisfies readonly LibraryKind[];
 
 const MAX_AGENTS_PER_STEP = 4;
-const MAX_WISHES = 10;
+export const MAX_WISHES = 10;
 const MAX_FILES = 50;
-const MAX_USEFUL_MINUTES = 31 * 24 * 60;
+export const MAX_USEFUL_MINUTES = 31 * 24 * 60;
 
 /** One line: a line break in a name or a question would only break the screens. */
-const line = (max: number) =>
+export const line = (max: number) =>
   z
     .string()
     .transform((text) => text.replace(/\s+/g, ' ').trim())
     .pipe(z.string().max(max));
 
-const WishSchema = z
+export const WishSchema = z
   .string()
   .max(100)
   .regex(/^(web|folder|connection:\S+)$/)
@@ -33,7 +33,7 @@ const WhoSchema: z.ZodType<Who> = z.union([
   z.strictObject({ same: StepNumberSchema }),
 ]);
 
-const StepSchema: z.ZodType<WorkflowStep> = z.object({
+export const StepSchema: z.ZodType<WorkflowStep> = z.object({
   title: line(LIBRARY_LIMITS.title).pipe(z.string().min(1)),
   agents: z.union([z.literal('all'), z.number().int().min(1).max(MAX_AGENTS_PER_STEP)]),
   who: WhoSchema,
@@ -43,7 +43,7 @@ const StepSchema: z.ZodType<WorkflowStep> = z.object({
 });
 
 const at = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-const TimeRuleSchema: z.ZodType<TimeRule> = z.discriminatedUnion('every', [
+export const TimeRuleSchema: z.ZodType<TimeRule> = z.discriminatedUnion('every', [
   z.object({ every: z.literal('day'), at }),
   z.object({ every: z.literal('week'), at, days: z.array(z.number().int().min(1).max(7)).min(1).max(7) }),
   z.object({ every: z.literal('month'), at, day: z.union([z.literal('last'), z.number().int().min(1).max(28)]) }),

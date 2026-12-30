@@ -1,4 +1,33 @@
-import type { ScheduleView } from '../../shared/schedules.js';
+import type { RunCeiling } from '../../shared/access.js';
+import type { ScheduledTask, SchedulesOverview, ScheduleView } from '../../shared/schedules.js';
+
+/** The device that asks. Null where nobody signs in: on the Mac itself. */
+export interface AskingDevice {
+  sessionId: string | null;
+  label: string | null;
+}
+
+export interface SaveSchedule {
+  task: ScheduledTask;
+  on: boolean;
+  /** What the task may use, as it stood on the screen. Missing: as before, which only an unchanged task may. */
+  ceiling?: RunCeiling;
+  /** `updatedAt` of the version that was changed. */
+  basedOn?: number;
+  /** Id of the ready-made one it is made from. */
+  from?: string;
+}
+
+export interface DoNow {
+  /** Chosen by the device, so a second tap starts nothing. */
+  id: string;
+  /** The time that did not run and is made up for. */
+  dueAt?: number;
+  /** Also when most of the plans is used. */
+  anyway?: boolean;
+}
+
+export type WishChange = { add: string } | { remove: number };
 
 export interface Schedules {
   start(): void;
@@ -6,4 +35,14 @@ export interface Schedules {
   /** Looks what is due and does it. Calling it once more does no harm. */
   check(): void;
   ofThread(threadId: string): ScheduleView | null;
+  overview(): SchedulesOverview;
+  /** The one way to switch a task on. The same request again changes nothing. */
+  save(id: string, change: SaveSchedule, device: AskingDevice): ScheduleView;
+  /** Answers when it is clear whether it can start now. */
+  doNow(id: string, how: DoNow, device: AskingDevice): Promise<ScheduleView>;
+  wish(id: string, change: WishChange, device: AskingDevice): ScheduleView;
+  seen(id: string): void;
+  pauseAll(): void;
+  goOnWithAll(): void;
+  remove(id: string): void;
 }

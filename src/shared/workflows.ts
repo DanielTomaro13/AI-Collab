@@ -1,5 +1,5 @@
 import type { UsageOverview } from './usage.js';
-import type { ResultRef, RunCeiling } from './run-extras.js';
+import type { ResultRef, RunCeiling, RunReads } from './run-extras.js';
 import type { ProviderId, QualityTier } from './types.js';
 
 /** Who does a step. Steps count from 1. */
@@ -43,6 +43,12 @@ export interface WorkflowPlan extends Cast {
     endBy: number;
     /** Only these may step in for another agent. */
     who: ProviderId[];
+    /** Where "today" is, for `partOf.task.zone`. */
+    zone?: string;
+    /** What the first steps read beside `before`, for `reads.more`. */
+    more?: RunReads['more'];
+    /** The user wants it although most of the plans is used, so nobody asks for that again. */
+    anyway?: boolean;
   };
 }
 
