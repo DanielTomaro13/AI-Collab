@@ -106,7 +106,7 @@ Roles, skills, workflows, and scheduled tasks. `kind` is `role`, `skill`, `workf
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/library` | What the owner made or changed, last used first, then what comes with the app. Send the `version` you have as `If-None-Match` to get `304` while nothing has changed. | `200` `{ entries: LibraryEntry[], version }` (`src/shared/library.ts`) |
 | `PUT` | `/api/library/:kind/:id` | Adds or changes something, or the owner's note for it. The client chooses the id of something new. `basedOn` is the `updatedAt` of the version that was changed, and is left out for something new or never changed. | Body: `{ item?, note?, basedOn? }` → `200` `{ entry }`; `404` when it was deleted meanwhile, `409` when it was changed meanwhile, `422` for a name that is taken, a text that is too long, or the 101st of a kind |
-| `DELETE` | `/api/library/:kind/:id` | Puts something that comes with the app back to its original words and keeps the note, or deletes something of the owner. Conversations keep their copy. | `200` `{ entry }` with the original, or `{ entry: null }` |
+| `DELETE` | `/api/library/:kind/:id` | Puts something that comes with the app back to its original words and keeps the note, or deletes something of the owner. Conversations keep their copy. | `200` `{ entry, removed }`: the original or `null`, and what stood there, for Undo |
 
 An error has `error.problem`, a code from `src/shared/library-words.ts`. What stays on in a conversation is set with `role`, `keepSkill`, and `dropSkill` in `POST /api/threads` and `PATCH /api/threads/:id`; `skills` in `POST /api/threads/:id/runs` counts for that message only.
 
