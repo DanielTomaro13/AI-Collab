@@ -23,7 +23,7 @@ test.describe('The block of a workflow', () => {
     await expect(block(page).getByText('How it came about: 2 texts')).toBeVisible();
 
     await block(page).getByRole('button', { name: 'Stop' }).click();
-    expect(asked).toEqual([{ do: 'stop' }]);
+    await expect.poll(() => asked).toEqual([{ do: 'stop' }]);
   });
 
   test('leaves a note alone that is being written while a step ends, and takes it between two steps', async ({ page }) => {
@@ -72,7 +72,7 @@ test.describe('The block of a workflow', () => {
     await block(page).getByRole('button', { name: 'Check Grok' }).click();
     await expect(block(page).getByText('Everything else holds')).toBeVisible();
     await block(page).getByRole('button', { name: 'Do it again from here: Check' }).click();
-    expect(asked).toEqual([{ do: 'from', part: 2 }]);
+    await expect.poll(() => asked).toEqual([{ do: 'from', part: 2 }]);
   });
 
   test('says why it is stuck, and goes on as the owner taps', async ({ page }) => {
@@ -82,7 +82,7 @@ test.describe('The block of a workflow', () => {
     await problem.getByRole('button', { name: 'Go on with Antigravity' }).click();
     await problem.getByRole('button', { name: 'Try again' }).click();
     await problem.getByRole('button', { name: 'Stop here' }).click();
-    expect(asked).toEqual([{ do: 'from', part: 2, agent: 'antigravity' }, { do: 'from', part: 2 }, { do: 'stop' }]);
+    await expect.poll(() => asked).toEqual([{ do: 'from', part: 2, agent: 'antigravity' }, { do: 'from', part: 2 }, { do: 'stop' }]);
   });
 
   test('shows the finished text from before when it was done again and stopped', async ({ page }) => {
