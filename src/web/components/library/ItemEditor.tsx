@@ -120,7 +120,7 @@ export function ItemEditor({ edited, ready, maxText, onSave, onCancel }: ItemEdi
             value={item.ask}
             onChange={(e) => change({ ask: e.target.value })}
           />
-          <span className="option-card-desc">The grey text in the box.</span>
+          <span className="option-card-desc">It stands in the message box until you type.</span>
         </div>
         {SMALL[item.kind] && <p className="option-card-desc">{SMALL[item.kind]}</p>}
       </div>

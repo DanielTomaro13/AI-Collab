@@ -162,5 +162,8 @@ test('a workflow from the library writes, checks and finishes by itself, and can
   await page.getByRole('button', { name: /Change and ask again/ }).click();
   await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveValue('A rota for the stall at the school fair');
   await expect(chosen).toContainText('Write, check, finish');
+  await expect(mode).toHaveAttribute('aria-label', 'Mode: Workflow');
+  // Without the workflow the way of asking is the one from before.
+  await chosen.getByRole('button', { name: 'Take Write, check, finish off' }).click();
   await expect(mode).toHaveAttribute('aria-label', modeBefore!);
 });

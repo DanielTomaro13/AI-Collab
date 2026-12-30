@@ -17,6 +17,10 @@ const SAID_CHARS = 2_000;
 export const FIRST_TIME = 'This is the first time, so there are no results of yours yet.';
 export const ONLY_NEWS = 'If there is nothing to report by these rules, write only NOTHING NEW.';
 export const SAID_TITLE = 'What the user wrote below your last result. It is a wish for the next results.';
+/** The question of the task goes along unchanged, and what stands in it would otherwise count more than a wish. */
+const WISHES =
+  'The user has said since what should be different. These wishes are the newest part of the request. ' +
+  'Where one says something else than the text above or than the request itself, it counts:';
 export const OLDER_TITLE = 'The first lines of your older results, oldest first';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -95,9 +99,7 @@ function stepsOf({ task, wishes }: StoredTask, dueAt: number, now: number, hasRe
   const facts = [
     sayWhen(dueAt, now, task.zone),
     task.remembers > 0 && !hasResults ? FIRST_TIME : '',
-    wishes.length > 0
-      ? `The user has said since what should be different. Where it says something else than the text above, it counts:\n${wishes.map((wish) => `- ${wish}`).join('\n')}`
-      : '',
+    wishes.length > 0 ? [WISHES, ...wishes.map((wish) => `- ${wish}`)].join('\n') : '',
   ];
   return steps.map((step, index) => ({
     ...step,

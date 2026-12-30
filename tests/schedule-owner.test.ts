@@ -380,7 +380,11 @@ describe('what a task knows when it begins', () => {
     expect(wish({ add: 'no football' })).toEqual(['no football']);
     expect(wish({ add: 'the weather for Friday as well' })).toHaveLength(2);
     await mac.runNext(id);
-    expect(mac.plans[0]!.plan.steps[0]!.text).toContain('it counts:\n- no football\n- the weather for Friday as well');
+    const { text } = mac.plans[0]!.plan.steps[0]!;
+    expect(text).toContain('it counts:\n- no football\n- the weather for Friday as well');
+    // Every step ends with the sentence that the request counts, so the wishes have to be part of it.
+    expect(text).toContain('These wishes are the newest part of the request.');
+    expect(text).toContain('than the text above or than the request itself');
     expect(wish({ remove: 'no football' })).toEqual(['the weather for Friday as well']);
     // Another device may have taken it back already. Then no other one goes in its place.
     expect(wish({ remove: 'no football' })).toEqual(['the weather for Friday as well']);

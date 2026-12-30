@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { LibraryEntry } from '../../../shared/library.js';
 import type { ProviderId } from '../../../shared/types.js';
-import { SEARCH_FROM, describeRow, searchEntries, sectionsOf } from '../../lib/library.js';
+import { SEARCH_FROM, describeRow, searchEntries, sectionsOf, type LibrarySection } from '../../lib/library.js';
 import { ChevronIcon, InfoIcon, PlusIcon } from '../Icons.js';
 
 interface LibraryListProps {
@@ -16,14 +16,20 @@ interface LibraryListProps {
   onTeams: () => void;
 }
 
-function EntryRow({ entry, ready, onUse, onAbout }: { entry: LibraryEntry } & Pick<LibraryListProps, 'ready' | 'onUse' | 'onAbout'>) {
+interface EntryRowProps extends Pick<LibraryListProps, 'ready' | 'onUse' | 'onAbout'> {
+  entry: LibraryEntry;
+  section: LibrarySection;
+}
+
+function EntryRow({ entry, section, ready, onUse, onAbout }: EntryRowProps) {
   const { title, card } = entry.item;
+  const small = describeRow(entry, ready, section);
   return (
     <li className="library-row">
       <button type="button" className="option-card" onClick={() => onUse(entry)}>
         <span className="option-card-title">{title}</span>
         <span className="option-card-desc">{card}</span>
-        <span className="library-row-small">{describeRow(entry, ready)}</span>
+        {small && <span className="library-row-small">{small}</span>}
       </button>
       <button type="button" className="icon-btn" aria-label={`About ${title}`} onClick={() => onAbout(entry)}>
         <InfoIcon />
@@ -52,14 +58,21 @@ export function LibraryList({ entries, ready, tasks, onUse, onAbout, onMake, onT
           />
         )}
         {canSearch && found.length === 0 && <p role="status">Nothing here has these words. Just ask for it.</p>}
-        {sectionsOf(found).map(({ title, hint, entries: list, kind }) => (
-          <section key={title} className="library-section" aria-label={title}>
-            <h3 className="field-label">{title}</h3>
-            {hint && <p className="option-card-desc">{hint}</p>}
-            {kind === 'schedule' && tasks}
+        {sectionsOf(found).map((section) => (
+          <section key={section.title} className="library-section" aria-label={section.title}>
+            <h3 className="field-label">{section.title}</h3>
+            {section.hint && <p className="option-card-desc">{section.hint}</p>}
+            {section.kind === 'schedule' && tasks}
             <ul>
-              {list.map((entry) => (
-                <EntryRow key={`${entry.item.kind}/${entry.item.id}`} entry={entry} ready={ready} onUse={onUse} onAbout={onAbout} />
+              {section.entries.map((entry) => (
+                <EntryRow
+                  key={`${entry.item.kind}/${entry.item.id}`}
+                  entry={entry}
+                  section={section}
+                  ready={ready}
+                  onUse={onUse}
+                  onAbout={onAbout}
+                />
               ))}
             </ul>
           </section>

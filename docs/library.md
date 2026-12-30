@@ -109,7 +109,7 @@ Each step begins with `## ` and its name. Below it stand up to four lines, then 
 | --- | --- |
 | `agents` | How many do it, each alone: 1 to 4, or `all` (at least three answers). Without it: 1 |
 | `who` | `any`, an agent, `not Read` (somebody else than in that step), `same as Read`. Without it: `any` |
-| `sees` | Names of earlier steps whose results it reads. Without it: the conversation. Your message always comes along |
+| `sees` | Names of earlier steps whose results it reads. Your message, and what stood before it in the conversation, always come along |
 | `role` | Name of a role. Its text is put in front of this step |
 
 You read the result of the last step, so it has to say that it writes the finished thing. A workflow has at most 6 steps and 12 answers, and each answer costs one question. `min-agents` is the number of agents without which it is not worth it.

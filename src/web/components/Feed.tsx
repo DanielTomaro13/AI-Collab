@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AttachmentInfo,
   DecisionOption,
@@ -86,7 +86,8 @@ interface TurnActions extends ChangeCardActions {
   onChangeMessage: (message: MessageRecord, run: RunRecord | null) => void;
   onAskOther: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
   /** Makes a scheduled task of a message. Only its words come along. */
-  onRepeat?: (message: MessageRecord, hasFiles: boolean) => void;
+  /** `chosen`: the names of what was chosen from the library for this question. */
+  onRepeat?: (message: MessageRecord, hasFiles: boolean, chosen: string[]) => void;
   /** Something should be different in the next results of a task. `said`: what the owner wrote below the last one. */
   onDifferent: (said?: string) => void;
   onWorkflowAct: (id: string, what: WorkflowAct) => Promise<void>;
@@ -192,6 +193,16 @@ interface TurnBlockProps extends TurnActions {
 const roleOf = (run: RunRecord | null | undefined): string | null =>
   readExtras(run)?.texts?.find((text) => text.kind === 'role')?.name ?? null;
 
+/** The skills that went along with a question. A role stands at the head of each answer, a skill nowhere else. */
+const skillsOf = (run: RunRecord): string[] =>
+  (readExtras(run)?.texts ?? []).flatMap(({ kind, name }) => (kind === 'skill' ? [name] : []));
+
+/** A workflow, or a role and the skills. */
+function chosenFor(run: RunRecord | null): string[] {
+  const { texts = [], partOf } = readExtras(run) ?? {};
+  return partOf ? [partOf.title] : texts.filter(({ kind }) => kind === 'role' || kind === 'skill').map(({ name }) => name);
+}
+
 /** One question with everything that was answered to it. */
 const TurnBlock = memo(function TurnBlock({
   turn,
@@ -266,7 +277,7 @@ const TurnBlock = memo(function TurnBlock({
             busy={busy}
             onChange={(message) => onChangeMessage(message, turn.run)}
             onAsk={onAskOther}
-            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length)))}
+            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length), chosenFor(turn.run)))}
             onToast={onToast}
           />
           <div className="user-bubble" data-message-id={turn.promptMessage.id}>
@@ -281,6 +292,12 @@ const TurnBlock = memo(function TurnBlock({
                     <span>·</span>
                   </>
                 )}
+                {skillsOf(singleRun).map((name) => (
+                  <Fragment key={name}>
+                    <span>{name}</span>
+                    <span>·</span>
+                  </Fragment>
+                ))}
                 <span>
                   {readRunRouteDecision(singleRun)?.policy === 'auto'
                     ? 'Auto'

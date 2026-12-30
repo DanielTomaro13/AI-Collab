@@ -163,7 +163,7 @@ Type and send. The button **Auto** next to the prompt decides who answers; tap i
 | **Single Model** | The one agent you pick answers. | A quick question to a favourite |
 | **Ask Selected** | Everyone you pick answers, side by side. | Comparing |
 | **Work It Out** | They write apart, check each other, and settle on one answer: the finished work first, then how much they agree and who sees it differently. | Decisions |
-| **Relay** | One agent after another, each with its own role. | Draft, criticise, improve |
+| **Relay** | One agent after another, each with its own job. | Draft, criticise, improve |
 
 - **After an answer** you can go further without asking again: **Ask the whole team →** after a single answer, **+ Ask …** for one more opinion, **Work It Out →** to let several answers be weighed against each other.
 - **Name an agent** to ask it directly: `@claude`, `@grok`, `@antigravity`, `@chatgpt`, or `@all`.

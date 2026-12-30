@@ -60,7 +60,8 @@ function readsOf({ steps, seats, task }: StoredPlan, { reads, who }: WorkflowSte
       title: titleOf(steps, seats, answer),
       ...(answer.step === goesOnWith ? { whole: true } : {}),
     }));
-  return { conversation: false, results };
+  // “Same rules, one day later” says nothing to whoever checks it without what stood before.
+  return { conversation: !task, results };
 }
 
 /** Several texts of one step are told apart by a number. */
