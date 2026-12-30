@@ -82,7 +82,7 @@ describe('what the app says when something does not work', () => {
 
   it('says where a workflow stopped and what stays', () => {
     expect(sayStuck(2, 3, 'Grok is at its limit until 9:52.')).toBe(
-      'Stopped at step 2 of 3: Grok is at its limit until 9:52. What is done stays.',
+      'Stopped at step 2 of 3: Grok is at its limit until 9:52.',
     );
     expect(sayFewer(1, 2, 'Grok did not start on your Mac.')).toBe('Only 1 of 2 answered here. Grok did not start on your Mac.');
     expect(sayShortened(['Read', 'Check'])).toBe(

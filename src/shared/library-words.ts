@@ -153,9 +153,9 @@ export const becauseOf = (code: string): string => wordsFor(code)?.because ?? 's
 
 export const shortProblem = (code: string): string => wordsFor(code)?.short ?? 'did not work';
 
-/** "Stopped at step 2 of 3: Grok is at its limit until 9:52. What is done stays." */
+/** "Stopped at step 2 of 3: Grok is at its limit until 9:52." */
 export const sayStuck = (step: number, of: number, problem: string): string =>
-  `Stopped at step ${step} of ${of}: ${problem.replace(/\.$/, '')}. What is done stays.`;
+  `Stopped at step ${step} of ${of}: ${problem.replace(/\.$/, '')}.`;
 
 /** Some of those who did a step each alone did not answer, and it went on without them. */
 export const sayFewer = (answered: number, asked: number, problem: string): string =>

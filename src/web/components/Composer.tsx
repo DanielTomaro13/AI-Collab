@@ -80,6 +80,8 @@ interface ComposerProps {
   selectedAgents: ProviderId[];
   providers: ProviderHealth[];
   activeRun: RunRecord | null;
+  /** Nothing is being written, but the next step of a workflow begins at once. */
+  isBetweenSteps?: boolean;
   sending: boolean;
   /** Without a Mac that can answer: text can be written, but not sent. */
   readOnly?: boolean;
@@ -117,7 +119,7 @@ function askPlaceholder(intent: ComposerIntent, agents: ProviderId[]): string {
 function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string {
   if (pausedOnError) return 'Paused. Choose what to do above.';
   if (run?.mode === 'collaborate') return 'Add a note for the team…';
-  if (run?.mode === 'council' || run?.mode === 'relay' || hasLaterStep(run)) return 'Add a note for the next step…';
+  if (!run || run.mode === 'council' || run.mode === 'relay' || hasLaterStep(run)) return 'Add a note for the next step…';
   return 'Add a note for next time…';
 }
 
@@ -136,6 +138,7 @@ export function Composer({
   selectedAgents,
   providers,
   activeRun,
+  isBetweenSteps = false,
   sending,
   readOnly = false,
   accessControl,
@@ -189,7 +192,7 @@ export function Composer({
   const [submittingSteer, setSubmittingSteer] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
-  const running = isRunActive(activeRun?.status);
+  const running = isBetweenSteps || isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
   const textFiles = attachments.map((a) => a.attachment).filter(isTextFile);

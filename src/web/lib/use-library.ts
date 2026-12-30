@@ -9,7 +9,7 @@ import {
 import { sayProblem } from '../../shared/library-words.js';
 import { ApiClientError } from './api.js';
 import { libraryApi } from './api-library.js';
-import { useLibraryEntries, isOffline, type LibraryEntries, type SaveResult, type Toast } from './use-library-entries.js';
+import { useLibraryEntries, isOffline, isSameEntry, type LibraryEntries, type Toast } from './use-library-entries.js';
 import { useLibraryNotes, type LibraryNotes } from './use-library-notes.js';
 
 export type { SaveResult } from './use-library-entries.js';
@@ -25,6 +25,8 @@ export interface Chosen {
   skills: (Named & { staysOn: boolean })[];
   /** For the next message only. */
   workflow: LibraryEntry | null;
+  /** The message begins a conversation. Until then nothing keeps a copy of what stays on. */
+  isNew: boolean;
 }
 
 export interface LibraryState extends LibraryEntries {
@@ -44,8 +46,8 @@ export interface LibraryState extends LibraryEntries {
   forMessage: { skills?: string[] };
   /** The message is out in this conversation, so what was only for it is taken off. */
   sent: (threadId: string) => void;
-  /** A message is back in the box, with the skills it was sent or left with. */
-  putBack: (skills: readonly string[]) => void;
+  /** A message is back in the box, with the skills or the workflow it was sent or left with. No two workflows have one title. */
+  putBack: (skills: readonly string[], workflowTitle?: string) => void;
 }
 
 interface LibraryOptions {
@@ -68,12 +70,21 @@ interface LibraryOptions {
 /** What is only for the next message of a conversation. */
 interface ForNext {
   skills: Named[];
-  workflowId: string | null;
+  workflow: LibraryEntry | null;
   /** What was chosen last. Its question stands in the message box. */
   asks: { kind: LibraryKind; id: string } | null;
 }
 
-const NOTHING_NEXT: ForNext = { skills: [], workflowId: null, asks: null };
+/** Changes on their way to the Mac, one after the other. */
+interface Saving {
+  threadId: string;
+  /** What the Mac has on in that conversation, as far as it has said so. */
+  known: { on: ChosenView };
+  /** Whether it took all of them. */
+  done: Promise<boolean>;
+}
+
+const NOTHING_NEXT: ForNext = { skills: [], workflow: null, asks: null };
 const NOTHING_ON: ChosenView = { role: null, skills: [] };
 /** Where the choices for a conversation are kept that does not exist yet. */
 const NEW = 'new';
@@ -83,10 +94,12 @@ const without = <T extends { id: string }>(all: T[], id: string): T[] => all.fil
 
 export function useLibrary(opts: LibraryOptions): LibraryState {
   const { live, allowed, shown, threadId, createdThreadId, stored, onStored, onToast } = opts;
-  const { entries, save, remove } = useLibraryEntries({ live, allowed, shown, onToast });
+  const chooseAgainRef = useRef<(entry: LibraryEntry) => void>(() => {});
+  const onNewWords = useCallback((entry: LibraryEntry) => chooseAgainRef.current(entry), []);
+  const { entries, refresh, save, remove } = useLibraryEntries({ live, allowed, shown, onToast, onNewWords });
   const [next, setNext] = useState<Record<string, ForNext>>({});
   const [newOn, setNewOn] = useState<ChosenView>(NOTHING_ON);
-  const savingRef = useRef<Promise<boolean> | null>(null);
+  const savingRef = useRef<Saving | null>(null);
 
   const place = threadId ?? NEW;
   const forNext = next[place] ?? NOTHING_NEXT;
@@ -117,47 +130,44 @@ export function useLibrary(opts: LibraryOptions): LibraryState {
         return;
       }
       tell(thread, shownNow);
-      const earlier = savingRef.current ?? Promise.resolve(true);
-      const saving: Promise<boolean> = earlier.then(async () => {
+      const earlier = savingRef.current;
+      const known = earlier?.threadId === thread ? earlier.known : { on: was };
+      const send = async (): Promise<boolean> => {
+        const wasTaken = await earlier?.done;
         await before;
         try {
-          const saved = await libraryApi.choose(thread, choice);
-          if (savingRef.current === saving) tell(thread, saved);
-          return true;
+          known.on = await libraryApi.choose(thread, choice);
+          if (savingRef.current === saving) tell(thread, known.on);
+          return earlier?.threadId !== thread || wasTaken !== false;
         } catch (err) {
-          tell(thread, was);
+          tell(thread, known.on);
           onFail?.();
           onToast(
             err instanceof ApiClientError && !isOffline(err) ? err.message : 'Your Mac cannot be reached, so nothing was changed.',
           );
           return false;
         }
-      });
+      };
+      const saving: Saving = { threadId: thread, known, done: send() };
       savingRef.current = saving;
-      void saving.finally(() => {
+      void saving.done.finally(() => {
         if (savingRef.current === saving) savingRef.current = null;
       });
     },
     [onToast],
   );
 
-  /** What stays on is a copy. New words of the owner count at once where it is on right now. */
-  const saveAndRefresh = useCallback(
-    async (...[kind, id, change]: Parameters<LibraryEntries['save']>): Promise<SaveResult> => {
-      const result = await save(kind, id, change);
-      const { stored: now, threadId: thread } = latest.current;
-      if (!result.ok || !thread) return result;
-      const { title: name } = result.entry.item;
-      if (kind === 'role' && now.role?.id === id) changeOn({ ...now, role: { id, name } }, { role: id });
-      if (kind === 'skill' && now.skills.some((skill) => skill.id === id)) {
-        const skills = now.skills.map((skill) => (skill.id === id ? { id, name } : skill));
-        changeOn({ ...now, skills }, { dropSkill: id, keepSkill: id });
-      }
-      return result;
-    },
-    [save, changeOn],
-  );
-  const notes = useLibraryNotes({ live, allowed, save: saveAndRefresh });
+  // What stays on is a copy. New words of the owner count at once where it is on right now.
+  chooseAgainRef.current = ({ item: { kind, id, title: name } }) => {
+    const { stored: now, threadId: thread } = latest.current;
+    if (!thread) return;
+    if (kind === 'role' && now.role?.id === id) changeOn({ ...now, role: { id, name } }, { role: id });
+    if (kind === 'skill' && now.skills.some((skill) => skill.id === id)) {
+      const skills = now.skills.map((skill) => (skill.id === id ? { id, name } : skill));
+      changeOn({ ...now, skills }, { dropSkill: id, keepSkill: id });
+    }
+  };
+  const notes = useLibraryNotes({ live, allowed, save });
 
   const choose = (entry: LibraryEntry) => {
     const { kind, id } = entry.item;
@@ -172,7 +182,7 @@ export function useLibrary(opts: LibraryOptions): LibraryState {
       changeOn({ ...on, role: named }, { role: id }, notes.flush(entry), () => changeNext((now) => ({ ...now, asks: null })));
     } else if (kind === 'workflow') {
       void notes.flush(entry);
-      changeNext(() => ({ skills: [], workflowId: id, asks }));
+      changeNext(() => ({ skills: [], workflow: entry, asks }));
     } else if (kind === 'skill') {
       const isOn = [...on.skills, ...forNext.skills].some((skill) => skill.id === id);
       if (!isOn && on.skills.length + forNext.skills.length >= LIBRARY_LIMITS.skills) {
@@ -180,14 +190,14 @@ export function useLibrary(opts: LibraryOptions): LibraryState {
         return;
       }
       void notes.flush(entry);
-      changeNext(({ skills }) => ({ skills: isOn ? skills : [...skills, named], workflowId: null, asks }));
+      changeNext(({ skills }) => ({ skills: isOn ? skills : [...skills, named], workflow: null, asks }));
     }
   };
 
   const takeOff = (id: string) => {
     changeNext((now) => ({
       skills: without(now.skills, id),
-      workflowId: now.workflowId === id ? null : now.workflowId,
+      workflow: now.workflow?.item.id === id ? null : now.workflow,
       asks: now.asks?.id === id ? null : now.asks,
     }));
     if (on.role?.id === id) changeOn({ ...on, role: null }, { role: null });
@@ -204,21 +214,24 @@ export function useLibrary(opts: LibraryOptions): LibraryState {
   };
 
   const asked = forNext.asks;
+  const { workflow } = forNext;
   return {
     entries,
-    save: saveAndRefresh,
+    refresh,
+    save,
     remove,
     notes,
     chosen: {
       role: on.role,
       skills: [...on.skills.map((skill) => ({ ...skill, staysOn: true })), ...forNext.skills.map((skill) => ({ ...skill, staysOn: false }))],
-      workflow: entries.find(({ item }) => item.kind === 'workflow' && item.id === forNext.workflowId) ?? null,
+      workflow: workflow && (entries.find((one) => isSameEntry(one, workflow)) ?? workflow),
+      isNew: threadId === null,
     },
     choose,
     takeOff,
     keep,
     question: (asked && entries.find(({ item }) => item.kind === asked.kind && item.id === asked.id)?.item.ask) || undefined,
-    settled: () => savingRef.current ?? Promise.resolve(true),
+    settled: () => savingRef.current?.done ?? Promise.resolve(true),
     forThread: {
       ...(newOn.role ? { role: newOn.role.id } : {}),
       ...(newOn.skills.length > 0 ? { keepSkill: newOn.skills.map(({ id }) => id) } : {}),
@@ -230,13 +243,17 @@ export function useLibrary(opts: LibraryOptions): LibraryState {
         ...all,
         [thread]: {
           skills: (all[thread]?.skills ?? []).filter(({ id }) => !forNext.skills.some((skill) => skill.id === id)),
-          workflowId: all[thread]?.workflowId === forNext.workflowId ? null : (all[thread]?.workflowId ?? null),
+          workflow: all[thread]?.workflow?.item.id === workflow?.item.id ? null : (all[thread]?.workflow ?? null),
           asks: all[thread]?.asks?.id === asked?.id ? null : (all[thread]?.asks ?? null),
         },
       })),
-    putBack: (ids) => {
+    putBack: (ids, workflowTitle) => {
       const skills = ids.flatMap((id) => entries.filter(({ item }) => item.kind === 'skill' && item.id === id).map(namesOf));
-      changeNext(() => ({ ...NOTHING_NEXT, skills: skills.filter(({ id }) => !on.skills.some((skill) => skill.id === id)) }));
+      changeNext(() => ({
+        ...NOTHING_NEXT,
+        skills: skills.filter(({ id }) => !on.skills.some((skill) => skill.id === id)),
+        workflow: entries.find(({ item }) => item.kind === 'workflow' && item.title === workflowTitle) ?? null,
+      }));
     },
   };
 }

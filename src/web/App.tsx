@@ -30,6 +30,7 @@ import { mentionInstead, parseMentions } from '../shared/mentions.js';
 import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
 import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import { tooFewAgents } from '../shared/workflows.js';
 import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
@@ -430,7 +431,7 @@ export function App() {
   const agentSelectionLockedRef = useRef(false);
   const healthDefaultsAppliedRef = useRef(false);
   const escalateLockRef = useRef(false);
-  const activeRunRef = useRef<RunRecord | null>(null);
+  const atWorkRef = useRef(false);
   const latestSeqRef = useRef(0);
   /** The conversation whose content is on screen, which can lag behind the address. */
   const shownThreadIdRef = useRef<string | null>(null);
@@ -567,7 +568,7 @@ export function App() {
     let refreshing = false;
     const handleControllerChange = () => {
       if (!hadController || refreshing) return;
-      if (!updateWantedRef.current && (activeRunRef.current || isBusy(sendingRef.current))) {
+      if (!updateWantedRef.current && (atWorkRef.current || isBusy(sendingRef.current))) {
         setShellUpdateAvailable(true);
         return;
       }
@@ -578,7 +579,7 @@ export function App() {
 
     const applyIdleUpdate = (waiting: ServiceWorker | null, shellNewer: boolean) => {
       // A reload would throw away pictures and half-written text, so then the owner decides.
-      if (activeRunRef.current || isBusy(sendingRef.current)) {
+      if (atWorkRef.current || isBusy(sendingRef.current)) {
         if (waiting) setWaitingSw(waiting);
         if (shellNewer) setShellUpdateAvailable(true);
         return;
@@ -1888,7 +1889,12 @@ export function App() {
     }
     return current;
   }, [runs]);
-  activeRunRef.current = activeRun;
+  // Before each step of a workflow nothing is being written for a moment. The message box stays the
+  // one for notes, and a note to the run before it reaches the step.
+  const workflowAtWork = extras.workflows.find(({ state }) => state === 'working');
+  const atWork = Boolean(activeRun || workflowAtWork);
+  const noteRun = activeRun ?? runs.find(({ id }) => id === workflowAtWork?.runIds.at(-1)) ?? null;
+  atWorkRef.current = atWork;
   const lastRun = runs.reduce<RunRecord | null>(
     (last, run) => (last && last.startedAt > run.startedAt ? last : run),
     null
@@ -2387,9 +2393,10 @@ export function App() {
       return [];
     });
     if (activeThreadIdRef.current !== message.threadId) return;
-    putIntoBox(message.content, run && choicesOfRun(run), loaded);
-    const texts = readExtras(run)?.texts ?? [];
-    library.putBack(texts.flatMap(({ kind, id }) => (kind === 'skill' && id ? [id] : [])));
+    const { texts = [], partOf } = readExtras(run) ?? {};
+    // Who did the last step of a workflow is not a choice of the owner.
+    putIntoBox(message.content, run && !partOf ? choicesOfRun(run) : null, loaded);
+    library.putBack(texts.flatMap(({ kind, id }) => (kind === 'skill' && id ? [id] : [])), partOf?.title);
   };
 
   /** Like `startInputFor`, with agents that cannot answer now but may be able to by then. */
@@ -2441,6 +2448,7 @@ export function App() {
       pushToast(err instanceof Error ? err.message : 'Could not keep your message for later. Try again.', {
         durationMs: 6000,
       });
+      if (err instanceof ApiClientError && err.problem === 'gone') void library.refresh();
       return false;
     }
   };
@@ -2511,6 +2519,14 @@ export function App() {
       pushToast('You are offline. You can read, but not send.');
       return false;
     }
+    const { workflow } = library.chosen;
+    const tooFew = workflow && tooFewAgents(workflow.item, listReadyProviders(providers));
+    if (tooFew) {
+      pushToast(tooFew);
+      // Somebody may have signed in meanwhile.
+      void refreshHealth();
+      return false;
+    }
     setSending(true);
     setFound(null);
     // Set right away: opening the new conversation already asks whether this text is on its way.
@@ -2565,7 +2581,6 @@ export function App() {
         return false;
       }
       const startInput = { ...startInputFor(prompt, attachments), ...library.forMessage };
-      const workflow = library.chosen.workflow;
 
       // The same message tried again keeps its key, so the Mac never answers it twice.
       const signature = JSON.stringify([targetThreadId, startInput, workflow?.item.id]);
@@ -2623,6 +2638,8 @@ export function App() {
       keepUnsentText(targetThreadId, text);
       if (err instanceof ApiClientError && err.problem) {
         pushToast(err.message, { durationMs: 6000 });
+        // The line above the box says what of it is not there any more.
+        if (err.problem === 'gone') void library.refresh();
       } else if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
         handleThreadGone(targetThreadId);
       } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
@@ -2644,11 +2661,14 @@ export function App() {
   };
 
   const handleSteer = async (text: string): Promise<boolean> => {
-    if (!activeRun) return false;
+    if (!noteRun) {
+      if (workflowAtWork) pushToast('The first step begins in a moment. Send your note then.');
+      return false;
+    }
     try {
-      const { appliedTo } = await api.interjectRun(activeRun.id, text);
+      const { appliedTo } = await api.interjectRun(noteRun.id, text);
       pushToast(
-        hasLaterStep(activeRun)
+        hasLaterStep(noteRun)
           ? 'Your note counts from the next step.'
           : appliedTo === 'next_round'
             ? 'Note saved. The agents see it with your next message.'
@@ -2662,9 +2682,10 @@ export function App() {
   };
 
   const handleStopRun = async () => {
-    if (!activeRun) return;
+    if (!atWork) return;
     try {
-      await api.stopRun(activeRun.id);
+      if (activeRun) await api.stopRun(activeRun.id);
+      else await workflowsApi.act(workflowAtWork!.id, { do: 'stop' });
       pushToast('Stopping…');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not stop it. Try again.');
@@ -2781,7 +2802,7 @@ export function App() {
     }
     const isWorking =
       isRunActive(threads.find((t) => t.id === id)?.activeRunStatus) ||
-      (activeRun !== null && id === activeThreadId);
+      (atWork && id === activeThreadId);
     if (isWorking) {
       pushToast('Agents are still at work here. Archive it when they are done.');
       return;
@@ -3060,7 +3081,7 @@ export function App() {
     void refreshThreads();
   };
 
-  const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !activeRun);
+  const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !atWork);
 
   const notifications = (
     <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
@@ -3407,7 +3428,7 @@ export function App() {
               onKeep={library.keep}
               onTakeOff={library.takeOff}
             />
-            {teamNow && !activeRun && (
+            {teamNow && !atWork && (
               <TeamNote
                 name={teamNow.name}
                 changed={teamChanged}
@@ -3416,7 +3437,7 @@ export function App() {
                 onChangeBack={() => applyTeam(teamNow)}
               />
             )}
-            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !activeRun && (
+            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !atWork && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
                 providers={providers}
@@ -3427,7 +3448,7 @@ export function App() {
               />
             )}
 
-            {!activeRun && (mentionOverride || intent === 'single') && (
+            {!atWork && (mentionOverride || intent === 'single') && (
               <AskInstead
                 asked={nextAgents}
                 providers={providers}
@@ -3460,7 +3481,8 @@ export function App() {
               quality={quality}
               selectedAgents={nextAgents}
               providers={providers}
-              activeRun={readOnly ? null : activeRun}
+              activeRun={readOnly ? null : noteRun}
+              isBetweenSteps={!readOnly && !activeRun && atWork}
               sending={sending}
               readOnly={readOnly}
               accessControl={
