@@ -306,6 +306,10 @@ export class Runner implements WorkflowRunner {
     const answers = answersOf(repo, tries);
     const open = seatsOfPart(work).filter((seat) => !answers.some((answer) => isSameSeat(answer, seat)));
     const unanswered = open.filter((seat) => !answers.some(({ step }) => step === seat.step));
+    // The only one at this step was stopped by itself. Nobody else begins with it unasked.
+    const wasStopped = ({ step }: Seat) =>
+      last.seats.some((seat) => seat.step === step && whyNoAnswer(repo, last, seat.agent) === 'stopped');
+    if (last.why !== 'cut_off' && unanswered.some(wasStopped)) return this.end(work, 'stopped', { code: 'stopped' });
 
     const ofPart = tries.filter((one) => one.part === work.part);
     const counted = ofPart.slice(Math.max(0, ofPart.findLastIndex((one) => one.fresh)));

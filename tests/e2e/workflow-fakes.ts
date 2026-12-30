@@ -48,6 +48,16 @@ const FINISHED = `${rota('Ada, Dora')}\n\n**Please check**\n- Nobody is down for
 const WRITE: FakeStep = { title: 'Write', texts: [{ agent: 'claude', content: rota('Fay, Dora') }] };
 const CHECK: FakeStep = { title: 'Check', texts: [{ agent: 'grok', content: FOUND }] };
 
+/** The question is asked, and the first step has not begun yet. */
+export const beginning = (): FakeWorkflow => ({
+  question: ROTA,
+  steps: [
+    { title: 'Write', who: ['claude'], state: 'now' },
+    { title: 'Check', who: ['grok'] },
+    { title: 'Finish', who: ['claude'] },
+  ],
+});
+
 /** Write, check, finish: while its second step is at work. */
 export const checking = (): FakeWorkflow => ({
   question: ROTA,
@@ -58,6 +68,12 @@ export const checking = (): FakeWorkflow => ({
   ],
 });
 
+/** The check is there, and the last step has not begun yet. */
+export const betweenSteps = (): FakeWorkflow => ({
+  question: ROTA,
+  steps: [WRITE, CHECK, { title: 'Finish', who: ['claude'], state: 'now' }],
+});
+
 export const finishing = (): FakeWorkflow => ({
   question: ROTA,
   steps: [WRITE, CHECK, { title: 'Finish', texts: [{ agent: 'claude', content: FINISHED.slice(0, 90), status: 'streaming' }] }],
@@ -66,6 +82,17 @@ export const finishing = (): FakeWorkflow => ({
 export const finished = (): FakeWorkflow => ({
   question: ROTA,
   steps: [WRITE, CHECK, { title: 'Finish', texts: [{ agent: 'claude', content: FINISHED }] }],
+});
+
+/** Done again from the last step, and stopped on the way. */
+export const stoppedAgain = (): FakeWorkflow => ({
+  question: ROTA,
+  steps: [
+    WRITE,
+    CHECK,
+    { title: 'Finish', state: 'failed', texts: [{ agent: 'claude', content: FINISHED }], seats: [{ agent: 'claude', runId: null }] },
+  ],
+  view: { state: 'stopped', problem: { code: 'stopped' }, earlier: [{ agent: 'claude', runId: 'part-3' }] },
 });
 
 export const stuck = (): FakeWorkflow => ({
@@ -97,9 +124,9 @@ export const ideasFromOne = (): FakeWorkflow => ({
 
 function build({ question, steps, view }: FakeWorkflow) {
   const runs: RunRecord[] = [];
-  const messages: MessageRecord[] = [
-    fakeMessage({ id: 'prompt', runId: 'part-1', role: 'user', kind: 'prompt', agentId: null, content: question, createdAt: START }),
-  ];
+  const isAsked = Boolean(steps[0]!.texts);
+  const prompt = fakeMessage({ id: 'prompt', runId: 'part-1', role: 'user', kind: 'prompt', agentId: null, content: question, createdAt: START });
+  const messages: MessageRecord[] = isAsked ? [prompt] : [];
   const title = view?.title ?? 'Write, check, finish';
   const views = steps.map(({ title: name, texts = [], who = [], seats, state }, i): WorkflowViewStep => {
     const part = i + 1;
@@ -153,6 +180,7 @@ function build({ question, steps, view }: FakeWorkflow) {
     runIds: runs.map(({ id }) => id),
     resultRunId: isDone ? `part-${steps.length}` : null,
     nextAgent: null,
+    ...(!isAsked && { question: { text: question, askedAt: START } }),
     ...view,
   };
   return { runs, messages, workflow };

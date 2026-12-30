@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startServer } from '../src/server/index.js';
+import { createPairingOffer } from '../src/server/security/auth.js';
 import type { LibraryItem } from '../src/shared/library.js';
 import type { RunAccessSnapshot } from '../src/shared/access.js';
 import type { ProviderId, RunRecord } from '../src/shared/types.js';
@@ -267,20 +268,29 @@ describe('without a signed-in device', () => {
     });
     try {
       const { id } = server.repo.createThread();
-      const asked: [string, unknown][] = [
-        [`/api/threads/${id}/workflows`, { id: 'w', workflowId: 'write-check-finish', question: 'LEASE', agents: ['claude'] }],
-        ['/api/workflows/w', { do: 'stop' }],
+      const send = (path: string, headers: Record<string, string>, body?: object) =>
+        fetch(`${server.baseUrl}${path}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: body && JSON.stringify(body),
+        });
+      const begin = { id: 'w', workflowId: 'write-check-finish', question: 'LEASE', agents: ['claude'] };
+      const statuses = async (headers: Record<string, string> = {}) => [
+        (await send(`/api/threads/${id}/workflows`, headers, begin)).status,
+        (await send('/api/workflows/w', headers, { do: 'stop' })).status,
       ];
-      const senders: Record<string, string>[] = [{}, { Authorization: `Bearer ${'a'.repeat(64)}` }];
-      for (const [route, body] of asked) {
-        for (const headers of senders) {
-          const res = await fetch(`${server.baseUrl}${route}`, {
-            method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers },
-          });
-          expect(res.status, route).toBe(401);
-        }
-      }
+      expect(await statuses()).toEqual([401, 401]);
+      expect(await statuses({ Authorization: `Bearer ${'a'.repeat(64)}` })).toEqual([401, 401]);
+
+      const { pin } = createPairingOffer(server.repo, server.config);
+      const paired = await send('/api/auth/pair', {}, { pin });
+      const device = { Cookie: paired.headers.get('set-cookie')!.split(';')[0]! };
+      const made = await send('/api/tokens', device, { label: 'Shortcuts', scopes: ['shortcuts:ask'] });
+      const { token } = (await made.json()) as { token: string };
+      expect(await statuses({ Authorization: `Bearer ${token}` })).toEqual([401, 401]);
       expect(server.workflows.view(id)).toEqual([]);
+
+      expect(await statuses(device)).toEqual([202, 200]);
+      expect((await send('/api/auth/logout', device)).status).toBe(200);
+      expect(await statuses(device)).toEqual([401, 401]);
     } finally {
       await server.shutdown();
       fs.rmSync(root, { recursive: true, force: true });

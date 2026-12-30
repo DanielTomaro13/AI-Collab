@@ -279,6 +279,30 @@ describe('a restart', () => {
     },
   );
 
+  it('while one of two is still writing: a closed app is not taken for the owner stopping that one', async () => {
+    const root = newRoot();
+    let id = '';
+    for (const time of [1, 2]) {
+      const t = await bootWorkflows({ root });
+      const asked: string[] = [];
+      t.h.before = (call) => {
+        if (!t.isStep(call, 'READ')) return undefined;
+        asked.push(call.agent);
+        return call.agent === 'grok' ? new Promise(() => {}) : undefined;
+      };
+      if (time === 1) {
+        id = t.thread().id;
+        t.workflows.begin('w', id, planOf(READERS));
+      }
+      await t.waitFor(() => asked.includes('grok'), 'the second reader');
+      if (time === 1) await t.waitFor(() => t.server.repo.listMessages(id).some((m) => m.content === 'OUT_READ_claude'), 'the first reader');
+      await t.close();
+    }
+    const last = await bootWorkflows({ root });
+    const { steps } = await last.until(id, 'done');
+    expect(steps[0]!.seats).toMatchObject([{ agent: 'claude' }, { agent: 'grok', problem: 'cut_off' }]);
+  });
+
   it('while a part is being written: that part once more, and after the second time it is up to the user', async () => {
     const root = newRoot();
     const { id, stopInCheck } = await (async () => {
@@ -353,6 +377,27 @@ describe('what the user does meanwhile', () => {
     await t.server.engine.stopRun(t.server.repo.getActiveRun(id)!.id);
     await t.until(id, 'stopped');
     expect(t.asked()).toHaveLength(2);
+  });
+
+  it('stopping the only one at a step stops the workflow, and of two the other one goes on', async () => {
+    const t = await bootWorkflows();
+    const stopClaude = async (id: string, name: string, title: string) => {
+      const step = t.hold(name);
+      await t.waitFor(() => step.isHeld, title);
+      await t.api(`/api/runs/${t.server.repo.getActiveRun(id)!.id}/stop`, 'POST', { agentId: 'claude' });
+      step.go();
+    };
+    const alone = t.thread().id;
+    t.workflows.begin('w', alone, planOf(WRITE));
+    await stopClaude(alone, 'WRITE', 'the text');
+    expect(await t.until(alone, 'stopped')).toMatchObject({ problem: { code: 'stopped' }, nextAgent: null });
+    expect(t.asked()).toHaveLength(1);
+
+    const together = t.thread().id;
+    t.workflows.begin('w2', together, planOf(READERS));
+    await stopClaude(together, 'READ', 'the readers');
+    const { steps } = await t.until(together, 'done', 'w2');
+    expect(steps[0]!.seats).toMatchObject([{ agent: 'claude', problem: 'stopped' }, { agent: 'grok' }]);
   });
 
   it('a stop between two parts leaves no answer behind that nobody waits for', async () => {
