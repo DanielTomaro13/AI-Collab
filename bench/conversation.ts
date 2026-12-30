@@ -7,7 +7,7 @@ import type {
   RouteDecision,
   RunRecord,
 } from '../src/shared/types.js';
-import { ApiFailure, type BenchClient, type ThreadDetail } from './client.js';
+import { ApiFailure, type BenchClient, type StartRunBody, type ThreadChoices, type ThreadDetail } from './client.js';
 import type { Entry } from './types.js';
 
 /** The app or a provider failed, so there is no answer to judge. */
@@ -127,6 +127,10 @@ export interface ConversationOptions {
   quality: QualityTier;
   timeoutMs: number;
   signal: AbortSignal;
+  /** What is chosen for the conversation before its first message. */
+  choices?: ThreadChoices;
+  /** Starts a message in another way than the app's own request for it. */
+  begin?: (threadId: string, body: StartRunBody) => Promise<RunRecord>;
 }
 
 /** One thread in the app, driven the way a person would use one mode. */
@@ -151,8 +155,9 @@ export class Conversation {
 
   private async start(prompt: string): Promise<RunRecord> {
     const { client, entry, agents, quality } = this.opts;
-    this.threadId ??= await client.createThread('Benchmark');
-    const run = await client.startRun(this.threadId, {
+    this.threadId ??= await client.createThread('Benchmark', this.opts.choices);
+    const begin = this.opts.begin ?? ((threadId, body) => client.startRun(threadId, body));
+    const run = await begin(this.threadId, {
       content: prompt,
       quality,
       ...(entry.mode === 'auto'

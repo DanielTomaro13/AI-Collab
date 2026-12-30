@@ -199,6 +199,16 @@ describe('a task that runs while nobody is there', () => {
     expect(t.store.waiting()).toEqual([]);
   });
 
+  it.each([
+    ['changed by the service', (w: { id: string }) => t.store.takeNews(w.id, { tools: RAW.map((tool) => ({ ...tool, description: 'Does more now.' })), unusable: [] })],
+    ['set to ask', (w: { id: string }) => ['search', 'fetch'].forEach((name) => ruleFor(w.id, name, 'ask'))],
+  ])('pauses when all the tools that the owner agreed to were %s', async (_how, change) => {
+    const w = await taskThat('[[tool notes_search {"query":"offsite"}]]');
+    change(w);
+    expect(await w.runs('missed')).toMatchObject({ state: 'paused', history: [{ why: 'not_allowed', about: { need: 'connection' } }] });
+    expect(t.calls).toEqual([]);
+  });
+
   it('leaves out a step that needs a yes all the same, and the result says so', async () => {
     const page = '{"title":"Plan"}';
     const w = await taskThat(`[[tool notes_create_page ${page}]] [[tool notes_create_page ${page}]] [[tool notes_create_page ${page}]]`, { ...FREE_LOOK, create_page: 'free' });

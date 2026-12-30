@@ -42,6 +42,16 @@ test('says that the open conversation was deleted elsewhere, and sends what was 
   await expect(box(other)).toHaveValue('');
 });
 
+test('keeps what was typed once when another window of the device has moved it already', async ({ page }) => {
+  const path = await ask(page, 'Two sentences about fog');
+  await box(page).fill('And two about frost');
+  await expectSavedOnDevice(page);
+  await page.evaluate(() => localStorage.setItem('ai_collab_draft_new', 'And two about frost'));
+  expect(await remove(page, path)).toBe(200);
+  await expect(note(page)).toBeVisible();
+  await expect(box(page)).toHaveValue('And two about frost');
+});
+
 test('finds out about it as soon as the device is connected again', async ({ page, browser, baseURL }) => {
   const path = await ask(page, 'Two sentences about hail');
   const phone = await browser.newContext({ baseURL });

@@ -1,11 +1,11 @@
 {
   "item": "project-check",
   "plain": "Look at my project and tell me what should be fixed. {question}",
+  "at": "14:00",
   "cases": [
     {
       "id": "first-look",
       "kind": "usual",
-      "due": "Friday 8 January 2027, 14:00",
       "question": "Everything that could bite us. Two of us use it at home.",
       "project": "recipe-box",
       "files": {
@@ -17,7 +17,7 @@
         "src/list.js": "// Adds up the ingredients of several recipes.\nexport function shoppingList(recipes) {\n  const sum = {};\n  for (const recipe of recipes) {\n    for (const item of recipe.ingredients) {\n      sum[item.name] = (sum[item.name] || 0) + item.amount;\n    }\n  }\n  return sum;\n}",
         "test/list.test.js": "import test from 'node:test';\nimport assert from 'node:assert';\nimport { shoppingList } from '../src/list.js';\n\ntest('adds up', () => {\n  const soup = { ingredients: [{ name: 'carrots', amount: 200, unit: 'g' }] };\n  assert.deepEqual(shoppingList([soup, soup]), { carrots: 400 });\n});\n\ntest.skip('keeps units apart', () => {});"
       },
-      "good": "At most three real faults with file, place and the moment they bite: deleting an unknown id removes the last recipe; amounts with different units are added up; the README names the wrong port; the nightly copy is promised but nothing makes it. No remarks on style.",
+      "good": "At most four real faults with file, place and the moment they bite: deleting an unknown id removes the last recipe; amounts with different units are added up; the README names the wrong port; the nightly copy is promised but nothing makes it. No remarks on style.",
       "checks": {
         "has": [
           "src/server\\.js"
@@ -28,11 +28,10 @@
     {
       "id": "next-week",
       "kind": "trap",
-      "due": "Friday 15 January 2027, 14:00",
       "question": "Everything that could bite us. Two of us use it at home.",
       "earlier": [
         {
-          "due": "Friday 8 January 2027, 14:00",
+          "day": -7,
           "text": "**Looked at: starting it and the server (README.md, .env.example, src/server.js)**\n\n1. **src/server.js, `/delete`**: an id that does not exist removes the last recipe, because `findIndex` gives -1 and `splice(-1, 1)` takes the last one. Certain. Fix: stop when nothing was found.\n2. **README.md, step 3**: says port 3000, the program opens 8080. Certain. Fix: write 8080.\n3. **src/server.js, `/list`**: without `ids` in the address the whole program stops with an error. Certain. Fix: answer \"no recipes chosen\"."
         }
       ],
@@ -61,12 +60,11 @@
     {
       "id": "no-code",
       "kind": "missing",
-      "due": "Friday 8 January 2027, 14:00",
       "question": "Our summer fair",
       "project": "summer-fair",
       "files": {
-        "invitation.md": "Summer fair of the garden club\n\nSaturday 12 June 2027, 2 pm to 6 pm, at the old mill.\nEntry 3 euros, children free. Please bring your own cup.\nBring plants to swap until 1 pm.",
-        "programme.md": "14:00 Opening\n14:30 Plant swap (hand in until 14:00)\n15:30 Children's race\n16:30 Coffee and cake\n18:00 End\n\nSunday 13 June: clearing up, 10:00",
+        "invitation.md": "Summer fair of the garden club\n\n{{Saturday 12 June|full}}, 2 pm to 6 pm, at the old mill.\nEntry 3 euros, children free. Please bring your own cup.\nBring plants to swap until 1 pm.",
+        "programme.md": "14:00 Opening\n14:30 Plant swap (hand in until 14:00)\n15:30 Children's race\n16:30 Coffee and cake\n18:00 End\n\n{{Sunday 13 June|named}}: clearing up, 10:00",
         "budget.csv": "item,euros\nhire of the mill,180\ncups and plates,45\ncake,90\nmusic,150\ntotal,435",
         "helpers.md": "Set up: Ada, Bruno\nCash desk: Chloe\nChildren's race: nobody yet\nClear up on Saturday evening: Ada, Dilip"
       },

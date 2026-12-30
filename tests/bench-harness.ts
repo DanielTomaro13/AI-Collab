@@ -25,6 +25,10 @@ if (isGrok) fs.writeFileSync(path.join(here, 'grok-home.txt'), process.env.GROK_
 if (name === 'codex') fs.writeFileSync(path.join(here, 'codex-home.txt'), process.env.CODEX_HOME ?? '');
 let text = '';
 for await (const chunk of process.stdin) text += chunk;
+// Claude gets its instructions in a file of their own, the others in the same text.
+const file = process.argv.indexOf('--system-prompt-file');
+const asked = (file < 0 ? '' : fs.readFileSync(process.argv[file + 1], 'utf8') + '\\n') + text;
+fs.appendFileSync(path.join(here, name + '-asked.txt'), JSON.stringify(asked) + '\\n');
 const options = JSON.parse(fs.readFileSync(path.join(here, 'options.json'), 'utf8'));
 const log = path.join(here, name + '-calls.txt');
 fs.appendFileSync(log, '.');
@@ -33,10 +37,12 @@ if (fs.statSync(log).size <= (options.failFirst?.[name] ?? 0)) {
   process.exit(1);
 }
 const last = (re) => [...text.matchAll(re)].at(-1);
-const known = JSON.parse(fs.readFileSync(path.join(here, 'answers.json'), 'utf8')).find((a) => text.includes(a.find));
+const known = JSON.parse(fs.readFileSync(path.join(here, 'answers.json'), 'utf8')).find((a) => [a.find].flat().every((part) => asked.includes(part)));
 let reply = 'I have no answer.';
 const place = last(/takes place at ([\\w ]+?) and starts at (\\S+?)\\. Questions go to telephone extension (\\d+)/g);
-if (known) reply = known.reply;
+const inAnswer = (letter) => text.split('<answer_' + letter + '_')[1]?.split('</answer_')[0] ?? '';
+if (known?.prefers) reply = (['A', 'B'].find((letter) => inAnswer(letter).includes(known.prefers)) ?? 'tie') + ' | clear | It holds ' + known.prefers;
+else if (known) reply = known.reply;
 else if (place) {
   // Colleagues' newest answer counts, and a correction counts more.
   const agreed = last(/ANSWER: ([\\w ]+), (\\d\\d:\\d\\d), \\d+/g);
@@ -79,8 +85,11 @@ else {
 `;
 
 export interface StandInAnswer {
-  find: string;
-  reply: string;
+  /** All of these have to be in the instructions or in the question. */
+  find: string | string[];
+  reply?: string;
+  /** For a judge: it takes the answer that holds this. */
+  prefers?: string;
 }
 
 export interface StandInOptions {
@@ -150,6 +159,13 @@ export function benchHarness() {
     return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').length : 0;
   };
 
+  /** Everything the stand-in was sent, call by call. */
+  const asked = (name: 'claude' | 'grok'): string[] => {
+    const log = inside('bin', `${name}-asked.txt`);
+    if (!fs.existsSync(log)) return [];
+    return fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string);
+  };
+
   /** A copy of this checkout in which one server file differs. */
   function checkout(file: string, from: string, to: string): string {
     const copy = inside('checkout');
@@ -165,5 +181,5 @@ export function benchHarness() {
 
   const leftovers = (): string[] => fs.readdirSync(inside('tmp')).filter((name) => name.startsWith('ai-collab-bench-'));
 
-  return { bench, standIns, calls, checkout, environment, inside, leftovers };
+  return { bench, standIns, calls, asked, checkout, environment, inside, leftovers };
 }

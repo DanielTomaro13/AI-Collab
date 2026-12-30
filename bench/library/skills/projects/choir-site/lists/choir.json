@@ -1,1 +1,1 @@
-{"rehearsals":[{"date":"2027-01-12","place":"Hall","coming":["Ines","Robert"]},{"date":"2027-01-19","place":"Church","coming":[]}]}
+{"rehearsals":[{"date":"{{tue+2|iso}}","place":"Hall","coming":["Ines","Robert"]},{"date":"{{tue+3|iso}}","place":"Church","coming":[]}]}
