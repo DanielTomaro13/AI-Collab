@@ -26,7 +26,7 @@ import {
 import { describeNoneReady } from '../../shared/readiness.js';
 import { agentName } from '../../shared/wording.js';
 import { resizeImageFile } from '../lib/image-resize.js';
-import { AIS_COMMAND } from '../lib/linked.js';
+import { AIS_COMMAND, linkedViews } from '../lib/linked.js';
 import { isPdf } from '../lib/pdf-files.js';
 import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '../lib/pending-pdfs.js';
 import { pictureNote, whoCanLook } from '../lib/pictures.js';
@@ -221,6 +221,8 @@ export function Composer({
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
   const isTeam = Boolean(teamName) && !hasWorkflow;
   const pillLabel = hasWorkflow ? 'Workflow' : (teamName ?? composerPillLabel({ intent, providers, selectedAgents }));
+  // A name that the owner gave can be long.
+  const hasOwnName = isTeam || linkedViews(providers).some(({ name }) => pillLabel.includes(name));
   const noneReady = noReadyProviders(providers);
   const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
   const nobodySetUp = noneReady && !providers.some((health) => isSetUp(health) || health.linked);
@@ -417,7 +419,7 @@ export function Composer({
       aria-haspopup="dialog"
       aria-label={hasWorkflow ? 'Mode: Workflow' : `Mode: ${pillLabel}, Quality: ${quality}`}
     >
-      <span className={isTeam ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
+      <span className={hasOwnName ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
       {quality === 'deep' && !hasWorkflow && <span className="role-pill">Deep</span>}
       <span aria-hidden="true">▾</span>
     </button>

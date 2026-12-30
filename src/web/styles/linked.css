@@ -102,7 +102,33 @@
 }
 
 /* A long name wraps beside its mark. */
-.message-card-identity > .agent-mark[class*='agent-own'] + .agent-name-tag {
+:is(.message-card-identity, .work-amount-head, .work-share-head) > .agent-mark[class*='agent-own'] + .agent-name-tag {
   max-width: calc(100% - 32px);
+  overflow-wrap: anywhere;
+}
+
+.access-agent-list > li:has(> .agent-mark[class*='agent-own']) {
+  grid-template-columns: auto minmax(84px, 2fr) minmax(0, 3fr);
+  overflow-wrap: anywhere;
+}
+
+.attachment-warning .command-line + .command-line {
+  margin-top: 8px;
+}
+
+.asking-costs {
+  display: block;
+  margin-top: 8px;
+}
+
+/* The place goes below a long name. */
+.readiness-pill.linked {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 2px;
+}
+
+.readiness-pill.linked bdi {
+  max-width: calc(100% - 26px);
   overflow-wrap: anywhere;
 }

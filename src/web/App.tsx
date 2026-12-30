@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   MAX_AGENTS_PER_RUN,
+  inOrder,
   isBuiltIn,
   type AttachmentInfo,
   type AttachmentInput,
@@ -372,7 +373,12 @@ export function App() {
   /** What linked AIs do before the first word of an answer. */
   const [answerNotes, setAnswerNotes] = useState<AnswerNotes>({});
   /** The Mac asks before it gives a message to a company that the screen did not name. */
-  const [askFirst, setAskFirst] = useState<{ threadId: string; words: string; companies: LinkedId[] } | null>(null);
+  const [askFirst, setAskFirst] = useState<{
+    threadId: string;
+    way: NextQuestion['intent'];
+    words: string;
+    companies: LinkedId[];
+  } | null>(null);
   const yesToRef = useRef<LinkedId[]>([]);
   /** Counts up to send what is in the message box. */
   const [sendCount, setSendCount] = useState(0);
@@ -2290,6 +2296,8 @@ export function App() {
     : mentionOverride
       ? { intent: wayOfCalled(mentionOverride, intent), agents: mentionOverride }
       : { intent, agents: intent === 'relay' ? relayConfig.map((step) => step.agentId) : nextAgents };
+  // Whoever chooses something else has answered it.
+  const asksNow = askFirst?.threadId === draftThreadId && askFirst?.way === nextQuestion.intent ? askFirst : null;
   const chosenProject = findProject(access, choices.workspaceId);
   const accessIneffective =
     access !== null &&
@@ -2321,16 +2329,19 @@ export function App() {
         return;
       }
       const members = teamNowRef.current?.agents ?? [];
-      const keeps = linkedOnes(usableAgents(selectedAgents, providers)).length > 0 && selectedAgents.length > 1;
+      const linked = linkedOnes(usableAgents(selectedAgents, providers));
+      // A linked AI that was chosen stays chosen when others come along.
+      const everybody = inOrder([...new Set([...linked, ...listByItself(providers)])].slice(0, MAX_AGENTS_PER_RUN));
+      const keeps = linked.length > 0 && selectedAgents.length > 1;
       if (next === 'team' && members.length < 2 && !keeps) {
-        const ready = listByItself(providers);
+        const ready = everybody;
         const agents = ready.length > 0 ? ready : selectedAgents;
         setSelectedAgents(agents);
         void persistThreadDefaults({ defaultMode: 'collaborate', defaultAgents: agents });
         return;
       }
       if (selectedAgents.length < 2) {
-        const ready = members.length > 1 ? members : listByItself(providers);
+        const ready = members.length > 1 ? members : everybody;
         if (ready.length > 1) {
           setSelectedAgents(ready);
           void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: ready });
@@ -2769,7 +2780,7 @@ export function App() {
       }
       keepUnsentText(targetThreadId, text);
       if (err instanceof ApiClientError && err.code === ERROR_CODES.AI_ASK_FIRST && targetThreadId) {
-        setAskFirst({ threadId: targetThreadId, words: err.message, companies: err.companies ?? [] });
+        setAskFirst({ threadId: targetThreadId, way: nextQuestion.intent, words: err.message, companies: err.companies ?? [] });
         void refreshHealth();
       } else if (err instanceof ApiClientError && err.problem) {
         pushToast(err.message, { durationMs: 6000 });
@@ -3613,9 +3624,11 @@ export function App() {
               <BeforeSending
                 stop={whyNobodyAsked(nextAgents, providers) && (mentionOverride || intent === 'single') ? null : stop}
                 question={
-                  askFirst && askFirst.threadId === draftThreadId
-                    ? { ...askFirst, where: sayPlace(askFirst.companies, providers), yes: `Ask ${nameAgents(askFirst.companies)}` }
-                    : null
+                  asksNow && {
+                    words: asksNow.words,
+                    where: sayPlace(asksNow.companies, providers),
+                    yes: `Ask ${nameAgents(asksNow.companies)}`,
+                  }
                 }
                 onChoose={(agent) => {
                   applyIntent('single');
@@ -3623,7 +3636,7 @@ export function App() {
                   void persistThreadDefaults({ defaultAgents: [agent], defaultMode: 'parallel' });
                 }}
                 onYes={() => {
-                  yesToRef.current = askFirst?.companies ?? [];
+                  yesToRef.current = asksNow?.companies ?? [];
                   setAskFirst(null);
                   setSendCount((n) => n + 1);
                 }}
@@ -3652,7 +3665,7 @@ export function App() {
               focusCount={focusCount}
               sendCount={sendCount}
               obstacle={stop?.words}
-              note={atWork || readOnly || stop || askFirst ? null : sayBefore(nextQuestion, providers)}
+              note={atWork || readOnly || stop || asksNow ? null : sayBefore(nextQuestion, providers)}
               quality={quality}
               selectedAgents={nextAgents}
               providers={providers}
