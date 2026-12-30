@@ -100,6 +100,19 @@ describe('linked AIs in an older backup', { timeout: 60_000 }, () => {
     expect(said).not.toContain(LOOK);
   });
 
+  it('come back from a newer copy after an older one that did not have them yet', async () => {
+    const root = newRoot();
+    const [before, after] = [path.join(root, 'before.db'), path.join(root, 'after.db')];
+    inData(root, () => {});
+    await backUp(root, before);
+    link(root, STUDY);
+    await backUp(root, after);
+    await restore(root, before);
+    expect(there(root)).toEqual([]);
+    expect(await restore(root, after)).toContain(LOOK);
+    expect(there(root).map(({ name, isOn }) => [name, isOn])).toEqual([['Study', false]]);
+  });
+
   it('are not mentioned when nothing was ever linked', async () => {
     const root = newRoot();
     inData(root, () => {});
