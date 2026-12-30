@@ -10,6 +10,7 @@ import { chatBody, loadingBody, ollamaBody, plainerForm, USUAL_FORM, type Form, 
 import { learnedFactor, PICTURE_TOKENS, tokensOf } from './fit.js';
 import type { Meter } from './money.js';
 import { problemIn, problemOf, Trouble, wordsFor, type ErrorEvent, type Problem } from './problems.js';
+import { withoutCircle } from './repeats.js';
 import { AnswerReader, BrokenAnswer, STREAM_LIMITS, type Timing } from './stream.js';
 import type { LinkedAi, OpenLink } from './types.js';
 
@@ -530,14 +531,16 @@ class Asking {
     this.turn.onTimed?.(this.timing());
     // Spaces without width are no answer either.
     if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(text)) throw new Stopped(this.withoutAnswer(ending!, thinking !== ''));
-    const reply = { text, stopReason: ending!, closed: true };
-    const { error, note = '' } = howReplyEnded(name, reply, needsWhole ? { jsonSchema: {} } : {}, { maxOutputTokens: 0 });
+    const kept = ending === 'length' ? withoutCircle(text) : null;
+    const reply = { text: kept ?? text, stopReason: ending!, closed: true };
+    const { error, note: end = '' } = howReplyEnded(name, reply, needsWhole ? { jsonSchema: {} } : {}, { maxOutputTokens: 0 });
     if (error) throw new Stopped({ ...error, retryable: false });
+    const note = kept === null ? end : end.replace(/_.*_$/, `_From here on ${name} only repeated itself, so that is left out._`);
     if (note) this.emit({ type: 'text_delta', text: note });
     this.tellCost();
     this.emit({
       type: 'done',
-      fullText: text + note,
+      fullText: reply.text + note,
       thinking,
       durationMs: Date.now() - this.readsSince,
       ...(this.firstTextAt === null ? {} : { ttftMs: this.firstTextAt - this.readsSince }),

@@ -285,6 +285,22 @@ describe('every habit of a server', () => {
     expect((await ask(link('company'), { jsonSchema: {} })).error).toMatchObject({ code: 'MODEL_NO_ANSWER', retryable: false });
   });
 
+  it('that writes in circles until its room is used up is shown once around', async () => {
+    const ai = link('ollama');
+    const round = '- Bring chairs.\n- Bring tables, and tell the neighbours.\n- Ask for music.\n';
+    server.answer = `First the list:\n${round.repeat(30)}- Bring cha`;
+    expect((await ask(ai)).done!.fullText).toBe(server.answer);
+    server.habit = 'reaches-limit';
+    const [{ done, text }, small] = [await ask(ai), 'A small table:\n' + '0 0 0\n'.repeat(20)];
+    expect(done!.fullText).toBe(`First the list:\n${round.trimEnd()}\n\n_From here on Study only repeated itself, so that is left out._`);
+    // Whoever watched saw all of it, and then why it is shorter.
+    expect(text).toContain('Bring cha\n\n_From here on Study');
+    server.answer = small;
+    expect((await ask(ai)).done!.fullText).toContain(small.trim());
+    server.answer = `\`\`\`\nsay:\n${'  go();\n'.repeat(200)}`;
+    expect((await ask(ai)).done!.fullText).toBe('```\nsay:\n  go();\n```\n\n_From here on Study only repeated itself, so that is left out._');
+  });
+
   it('that takes its time for a header still gets the whole question once', async () => {
     server.habit = 'still-loads';
     server.loadMs = 200;
