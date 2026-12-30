@@ -384,6 +384,7 @@ interface ThreadSummaryQueryRow extends ThreadRow {
   unread_count: number;
   message_count: number;
   changed_files: number;
+  waiting_calls: number;
   latest_synthesis_verdict: string | null;
 }
 
@@ -1060,6 +1061,9 @@ export class Repository {
            WHERE s.thread_id = t.id AND s.status = 'open' AND f.left_out = 0
          ) AS changed_files,
          (
+           SELECT COUNT(*) FROM tool_calls c WHERE c.thread_id = t.id AND c.state = 'waiting'
+         ) AS waiting_calls,
+         (
            SELECT m.parsed_verdict_json FROM messages m
            WHERE m.thread_id = t.id
              AND m.kind = 'synthesis'
@@ -1080,6 +1084,7 @@ export class Repository {
       unreadCount: Number(row.unread_count ?? 0),
       hasPendingDecision: hasUnresolvedDecisionCard(row.latest_synthesis_verdict),
       changedFiles: Number(row.changed_files ?? 0),
+      ...(row.waiting_calls > 0 ? { waitingCalls: row.waiting_calls } : {}),
       messageCount: Number(row.message_count ?? 0),
     }));
 

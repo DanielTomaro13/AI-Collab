@@ -258,6 +258,8 @@ export interface ThreadSummary extends ThreadRecord {
   hasPendingDecision: boolean;
   /** Files that wait for the owner's yes. */
   changedFiles: number;
+  /** Steps in connections that wait for the owner's yes. Absent: none. */
+  waitingCalls?: number;
   messageCount: number;
 }
 
