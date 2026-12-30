@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RawTool } from '../src/server/connections/types.js';
+import type { ToolCallView } from '../src/shared/connections.js';
 import type { ProviderId, RunMode } from '../src/shared/types.js';
+import { warningsOf } from '../src/web/lib/tool-calls.js';
 import { bootConnected, RAW, useTool, type ConnectedEngine } from './connected-engine.js';
 import { AGENTS, closeAll, fenced, review, teamPlan, type Call, type Phase } from './engine-harness.js';
+import { planOf, WRITE } from './workflow-harness.js';
 
 /** Real runs of every kind, with mock agents and a service that they can use. */
 
@@ -374,6 +377,46 @@ describe('the owner', () => {
     const plain = await t.start(t.thread({ webAccess: true, workspaceId }).id, 'parallel', { selectedAgents: ['claude'] });
     await t.finish(plain.id);
     expect(notices(plain.id)).toEqual(['This run can use both the web and your project files. Words from the files could end up in web searches.']);
+  });
+
+  describe('is asked before words from one place go to another for the same question', () => {
+    /** Whoever answers first reads in Notes. Everybody after that is on the way to Mail, where nothing asks otherwise. */
+    async function readsFirst(isFirst: () => boolean): Promise<{ thread: string; asks(): Promise<void> }> {
+      const on = [t.connect({ rules: 'free' }), t.connect({ name: 'Mail', rules: 'free' })];
+      const thread = t.threadWith(...on);
+      t.h.before = async ({ req }) => void (await useTool(req, isFirst() ? 'notes_search' : 'mail_search', { query: 'offsite' }));
+      const from = `/api/threads/${thread}/tool-calls`;
+      return {
+        thread,
+        async asks() {
+          const { id } = await t.question(thread);
+          const { calls } = (await t.api(from)).body as unknown as { calls: ToolCallView[] };
+          const question = calls.find((call) => call.id === id)!;
+          expect(question).toMatchObject({ connection: 'Mail', because: 'mixed' });
+          expect(warningsOf(question, calls)[0]).toMatch(/ has already read something in Notes\. Part of it could go to Mail with this\.$/);
+          expect(calls.filter(({ connection, state }) => connection === 'Mail' && state !== 'waiting')).toEqual([]);
+        },
+      };
+    }
+
+    it('in a later part of a workflow', async () => {
+      const { thread, asks } = await readsFirst(() => t.calls.length === 1);
+      const connections = Object.keys(t.store.onIn(thread));
+      const ceiling = Object.fromEntries(AGENTS.map((agent) => [agent, { web: false, files: false, changes: false, connections }]));
+      t.server.workflows.begin('w', thread, planOf(WRITE, undefined, { ceiling }));
+      await asks();
+    });
+
+    it.each([
+      ['work it out', 'promote', ['claude', 'codex']],
+      ['take it over as a team', 'escalate', ['claude']],
+    ] as const)('when the agents %s', async (_what, how, selectedAgents) => {
+      const { thread, asks } = await readsFirst(() => t.calls.length <= selectedAgents.length);
+      const { id } = await t.start(thread, 'parallel', { selectedAgents: [...selectedAgents] });
+      await t.finish(id);
+      expect((await t.api(`/api/runs/${id}/${how}`, 'POST', {})).status).toBeLessThan(300);
+      await asks();
+    });
   });
 
   it('takes a connection away in the middle of an answer, and the answer goes on without it', async () => {
