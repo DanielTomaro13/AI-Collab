@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DependencyList } from 'react';
 import type { AnswerResult, ToolCallView } from '../../../shared/connections.js';
 import { formatMoment } from '../../../shared/wording.js';
 import { isWaitingCall, kindOf, outcomeOf, titleOf, warningsOf } from '../../lib/tool-calls.js';
@@ -72,7 +72,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
   const waits = isWaitingCall(call);
   const args = question?.args ?? [];
   const cannot = question?.challenges ? whyNoYes() : 'not_set_up';
-  const { endRef, actRef, isSeen } = useSeenToEnd(waits && !isEarly);
+  const { endRef, actRef, isSeen } = useSeenToEnd(waits && !isEarly, unread, question?.digest);
   const isRead = unread.size === 0 && isSeen;
   // The line stays, so that the buttons below it do not move while a finger is on its way to them.
   const hadUnread = useRef(false);
@@ -212,7 +212,8 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
         <dl className="question-args">
           {args.map(([name, value], i) => (
             <Value
-              key={`${i} ${name}`}
+              // Other content has to be read anew.
+              key={`${question?.digest} ${i}`}
               name={name}
               value={value}
               onRead={(read) =>
@@ -268,13 +269,14 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
 
 /**
  * The buttons stay on screen, so what is sent can lie behind them. Whether its end has come out above them once; true
- * while nobody has looked yet.
+ * while nobody has looked yet. It counts anew when one of `contents` changes: a text that was opened is longer now.
  */
-function useSeenToEnd(isOn: boolean) {
+function useSeenToEnd(isOn: boolean, ...contents: DependencyList) {
   const endRef = useRef<HTMLSpanElement | null>(null);
   const actRef = useRef<HTMLDivElement | null>(null);
   const [isSeen, setIsSeen] = useState(true);
-  useEffect(() => {
+  // Before the page is drawn, so that nothing can be allowed in between.
+  useLayoutEffect(() => {
     if (!isOn) return;
     let wasSeen = false;
     const look = () => {
@@ -290,7 +292,7 @@ function useSeenToEnd(isOn: boolean) {
       document.removeEventListener('scroll', look, { capture: true });
       window.removeEventListener('resize', look);
     };
-  }, [isOn]);
+  }, [isOn, ...contents]);
   return { endRef, actRef, isSeen };
 }
 

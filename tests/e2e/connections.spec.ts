@@ -70,6 +70,23 @@ test.describe('the question of an agent', () => {
     await expect(press(page, 'Allow once')).toBeEnabled();
   });
 
+  test('is not allowed by opening a long text, but by looking at all of it', async ({ page }) => {
+    // High enough for the end of the card to be on screen before.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const lines = Array.from({ length: 80 }, (_, i) => `${i + 1}. Ask one more company for an offer.`).join('\n');
+    const long = { ...short, args: [...short.args, ['Content', lines] as [string, string]] };
+    await open(page, new FakeConnections({ ...notion(), calls: [fakeCall({ question: long })] }));
+    await expect(press(page, 'Allow once')).toBeDisabled();
+    // In the first moment nothing can be allowed anyway.
+    await page.waitForTimeout(800);
+    await press(page, 'Show all').click();
+    await expect(card(page)).toContainText('scroll down and look at all of it first');
+    await expect(press(page, 'Allow once')).toBeDisabled();
+    await isInSight(press(page, 'No'));
+    await press(page, 'No, and say why').scrollIntoViewIfNeeded();
+    await expect(press(page, 'Allow once')).toBeEnabled();
+  });
+
   test('stays where it is while others go on writing, and after it ended', async ({ page }) => {
     const fake = new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] });
     await open(page, fake);
