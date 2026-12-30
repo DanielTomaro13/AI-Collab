@@ -190,6 +190,20 @@ describe('a task whose device or conversation is gone', () => {
     expect(whys()[0]).toBe('device_signed_out');
   });
 
+  it('does not switch on what the owner switched off in its conversation when its device is connected again', async () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    mac.scheduler.save('task-phone', { task: BRIEFING, on: true, ceiling: WEB }, { sessionId: 'phone', label: 'Phone' });
+    const threadId = mac.view('task-phone').threadId!;
+    expect(mac.repo.getThread(threadId)?.webAccess).toBe(true);
+    mac.repo.updateThread(threadId, { webAccess: false });
+    await mac.sleep(30 * DAY);
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(mac.view('task-phone')).toMatchObject({ state: 'on', why: null });
+    expect(mac.repo.getThread(threadId)?.webAccess).toBe(false);
+  });
+
   it('stays paused with all others when its device is connected again', async () => {
     const mac = new FakeMac();
     session(mac, 'phone');

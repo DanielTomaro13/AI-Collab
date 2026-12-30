@@ -250,7 +250,7 @@ The results come into one conversation of their own. **Different next time…** 
 
 **What it takes from your subscriptions:** all tasks together ask at most 30 questions in 24 hours. An agent whose subscription is more than 85% used is left for you.
 
-**A task pauses by itself**, and the app says why, when it failed three times in a row, when you have not opened its last 10 results, when you archive or delete its conversation, or when something it needs is gone or switched off. It also pauses when the device that switched it on is signed out. That happens at the latest 30 days after you connected the device: connect it again and tap **Go on**.
+**A task pauses by itself**, and the app says why, when it failed three times in a row, when you have not opened its last 10 results, when you archive or delete its conversation, or when something it needs is gone or switched off. It also pauses when the device that switched it on is signed out. Every device has to be connected again after 30 days. If you do that in the same browser, its tasks go on by themselves.
 
 **Pause all** in the library stops all of them at once.
 

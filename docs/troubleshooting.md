@@ -402,7 +402,7 @@ A task that is paused does nothing until you tap **Go on**.
 | "Paused, because you have not opened the last 10 results." | It stopped using your subscription for results that nobody reads. |
 | "Paused, because you put its conversation away. Switch it on again for a new one." | You archived or deleted the conversation. The old results stay in an archived one. |
 | "An older backup was restored." | You had paused or deleted the task after that copy was made. Tap **Go on** if you want it, or delete it again. |
-| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key), then tap **Go on** in each task. |
+| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key) in the same browser, and its tasks go on by themselves. Otherwise tap **Go on** in each task. |
 
 - **"Look at what this task may do, then switch it on again."** Tap **Change** and switch it on there, where it says what the task may do.
 - **"This time is over. Choose another one."** The task was meant for one day, and that day is gone.

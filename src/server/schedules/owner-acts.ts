@@ -65,7 +65,7 @@ export class OwnerActs {
     const next = this.touched({ ...before, ...this.stateAfter(true) }, device, now);
     if (before.state === 'on' || this.store.state().all_paused) return this.store.putTask(next);
     this.assertRoom(before, true);
-    return this.switchOn(next, before, now);
+    return this.switchOn(next, before, now, { keepsSettings: true });
   }
 
   doNow(id: string, { id: tapId, dueAt, anyway = false }: DoNow, device: AskingDevice): StoredTask {
@@ -177,7 +177,8 @@ export class OwnerActs {
     return same ? before.ceiling : null;
   }
 
-  private switchOn(stored: StoredTask, before: StoredTask | undefined, now: number): StoredTask {
+  /** `keepsSettings` leaves the switches of the conversation as they are, because no sheet was open that shows them. */
+  private switchOn(stored: StoredTask, before: StoredTask | undefined, now: number, { keepsSettings = false } = {}): StoredTask {
     const { task } = stored;
     const [nextDueAt] = nextTimes(task.rule, task.zone, now, 1);
     if (!nextDueAt) throw refuse('This time is over. Choose another one.');
@@ -186,8 +187,9 @@ export class OwnerActs {
     if ('why' in allowed) throw refuseFor(allowed);
     if (this.store.state().all_paused) this.pauseOthers(stored.id);
     const wasOn = before?.state === 'on';
+    const placed = this.withConversation(stored);
     return this.store.putTask({
-      ...this.withSettings(this.withConversation(stored)),
+      ...(keepsSettings ? placed : this.withSettings(placed)),
       nextDueAt,
       onAt: wasOn ? before.onAt : now,
       ...(wasOn ? {} : { failures: 0 }),

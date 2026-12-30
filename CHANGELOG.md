@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What you notice first:** a new conversation begins with three suggestions and **See all 22**. The four ways of asking that stood there are now behind **Other ways to ask**, and as before behind **Auto**. A button **Library** stands beside **New conversation**.
 - **Off until you switch it on:** every scheduled task. Nothing runs by itself after the update.
 - **The same as before:** what an agent may use, your teams, and every message for which you choose nothing from the library.
-- **Good to know:** a scheduled task needs a Mac that is on and awake, and it stops when the device that switched it on is signed out, at the latest after 30 days. See [the library](README.md#the-library) and [scheduled tasks](README.md#scheduled-tasks).
+- **Good to know:** a scheduled task needs a Mac that is on and awake, and it pauses when the device that switched it on is signed out. Every device has to be connected again after 30 days; its tasks then go on. See [the library](README.md#the-library) and [scheduled tasks](README.md#scheduled-tasks).
 
 ### Added
 
