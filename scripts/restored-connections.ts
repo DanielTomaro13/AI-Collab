@@ -13,6 +13,15 @@ function needsKeys({ service, target }: ConnectionRecord): boolean {
   return target.restInKeys === true || how === 'sign_in' || how === 'key';
 }
 
+/** Without what cannot be read: a restore does not fail because of a sign-in that the owner can repeat. */
+function hasKeys(config: AppConfig, id: string): boolean {
+  try {
+    return Object.keys(keysOf(config.dataDir).read(id)).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** What the owner has switched off, forbidden or removed since. */
 function takeAwayAgain(store: ConnectionStore, { id, agents }: ConnectionRecord, connectionsNow: readonly ConnectionRecord[]): void {
   const now = connectionsNow.find((one) => one.id === id);
@@ -30,14 +39,13 @@ function takeAwayAgain(store: ConnectionStore, { id, agents }: ConnectionRecord,
  */
 export function keepConnectionsLow(backup: DbClient, config: AppConfig, connectionsNow: readonly ConnectionRecord[] | null, now: number): string[] {
   const store = new ConnectionStore(backup);
-  const keys = keysOf(config.dataDir);
   backup.run(`UPDATE tool_calls SET state = 'running' WHERE looks = 0 AND state IN ('waiting', 'allowed')`);
   store.recover(now);
   const signInAgain: string[] = [];
   for (const connection of store.list()) {
     store.forgetAlways(connection.id, connection.tools, []);
     if (connectionsNow) takeAwayAgain(store, connection, connectionsNow);
-    if (!needsKeys(connection) || Object.keys(keys.read(connection.id)).length > 0) continue;
+    if (!needsKeys(connection) || hasKeys(config, connection.id)) continue;
     store.setProblem(connection.id, 'sign_in');
     signInAgain.push(connection.name);
   }

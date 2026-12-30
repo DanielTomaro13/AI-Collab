@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keepConnectionsLow } from '../scripts/restored-connections.js';
 import { keysOf } from '../src/server/connections/keys.js';
 import { toolKey } from '../src/server/connections/store.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
@@ -105,5 +106,20 @@ describe('the connections in an older backup', { timeout: 60_000 }, () => {
     await t.close();
     fs.writeFileSync(dbOf(root), 'not a database at all, just some text');
     expect(await restore(root, copy)).toContain('Connections are on again as they were when this backup was made.');
+  });
+
+  it('need a sign-in where nobody can read their keys, and are restored all the same', async () => {
+    const t = await boot(newRoot());
+    const notes = t.connect({ service: 'notion' });
+    giveKey(t, notes);
+    vi.spyOn(fs, 'readFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('no'), { code: 'EACCES' });
+    });
+    try {
+      expect(keepConnectionsLow(t.server.db, t.server.config, t.store.list(), Date.now())).toEqual([expect.stringContaining('Notes needs yours again')]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(t.store.get(notes.id)!.problem).toMatchObject({ kind: 'sign_in' });
   });
 });
