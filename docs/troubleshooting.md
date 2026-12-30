@@ -572,6 +572,7 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 - **It worked by hand and not in the service:** macOS can ask whether a program may look for devices in your home network. Look at **System Settings → Privacy & Security → Local Network**, and allow it for Node.js. Nobody has tried this on a Mac yet. An address in Tailscale should not need it.
 - **"The model … is not there any more. Choose another one on your Mac."** It was deleted or has a new name. The app never takes another one by itself. Run `npm run ais`, open the AI, and choose under **Model**.
 - **"The model was not loaded after 10 minutes. Try a smaller one."**, **"There is not enough memory for this model…"** Close other programs, take a smaller model, or fewer pages.
+- **"… has no credit left."** Top up your account at that company, then tap **Try again** above the message box.
 - **"This is too long for …"** The question alone is longer than it can read at once. Send less, give it more pages, or ask another agent.
 - **"This address does not lead to … any more, so the app stopped."** Another program answers there now, the name leads to another place, or the certificate is not right. Look at it with `npm run ais`. If the address is a new one, enter it there.
 - **"… is not linked any more. Nobody was asked."** Somebody removed it, switched it off, or gave it another name. Choose another agent.

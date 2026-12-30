@@ -44,7 +44,7 @@ There are three places, and the app always says which one it is: in the choice o
 | **At a company** | That company. Its own rules say what it keeps, and whether it learns from it. Read them before you send anything private. | Each answer can cost money |
 
 - **When only an AI of your own takes part in a conversation,** nothing goes anywhere else: nobody steps in for it, and no other agent writes the title. As soon as one of the four or a company joins, it reads the conversation as well.
-- **The app never puts another AI in the place of one that you chose.** When it is switched off, removed, or cannot answer, the app says so and asks nobody.
+- **The app never puts another AI in the place of one that you chose.** When it is switched off, removed, or cannot answer, the app says so and asks nobody. In a team the others go on without it, and the app says that too.
 - **Hugging Face and OpenRouter pass your question on** to other companies that run the model. Which one that is can change. The app tells OpenRouter to take only companies that say they do not keep questions.
 - **Ollama can also show models that run at ollama.com** and not on your computer. The app does not offer these. It also tells Ollama with each question that it must not leave the computer, and Ollama refuses it otherwise.
 - **LM Studio can pass questions on to another computer of yours** ("LM Link"). AI-Collab cannot see that.
@@ -175,7 +175,7 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
 - **The limits can be passed by a little.** Answers that are written at the same time do not see each other's cost. When three of them begin just below the limit, each may go up to it. For a hard limit, buy only a little credit at the company, or give the key a limit there, where that is possible.
 - **`0` means "no limit".** The page then says "There is no spending limit for a day".
 - **When the price is not known,** the app counts a high one, 15 dollars for the question and 75 for the answer, so that the limits stop too early rather than too late. Enter the real price on the page under **Price**.
-- **When your credit is used up,** the app does not try again by itself.
+- **When your credit is used up,** the app does not try again by itself. Top up your account at the company, then tap **Try again** in the app.
 - The test of a company on the page asks one word and costs a few cents at most.
 
 ---
