@@ -689,6 +689,22 @@ describe('what is on in a conversation', () => {
     expect(state!.forNewThread).toEqual([]);
   });
 
+  it('asks for no yes when that would be too many tools', async () => {
+    const many = (id: string, count: number, more: Partial<ConnectionView> = {}) =>
+      connection({ id, tools: Array.from({ length: count }, (_, i) => tool(`${id}-${i}`)), challenge: 'dXNl', isOnHere: false, ...more });
+    const on = many('on', 40, { isOnHere: true });
+    vi.spyOn(connectionsApi, 'overview').mockResolvedValue(overviewOf([on, many('much', 21), many('fits', 20), many('other', 60, { isOnHere: false })]));
+    const sign = vi.spyOn(yes, 'sayYes').mockResolvedValue(null);
+    await probe({ shown: true });
+    let problem: string | null = null;
+    await act(async () => void (problem = await state!.switchOn('much')));
+    expect(problem).toBe('That would be 61 tools, 60 is the most. Switch some off on your Mac.');
+    expect(sign).not.toHaveBeenCalled();
+    await act(async () => void (problem = await state!.switchOn('fits')));
+    expect(problem).toBeNull();
+    expect(sign).toHaveBeenCalledOnce();
+  });
+
   it('says why it did not work', async () => {
     vi.spyOn(connectionsApi, 'overview').mockResolvedValue(overviewOf([connection({ challenge: 'dXNl' })]));
     vi.spyOn(yes, 'sayYes').mockResolvedValue(proof);

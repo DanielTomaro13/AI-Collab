@@ -157,6 +157,34 @@ describe('switching on a task that uses a connection', () => {
     expect((await w.put('my-task-1', w.save(['not-there']))).status).toBe(422);
   });
 
+  it('is refused before the yes when that would be too many tools, also with others that are on in its conversation', async () => {
+    const w = await boot();
+    const many = (name: string, count: number, rule: ToolRule = 'ask') => {
+      const tools = Array.from({ length: count }, (_, i) => ({ ...RAW[0]!, name: `${name}_${i}` }));
+      return t.connect({ name, tools, rules: Object.fromEntries(tools.map((tool, i) => [tool.name, i === 0 ? 'free' : rule])) });
+    };
+    const refused = (tools: number) => ({
+      status: 409, body: { error: { problem: 'too_many_tools', message: `That would be ${tools} tools, 60 is the most. Switch some off on your Mac.` } },
+    });
+    const [one, two, few, later] = [many('one', 40), many('two', 32), many('few', 15), many('later', 30, 'off')];
+    // Also those count that the task does not get, because they stay on in its conversation.
+    const both = await w.put('my-task-1', w.save([one.id, two.id]));
+    expect(both).toMatchObject(refused(72));
+    expect(both.body.needsYes).toBeUndefined();
+    expect(await w.view()).toBeUndefined();
+
+    const { status, body } = await w.switchOn(w.save([one.id, later.id]));
+    expect(status).toBe(200);
+    t.widen.switchOn(body.task.threadId!, few.id);
+    const next = (connections: string[], over: Partial<ScheduledTask> = {}) => ({ ...w.save(connections, over), basedOn: body.task.updatedAt });
+    const more = many('more', 5);
+    expect(await w.put('my-task-1', next([one.id, later.id, more.id]))).toMatchObject(refused(61));
+    // What was agreed to stays, whatever the owner lets the connection do since.
+    const { tools, updatedAt } = t.store.get(later.id)!;
+    t.widen.saveTools(later.id, tools.map(({ name, digest, rule }) => ({ name, digest, rule: rule === 'off' ? 'ask' : rule })), updatedAt);
+    expect((await w.put('my-task-1', next([one.id, later.id], { title: 'Learn more' }))).status).toBe(200);
+  });
+
   it('works for one that needs a service only with a connection to it', async () => {
     const w = await boot();
     const { id, slug } = t.connect({ rules: FREE_LOOK });

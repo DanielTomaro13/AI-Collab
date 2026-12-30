@@ -28,6 +28,8 @@ export type ToolRule = 'off' | 'ask' | 'free';                 // free = "Runs w
 export type ToolNews = 'new' | 'changed' | 'gone';
 export type ProblemKind = 'sign_in' | 'away' | 'refused' | 'old_form' | 'not_finished' | 'no_sandbox';
 export interface ToolView { name: string; title: string; description: string; looks: boolean; rule: ToolRule; news?: ToolNews; unusable?: string }
+/** Agents may use it, if only after a yes. */
+export const isToolOn = ({ rule, news, unusable }: Pick<ToolView, 'rule' | 'news' | 'unusable'>): boolean => rule !== 'off' && !news && !unusable;
 export interface ConnectionView {
   id: string; name: string; service: string | null; kind: 'web' | 'program'; isOn: boolean;   // service answers the wish connection:<service>
   problem: { kind: ProblemKind; at: number } | null;

@@ -1,7 +1,16 @@
-import type { ToolNews } from './connections.js';
+import { isToolOn, TOOL_LIMITS, type ToolNews, type ToolView } from './connections.js';
+import type { ProviderId } from './types.js';
 import { joinNames } from './wording.js';
 
 /* What the app and the page on the Mac both say about a connection. */
+
+/** Why these cannot be on together, or null. The one agent that would have the most tools counts, asked for or not. */
+export function sayNoRoom(connections: readonly { agents: readonly ProviderId[]; tools: readonly Pick<ToolView, 'rule' | 'news' | 'unusable'>[] }[]): string | null {
+  const agents = new Set(connections.flatMap((connection) => connection.agents));
+  const most = Math.max(0, ...[...agents].map((agent) =>
+    connections.filter((connection) => connection.agents.includes(agent)).reduce((sum, { tools }) => sum + tools.filter(isToolOn).length, 0)));
+  return most > TOOL_LIMITS.toolsInTurn ? `That would be ${most} tools, ${TOOL_LIMITS.toolsInTurn} is the most. Switch some off on your Mac.` : null;
+}
 
 const tools = (n: number, kind = ''): string => `${n.toLocaleString('en-US')} ${kind}tool${n === 1 ? '' : 's'}`;
 

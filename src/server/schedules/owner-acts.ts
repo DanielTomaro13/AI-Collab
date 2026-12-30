@@ -277,7 +277,8 @@ export class OwnerActs {
     if ('why' in allowed) throw task.connections && allowed.about?.need === 'connection' ? cannotUse() : refuseFor(allowed);
     const isAgreed = this.isAgreed(stored, before);
     if (!isAgreed && !permit) throw cannotUse();
-    const connect = isAgreed ? undefined : permit!({ ceiling: ceiling!, projectId: task.projectId });
+    const threadId = this.hasConversation(stored) ? stored.threadId : null;
+    const connect = isAgreed ? undefined : permit!({ ceiling: ceiling!, projectId: task.projectId, threadId });
     const placed = this.withConversation(connect ? this.store.putTask({ ...stored, ...belongsTo(device) }) : stored);
     connect?.(placed.threadId!);
     return placed;

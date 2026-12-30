@@ -125,7 +125,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const newer = saved && newerWords(saved.task, original);
   const paid = paidAgents(providers).filter((agent) => listAvailableAgents(providers).includes(agent));
   const agents = draft.who.length > 0 ? draft.who : listAvailableAgents(providers).filter((agent) => !paid.includes(agent));
-  const inConnections = connected && connectionsOfTask(draft, connected, agents);
+  const inConnections = connected && connectionsOfTask(draft, connected, agents, saved?.task.connections);
   const isLoaded = access !== null && (!draft.connections || connected !== null);
   /** By now it can be known here what stands behind a refusal, and what helps. */
   const refused = problem && (inConnections?.problem ?? problem);

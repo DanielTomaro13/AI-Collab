@@ -1,6 +1,6 @@
 import type { ConnectionsOverview, ConnectionView, ToolView } from '../../shared/connections.js';
 import { sayNews } from '../../shared/connection-words.js';
-import { TOOL_LIMITS } from '../../shared/connections.js';
+import { isToolOn, TOOL_LIMITS } from '../../shared/connections.js';
 import type { ProviderId } from '../../shared/types.js';
 import { PROVIDER_DISPLAY_NAMES, joinNames, nameAgents } from '../../shared/wording.js';
 import type { AccessBlock } from './access.js';
@@ -11,8 +11,6 @@ import { isUsable } from './use-connections.js';
 /** What the owner types on the Mac to connect something, or to allow more. */
 export const CONNECT_COMMAND = 'npm run connections';
 
-/** Agents may use it, if only after a yes. */
-export const isToolOn = ({ rule, news, unusable }: ToolView): boolean => rule !== 'off' && !news && !unusable;
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** `Ready`, or what is missing before agents can use it. */

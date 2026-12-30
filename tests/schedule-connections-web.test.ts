@@ -113,6 +113,24 @@ describe('the words', () => {
     expect(connectionsOfTask({ ...task, connections: ['notes-1'] }, overviewOf(notes), ['grok']).problem).toBe('None of its agents can use Notes. Choose other agents.');
   });
 
+  it('say that these are too many together, counted as the Mac counts them', () => {
+    const many = (id: string, count: number, more: Partial<ConnectionView> = {}): ConnectionView => ({
+      ...notes, id, name: id, tools: Array.from({ length: count }, (_, i) => tool(`${id} ${i}`, i === 0 ? {} : { rule: 'ask' })), ...more,
+    });
+    const [one, two, others] = [many('One', 40), many('Two', 21), many('Others', 21, { agents: ['grok'] })];
+    const off = { ...many('Off', 40), tools: [tool('Free'), ...Array.from({ length: 39 }, () => tool('Off', { rule: 'off' })), tool('New', { news: 'new' })] };
+    const overview = overviewOf(one, two, others, off);
+    // Only one of each is for the task, but all of them are on in its conversation.
+    expect(of(['One', 'Two'], overview).problem).toBe('That would be 61 tools, 60 is the most. Switch some off on your Mac.');
+    expect(of(['One', 'Off'], overview).problem).toBeNull();
+    const all: ConnectionView[] = [many('A', 40, { agents: ['claude', 'grok'] }), many('B', 20, { agents: ['claude'] }), many('C', 20, { agents: ['claude', 'grok'] })];
+    expect(of(['A', 'B'], overviewOf(...all)).problem).toBeNull();
+    expect(of(['A', 'C', 'B'], overviewOf(...all)).problem).toMatch(/^That would be 80 tools/);
+    // The owner agreed to these before, so nothing is asked and nothing is refused.
+    expect(connectionsOfTask({ ...task, connections: ['One', 'Two'] }, overview, agents, ['One', 'Two']).problem).toBeNull();
+    expect(connectionsOfTask({ ...task, connections: ['One', 'Two'] }, overview, agents, ['One']).problem).not.toBeNull();
+  });
+
   it('keep one that is off or gone in sight, so that it can be taken off', () => {
     expect(of(['off-1'], overviewOf(off))).toMatchObject({ rows: [{ hint: 'Switched off', isOn: true, isMissing: true }], problem: 'It cannot use Off now. Switch that off here.' });
     expect(of(['old-1'], overviewOf(notes))).toMatchObject({
@@ -390,6 +408,28 @@ describe('the sheet of a task', () => {
     // Nothing of that was typed, so nothing is lost.
     await draw(sheet({ open: false }));
     expect(toasts).toEqual([]);
+  });
+
+  /** Too many tools together. */
+  const full = overviewOf(
+    ...([['One', 40], ['Two', 21]] as const).map(([id, count]) => ({ ...notes, id, name: id, tools: Array.from({ length: count }, (_, i) => tool(`${id} ${i}`)) })),
+  );
+
+  it('asks for no yes to what the Mac would refuse', async () => {
+    const save = vi.spyOn(schedulesApi, 'save');
+    await draw(sheet({ question: 'What is new?' }, full));
+    await choose('One');
+    expect(button('Switch it on').disabled).toBe(false);
+    await choose('Two');
+    expect(text()).toContain('That would be 61 tools, 60 is the most. Switch some off on your Mac.');
+    expect([button('Switch it on').disabled, button('Try it once').disabled]).toEqual([true, true]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('still changes a task that has them already', async () => {
+    await draw(sheet({ task: view({ task: { ...task, connections: ['One', 'Two'] } }) }, full));
+    expect(text()).not.toContain('is the most');
+    expect(button('Save').disabled).toBe(false);
   });
 
   it('cannot be switched on with a connection that is gone', async () => {

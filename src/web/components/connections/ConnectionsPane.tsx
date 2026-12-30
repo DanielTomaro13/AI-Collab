@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
-import type { ConnectionsOverview, ConnectionView, LowerBody, ToolRule, ToolView } from '../../../shared/connections.js';
+import { isToolOn, type ConnectionsOverview, type ConnectionView, type LowerBody, type ToolRule, type ToolView } from '../../../shared/connections.js';
 import { nameAgents } from '../../../shared/wording.js';
 import { AGENT_META } from '../../lib/format.js';
-import { CONNECT_COMMAND, describeNews, describeState, describeTools, isToolOn } from '../../lib/connections.js';
+import { CONNECT_COMMAND, describeNews, describeState, describeTools } from '../../lib/connections.js';
 import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
 import { faceWords } from '../../lib/yes.js';
 import { AgentMark } from '../AgentMark.js';
