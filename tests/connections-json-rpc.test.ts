@@ -86,6 +86,18 @@ describe('speaking to a program over its streams', () => {
     ]);
   });
 
+  it('answers every ping of a program that stays open for long', async () => {
+    const { client, heard } = await open(polite({
+      'tools/call': (m, say) => {
+        for (let i = 0; i < 60; i += 1) say({ id: `p${i}`, method: 'ping' });
+        say({ id: m.id, result: { content: [] } });
+      },
+    }));
+    await client.call('one', {}, call);
+    await client.call('one', {}, call);
+    expect(heard.filter((m) => m.method === undefined)).toHaveLength(120);
+  });
+
   it('moves on to the form without a greeting when the program refuses the greeting', async () => {
     const refuse = (m: RpcMessage, say: Say) => say({ id: m.id, error: { code: -32022, message: 'Unsupported protocol version' } });
     const { client, heard } = await open(polite({
@@ -112,6 +124,8 @@ describe('the list of tools', () => {
       { name: 'list', inputSchema: { type: 'array' } },
       { name: 'x\u202Ey', inputSchema: schema },
       { name: 'x'.repeat(300), inputSchema: schema },
+      { name: 'half\uD800', inputSchema: schema },
+      { name: '\u3164', inputSchema: schema },
       { name: 'two', inputSchema: schema },
       { name: 'two', inputSchema: {} },
       { name: 'same', inputSchema: schema },
@@ -123,8 +137,15 @@ describe('the list of tools', () => {
       { name: 'files.read', title: 'Read', description: 'd', inputSchema: schema, annotations: { readOnlyHint: true } },
       { name: 'same', inputSchema: schema },
     ]);
-    expect(unusable.map((t) => t.name.slice(0, 8))).toEqual(['noschema', 'list', 'x\u202Ey', 'xxxxxxxx', 'two', '']);
+    expect(unusable.map((t) => t.name.slice(0, 8))).toEqual(['noschema', 'list', 'x\u202Ey', 'xxxxxxxx', 'half\uD800', '\u3164', 'two', '']);
     expect(unusable.every((t) => t.why.endsWith('.'))).toBe(true);
+  });
+
+  it('gives up on a page with more tools than anybody can count', async () => {
+    const { client } = await open(polite({
+      'tools/list': (m, say) => say(`{"jsonrpc":"2.0","id":${String(m.id)},"result":{"tools":[${'{},'.repeat(500_000)}{}]}}`),
+    }));
+    await expect(client.listTools(never)).rejects.toMatchObject({ kind: 'refused' });
   });
 
   it('reads all pages, stops at a page it had before, and gives up on a list without end', async () => {
@@ -197,8 +218,9 @@ describe('how a call can end', () => {
     expect(heard.filter((m) => m.method === 'tools/call')).toHaveLength(1);
   });
 
-  it('ends a program that sends too much at once', async () => {
+  it('ends a program that sends too much at once, also when it cannot be ended', async () => {
     const { client, end } = await callsEnd((_m, say) => say('x'.repeat(MAX_ANSWER_BYTES + 1)));
+    end.mockRejectedValue(new Error('It does not end.'));
     await expect(client.call('one', {}, call)).rejects.toMatchObject({ kind: 'lost' });
     expect(end).toHaveBeenCalled();
   });
@@ -209,8 +231,12 @@ describe('opening', () => {
     const silent = program(() => {});
     await expect(startSession(silent.transport, never, LIMITS)).rejects.toMatchObject({ kind: 'away' });
     expect(silent.end).toHaveBeenCalled();
+    expect(silent.heard.map((m) => m.method)).toEqual(['initialize']);
     const dies = program(() => dies.stop());
     await expect(startSession(dies.transport, never, LIMITS)).rejects.toMatchObject({ kind: 'away' });
+    const gone = program(() => {});
+    gone.stop();
+    await expect(startSession(gone.transport, never, LIMITS)).rejects.toMatchObject({ kind: 'away', message: 'The program ended.' });
     const left = program(() => {});
     await expect(startSession(left.transport, AbortSignal.timeout(20), LIMITS)).rejects.toMatchObject({ kind: 'away' });
     expect(left.end).toHaveBeenCalled();

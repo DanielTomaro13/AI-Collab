@@ -98,8 +98,8 @@ class WebTransport implements RpcTransport {
   private headersOf(message: RpcMessage): Record<string, string> {
     if (message.method === 'initialize') return {};
     const headers: Record<string, string> = { 'mcp-protocol-version': this.version };
-    if (this.session) headers['mcp-session-id'] = this.session;
-    if (this.version !== NEWEST_VERSION || !message.method) return headers;
+    if (this.version !== NEWEST_VERSION) return this.session ? { ...headers, 'mcp-session-id': this.session } : headers;
+    if (!message.method) return headers;
     headers['mcp-method'] = message.method;
     const { name, arguments: args } = (message.params ?? {}) as { name?: string; arguments?: JsonObject };
     if (name === undefined) return headers;
@@ -141,11 +141,11 @@ class WebTransport implements RpcTransport {
     const stop = new AbortController();
     this.open.set(id, stop);
     try {
-      if (message.method === 'initialize') this.session = undefined;
+      const before = message.method === 'initialize' ? undefined : this.session;
       const response = await this.post(message, stop.signal, onSent);
       const session = response.headers['mcp-session-id'];
-      if (typeof session === 'string' && response.status < 300) this.session = session;
-      await this.readAnswer(response, id);
+      if (message.method === 'initialize' && response.status < 300) this.session = session as string | undefined;
+      await this.readAnswer(response, id, before);
     } finally {
       this.open.delete(id);
       stop.abort();
@@ -159,7 +159,8 @@ class WebTransport implements RpcTransport {
     response?.body.destroy();
   }
 
-  private async readAnswer(response: SafeResponse, id: number): Promise<void> {
+  /** `session` is the one that the request was sent in. Others may have begun a new one since. */
+  private async readAnswer(response: SafeResponse, id: number, session: string | undefined): Promise<void> {
     const isOurs = (message: RpcMessage): boolean => message.method === undefined && Number(message.id) === id;
     const pass = (message: RpcMessage): void => this.on?.message(message);
     const isFine = response.status >= 200 && response.status < 300;
@@ -169,11 +170,8 @@ class WebTransport implements RpcTransport {
     }
     const text = await readText(response);
     const messages = readMessages(text);
-    const lost = this.session !== undefined && (response.status === 404 || (response.status === 400 && /session/i.test(text)));
-    if (lost) {
-      this.session = undefined;
-      throw new SessionLost();
-    }
+    const isLost = session !== undefined && (response.status === 404 || (response.status === 400 && /session/i.test(text)));
+    if (isLost) throw new SessionLost();
     // Some services refuse without saying which request they mean.
     const answer = messages.find(isOurs) ?? messages.find((m) => m.error && (m.id === null || m.id === undefined));
     if (answer) return pass({ ...answer, id });
@@ -210,6 +208,33 @@ function wordsFor(status: number): string {
   if (status === 429) return 'The service asks to wait a little before the next step.';
   if (status === 404 || status === 405) return 'There is no such service at this address.';
   return `The service refused this (${status}).`;
+}
+
+type ToolList = Awaited<ReturnType<ServiceClient['listTools']>>;
+
+/**
+ * Services repeat the key that they got: in an answer, in an error, in the address in the description of a tool. It
+ * stays here. The name of a tool and what it takes are left as they are, because it could not be called without them.
+ */
+function withoutKeys(opened: Promise<ServiceClient>, clean: (text: string) => string): Promise<ServiceClient> {
+  const cleaned = (error: unknown): never => {
+    throw error instanceof ServiceError ? new ServiceError(error.kind, clean(error.message)) : error;
+  };
+  const cleanList = (list: ToolList): ToolList => {
+    const json = JSON.stringify(list);
+    if (clean(json) === json) return list;
+    return JSON.parse(json, (key, value: unknown) =>
+      (key === 'title' || key === 'description') && typeof value === 'string' ? clean(value) : value,
+    ) as ToolList;
+  };
+  return opened.then(
+    (client) => ({
+      listTools: (signal) => client.listTools(signal).then(cleanList, cleaned),
+      call: (tool, args, o) => client.call(tool, args, o).then((result) => ({ ...result, text: clean(result.text) }), cleaned),
+      close: () => client.close(),
+    }),
+    cleaned,
+  );
 }
 
 /** The form from before 2025-03 begins with a stream that stays open. The app does not speak it, but says so. */
@@ -261,9 +286,10 @@ export function openServiceWith(config: { dataDir: string; port: number }, o: Op
     }
   };
 
-  return async (connection, signal) => {
+  const open: OpenService = async (connection, signal) => {
     if (connection.kind === 'web') return openWeb(placeOf(connection), signal);
     if (o.openProgram) return o.openProgram(connection, signal);
     throw new ServiceError('no_sandbox', 'Programs on this Mac cannot be started here.');
   };
+  return (connection, signal) => withoutKeys(open(connection, signal), (text) => keys.scrub(connection.id, text));
 }
