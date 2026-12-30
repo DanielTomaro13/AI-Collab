@@ -10,7 +10,10 @@ import {
   buildTeamPlanSystemPrompt,
   buildTeamReviewSystemPrompt,
   buildTeamSubtaskSystemPrompt,
+  extractFencedTrailer,
 } from '../src/server/orchestrator/prompts.js';
+import { isNamed } from '../src/server/orchestrator/lead.js';
+import { SynthesisVerdictSchema, TeamPlanSchema } from '../src/shared/types.js';
 import { STUDY, linkedAi } from './linked-harness.js';
 
 /** What stands in a prompt in place of the name of an agent. */
@@ -63,5 +66,24 @@ describe('names in prompts', () => {
     const [, rebuttal, , , plan] = promptsFor('grok', ['antigravity', 'grok']);
     expect(rebuttal).toContain('(e.g. claude)');
     expect(plan).toContain('"owner":"claude"');
+  });
+});
+
+describe('names in what others write', () => {
+  it('without an @ call no linked AI, because a name can be any word', () => {
+    setLinkedNames([linkedAi({ id: 'own:signs00001', name: 'C++ (home)' })]);
+    expect(isNamed(STUDY_ID, 'I study biology')).toBe(false);
+    expect(isNamed('own:signs00001', 'Write it in C++ (home)')).toBe(false);
+    expect(isNamed('claude', 'What does Claude say?')).toBe(true);
+  });
+
+  it('are never ids, so an id in the text of a model means nobody', () => {
+    const part = { id: 's1', title: 'Sum', role: 'Counts', instructions: 'Count.' };
+    const plan = JSON.stringify({ goal: 'x', execution: 'team', soloAgent: STUDY_ID, subtasks: [{ ...part, owner: STUDY_ID }, { ...part, id: 's2', owner: 'claude' }] });
+    const read = extractFencedTrailer(`\`\`\`ai-collab-plan\n${plan}\n\`\`\``, 'ai-collab-plan', TeamPlanSchema).verdict;
+    expect(JSON.stringify(read)).not.toContain('own:');
+    expect(read?.subtasks.map(({ owner }) => owner)).toEqual(['claude']);
+    const verdict = '```ai-collab-verdict\n{"consensus":"split","confidence":0.5,"dissent_by":["own:nobody0001","grok_round1"]}\n```';
+    expect(extractFencedTrailer(verdict, 'ai-collab-verdict', SynthesisVerdictSchema).verdict?.dissent_by).toEqual(['grok']);
   });
 });

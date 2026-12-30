@@ -1,5 +1,6 @@
 import type { ResultRef, RunReads } from '../../shared/run-extras.js';
 import type { MessageRecord } from '../../shared/types.js';
+import { promptName } from '../../shared/wording.js';
 import type { Repository } from '../db/repo.js';
 import { EARLIER_RESULT_TAG, fenceTaggedBlock } from './prompts.js';
 import { fitTexts } from './teamwork.js';
@@ -26,7 +27,7 @@ export function readResults(repo: Repository, { results, more = [] }: RunReads, 
     ...results.flatMap((ref) => {
       const message = newestText(repo, ref);
       return message
-        ? [{ title: ref.title, by: message.agentId ?? '', text: message.content, whole: ref.whole === true }]
+        ? [{ title: ref.title, by: promptName(message.agentId ?? ''), text: message.content, whole: ref.whole === true }]
         : [];
     }),
     ...more.map((one) => ({ ...one, by: '', whole: false })),
