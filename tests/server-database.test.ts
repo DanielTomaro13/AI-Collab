@@ -332,7 +332,7 @@ async function startProcess(asServer: boolean, entry = 'dist/src/server/index.js
 }
 
 describe('npm run db:restore', () => {
-  it('refuses while a server is running on another port, a damaged file and a foreign database', async () => {
+  it('refuses while a server is running on another port, a damaged or cut-off file and a foreign database', async () => {
     createVersion5();
     const good = path.join(dir, 'good.db');
     open(dbPath, (client) => backupDatabase(client.db, good));
@@ -342,10 +342,14 @@ describe('npm run db:restore', () => {
     const bytes = fs.readFileSync(good);
     bytes.fill(0xff, 4096 * 3, 4096 * 7);
     fs.writeFileSync(damaged, bytes);
-    expect(script('restore-db', ['--from', damaged, '--yes'])).toMatchObject({
-      status: 1,
-      err: expect.stringContaining('damaged'),
-    });
+    const cutOff = path.join(dir, 'cut-off.db');
+    fs.writeFileSync(cutOff, bytes.subarray(0, bytes.length / 2));
+    for (const file of [damaged, cutOff]) {
+      expect(script('restore-db', ['--from', file, '--yes'])).toMatchObject({
+        status: 1,
+        err: expect.stringContaining(`This backup is damaged and was not used: ${file} (`),
+      });
+    }
 
     const foreign = path.join(dir, 'foreign.db');
     open(foreign, (client) => client.exec('CREATE TABLE notes (id TEXT)'));
