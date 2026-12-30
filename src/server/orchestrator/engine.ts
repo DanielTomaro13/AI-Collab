@@ -32,6 +32,7 @@ import {
   SynthesisVerdictSchema,
   TeamPlanSchema,
   TeamReviewSchema,
+  entriesOf,
   isBuiltIn,
   valuesOf,
   type AdapterEvent,
@@ -220,7 +221,7 @@ import {
   type ReadingMatter,
 } from './small-room.js';
 import { ThreadTitles, readGeneratedTitle } from './thread-titles.js';
-import { TrailerFilter } from './trailer-json.js';
+import { TrailerFilter, aliasesOf } from './trailer-json.js';
 import {
   TurnRecorder,
   WEB_AND_ATTACHED_NOTICE,
@@ -4937,7 +4938,12 @@ export class OrchestrationEngine {
     } = await this.writeTeamPlan(handle, thread, planRound, participants);
     if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, planRound);
 
-    const extractedPlan = extractFencedTrailer(planOutcome.rawText, 'ai-collab-plan', TeamPlanSchema);
+    const extractedPlan = extractFencedTrailer(
+      planOutcome.rawText,
+      'ai-collab-plan',
+      TeamPlanSchema,
+      aliasesOf(participants),
+    );
     let plan: TeamPlan =
       extractedPlan.verdict ?? this.fallbackTeamPlan(participants, handle.triggerPrompt);
     const lost = countListedSubtasks(extractedPlan.rawJson) > plan.subtasks.length;
@@ -6596,9 +6602,10 @@ export class OrchestrationEngine {
       let parsedVerdict: TVerdict | null = null;
       // Stored with the message: the verdict, or the plan or review that the text ended with.
       let trailer: unknown = null;
+      const aliases = aliasesOf(entriesOf(readRunLinked(this.repo.getRun(opts.runId))).map(([id]) => id));
 
       if (opts.verdictSchema) {
-        const extracted = extractVerdictTrailer(content, opts.verdictSchema);
+        const extracted = extractVerdictTrailer(content, opts.verdictSchema, aliases);
         cleanText = opts.completeAnswer?.(extracted.cleanText) ?? extracted.cleanText;
         parsedVerdict =
           extracted.verdict && opts.transformVerdict
@@ -6606,12 +6613,13 @@ export class OrchestrationEngine {
             : extracted.verdict;
         trailer = parsedVerdict;
       } else if (opts.message.kind === 'subtask') {
-        ({ cleanText, notes: trailer } = extractTeamNotes(content));
+        ({ cleanText, notes: trailer } = extractTeamNotes(content, aliases));
       } else if (opts.message.kind === 'team_plan') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(
           content,
           'ai-collab-plan',
           TeamPlanSchema,
+          aliases,
         ));
       } else if (opts.message.kind === 'team_review') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(

@@ -1,6 +1,7 @@
 import { AGREEMENT_HEADING, splitFinalAnswer } from '../../shared/final-answer.js';
+import { linkedOnes } from '../../shared/linked.js';
 import { PROVIDER_IDS, type CritiqueVerdict, type ProviderId } from '../../shared/types.js';
-import { agentName } from '../../shared/wording.js';
+import { agentName, promptName } from '../../shared/wording.js';
 
 /** A text about the drafts that is shorter than this share of the shortest one does not hold the work. */
 const SHORT_SHARE = 0.6;
@@ -8,13 +9,20 @@ const MIN_BLOCK_LINES = 5;
 
 const AGENT_NAMES = [...new Set([...PROVIDER_IDS, ...PROVIDER_IDS.map((id) => agentName(id))])];
 /** Words for the agents and their drafts. Finished work has no use for them. */
-const TEAM_WORDS = [...AGENT_NAMES, 'proposal_[A-Z]', 'drafts', 'critiques'];
+const teamWords = (names: readonly string[]): string[] => [...names, 'proposal_[A-Z]', 'drafts', 'critiques'];
 
 /** Whoever asks about the agents or their drafts wants to read about them. */
-const ASKS_ABOUT_AGENTS = new RegExp(
-  `\\b(?:${AGENT_NAMES.join('|')}|whose|(?:which|who|any|one|none) of you|your (?:drafts?|versions?|answers?|opinions?|views?))\\b`,
-  'i',
-);
+const asksAboutAgents = (request: string, names: readonly string[]): boolean =>
+  new RegExp(
+    `\\b(?:${names.join('|')}|whose|(?:which|who|any|one|none) of you|your (?:drafts?|versions?|answers?|opinions?|views?))\\b`,
+    'i',
+  ).test(request);
+
+/** The names of a linked AI that wrote a draft. One that ends with a sign is found by its short name. */
+function namesOf(drafts: readonly Draft[]): string[] {
+  const all = linkedOnes(drafts.map(({ agentId }) => agentId)).flatMap((id) => [promptName(id), agentName(id)]);
+  return all.filter((name) => /\w$/.test(name)).map((name) => name.replace(/[.+()]/g, '\\$&'));
+}
 
 const DRAWING = /<svg\b[\s\S]*<\/svg\s*>/i;
 
@@ -55,10 +63,11 @@ function sendsToDraft(text: string, words: readonly string[]): boolean {
 export function isOnlyReview(text: string, drafts: readonly Draft[], request: string): boolean {
   const { work } = splitFinalAnswer(text);
   if (work === '') return true;
-  if (drafts.length === 0 || ASKS_ABOUT_AGENTS.test(request)) return false;
+  const names = [...AGENT_NAMES, ...namesOf(drafts)];
+  if (drafts.length === 0 || asksAboutAgents(request, names)) return false;
   const texts = drafts.map((draft) => draft.content.trim());
   const usual = [request, ...texts].join('\n');
-  const words = TEAM_WORDS.filter((word) => !new RegExp(`\\b${word}\\b`, 'i').test(usual));
+  const words = teamWords(names).filter((word) => !new RegExp(`\\b${word}\\b`, 'i').test(usual));
   if (!new RegExp(`\\b(?:${words.join('|') || '(?!)'})\\b`, 'i').test(work)) return false;
 
   if (texts.every((draft) => DRAWING.test(draft)) && !DRAWING.test(work)) return true;

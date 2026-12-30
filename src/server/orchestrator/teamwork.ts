@@ -1,4 +1,5 @@
 import type { Citation, ToolActivity } from '../../shared/access.js';
+import { linkedOnes } from '../../shared/linked.js';
 import {
   MAX_AGENTS_PER_RUN,
   type PlanDecision,
@@ -8,7 +9,7 @@ import {
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
-import { agentName } from '../../shared/wording.js';
+import { agentName, promptName } from '../../shared/wording.js';
 import { truncateHeadTail } from './context-budget.js';
 import type { TeamNotes } from './team-notes.js';
 
@@ -425,7 +426,9 @@ export function sectionsNamedIn(text: string, items: readonly WorkItemRecord[]):
       mentions(text, item.title),
   );
   if (byName.length > 0) return byName;
-  return items.filter((item) => mentions(text, agentName(item.owner)));
+  return items.filter(({ owner }) =>
+    [agentName(owner), ...linkedOnes([owner]).map(promptName)].some((name) => mentions(text, name)),
+  );
 }
 
 /** The one section a patch is meant for, or null when its name fits none or several. */
