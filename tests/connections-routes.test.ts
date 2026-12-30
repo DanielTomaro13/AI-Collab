@@ -62,6 +62,12 @@ describe('the list of connections', () => {
     expect((await phone.overview('new')).connections[0]).toEqual(expect.not.objectContaining({ challenge: expect.anything() }));
   });
 
+  it('says by which name the library calls each of them', async () => {
+    add({ name: 'Team mail' });
+    add({ name: 'Pages at work', service: 'notion' });
+    expect((await phone.overview()).connections.map(({ service }) => service)).toEqual(['teammail', 'notion']);
+  });
+
   it('is not for a conversation that is gone', async () => {
     expect((await phone.ask('/api/connections?thread=gone')).status).toBe(404);
   });

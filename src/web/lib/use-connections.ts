@@ -18,8 +18,10 @@ export interface ConnectionsState {
   failed: boolean;
   /** Whether this one is on in the open conversation, or will be in the next one. */
   isOnHere: (connection: Pick<ConnectionView, 'id'>) => boolean;
-  /** Whether a service, by its key in `KNOWN_SERVICES`, is on in this conversation. */
+  /** Whether a service, by the name that the library calls it, is on in this conversation. */
   isOn: (service: string) => boolean;
+  /** Whether it is connected and works, so that it could be switched on here. Asks the Mac if it has not said it yet. */
+  canBeOn: (service: string) => Promise<boolean>;
   /** What is on in this conversation and can be used. */
   on: ConnectionView[];
   /** The same for a few words. Until the Mac has said the names, there is only how many. */
@@ -157,6 +159,10 @@ export function useConnections({
     failed,
     isOnHere,
     isOn: (service) => on.some((one) => one.service === service),
+    canBeOn: async (service) => {
+      const known = overview ?? (await connectionsApi.overview(place).catch(() => null));
+      return known?.connections.some((one) => one.service === service && isUsable(one)) ?? false;
+    },
     on,
     namesOn: overview ? on.map(({ name }) => name) : idsOn.map(() => 'Connection'),
     forNewThread: threadId ? [] : forNew,

@@ -444,6 +444,25 @@ test('scheduled tasks are not given to a company', async ({ page }) => {
   await expect(dialog(page)).toContainText('may cost money, so they cannot do scheduled tasks.');
 });
 
+test('what was changed on the Mac while the app was open is there as soon as somebody looks', async ({ page }) => {
+  await linkedAre(page, { garage: {} });
+  await page.goto('/');
+  await chooseMode(page, /^Ask Selected/);
+  await done(page);
+  await expect(chip(page, 'Garage')).toBeVisible();
+  await expect(chip(page, 'Study')).toHaveCount(0);
+  // Study was linked, and the other one switched off. The app stayed on screen all the time.
+  await linkedAre(page, { study: {}, garage: { isOn: false, state: 'off' } });
+  await page.locator('.mode-pill-btn').click();
+  await done(page);
+  await expect(chip(page, 'Study')).toBeVisible();
+  await expect(chip(page, 'Garage')).toHaveCount(0);
+  await linkedAre(page, { study: { isOn: false, state: 'off' }, garage: {} });
+  const settings = await openSettings(page);
+  await expect(settings.getByRole('switch', { name: 'Study' })).not.toBeChecked();
+  await expect(settings.getByRole('switch', { name: 'Garage' })).toBeChecked();
+});
+
 test('one that is switched off here is not offered any more, and comes back', async ({ page }) => {
   const mac = await startLinkedMac();
   try {

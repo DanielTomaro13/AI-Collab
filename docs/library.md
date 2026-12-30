@@ -48,7 +48,7 @@ The lines between `---` are for the app, the text below them is for the agent. W
 | `description` | One sentence for the list, at most 120 characters |
 | `ask` | The grey text in the message box, at most 120 characters |
 | `example` | What somebody could type |
-| `needs`, `helps` | `[web]`, `[folder]`, or a connection by its name, such as `[connection:linear]`: does not work without it, or works better with it. The app says so and switches nothing on by itself |
+| `needs`, `helps` | `[web]`, `[folder]`, or a connection by its name, such as `[connection:linear]`: does not work without it, or works better with it. The app says so and switches nothing on by itself. When a workflow needs a connection, the agents that may use it come first |
 | `prefer` | Agents, the best first: `[claude, chatgpt, antigravity, grok]`. Leave it out when you have not tried it |
 | `speed` | `fast` or `deep` |
 | `group` | `code` puts it under "For code projects" |

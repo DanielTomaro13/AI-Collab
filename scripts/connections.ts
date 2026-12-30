@@ -3,7 +3,7 @@ import type { ConnectionRecord } from '../src/server/connections/types.js';
 import { newsInWords, placeInWords, stateOf, toolsInWords } from '../src/server/connections/words.js';
 import { loadConfig } from '../src/server/config.js';
 import { DbClient } from '../src/server/db/client.js';
-import { nameAgents } from '../src/shared/wording.js';
+import { joinNames, nameAgents } from '../src/shared/wording.js';
 import { findNamed, showMacPage } from './show-mac-page.js';
 
 const USAGE = `The services that your agents can use. They can only be connected here, on this Mac.
@@ -34,8 +34,8 @@ function list(store: ConnectionStore): string {
 function switchOff(store: ConnectionStore, wanted: string): string {
   const found = findNamed(store.list(), wanted, 'Nothing is connected yet.', `No connection is called "${wanted}".`);
   for (const { id } of found) store.lower(id, { isOn: false });
-  const names = found.map((one) => `"${one.name}"`).join(', ');
-  return `Agents can no longer use ${names}, also in answers they are writing now. To switch it on again: npm run connections\n`;
+  const names = joinNames(found.map((one) => `"${one.name}"`));
+  return `Agents can no longer use ${names}, also in answers they are writing now. To switch ${found.length === 1 ? 'it' : 'them'} on again: npm run connections\n`;
 }
 
 async function main(): Promise<void> {

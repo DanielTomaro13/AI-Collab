@@ -1090,6 +1090,12 @@ export function App() {
     void refreshAccess();
   }, [canUseLiveSession, accessSheetOpen, settingsOpen, editedSchedule, refreshAccess]);
 
+  // So are other AIs, while this page may stand open beside it.
+  const showsAgents = settingsOpen || modeSheetOpen || teamsSheet.open || editedSchedule !== null;
+  useEffect(() => {
+    if (canUseLiveSession && showsAgents) void refreshHealth();
+  }, [canUseLiveSession, showsAgents, refreshHealth]);
+
   useEffect(() => {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
   }, [canUseLiveSession, settingsOpen, workOpen, refreshUsage]);
@@ -2253,7 +2259,8 @@ export function App() {
     ? selectedAgents.filter((id) => available.includes(id))
     : usableAgents(selectedAgents, providers);
   /** The steps of a workflow say who answers and how. What is chosen for other messages rests as long. */
-  const nextWorkflow = library.chosen.workflow && castNow(library.chosen.workflow, providers, usage);
+  const castHere = (workflow: LibraryEntry) => castNow(workflow, providers, usage, services?.overview);
+  const nextWorkflow = library.chosen.workflow && castHere(library.chosen.workflow);
   /** The agents that may answer the next message. */
   const nextAgents: ProviderId[] =
     nextWorkflow?.agents ??
@@ -2667,7 +2674,7 @@ export function App() {
       return false;
     }
     const { workflow } = library.chosen;
-    const tooFew = workflow && castNow(workflow, providers, usage).problem;
+    const tooFew = workflow && castHere(workflow).problem;
     if (tooFew) {
       pushToast(tooFew);
       // Somebody may have signed in meanwhile.
@@ -2749,7 +2756,7 @@ export function App() {
       const sent = sentRef.current;
       const start = async () => {
         if (!workflow) return api.startRun(sent.threadId, startInput, sent.key);
-        const { agents } = castNow(workflow, providers, usage);
+        const { agents } = castHere(workflow);
         await workflowsApi.begin(sent.threadId, {
           id: sent.key,
           workflowId: workflow.item.id,
@@ -3196,9 +3203,10 @@ export function App() {
     if (wish === 'folder') return chosenProject !== null;
     return services?.isOn(wish.slice('connection:'.length)) ?? false;
   };
-  const switchOn = (wish: Wish) => {
+  const switchOn = async (wish: Wish) => {
     if (wish === 'web') changeChoices({ webAccess: true });
     else if (wish === 'folder') setAccessSheetOpen(true);
+    else if (await services?.canBeOn(wish.slice('connection:'.length))) setAccessSheetOpen(true);
     else librarySheet.show('connections');
   };
 
@@ -3319,6 +3327,7 @@ export function App() {
         library={library}
         providers={providers}
         usage={usage}
+        connected={services?.overview}
         tasks={
           <TaskList
             overview={schedules.overview}
@@ -3597,7 +3606,7 @@ export function App() {
               problem={nextWorkflow?.problem}
               agents={nextAgents}
               has={isOn}
-              onSwitchOn={switchOn}
+              onSwitchOn={(wish) => void switchOn(wish)}
               onAbout={librarySheet.showAbout}
               onKeep={library.keep}
               onTakeOff={library.takeOff}
