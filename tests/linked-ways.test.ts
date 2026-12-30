@@ -248,13 +248,17 @@ describe('Work Together with a linked AI as the lead', () => {
     ]);
     expect(run.artifactMd).toBe('MERGED ANSWER');
 
-    t.h.script = ({ phase, agent, system }) => {
-      if (phase === 'plan') return planOf('shed', 'Study');
-      if (phase !== 'subtask') return undefined;
-      return agent === shed && system.includes('ai-collab-notes') ? '## Part 1\nRole: Role 1\n\n**Do it.**' : 'Do it. That is done.';
-    };
-    const repeated = await work(t, 'collaborate', [shed, study]);
-    expect(t.messages(repeated.id, 'subtask').map(({ errorDetail }) => errorDetail).filter(Boolean)).toEqual(['Shed repeated its task without writing its part.']);
+    const itsTask = (): string => '## Part 1\nRole: Role 1\n\n**Do it.**';
+    const thePlan = (prompt: string): string => `\`\`\`json\n${/<work_plan[^>]*>\s*(\{[^]*?\})\s*<\/work_plan>/.exec(prompt)![1]!}\n\`\`\``;
+    for (const repeat of [itsTask, thePlan]) {
+      t.h.script = ({ phase, agent, system, prompt }) => {
+        if (phase === 'plan') return planOf('shed', 'Study');
+        if (phase !== 'subtask') return undefined;
+        return agent === shed && system.includes('ai-collab-notes') ? repeat(prompt) : 'Do it. That is done.';
+      };
+      const repeated = await work(t, 'collaborate', [shed, study]);
+      expect(t.messages(repeated.id, 'subtask').map(({ errorDetail }) => errorDetail).filter(Boolean)).toEqual(['Shed repeated its task without writing its part.']);
+    }
 
     t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? notes : undefined);
     const empty = await work(t, 'collaborate', [shed, study]);

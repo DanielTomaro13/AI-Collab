@@ -348,6 +348,13 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
 const wroteNoPart = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boolean =>
   !isBuiltIn(agentId) && errorCode === ERROR_CODES.MODEL_NO_ANSWER && rawText.trim() !== '';
 
+/** Nothing but the plan that came with the question, word for word. */
+function isPlanIn(prompt: string, written: string): boolean {
+  const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const text = words(written.replace(/^\s*```.*$/gm, ''));
+  return text.startsWith('{') && words(prompt).includes(text);
+}
+
 function describeMissingInput(item: WorkItemRecord, why: string): string {
   return `${item.subtaskId} "${item.title}" (${agentName(item.owner)}): ${why}`;
 }
@@ -6695,8 +6702,8 @@ export class OrchestrationEngine {
       const { title = '', instructions = '' } = opts.part ?? {};
       const task = [title, instructions, `Role: ${opts.message.stepRoleLabel}`];
       const own = task.reduce((left, given) => left.replaceAll(given, ''), written);
-      // A small model can take the example of the notes, or its task, for the work itself.
-      if (!/[^\s*_#:.-]/.test(own)) {
+      // A small model can take the example of the notes, its task, or the plan of the team for the work itself.
+      if (!/[^\s*_#:.-]/.test(own) || isPlanIn(opts.prompt, written)) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
         const instead = written.trim() ? 'repeated its task' : 'sent its notes';
         errorMessage = `${agentName(opts.agentId)} ${instead} without writing its part.`;

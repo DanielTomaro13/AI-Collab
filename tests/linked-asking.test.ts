@@ -285,6 +285,19 @@ describe('every habit of a server', () => {
     expect((await ask(link('company'), { jsonSchema: {} })).error).toMatchObject({ code: 'MODEL_NO_ANSWER', retryable: false });
   });
 
+  it('that writes the marks around the question as well is shown without them', async () => {
+    const ai = link('ollama');
+    const mark = (word: string) => `<current_prompt nonce="${word}">`;
+    const prompt = `${mark('c7e1ddee9eb2e38e')}\nHow is the sea?\n</current_prompt>`;
+    server.answer = `${prompt}\n\nIt is calm.`;
+    expect((await ask(ai, { prompt })).done!.fullText).toMatch(/^How is the sea\?\n+It is calm\.$/);
+    server.answer = `${mark('c7e1ddee9eb2e38e')}</current_prompt>`;
+    expect((await ask(ai, { prompt })).error).toMatchObject({ code: 'MODEL_NO_ANSWER' });
+    // Somebody writes about such marks.
+    server.answer = `Write ${mark('some-word')} and </current_prompt> around it.`;
+    expect((await ask(ai, { prompt })).done!.fullText).toBe(server.answer);
+  });
+
   it('that writes in circles until its room is used up is shown once around', async () => {
     const ai = link('ollama');
     const round = '- Bring chairs.\n- Bring tables, and tell the neighbours.\n- Ask for music.\n';

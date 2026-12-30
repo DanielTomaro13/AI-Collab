@@ -10,7 +10,7 @@ import { chatBody, loadingBody, ollamaBody, plainerForm, USUAL_FORM, type Form, 
 import { learnedFactor, PICTURE_TOKENS, tokensOf } from './fit.js';
 import type { Meter } from './money.js';
 import { problemIn, problemOf, Trouble, wordsFor, type ErrorEvent, type Problem } from './problems.js';
-import { withoutCircle } from './repeats.js';
+import { withoutCircle, withoutMarks } from './repeats.js';
 import { AnswerReader, BrokenAnswer, STREAM_LIMITS, type Timing } from './stream.js';
 import type { LinkedAi, OpenLink } from './types.js';
 
@@ -537,7 +537,8 @@ class Asking {
 
   private finish(): void {
     const { meter, needsWhole = false } = this.turn;
-    const { text, thinking, ending, counted } = this.reader;
+    const { thinking, ending, counted } = this.reader;
+    const text = withoutMarks(this.reader.text, this.texts.prompt);
     const { name, place } = this.ai;
     if (counted.input) this.learn(counted.input, place !== 'company' && !refusesItself(this.ai));
     this.turn.onTimed?.(this.timing());

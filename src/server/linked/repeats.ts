@@ -31,3 +31,13 @@ export function withoutCircle(text: string): string | null {
   const behind = text.slice(start + round, start + 2 * round);
   return `${text.slice(0, start + round)}${/^.*?(?:[.!?](?=\s)|$)/m.exec(behind)![0]}`.trimEnd();
 }
+
+/**
+ * The marks around the texts of a question, such as `<work_plan nonce="…">`. A small model can write them into its answer.
+ * Each question has a word of its own in them, so nothing that somebody means to say looks like one.
+ */
+export function withoutMarks(answer: string, prompt: string): string {
+  const marks = [...answer.matchAll(/<([a-z_]+)[^<>\n]* nonce="[\w-]+"[^<>\n]*>/g)].filter(([mark]) => prompt.includes(mark));
+  if (marks.length === 0) return answer;
+  return marks.reduce((left, [mark, name]) => left.replaceAll(mark, '').replaceAll(`</${name}>`, ''), answer).trim();
+}
