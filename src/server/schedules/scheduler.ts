@@ -182,7 +182,7 @@ export class Scheduler implements Schedules {
     });
   }
 
-  /** The device is signed in, whatever is wrong with a task. */
+  /** Whatever goes wrong here does not end what is around it. */
   private tryTo(act: () => void): void {
     try {
       act();
@@ -413,16 +413,17 @@ export class Scheduler implements Schedules {
   private ended(id: string, state: WorkflowState, why: LibraryCode | null, asked: number): void {
     const line = this.store.running().find((one) => one.workflowRunId === id);
     if (!line || this.ending.has(id)) return;
-    this.ending.add(id);
     // On waking, an answer that broke off is noticed before the clock is.
     const wasAsleep = this.slept.delete(id) || (this.stopTimer !== null && this.watch.isGap(this.deps.clock.now()));
     const counted = this.store.putLine({ ...line, questions: line.questions + asked });
+    this.ending.add(id);
+    // Where this fails the next look comes with the timer. At once it would fail again, and again.
     void this.settleEnd(counted, state, wasAsleep ? 'asleep' : why)
-      .catch(this.log)
-      .finally(() => {
-        this.ending.delete(id);
+      .finally(() => this.ending.delete(id))
+      .then(() => {
         if (this.isRunning) this.check();
-      });
+      })
+      .catch(this.log);
   }
 
   private async settleEnd(line: Line, state: WorkflowState, why: LibraryCode | null): Promise<void> {
@@ -478,7 +479,7 @@ export class Scheduler implements Schedules {
       else if (!workflow) this.again(line, 'cut_off');
       else {
         const asked = workflow.steps.flatMap(({ seats }) => seats).filter(({ runId }) => runId).length;
-        queueMicrotask(() => this.ended(workflow.id, workflow.state, workflow.problem?.code ?? null, asked));
+        queueMicrotask(() => this.tryTo(() => this.ended(workflow.id, workflow.state, workflow.problem?.code ?? null, asked)));
       }
     }
   }
