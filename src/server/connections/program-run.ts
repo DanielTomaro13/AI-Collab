@@ -1,12 +1,15 @@
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { reapProcessGroup } from '../adapters/process-runner.js';
 import type { DbClient } from '../db/client.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
 import { startInBox } from '../sandbox/connection.js';
-import { overStreams, startSession } from './json-rpc.js';
-import { installedEntry, programDirs, programProblem, type ProgramConfig, type ProgramTarget } from './program-files.js';
+import { overStreams, startSession, type ServiceLimits } from './json-rpc.js';
+import {
+  asOneLine, inPlainWords, installedEntry, programDirs, programProblem, type ProgramConfig, type ProgramTarget,
+} from './program-files.js';
 import { ServiceError, type ConnectionKeys, type ConnectionRecord, type ServiceClient } from './types.js';
 
 export interface ProgramDeps {
@@ -17,12 +20,14 @@ export interface ProgramDeps {
   keys: { read(id: string): ConnectionKeys; scrub(id: string, text: string): string };
   /** How long a program goes on after its last call. */
   idleMs?: number;
+  limits?: ServiceLimits;
 }
 
 const IDLE_MS = 5 * 60_000;
 /** How long a program may take to end once its input is closed, and again after it was told to end. */
 const END_GRACE_MS = 1_500;
-const MAX_LAST_WORDS = 2_000;
+/** Enough for the longest key. Of one that was cut in two the rest would not be found. */
+const MAX_LAST_WORDS = 64 * 1024;
 
 /** Waits for `work`, but not longer than `limitMs`. */
 async function within(work: Promise<void>, limitMs: number): Promise<void> {
@@ -34,28 +39,36 @@ async function within(work: Promise<void>, limitMs: number): Promise<void> {
 export class RunningProgram {
   /** Fails when the program does not start or does not answer. */
   readonly session: Promise<ServiceClient>;
-  private child: ChildProcess | null = null;
+  private readonly launched: Promise<ChildProcess>;
   private lastWords = '';
   private uses = 0;
+  private isStuck = false;
   private idle: NodeJS.Timeout | null = null;
   private ending: Promise<void> | null = null;
-  hasEnded = false;
+  private hasEnded = false;
 
   constructor(
-    private readonly connection: ConnectionRecord,
+    readonly connection: ConnectionRecord,
     /** What it was started with. Another choice needs a new start. */
     readonly choice: string,
     private readonly deps: ProgramDeps,
+    /** The end of the one before it. Both write in the same folder. */
+    before?: Promise<void>,
   ) {
-    this.session = this.start().catch(async (error: unknown) => {
-      await this.end();
-      throw error;
-    });
+    this.launched = this.launch(before);
+    this.session = this.launched
+      .then((child) => this.greet(child))
+      .catch(async (error: unknown) => {
+        await this.end();
+        throw inPlainWords(error, `${connection.name} could not be started.`);
+      });
     this.session.catch(() => {});
   }
 
-  private async start(): Promise<ServiceClient> {
+  private async launch(before?: Promise<void>): Promise<ChildProcess> {
     const { connection, deps } = this;
+    await before;
+    this.checkWanted();
     const target = connection.target as ProgramTarget;
     const problem = programProblem(target, deps.config);
     if (problem) throw new ServiceError('refused', problem);
@@ -69,65 +82,80 @@ export class RunningProgram {
       [entry, ...target.args],
       variables,
     );
-    const closed = this.watch(child, path.basename(target.entry));
-    if (this.ending) {
-      this.kill();
-      throw new ServiceError('away', 'The program was ended.');
-    }
+    this.watch(child, path.basename(target.entry));
+    if (this.ending) killGroup(child.pid!);
+    return child;
+  }
+
+  private checkWanted(): void {
+    if (this.ending) throw new ServiceError('away', 'The program was ended.');
+  }
+
+  private async greet(child: ChildProcess): Promise<ServiceClient> {
+    this.checkWanted();
+    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
     const way = overStreams({ toProgram: child.stdin!, fromProgram: child.stdout!, end: () => this.end() });
     try {
-      const session = await startSession(way, new AbortController().signal);
+      const session = await startSession(way, new AbortController().signal, this.deps.limits);
       // What it reports from now on is for nobody here.
       child.stderr!.removeAllListeners('data').resume();
       return session;
     } catch (error) {
+      // Until everything it said was read.
       await within(closed, END_GRACE_MS);
       const words = this.cleanWords();
       const isSilent = !(error instanceof ServiceError) || error.kind !== 'away' || !words;
-      throw isSilent ? error : new ServiceError('away', `${connection.name} did not start: ${words}`);
+      throw isSilent ? error : new ServiceError('away', `${this.connection.name} did not start: ${words}`);
     }
   }
 
-  /** The promise is kept once the program has ended and everything it said was read. */
-  private watch(child: ChildProcess, command: string): Promise<void> {
-    this.child = child;
-    if (child.pid !== undefined) noteStart(this.deps, this.connection.id, child.pid, command);
+  private watch(child: ChildProcess, command: string): void {
+    const pid = child.pid!;
+    endWithApp(pid);
+    noteStart(this.deps, this.connection.id, pid, command);
     child.stderr!.setEncoding('utf8').on('data', (text: string) => {
       this.lastWords = (this.lastWords + text).slice(-MAX_LAST_WORDS);
     });
-    const over = (): void => {
+    child.once('exit', () => {
       this.hasEnded = true;
       this.stopIdling();
-      if (child.pid === undefined) return;
-      killGroup(child.pid);
-      noteEnd(this.deps, child.pid);
-    };
-    // An error of a program that did start is about a signal, not about its end.
-    child.on('error', () => child.pid === undefined && over()).once('exit', over);
+      killGroup(pid);
+      alive.delete(pid);
+      noteEnd(this.deps, pid);
+    });
+    // It did start. These are about a signal or a line that did not arrive any more.
+    child.on('error', () => {});
+    child.stdin!.on('error', () => {});
     // It cannot answer any more, also while it still runs.
     child.stdout!.once('close', () => void this.end());
-    return new Promise((resolve) => child.once('close', () => resolve()));
   }
 
-  /** Programs print what they like, their own keys included. */
+  /** Programs print what they like, their own keys included. Where in the code of Node they failed helps nobody. */
   private cleanWords(): string {
-    const words = redactSecrets(this.deps.keys.scrub(this.connection.id, this.lastWords)).redactedText;
-    return words.replace(/[\p{C}\s]+/gu, ' ').trim().slice(-300);
+    const words = this.lastWords.replace(/^(?:[ \t]+at .*|Node\.js v.*)$/gm, '');
+    return asOneLine(redactSecrets(this.deps.keys.scrub(this.connection.id, words)).redactedText).slice(-300);
   }
 
   /** Runs `work` with the program, which stays for a while afterwards: the next question often needs it again. */
-  async use<T>(work: (session: ServiceClient) => Promise<T>): Promise<T> {
+  async use<T>(work: (session: ServiceClient) => Promise<T>, signal?: AbortSignal): Promise<T> {
     this.uses += 1;
     this.stopIdling();
     try {
       return await work(await this.session);
+    } catch (error) {
+      const gaveNoAnswer = error instanceof ServiceError && (error.kind === 'slow' || error.kind === 'away') && !signal?.aborted;
+      this.isStuck ||= gaveNoAnswer;
+      throw error;
     } finally {
       this.uses -= 1;
-      if (this.uses === 0 && !this.hasEnded && !this.ending) {
-        this.idle = setTimeout(() => void this.end(), this.deps.idleMs ?? IDLE_MS);
-        this.idle.unref();
-      }
+      if (this.uses === 0 && !this.isEnding) this.idleOrEnd();
     }
+  }
+
+  private idleOrEnd(): void {
+    if (this.isStuck) return void this.end();
+    this.idle = setTimeout(() => void this.end(), this.deps.idleMs ?? IDLE_MS);
+    this.idle.unref();
   }
 
   private stopIdling(): void {
@@ -147,19 +175,14 @@ export class RunningProgram {
 
   private async endNow(): Promise<void> {
     this.stopIdling();
-    const { child } = this;
-    if (!child?.pid || this.hasEnded) return;
-    child.stdin!.end();
+    const child = await this.launched.catch(() => null);
+    if (!child || this.hasEnded) return;
     const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    child.stdin!.end();
     await within(gone, END_GRACE_MS);
     if (this.hasEnded) return;
-    await reapProcessGroup(child.pid, child.pid, undefined, { killGraceMs: END_GRACE_MS });
+    await reapProcessGroup(child.pid!, child.pid!, undefined, { killGraceMs: END_GRACE_MS });
     await gone;
-  }
-
-  /** When the app itself ends there is no time to ask. */
-  kill(): void {
-    if (this.child?.pid && !this.hasEnded) killGroup(this.child.pid);
   }
 }
 
@@ -180,6 +203,17 @@ function killGroup(pid: number): void {
   } catch {
     // Nothing of it is left.
   }
+}
+
+/** What runs now, also what was told to end and still does. */
+const alive = new Set<number>();
+let isWatchingExit = false;
+
+/** When the app itself ends there is no time to ask. */
+function endWithApp(pid: number): void {
+  alive.add(pid);
+  if (!isWatchingExit) process.once('exit', () => alive.forEach(killGroup));
+  isWatchingExit = true;
 }
 
 const runOf = (connectionId: string): string => `connection:${connectionId}`;
@@ -205,29 +239,27 @@ function noteEnd({ db }: ProgramDeps, pid: number): void {
   }
 }
 
-const running = new Map<string, RunningProgram>();
-let killsOnExit = false;
+/** The last program of each connection, also when it has ended. */
+const latest = new Map<string, RunningProgram>();
+
+/** A run that began earlier may hold the connection as it was then. What the owner chose since counts at once. */
+const wasTakenBack = (connection: ConnectionRecord, newer: ConnectionRecord): boolean =>
+  connection.updatedAt < newer.updatedAt && !isDeepStrictEqual(connection.target, newer.target);
 
 /** The program of a connection, started when it is not there or was started with another choice. */
 export function programOf(connection: ConnectionRecord, deps: ProgramDeps): RunningProgram {
+  const known = latest.get(connection.id);
+  if (known && wasTakenBack(connection, known.connection)) throw new ServiceError('away', `${connection.name} was changed meanwhile.`);
   const choice = JSON.stringify([connection.target, deps.keys.read(connection.id).variables ?? {}]);
-  const known = running.get(connection.id);
   if (known && !known.isEnding && known.choice === choice) return known;
-  void known?.end();
-  if (!killsOnExit) {
-    killsOnExit = true;
-    process.once('exit', () => running.forEach((program) => program.kill()));
-  }
-  const fresh = new RunningProgram(connection, choice, deps);
-  running.set(connection.id, fresh);
+  const fresh = new RunningProgram(connection, choice, deps, known?.end());
+  latest.set(connection.id, fresh);
   return fresh;
 }
 
 /** Ends the program of one connection, also when another process of the app started it. */
 export async function endProgram(id: string, db: DbClient): Promise<void> {
-  const own = running.get(id);
-  running.delete(id);
-  await own?.end();
+  await latest.get(id)?.end();
   const others = db.all<{ pid: number; pgid: number; cmd_basename: string }>(
     'SELECT pid, pgid, cmd_basename FROM active_processes WHERE run_id = ?',
     runOf(id),
@@ -237,7 +269,7 @@ export async function endProgram(id: string, db: DbClient): Promise<void> {
 
 /** For the end of the app. */
 export async function stopPrograms(): Promise<void> {
-  const all = [...running.values()];
-  running.clear();
+  const all = [...latest.values()];
+  latest.clear();
   await Promise.all(all.map((program) => program.end()));
 }

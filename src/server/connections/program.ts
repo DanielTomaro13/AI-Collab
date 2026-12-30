@@ -32,7 +32,7 @@ class ProgramClient implements ServiceClient {
   async listTools(signal: AbortSignal): Promise<ToolList> {
     const program = programOf(this.connection, this.deps);
     await orAborted(program.session, signal);
-    const list = await program.use((session) => session.listTools(signal));
+    const list = await program.use((session) => session.listTools(signal), signal);
     this.last = program;
     this.listed = new Map(list.tools.map((tool: RawTool) => [tool.name, JSON.stringify(tool)]));
     return list;
@@ -42,7 +42,7 @@ class ProgramClient implements ServiceClient {
     const program = programOf(this.connection, this.deps);
     await orAborted(program.session, o.signal);
     if (this.last && this.last !== program) await this.compare(tool, o.signal);
-    return program.use((session) => session.call(tool, args, o));
+    return program.use((session) => session.call(tool, args, o), o.signal);
   }
 
   /** After a new start the program may offer something else under the same name. Then nothing is sent. */

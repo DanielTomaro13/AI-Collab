@@ -3,8 +3,9 @@ import path from 'node:path';
 import { projectPathProblem } from '../access.js';
 import type { AppConfig } from '../config.js';
 import { scanForSecrets } from '../hooks/secret-guard.js';
+import { isInside } from '../sandbox/connection.js';
 import { canonicalizePath } from '../sandbox/seatbelt.js';
-import type { ConnectionTarget } from './types.js';
+import { ServiceError, type ConnectionTarget } from './types.js';
 
 export type ProgramTarget = Extract<ConnectionTarget, { package: string }>;
 export type ProgramConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'>;
@@ -15,10 +16,13 @@ export function programsDirFor(sandboxDir: string): string {
   return path.join(path.dirname(sandbox), `programs-${path.basename(sandbox)}`);
 }
 
-/** `code` was installed and is only read from then on. `state` belongs to the program. */
+/**
+ * `code` was installed and is only read from then on. `state` belongs to the program. The paths are those on the disk:
+ * the sandbox opens no others, also when a folder on the way is a link.
+ */
 export function programDirs(config: ProgramConfig, id: string): { all: string; code: string; state: string } {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('This is not the id of a connection.');
-  const all = path.join(programsDirFor(config.sandboxDir), id);
+  const all = path.join(canonicalizePath(programsDirFor(config.sandboxDir)), id);
   return { all, code: path.join(all, 'code'), state: path.join(all, 'state') };
 }
 
@@ -29,7 +33,8 @@ const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 /** What the app sets itself, and what would change how Node starts. */
 const TAKEN_VARIABLE = /^(?:PATH|HOME|TMPDIR|LANG|NODE_OPTIONS|NODE_PATH|(?:DYLD|LD|NPM)_.*)$/i;
 
-const KEY_WORD = /(?:key|token|secret|password|passwd|pwd|credentials?)$/i;
+const KEY_WORD = /(?:key|token|secret|password|passwd|pwd|credentials?|authorization)$/i;
+const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 
 /** Keys hold a long piece of letters and digits without a break. Names of files and folders do not. */
 const holdsRandomText = (text: string): boolean =>
@@ -37,18 +42,28 @@ const holdsRandomText = (text: string): boolean =>
 
 function addressHoldsKey(text: string): boolean {
   if (!text.includes('://') || !URL.canParse(text)) return false;
-  const { password, searchParams } = new URL(text);
-  return password !== '' || [...searchParams.keys()].some((name) => KEY_WORD.test(name));
+  const { password, pathname, searchParams } = new URL(text);
+  return password !== '' || UUID.test(pathname) || [...searchParams.keys()].some((name) => KEY_WORD.test(name));
+}
+
+/** What `--name=value`, `NAME=value` or a line of a request (`Its-Name: value`) gives a name to. */
+function namedValue(arg: string): { name: string; value: string } {
+  const [, name = '', value = ''] =
+    /^-{0,2}([\w.-]+)=(.+)$/s.exec(arg) ??
+    /^(authorization|\w+(?:-\w+)+):(?!\s*(?:bearer|basic|token)?\s*$)(.+)$/is.exec(arg) ?? [];
+  return { name, value };
 }
 
 /** The first word behind the name of the program that looks like a key. Such words end up in the database and in lists of what runs. */
 export function keyAmong(args: readonly string[]): string | null {
-  for (const [i, arg] of args.entries()) {
-    const [, name = '', value = ''] = /^-{0,2}([A-Za-z0-9_.-]+)=(.*)$/s.exec(arg) ?? [];
-    const option = /^--?[A-Za-z]/.test(arg) ? arg.split('=')[0]! : '';
-    const next = args[i + 1];
-    const named = value !== '' ? KEY_WORD.test(name) : KEY_WORD.test(option) && next !== undefined && !next.startsWith('-');
-    if (named || holdsRandomText(arg) || addressHoldsKey(value || arg) || scanForSecrets(arg).hasSecrets) {
+  // `${NAME}` is no key: some programs put the variable with this name there.
+  const words = args.map((arg) => arg.replace(/\$\{\w+\}/g, ''));
+  for (const [i, arg] of words.entries()) {
+    const option = /^--?[A-Za-z][^=]*/.exec(arg)?.[0] ?? '';
+    const { name, value } = namedValue(arg);
+    const next = words[i + 1] ?? '';
+    const names = value ? [name, namedValue(value).name] : next && !next.startsWith('-') ? [option] : [];
+    if (names.some((word) => KEY_WORD.test(word)) || holdsRandomText(arg) || addressHoldsKey(value || arg) || scanForSecrets(arg).hasSecrets) {
       return option || name || `${arg.slice(0, 4)}…`;
     }
   }
@@ -63,7 +78,8 @@ export function programProblem(target: ProgramTarget, config: ProgramConfig): st
   if (target.args.length > 50 || target.args.some((arg) => arg.length > 1_000 || /[\0\r\n]/.test(arg))) {
     return 'What stands behind the name of the program is too long.';
   }
-  const key = keyAmong(target.args);
+  // The folder that the owner chose is no key, whatever it is called.
+  const key = keyAmong(target.args.map((arg) => (target.folder ? arg.replaceAll(target.folder, '') : arg)));
   if (key) return `“${key}” looks like a key. Put it into a variable, so that it stays in a file of its own.`;
   const variable = target.variables.find((name) => !VARIABLE_NAME.test(name) || TAKEN_VARIABLE.test(name));
   if (variable !== undefined) return `A variable cannot be called “${variable.slice(0, 40)}”.`;
@@ -73,7 +89,7 @@ export function programProblem(target: ProgramTarget, config: ProgramConfig): st
 /** Looked at again before each start, because a folder can be replaced by a link in between. */
 function folderProblem(folder: string, config: ProgramConfig): string | null {
   const programs = canonicalizePath(programsDirFor(config.sandboxDir));
-  const overlaps = [path.relative(programs, folder), path.relative(folder, programs)].some((way) => !/^\.\.(?:[\\/]|$)/.test(way));
+  const overlaps = isInside(programs, folder) || isInside(folder, programs);
   return overlaps ? "The folder holds AI-Collab's own data." : projectPathProblem(folder, config);
 }
 
@@ -85,8 +101,8 @@ export const entryFor = (command: string): string => `node_modules/.bin/${comman
 /** The file behind the entry, or null when it is missing or lies outside the installed code. */
 export function installedEntry(codeDir: string, entry: string): string | null {
   try {
-    const way = path.relative(fs.realpathSync.native(codeDir), fs.realpathSync.native(path.join(codeDir, entry)));
-    return way === '..' || way.startsWith(`..${path.sep}`) || path.isAbsolute(way) ? null : path.join(codeDir, entry);
+    const file = path.join(codeDir, entry);
+    return isInside(fs.realpathSync.native(codeDir), fs.realpathSync.native(file)) ? file : null;
   } catch {
     return null;
   }
@@ -108,4 +124,15 @@ function openForRemoval(dir: string): void {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) openForRemoval(path.join(dir, entry.name));
   }
+}
+
+/** Text from elsewhere as one line, without signs that nobody sees. */
+export const asOneLine = (text: string): string => text.replace(/[\p{C}\s]+/gu, ' ').trim();
+
+export const DISK_FULL = 'The disk of this Mac is full.';
+
+/** What the system says about a failure holds paths and at worst the value of a variable. It is replaced by plain words. */
+export function inPlainWords(error: unknown, otherwise: string): ServiceError {
+  if (error instanceof ServiceError) return error;
+  return new ServiceError('away', (error as NodeJS.ErrnoException).code === 'ENOSPC' ? DISK_FULL : otherwise);
 }

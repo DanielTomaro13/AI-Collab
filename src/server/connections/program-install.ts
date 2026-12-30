@@ -3,9 +3,9 @@ import path from 'node:path';
 import { resolveBinaryOnPath } from '../adapters/process-runner.js';
 import type { DbClient } from '../db/client.js';
 import { startInBox, untilEnded, type ProgramBox } from '../sandbox/connection.js';
-import { canonicalizePath } from '../sandbox/seatbelt.js';
+import { canonicalizePath, removeLeftovers } from '../sandbox/seatbelt.js';
 import {
-  entryFor, EXACT_VERSION, installedEntry, PACKAGE_NAME, programDirs, programProblem, removeFolder,
+  asOneLine, DISK_FULL, entryFor, EXACT_VERSION, inPlainWords, installedEntry, PACKAGE_NAME, programDirs, programProblem, removeFolder,
   type ProgramConfig, type ProgramTarget,
 } from './program-files.js';
 import { endProgram } from './program-run.js';
@@ -77,7 +77,7 @@ function publisherOf(version: JsonObject): string {
   const names = isObject(uploader.trustedPublisher) || typeof uploader.name !== 'string' ? people : [uploader.name];
   const known = names.filter((who): who is string => typeof who === 'string');
   if (known.length === 0) return 'unknown';
-  return known.length > 3 ? `${known.slice(0, 3).join(', ')} and ${known.length - 3} more` : known.join(', ');
+  return asOneLine(known.length > 3 ? `${known.slice(0, 3).join(', ')} and ${known.length - 3} more` : known.join(', '));
 }
 
 /** Looks a package up. `version` is an exact one or a word such as "latest"; without it the newest counts. */
@@ -103,7 +103,7 @@ export async function resolvePackage(name: string, version = 'latest'): Promise<
     publisher: publisherOf(found),
     publishedAt,
     entry: entryFor(command),
-    ...(typeof found.deprecated === 'string' && found.deprecated ? { warning: found.deprecated.slice(0, 300) } : {}),
+    ...(typeof found.deprecated === 'string' && found.deprecated ? { warning: asOneLine(found.deprecated).slice(0, 300) } : {}),
   };
 }
 
@@ -166,6 +166,7 @@ function npmProblem(stderr: string, target: ProgramTarget): ServiceError {
     const needed = /Required: \{"node":"([0-9.x*<>=^~| -]{1,60})"/.exec(stderr)?.[1];
     return refused(`“${target.package}” ${target.version} needs ${needed ? `Node ${needed}` : 'another version of Node'}. This Mac has Node ${process.versions.node}.`);
   }
+  if (code === 'ENOSPC') return new ServiceError('away', DISK_FULL);
   if (code === 'EBADPLATFORM') return refused(`“${target.package}” ${target.version} does not run on this Mac.`);
   if (code === 'EINTEGRITY') return refused('What npm sent is not what its list says. Nothing was installed.');
   return refused(`npm could not install “${target.package}” ${target.version}${code ? ` (${code})` : ''}.`);
@@ -195,6 +196,8 @@ export async function installProgram(id: string, target: ProgramTarget, o: Insta
   installing.add(id);
   try {
     return await fetchAndPlace(id, target, o);
+  } catch (error) {
+    throw inPlainWords(error, `“${target.package}” could not be installed.`);
   } finally {
     installing.delete(id);
   }
@@ -209,10 +212,11 @@ async function fetchAndPlace(id: string, target: ProgramTarget, o: InstallOption
   if (!npm) throw refused('npm was not found on this Mac. It comes with Node.');
 
   const dirs = programDirs(o.config, id);
-  const work = path.join(dirs.all, 'new');
+  fs.mkdirSync(dirs.all, { recursive: true, mode: 0o700 });
+  removeLeftovers(dirs.all, 'new-');
+  // A folder of its own each time: an npm that lost the app goes on, and another process may install as well.
+  const work = fs.mkdtempSync(path.join(dirs.all, 'new-'));
   const fresh = path.join(work, 'code');
-  removeFolder(work);
-  fs.mkdirSync(fresh, { recursive: true, mode: 0o700 });
   const box: ProgramBox = { codeDir: path.dirname(path.dirname(npm)), stateDir: work, internet: true, appDataDir: o.config.dataDir };
   const run = async (...words: string[]): Promise<void> => {
     const child = await startInBox(box, [npm, ...words, ...npmOptions(work, o.registry ?? REGISTRY)]);
@@ -225,6 +229,7 @@ async function fetchAndPlace(id: string, target: ProgramTarget, o: InstallOption
     if (found) throw refused(found);
   };
   try {
+    fs.mkdirSync(fresh);
     fs.writeFileSync(path.join(fresh, 'package.json'), JSON.stringify({ private: true, dependencies: { [target.package]: target.version } }));
     await run('install', '--package-lock-only');
     check('package-lock.json');
@@ -232,9 +237,10 @@ async function fetchAndPlace(id: string, target: ProgramTarget, o: InstallOption
     check('node_modules/.package-lock.json');
     if (!installedEntry(fresh, target.entry)) throw refused(`“${target.package}” has nothing that can be started.`);
     const bytes = sizeOf(fresh);
-    await endProgram(id, o.db);
-    replaceFolder(dirs.code, fresh, path.join(dirs.all, 'old'));
     fs.mkdirSync(dirs.state, { recursive: true, mode: 0o700 });
+    replaceFolder(dirs.code, fresh, path.join(work, 'old'));
+    // Only now, so that no call in between starts the old version again.
+    await endProgram(id, o.db);
     return { bytes };
   } finally {
     removeFolder(work);
@@ -252,9 +258,14 @@ function npmOptions(work: string, registry: string): string[] {
   ];
 }
 
+/** Puts `fresh` in the place of the old folder. That one goes back when this fails. */
 function replaceFolder(place: string, fresh: string, aside: string): void {
-  removeFolder(aside);
-  if (fs.existsSync(place)) fs.renameSync(place, aside);
-  fs.renameSync(fresh, place);
-  removeFolder(aside);
+  const hadOne = fs.existsSync(place);
+  if (hadOne) fs.renameSync(place, aside);
+  try {
+    fs.renameSync(fresh, place);
+  } catch (error) {
+    if (hadOne) fs.renameSync(aside, place);
+    throw error;
+  }
 }

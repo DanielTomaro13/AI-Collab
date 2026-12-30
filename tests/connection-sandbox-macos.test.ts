@@ -143,8 +143,10 @@ describe.runIf(onMac)('programs in their sandbox on a Mac', { timeout: 60_000 },
     }
   });
 
-  it('answer, and end when nobody needs them', async () => {
-    const client = await openProgram(program('c1'), never, deps);
+  it('answer, and end when nobody needs them, also where a folder on the way is a link', async () => {
+    fs.symlinkSync(path.dirname(config.sandboxDir), path.join(root, 'linked'));
+    const linked = { ...deps, config: { ...config, sandboxDir: path.join(root, 'linked', 'sandbox') } };
+    const client = await openProgram(program('c1'), never, linked);
     expect((await client.listTools(never)).tools.map((tool) => tool.name)).toEqual(['greet']);
     const { text } = await client.call('greet', {}, { signal: never, onSent() {} });
     const [row] = db.all<{ pid: number; cmd_basename: string }>('SELECT pid, cmd_basename FROM active_processes');

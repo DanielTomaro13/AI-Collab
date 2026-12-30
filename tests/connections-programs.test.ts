@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildScrubbedEnv } from '../src/server/adapters/process-runner.js';
 import { reconcileOnBoot } from '../src/server/boot.js';
@@ -23,10 +24,13 @@ import type { ProgramBox } from '../src/server/sandbox/connection.js';
  * starts without it. Here the one function that starts programs is replaced by a plain start of harmless files.
  */
 const starts = vi.hoisted((): { box: ProgramBox; argv: readonly string[] }[] => []);
+/** Stands for the time that trying the sandbox takes. */
+const trying = vi.hoisted(() => ({ ms: 0 }));
 vi.mock('../src/server/sandbox/connection.js', async (original) => ({
   ...(await original<object>()),
   startInBox: async (box: ProgramBox, argv: readonly string[], variables: Record<string, string> = {}): Promise<ChildProcess> => {
     starts.push({ box, argv });
+    await sleep(trying.ms);
     const tmp = path.join(box.stateDir, 'tmp');
     fs.mkdirSync(tmp, { recursive: true });
     const env = buildScrubbedEnv({ ...variables, HOME: box.stateDir, TMPDIR: tmp }, { PATH: process.env.PATH });
@@ -39,13 +43,27 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const say = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
 if (process.argv.includes('--broken')) { console.error('The key is ' + process.env.DEMO_KEY + '\\nand it is wrong'); process.exit(3); }
+if (process.argv.includes('--quotes')) {
+  console.error(process.env.DEMO_KEY + '\\n    at start (cli.js:1:1)'.repeat(100) + '\\n'.repeat(50_000));
+  process.exit(3);
+}
+if (process.argv.includes('--fails')) throw new Error('There is no database in here');
 if (process.argv.includes('--deaf')) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }
+if (process.argv.includes('--alone')) {
+  fs.writeFileSync('in-use', '', { flag: 'wx' });
+  process.stdin.on('end', () => setTimeout(() => fs.rmSync('in-use'), 400));
+}
 fs.appendFileSync('starts.txt', process.pid + '\\n');
 const extra = fs.readFileSync('starts.txt', 'utf8').split('\\n').length > 2 ? ' again' : '';
+const versionOf = (file) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).version : null;
+const version = versionOf(require('node:path').join(__dirname, 'package.json'));
 const calls = {
-  look: () => ({ env: process.env, cwd: process.cwd(), args: process.argv.slice(2) }),
+  look: () => ({ version, env: process.env, cwd: process.cwd(), args: process.argv.slice(2) }),
   helper: () => ({ pid: spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }).pid }),
   leave: () => process.exit(0),
+  hang: () => { for (;;); },
+  big: () => 'x'.repeat(9 * 1024 * 1024),
+  half: () => { fs.writeSync(1, '{"jsonrpc":"2.0","id":'); process.exit(0); },
 };
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line);
@@ -131,6 +149,7 @@ beforeEach(() => {
   db.migrate();
   variables = {};
   starts.length = 0;
+  trying.ms = 0;
   const keys = { read: () => ({ variables }), scrub: (_id: string, text: string) => Object.values(variables).reduce((t, v) => t.replaceAll(v, '…'), text) };
   deps = { config, db, bootId: 'this-start', keys };
 });
@@ -182,7 +201,8 @@ describe('installing a program', { timeout: 90_000 }, () => {
     expect(starts).toHaveLength(2);
     for (const { box, argv } of starts) {
       expect(box).toEqual({
-        codeDir: path.dirname(path.dirname(findNpm()!)), stateDir: path.join(folderOf(), 'new'), internet: true, appDataDir: config.dataDir,
+        codeDir: path.dirname(path.dirname(findNpm()!)), stateDir: expect.stringContaining(path.join(folderOf(), 'new-')), internet: true,
+        appDataDir: config.dataDir,
       });
       expect(argv[0]).toBe(findNpm());
       expect(argv).toContain('--ignore-scripts');
@@ -252,12 +272,78 @@ describe('installing a program', { timeout: 90_000 }, () => {
     await expect(stopped).rejects.toMatchObject({ message: 'It was stopped. Nothing was installed.' });
     expect(fs.readdirSync(folderOf())).toEqual([]);
   });
+
+  it('stays whole when another process of the app installs at the same time', async () => {
+    vi.resetModules();
+    const other = await import('../src/server/connections/program.js');
+    const versions = ['1.4.2', '1.5.0'] as const;
+    await Promise.all([
+      install({ version: versions[0] }), other.installProgram('c1', target({ version: versions[1] }), { config, db, registry: registry.url }),
+    ]);
+    const code = path.join(folderOf(), 'code');
+    const { version } = JSON.parse(fs.readFileSync(path.join(code, 'node_modules/@example/demo/package.json'), 'utf8')) as { version: string };
+    expect(fs.existsSync(path.join(code, 'node_modules/left'))).toBe(version === '1.4.2');
+    expect(JSON.parse(fs.readFileSync(path.join(code, 'package.json'), 'utf8'))).toMatchObject({ dependencies: { '@example/demo': version } });
+    expect(fs.readdirSync(folderOf()).sort()).toEqual(['code', 'state']);
+  });
+
+  it('clears away what a crash left behind, and nothing that another process is at work on', async () => {
+    const [left, busy] = ['new-left', 'new-busy'].map((name) => path.join(folderOf(), name)) as [string, string];
+    for (const dir of [left, busy]) fs.mkdirSync(path.join(dir, 'code'), { recursive: true });
+    const before = new Date(Date.now() - 2 * 24 * 60 * 60_000);
+    fs.utimesSync(left, before, before);
+    await install();
+    expect(fs.readdirSync(folderOf()).sort()).toEqual(['code', 'new-busy', 'state']);
+  });
+
+  it('uses the new version at once, also when the app starts the program meanwhile', async () => {
+    await install();
+    vi.resetModules();
+    const app = await import('../src/server/connections/program.js');
+    const client = await app.openProgram(connection(), NEVER, deps);
+    const look = async () => JSON.parse((await client.call('look', {}, { signal: NEVER, onSent() {} })).text) as { version: string };
+    let isInstalled = false;
+    const others = (async () => {
+      for (; !isInstalled; await sleep(10)) await look().catch(() => {});
+    })();
+    await install({ version: '1.5.0' });
+    isInstalled = true;
+    await others;
+    expect(await look()).toMatchObject({ version: '1.5.0' });
+    await app.stopPrograms();
+  });
+
+  it('puts the old version back when the new one cannot take its place', async () => {
+    place();
+    const move = fs.renameSync;
+    const full = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(from).includes('new-') && String(to) === path.join(folderOf(), 'code') && !fs.existsSync(path.join(String(from), 'node_modules/cli.js'))) {
+        throw Object.assign(new Error('ENOSPC: no space left on device, rename'), { code: 'ENOSPC' });
+      }
+      move(from, to);
+    });
+    await expect(install()).rejects.toMatchObject({ kind: 'away', message: 'The disk of this Mac is full.' });
+    full.mockRestore();
+    expect(fs.existsSync(path.join(folderOf(), 'code', ENTRY))).toBe(true);
+    expect(fs.readdirSync(folderOf())).toEqual(['code', 'state']);
+  });
+
+  it('works where a folder on the way is a link, which the sandbox tells from the real one', async () => {
+    fs.mkdirSync(path.join(root, 'real'));
+    fs.symlinkSync(path.join(root, 'real'), path.join(root, 'linked'));
+    config = { ...config, sandboxDir: path.join(root, 'linked', 'sandbox') };
+    await install();
+    await openProgram(connection(), NEVER, { ...deps, config });
+    const words = starts.flatMap(({ box, argv }) => [box.codeDir, box.stateDir, ...argv]);
+    expect(words.filter((word) => word.includes(path.join(root, 'linked')))).toEqual([]);
+    expect(words.filter((word) => word.includes(path.join(root, 'real'))).length).toBeGreaterThan(5);
+  });
 });
 
 describe('looking a package up', () => {
   const person = (name: string) => ({ name, email: `${name}@example.org` });
   const versions = {
-    '1.4.2': { bin: { 'demo-cli': 'cli.js' }, _npmUser: person('ada'), maintainers: [person('ada')], dist: { unpackedSize: 4_321 }, deprecated: 'Use 2.' },
+    '1.4.2': { bin: { 'demo-cli': 'cli.js' }, _npmUser: person('ada'), maintainers: [person('ada')], dist: { unpackedSize: 4_321 }, deprecated: 'Use\n\u202e2.' },
     '2.0.0': {
       bin: { other: 'a.js', demo: 'b.js' }, _npmUser: { ...person('A build service'), trustedPublisher: { id: 'github' } },
       maintainers: ['ada', 'bob', 'eve', 'dan'].map(person), dist: {},
@@ -367,7 +453,7 @@ describe('a program that runs', { timeout: 30_000 }, () => {
       box: { codeDir: path.join(folderOf(), 'code'), stateDir: state, internet: true, appDataDir: config.dataDir },
       argv: [path.join(folderOf(), 'code', ENTRY), '--folder', 'x'],
     }]);
-    expect((await client.listTools(NEVER)).tools.map((tool) => tool.name)).toEqual(['look', 'helper', 'leave']);
+    expect((await client.listTools(NEVER)).tools.map((tool) => tool.name)).toEqual(['look', 'helper', 'leave', 'hang', 'big', 'half']);
   });
 
   it('is shared, and ends a while after its last call with everything it started', async () => {
@@ -423,6 +509,14 @@ describe('a program that runs', { timeout: 30_000 }, () => {
       kind: 'away', message: 'Demo did not start: The key is … and it is wrong',
     });
     expect(noted()).toEqual([]);
+    await expect(openProgram(connection({ args: ['--fails'] }), NEVER, deps)).rejects.toMatchObject({
+      message: expect.stringMatching(/^Demo did not start: .*Error: There is no database in here$/),
+    });
+    variables = { DEMO_KEY: `first line of a long key\n${'Ab1+'.repeat(400)}` };
+    await expect(openProgram(connection({ args: ['--quotes'], variables: ['DEMO_KEY'] }), NEVER, deps)).rejects.toMatchObject({
+      message: 'Demo did not start: …',
+    });
+    starts.length = 1;
     variables = {};
     await expect(openProgram(connection({ variables: ['DEMO_KEY'] }), NEVER, deps)).rejects.toMatchObject({ kind: 'sign_in' });
     await expect(openProgram(connection({}, 'c2'), NEVER, deps)).rejects.toMatchObject({ kind: 'away', message: 'Demo is not installed on this Mac any more.' });
@@ -486,6 +580,89 @@ describe('a program that runs', { timeout: 30_000 }, () => {
     expect(fs.existsSync(folderOf())).toBe(false);
     await expect(removeProgram('../c1', { config, db })).rejects.toThrow('not the id');
   });
+
+  it('is never started again with a choice that the owner took back', async () => {
+    place();
+    const before = await openProgram(connection({ internet: true }), NEVER, deps);
+    const now = await openProgram({ ...connection({ internet: false }), updatedAt: 2 }, NEVER, deps);
+    await expect(before.call('look', {}, call)).rejects.toMatchObject({ kind: 'away', message: 'Demo was changed meanwhile.' });
+    await expect(openProgram(connection({ internet: true }), NEVER, deps)).rejects.toMatchObject({ kind: 'away' });
+    expect((await now.call('look', {}, call)).isError).toBe(false);
+    expect(starts.map(({ box }) => box.internet)).toEqual([true, false]);
+    // A change of something else is no other choice.
+    expect((await (await openProgram({ ...connection({ internet: false }), updatedAt: 1 }, NEVER, deps)).call('look', {}, call)).isError).toBe(false);
+  });
+
+  it('waits for the one before it, because both use the same folder', async () => {
+    place();
+    await openProgram(connection({ args: ['--alone'] }), NEVER, deps);
+    const client = await openProgram(connection({ args: ['--alone'], internet: true }), NEVER, deps);
+    expect((await client.call('look', {}, call)).isError).toBe(false);
+  });
+
+  it('leaves nothing behind when it is removed while it starts', async () => {
+    place();
+    trying.ms = 300;
+    const opening = openProgram(connection(), NEVER, deps).then(() => 'open', (error: { kind: string }) => error.kind);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await removeProgram('c1', { config, db });
+    const left = noted();
+    expect(await opening).toBe('away');
+    expect(left).toEqual([]);
+    expect(fs.existsSync(folderOf())).toBe(false);
+  });
+
+  it('is started anew when it does not answer any more', async () => {
+    place();
+    const limits = { connectMs: 5_000, listMs: 5_000, callMs: 500 };
+    const client = await openProgram(connection(), NEVER, { ...deps, limits });
+    const [{ pid } = { pid: 0 }] = noted();
+    await expect(client.call('hang', {}, call)).rejects.toMatchObject({ kind: 'slow' });
+    expect((await client.call('look', {}, call)).isError).toBe(false);
+    expect(isAlive(pid)).toBe(false);
+  });
+
+  it('goes on when a caller stops waiting', async () => {
+    place();
+    const client = await openProgram(connection(), NEVER, deps);
+    const stop = new AbortController();
+    stop.abort();
+    await expect(client.call('look', {}, { signal: stop.signal, onSent() {} })).rejects.toMatchObject({ kind: 'away' });
+    await expect(client.listTools(stop.signal)).rejects.toMatchObject({ kind: 'away' });
+    await client.call('look', {}, call);
+    expect(starts).toHaveLength(1);
+  });
+
+  it('may answer much, and half', async () => {
+    place();
+    const client = await openProgram(connection(), NEVER, deps);
+    expect((await client.call('big', {}, call)).text.length).toBeGreaterThan(9 * 1024 * 1024);
+    await expect(client.call('half', {}, call)).rejects.toMatchObject({ kind: 'lost' });
+    expect((await client.call('look', {}, call)).isError).toBe(false);
+  });
+
+  it('ends with the app, also when it was just told to end', async () => {
+    vi.resetModules();
+    const fresh = await import('../src/server/connections/program.js');
+    const before = process.listeners('exit');
+    place();
+    await fresh.openProgram(connection({ args: ['--deaf'] }), NEVER, deps);
+    const [{ pid } = { pid: 0 }] = noted();
+    const ending = fresh.stopPrograms();
+    process.listeners('exit').filter((listener) => !before.includes(listener)).forEach((listener) => listener.call(process, 0));
+    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 500);
+    await ending;
+  });
+
+  it('says in plain words what this Mac did not allow, without keys and paths', async () => {
+    place();
+    variables = { DEMO_KEY: 'a-key-of-its-own\0' };
+    const refusal = openProgram(connection({ variables: ['DEMO_KEY'] }), NEVER, deps);
+    await expect(refusal).rejects.toMatchObject({ kind: 'away', message: 'Demo could not be started.' });
+    place('c2');
+    fs.writeFileSync(path.join(folderOf('c2'), 'state'), '');
+    await expect(openProgram(connection({}, 'c2'), NEVER, deps)).rejects.toMatchObject({ kind: 'away', message: 'Demo could not be started.' });
+  });
 });
 
 describe('the choices for a program', () => {
@@ -520,6 +697,9 @@ describe('the choices for a program', () => {
     [['https://example.org/hook?key=abc'], 'http…'],
     [[`https://example.org/s/${'a1b2c3d4'.repeat(3)}/x`], 'http…'],
     [['--header', `x-${'a1b2c3d4'.repeat(3)}`], 'x-a1…'],
+    [['--header', 'X-Api-Key: abc'], 'X-Api-Key'],
+    [['https://example.org/mcp', '--header=Authorization: Bearer abc'], '--header'],
+    [['https://example.org/0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f/mcp'], 'http…'],
   ])('keep keys out of the command line: %j', (args, found) => {
     expect(keyAmong(args)).toBe(found);
     expect(problem({ args })).toContain('looks like a key');
@@ -528,5 +708,14 @@ describe('the choices for a program', () => {
   it('take ordinary words, folders and addresses', () => {
     const args = ['--read-only', '--token-limit', '500', '/Volumes/disk/my-folder-2024/photos', 'https://example.org/mcp?lang=en', '--level=debug', '--no-key'];
     expect(keyAmong(args)).toBeNull();
+    const filledIn = ['--header', 'Authorization: Bearer ${DEMO_KEY}', '--api-key', '${DEMO_KEY}', '--token=${DEMO_KEY}'];
+    expect(keyAmong(filledIn)).toBeNull();
+  });
+
+  it('take the chosen folder, whatever it is called', () => {
+    const folder = path.join(root, 'Holiday2024withthewholefamily');
+    fs.mkdirSync(folder);
+    expect(problem({ folder, args: [folder, `--root=${folder}/photos`] })).toBeNull();
+    expect(problem({ folder, args: [folder, '--token', 'abc'] })).toContain('“--token” looks like a key');
   });
 });
