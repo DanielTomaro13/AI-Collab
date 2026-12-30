@@ -254,6 +254,21 @@ describe('every habit of a server', () => {
     },
   );
 
+  it('that keeps the connection open behind a complete answer does not keep the owner waiting', async () => {
+    server.habit = 'stays-open';
+    const began = Date.now();
+    expect((await ask(link('company'))).done).toMatchObject({ fullText: ANSWER });
+    expect(Date.now() - began).toBeLessThan(2_000);
+    await expect.poll(() => server.questions()[0]!.wasStopped).toBe(true);
+  });
+
+  it('that sends one long piece in place of a stream is read to its end', async () => {
+    server.habit = 'whole-answer';
+    server.thinking = 'Let me see. '.repeat(100_000);
+    const { done, error } = await ask(link('company'));
+    expect([error, done?.fullText, done?.thinking.length]).toEqual([undefined, ANSWER, server.thinking.length]);
+  });
+
   it('that stops at the limit gets a note behind its answer', async () => {
     server.habit = 'reaches-limit';
     const told = await ask(link('ollama'));

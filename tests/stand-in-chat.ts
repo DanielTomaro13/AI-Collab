@@ -36,6 +36,7 @@ export const HABITS = {
   'no-model': 'does not know the model',
   'refuses-fields': 'answers 400 as soon as a field is there that not everybody knows',
   'whole-answer': 'answers in one piece and not as a stream',
+  'stays-open': 'says that the answer is complete, and then neither more nor goodbye',
   'long-line': 'sends a line of 2 MB',
   'thinks-in-text': 'puts its thinking between <think> marks into the text',
   'thinks-unmarked': 'forgets the first of the two marks',
@@ -389,6 +390,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     if (chat.habit === 'breaks-off') return void res.destroy();
     if (chat.habit === 'error-inside') return void res.end(error);
     if (chat.habit === 'ends-early') return void res.end();
+    if (chat.habit === 'stays-open') return void res.write(end.replace('data: [DONE]\n\n', ''));
     if (chat.habit === 'long-line') res.write(`${'x'.repeat(2_000_000)}\n`);
     res.end(end);
   }

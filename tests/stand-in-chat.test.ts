@@ -184,6 +184,20 @@ describe('its habits', () => {
     await expect(asOthers()).rejects.toThrow();
   });
 
+  it('leave the connection open behind the last word', async () => {
+    server.habit = 'stays-open';
+    const stop = new AbortController();
+    const body = JSON.stringify({ model: 'small:8b', stream: true, messages });
+    const res = await fetch(`${server.url}/v1/chat/completions`, { method: 'POST', body, signal: stop.signal });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    while (!text.includes('"finish_reason":"stop"')) text += (await reader.read()).value ?? '';
+    expect(text).not.toContain('[DONE]');
+    const more = await Promise.race([reader.read(), new Promise((resolve) => setTimeout(resolve, 100, 'nothing'))]);
+    expect(more).toBe('nothing');
+    stop.abort();
+  });
+
   it('notice when the other side goes away', async () => {
     server.pieceMs = 30;
     const stop = new AbortController();
