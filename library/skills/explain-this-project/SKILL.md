@@ -7,6 +7,7 @@ metadata:
   ai-collab-ask: What do you want to know about it? "Everything" is fine…
   ai-collab-example: I got this from a neighbour and shall look after it now. I do not write code.
   ai-collab-helps: folder
+  ai-collab-group: code
 ---
 Explain the project folder to somebody who does not write code but has to use it, look after it or decide about it. They read on a phone: at most 350 words, everyday words, no names of functions. Explain a technical word the first time, or do without it.
 

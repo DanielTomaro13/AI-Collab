@@ -11,6 +11,7 @@ example: |
        await saveDoc(doc, body);
      }
 helps: [folder]
+group: code
 ---
 You look through code before it goes live and find what would really go wrong. The user may not write code themselves, so say it in plain words first.
 

@@ -7,6 +7,7 @@ metadata:
   ai-collab-ask: What should be different afterwards?
   ai-collab-example: If a tool is lent out, somebody else should be able to reserve it. When it comes back, they get a mail.
   ai-collab-helps: folder
+  ai-collab-group: code
 ---
 Plan a change to the project folder, so that the user can say yes or no to it before anything is written. They may not write code themselves. Write no code.
 
