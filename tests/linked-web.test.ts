@@ -452,7 +452,7 @@ describe('an answer', () => {
   it('says what the AI did not see, now and after a reload', () => {
     mac(views([CLOUD]));
     expect(sayMissed('Study', ['older', 'files', 'files'])).toBe(
-      'Study saw only the last part of this conversation and only the beginning and the end of a file.',
+      'Study saw only the last part of this conversation and only a part of the files.',
     );
     expect(sayMissed('Study')).toBeNull();
     const words = 'Cloud Example saw only a part of your notes.';
