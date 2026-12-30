@@ -1,6 +1,14 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
-import { inBoth, type AccessChoice, type Citation, type RunAccessSnapshot, type RunAgentAccess, type TurnAccess } from '../../shared/access.js';
+import {
+  inBoth,
+  type AccessChoice,
+  type Citation,
+  type RunAccessSnapshot,
+  type RunAgentAccess,
+  type ToolActivity,
+  type TurnAccess,
+} from '../../shared/access.js';
 import { endedEarly } from '../../shared/again.js';
 import { briefHas } from '../../shared/brief.js';
 import type { FileRef } from '../../shared/changes.js';
@@ -52,7 +60,8 @@ import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
-import type { Connections } from '../connections/types.js';
+import { plainName } from '../connections/results.js';
+import { NO_CONNECTIONS, type Connections, type TurnGateway } from '../connections/types.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -91,6 +100,7 @@ import {
   PROMPT_BUNDLE_HASH,
   PROMPT_BUNDLE_VERSION,
   PROVIDER_DISPLAY_NAMES,
+  TOOLS_PROMPT_HASH,
   appendUserSteerRule,
   buildAutoTitleSystemPrompt,
   buildAutoTitleUserPrompt,
@@ -125,6 +135,7 @@ import {
   stripTrailerBlocks,
   type PeerDraftInput,
   type SkippedRelayStepInfo,
+  type TeamAccess,
 } from './prompts.js';
 import {
   listRoutableProviders,
@@ -189,9 +200,8 @@ import { TrailerFilter } from './trailer-json.js';
 import {
   TurnRecorder,
   WEB_AND_ATTACHED_NOTICE,
-  WEB_AND_FILES_NOTICE,
   citeAnswer,
-  mixesWebAndFiles,
+  mixNotice,
   keepMisfits,
   uniteCitations,
   withoutFolderPath,
@@ -239,13 +249,22 @@ function asRunAccess(access: TurnAccess | undefined): RunAgentAccess {
     files: Boolean(access?.projectDir),
     changes: access?.changes ?? false,
     ...(access?.text ? { text: true } : {}),
+    ...(access?.connections ? { connections: access.connections } : {}),
   };
 }
+
+const canUseServicesOf = (own: RunAgentAccess | undefined, other: RunAgentAccess | undefined): boolean =>
+  (other?.connections ?? []).every((id) => own?.connections?.includes(id));
 
 /** Whether an agent with `own` rights can take over from one with these. */
 function canDoWorkOf(own: RunAgentAccess | undefined, other: RunAgentAccess | undefined): boolean {
   const reads = (access: RunAgentAccess | undefined) => Boolean(access?.files || access?.text);
-  return (!other?.web || Boolean(own?.web)) && (!reads(other) || reads(own)) && (!other?.changes || Boolean(own?.changes));
+  return (
+    (!other?.web || Boolean(own?.web)) &&
+    (!reads(other) || reads(own)) &&
+    (!other?.changes || Boolean(own?.changes)) &&
+    canUseServicesOf(own, other)
+  );
 }
 
 /** A work item does not hold which files its part changes. */
@@ -836,6 +855,7 @@ export class OrchestrationEngine {
   private readonly eventBus: ThreadEventBus;
   private readonly hooks: HookRegistry;
   private readonly changes: ChangeService;
+  private readonly connections: Connections;
   private readonly traceStore: TraceStore;
   private readonly logger: Logger;
   private readonly serverBootId: string;
@@ -859,6 +879,7 @@ export class OrchestrationEngine {
     this.titles = new ThreadTitles(deps.repo, deps.eventBus);
     this.hooks = deps.hooks ?? new HookRegistry();
     this.changes = deps.changes ?? NO_CHANGES;
+    this.connections = deps.connections ?? NO_CONNECTIONS;
     this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
       deps.traceStore ??
@@ -1186,7 +1207,7 @@ export class OrchestrationEngine {
           // Only a relay goes on later with what it was started with.
           ...(opts.noAutoApi && mode === 'relay' ? { noAutoApi: true } : {}),
           promptBundleHash: PROMPT_BUNDLE_HASH,
-          access: this.snapshotAccess(opts.threadId, selectedAgents, opts.access, extras?.ceiling),
+          ...this.accessFacts(opts.threadId, selectedAgents, opts.access, extras?.ceiling),
           routing: routeDecision,
           ...(team ? { team } : {}),
           ...(opts.escalateFromRunId ? { escalateFromRunId: opts.escalateFromRunId } : {}),
@@ -1253,9 +1274,8 @@ export class OrchestrationEngine {
     if (earlyGuard.notice) {
       notices.unshift(earlyGuard.notice);
     }
-    if (this.mixesWebAndFiles(txResult.run)) {
-      notices.push(WEB_AND_FILES_NOTICE);
-    }
+    const mix = this.mixNotice(txResult.run);
+    if (mix) notices.push(mix);
     if (attachments && attachments.length > (pictures?.length ?? 0)) {
       notices.push(...this.fileNotices(txResult.run));
     }
@@ -1984,7 +2004,7 @@ export class OrchestrationEngine {
         councilConfig,
         promotedFromRunId: sourceRun.id,
         promptBundleHash: PROMPT_BUNDLE_HASH,
-        access: this.snapshotAccess(thread.id, selectedAgents, undefined, extras?.ceiling),
+        ...this.accessFacts(thread.id, selectedAgents, undefined, extras?.ceiling),
         ...(sourceRun.configSnapshot.team ? { team: sourceRun.configSnapshot.team } : {}),
         ...(extras ? { extras } : {}),
       },
@@ -2006,14 +2026,8 @@ export class OrchestrationEngine {
       },
     });
 
-    if (this.mixesWebAndFiles(run)) {
-      this.eventBus.publish({
-        threadId: thread.id,
-        runId: run.id,
-        type: 'run.notice',
-        payload: { message: WEB_AND_FILES_NOTICE },
-      });
-    }
+    const mix = this.mixNotice(run);
+    if (mix) this.publishNotice({ threadId: thread.id, runId: run.id }, mix);
 
     this.copyParallelRepliesAsRound1(run, r1Drafts, latestReplyByAgent);
 
@@ -2835,9 +2849,8 @@ export class OrchestrationEngine {
       type: 'run.routed',
       payload: { routeDecision: routing, run: updated },
     });
-    if (this.mixesWebAndFiles(updated) && !this.mixesWebAndFiles(run)) {
-      this.publishNotice(handle, WEB_AND_FILES_NOTICE);
-    }
+    const mix = this.mixNotice(updated);
+    if (mix && mix !== this.mixNotice(run)) this.publishNotice(handle, mix);
     return standIn;
   }
 
@@ -5026,6 +5039,9 @@ export class OrchestrationEngine {
     handle.team = { work, participants, open };
     /** By work item: the text that the user took away from its writer in this round. */
     const unfinished = new Map<string, UnfinishedDraft>();
+    /** By work item: the tools of its turns in this round. */
+    const toolsOf = new Map<string, TurnGateway[]>();
+    const ownerMs = ({ id }: WorkItemRecord) => (toolsOf.get(id) ?? []).reduce((sum, tools) => sum + tools.ownerMs(), 0);
 
     const writePart = async (
       item: WorkItemRecord,
@@ -5069,6 +5085,7 @@ export class OrchestrationEngine {
         tracer: handle.tracer,
         mayChange: true,
         part: plannedPart(work, item),
+        onTools: (tools) => toolsOf.set(item.id, [...(toolsOf.get(item.id) ?? []), tools]),
       });
     };
 
@@ -5151,9 +5168,11 @@ export class OrchestrationEngine {
     const failedWriters = new Set<ProviderId>();
     /** The lead takes a failed part over, unless others are to do more of the work. */
     const pickReplacement = (able: readonly ProviderId[], index: number): ProviderId | undefined => {
-      const access = this.teamAccess(handle, able);
+      const { owner } = workItems[index]!;
+      const access = this.teamAccess(handle, [...able, owner]);
       const changesFiles = Boolean(plannedPart(work, workItems[index]!).files?.length);
-      const fit = changesFiles ? able.filter((id) => access[id]?.changes) : [];
+      const connected = access[owner]?.connections ? able.filter((id) => canUseServicesOf(access[id], access[owner])) : [];
+      const fit = changesFiles ? able.filter((id) => access[id]?.changes) : connected;
       const willing = firstInLine(fit.length > 0 ? fit : able, this.repo);
       return willing.includes(lead) ? lead : willing[0];
     };
@@ -5186,6 +5205,7 @@ export class OrchestrationEngine {
     await runInDependencyOrder({
       inputs: dependencies.inputs,
       waitLimitMs,
+      ownerMs: (index) => ownerMs(workItems[index]!),
       run: async (index) => {
         handle.waitingSubtasks -= 1;
         const item = workItems[index]!;
@@ -5372,12 +5392,14 @@ export class OrchestrationEngine {
       const targets = results.flatMap((r, index) => (r?.ok && isWanted(r.item.id) ? [index] : []));
       const revisionRound = this.openTeamRound(handle, nextRound++, 'team_revision');
       unfinished.clear();
+      toolsOf.clear();
       // A revised section may be the input of another one, so the order still holds here.
       await runInDependencyOrder({
         inputs: targets.map((index) =>
           dependencies.inputs[index]!.map((dep) => targets.indexOf(dep)).filter((i) => i >= 0),
         ),
         waitLimitMs,
+        ownerMs: (position) => ownerMs(workItems[targets[position]!]!),
         run: async (position) => {
           if (handle.abortController.signal.aborted) return;
           const index = targets[position]!;
@@ -5898,6 +5920,8 @@ export class OrchestrationEngine {
     mayChange?: boolean;
     /** The part that is worked on, which says which files the agent needs. */
     part?: Pick<TeamPlanSubtask, 'title' | 'instructions' | 'files'>;
+    /** Gets the tools of the turn, which know how long it has waited for the owner. */
+    onTools?: (tools: TurnGateway) => void;
   }): Promise<AgentStreamOutcome<TVerdict>> {
     const msgController = new AbortController();
     const onParentAbort = () => msgController.abort();
@@ -5972,6 +5996,9 @@ export class OrchestrationEngine {
     let thought = '';
     const whole: FileRef[] = [];
     let changesKept = false;
+    let gateway: TurnGateway | null = null;
+    /** An agent that waits for the owner's yes does not work, so that time is not part of its answer. */
+    const workedMs = (until = Date.now()) => until - startMs - (gateway?.ownerMs() ?? 0);
     const watch = new AccessWatch({
       settings: () => this.allowedNow(opts.runId, opts.agentId),
       isWaiting: () => waitsForPlace || waitsSince !== null,
@@ -6033,6 +6060,14 @@ export class OrchestrationEngine {
                 projectDir: folder.path,
               });
               Object.assign(rights, { changes, text: sentTexts });
+              gateway?.close();
+              gateway = null;
+              if (access?.connections) {
+                gateway = await this.openTools(opts, access.connections, extras, (activity) =>
+                  this.recordTurnSource(opts, recorder, { type: 'activity', activity }),
+                );
+              }
+              if (gateway) opts.onTools?.(gateway);
               if (copy && (changes || sentTexts)) {
                 turn = copy.startTurn({
                   messageId: opts.message.id,
@@ -6050,7 +6085,7 @@ export class OrchestrationEngine {
             }
 
             const isTimed = followUp !== null && this.config.wallTimeoutMs > 0;
-            const wallTimeoutMs = this.config.wallTimeoutMs - (isTimed ? Date.now() - startMs : 0);
+            const wallTimeoutMs = this.config.wallTimeoutMs - (isTimed ? workedMs() : 0);
             if (isTimed && wallTimeoutMs < MIN_ROUND_MS) break;
             const again =
               changes && copy?.changed.some(({ by }) => by.some((b) => b.messageId === opts.retriedFromMessageId));
@@ -6078,6 +6113,9 @@ export class OrchestrationEngine {
                   )
                 : null;
             const projectText = [material?.text, followUp?.projectText].filter(Boolean).join('\n\n');
+            // A further round only corrects file changes.
+            const tools: TurnGateway | null = !followUp && gateway?.facts.services.length ? gateway : null;
+            const toolFacts: TurnGateway['facts'] | undefined = tools?.facts;
             const baseRequest: AdapterTurnRequest = {
               runId: opts.runId,
               threadId: opts.threadId,
@@ -6091,6 +6129,7 @@ export class OrchestrationEngine {
                 ...(sentTexts ? { sentTexts } : {}),
                 hasAttachedFiles: hasAttachedFiles(opts.prompt),
                 hasSources: (opts.sources?.length ?? 0) > 0,
+                ...(toolFacts ? { tools: toolFacts } : {}),
               }),
               prompt,
               ...(projectText ? { projectText } : {}),
@@ -6147,8 +6186,10 @@ export class OrchestrationEngine {
                 text,
               });
 
+            // Added after the hooks, because it holds a key.
+            const request: AdapterTurnRequest = { ...hookRes.context.request, ...(tools ? { gateway: tools } : {}) };
             for await (const ev of this.adapters.streamTurn({
-              request: hookRes.context.request,
+              request,
               messageId: opts.message.id,
               forceApiFallback: overApi,
               neverPaid,
@@ -6156,9 +6197,9 @@ export class OrchestrationEngine {
               noAutoApi: opts.handle?.noAutoApi,
               onQueue,
               // It can wait for many minutes, and the owner may have taken something away meanwhile.
-              stillFits: () => {
+              stillFits: (): boolean => {
                 const now = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir).access;
-                outOfDate = JSON.stringify(now) !== JSON.stringify(access);
+                outOfDate = JSON.stringify([now, tools?.facts]) !== JSON.stringify([access, toolFacts]);
                 return !outOfDate;
               },
             })) {
@@ -6177,7 +6218,7 @@ export class OrchestrationEngine {
                 if (ev.text) {
                   if (!firstTokenEmitted) {
                     firstTokenEmitted = true;
-                    ttftMs = Date.now() - startMs;
+                    ttftMs = workedMs();
                     opts.tracer.emit('adapter.first_token', {
                       parentSpanId: adapterSpan.spanId,
                       attributes: { provider: opts.agentId, ttftMs },
@@ -6232,6 +6273,7 @@ export class OrchestrationEngine {
                 }
                 ended = true;
                 watch.use(undefined);
+                if (tools && !cameFromApi && !tools.wasAsked()) this.tellNotConnected(opts);
                 if (!turn) succeeded = true;
               } else if (ev.type === 'error') {
                 errorCode = ev.code;
@@ -6296,6 +6338,7 @@ export class OrchestrationEngine {
       }
     } finally {
       watch.stop();
+      gateway?.close();
       opts.signal.removeEventListener('abort', onParentAbort);
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
@@ -6342,7 +6385,7 @@ export class OrchestrationEngine {
       if (opts.handle) opts.handle.runCostUsd += paidUsd;
     }
 
-    const latencyMs = waitsForPlace ? 0 : (waitsSince ?? Date.now()) - startMs;
+    const latencyMs = waitsForPlace ? 0 : workedMs(waitsSince ?? undefined);
     const usageFacts = {
       inputTokens: inputTokens ?? null,
       outputTokens: outputTokens ?? null,
@@ -6575,15 +6618,21 @@ export class OrchestrationEngine {
     );
   }
 
+  /** What a run may use, as it is stored with the run. */
+  private accessFacts(...choice: Parameters<typeof this.snapshotAccess>): Record<string, unknown> {
+    const access = this.snapshotAccess(...choice);
+    return { access, ...(access?.connections ? { toolsPromptHash: TOOLS_PROMPT_HASH } : {}) };
+  }
+
   /** A conversation holds suggested changes to one folder at a time. */
   private assertFolderFree(threadId: string, access: RunAccessSnapshot | undefined): void {
     const folder = access?.changes && access.projectId ? this.repo.getProject(access.projectId) : undefined;
     if (folder?.changes) this.changes.assertMayUse(threadId, folder);
   }
 
-  private mixesWebAndFiles(run: RunRecord): boolean {
+  private mixNotice(run: RunRecord): string | null {
     const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
-    return access !== undefined && mixesWebAndFiles(access);
+    return access ? mixNotice(access) : null;
   }
 
   /** What the owner should know about the text files that came with this message. */
@@ -6744,9 +6793,14 @@ export class OrchestrationEngine {
   private teamAccess(
     run: Pick<ActiveRunHandle, 'runId' | 'copy'>,
     agents: readonly ProviderId[],
-  ): Partial<Record<ProviderId, RunAgentAccess>> {
+  ): TeamAccess {
+    const snapshot = this.repo.getRun(run.runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
     return Object.fromEntries(
-      agents.map((id) => [id, asRunAccess(this.turnAccess(run.runId, id, false, run.copy.expectedDir).access)]),
+      agents.map((id) => {
+        const access = asRunAccess(this.turnAccess(run.runId, id, false, run.copy.expectedDir).access);
+        const services = snapshot?.connections?.filter((one) => access.connections?.includes(one.id)).map(({ name }) => plainName(name));
+        return [id, { ...access, ...(services?.length ? { services } : {}) }];
+      }),
     );
   }
 
@@ -6766,6 +6820,40 @@ export class OrchestrationEngine {
     this.repo.updateRunAgents(run.id, run.selectedAgents, { ...run.configSnapshot, access: { ...access, agents } });
   }
 
+  /** The way of this turn to the owner's connections, or null when there is nothing in them for it. */
+  private async openTools(
+    turn: { threadId: string; runId: string; agentId: ProviderId; message: MessageRecord; mayChange?: boolean },
+    connections: readonly string[],
+    extras: RunExtras | undefined,
+    onActivity: (activity: ToolActivity) => void,
+  ): Promise<TurnGateway | null> {
+    const { threadId, runId, agentId: agent, message } = turn;
+    const unattended = extras?.unattended === true;
+    try {
+      return await this.connections.open({
+        threadId,
+        runId,
+        messageId: message.id,
+        agent,
+        connections,
+        // Where several agents work on the same thing, none of them changes anything.
+        may: turn.mayChange || message.kind === 'relay_step' ? 'act' : 'look',
+        unattended,
+        ...(unattended ? { ceiling: extras.ceiling?.[agent]?.tools ?? [] } : {}),
+        onActivity,
+      });
+    } catch (err) {
+      this.logger.warn('connections_not_opened', { runId, error: err instanceof Error ? err.message : String(err) });
+      this.tellNotConnected(turn);
+      return null;
+    }
+  }
+
+  private tellNotConnected(turn: RunRef & { agentId: ProviderId }): void {
+    const name = PROVIDER_DISPLAY_NAMES[turn.agentId];
+    this.publishNotice(turn, `${name} could not reach your connections and answered without them.`);
+  }
+
   /** Stores and announces one thing an agent used, so a reload in the middle of a turn shows it too. */
   private recordTurnSource(
     target: { threadId: string; runId: string; agentId: ProviderId; message: MessageRecord },
@@ -6777,7 +6865,11 @@ export class OrchestrationEngine {
         ? { activity: recorder?.addActivity(ev.activity) }
         : { citation: recorder?.addCitation(ev.citation) };
     if (!recorder || !(entry.activity ?? entry.citation)) return;
-    this.repo.updateMessageSources(target.message.id, recorder);
+    const { id } = target.message;
+    const stored = this.repo.getMessage(id);
+    // A step in a connected service can end after its answer did, and that one has chosen its links already.
+    const citations = stored?.status === 'streaming' ? recorder.citations : (stored?.citations ?? []);
+    this.repo.updateMessageSources(id, { citations, activity: recorder.activity });
     this.eventBus.publish({
       threadId: target.threadId,
       runId: target.runId,

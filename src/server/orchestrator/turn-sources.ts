@@ -10,6 +10,7 @@ import {
 } from '../../shared/access.js';
 import { TURN_MARKS } from '../../shared/file-name.js';
 import { namesLink } from '../adapters/tool-use.js';
+import { plainName } from '../connections/results.js';
 import { redactSecrets, scanForSecrets, type SecretGuardMode } from '../hooks/secret-guard.js';
 
 const MAX_LABEL_CHARS = 300;
@@ -24,6 +25,23 @@ export const WEB_AND_ATTACHED_NOTICE =
 export function mixesWebAndFiles(access: RunAccessSnapshot): boolean {
   const agents = Object.values(access.agents);
   return agents.some((a) => a.web) && agents.some((a) => a.files || a.text);
+}
+
+/** What the owner should know when words from one place can reach another, directly or through a teammate. */
+export function mixNotice(access: RunAccessSnapshot): string | null {
+  const agents = Object.values(access.agents);
+  const services = (access.connections ?? [])
+    .filter(({ id }) => agents.some((a) => a.connections?.includes(id)))
+    .map(({ name }) => plainName(name));
+  if (services.length === 0) return mixesWebAndFiles(access) ? WEB_AND_FILES_NOTICE : null;
+  const places = [
+    ...services,
+    ...(agents.some((a) => a.files || a.text) ? ['your project files'] : []),
+    ...(agents.some((a) => a.web) ? ['the web'] : []),
+  ];
+  if (places.length === 1) return null;
+  const all = `${places.slice(0, -1).join(', ')} and ${places.at(-1)}`;
+  return `This run can use ${all}. Words from one could end up in ${places.length === 2 ? 'the other' : 'another'}.`;
 }
 
 /** Puts lists of links together: each address once, with or without a last slash, in the order given. */
@@ -146,11 +164,12 @@ export class TurnRecorder {
   addActivity(raw: unknown): ToolActivity | null {
     const parsed = ToolActivitySchema.safeParse(this.withShortLabel(raw, 'detail'));
     if (!parsed.success || this.activity.length >= MAX_ACTIVITY_PER_MESSAGE) return null;
-    const { kind, outcome } = parsed.data;
+    const { kind, outcome, callId } = parsed.data;
     const detail = parsed.data.detail && this.guard(this.relative(kind, parsed.data.detail)).trim();
-    const entry: ToolActivity = { kind, outcome, ...(detail ? { detail } : {}) };
+    const entry: ToolActivity = { kind, outcome, ...(detail ? { detail } : {}), ...(callId ? { callId } : {}) };
+    // Each step in a connected service has its own row, also when it is the same step once more.
     const known = this.activity.some(
-      (a) => a.kind === kind && a.outcome === outcome && a.detail === entry.detail,
+      (a) => a.kind === kind && a.outcome === outcome && a.detail === entry.detail && a.callId === callId,
     );
     if (known) return null;
     this.activity.push(entry);

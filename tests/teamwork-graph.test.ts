@@ -130,6 +130,32 @@ describe('runInDependencyOrder', () => {
     release();
     await all;
   });
+
+  it('waits longer by the time that the jobs before it waited for the owner', async () => {
+    const started: number[] = [];
+    const began = Date.now();
+    let release = () => {};
+    let heldMs: number | null = null;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const all = runInDependencyOrder({
+      inputs: [[], [0], [1]],
+      waitLimitMs: 150,
+      // The first job waits for the owner from its start on, until it is told otherwise.
+      ownerMs: (i) => (i === 0 ? (heldMs ?? Date.now() - began) : 0),
+      run: async (i) => {
+        started.push(i);
+        if (i === 0) await slow;
+      },
+    });
+    await wait(500);
+    expect(started).toEqual([0]);
+    // The owner has answered. From here on the job takes too long by itself.
+    heldMs = Date.now() - began;
+    await wait(500);
+    expect([...started].sort()).toEqual([0, 1, 2]);
+    release();
+    await all;
+  });
 });
 
 describe('fitTexts', () => {

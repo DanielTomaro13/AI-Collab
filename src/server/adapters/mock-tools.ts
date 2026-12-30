@@ -21,12 +21,11 @@ async function ask({ port, key }: { port: number; key: string }, method: string,
 
 /** Calls the tools that the question names, one after the other, and gives back what came of each. */
 export async function useWishedTools(req: AdapterTurnRequest): Promise<string[]> {
-  const wishes = req.gateway ? [...currentRequest(req.prompt).matchAll(WISH)] : [];
-  if (!req.gateway || wishes.length === 0) return [];
+  if (!req.gateway) return [];
   await ask(req.gateway, 'initialize', '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mock","version":"1"}}', req.signal);
   await ask(req.gateway, 'tools/list', '{}', req.signal);
   const answers: string[] = [];
-  for (const [, name = '', args = '{}'] of wishes) {
+  for (const [, name = '', args = '{}'] of currentRequest(req.prompt).matchAll(WISH)) {
     answers.push(await ask(req.gateway, 'tools/call', `{"name":"${name}","arguments":${args}}`, req.signal));
   }
   return answers;
