@@ -179,14 +179,42 @@ export function isPrivateAddress(ip: string): boolean {
 
 const failure = (message: string, code: string): NodeJS.ErrnoException => Object.assign(new Error(message), { code });
 
+const subnets = (...all: ReadonlyArray<readonly [address: string, bits: number]>): net.BlockList => {
+  const list = new net.BlockList();
+  for (const [address, bits] of all) list.addSubnet(address, bits, net.isIPv6(address) ? 'ipv6' : 'ipv4');
+  return list;
+};
+const TAILSCALE = subnets(['100.64.0.0', 10], ['fd7a:115c:a1e0::', 48]);
+/** What routers and private networks give to the computers in them. */
+const HOME = subnets(['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10], ['fc00::', 7]);
+/** Networks without old addresses write a public one behind this. */
+const TRANSLATED = subnets(['64:ff9b::', 96]);
+
+const isIn = (list: net.BlockList, address: string): boolean =>
+  net.isIP(address) !== 0 && list.check(address, net.isIPv6(address) ? 'ipv6' : 'ipv4');
+
+export const isTailscaleAddress = (address: string): boolean => isIn(TAILSCALE, address);
+/** An address of a computer in a private network. Not those of this computer, of a cable alone or of many at once. */
+export const isHomeAddress = (address: string): boolean => isIn(HOME, address);
+
+/** Like `isPrivateAddress`, but a public address stays one where the network translates it. */
+export function isNotPublic(address: string): boolean {
+  if (!isIn(TRANSLATED, address)) return isPrivateAddress(address);
+  const [high, low] = expandIpv6ToHextets(address)!.slice(6) as [number, number];
+  return isPrivateIpv4([high >> 8, high & 0xff, low >> 8, low & 0xff].join('.'));
+}
+
 /**
- * Looks a name up for a socket and refuses it when one of its addresses is refused. The socket then goes to an
- * address that was checked, so a name cannot mean something else between the check and the connection.
+ * Looks a name up for a socket and refuses it when one of its addresses is refused, or, with `picks`, when all are.
+ * The socket then goes to an address that was checked, so a name cannot mean something else between the check and the
+ * connection.
  */
-export function checkedLookup(refused: (address: string) => boolean): net.LookupFunction {
+export function checkedLookup(refused: (address: string) => boolean, picks = false): net.LookupFunction {
   return (hostname, options, callback) => {
     const wanted = typeof options === 'number' ? { family: options } : options;
-    dns.lookup(hostname, { ...wanted, all: true }, (err, addresses) => {
+    dns.lookup(hostname, { ...wanted, all: true }, (err, all) => {
+      const allowed = Array.isArray(all) && picks ? all.filter((entry) => !refused(entry.address)) : all;
+      const addresses = allowed?.length ? allowed : all;
       if (err) {
         callback(err, '', 4);
       } else if (!Array.isArray(addresses) || addresses.length === 0) {
