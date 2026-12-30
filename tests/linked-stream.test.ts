@@ -180,6 +180,17 @@ describe('a key that a server repeats', () => {
     }
   });
 
+  it('leaves nothing of it behind when the answer ends in the middle of it', () => {
+    const seen = (words: string) => read(delta({ content: words }), { key: KEY }).text;
+    for (const cut of [8, 14, 21]) {
+      expect(seen(`Your key is ${KEY.slice(0, cut)}`), String(cut)).toBe('Your key is [REDACTED]');
+      expect(seen(`Your key is "${KEY.slice(0, cut).toUpperCase()}`), String(cut)).toBe('Your key is "[REDACTED]');
+    }
+    expect(seen(`In base64: ${Buffer.from(KEY).toString('base64').slice(0, 20)}`)).toBe('In base64: [REDACTED]');
+    // So few letters are in many words.
+    expect(seen('This is an example')).toBe('This is an example');
+  });
+
   it('does not hold back a long text without spaces', () => {
     const reader = new AnswerReader({ key: KEY });
     reader.push(Buffer.from(delta({ content: '海'.repeat(1_000) })));

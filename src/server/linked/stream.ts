@@ -196,6 +196,19 @@ class ThinkingInText {
   }
 }
 
+/** As much of a key at the end of a text is no coincidence any more. */
+const SHORTEST_BEGINNING = 8;
+
+/** An answer that ends in the middle of a key leaves the first part of it behind. */
+function withoutBegunKey(key: string, text: string): string {
+  const all = text.toLowerCase();
+  for (const form of [key, encodeURIComponent(key), Buffer.from(key).toString('base64')]) {
+    const begun = begunAtEnd(all, form.toLowerCase());
+    if (begun >= SHORTEST_BEGINNING) return `${text.slice(0, -begun)}[REDACTED]`;
+  }
+  return text;
+}
+
 /**
  * Takes a key out of a text that comes in pieces. No form of a key has a space in it, so the last word is held back
  * until it is complete.
@@ -216,7 +229,7 @@ class WithoutKey {
     while (!isEnd && end > least && /\S/.test(this.held[end - 1]!)) end -= 1;
     const text = this.held.slice(0, end);
     this.held = this.held.slice(end);
-    return text;
+    return isEnd ? withoutBegunKey(this.key, text) : text;
   }
 }
 
