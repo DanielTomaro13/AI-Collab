@@ -18,6 +18,8 @@ export function TaskLine({ task: view, onChange, onToast }: TaskLineProps) {
   const { rule, zone } = view.task;
   const isOff = view.state === 'off' && view.history.length > 0 && !isOver(view.task);
   const switchOn = async () => {
+    // What it may do in its connections stands in its sheet, and takes a yes there.
+    if (view.task.connections) return onChange();
     const now = await switchTo(view, true);
     if (isOff && now?.state === 'on') sayItIsOn(now, onToast);
   };

@@ -3,6 +3,8 @@ import { LIBRARY_LIMITS, withNote, type LibraryEntry } from '../../shared/librar
 import { needsFolder, needsWeb, nextTimes, SCHEDULE_LIMITS, type ScheduledTask, type TimeRule } from '../../shared/schedules.js';
 import { splitMentions } from '../../shared/mentions.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import { CONNECT_COMMAND } from './connections.js';
+import { wishName } from './library.js';
 import { shorten } from './saved-teams.js';
 
 const MORNING: TimeRule = { every: 'day', at: '07:00' };
@@ -92,7 +94,9 @@ export function ceilingOf(task: ScheduledTask, access: AccessOverview): RunCeili
 /** What the task needs and does not have. Shown all the time, because it holds up the buttons. */
 export function missingNeed(task: ScheduledTask): string | null {
   if (needsWeb(task) && !task.web) return 'It needs web search.';
-  return needsFolder(task) && task.projectId === null ? 'It needs a project folder.' : null;
+  if (needsFolder(task) && task.projectId === null) return 'It needs a project folder.';
+  const wish = task.connections ? undefined : task.needs.find((need) => need.startsWith('connection:'));
+  return wish ? `It needs ${wishName(wish)}. You connect it on your Mac, with ${CONNECT_COMMAND}, and choose it here.` : null;
 }
 
 /** What has to be typed or chosen before it can be saved, and the field where that is. */

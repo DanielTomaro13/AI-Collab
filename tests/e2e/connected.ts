@@ -27,13 +27,15 @@ export interface Phone {
   key: VirtualKey;
 }
 
-export async function startConnectedServer(): Promise<ConnectedServer> {
+/** `prepare`: what else was done on the Mac before the first device comes. */
+export async function startConnectedServer(prepare?: (on: { db: DbClient; tools: RawTool[]; url: string; dir: string }) => void): Promise<ConnectedServer> {
   const notebook = await startStandInService();
   const server = await startSecuredServer();
   const dataDir = path.join(server.dir, 'data');
   const db = new DbClient(path.join(dataDir, 'ai-collab.db'));
   const tools = notebook.tools.map(({ answer: _answer, ...tool }) => tool as RawTool);
   connect(db, { tools, url: notebook.url, atHome: true, rules: { search: 'free', fetch: 'free', create_page: 'ask' } });
+  prepare?.({ db, tools, url: notebook.url, dir: server.dir });
   db.close();
   const url = server.url.replace('127.0.0.1', 'localhost');
   return {

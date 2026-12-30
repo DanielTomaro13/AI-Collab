@@ -82,7 +82,7 @@ function UsedCall({ call }: { call: ToolCallView }) {
             </button>
           </p>
         ) : (
-          <Detail call={detail} />
+          <Detail call={detail} onLooked={load} />
         )}
       </div>
     </details>
@@ -97,14 +97,37 @@ function whoDecided({ askedAt, decidedBy, decidedOn, decidedAt, state, reason }:
   return state === 'done' ? `It ran at ${formatMoment(askedAt)}, without asking you.` : `Asked for at ${formatMoment(askedAt)}.`;
 }
 
+/** A scheduled task leaves out the same change until the owner knows whether it was made. */
+function Looked({ call, onLooked }: { call: ToolCallDetail; onLooked: () => void }) {
+  const [state, setState] = useState<'busy' | 'failed' | null>(null);
+  return (
+    <div className="used-call-looked">
+      <p>Until then the scheduled task leaves out the same step.</p>
+      <button
+        type="button"
+        className="btn-secondary"
+        disabled={state === 'busy'}
+        onClick={() => {
+          setState('busy');
+          void connectionsApi.looked(call.id).then(onLooked, () => setState('failed'));
+        }}
+      >
+        I have looked. It may do it again
+      </button>
+      {state === 'failed' && <p role="alert">That did not work. Try again.</p>}
+    </div>
+  );
+}
+
 /** Everything as plain text: what a service sends back could look like anything else otherwise. */
-function Detail({ call }: { call: ToolCallDetail }) {
+function Detail({ call, onLooked }: { call: ToolCallDetail; onLooked: () => void }) {
   const { connection, args, result, resultChars, words, reason } = call;
   const problem = reasonOf(call);
   return (
     <>
       <p>{whoDecided(call)}</p>
       {problem && reason !== 'said_no' && <p>{problem}</p>}
+      {call.holdsTask && <Looked call={call} onLooked={onLooked} />}
       {reason === 'said_no' && words && <p>You wrote: “{words}”</p>}
       {args.length > 0 && (
         <dl className="used-call-args">

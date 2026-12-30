@@ -536,3 +536,40 @@
     transition: none;
   }
 }
+
+/* ---- The yes to a scheduled task ----------------------------------------- */
+
+.task-yes h3,
+.task-yes h4,
+.task-yes p,
+.used-call-looked p {
+  margin: 0;
+}
+
+.task-yes h3:focus {
+  outline: none;
+}
+
+.task-yes-uses > li {
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.task-yes-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(15 * var(--px));
+  font-weight: 650;
+}
+
+.task-yes-name > svg {
+  flex-shrink: 0;
+}
+
+.used-call-looked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
