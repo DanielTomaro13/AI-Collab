@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { checking, finished, finishing, ideasFromOne, openWorkflow, stuck, type FakeWorkflow } from './workflow-fakes.js';
+import { beginning, betweenSteps, checking, finished, finishing, ideasFromOne, openWorkflow, stoppedAgain, stuck, type FakeWorkflow } from './workflow-fakes.js';
 
 const block = (page: Page) => page.getByRole('region', { name: 'Write, check, finish' });
 const steps = (page: Page) => block(page).locator('.workflow-step');
@@ -24,6 +24,38 @@ test.describe('The block of a workflow', () => {
 
     await block(page).getByRole('button', { name: 'Stop' }).click();
     expect(asked).toEqual([{ do: 'stop' }]);
+  });
+
+  test('leaves a note alone that is being written while a step ends, and takes it between two steps', async ({ page }) => {
+    const { asked, goTo } = await openWorkflow(page, checking());
+    const sent = page.waitForRequest((request) => request.url().includes('/interject'));
+    const note = page.getByRole('textbox', { name: 'Note for the agents' });
+    await note.fill('In a table, please');
+    await goTo(betweenSteps());
+    await expect(block(page).getByRole('status')).toHaveText('Step 3 of 3');
+    await expect(note).toHaveValue('In a table, please');
+    await page.getByRole('button', { name: 'Stop the answer' }).click();
+    await expect.poll(() => asked).toEqual([{ do: 'stop' }]);
+
+    await page.getByRole('button', { name: 'Send note' }).click();
+    const request = await sent;
+    expect(request.url()).toContain('/api/runs/part-2/interject');
+    expect(request.postDataJSON()).toMatchObject({ content: 'In a table, please' });
+    await goTo(finished());
+    await expect(page.getByRole('textbox', { name: 'Message prompt' })).toBeVisible();
+  });
+
+  test('has the box for notes from the start, and keeps a note until the first step can take it', async ({ page }) => {
+    const { goTo } = await openWorkflow(page, beginning());
+    await expect(block(page).getByRole('status')).toHaveText('Step 1 of 3');
+    const note = page.getByRole('textbox', { name: 'Note for the agents' });
+    await note.fill('In a table, please');
+    await page.getByRole('button', { name: 'Send note' }).click();
+    await expect(page.getByText('The first step begins in a moment. Send your note then.')).toBeVisible();
+    await expect(note).toHaveValue('In a table, please');
+    await goTo(checking());
+    await expect(block(page).getByRole('status')).toHaveText('Step 2 of 3');
+    await expect(note).toHaveValue('In a table, please');
   });
 
   test('has the finished text on top, and how it came about below', async ({ page }) => {
@@ -53,6 +85,13 @@ test.describe('The block of a workflow', () => {
     expect(asked).toEqual([{ do: 'from', part: 2, agent: 'antigravity' }, { do: 'from', part: 2 }, { do: 'stop' }]);
   });
 
+  test('shows the finished text from before when it was done again and stopped', async ({ page }) => {
+    await openWorkflow(page, stoppedAgain());
+    await expect(block(page).getByText('You stopped it at step 3 of 3. What is done stays.')).toBeVisible();
+    await expect(block(page).getByText('The finished text from before')).toBeVisible();
+    await expect(block(page).getByText('Please check')).toBeVisible();
+  });
+
   test('says who did not answer', async ({ page }) => {
     await openWorkflow(page, ideasFromOne());
     await expect(page.getByText('Collect: Only 1 of 2 answered here. Grok did not answer.')).toBeVisible();
@@ -61,7 +100,7 @@ test.describe('The block of a workflow', () => {
   for (const [width, height] of [[390, 844], [360, 640], [1280, 800]] as const) {
     test(`fits a screen of ${width} x ${height}, and every button is large enough`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      const moments: [FakeWorkflow, string][] = [[checking(), 'Step 2 of 3'], [stuck(), ''], [finished(), 'Ready']];
+      const moments: [FakeWorkflow, string][] = [[checking(), 'Step 2 of 3'], [stuck(), ''], [stoppedAgain(), ''], [finished(), 'Ready']];
       const { goTo } = await openWorkflow(page, checking());
       for (const [moment, words] of moments) {
         await goTo(moment);

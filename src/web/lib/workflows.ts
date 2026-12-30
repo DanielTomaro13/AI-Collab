@@ -105,24 +105,27 @@ export function describeProblem({ code, agent, untilMs }: WorkflowProblem): stri
 
 /** Why there is no finished text, or null when there is one or there will be. */
 export function describeEnd(view: WorkflowView): string | null {
-  const { state, steps, problem, nextAgent } = view;
+  const { state, steps, problem, nextAgent, earlier = [] } = view;
   if (state === 'working' || state === 'done') return null;
   const [now, of] = [stepNow(view), steps.length];
-  if (state === 'stopped') return of > 1 ? `You stopped it at step ${now} of ${of}. What is done stays.` : 'You stopped it.';
   const why = !problem
     ? 'It did not get to the end.'
     : problem.code === 'agent_failed' && problem.agent && nextAgent
       ? didNotAnswer(problem.agent)
       : describeProblem(problem);
-  return of > 1 ? sayStuck(now, of, why) : why;
+  if (of === 1) return state === 'stopped' ? 'You stopped it.' : why;
+  const words = state === 'stopped' ? `You stopped it at step ${now} of ${of}.` : sayStuck(now, of, why);
+  const isAnyDone = earlier.length > 0 || steps.some((step) => step.state === 'done');
+  return isAnyDone ? `${words} What is done stays.` : words;
 }
 
 /** What the owner has to know about a step that went on all the same. */
 export function describeGaps({ state, seats, shortened = [] }: WorkflowViewStep): string[] {
   const failed = seats.filter(({ problem }) => problem);
-  const whys = failed.map(({ agent, problem }) =>
-    problem === 'agent_failed' ? didNotAnswer(agent) : describeProblem({ code: problem!, agent }),
-  );
+  const whys = failed.map(({ agent, problem }) => {
+    if (problem === 'agent_failed') return didNotAnswer(agent);
+    return problem === 'stopped' ? `You stopped ${AGENT_META[agent].name}.` : describeProblem({ code: problem!, agent });
+  });
   return [
     ...(state === 'done' && failed.length > 0
       ? [sayFewer(seats.length - failed.length, seats.length, [...new Set(whys)].join(' '))]

@@ -254,7 +254,7 @@ const TurnBlock = memo(function TurnBlock({
             answers={turn.messages}
             providers={providers}
             busy={busy}
-            onChange={onChangeMessage}
+            onChange={(message) => onChangeMessage(message, turn.run)}
             onAsk={onAskOther}
             onRepeat={onRepeat}
             onToast={onToast}
