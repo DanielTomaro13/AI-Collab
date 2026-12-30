@@ -289,6 +289,30 @@ test.describe('what came, and what did not', () => {
     await expect(headings(page)).toHaveCount(2);
   });
 
+  test('says of a result only when it came itself, and not of the try before it', async ({ page }) => {
+    await fakeSchedules(page, []);
+    const again = line(0, { startedAt: morning(0) + 142 * 60_000 });
+    await openTask(page, fakeTask({ history: [again] }), [], [{ ...again, runId: 'first-try', startedAt: morning(0) + 60_000 }]);
+    await expect(headings(page)).toHaveCount(2);
+    await expect(headings(page).first()).toHaveText(/, 6:50(\sAM)?$/);
+    await expect(headings(page).last()).toContainText('ran at 9:12');
+  });
+
+  test('is one line when there was nothing new, and opens with a tap', async ({ page }) => {
+    await fakeSchedules(page, []);
+    await openTask(page, fakeTask({ history: [line(0, { state: 'nothing_new' }), line(1)] }));
+    await expect(headings(page).last()).toContainText(/, 6:50.* · nothing new$/);
+    await expect(page.getByText('NOTHING NEW', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Different next time…' })).toBeVisible();
+    const row = headings(page).last().getByRole('button');
+    const left = (heading: Locator) => heading.locator('svg').first().evaluate((icon) => icon.getBoundingClientRect().left);
+    expect(await left(headings(page).last())).toBe(await left(headings(page).first()));
+    await expectFits(page, headings(page).last());
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('NOTHING NEW', { exact: true })).toBeVisible();
+  });
+
   test('is not offered twice when it did not work', async ({ page }) => {
     await fakeSchedules(page, []);
     const failed = line(0, { state: 'failed', why: 'agent_failed' });

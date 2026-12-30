@@ -1,11 +1,11 @@
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
+import type { RunCeiling } from '../../shared/access.js';
 import {
   TOOL_LIMITS, type AnswerResult, type ConnectionCode, type ConnectionsOverview, type OwnerAct, type OwnerProof, type TaskYes, type ToolRule,
 } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ErrorCode } from '../../shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
-import type { RunCeiling } from '../../shared/access.js';
 import { ceilingDigest } from '../connections/digest.js';
 import { plainName } from '../connections/results.js';
 import { ConnectionStore, isOpen, toolKey } from '../connections/store.js';

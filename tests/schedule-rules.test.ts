@@ -63,6 +63,36 @@ describe('before a task starts', () => {
     expect(mac.view(id).state).toBe('on');
   });
 
+  it('it comes after the limit when everybody finds out about theirs only when asked', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    const until = Date.parse('2027-01-04T09:52:00Z');
+    const isAtLimit = { ready: false, circuitState: 'open_quota' as const, resetsAtMs: until };
+    const pairs = [['grok', 'codex'], ['claude', 'antigravity']] as const;
+    // Each time one agent is asked and then another, and both find out.
+    mac.reply = () => {
+      const pair = pairs[mac.plans.length - 1];
+      if (!pair) return { text: 'Rain until noon.' };
+      for (const agent of pair) mac.health[agent] = isAtLimit;
+      return { state: 'gaps', why: 'limit', asked: 2 };
+    };
+    await mac.until('2027-01-04 09:51');
+    expect(mac.plans).toHaveLength(2);
+    expect(mac.view(id).history).toMatchObject([{ state: 'waiting', why: 'limit', about: { until } }]);
+    for (const agent of pairs.flat()) delete mac.health[agent];
+    await mac.pass(5 * MINUTE);
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 ready limit']);
+  });
+
+  it('it does not ask for ever when nobody says how long the limit lasts', async () => {
+    const mac = new FakeMac();
+    const id = mac.add({ usefulMinutes: 1080 });
+    mac.reply = () => ({ state: 'gaps', why: 'limit' });
+    await mac.until('2027-01-04 12:00');
+    expect(mac.plans).toHaveLength(4);
+    expect(mac.view(id)).toMatchObject({ state: 'on', history: [{ state: 'missed', why: 'limit' }] });
+  });
+
   it('it leaves the last of a plan for the owner, unless they want it anyway', async () => {
     const mac = new FakeMac();
     const id = mac.add({ who: ['claude'] });
@@ -309,6 +339,18 @@ describe('a result', () => {
     expect(news()).toMatchObject([{ state: 'missed', why: 'asleep' }]);
     mac.scheduler.seen(id);
     expect(news()).toEqual([]);
+  });
+
+  it('can be done once more after it did not work, and that is not why it came late', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    mac.reply = () => ({ state: 'gaps', why: 'agent_failed' });
+    await mac.until('2027-01-04 08:00');
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 failed agent_failed']);
+    mac.reply = () => ({ text: 'Rain until noon.' });
+    await mac.scheduler.doNow(id, { id: 'tap-again', dueAt: mac.view(id).history[0]!.dueAt }, PHONE);
+    await mac.pass(3 * MINUTE);
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 ready']);
   });
 
   it('can be made up for after it was missed', async () => {

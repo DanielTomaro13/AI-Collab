@@ -74,6 +74,8 @@ export class OwnerActs {
     this.store.putLine({
       ...line,
       state: 'waiting',
+      // What went wrong before is no reason why it comes later
+      why: line.state === 'failed' ? null : line.why,
       byHand: true,
       tapId,
       askedBy: device.sessionId,
@@ -102,9 +104,9 @@ export class OwnerActs {
   /** They stay on, so that a task which was paused before does not go on with the others. */
   pauseAll(): void {
     this.store.pauseAll(true);
-    for (const stored of this.store.tasks().filter(({ state }) => state === 'on')) {
+    for (const stored of this.store.tasks()) {
       this.dropWaiting(stored.id, { why: 'paused_by_you' });
-      this.store.putTask({ ...stored, nextDueAt: null });
+      if (stored.state === 'on') this.store.putTask({ ...stored, nextDueAt: null });
     }
   }
 
@@ -268,9 +270,10 @@ export class OwnerActs {
   /** What waited does not run any more. What it waited for stays the reason, where there was one. */
   private dropWaiting(taskId: string, { why, about }: Hold): void {
     const finishedAt = this.deps.clock.now();
-    // Whoever pauses it knows that it does not run.
-    const seenAt = why === 'paused_by_you' ? finishedAt : null;
-    for (const line of this.store.lines(taskId).filter(({ state, byHand }) => state === 'waiting' && !byHand)) {
+    // Whoever pauses it means what they asked for themselves as well, and knows that it does not run.
+    const isOwner = why === 'paused_by_you';
+    const seenAt = isOwner ? finishedAt : null;
+    for (const line of this.store.lines(taskId).filter(({ state, byHand }) => state === 'waiting' && (isOwner || !byHand))) {
       const reason = line.why ? { why: line.why, about: line.about } : { why, about: about ?? null };
       this.store.putLine({ ...line, ...reason, state: 'missed', finishedAt, seenAt });
     }
