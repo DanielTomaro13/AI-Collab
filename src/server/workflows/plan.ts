@@ -3,7 +3,8 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryEntry, LibraryItem } from '../../shared/library.js';
 import { linkedOnes } from '../../shared/linked.js';
 import { describeNotReady, whyNotReady } from '../../shared/readiness.js';
-import { PROVIDER_IDS, entriesOf, type LinkedId, type ProviderId, type ThreadRecord } from '../../shared/types.js';
+import { PROVIDER_IDS, entriesOf, isBuiltIn, type LinkedId, type ProviderId, type ThreadRecord } from '../../shared/types.js';
+import { nameAgents } from '../../shared/wording.js';
 import { castWorkflow, tooFewAgents, type WorkflowStep } from '../../shared/workflows.js';
 import { snapshotRunAccess } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -58,8 +59,8 @@ export async function planWorkflow(
 
 /**
  * Whoever is ready of those that were shown. When none of the four among them is any more, whoever else is without
- * costing money, but no linked AI where the web, a folder or a connection is needed. Nobody takes the place of a linked
- * AI that way.
+ * costing money. Nobody takes the place of a linked AI that way. Where the web, a folder or a connection is needed, no
+ * linked AI takes part, unless a step names it.
  */
 async function readyFor(
   adapters: AdapterRegistryLike,
@@ -68,9 +69,10 @@ async function readyFor(
   hasPictures: boolean,
 ): Promise<ProviderId[]> {
   const named = namedIn(steps);
+  const isFree = needs.length === 0;
   const canDo = ({ id, health }: RoutableProvider): boolean =>
     !hasPictures || providerCanReceiveImages(health, adapters, !adapters.costsMoney(id));
-  const ready = await listRoutableProviders(adapters, null, [...shown, ...named], needs.length > 0 ? undefined : 'stand-in', canDo);
+  const ready = await listRoutableProviders(adapters, null, [...shown, ...named], isFree ? 'stand-in' : undefined, canDo);
   const able = ready.filter(canDo).map(({ id }) => id);
   const missing = named.filter((id) => !able.includes(id));
   if (missing.length > 0) throw await notReadyError(adapters, missing);
@@ -82,11 +84,21 @@ async function readyFor(
       retryable: false,
     });
   }
+  const mayTakePart = (agent: ProviderId): boolean => isFree || isBuiltIn(agent) || named.includes(agent);
   const inOrder = [...new Set([...shown, ...named])].filter((agent) => able.includes(agent));
-  if (inOrder.length > 0) return inOrder;
+  if (inOrder.some(mayTakePart)) return inOrder.filter(mayTakePart);
+  if (inOrder.length > 0) throw needsMoreError(linkedOnes(inOrder));
   if (linkedOnes(shown).length > 0) throw await notReadyError(adapters, linkedOnes(shown));
   return able.filter((agent) => !adapters.costsMoney(agent));
 }
+
+const needsMoreError = (agents: readonly LinkedId[]): AppError =>
+  new AppError({
+    code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+    message: `${nameAgents(agents)} cannot search the web, open files or use connections, and this workflow needs that. Nobody was asked.`,
+    status: 422,
+    problem: 'nobody_ready',
+  });
 
 async function notReadyError(adapters: AdapterRegistryLike, agents: readonly LinkedId[]): Promise<AppError> {
   const words = agents.map(async (agent) => {
