@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildScrubbedEnv } from '../src/server/adapters/process-runner.js';
@@ -549,9 +550,15 @@ describe('a program that runs', { timeout: 30_000 }, () => {
       message: expect.stringMatching(/^Demo did not start: .*Error: There is no database in here$/),
     });
     variables = { DEMO_KEY: `first line of a long key\n${'Ab1+'.repeat(400)}` };
+    const pauses = monitorEventLoopDelay({ resolution: 10 });
+    pauses.enable();
     await expect(openProgram(connection({ args: ['--quotes'], variables: ['DEMO_KEY'] }), NEVER, deps)).rejects.toMatchObject({
       message: 'Demo did not start: …',
     });
+    // A pause is noted at its end.
+    await sleep(50);
+    pauses.disable();
+    expect(pauses.max / 1e6, 'milliseconds in which the app did nothing else').toBeLessThan(1_000);
     starts.length = 1;
     variables = {};
     await expect(openProgram(connection({ variables: ['DEMO_KEY'] }), NEVER, deps)).rejects.toMatchObject({ kind: 'sign_in' });
