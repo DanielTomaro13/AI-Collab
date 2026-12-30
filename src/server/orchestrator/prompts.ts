@@ -1173,13 +1173,14 @@ export interface ExtractedVerdict<T> {
  * and removes every trailer block from the display text. A block that cannot be read or
  * validated is removed as well, with `verdict: null`. Without a usable tagged block, the
  * last JSON object elsewhere in the reply that has the required fields is accepted. NEVER
- * throws. `aliases`: what the linked AIs of the run are called.
+ * throws. `aliases`: what the linked AIs of the run are called. `writer`: who wrote the reply.
  */
 export function extractFencedTrailer<T>(
   rawText: string,
   languageTag: string,
   schema: z.ZodType<T>,
   aliases?: AgentAliases,
+  writer?: ProviderId,
 ): ExtractedVerdict<T> {
   const blocks = findTrailerBlocks(rawText);
   const cleanText = removeSpans(rawText, blocks);
@@ -1191,13 +1192,14 @@ export function extractFencedTrailer<T>(
     const verdict = normalizeTrailer(block.value, schema, {
       deriveMissing: block.tag === languageTag.toLowerCase(),
       aliases,
+      writer,
     });
     if (verdict) return { cleanText, verdict, rawJson: block.rawJson };
   }
 
   for (const object of findLooseObjects(cleanText).reverse()) {
     if (!hasExactRequiredFields(object.value, schema)) continue;
-    const verdict = normalizeTrailer(object.value, schema, { deriveMissing: false, aliases });
+    const verdict = normalizeTrailer(object.value, schema, { deriveMissing: false, aliases, writer });
     if (verdict) {
       return { cleanText: removeSpans(cleanText, [object]), verdict, rawJson: object.rawJson };
     }
@@ -1210,8 +1212,9 @@ export function extractVerdictTrailer<T>(
   rawText: string,
   schema: z.ZodType<T>,
   aliases?: AgentAliases,
+  writer?: ProviderId,
 ): ExtractedVerdict<T> {
-  return extractFencedTrailer(rawText, 'ai-collab-verdict', schema, aliases);
+  return extractFencedTrailer(rawText, 'ai-collab-verdict', schema, aliases, writer);
 }
 
 /** Removes every trailer block from text that is shown without being parsed. */

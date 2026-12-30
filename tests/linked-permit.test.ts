@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DbClient } from '../src/server/db/client.js';
 import { openLink } from '../src/server/linked/link.js';
-import { permitsOf, readKey, scrubKey, type Permits } from '../src/server/linked/permit.js';
+import { holdsKey, permitsOf, readKey, scrubKey, type Permits } from '../src/server/linked/permit.js';
 import type { Permit } from '../src/server/linked/types.js';
 import type { LinkedId } from '../src/shared/types.js';
 import { CLOUD, addLinked, removeLinked } from './linked-harness.js';
@@ -102,7 +102,13 @@ describe('a key', () => {
       expect(text, form).toMatch(/^Wrong key \[REDACTED\]=*, try again$/);
     }
     expect(scrubKey({ ...HOME, key: 'none' }, 'There is none.')).toBe('There is none.');
+    expect(scrubKey({ ...HOME, key: 'my-kitchen' }, 'Wrong key my-kitchen.')).toBe('Wrong key [REDACTED].');
     expect(scrubKey(HOME, 'As it was.')).toBe('As it was.');
+  });
+
+  it('is found in a name, unless it is a word that programs take for one', () => {
+    expect(holdsKey({ key: 'lm-studio' }, 'lm-studio-community/small:8b')).toBe(false);
+    for (const key of ['kitchen-42', 'kWjQhzBtrX', 'example-key-of-the-shed']) expect(holdsKey({ key }, `my-${key}`), key).toBe(true);
   });
 });
 

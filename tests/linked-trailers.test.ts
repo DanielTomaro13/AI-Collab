@@ -82,6 +82,18 @@ describe('an example that is only repeated', () => {
     const text = '```ai-collab-review\n{"criticalGap":true,"gaps":["s2: ...","s2: The price is missing..."]}\n```';
     expect(extractFencedTrailer(text, 'ai-collab-review', TeamReviewSchema).verdict?.gaps).toEqual(['s2: The price is missing...']);
   });
+
+  it('is nothing that one of the four does', () => {
+    const gaps = '```ai-collab-review\n{"criticalGap":true,"gaps":["s2: ..."]}\n```';
+    const review = (writer: ProviderId) => extractFencedTrailer(gaps, 'ai-collab-review', TeamReviewSchema, aliases, writer).verdict?.gaps;
+    expect([review('claude'), review(HOME.id)]).toEqual([['s2: ...'], []]);
+    const notes = '```ai-collab-notes\n{"decisions":["Dots: ..."]}\n```';
+    const decided = (writer: ProviderId) => extractTeamNotes(notes, aliases, writer).notes?.decisions;
+    expect([decided('grok'), decided(HOME.id)]).toEqual([['Dots: ...'], undefined]);
+    const solo = '```ai-collab-plan\n{"goal":"...","execution":"solo","soloAgent":"claude","needsRevisionRound":false,"successCriteria":[],"subtasks":[],"sharedArtifactOutline":[]}\n```';
+    const goal = (writer: ProviderId) => extractFencedTrailer(solo, 'ai-collab-plan', TeamPlanSchema, aliases, writer).verdict?.goal;
+    expect([goal('codex'), goal(HOME.id)]).toEqual(['...', 'One good answer']);
+  });
 });
 
 describe('a linked AI in a text', () => {

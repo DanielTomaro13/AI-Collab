@@ -78,6 +78,7 @@ import { plainName } from '../connections/results.js';
 import { NO_CONNECTIONS, type Connections, type TurnGateway } from '../connections/types.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
+import { withoutZero } from '../adapters/reply-checks.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { withoutAutoApi } from '../adapters/without-auto-api.js';
 import { attachmentInfo, picturesAmong } from '../attachments.js';
@@ -351,10 +352,22 @@ const wroteNoPart = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boole
 /** Nothing but a plan for a team: the one that came with the question, or one of its own. */
 function isOnlyPlan(prompt: string, written: string): boolean {
   const words = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const text = words(written.replace(/^\s*```.*$/gm, ''));
-  if (!text.startsWith('{') || !text.endsWith('}')) return false;
+  const text = words(written.replace(/^[ \t]*```.*$/gm, ''));
+  if (!text.startsWith('{') || !text.endsWith('}') || text.length < 5) return false;
+  const given = [...prompt.matchAll(/<work_plan nonce="[^"]*">([^]*?)<\/work_plan>/g)].map(([, plan]) => words(plan!));
   // The second name is one of ours. Whoever was asked for a plan as JSON has no reason to use it.
-  return words(prompt).includes(text) || (/"subtasks" ?: ?\[/.test(text) && /"needsRevisionRound" ?:/.test(text));
+  return given.some((plan) => plan.includes(text)) || (/"subtasks" ?: ?\[/.test(text) && /"needsRevisionRound" ?:/.test(text));
+}
+
+/** What a small model sent in place of its part: the example of the notes, its task, or the plan of the team. */
+function sentInstead(written: string, prompt: string, part: { title: string; instructions: string; role: string }): string | null {
+  // Lines that only part a text, and signs that nobody sees.
+  if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(written.replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,}|#{1,6})[ \t]*$/gm, ''))) return 'sent its notes';
+  if (isOnlyPlan(prompt, written)) return 'repeated its task';
+  // A title by itself can be the work, for example a greeting. Its instructions are none.
+  if (!part.instructions || !written.includes(part.instructions)) return null;
+  const own = [part.instructions, part.title, `Role: ${part.role}`].reduce((left, given) => left.replaceAll(given, ''), written);
+  return /[^\s*_#:.-]/.test(own) ? null : 'repeated its task';
 }
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
@@ -4966,7 +4979,7 @@ export class OrchestrationEngine {
           tracer: handle.tracer,
           verdictSchema: undefined,
         });
-        const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema);
+        const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema, undefined, agentId);
         if (outcome.ok && extracted.verdict) {
           handle.copy.recordReview(agentId, outcome.whole ?? [], extracted.verdict);
         }
@@ -5089,6 +5102,7 @@ export class OrchestrationEngine {
       'ai-collab-plan',
       TeamPlanSchema,
       aliasesOf(participants),
+      planOutcome?.agentId,
     );
     let plan: TeamPlan =
       extractedPlan.verdict ??
@@ -6363,6 +6377,8 @@ export class OrchestrationEngine {
                 ...(turn?.rules ? { changeRules: turn.rules } : {}),
               };
             }
+            // What an earlier round has cost is gone for this one.
+            spendSoFar?.close(bill.paidUsd);
             const baseRequest: AdapterTurnRequest = {
               runId: opts.runId,
               threadId: opts.threadId,
@@ -6374,7 +6390,7 @@ export class OrchestrationEngine {
               quality: opts.quality,
               attachments: opts.attachments,
               maxOutputTokens: this.config.maxOutputTokens,
-              maxBudgetUsd: isLinked ? this.budgetLeft(opts.handle) : this.config.maxRunCostUsd,
+              maxBudgetUsd: isLinked ? this.budgetLeft((opts.handle?.runCostUsd ?? 0) + (bill.paidUsd ?? 0)) : this.config.maxRunCostUsd,
               wallTimeoutMs,
               stallTimeoutMs: this.config.stallTimeoutMs,
               signal: msgController.signal,
@@ -6427,7 +6443,7 @@ export class OrchestrationEngine {
             const request: AdapterTurnRequest = { ...hookRes.context.request, ...(tools ? { gateway: tools } : {}) };
             // What a hook has written cannot be built again.
             if (request.prompt !== baseRequest.prompt || request.systemPrompt !== systemPrompt) delete request.shorter;
-            for await (const ev of this.adapters.streamTurn({
+            for await (const told of this.adapters.streamTurn({
               request,
               messageId: opts.message.id,
               forceApiFallback: overApi,
@@ -6444,6 +6460,7 @@ export class OrchestrationEngine {
                 return !outOfDate;
               },
             })) {
+              const ev = withoutZero(told);
               bill.add(ev);
               if (ev.type === 'usage') spendSoFar?.add(bill.paidUsd);
               if (ev.type === 'init') {
@@ -6562,7 +6579,7 @@ export class OrchestrationEngine {
           changesKept = result.changed.length > 0;
           recorder?.addChanges(result.activity);
           // An answer of nothing but blocks has no words of its own.
-          if (!(hidesTrailers ? extractTeamNotes(stripTrailerBlocks(content)).cleanText : content).trim()) {
+          if (!(hidesTrailers ? extractTeamNotes(stripTrailerBlocks(content), undefined, opts.agentId).cleanText : content).trim()) {
             content = [describeResult(result), content.trim()].filter(Boolean).join('\n\n');
           }
           if (!content) {
@@ -6702,7 +6719,7 @@ export class OrchestrationEngine {
     }
 
     if (succeeded && !errorCode && FINAL_ANSWER_KINDS.has(opts.message.kind)) {
-      const { cleanText } = extractVerdictTrailer(content, SynthesisVerdictSchema);
+      const { cleanText } = extractVerdictTrailer(content, SynthesisVerdictSchema, undefined, opts.agentId);
       if (cleanText.trim().length === 0) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
         errorMessage = `${agentName(opts.agentId)} sent its verdict without writing an answer.`;
@@ -6710,14 +6727,11 @@ export class OrchestrationEngine {
       }
     }
     if (succeeded && !errorCode && isLinked && PART_KINDS.has(opts.message.kind)) {
-      const written = extractTeamNotes(displayText).cleanText;
       const { title = '', instructions = '' } = opts.part ?? {};
-      const task = [title, instructions, `Role: ${opts.message.stepRoleLabel}`];
-      const own = task.reduce((left, given) => left.replaceAll(given, ''), written);
-      // A small model can take the example of the notes, its task, or the plan of the team for the work itself.
-      if (!/[^\s*_#:.-]/.test(own) || isOnlyPlan(opts.prompt, written)) {
+      const part = { title, instructions, role: opts.message.stepRoleLabel ?? '' };
+      const instead = sentInstead(extractTeamNotes(displayText).cleanText, opts.prompt, part);
+      if (instead) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
-        const instead = written.trim() ? 'repeated its task' : 'sent its notes';
         errorMessage = `${agentName(opts.agentId)} ${instead} without writing its part.`;
         retryable = true;
       }
@@ -6731,7 +6745,7 @@ export class OrchestrationEngine {
       const aliases = aliasesOf(entriesOf(readRunLinked(this.repo.getRun(opts.runId))).map(([id]) => id));
 
       if (opts.verdictSchema) {
-        const extracted = extractVerdictTrailer(content, opts.verdictSchema, aliases);
+        const extracted = extractVerdictTrailer(content, opts.verdictSchema, aliases, opts.agentId);
         cleanText = opts.completeAnswer?.(extracted.cleanText) ?? extracted.cleanText;
         parsedVerdict =
           extracted.verdict && opts.transformVerdict
@@ -6741,19 +6755,22 @@ export class OrchestrationEngine {
         if (opts.message.kind === 'critique' && missed.has('texts')) parsedVerdict = null;
         trailer = parsedVerdict;
       } else if (opts.message.kind === 'subtask') {
-        ({ cleanText, notes: trailer } = extractTeamNotes(content, aliases));
+        ({ cleanText, notes: trailer } = extractTeamNotes(content, aliases, opts.agentId));
       } else if (opts.message.kind === 'team_plan') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(
           content,
           'ai-collab-plan',
           TeamPlanSchema,
           aliases,
+          opts.agentId,
         ));
       } else if (opts.message.kind === 'team_review') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(
           content,
           'ai-collab-review',
           TeamReviewSchema,
+          undefined,
+          opts.agentId,
         ));
       }
 
@@ -6923,11 +6940,11 @@ export class OrchestrationEngine {
     this.repo.updateRunAgents(run.id, run.selectedAgents, { ...run.configSnapshot, linked });
   }
 
-  /** What a linked AI may still cost now, by the limits for one run and for the day. Undefined: there is none. */
-  private budgetLeft(handle: ActiveRunHandle | undefined): number | undefined {
+  /** What a linked AI may still cost in a run that has cost `runUsd`, by the limits for a run and for the day. Undefined: there is none. */
+  private budgetLeft(runUsd: number): number | undefined {
     const { maxRunCostUsd, maxDailyCostUsd } = this.config;
     const left = [
-      ...(maxRunCostUsd > 0 ? [maxRunCostUsd - (handle?.runCostUsd ?? 0)] : []),
+      ...(maxRunCostUsd > 0 ? [maxRunCostUsd - runUsd] : []),
       ...(maxDailyCostUsd > 0 ? [maxDailyCostUsd - this.repo.getDailySpend().costUsd] : []),
     ];
     return left.length > 0 ? Math.max(0, Math.min(...left)) : undefined;
@@ -8687,7 +8704,8 @@ export class OrchestrationEngine {
     let overApi = false;
     let outputTokens = 0;
     const neverPaid = Boolean(routeDecision?.insteadOf || readExtras(this.repo.getRun(request.runId))?.neverPaid);
-    for await (const ev of this.adapters.streamTurn({ request, neverPaid, noAutoApi })) {
+    for await (const told of this.adapters.streamTurn({ request, neverPaid, noAutoApi })) {
+      const ev = withoutZero(told);
       bill.add(ev);
       if (ev.type === 'init') {
         overApi = ev.transport === 'api';

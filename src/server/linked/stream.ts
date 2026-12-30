@@ -1,6 +1,7 @@
-import { asRead } from '../connections/as-read.js';
-import { TAKEN } from '../connections/keys.js';
-import { scrubKey } from './permit.js';
+import { begunAtEnd } from '../connections/as-read.js';
+import { TAKEN, type KeyFinder } from '../connections/keys.js';
+import { AsWritten } from './marks.js';
+import { finderFor } from './permit.js';
 
 type Json = Record<string, unknown>;
 
@@ -120,18 +121,30 @@ export function errorIn(body: unknown): string | null {
 const OPENS = '<think>';
 const CLOSES = '</think>';
 
-/** How many signs at the end of a text may be the beginning of `mark`. */
-function begunAtEnd(text: string, mark: string): number {
-  for (let length = Math.min(mark.length - 1, text.length); length > 0; length -= 1) {
-    if (mark.startsWith(text.slice(-length))) return length;
-  }
-  return 0;
-}
+const FENCE = /^[ \t]*```/;
+/** So much of both ends of a long line is enough to know what stands in it. */
+const LINE_END = 60;
 
-/** Whether somebody writes about the mark at this place and does not use it. */
-function isQuoted(text: string, at: number): boolean {
-  const before = text.slice(0, at);
-  return /[`'"]$/.test(before) || (before.match(/^\s*```/gm)?.length ?? 0) % 2 === 1;
+/** Whether somebody who writes a mark behind this text writes about it and does not use it. */
+class Mentions {
+  /** The line that is not complete yet. */
+  private line = '';
+  private isInCode = false;
+  /** Both marks in the middle of a sentence. */
+  private hasNamed = false;
+
+  add(text: string): void {
+    const lines = (this.line + text).split('\n');
+    this.hasNamed ||= lines.some((line) => line.slice(0, Math.max(0, line.indexOf(OPENS))).trim() !== '');
+    this.line = lines.pop()!;
+    for (const line of lines) if (FENCE.test(line)) this.isInCode = !this.isInCode;
+    if (this.line.length > 2 * LINE_END) this.line = `${this.line.slice(0, LINE_END)}${this.line.slice(-LINE_END)}`;
+  }
+
+  get isOne(): boolean {
+    if (/[`'"]$/.test(this.line) || this.isInCode !== FENCE.test(this.line)) return true;
+    return this.hasNamed && this.line.trim() !== '';
+  }
 }
 
 /** Parts thinking from the answer where a server leaves both in one text, however the text is cut into pieces. */
@@ -139,8 +152,8 @@ class ThinkingInText {
   private at: 'start' | 'inside' | 'behind' | 'text' = 'start';
   /** Not handed on yet, because a mark may have begun in it. */
   private held = '';
-  /** The text so far while a mark can still turn it into thinking. */
-  private sofar: string | null = '';
+  /** While a mark can still turn the text so far into thinking. */
+  private sofar: Mentions | null = new Mentions();
 
   /** `isBefore`: all text that came before this part was thinking. */
   push(more: string, isEnd = false): Array<AnswerPart & { isBefore?: true }> {
@@ -177,8 +190,8 @@ class ThinkingInText {
         const end = this.held.indexOf(CLOSES);
         const chars = end >= 0 ? end : this.held.length - (isEnd ? 0 : begunAtEnd(this.held, CLOSES));
         const text = take(chars);
-        this.sofar += text;
-        if (end >= 0 && !isQuoted(this.sofar, this.sofar.length)) {
+        this.sofar.add(text);
+        if (end >= 0 && !this.sofar.isOne) {
           parts.push({ kind: 'thinking', text, isBefore: true });
           take(CLOSES.length);
           this.at = 'behind';
@@ -187,7 +200,7 @@ class ThinkingInText {
         parts.push({ kind: 'text', text });
         if (end < 0) return parts;
         const mark = take(CLOSES.length);
-        this.sofar += mark;
+        this.sofar.add(mark);
         parts.push({ kind: 'text', text: mark });
       }
     }
@@ -203,47 +216,26 @@ class ThinkingInText {
 /** As much of a key at the end of a text is no coincidence any more. */
 const SHORTEST_BEGINNING = 8;
 
-/** An answer that ends in the middle of a key leaves the first part of it behind. */
-function withoutBegunKey(key: string, text: string): string {
-  // It can also end in the middle of a sign that is written as in HTML.
-  for (const whole of [text, text.replace(/&#?\w{0,20}$/, '')]) {
-    const { plain, from } = asRead(`${whole} `);
-    const all = plain.slice(0, -1);
-    for (const form of [key, encodeURIComponent(key), Buffer.from(key).toString('base64')]) {
-      const begun = begunAtEnd(all.toLowerCase(), form.toLowerCase());
-      if (begun >= SHORTEST_BEGINNING) return whole.slice(0, from(all.length - begun)) + TAKEN;
-    }
-  }
-  return text;
-}
-
-/** So many signs can stand for one that is read. Nobody waits for more of them. */
-const MOST_FOR_ONE = 16;
-
-/**
- * Takes a key out of a text that comes in pieces. No form of a key has a space in it, so the last word is held back
- * until it is complete.
- */
+/** Takes a key out of a text that comes in pieces. What may be the beginning of one is held back until that is clear. */
 class WithoutKey {
   private held = '';
-  /** Of what is read. */
-  private readonly longest: number;
-  constructor(private readonly key: string | undefined) {
-    // Written for an address, each sign can take three. The last one may not be complete.
-    this.longest = (key?.length ?? 0) * 3 + MOST_FOR_ONE;
+  constructor(private readonly finder: KeyFinder | null) {}
+
+  push(more: string): string {
+    if (!this.finder || (more === '' && this.held === '')) return more;
+    const text = this.finder.takeOut(this.held + more);
+    const { at } = this.finder.begunIn(text);
+    this.held = text.slice(at);
+    return text.slice(0, at);
   }
 
-  push(more: string, isEnd = false): string {
-    if (!this.key) return more;
-    this.held = scrubKey({ key: this.key }, this.held + more);
-    const { plain, from } = asRead(this.held);
-    let end = plain.length;
-    const least = Math.max(0, end - this.longest);
-    while (!isEnd && end > least && /\S/.test(plain[end - 1]!)) end -= 1;
-    const cut = Math.max(from(end), this.held.length - this.longest * MOST_FOR_ONE);
-    const text = this.held.slice(0, cut);
-    this.held = this.held.slice(cut);
-    return isEnd ? withoutBegunKey(this.key, text) : text;
+  /** The rest. An answer that was cut in the middle of a key leaves the first part of it behind. */
+  end(isCut: boolean): string {
+    const rest = this.held;
+    this.held = '';
+    if (!isCut || !this.finder) return rest;
+    const { at, signs } = this.finder.begunIn(rest);
+    return signs >= SHORTEST_BEGINNING ? rest.slice(0, at) + TAKEN : rest;
   }
 }
 
@@ -270,8 +262,12 @@ export class AnswerReader {
   private readonly split = new ThinkingInText();
   private readonly clean: Record<AnswerPart['kind'], WithoutKey>;
 
-  constructor(private readonly o: { key?: string; isJson?: boolean } = {}) {
-    this.clean = { text: new WithoutKey(o.key), thinking: new WithoutKey(o.key) };
+  private readonly asWritten = new AsWritten();
+
+  /** `hasMarks`: the question had marks in it that were written without their power, and the answer can repeat them. */
+  constructor(private readonly o: { key?: string; isJson?: boolean; hasMarks?: boolean } = {}) {
+    const finder = finderFor(o);
+    this.clean = { text: new WithoutKey(finder), thinking: new WithoutKey(finder) };
   }
 
   /** The new words, in the order in which they came. To be asked for also after an error. */
@@ -303,7 +299,7 @@ export class AnswerReader {
   /** Nobody reads on: the words that were held back because they could have been the beginning of something else. */
   flush(): void {
     this.sort(this.split.push('', true));
-    for (const kind of ['thinking', 'text'] as const) this.add(kind, this.clean[kind].push('', true));
+    for (const kind of ['thinking', 'text'] as const) this.add(kind, this.clean[kind].end(this.ending !== 'stop'));
   }
 
   private hold(bytes: Buffer): void {
@@ -388,14 +384,15 @@ export class AnswerReader {
         this.add(kind, this.clean[kind].push(text));
         continue;
       }
-      const held = this.clean.text.push(text, true);
+      const held = this.clean.text.push(text) + this.clean.text.end(false);
       this.thinking += this.text;
       this.text = '';
       this.add('thinking', held);
     }
   }
 
-  private add(kind: AnswerPart['kind'], text: string): void {
+  private add(kind: AnswerPart['kind'], said: string): void {
+    const text = this.o.hasMarks ? this.asWritten.read(kind, said) : said;
     if (text === '') return;
     this[kind] += text;
     this.parts.push({ kind, text });

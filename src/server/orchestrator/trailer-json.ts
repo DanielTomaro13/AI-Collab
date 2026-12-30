@@ -4,6 +4,7 @@ import {
   PROVIDER_IDS,
   DecisionOptionSchema,
   ProviderIdSchema,
+  isBuiltIn,
   TeamPlanSchema,
   TeamPlanSubtaskSchema,
   TeamReviewSchema,
@@ -504,7 +505,21 @@ const NOTED_TRUNCATION_MIN = 1000;
 const TRUNCATION_NOTE_ROOM = 40;
 
 /** An entry as the example in the prompt has it. A small model can repeat that, and then nothing was said. */
-const isLeftOut = (text: string): boolean => /^(?:[\w-]{1,20}:)?\s*(?:\.{3}|…)$/.test(text.trim());
+const isLeftOut = (value: unknown): boolean =>
+  typeof value === 'string' && /^(?:[\w-]{1,20}:)?\s*(?:\.{3}|…)$/.test(value.trim());
+
+/** What was said besides the example. No trailer is `levels` deep. */
+function withoutExample(value: unknown, levels = 8): unknown {
+  const inner = (entry: unknown): unknown => withoutExample(entry, levels - 1);
+  if (levels === 0) return value;
+  if (Array.isArray(value)) return value.filter((entry) => !isLeftOut(entry)).map(inner);
+  if (!isPlainObject(value)) return value;
+  const said = Object.entries(value).filter(([, entry]) => !isLeftOut(entry));
+  const { goal, execution } = value;
+  // That one agent is enough was said all the same.
+  if (isLeftOut(goal) && /^(?:solo|single)$/i.test(String(execution))) said.push(['goal', 'One good answer']);
+  return Object.fromEntries(said.map(([name, entry]) => [name, inner(entry)]));
+}
 
 const canonical = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, '');
 
@@ -560,7 +575,7 @@ function coerceString(schema: z.ZodString, value: unknown): string | undefined {
   else if (typeof value === 'number') text = String(value);
   else if (Array.isArray(value) && value.every((v) => typeof v === 'string')) text = value.join('\n');
   else return undefined;
-  if (isLeftOut(text) || ((schema.minLength ?? 0) > 0 && text.trim().length === 0)) return undefined;
+  if ((schema.minLength ?? 0) > 0 && text.trim().length === 0) return undefined;
   return schema.maxLength === null ? text : shorten(text, schema.maxLength);
 }
 
@@ -659,7 +674,7 @@ function coerceObject(
   // A team plan none of whose subtasks can be used no longer says who does what.
   if (lostSubtasks && result.execution !== 'solo') return undefined;
   if (Object.keys(result).length === 0) return undefined;
-  if (deriveMissing) fillDerivable(schema, result, index, value);
+  if (deriveMissing) fillDerivable(schema, result, index);
   for (const [field, fieldSchema] of Object.entries(schema.shape)) {
     if (result[field] === undefined && !(fieldSchema as z.ZodType).safeParse(undefined).success) return undefined;
   }
@@ -670,12 +685,7 @@ function coerceObject(
  * Fills required fields whose value follows from the rest of the object. Fields that
  * carry a decision (`owner`, `stance`, `consensus`) are never filled in.
  */
-function fillDerivable(
-  schema: unknown,
-  result: Record<string, unknown>,
-  index: number,
-  written: Record<string, unknown>,
-): void {
+function fillDerivable(schema: unknown, result: Record<string, unknown>, index: number): void {
   if (schema === TeamPlanSubtaskSchema) {
     const source = result.title ?? result.instructions;
     if (typeof source !== 'string') return;
@@ -692,11 +702,7 @@ function fillDerivable(
     result.path ??= 'a file';
   } else if (schema === TeamPlanSchema) {
     const subtasks = (result.subtasks ?? []) as Array<{ title: string }>;
-    if (subtasks.length === 0) {
-      // That one agent is enough was said all the same.
-      if (result.execution === 'solo' && isLeftOut(String(written.goal))) result.goal = 'One good answer';
-      return;
-    }
+    if (subtasks.length === 0) return;
     result.execution ??= 'team';
     result.goal ??= shorten(subtasks.map((s) => s.title).join('; '), 600);
   } else if (schema === TeamReviewSchema) {
@@ -721,14 +727,15 @@ export function hasExactRequiredFields(value: Record<string, unknown>, schema: u
 /**
  * Validates a trailer object after normalising it: null and unusable optional fields are
  * dropped, casing and known aliases are mapped, over-long strings and lists are shortened,
- * and list items that stay invalid are removed one by one.
+ * and list items that stay invalid are removed one by one. `writer`: one of the four never only repeats the example.
  */
 export function normalizeTrailer<T>(
-  value: Record<string, unknown>,
+  written: Record<string, unknown>,
   schema: z.ZodType<T>,
-  { deriveMissing, aliases = NO_ALIASES }: { deriveMissing: boolean; aliases?: AgentAliases },
+  { deriveMissing, aliases = NO_ALIASES, writer }: { deriveMissing: boolean; aliases?: AgentAliases; writer?: ProviderId },
 ): T | null {
   if (!(schema instanceof z.ZodObject)) return null;
+  const value = writer && isBuiltIn(writer) ? written : (withoutExample(written) as typeof written);
   const entries = Object.values(value);
   const candidates = [value, ...(entries.length === 1 && isPlainObject(entries[0]) ? [entries[0]] : [])];
   for (const candidate of candidates) {

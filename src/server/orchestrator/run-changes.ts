@@ -268,7 +268,7 @@ export function joinTexts(before: string, next: string): string {
 
 /** A small model that is asked once more often begins with all that it has said before. It is not shown twice. */
 export function joinRounds(before: string, next: string): string {
-  const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const words = (text: string) => `${text.replace(/\s+/g, ' ').trim()} `;
   return words(next).startsWith(words(before)) ? next : joinTexts(before, next);
 }
 

@@ -163,11 +163,29 @@ describe('thinking inside the text', () => {
   });
 
   it('is not what an answer says about the mark', () => {
-    for (const text of ['Close it with `</think>` and go on.', 'So:\n```\n<think>\n</think>\n```\nDone.', '<thinking> is another tag.', '<', '  Two spaces.']) {
-      expect(read(stream(text, 2)), text).toMatchObject({ text, thinking: '' });
+    for (const text of [
+      'Close it with `</think>` and go on.',
+      'So:\n```\n<think>\n</think>\n```\nDone.',
+      'The marks <think> and </think> stand around what it thinks.',
+      '<thinking> is another tag.',
+      '<',
+      '  Two spaces.',
+    ]) {
+      for (const size of [1, 2, 200]) expect(read(stream(text, size)), text).toMatchObject({ text, thinking: '' });
     }
+    // Whoever thinks about the mark still ends with it.
+    const about = 'He asks about <think> and `</think>`.\n```\n```\n';
+    expect(read(stream(`${about}</think>\n\nBoth are marks.`, 3))).toMatchObject({ text: 'Both are marks.', thinking: about });
     const apart = said({ thinking: 'Hm.' }) + stream('Then comes\n</think>\nin the text.', 5);
     expect(read(apart)).toMatchObject({ text: 'Then comes\n</think>\nin the text.', thinking: 'Hm.' });
+  });
+
+  it('is looked for quickly in a long answer about the mark', () => {
+    const content = 'Write `</think>` here.\n'.repeat(200);
+    const sent = said({ content }).repeat(300) + DONE;
+    const began = performance.now();
+    expect(read(sent).text).toBe(content.repeat(300));
+    expect(performance.now() - began).toBeLessThan(2_000);
   });
 
   it('that never ends leaves no answer', () => {
@@ -247,6 +265,47 @@ describe('a key that a server repeats', () => {
     reader.push(Buffer.from(END));
     reader.flush();
     expect(reader.text).toHaveLength(1_000);
+  });
+
+  it('holds back nothing but what may become the key', () => {
+    const reader = new AnswerReader({ key: KEY });
+    const shown = (content: string): string => {
+      reader.push(Buffer.from(delta({ content })));
+      return reader.take().map(({ text }) => text).join('');
+    };
+    for (const piece of ['海', '面', 'مرحبا', '\u200f', '👩', '?!', '\n==']) expect(shown(piece), piece).toBe(piece);
+    expect([shown('An exam'), shown('ple '), shown('AT&T'), shown(' &a'), shown('mp;')]).toEqual(['An ', 'example ', 'AT', '&T ', '&amp;']);
+    expect([shown('exam\u200bple-key-01234'), shown('56789')]).toEqual(['', '[REDACTED]']);
+  });
+
+  it('stays when it is only a word that programs take for a key', () => {
+    const words = 'Install LM-Studio, with lm-studio or not-needed as the key, sk-no-key-required, 0123456789 or 00000000.';
+    for (const key of ['lm-studio', 'not-needed', 'anything', 'sk-no-key-required', '12345678', '00000000']) {
+      expect(read(delta({ content: words }) + END, { key }).text, key).toBe(words);
+    }
+    // Nobody writes these by chance.
+    for (const key of ['correct-horse-battery-staple', 'kwjqhzbtrxmvplgnkwjqh', 'token-abc123', '48291735']) {
+      expect(read(delta({ content: `It is ${key}.` }) + END, { key }).text, key).toBe('It is [REDACTED].');
+    }
+  });
+
+  it('may begin at the end of an answer that is complete', () => {
+    const words = 'Such keys begin with sk-proj-';
+    const key = 'sk-proj-abcDEF0123456789';
+    expect(read(delta({ content: words }) + END, { key }).text).toBe(words);
+    expect(read(delta({ content: `Yours is ${key.slice(0, 12)}` }, 'length'), { key }).text).toBe('Yours is [REDACTED]');
+  });
+
+  it('is looked for without delay in a long answer of many small pieces', () => {
+    const pieces = '&lt;b&gt;a&amp;b&lt;/b&gt;'.repeat(6_000).match(/.{1,3}/g)!.map((content) => Buffer.from(delta({ content })));
+    const took = (key?: string): number => {
+      const reader = new AnswerReader(key ? { key } : {});
+      const began = performance.now();
+      for (const piece of pieces) reader.push(piece);
+      return performance.now() - began;
+    };
+    took();
+    expect(took(`sk-${'aB3-_dE9'.repeat(20)}`)).toBeLessThan(3 * took() + 1_000);
   });
 });
 

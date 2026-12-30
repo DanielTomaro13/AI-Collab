@@ -12,6 +12,17 @@ export function mentionsHttp401(text: string): boolean {
   return HTTP_401_RE.test(text);
 }
 
+const leaveOutZero = (text: string): string => text.replaceAll('\0', '');
+
+/** Nobody can see the sign with the code 0, and the database reads a stored text only as far as the first one. */
+export function withoutZero(event: AdapterEvent): AdapterEvent {
+  if (event.type === 'text_delta' || event.type === 'thinking_delta') {
+    return event.text.includes('\0') ? { ...event, text: leaveOutZero(event.text) } : event;
+  }
+  if (event.type !== 'done' || !`${event.fullText}${event.thinking}`.includes('\0')) return event;
+  return { ...event, fullText: leaveOutZero(event.fullText), thinking: leaveOutZero(event.thinking) };
+}
+
 /** What the Gemini and xAI APIs add to their total besides the prompt and the answer: thinking. */
 export function thinkingTokensIn(tokens: {
   input?: number;
