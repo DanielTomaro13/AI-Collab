@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LibraryEntry, LibraryItem } from '../src/shared/library.js';
+import { readExtras } from '../src/shared/run-extras.js';
+import type { RunRecord } from '../src/shared/types.js';
 import { startServer } from '../src/server/index.js';
 import { createPairingOffer } from '../src/server/security/auth.js';
 import { bootEngine, closeAll } from './engine-harness.js';
@@ -49,6 +51,23 @@ describe('the library on the devices of the owner', () => {
     // The conversation keeps its copy.
     await t.finish((await t.start(id, 'parallel', { selectedAgents: ['claude'] })).id);
     expect(t.calls.at(-1)!.system).toContain('PLAN_IT step by step.');
+  });
+
+  it('tells the devices the names of what a run was given, and keeps the words with the run', async () => {
+    const t = await bootEngine();
+    const { id } = t.thread();
+    await t.api('/api/library/role/own-1', 'PUT', { item: own('own-1') });
+    await t.api(`/api/threads/${id}`, 'PATCH', { role: 'own-1' });
+    const sent = await t.api<{ run: RunRecord }>(`/api/threads/${id}/runs`, 'POST', { content: 'Hello', selectedAgents: ['claude'] });
+    const run = await t.finish(sent.body.run.id);
+    const events = t.server.repo.listEventsForRun(run.id).filter(({ payload }) => payload.run);
+    expect(events.map(({ type }) => type)).toEqual(['run.routed', 'run.started', 'run.completed']);
+    const { runs } = (await t.api<{ runs: RunRecord[] }>(`/api/threads/${id}`)).body;
+    for (const told of [sent.body.run, runs[0]!, ...events.map(({ payload }) => payload.run as RunRecord)]) {
+      expect(readExtras(told)?.texts).toMatchObject([{ kind: 'role', id: 'own-1', name: 'Planner' }]);
+      expect(JSON.stringify(told)).not.toContain('PLAN_IT');
+    }
+    expect(readExtras(run)?.texts).toMatchObject([{ text: 'PLAN_IT step by step.' }]);
   });
 
   it('puts one of ours back to the original', async () => {
