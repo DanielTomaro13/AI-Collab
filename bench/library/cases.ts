@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readShipped } from '../../src/server/library/shipped.js';
+import { OLDER_TITLE, SAID_TITLE, sayDay, sayWhen } from '../../src/server/schedules/briefing.js';
 import type { LibraryItem, LibraryKind } from '../../src/shared/library.js';
 import { REPO_DIR } from '../server.js';
 import { DAY_MS, fillAllDates, fillDates } from './dates.js';
@@ -93,24 +94,19 @@ const workflowsOf = ({ plain, allInOne, cases }: WorkflowCases): Filled[] =>
     check: ([answer = '']) => checkWorkflowAnswer(answer, checks),
   }));
 
-/** Local time, like the times of a task. `day` is midnight of that day in UTC, as `dayOf` gives it. */
-function timeOn(day: number, at: string): { dueAt: number; now: string } {
+export const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** The time of a task, here. `day` is midnight of that day in UTC, as `dayOf` gives it. */
+function timeOn(day: number, at: string): number {
   const [year = 0, month = 1, date = 1] = new Date(day).toISOString().slice(0, 10).split('-').map(Number);
   const [hour = 0, minute = 0] = at.split(':').map(Number);
-  const time = at.replace(/^0/, '');
-  return {
-    dueAt: new Date(year, month - 1, date, hour, minute).getTime(),
-    now: fillDates(`This is for {{0|full}}, ${time}. It is ${time} now.`, day),
-  };
+  return new Date(year, month - 1, date, hour, minute).getTime();
 }
-
-/** The words of the scheduler (`src/server/schedules/briefing.ts`), as a task gets them. */
-const OLDER_TITLE = 'The first lines of your older results, oldest first';
-const SAID_TITLE = 'What the user wrote below your last result. It is a wish for the next results.';
 
 const tasksOf = ({ plain, at, web = false, cases }: TaskCases, today: number): Filled[] =>
   cases.map((one: TaskCase) => {
     const dayOfResult = ({ day = 0, date }: EarlierResult) => (date ? Date.parse(date) : today + day * DAY_MS);
+    const dueAt = timeOn(today + (one.day ?? 0) * DAY_MS, at);
     const more = [
       { title: OLDER_TITLE, text: (one.firstLines ?? []).join('\n') },
       { title: SAID_TITLE, text: (one.wrote ?? []).join('\n\n') },
@@ -122,9 +118,10 @@ const tasksOf = ({ plain, at, web = false, cases }: TaskCases, today: number): F
       plain: plain.replace('{question}', () => one.question),
       ...(one.files ? { folder: { name: one.project ?? 'project', files: one.files } } : {}),
       task: {
-        ...timeOn(today + (one.day ?? 0) * DAY_MS, at),
+        dueAt,
+        now: sayWhen(dueAt, dueAt, ZONE),
         earlier: (one.earlier ?? []).map(({ text, from, ...when }) => ({
-          title: fillDates('Your result of {{0|full}}', dayOfResult(when)),
+          title: `Your result of ${sayDay(timeOn(dayOfResult(when), at), ZONE)}`,
           text,
           from,
         })),

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { FIRST_TIME, ONLY_NEWS } from '../../src/server/schedules/briefing.js';
 import { sayProblem } from '../../src/shared/library-words.js';
 import type { RunExtras } from '../../src/shared/run-extras.js';
 import type { MessageRecord, ProviderId, QualityTier } from '../../src/shared/types.js';
@@ -10,15 +11,11 @@ import { Conversation, InfraError, NotTestedError, readTurn, type ConversationOp
 import { ProviderGate } from '../gate.js';
 import { MAX_ATTEMPTS, noteProviders, refusedUnasked, withoutHomeDir } from '../runner.js';
 import type { Session } from '../session.js';
-import type { LibraryCase, Way } from './cases.js';
+import { ZONE, type LibraryCase, type Way } from './cases.js';
 
 const WORKFLOW_POLL_MS = 500;
 /** The judge is always asked to think longer, whatever the answers are made with. */
 const JUDGE_QUALITY: QualityTier = 'deep';
-
-/** The words of the scheduler (`src/server/schedules/briefing.ts`), as a task gets them. */
-const FIRST_TIME = 'This is the first time, so there are no results of yours yet.';
-const ONLY_NEWS = 'If there is nothing to report by these rules, write only NOTHING NEW.';
 
 /** What came back, and what is known about how it was made. */
 export interface Reply {
@@ -98,12 +95,11 @@ export class Player {
         ...(task.earlier.length === 0 ? [FIRST_TIME] : []),
         ...(item.schedule!.tell === 'news' ? [ONLY_NEWS] : []),
       ].join('\n\n');
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const begin = this.beginWith({
         texts: [{ kind: 'step', name: item.title, short: item.card, text }],
         reads: { conversation: false, results: [], more },
         unattended: true,
-        partOf: { workflow: randomUUID(), part: 1, of: 1, title: item.title, task: { id: item.id, dueAt: task.dueAt, zone } },
+        partOf: { workflow: randomUUID(), part: 1, of: 1, title: item.title, task: { id: item.id, dueAt: task.dueAt, zone: ZONE } },
       });
       return { choices, begin };
     }
