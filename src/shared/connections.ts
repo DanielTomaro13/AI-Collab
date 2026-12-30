@@ -62,6 +62,8 @@ export type OwnerAct =
 export interface OwnerProof { clientData: string; authData: string; signature: string }                  // base64url
 export type AnswerBody = { answer: 'no'; why?: string } | { answer: 'once' | 'always'; digest: string; proof: OwnerProof };
 export type AnswerResult = 'taken' | 'already' | 'over' | 'other' | 'proof_old' | 'proof_wrong' | 'no_key';
+/** Where a route says no: only the Mac can give more, a turn would have too many tools, or this device has to switch it on again. */
+export type ConnectionCode = 'needs_mac' | 'too_many_tools' | 'switch_on_again';
 export type LowerBody = { isOn?: false; withoutAgents?: ProviderId[]; tools?: Record<string, 'off' | 'ask'> };
 
 /** What the engine opens for one message and hands to the adapter. Only the server has one. */

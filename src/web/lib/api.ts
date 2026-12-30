@@ -23,6 +23,7 @@ import type {
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
+import type { ConnectionCode } from '../../shared/connections.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
@@ -44,7 +45,7 @@ export class ApiClientError extends Error {
   readonly files?: FileProblem[];
   readonly reason?: AccountProblem;
   /** What is wrong with something from the library. */
-  readonly problem?: LibraryCode;
+  readonly problem?: LibraryCode | ConnectionCode;
 
   constructor(opts: {
     code: string;
@@ -56,7 +57,7 @@ export class ApiClientError extends Error {
     activeRunId?: string;
     files?: FileProblem[];
     reason?: AccountProblem;
-    problem?: LibraryCode;
+    problem?: LibraryCode | ConnectionCode;
   }) {
     super(opts.message);
     this.name = 'ApiClientError';

@@ -22,6 +22,10 @@ import {
 import { FileChanges } from './changes/service.js';
 import { systemClock, type Clock } from './clock.js';
 import { loadConfig, type AppConfig, type LoadConfigOptions } from './config.js';
+import { openServiceWith } from './connections/client.js';
+import { createConnections, type Connections } from './connections/index.js';
+import { keysOf } from './connections/keys.js';
+import { openProgram, stopPrograms } from './connections/program.js';
 import { DbClient, checkpointWal } from './db/client.js';
 import { Repository } from './db/repo.js';
 import { HookRegistry } from './hooks/registry.js';
@@ -43,6 +47,11 @@ const RUN_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 /** A disk that does not answer can hold up a call for minutes. The app starts without that folder. */
 const RECOVERY_WAIT_MS = 20_000;
 const LAST_WRITES_WAIT_MS = 5_000;
+/** They stand on a locked phone, so they name nothing. */
+const CONNECTION_NOTICES = {
+  question: 'An agent needs your yes. Tap to look.',
+  sign_in: 'A connection needs your sign-in on the Mac.',
+};
 
 export interface StartServerOptions {
   /** Pre-built config (takes precedence over `envOverrides`). */
@@ -91,6 +100,7 @@ export interface RunningServer {
   readonly eventBus: ThreadEventBus;
   readonly engine: OrchestrationEngine;
   readonly changes: FileChanges;
+  readonly connections: Connections;
   readonly pushService: WebPushService;
   readonly library: Library;
   readonly workflows: WorkflowRunner;
@@ -107,6 +117,15 @@ async function atMost(work: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([work, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
   clearTimeout(timer);
+}
+
+/** Closes the way to them, and ends the programs that were started for them on this Mac. */
+async function endConnections(connections: Connections, logger: Logger): Promise<void> {
+  for (const end of [() => connections.stop(), stopPrograms]) {
+    await end().catch((err: unknown) => {
+      logger.warn('shutdown_connections_error', { error: err instanceof Error ? err.message : String(err) });
+    });
+  }
 }
 
 function ensurePrivateDir(dirPath: string): void {
@@ -187,6 +206,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   let eventBus: ThreadEventBus | null = null;
   let adapters: AdapterRegistry | null = null;
   let caffeinate: CaffeinateHandle | null = null;
+  let connections: Connections | null = null;
   let walCheckpointTimer: ReturnType<typeof setInterval> | null = null;
   let runEventPruneTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -292,6 +312,22 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       await pushService.notifyRunComplete(ctx, changes.waitingFrom(ctx.threadId, ctx.runId));
     });
 
+    // The services of the owner, for turns that may use them. Steps of an earlier start are closed before anybody asks.
+    const programDeps = { config, db, bootId, keys: keysOf(config.dataDir) };
+    connections = createConnections({
+      db,
+      config,
+      logger,
+      openService: openServiceWith(config, { openProgram: (connection, signal) => openProgram(connection, signal, programDeps) }),
+      publish: ({ threadId, runId, messageId, waiting }) =>
+        bus.publish({ threadId, runId, type: 'tools.updated', payload: { messageId, waiting } }),
+      notify: (what, threadId) =>
+        void pushService.tell(threadId, CONNECTION_NOTICES[what]).catch((err: unknown) => {
+          logger.warn('connection_notice_failed', { error: err instanceof Error ? err.message : String(err) });
+        }),
+    });
+    connections.recover();
+
     // 10. Orchestration Engine
     const engine = new OrchestrationEngine({
       config,
@@ -300,6 +336,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       eventBus,
       hooks,
       changes,
+      connections,
       traceStore,
       logger,
       serverBootId: bootId,
@@ -436,6 +473,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     let shutdownPromise: Promise<void> | null = null;
     const activeEventBus = eventBus;
     const activeAdapters = adapters;
+    const activeConnections = connections;
 
     const removeSignalListeners: Array<() => void> = [];
 
@@ -484,6 +522,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
             error: err instanceof Error ? err.message : String(err),
           });
         }
+
+        // No turn is left that could use them.
+        await endConnections(activeConnections, logger);
 
         await atMost(changes.noWriters(), LAST_WRITES_WAIT_MS);
 
@@ -572,6 +613,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       eventBus: activeEventBus,
       engine,
       changes,
+      connections: activeConnections,
       pushService,
       library,
       workflows,
@@ -606,6 +648,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         // Ignore
       }
     }
+    await connections?.stop().catch(() => undefined);
     if (db && !db.isClosed) {
       try {
         db.close();

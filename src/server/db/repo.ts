@@ -38,6 +38,7 @@ import {
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderUsage, UsageWindow } from '../../shared/usage.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
+import type { YesKey } from '../connections/types.js';
 import type { DbClient } from './client.js';
 import { readThreadTeam } from './saved-teams.js';
 
@@ -2690,6 +2691,20 @@ export class Repository {
   listSessions(): SessionRecord[] {
     const rows = this.db.all<SessionRow>('SELECT * FROM sessions ORDER BY created_at DESC');
     return rows.map(mapSession);
+  }
+
+  /** The key with which this device says yes, until it is signed out. */
+  yesKeyOf(sessionId: string, nowMs: number = Date.now()): YesKey | null {
+    const row = this.db.get<{ yes_key_json: string | null }>(
+      'SELECT yes_key_json FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?',
+      sessionId,
+      nowMs,
+    );
+    return row?.yes_key_json ? (JSON.parse(row.yes_key_json) as YesKey) : null;
+  }
+
+  setYesKey(sessionId: string, key: YesKey): void {
+    this.db.run('UPDATE sessions SET yes_key_json = ? WHERE id = ? AND revoked_at IS NULL', JSON.stringify(key), sessionId);
   }
 
   touchSession(id: string, nowMs: number = Date.now()): void {

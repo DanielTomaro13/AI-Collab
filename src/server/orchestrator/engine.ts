@@ -52,6 +52,7 @@ import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
+import type { Connections } from '../connections/types.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -307,6 +308,8 @@ export interface OrchestrationEngineDeps {
   eventBus: ThreadEventBus;
   hooks?: HookRegistry;
   changes?: ChangeService;
+  /** What agents can use of the owner's services. Missing: nothing. */
+  connections?: Connections;
   traceStore?: TraceStore;
   logger?: Logger;
   serverBootId?: string;

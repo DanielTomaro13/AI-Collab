@@ -5,6 +5,7 @@ import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { AccessLimitPatchSchema } from '../../shared/access.js';
+import { TOOL_LIMITS } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
 import { LibraryChoiceSchema, MessageSkillsSchema, viewChosen } from '../../shared/library.js';
 import { ThreadTeamSchema } from '../../shared/saved-teams.js';
@@ -74,6 +75,7 @@ import { NO_WORKFLOWS, type WorkflowRunner } from '../workflows/index.js';
 import { registerAgainRoutes } from './again.js';
 import { registerChangeRoutes } from './changes.js';
 import { compressJson } from './compress.js';
+import { registerConnectionRoutes } from './connections.js';
 import { registerExportRoutes } from './export.js';
 import { registerLibraryRoutes } from './library.js';
 import { registerScheduleRoutes } from './schedules.js';
@@ -174,6 +176,8 @@ const CreateThreadSchema = z.object({
   changeFiles: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
   team: ThreadTeamSchema.nullable().optional(),
+  /** Ids of connections that are on from the first message. */
+  connections: z.array(z.string().min(1).max(64)).max(TOOL_LIMITS.connections).optional(),
   ...LibraryChoiceSchema.shape,
 });
 
@@ -889,10 +893,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
-  const parts = { config, repo, adapters, library, workflows, schedules };
+  const parts = { config, repo, adapters, library, workflows, schedules, getBoundPort: () => getBoundPort?.() };
   registerLibraryRoutes(app, authed, parts);
   registerWorkflowRoutes(app, authed, parts);
   registerScheduleRoutes(app, authed, parts);
+  const connections = registerConnectionRoutes(app, authed, parts);
   registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
@@ -990,12 +995,17 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     assertMayChangeFiles({ repo, changes }, body);
     assertProfileExists(repo, body.profileId);
     const chosen = changeChoice(library, null, body);
+    const switchOn = connections.forNewThread(body.connections ?? [], c.get('auth'));
     const thread = repo.createThread({
       ...body,
       ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
     });
     if (body.team) savedTeams.choose(thread.id, (thread.team = body.team));
     if (chosen) writeChosenTexts(repo.db, thread.id, chosen);
+    if (body.connections?.length) {
+      switchOn(thread.id);
+      thread.connections = repo.getThread(thread.id)?.connections;
+    }
     return c.json({ thread, ...(chosen ? { library: viewChosen(chosen) } : {}) }, 201);
   });
 

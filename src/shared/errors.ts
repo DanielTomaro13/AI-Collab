@@ -1,4 +1,5 @@
 import type { FileProblem } from './changes.js';
+import type { ConnectionCode } from './connections.js';
 import type { LibraryCode } from './library-words.js';
 import type { ProviderId } from './types.js';
 import { PROVIDER_DISPLAY_NAMES, formatMoment } from './wording.js';
@@ -64,8 +65,8 @@ export interface ApiErrorEnvelope {
     /** The files that are in the way. */
     files?: FileProblem[];
     reason?: AccountProblem;
-    /** What is wrong with something from the library. */
-    problem?: LibraryCode;
+    /** What is wrong with something from the library or with a connection. */
+    problem?: LibraryCode | ConnectionCode;
   };
 }
 
@@ -78,7 +79,7 @@ export class AppError extends Error {
   readonly resetsAtMs?: number;
   readonly files?: FileProblem[];
   readonly reason?: AccountProblem;
-  readonly problem?: LibraryCode;
+  readonly problem?: LibraryCode | ConnectionCode;
 
   constructor(opts: {
     code: ErrorCode;
@@ -90,7 +91,7 @@ export class AppError extends Error {
     resetsAtMs?: number;
     files?: FileProblem[];
     reason?: AccountProblem;
-    problem?: LibraryCode;
+    problem?: LibraryCode | ConnectionCode;
   }) {
     super(opts.message);
     this.name = 'AppError';
