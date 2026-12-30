@@ -120,8 +120,11 @@ test('every page of it fits, also with large text and on a small phone', async (
       await page.goto(mac.page.url.replace(/ais$/, place));
       await expect(page.locator('h1'), place).toBeVisible();
       await fits(page);
-      await page.addStyleTag({ content: ':root { font-size: 200%; }' }).catch(() => {});
+      await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
       await fits(page);
+      // The two letters of an AI stay beside each other in their box.
+      const marks = await page.locator('.agent.own').evaluateAll((all) => all.map((el) => el.scrollHeight - el.clientHeight));
+      expect(marks.filter((more) => more > 0), place).toEqual([]);
     }
   }
 });
