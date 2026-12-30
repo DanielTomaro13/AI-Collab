@@ -95,7 +95,7 @@ export class ConnectionDesk implements Giving {
   async connect(...[next, keys, o]: Parameters<Giving['connect']>): Promise<Outcome> {
     const { store } = this.desk;
     // Whoever begins once more goes on with what was not finished.
-    const begun = next.service ? store.list().find((one) => one.service === next.service && isUnfinished(one)) : undefined;
+    const begun = store.list().find((one) => isUnfinished(one) && (next.service ? one.service === next.service : this.isSameAddress(one, next, keys)));
     const connection = begun ?? this.widen.add({ ...next, slug: next.name, name: this.freeName(next.name) });
     try {
       if (Object.keys(keys).length > 0) this.desk.keys.write(connection.id, keys);
@@ -105,6 +105,11 @@ export class ConnectionDesk implements Giving {
       if (!begun) await removeConnection(connection, this.desk);
       return o.otherwise(o.signal.aborted ? STOPPED : wordsOf(error));
     }
+  }
+
+  /** Also what comes of pressing [Connect] twice. */
+  private isSameAddress(one: ConnectionRecord, { name, target }: Pick<ConnectionRecord, 'name' | 'target'>, { url }: ConnectionKeys): boolean {
+    return 'url' in target && one.name === name && JSON.stringify(one.target) === JSON.stringify(target) && this.desk.keys.read(one.id).url === url;
   }
 
   private freeName(wish: string): string {

@@ -33,13 +33,13 @@ ${questions.length > 0 ? html`<ul class="rows">${questions.map(({ call, where })
   };
 }
 
-/** Where else this answer has got something from already, so that the owner sees what could travel along. */
-function readBefore(call: CallRow, among: readonly CallRow[]): string {
+/** What was read for this answer already, and so could travel along. */
+function whatCouldGo(call: CallRow, among: readonly CallRow[]): string {
   const others = among.filter((one) => one.runId === call.runId && one.state === 'done' && one.connectionId !== call.connectionId);
   const own = others.filter((one) => one.agentId === call.agentId);
   const from = own.length > 0 ? own : others;
-  if (from.length === 0) return 'Files of your project were read for this answer already.';
-  return `${nameOf(from[0]!)} has already read something in ${joinNames([...new Set(from.map((one) => one.connectionName))])}.`;
+  if (from.length === 0) return `Files of your project were read for this answer. Part of them could go to ${call.connectionName} with this.`;
+  return `${nameOf(from[0]!)} has already read something in ${joinNames([...new Set(from.map((one) => one.connectionName))])}. Part of it could go to ${call.connectionName} with this.`;
 }
 
 export interface QuestionFacts extends Question {
@@ -63,7 +63,7 @@ function warningsOf({ call, among, webInTurn, doneBeforeAt }: QuestionFacts): st
     again: `The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`,
     address: 'It would send something to an address that is not from you. Look at it closely.',
     long: 'This is a lot of text for looking something up.',
-    mixed: `${readBefore(call, among)} Part of it could go to ${name} with this.`,
+    mixed: whatCouldGo(call, among),
     unlisted: `${name} did not say what one of these fields does.`,
   }[call.askedBecause ?? 'rule'];
   return [

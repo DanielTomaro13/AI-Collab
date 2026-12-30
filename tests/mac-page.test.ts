@@ -235,6 +235,8 @@ describe('connecting an address', () => {
 
   it('gives a second one of the same name another name', async () => {
     const at = await connectTo();
+    await at.press('Go on');
+    await at.press('All four');
     await at.open(`${mac.page.url}new/address`);
     await at.press('Connect', { address: service!.url, name: 'Notes', home: true });
     expect(mac.store.list().map(({ name }) => name)).toEqual(['Notes', 'Notes 2']);
@@ -531,6 +533,23 @@ describe('a connection that is there', () => {
     } finally {
       await slow.close();
     }
+  });
+
+  it('is made once when the owner presses the button twice, and once more for another part of the address', async () => {
+    service = await startStandInService();
+    const { origin } = new URL(mac.page.url);
+    const headers = { origin, 'content-type': 'application/x-www-form-urlencoded' };
+    const connect = async (address: string): Promise<string> => {
+      const { headers: { location } } = await send(`${mac.page.url}new/address`, { method: 'POST', headers, body: new URLSearchParams({ address, name: 'Notes', home: 'yes' }).toString() });
+      return origin + location!;
+    };
+    const names = (): string[] => mac.store.list().map(({ name }) => name);
+    const both = await Promise.all([connect(service.url), connect(service.url)]);
+    for (const at of both) expect((await mac.visitor.open(at)).title).toBe('Notes has 3 tools');
+    expect(names()).toEqual(['Notes']);
+    await mac.visitor.open(await connect(`${service.url}?project=blue-house`));
+    await mac.visitor.open(await connect(`${service.url}?project=red-house`));
+    expect(names()).toEqual(['Notes', 'Notes 2', 'Notes 3']);
   });
 
   it('that was begun stays when going on with it does not work this time', async () => {

@@ -177,7 +177,7 @@ describe('questions on the Mac', () => {
     for (const { id } of mac.store.callsOf('t')) mac.store.move(id, ['waiting'], 'stopped', { reason: 'program_gone' });
     expect(await warning({ askedBecause: 'secret' })).toEqual(['The text contains something that looks like a password.']);
     expect(await warning({ askedBecause: 'unlisted' })).toEqual(['Notes did not say what one of these fields does.']);
-    expect(await warning({ askedBecause: 'mixed' })).toEqual(['Files of your project were read for this answer already. Part of it could go to Notes with this.']);
+    expect(await warning({ askedBecause: 'mixed' })).toEqual(['Files of your project were read for this answer. Part of them could go to Notes with this.']);
     ask({ query: 'x' }, { tool: 'search', state: 'done', connectionId: 'other', connectionName: 'Mail', agentId: 'grok' });
     expect(await warning({ askedBecause: 'mixed' })).toEqual(['Grok has already read something in Mail. Part of it could go to Notes with this.']);
     ask(undefined, { state: 'done', sentAt: Date.now() });
