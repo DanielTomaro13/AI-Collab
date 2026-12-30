@@ -960,7 +960,10 @@ export class OrchestrationEngine {
     // 2. Secret-guard BEFORE any router LLM call, then resolve routing.
     const earlyGuard = applySecretGuardToStoredText(rawContent, this.config.secretGuardMode);
     const routingPrompt = earlyGuard.text;
-    const parsedMentions = parseMentions(opts.fixedAgents ? '' : routingPrompt);
+    // A part of a workflow names its agents itself, and brings along what they are told.
+    const isPart = Boolean(extras?.partOf);
+    const fixedAgents = opts.fixedAgents || isPart;
+    const parsedMentions = parseMentions(fixedAgents ? '' : routingPrompt);
     const qualityHint: QualityTier = opts.quality ?? thread.defaultQuality;
     const routingPolicy = resolveRoutingPolicy({
       routing: opts.routing,
@@ -982,7 +985,7 @@ export class OrchestrationEngine {
         neverPaid: extras?.neverPaid,
       },
       {
-        prompt: opts.fixedAgents ? routingPrompt.replaceAll('@', '') : routingPrompt,
+        prompt: fixedAgents ? routingPrompt.replaceAll('@', '') : routingPrompt,
         threadId: opts.threadId,
         quality: qualityHint,
         routing: routingPolicy,
@@ -1023,7 +1026,8 @@ export class OrchestrationEngine {
       }
     }
 
-    const team = routingPolicy !== 'manual' ? null : opts.team === undefined ? thread.team : opts.team;
+    const chosenTeam = isPart ? null : thread.team;
+    const team = routingPolicy !== 'manual' ? null : opts.team === undefined ? chosenTeam : opts.team;
     if (team && routeDecision.source === 'manual' && relayConfig.length > 0) {
       ({ steps: relayConfig, leftOut: routeDecision.leftOut } = await this.coverMissingAgents(
         relayConfig,

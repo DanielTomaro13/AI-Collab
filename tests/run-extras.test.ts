@@ -3,9 +3,11 @@ import { ERROR_CODES } from '../src/shared/errors.js';
 import type { TurnText } from '../src/shared/library.js';
 import type { RunExtras } from '../src/shared/run-extras.js';
 import { describeLeftOut } from '../src/shared/readiness.js';
+import { ThreadTeamSchema } from '../src/shared/saved-teams.js';
 import type { ProviderId, RouteDecision } from '../src/shared/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { writeChosenTexts } from '../src/server/db/chosen-texts.js';
+import { SavedTeamStore } from '../src/server/db/saved-teams.js';
 import { AGENTS, bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
 
 type Engine = Awaited<ReturnType<typeof bootEngine>>;
@@ -180,6 +182,20 @@ describe('what a run reads', () => {
   });
 });
 
+describe('a part of a workflow', () => {
+  it('asks the agents it names, whatever @ stands in the question and whatever team is chosen in the conversation', async () => {
+    const t = await bootEngine();
+    const thread = t.thread();
+    const team = ThreadTeamSchema.parse({ id: 'team-0001', name: 'Mail', agents: ['claude', 'grok'], mode: 'parallel', jobs: { grok: 'JOB_OF_TEAM' } });
+    new SavedTeamStore(t.server.repo.db).choose(thread.id, team);
+    const { run, call } = await ask(t, thread.id, 'Is what @claude says fair?', { partOf: part(1), texts: [step('READ_IT')] }, 'grok');
+    expect(run.selectedAgents).toEqual(['grok']);
+    expect(run.configSnapshot).not.toHaveProperty('team');
+    expect(call.system).not.toContain('JOB_OF_TEAM');
+    expect(call.prompt).toContain('Is what @claude says fair?');
+  });
+});
+
 describe('what later questions know of a workflow', () => {
   async function workflow(ends: ('completed' | 'fails')[]) {
     const t = await bootEngine();
@@ -207,6 +223,11 @@ describe('what later questions know of a workflow', () => {
 
   it('is the last text that was finished when a later part was not', async () => {
     const { later } = await workflow(['completed', 'completed', 'fails']);
+    expect(seenIn(later.prompt)).toEqual(['LEASE fair?', 'TEXT_2']);
+  });
+
+  it('is its question also when the run that has it stored failed, and another try did not', async () => {
+    const { later } = await workflow(['fails', 'completed']);
     expect(seenIn(later.prompt)).toEqual(['LEASE fair?', 'TEXT_2']);
   });
 
