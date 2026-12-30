@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -15,6 +16,7 @@ const TRY_LIMIT_MS = 10_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 
 export const NO_SANDBOX = 'Programs need the protection of macOS, and it does not work here.';
+export const NODE_IS_GONE = 'Node was replaced while the app was running. Start AI-Collab again.';
 
 /** What one program on this Mac may use. Everything else is closed to it. */
 export interface ProgramBox {
@@ -29,7 +31,8 @@ export interface ProgramBox {
   appDataDir: string;
 }
 
-const isInside = (folder: string, target: string): boolean => {
+/** Also true for the folder itself. */
+export const isInside = (folder: string, target: string): boolean => {
   const way = path.relative(folder, target);
   return way !== '..' && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way);
 };
@@ -93,10 +96,10 @@ const runs = (file, args) => { const r = spawnSync(file, args); if (r.error || r
 attempt('reading', () => fs.readFileSync(job.file));
 for (const folder of job.folders) attempt('looking into folders', () => fs.readdirSync(folder));
 attempt('writing', () => fs.writeFileSync(job.newFile, 'x'));
-attempt('linking', () => fs.linkSync(job.file, path.join(process.env.TMPDIR, 'try-link')));
+attempt('linking', () => fs.linkSync(job.file, path.join(process.env.TMPDIR, 'link-' + job.sign)));
 attempt('starting programs', () => runs('/usr/bin/true', []));
 attempt('starting programs', () => runs(process.execPath, ['-e', '']));
-const own = path.join(process.env.TMPDIR, 'try-own');
+const own = path.join(process.env.TMPDIR, 'own-' + job.sign);
 fs.writeFileSync(own, 'x'); fs.rmSync(own);
 const ends = (thing, event) => new Promise((done) => {
   const over = (good) => { done(good); thing.close ? thing.close() : thing.destroy(); };
@@ -213,11 +216,19 @@ export async function boxProblem(box: ProgramBox): Promise<string | null> {
   }
 }
 
+/** Fails when the program could not start. Without this a Mac with too many open files says so later, to nobody. */
+export async function started(child: ChildProcess): Promise<ChildProcess> {
+  await once(child, 'spawn');
+  return child;
+}
+
 /**
  * Starts Node with `argv` inside `connection.sb`, or not at all. `SANDBOX_MODE` has no say here. The protection is tried
  * from inside before every start, with the same folders and the same choice about the internet.
  */
 export async function startInBox(box: ProgramBox, argv: readonly string[], variables: Record<string, string> = {}): Promise<ChildProcess> {
-  if ((await boxProblem(box)) !== null) throw new ServiceError('no_sandbox', NO_SANDBOX);
-  return spawnInBox(box, argv, variables);
+  if (!fs.existsSync(process.execPath)) throw new ServiceError('away', NODE_IS_GONE);
+  const problem = await boxProblem(box);
+  if (problem !== null) throw Object.assign(new ServiceError('no_sandbox', NO_SANDBOX), { cause: problem });
+  return started(spawnInBox(box, argv, variables));
 }

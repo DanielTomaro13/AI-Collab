@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { programsDirFor } from '../src/server/connections/program-files.js';
 import { installProgram, openProgram, type ProgramTarget } from '../src/server/connections/program.js';
 import { DbClient } from '../src/server/db/client.js';
-import { boxParams, boxProblem, CONNECTION_PROFILE_PATH, NO_SANDBOX, startInBox, whatIsOpen, type ProgramBox } from '../src/server/sandbox/connection.js';
+import {
+  boxParams, boxProblem, CONNECTION_PROFILE_PATH, NO_SANDBOX, NODE_IS_GONE, startInBox, started, whatIsOpen, type ProgramBox,
+} from '../src/server/sandbox/connection.js';
 import { SECRET_PATH_PATTERNS } from '../src/server/sandbox/secret-files.js';
 import { isAllowed, readProfile, type Expr, type Params, type Subject } from './seatbelt-rules.js';
 
@@ -179,11 +181,35 @@ describe('starting a program', () => {
     expect(missing).toEqual([expect.stringContaining('ENOENT')]);
   });
 
+  it('is not disturbed by what lies in the folder for temporary files, also when it looks twice at once', async () => {
+    const tmp = path.join(box.stateDir, 'tmp');
+    for (const name of ['try-own', 'try-link']) fs.mkdirSync(path.join(tmp, name));
+    const unprotected = (argv: string[]) => spawn(process.execPath, argv, { env: { TMPDIR: tmp } });
+    const looks = await Promise.all([1, 2, 3, 4].map(() => whatIsOpen(unprotected, [])));
+    for (const open of looks) expect(open).toHaveLength(7);
+  });
+
+  it('says so when a program cannot start at all, instead of handing it over', async () => {
+    await expect(started(spawn(path.join(root, 'missing')))).rejects.toThrow('ENOENT');
+    const child = spawn(process.execPath, ['-e', '']);
+    expect(await started(child)).toBe(child);
+  });
+
+  it('asks for a new start of the app when Node was replaced', async () => {
+    const { execPath } = process;
+    process.execPath = path.join(root, 'old-node');
+    try {
+      await expect(startInBox(box, ['-e', ''])).rejects.toMatchObject({ kind: 'away', message: NODE_IS_GONE });
+    } finally {
+      process.execPath = execPath;
+    }
+  });
+
   it.runIf(process.platform !== 'darwin')('starts nothing where macOS does not protect it', async () => {
     const mark = path.join(root, 'started');
     expect(await boxProblem(box)).toBe('only macOS has this protection');
     const start = startInBox(box, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(mark)}, '')`]);
-    await expect(start).rejects.toMatchObject({ kind: 'no_sandbox', message: NO_SANDBOX });
+    await expect(start).rejects.toMatchObject({ kind: 'no_sandbox', message: NO_SANDBOX, cause: 'only macOS has this protection' });
     expect(fs.existsSync(mark)).toBe(false);
   });
 
@@ -219,7 +245,7 @@ describe('starting a program', () => {
     expect(files.length).toBeGreaterThan(2);
     for (const name of files) {
       const code = fs.readFileSync(path.join(connections, name), 'utf8');
-      expect(code, name).not.toMatch(/import \{[^}]*\} from 'node:child_process'|require\(|SANDBOX_MODE|sandboxMode/);
+      expect(code, name).not.toMatch(/import (?!type )[^;]*? from '(?:node:)?child_process'|import\(|require\(|SANDBOX_MODE|sandboxMode/);
     }
     const own = fs.readFileSync('src/server/sandbox/connection.ts', 'utf8');
     expect(own.match(/\bspawn\(/g)).toHaveLength(1);
