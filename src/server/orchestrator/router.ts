@@ -1,5 +1,5 @@
 import { AppError, ERROR_CODES, getActionHint, getLoginCommand } from '../../shared/errors.js';
-import { linkedOnes } from '../../shared/linked.js';
+import { calledByAll, chosenByItself, linkedOnes } from '../../shared/linked.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   describeNoneReady,
@@ -10,9 +10,11 @@ import {
 import { TASK_CLASS_LABELS } from '../../shared/routing.js';
 import { agentName, nameAgents } from '../../shared/wording.js';
 import {
+  MAX_AGENTS_PER_RUN,
   PROVIDER_IDS,
   RouteDecisionSchema,
   RouterLlmDecisionSchema,
+  isBuiltIn,
   type LeftOut,
   type LinkedId,
   type ProviderHealth,
@@ -135,25 +137,51 @@ export function resolveRoutingPolicy(opts: {
 }
 
 /**
- * Lists the providers a turn may be routed to. `addressed` is the one provider the user sent
- * the prompt to, if any: it stays listed while its login is expired, so that the turn can
- * check whether the user has logged in again. `named`: whom the owner chose. Linked AIs are in the list only when they
- * are among them, so the app takes none by itself.
+ * Why the app adds linked AIs that nobody named: `auto` and `stand-in` as in `chosenByItself`, `all` for `@all`, which
+ * calls every computer of the owner that is ready as well.
+ */
+export type ByItself = 'auto' | 'stand-in' | 'all';
+
+/**
+ * Lists who can be asked now: the four in their usual order, then linked AIs, oldest first.
+ *
+ * `addressed` is the one of the four that the user sent the prompt to, if any: it stays listed while its login is
+ * expired, so that the turn can check whether the user has logged in again. `named`: whom the owner chose or called. A
+ * linked AI among them is there also when its computer did not answer the last look, because a sleeping one wakes up.
+ * `byItself`: whom the app may add to them. Without it nobody is asked whom the owner did not choose. `can`: who is able
+ * to do this at all. While nobody of the four is, a linked AI may do it. The list keeps the others.
  */
 export async function listRoutableProviders(
   adapters: AdapterRegistryLike,
   addressed?: ProviderId | null,
   named: Iterable<ProviderId> = [],
+  byItself?: ByItself,
+  can: (one: RoutableProvider) => boolean = () => true,
 ): Promise<RoutableProvider[]> {
-  const chosen = new Set(linkedOnes(named));
-  const linked = chosen.size > 0 ? await adapters.getLinkedHealth(true) : [];
-  const health = [
-    ...(await adapters.getAllHealth(true)),
-    ...linked.filter(({ linked: view }) => view && chosen.has(view.id)),
-  ];
-  const routable: RoutableProvider[] = [];
+  const four = await whoIsRoutable(adapters, await adapters.getAllHealth(true), addressed);
+  const chosen = await Promise.all([...new Set(linkedOnes(named))].map((id) => adapters.getHealth(id)));
+  const linked = await whoIsRoutable(adapters, chosen);
+  // Own computers are only looked at when it matters. One that sleeps takes a moment.
+  if (byItself === 'all' || (byItself && !four.some(can))) {
+    const others = (await whoIsRoutable(adapters, await adapters.getLinkedHealth(true))).filter(can);
+    const all = [...four.filter(can), ...others].map(({ health }) => health);
+    const called = byItself === 'all' ? [...calledByAll(all), ...chosenByItself(all, 'auto')] : chosenByItself(all, byItself);
+    linked.push(...others.filter(({ id, health }) => called.includes(health) && !linked.some((one) => one.id === id)));
+  }
+  if (linked.length > 1) {
+    const order = adapters.ids();
+    linked.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  }
+  return [...four, ...linked];
+}
 
-  for (const snapshot of health) {
+async function whoIsRoutable(
+  adapters: AdapterRegistryLike,
+  all: readonly ProviderHealth[],
+  addressed?: ProviderId | null,
+): Promise<RoutableProvider[]> {
+  const routable: RoutableProvider[] = [];
+  for (const snapshot of all) {
     if (
       snapshot.provider === addressed &&
       snapshot.enabled &&
@@ -174,8 +202,19 @@ export async function listRoutableProviders(
 
     routable.push({ id: snapshot.provider, health: snapshot });
   }
-
   return routable;
+}
+
+/**
+ * Who takes over an answer as a team: whoever gave it, and whom Auto may ask. No company joins that way, because the
+ * screen has not said that it costs money.
+ */
+export async function listTeam(adapters: AdapterRegistryLike, author: ProviderId): Promise<ProviderId[]> {
+  const ready = (await listRoutableProviders(adapters, null, [author], 'auto')).map(({ id }) => id);
+  const others = ready.filter((id) => id !== author && (isBuiltIn(id) || !adapters.costsMoney(id)));
+  const most = others.some(isBuiltIn) ? MAX_AGENTS_PER_RUN : AUTO_TEAM_SIZE;
+  const team = [...ready.filter((id) => id === author), ...others].slice(0, most);
+  return ready.filter((id) => team.includes(id));
 }
 
 /** The provider the user sent this prompt to, when it is exactly one and not a team run. */
