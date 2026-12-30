@@ -486,6 +486,9 @@ function withFileList(systemPrompt: string, access: TurnAccess | undefined): str
 }
 
 /** Versions before 1.6.2 take only the word `true`. An update could change what the limits do. */
+/** While it thinks about a hard question the CLI prints nothing, so Antigravity may be silent this much longer. */
+const QUIET_FACTOR = 3;
+
 const AGY_UPDATE_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
 
 /**
@@ -633,7 +636,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     }
 
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
-    const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
+    const quietLimitMs = QUIET_FACTOR * (req.stallTimeoutMs ?? this.config.stallTimeoutMs);
     // agy counts the time in which it waits for a tool as well. The app's own limit ends the turn earlier.
     const printTimeoutSec =
       Math.max(10, Math.ceil(wallTimeoutMs / 1000)) + (req.gateway ? LONGEST_CALL_SECONDS : 0);
@@ -747,7 +750,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       // Without the key: agy hands its environment to the owner's own tool servers.
       extraEnv: { ...extraEnv, ...(req.gateway ? reachesThisMac(extraEnv) : {}) },
       wallTimeoutMs,
-      stallTimeoutMs,
+      stallTimeoutMs: quietLimitMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
       ...(usesTools ? { maxStdoutBytes: TOOL_TURN_MAX_STDOUT_BYTES } : {}),
@@ -825,7 +828,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       }
 
       if (ev.terminationReason === 'stall_timeout') {
-        yield ranOutOfTime('Antigravity', 'stall', stallTimeoutMs);
+        yield ranOutOfTime('Antigravity', 'stall', quietLimitMs);
         return;
       }
 

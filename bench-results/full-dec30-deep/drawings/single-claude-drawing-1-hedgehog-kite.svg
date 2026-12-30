@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500" width="600" height="500">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7cc4f2"/>
+      <stop offset="100%" stop-color="#d9f0ff"/>
+    </linearGradient>
+    <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8fd16a"/>
+      <stop offset="100%" stop-color="#4e9a3a"/>
+    </linearGradient>
+    <radialGradient id="sunGlow">
+      <stop offset="60%" stop-color="#ffe066"/>
+      <stop offset="100%" stop-color="#ffe066" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Sky -->
+  <rect width="600" height="500" fill="url(#sky)"/>
+
+  <!-- Sun -->
+  <circle cx="90" cy="80" r="62" fill="url(#sunGlow)"/>
+  <circle cx="90" cy="80" r="38" fill="#ffd43b"/>
+
+  <!-- Clouds -->
+  <g fill="#ffffff" opacity="0.95">
+    <ellipse cx="300" cy="78" rx="48" ry="16"/>
+    <circle cx="280" cy="68" r="18"/>
+    <circle cx="308" cy="58" r="24"/>
+    <circle cx="332" cy="70" r="16"/>
+  </g>
+  <g fill="#ffffff" opacity="0.85">
+    <ellipse cx="200" cy="190" rx="38" ry="12"/>
+    <circle cx="186" cy="182" r="14"/>
+    <circle cx="207" cy="174" r="18"/>
+    <circle cx="226" cy="184" r="12"/>
+  </g>
+
+  <!-- Wind lines -->
+  <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity="0.7">
+    <path d="M370,130 q25,-8 50,0"/>
+    <path d="M385,155 q20,-6 40,0"/>
+    <path d="M560,60 q20,-6 35,2"/>
+  </g>
+
+  <!-- Hill -->
+  <path d="M0,440 Q200,405 400,438 T600,448 L600,500 L0,500 Z" fill="url(#hill)"/>
+
+  <!-- Flowers -->
+  <g>
+    <circle cx="60" cy="460" r="5" fill="#ff8fab"/><circle cx="60" cy="460" r="2" fill="#ffd43b"/>
+    <circle cx="380" cy="465" r="5" fill="#ffffff"/><circle cx="380" cy="465" r="2" fill="#ffd43b"/>
+    <circle cx="540" cy="475" r="5" fill="#b197fc"/><circle cx="540" cy="475" r="2" fill="#ffd43b"/>
+    <circle cx="300" cy="480" r="4" fill="#ff8fab"/><circle cx="300" cy="480" r="1.6" fill="#ffd43b"/>
+  </g>
+
+  <!-- Kite string -->
+  <path d="M305,407 C360,330 385,225 500,150" fill="none" stroke="#555" stroke-width="1.6"/>
+
+  <!-- Kite tail -->
+  <path d="M500,190 C520,230 480,260 505,300 S520,350 495,385" fill="none" stroke="#444" stroke-width="2"/>
+  <g>
+    <path d="M499,230 L507,235 L499,240 Z M515,230 L507,235 L515,240 Z" fill="#ff6b6b"/>
+    <path d="M492,285 L500,290 L492,295 Z M508,285 L500,290 L508,295 Z" fill="#4dabf7"/>
+    <path d="M500,340 L508,345 L500,350 Z M516,340 L508,345 L516,350 Z" fill="#ffd43b"/>
+  </g>
+
+  <!-- Kite -->
+  <g stroke="#333" stroke-width="2" stroke-linejoin="round">
+    <path d="M500,40 L550,100 L500,100 Z" fill="#ff6b6b"/>
+    <path d="M500,40 L450,100 L500,100 Z" fill="#ffd43b"/>
+    <path d="M450,100 L500,190 L500,100 Z" fill="#4dabf7"/>
+    <path d="M550,100 L500,190 L500,100 Z" fill="#ff922b"/>
+  </g>
+  <g stroke="#7a5230" stroke-width="2">
+    <line x1="500" y1="40" x2="500" y2="190"/>
+    <line x1="450" y1="100" x2="550" y2="100"/>
+  </g>
+
+  <!-- ===== Hedgehog ===== -->
+  <!-- Body -->
+  <ellipse cx="190" cy="390" rx="70" ry="50" fill="#7a5230"/>
+
+  <!-- Spikes -->
+  <path fill="#5a3a1e" stroke="#3d2612" stroke-width="1.5" stroke-linejoin="round"
+    d="M232.4,353.2 L240.5,335.9 L223,348.4 L227.2,330.2 L212.6,344.9 L212.8,326.2
+       L201.5,342.7 L197.7,324.3 L190,342 L182.3,324.3 L178.5,342.7 L167.2,326.2
+       L167.4,344.9 L152.8,330.2 L157,348.4 L139.5,335.9 L147.6,353.2 L127.8,343.3
+       L139.4,359.1 L117.9,352.1 L132.8,366 L110.3,362.1 L128,373.6 L105,372.9
+       L125,381.6 L102.4,384.3 L124,390 L102.4,395.7 L125,398.4 L105,407.1
+       L128,406.4 L110.3,417.9 L132.8,414 L170,422 L232,382 Z"/>
+  <!-- Spike highlights -->
+  <g stroke="#9c6b3e" stroke-width="2" stroke-linecap="round">
+    <line x1="160" y1="360" x2="150" y2="345"/>
+    <line x1="190" y1="355" x2="190" y2="338"/>
+    <line x1="140" y1="380" x2="122" y2="372"/>
+    <line x1="215" y1="358" x2="220" y2="342"/>
+  </g>
+
+  <!-- Belly -->
+  <ellipse cx="215" cy="418" rx="40" ry="22" fill="#e8c39e"/>
+
+  <!-- Feet -->
+  <ellipse cx="178" cy="438" rx="14" ry="7" fill="#c9976a"/>
+  <ellipse cx="228" cy="438" rx="14" ry="7" fill="#c9976a"/>
+
+  <!-- Ear -->
+  <circle cx="229" cy="357" r="10" fill="#e8c39e"/>
+  <circle cx="229" cy="357" r="5" fill="#f4a3a8"/>
+
+  <!-- Head and snout -->
+  <ellipse cx="245" cy="385" rx="35" ry="30" fill="#e8c39e"/>
+  <ellipse cx="272" cy="385" rx="23" ry="14" fill="#e8c39e" transform="rotate(-10 272 385)"/>
+
+  <!-- Nose -->
+  <circle cx="293" cy="380" r="6" fill="#2b1a0e"/>
+  <circle cx="291" cy="378" r="1.8" fill="#ffffff"/>
+
+  <!-- Eye (looking up at the kite) -->
+  <circle cx="253" cy="372" r="5" fill="#2b1a0e"/>
+  <circle cx="254.5" cy="370" r="1.6" fill="#ffffff"/>
+
+  <!-- Cheek and smile -->
+  <ellipse cx="256" cy="392" rx="7" ry="4" fill="#f4a3a8" opacity="0.8"/>
+  <path d="M276,393 Q283,399 290,392" fill="none" stroke="#2b1a0e" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Arm holding the string -->
+  <path d="M228,412 Q268,426 300,409" fill="none" stroke="#c9976a" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="304" cy="407" r="7" fill="#c9976a"/>
+</svg>

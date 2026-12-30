@@ -208,7 +208,8 @@ const readTasksNow = (dbPath: string, sourcePath: string): TasksNow | null =>
 
 /**
  * The times until now are over, also those that have not run in this copy. What the owner has paused or
- * deleted since does not begin again. Returns what they have to know when that cannot be told.
+ * deleted since does not begin again. Returns what they have to know: that some are paused, which on
+ * another Mac can be all of them, or that nobody can tell which ones were.
  */
 function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: number): string[] {
   if (!hasTable(backup, 'scheduled_tasks')) return [];
@@ -222,8 +223,10 @@ function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: numbe
   if (tasksNow?.allPaused) backup.run('UPDATE schedule_state SET all_paused = 1');
   const isPaused = Boolean(backup.get('SELECT 1 FROM schedule_state WHERE all_paused = 1'));
   const wereOn = backup.all<{ id: string; task_json: string }>(TASKS_ON);
+  let paused = 0;
   for (const { id, task_json: json } of wereOn) {
     if (tasksNow && !tasksNow.on.includes(id)) {
+      paused += 1;
       backup.run("UPDATE scheduled_tasks SET state = 'paused', why = ?, next_due_at = NULL WHERE id = ?", RESTORED, id);
       continue;
     }
@@ -236,6 +239,12 @@ function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: numbe
       isPaused ? null : next,
       id,
     );
+  }
+  if (paused > 0) {
+    return [
+      `Paused scheduled tasks: ${paused}. The data that was replaced did not have them switched on. ` +
+        'Look through them in the Library of the app.\n',
+    ];
   }
   return tasksNow || isPaused || wereOn.length === 0
     ? []

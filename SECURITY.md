@@ -98,7 +98,7 @@ AI-Collab is designed as a **single-user, privately hosted local multi-agent CLI
   - It may use web search and one project folder, and only what the screen showed when you switched it on. If you lower a limit in Settings later, the lower one counts. If you raise one, the task does not get more.
   - It never changes files, never uses a paid API, and never asks for a decision that a waiting time could take for you.
   - It does nothing with its result. The result is a message in a conversation of yours.
-  - All tasks together start at most 30 answers in 24 hours, 10 tasks can be switched on, and two hours after its start a task begins no further answer.
+  - All tasks together start at most 30 answers in 24 hours (those of a task or a conversation that you delete no longer count), 10 tasks can be switched on, and two hours after its start a task begins no further answer.
   - It belongs to the device that switched it on, or that added the last wish. When that device is signed out, removed, or its 30 days are over, the task pauses, and what it is doing at that moment stops. After the 30 days it goes on only when the same browser is connected again with a new code and the same account. After a sign-out it stays paused until you switch it on.
 - **What a task finds can influence it.** Text from the web or from files is part of its answer, and a task reads its own last results. It cannot do more because of that, but its answers can be wrong. With web search and a folder both on, words from the files can end up in a search.
 - **Who can change them:** only devices that you paired, and the Mac itself. The key of an iPhone shortcut cannot read or change the library or a task.
