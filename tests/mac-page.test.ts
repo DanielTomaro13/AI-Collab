@@ -9,6 +9,7 @@ import { openMacPage } from '../src/server/connections/mac-page.js';
 import { TOOL_LIMITS } from '../src/shared/connections.js';
 import { Widen } from '../src/server/connections/store-widen.js';
 import { backupDatabase } from '../src/server/db/client.js';
+import { Repository } from '../src/server/db/repo.js';
 import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
 import { connect } from './connections-harness.js';
 import { openMac, send, Visitor, type MacWorld } from './mac-page-visitor.js';
@@ -187,6 +188,23 @@ describe('connecting an address', () => {
     expect(at.text).toContain('Claude and Grok may use it now. It is off in every conversation until you switch it on there.');
     expect(only()).toMatchObject({ isOn: true, agents: ['claude', 'grok'], problem: null });
     expect((await at.press('Done')).text).toContain('Ready 3 tools on · Claude and Grok');
+  });
+
+  it('goes on to the phone at the end, as long as no device can switch a connection on', async () => {
+    const at = await connectTo();
+    await at.press('Go on');
+    await at.press('Go on', { 'agent.claude': true });
+    const main = () => at.document.querySelector('.btn.main')!.textContent;
+    expect(at.text).toContain('One step is left. You switch it on with Face ID, Touch ID or the code of your device, so let your phone say yes first.');
+    expect(main()).toBe('Let your phone say yes');
+
+    const repo = new Repository(mac.db);
+    const { id } = repo.createSession({ tokenHash: 'x', deviceLabel: 'My phone', tailscaleLogin: null, expiresAt: Date.now() + 60_000 });
+    repo.setYesKey(id, { credentialId: 'c', spki: 's', alg: -7, rpId: 'example.ts.net', at: Date.now() });
+    await at.open(`${mac.page.url}c/${only().id}/connected`);
+    expect(at.text).not.toContain('One step is left');
+    expect(main()).toBe('Done');
+    expect((await at.press('Let your phone say yes')).text).toContain('You need that too to switch a connection on in a conversation.');
   });
 
   it('lets the tools that only look things up run without asking when the owner ticks that', async () => {

@@ -128,7 +128,7 @@ export function phoneSheet(base: string, { code, devices, note }: PhoneFacts): S
   return {
     title: 'May your phone say yes?',
     body: html`${back(base)}
-<div class="head"><h1>May your phone say yes?</h1><p>When an agent wants to change something, your phone asks you, and you answer with Face ID, Touch ID or its code. It can also let a tool run without asking, but only in one conversation. For all of them, and to connect a service, it takes this Mac.</p></div>
+<div class="head"><h1>May your phone say yes?</h1><p>When an agent wants to change something, your phone asks you, and you answer with Face ID, Touch ID or its code. You need that too to switch a connection on in a conversation. It can also let a tool run without asking, but only in one conversation. For all of them, and to connect a service, it takes this Mac.</p></div>
 ${noteBox(note)}
 ${code ? html`<div class="card"><p>Open <strong>Library &gt; Connections</strong> on your phone and enter this number there:</p><p class="code">${code.code.slice(0, 3)} ${code.code.slice(3)}</p>
 <p class="small">The number works until ${formatMoment(code.until)}, for one phone.</p></div><div class="btns wide">${act(`${base}/phone`, 'Another number')}<a class="btn" href="${base}/">Done</a></div>` : html`<div class="btns">${act(`${base}/phone`, 'Show me the number', 'main')}</div>`}
