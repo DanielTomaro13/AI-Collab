@@ -39,7 +39,7 @@ describe('a workflow', () => {
       expect(reader).toMatchObject({ step: 'READ', hasQuestion: true, reads: ['EARLIER', 'PLAIN'] });
     }
     expect([first!.agent, second!.agent].sort()).toEqual(['claude', 'grok']);
-    expect(compare).toEqual({ step: 'COMPARE', agent: 'antigravity', hasQuestion: true, reads: ['OUT_READ_claude', 'OUT_READ_grok'] });
+    expect(compare).toEqual({ step: 'COMPARE', agent: 'antigravity', hasQuestion: true, reads: ['EARLIER', 'OUT_READ_claude', 'OUT_READ_grok', 'PLAIN'] });
     expect(later).toMatchObject({ step: '-', hasQuestion: true, reads: ['EARLIER', 'OUT_COMPARE_antigravity', 'PLAIN'] });
     expect(t.questions(id)).toBe(1);
     expect(t.view(id)).toMatchObject({
@@ -52,6 +52,19 @@ describe('a workflow', () => {
       ],
     });
     expect(t.view(id).resultRunId).toBe(t.view(id).runIds[1]);
+  });
+
+  it('tells each step what stood before the question, and not what the other steps wrote unless it reads them', async () => {
+    const t = await bootWorkflows();
+    const { id } = t.thread();
+    await askOne(t, id, 'EARLIER');
+    t.workflows.begin('w', id, planOf(WRITE));
+    await t.until(id, 'done');
+    expect(t.asked().slice(1).map(({ step, reads }) => [step, reads])).toEqual([
+      ['WRITE', ['EARLIER', 'PLAIN']],
+      ['CHECK', ['EARLIER', 'OUT_WRITE_claude', 'PLAIN']],
+      ['FINISH', ['EARLIER', 'OUT_CHECK_grok', 'OUT_WRITE_claude', 'PLAIN']],
+    ]);
   });
 
   it('needs one agent only, which begins afresh each time', async () => {
@@ -89,7 +102,7 @@ describe('a workflow', () => {
     await t.until(id, 'done');
     const [, , finish] = t.server.repo.listRuns(id, -1).reverse().map((run) => run.configSnapshot.extras as Record<string, unknown>);
     expect(finish!.reads).toMatchObject({
-      conversation: false,
+      conversation: true,
       results: [{ title: 'Write', agentId: 'claude', whole: true }, { title: 'Check', agentId: 'grok' }],
     });
     expect((finish!.reads as { results: object[] }).results[1]).not.toHaveProperty('whole');
