@@ -113,7 +113,7 @@ import { composeInstructions, instructionBytes, textsFor } from './turn-instruct
 import { fenceResults, readResults } from './earlier-results.js';
 import type { ThreadEventBus } from './event-bus.js';
 import { pickStartingPoint, scoreRankings, withFinishedWork, type AnswerMaterial } from './finished-work.js';
-import { firstInLine, pickLead, shareOf, whyLess } from './lead.js';
+import { firstInLine, pickLead, shareOf, whoMayLead, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
   PROMPT_BUNDLE_VERSION,
@@ -156,6 +156,7 @@ import {
 } from './prompts.js';
 import {
   listRoutableProviders,
+  listTeam,
   providerCanReceiveImages,
   resolveRoutingPolicy,
   pickStandIn,
@@ -190,6 +191,7 @@ import {
   type AskedQuestion,
 } from './team-notes.js';
 import {
+  answersWhole,
   assembleArtifact,
   attributePatches,
   editPlan,
@@ -200,6 +202,7 @@ import {
   maxTeamParts,
   moveExtraParts,
   moveFileParts,
+  planWithoutLead,
   resolveDependencies,
   runInDependencyOrder,
   sectionsNamedIn,
@@ -585,6 +588,13 @@ interface AgentStreamOutcome<TVerdict = unknown> {
   resetsAtMs?: number;
 }
 
+interface ReviewRound {
+  parsedReviews: TeamReview[];
+  reviews: TeamReviewEntry[];
+  patches: AttributedPatch[];
+}
+const NO_REVIEW: ReviewRound = { parsedReviews: [], reviews: [], patches: [] };
+
 interface CritiqueResultEntry {
   agentId: ProviderId;
   content: string;
@@ -883,6 +893,9 @@ function withDecisionId(verdict: SynthesisVerdict): SynthesisVerdict {
     ? { ...verdict, decision_card: { ...card, id: crypto.randomUUID() } }
     : verdict;
 }
+
+/** For work that somebody has to take over: linked AIs come after the four, who are quicker and take in more. */
+const fourFirst = (agents: readonly ProviderId[]): ProviderId[] => [...agents.filter(isBuiltIn), ...linkedOnes(agents)];
 
 function parseTeamReviewSafe(json: string | null): TeamReview | null {
   try {
@@ -3718,7 +3731,7 @@ export class OrchestrationEngine {
 
     // Step 2: Automatic fallback to next healthy surviving participant badged `(fallback)`
     if (!outcome.ok && !handle.abortController.signal.aborted) {
-      const fallbackCandidates = participants.filter((p) => p !== primaryModerator);
+      const fallbackCandidates = fourFirst(participants.filter((p) => p !== primaryModerator));
       for (const fallbackMod of fallbackCandidates) {
         if (handle.abortController.signal.aborted) break;
         handle.degraded = true;
@@ -3903,14 +3916,14 @@ export class OrchestrationEngine {
 
   /**
    * Has the plan written. When the lead cannot do it one other agent is asked, who then leads the
-   * team, so a single unavailable agent does not cost the run its plan.
+   * team, so a single unavailable agent does not cost the run its plan. No outcome: none of the others may lead.
    */
   private async writeTeamPlan(
     handle: ActiveRunHandle,
     thread: ThreadRecord,
     round: RunRoundRecord,
     participants: readonly ProviderId[],
-  ): Promise<{ lead: ProviderId; outcome: AgentStreamOutcome; failed: ProviderId[] }> {
+  ): Promise<{ lead: ProviderId; outcome: AgentStreamOutcome | null; failed: ProviderId[] }> {
     const nonce = generateNonce();
     const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId, undefined, nonce);
     handle.needsCompaction = assembled.needsCompaction;
@@ -3963,14 +3976,15 @@ export class OrchestrationEngine {
       });
     };
 
-    const lead = pickLead(participants, this.repo);
+    const lead = pickLead(participants, this.repo, this.adapters);
     const outcome = await attempt(lead);
     const isFinal = outcome.ok || outcome.aborted || signal.aborted;
     if (isFinal || outcome.errorCode === ERROR_CODES.BUDGET_EXCEEDED) return { lead, outcome, failed: [] };
     const others = await this.usableAgents(participants.filter((id) => id !== lead));
     if (others.length === 0 || signal.aborted) return { lead, outcome, failed: [] };
 
-    const standIn = pickLead(others, this.repo);
+    const standIn = pickLead(others, this.repo, this.adapters);
+    const mayLead = whoMayLead(others, this.adapters).length > 0;
     handle.degraded = true;
     this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: standIn });
     this.eventBus.publish({
@@ -3981,10 +3995,12 @@ export class OrchestrationEngine {
         reason: 'plan_fallback',
         failedAgent: lead,
         fallbackAgent: standIn,
-        message: `${agentName(lead)} could not make the plan, so ${agentName(standIn)} leads the team.`,
+        message: `${agentName(lead)} could not make the plan, so ${
+          mayLead ? `${agentName(standIn)} leads the team` : 'the others answer without one'
+        }.`,
       },
     });
-    return { lead: standIn, outcome: await attempt(standIn), failed: [lead] };
+    return { lead: standIn, outcome: mayLead ? await attempt(standIn) : null, failed: [lead] };
   }
 
   /** Gives parts that change files to agents that may, and tells the user which parts moved. */
@@ -4430,6 +4446,9 @@ export class OrchestrationEngine {
     owner: ProviderId,
     { inputs, missingInputs, revision, unfinished }: SubtaskInputs,
   ): AgentTurn {
+    if (answersWhole(item) && !revision && !unfinished) {
+      return this.buildSoloTurn(notes, thread, owner, this.repo.getRun(notes.runId)!.quality);
+    }
     // Fresh for every turn, because teammates may be given what this one writes.
     const nonce = generateNonce();
     const about = revision && { item, items: work.items, patches: revision.patches };
@@ -4889,7 +4908,7 @@ export class OrchestrationEngine {
     sections: readonly TeamSection[],
     reviewers: readonly ProviderId[],
     roundIndex: number,
-  ): Promise<{ parsedReviews: TeamReview[]; reviews: TeamReviewEntry[]; patches: AttributedPatch[] } | null> {
+  ): Promise<ReviewRound | null> {
     const round = this.openTeamRound(handle, roundIndex, 'team_review');
     const reviewOutcomes = await Promise.all(
       reviewers.map(async (agentId) => {
@@ -4952,8 +4971,12 @@ export class OrchestrationEngine {
     );
     const artifact = assembleArtifact(sections, patches);
     this.repo.updateRunArtifact(handle.runId, artifact);
-    const reviewFailed = reviewOutcomes.every((r) => !r.ok) || parsedReviews.length === 0;
-    if (reviewFailed || reviewOutcomes.some((r) => !r.ok || r.review === null)) {
+    // What a linked AI wrote counts as text when its list of findings cannot be read.
+    const isText = (r: (typeof reviewOutcomes)[number]): boolean =>
+      !isBuiltIn(r.agentId) && r.ok && r.review === null && r.prose.trim().length > 0;
+    const reviewFailed =
+      reviewOutcomes.every((r) => !r.ok) || (parsedReviews.length === 0 && !reviewOutcomes.some(isText));
+    if (reviewFailed || reviewOutcomes.some((r) => !r.ok || (r.review === null && !isText(r)))) {
       handle.degraded = true;
     }
     this.closeTeamRound(handle, round, reviewFailed ? 'failed' : 'completed');
@@ -5016,30 +5039,50 @@ export class OrchestrationEngine {
       return;
     }
 
-    this.repo.updateRunStatus(handle.runId, 'running', {
-      moderatorAgent: pickLead(participants, this.repo),
-    });
-    const planRound = this.openTeamRound(handle, 1, 'team_plan');
+    const usualLead = pickLead(participants, this.repo, this.adapters);
+    this.repo.updateRunStatus(handle.runId, 'running', { moderatorAgent: usualLead });
+    // A linked AI that is alone has nobody to divide the work with.
+    const needsPlan =
+      whoMayLead(participants, this.adapters).length > 0 && (participants.length > 1 || isBuiltIn(usualLead));
+    const planRound = needsPlan ? this.openTeamRound(handle, 1, 'team_plan') : undefined;
     await this.openCopyFor(handle, participants);
     const {
       lead,
       outcome: planOutcome,
       failed: failedPlanners,
-    } = await this.writeTeamPlan(handle, thread, planRound, participants);
+    } = planRound
+      ? await this.writeTeamPlan(handle, thread, planRound, participants)
+      : { lead: usualLead, outcome: null, failed: [] };
     if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, planRound);
 
+    /** Without a lead everybody answers the whole question, and one of them joins the answers. */
+    const isLed = planOutcome !== null;
     const extractedPlan = extractFencedTrailer(
-      planOutcome.rawText,
+      planOutcome?.rawText ?? '',
       'ai-collab-plan',
       TeamPlanSchema,
       aliasesOf(participants),
     );
     let plan: TeamPlan =
-      extractedPlan.verdict ?? this.fallbackTeamPlan(participants, handle.triggerPrompt);
+      extractedPlan.verdict ??
+      (isLed
+        ? this.fallbackTeamPlan(participants, handle.triggerPrompt)
+        : planWithoutLead(participants.filter((id) => !failedPlanners.includes(id)), handle.triggerPrompt));
     const lost = countListedSubtasks(extractedPlan.rawJson) > plan.subtasks.length;
-    if (!extractedPlan.verdict || lost) handle.degraded = true;
+    // The app divides the work itself as well as a small AI would.
+    const isUnreadable = planOutcome?.ok === true && !extractedPlan.verdict && !isBuiltIn(lead);
+    if (lost || (isLed && !extractedPlan.verdict && !isUnreadable)) handle.degraded = true;
     if (extractedPlan.verdict && lost) {
       this.publishNotice(handle, 'A part of the plan could not be read, so the team works without it.');
+    }
+    if (isUnreadable && participants.length > 1) {
+      this.publishNotice(
+        handle,
+        `The app divided the work itself, because the plan of ${agentName(lead)} could not be read.`,
+      );
+    }
+    if (!isLed && plan.execution === 'team') {
+      this.publishNotice(handle, `Nobody leads this team, so each one answers and ${agentName(lead)} joins the answers.`);
     }
 
     const allowed = new Set(participants);
@@ -5056,7 +5099,7 @@ export class OrchestrationEngine {
       plan = { ...plan, subtasks };
     }
     if (!handle.copy.isOn) plan = { ...plan, subtasks: plan.subtasks.map(({ files: _files, ...part }) => part) };
-    if (plan.execution === 'team' && participants.length > 1) {
+    if (isLed && plan.execution === 'team' && participants.length > 1) {
       if (handle.copy.isOn) plan = { ...plan, subtasks: this.giveFilesToAble(handle, plan.subtasks, participants) };
       plan = { ...plan, subtasks: this.spreadParts(handle, plan.subtasks, participants) };
     }
@@ -5064,7 +5107,7 @@ export class OrchestrationEngine {
     plan = withTidyQuestions({ ...plan, subtasks: dependencies.subtasks });
 
     this.repo.updateRunPlan(handle.runId, JSON.stringify(plan));
-    this.closeTeamRound(handle, planRound, planOutcome.ok ? 'completed' : 'failed');
+    if (planRound) this.closeTeamRound(handle, planRound, planOutcome?.ok ? 'completed' : 'failed');
 
     let workItems: WorkItemRecord[] = [];
     let leftOut: string[] = [];
@@ -5099,7 +5142,7 @@ export class OrchestrationEngine {
         `Some subtask dependencies in the plan could not be followed (${dependencies.dropped.join('; ')}). The team continues without them.`,
       );
     }
-    if (isTeam() && this.shouldCheckPlan(handle, thread, plan)) {
+    if (isTeam() && isLed && this.shouldCheckPlan(handle, thread, plan)) {
       // The user can take long, and the folder may change meanwhile.
       if (handle.copy.isOpen) await handle.copy.close();
       const outcome = await this.waitForPlanAnswer(handle, plan, workItems, participants);
@@ -5222,7 +5265,8 @@ export class OrchestrationEngine {
     let nextRound = 3;
 
     const work: TeamWork = { plan, items: workItems, leftOut, questions: [] };
-    const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs;
+    const ownComputers = linkedOnes(participants).filter((id) => this.adapters.placeOf(id) !== 'company').length;
+    const waitLimitMs = MAX_DEPENDENCY_WAIT_TURNS * this.config.wallTimeoutMs * Math.max(1, ownComputers);
     const open = new Map<string, OpenPart>(
       workItems.map((item) => [item.id, { messageId: null, next: null }]),
     );
@@ -5363,7 +5407,7 @@ export class OrchestrationEngine {
       const changesFiles = Boolean(plannedPart(work, workItems[index]!).files?.length);
       const connected = access[owner]?.connections ? able.filter((id) => canUseServicesOf(access[id], access[owner])) : [];
       const fit = changesFiles ? able.filter((id) => access[id]?.changes) : connected;
-      const willing = firstInLine(fit.length > 0 ? fit : able, this.repo);
+      const willing = fourFirst(firstInLine(fit.length > 0 ? fit : able, this.repo));
       return willing.includes(lead) ? lead : willing[0];
     };
     const reassign = (
@@ -5437,7 +5481,7 @@ export class OrchestrationEngine {
       handle.degraded = true;
       const fastestFirst = [...survivors].sort((a, b) => a.latencyMs - b.latencyMs);
       const able = dedupeProviders(fastestFirst.map((s) => s.item.owner));
-      for (const [index, failed] of results.entries()) {
+      for (const [index, failed] of isLed ? results.entries() : []) {
         if (!failed || failed.ok || reassigned.has(index)) continue;
         const from = failed.item.owner;
         const others = able.filter((id) => id !== from);
@@ -5462,7 +5506,7 @@ export class OrchestrationEngine {
 
     // The phase stays as it is: a note that comes in now is first read by the reviewers.
     const asked = collectQuestions(
-      completedSpecialists,
+      isLed ? completedSpecialists : [],
       participants.filter((id) => !failedAgents.has(id)),
     );
     if (asked.length > 0) {
@@ -5480,7 +5524,9 @@ export class OrchestrationEngine {
     const teammates = participants.filter((id) => !authors.includes(id) && !failedAgents.has(id));
     // A sole author would only be checking its own work.
     const reviewers = authors.length === 1 && teammates.length > 0 ? teammates : authors;
-    const review = await this.runReviewRound(handle, thread, work, completedSpecialists, reviewers, nextRound++);
+    const review = isLed
+      ? await this.runReviewRound(handle, thread, work, completedSpecialists, reviewers, nextRound++)
+      : NO_REVIEW;
     if (!review) return;
     const { parsedReviews, reviews, patches } = review;
     // A patch stays open until its section is revised: the owner then already had it in hand.
@@ -5554,7 +5600,7 @@ export class OrchestrationEngine {
     });
 
     // Agents that failed earlier in the run are asked last.
-    const others = participants.filter((p) => p !== lead);
+    const others = fourFirst(participants.filter((p) => p !== lead));
     const writers = await this.usableAgents([
       lead,
       ...others.filter((p) => !failedAgents.has(p)),
@@ -5655,7 +5701,8 @@ export class OrchestrationEngine {
       .listMessagesByRun(source.id)
       .filter((m) => m.role === 'assistant' && m.status === 'completed' && m.content.trim().length > 0);
     const prior = replies[replies.length - 1];
-    const healthy = (await listRoutableProviders(this.adapters)).map((p) => p.id);
+    const author = prior?.agentId ?? source.selectedAgents[0]!;
+    const healthy = await listTeam(this.adapters, author);
     if (healthy.length < 2) {
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
@@ -5676,7 +5723,7 @@ export class OrchestrationEngine {
       fixedAgents: true,
       quality: source.quality,
       priorAnswerContext: prior
-        ? `${agentName(prior.agentId ?? 'claude')} previously answered:\n\n${withSources(prior.content, prior.citations)}`
+        ? `${isBuiltIn(author) ? agentName(author) : promptName(author)} previously answered:\n\n${withSources(prior.content, prior.citations)}`
         : null,
       escalateFromRunId: source.id,
       forkedFromRunId: source.id,
@@ -6068,6 +6115,7 @@ export class OrchestrationEngine {
     const isLinked = !isBuiltIn(opts.agentId);
     if (isLinked) this.noteLinked(opts.runId, opts.agentId, { quality: opts.quality });
     const smallRoom = opts.fit ? this.adapters.roomOf(opts.agentId, opts.quality) : null;
+    let missed: ReadonlySet<Missed> = new Set();
     const extras = readExtras(this.repo.getRun(opts.runId));
     // Only the user can send this one answer over the paid API after all.
     const neverPaid = !opts.forceApiFallback && Boolean(opts.neverPaid || extras?.neverPaid);
@@ -6262,6 +6310,7 @@ export class OrchestrationEngine {
               const small = this.fitToReader(opts, opts.fit, { systemPrompt, around }, smallRoom);
               if (followUp && !small.fits) break;
               texts = small.texts;
+              missed = small.missed;
             } else {
               const prompt = [opts.prompt, ...behind].filter(Boolean).join('\n\n');
               const room =
@@ -6336,6 +6385,8 @@ export class OrchestrationEngine {
 
             // Added after the hooks, because it holds a key.
             const request: AdapterTurnRequest = { ...hookRes.context.request, ...(tools ? { gateway: tools } : {}) };
+            // What a hook has written cannot be built again.
+            if (request.prompt !== baseRequest.prompt || request.systemPrompt !== systemPrompt) delete request.shorter;
             for await (const ev of this.adapters.streamTurn({
               request,
               messageId: opts.message.id,
@@ -6629,6 +6680,8 @@ export class OrchestrationEngine {
           extracted.verdict && opts.transformVerdict
             ? opts.transformVerdict(extracted.verdict)
             : extracted.verdict;
+        // Whoever did not get the drafts whole cannot agree with them. The words of the comment still count.
+        if (opts.message.kind === 'critique' && missed.has('texts')) parsedVerdict = null;
         trailer = parsedVerdict;
       } else if (opts.message.kind === 'subtask') {
         ({ cleanText, notes: trailer } = extractTeamNotes(content, aliases));
@@ -6832,7 +6885,7 @@ export class OrchestrationEngine {
     fit: FitPrompt,
     { systemPrompt, around }: { systemPrompt: string; around: AroundQuestion },
     room: number,
-  ): { texts: PromptTexts; fits: boolean } {
+  ): { texts: PromptTexts; fits: boolean; missed: ReadonlySet<Missed> } {
     const taken = tokensOf(systemPrompt) + (turn.attachments?.length ?? 0) * PICTURE_TOKENS;
     const told = new Set<Missed>();
     const build = (tokens: number): FittedPrompt => {
@@ -6852,7 +6905,7 @@ export class OrchestrationEngine {
       sent = next;
       return { systemPrompt, prompt: next.prompt };
     };
-    return { texts: { systemPrompt, prompt: sent.prompt, shorter }, fits: sent.fits };
+    return { texts: { systemPrompt, prompt: sent.prompt, shorter }, fits: sent.fits, missed: told };
   }
 
   /** A role or skill that takes more of the room than the question. Null: the words of the linked AI say enough. */
@@ -7978,7 +8031,7 @@ export class OrchestrationEngine {
         let outcome = first as AgentStreamOutcome<SynthesisVerdict>;
         const canStandIn = retry.standIns && !outcome.aborted && round;
         if (!outcome.ok && canStandIn && outcome.errorCode !== ERROR_CODES.BUDGET_EXCEEDED) {
-          const writers = await this.usableAgents(team.participants.filter((p) => p !== agentId));
+          const writers = await this.usableAgents(fourFirst(team.participants.filter((p) => p !== agentId)));
           if (writers.length > 0 && !retry.signal.aborted) {
             outcome = await this.writeFinalAnswer({
               run: { ...notes, ...ref, quality: run.quality },
@@ -8273,7 +8326,7 @@ export class OrchestrationEngine {
     if (councilConfig.moderator !== 'auto') {
       return councilConfig.moderator;
     }
-    return pickLead(participants, this.repo);
+    return pickLead(participants, this.repo, this.adapters);
   }
 
   private async runAfterRoundHook(
@@ -8415,10 +8468,10 @@ export class OrchestrationEngine {
     const task = (async () => {
       try {
         let title: string | null = null;
-        const provider = handle.selectedAgents[0] ?? 'claude';
-        const usable = await this.adapters.isUsable(provider);
+        const provider = handle.selectedAgents.find(isBuiltIn);
+        const isUsable = provider !== undefined && (await this.adapters.isUsable(provider)).ok;
 
-        if (usable.ok && !controller.signal.aborted) {
+        if (isUsable && !controller.signal.aborted) {
           try {
             const generated = await this.collectFinishedText(handle, {
               runId: handle.runId,
@@ -8481,7 +8534,9 @@ export class OrchestrationEngine {
           toCompact.map((t) => t.text).join(TURN_SEPARATOR),
           COMPACTION_INPUT_MAX_CHARS * COMPACTION_MAX_PARTS,
         );
-        const provider = handle.selectedAgents[0] ?? 'claude';
+        // Linked AIs write no summaries. Long conversations are shortened for them each time.
+        const provider = handle.selectedAgents.find(isBuiltIn);
+        if (!provider) return;
         const usable = await this.adapters.isUsable(provider);
         if (!usable.ok || controller.signal.aborted) return;
 

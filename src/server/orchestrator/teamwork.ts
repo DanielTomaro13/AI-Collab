@@ -60,6 +60,33 @@ export function maxTeamParts(participants: number): number {
   return Math.min(MAX_AGENTS_PER_RUN, Math.max(3, participants));
 }
 
+/** What each one is told to do in a team that nobody leads. */
+const WHOLE_ANSWER = 'Answer the whole request yourself. The others do the same, and one of you joins the answers.';
+
+/** Whether this part is an answer of its own and not a piece of one. */
+export const answersWhole = ({ instructions }: Pick<WorkItemRecord, 'instructions'>): boolean =>
+  instructions === WHOLE_ANSWER;
+
+/** The app's plan when nobody may divide the work: everybody answers, and the answers become one. */
+export function planWithoutLead(participants: readonly ProviderId[], prompt: string): TeamPlan {
+  const [only, another] = participants;
+  return {
+    goal: prompt.slice(0, 240) || 'One answer',
+    ...(another ? { execution: 'team' } : { execution: 'solo', soloAgent: only }),
+    needsRevisionRound: false,
+    successCriteria: ['One answer that takes what is right from each of them and says nothing twice'],
+    subtasks: participants.map((owner, i) => ({
+      id: `s${i + 1}`,
+      title: `Answer of ${agentName(owner)}`,
+      owner,
+      role: 'Answer',
+      instructions: WHOLE_ANSWER,
+      dependsOn: [],
+    })),
+    sharedArtifactOutline: [],
+  };
+}
+
 const MAX_TITLE_CHARS = 160;
 const MAX_INSTRUCTIONS_CHARS = 4000;
 const MAX_DEPENDENCIES = 8;
