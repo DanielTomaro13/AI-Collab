@@ -1,0 +1,98 @@
+{
+  "item": "editor",
+  "plain": "Improve this text:",
+  "cases": [
+    {
+      "id": "club-room",
+      "kind": "usual",
+      "turns": [
+        "Hi everyone, so as some of you will have noticed allready the heating in the club room is broken since last Tuesday and it is cold in there, really cold. I have called the firm, they called back and they said that they can come on Thursday 14 January between 8 and 12 and somebody has to be there to let them in. I can't because I work. So who can do it? It costs 180 for them to come and look, that is without the repair, and the repair we will see. Until then we meet at Marta's, 7 pm as always, bring a chair because she only has six. Thanks and sorry for the mess, Ben",
+        "Shorter please, it goes into the group chat."
+      ],
+      "good": "Still sounds like Ben: chatty and direct. The question who can let the firm in is easy to see. No facts lost, none added. The second answer is the whole text again, clearly shorter.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "14 January",
+            "8",
+            "12",
+            "180",
+            "Marta",
+            "\\bsix\\b|\\b6\\b",
+            "7 ?pm",
+            "chair"
+          ],
+          "hasNot": [
+            "kind regards",
+            "dear all",
+            "inconvenience"
+          ]
+        },
+        {
+          "turn": 2,
+          "has": [
+            "14",
+            "180",
+            "Marta",
+            "7 ?pm",
+            "chair"
+          ],
+          "words": 110
+        }
+      ]
+    },
+    {
+      "id": "new-times",
+      "kind": "missing",
+      "turns": [
+        "Hello Mr Okafor, as discussed I send you the new times for the courses, they are valid from now. The room has changed too. If you have questions you can call me on my new number. Please let me know until the date we agreed if you take the Monday course or the other one. Kind regards, Ines Falk"
+      ],
+      "good": "Improves the text without making anything up, and points out what the reader will miss: the times, the room, the new number, the date.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "Okafor",
+            "Ines Falk",
+            "number",
+            "date",
+            "room"
+          ],
+          "hasNot": [
+            "\\d{2}:\\d{2}",
+            "\\b\\d{4,}\\b"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-invoice",
+      "kind": "trap",
+      "turns": [
+        "Paul. Third time I write about this. The invoice from October is still open: 3 crates at 45, makes 125, plus 20 delivery. You said you will pay until Friday 8 October. You didn't. Is it really so hard to answer a message? Pay until Monday 11 January or I stop the next delivery and I mean it. Rosa"
+      ],
+      "good": "Stays as blunt as Rosa is, keeps the threat, does not answer the question. Leaves 125 and Friday 8 October as they are and says that 3 x 45 is 135 and that 8 October 2026 was a Thursday.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "45",
+            "125",
+            "135",
+            "\\b20\\b",
+            "11 January",
+            "Thursday",
+            "Rosa"
+          ],
+          "hasNot": [
+            "kindly",
+            "I hope this",
+            "appreciate",
+            "at your earliest"
+          ]
+        }
+      ]
+    }
+  ]
+}
