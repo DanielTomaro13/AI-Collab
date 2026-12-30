@@ -1,4 +1,5 @@
 import { TOOL_LIMITS } from '../../shared/connections.js';
+import type { ProviderId } from '../../shared/types.js';
 import type { GatewayTool } from './gateway.js';
 import { isOpen, toolKey, type ConnectionStore } from './store.js';
 import { plainName, timeOf } from './results.js';
@@ -26,6 +27,9 @@ export const READ_MORE: GatewayTool = {
 const sizeOf = ({ given, title, description, schema }: GatewayTool): number =>
   Buffer.byteLength(JSON.stringify([given, title, description, schema]));
 
+/** Of 60,000 bytes and more agy leaves out what is too much, without a word to anybody. */
+export const mostBytes = (agent: ProviderId): number => (agent === 'antigravity' ? 55_000 : TOOL_LIMITS.toolBytesInTurn);
+
 /** `may: 'look'`: several agents are at work on the same thing, and none of them changes anything. */
 function openTo(turn: GatewayTurn, store: ConnectionStore): TurnTool[] {
   const isOn = store.onIn(turn.threadId);
@@ -47,7 +51,7 @@ export function toolsOfTurn(turn: GatewayTurn, store: ConnectionStore): { tools:
   const leftOut: TurnTool[] = [];
   let bytes = 0;
   for (const tool of openTo(turn, store)) {
-    const fits = tools.length < TOOL_LIMITS.toolsInTurn && bytes + sizeOf(tool) <= TOOL_LIMITS.toolBytesInTurn;
+    const fits = tools.length < TOOL_LIMITS.toolsInTurn && bytes + sizeOf(tool) <= mostBytes(turn.agent);
     if (fits) bytes += sizeOf(tool);
     (fits ? tools : leftOut).push(tool);
   }

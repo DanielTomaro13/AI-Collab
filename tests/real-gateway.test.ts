@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GatewayServer, type CallWatch } from '../src/server/connections/gateway.js';
+import { mostBytes } from '../src/server/connections/turn-tools.js';
 import type { TurnAccess } from '../src/shared/access.js';
-import type { TurnGateway } from '../src/shared/connections.js';
+import { TOOL_LIMITS, type TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter, ProviderId } from '../src/shared/types.js';
 import { bootConnected } from './connected-engine.js';
@@ -136,13 +137,13 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
   type Act = (given: string, args: unknown, watch: CallWatch) => Promise<string>;
 
   /** The tools of one turn, and what was called. */
-  async function open(tools = TOOLS, act: Act = async () => ANSWER) {
+  async function open(tools = TOOLS, act: Act = async () => ANSWER, more = '') {
     const calls: { given: string; args: unknown }[] = [];
     const gateway = await server.open({
       tools: tools.map((given) => ({
         given,
         title: given,
-        description: `The tool ${given}.`,
+        description: `The tool ${given}.${more}`,
         schema: { type: 'object', properties: { query: { type: 'string' } } },
         looks: given.endsWith('search'),
       })),
@@ -248,6 +249,16 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         // The program really was in this list: here is something that only this test says to it.
         expect([root, models.url].some((own) => seen.includes(own))).toBe(true);
         expect(seen + JSON.stringify(events)).not.toContain(gateway.key);
+        gateway.close();
+      }, 120_000);
+
+      // Grok has its model look for them.
+      it.runIf(program.id !== 'grok')('leaves out none of the most tools that the app gives it', async () => {
+        const names = Array.from({ length: TOOL_LIMITS.toolsInTurn }, (_, i) => `notes_tool_${i}`);
+        const { gateway } = await open(names, undefined, ' It does a lot.'.repeat((mostBytes(program.id) / names.length - 200) / 15));
+        play(null);
+        expect(problems(await turn(adapter(), gateway))).toEqual([]);
+        expect(offered()).toEqual(expect.arrayContaining(program.offers(names)));
         gateway.close();
       }, 120_000);
 

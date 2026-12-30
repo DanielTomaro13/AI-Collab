@@ -297,6 +297,21 @@ describe('the tools of a turn', () => {
     expect(some.leftOut.length).toBeGreaterThan(3);
   });
 
+  it('are fewer for Antigravity, whose program would leave out the rest itself', () => {
+    const many = Array.from({ length: 40 }, (_, i): RawTool => ({
+      ...SEARCH,
+      name: `search-${String(i).padStart(2, '0')}`,
+      inputSchema: { type: 'object', properties: Object.fromEntries(Array.from({ length: 8 }, (_, n) => [`f${n}`, { type: 'string', description: 'x'.repeat(200) }])) },
+    }));
+    w.widen.switchOn(thread, connect(w.db, { tools: many }).id);
+    expect(given({ agent: 'codex' })).toHaveLength(40);
+    const { tools, leftOut } = toolsOfTurn(turn({ agent: 'antigravity' }), w.store);
+    const bytes = tools.reduce((sum, { given: name, description, schema }) => sum + Buffer.byteLength(name + description + JSON.stringify(schema)), 0);
+    expect(bytes).toBeGreaterThan(50_000);
+    expect(bytes).toBeLessThan(56_000);
+    expect(tools.length + leftOut.length).toBe(40);
+  });
+
   it('come with what this run has already done', () => {
     const notes = connect(w.db);
     w.widen.switchOn(thread, notes.id);
