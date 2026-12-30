@@ -22,6 +22,7 @@ import { connectionsApi } from '../src/web/lib/api-connections.js';
 import { blockOf, describeAlways, describeAsking, describeNews, describeState, describeTooMany, describeTools, describeUnable, describeWithout } from '../src/web/lib/connections.js';
 import { describeCall, outcomeOf, reasonOf, signsOfCalls, warningsOf, withWaiting } from '../src/web/lib/tool-calls.js';
 import { useConnections, type ConnectionsState } from '../src/web/lib/use-connections.js';
+import { useRunNotices } from '../src/web/lib/use-run-notices.js';
 import { useToolCalls, type CallAnswer, type ToolCallsState } from '../src/web/lib/use-tool-calls.js';
 import { describeSeats } from '../src/web/lib/workflows.js';
 import * as yes from '../src/web/lib/yes.js';
@@ -493,6 +494,55 @@ describe('the way to a question', () => {
     await bar([thread('a', 1)], [call({ because: 'again' })]);
     await wait(100);
     expect(host.querySelector('[role="status"]')!.textContent).toBe('Claude wants to use Notion once more: Create page. It waits for your answer.');
+  });
+});
+
+describe('what a run says beside a question', () => {
+  const MIXING = 'This run can use Notion and Tracker. Words from one could end up in the other.';
+  let state: ReturnType<typeof useRunNotices>;
+  function Probe({ threadId = 'a', isAsked = false }: { threadId?: string; isAsked?: boolean }) {
+    state = useRunNotices(threadId, isAsked);
+    return null;
+  }
+  const probe = (props: Parameters<typeof Probe>[0] = {}) => show(createElement(Probe, props));
+  const tell = (message = MIXING, from = 'a') => act(async () => state.tell(from, message));
+
+  it('is there for a moment, and only once', async () => {
+    vi.useFakeTimers();
+    await probe();
+    await tell();
+    await tell();
+    expect(state.notices).toEqual([MIXING]);
+    await wait(5_900);
+    expect(state.notices).toEqual([MIXING]);
+    await wait(200);
+    expect(state.notices).toEqual([]);
+  });
+
+  it('waits while the owner is asked, and is there for its whole time after that', async () => {
+    vi.useFakeTimers();
+    await probe();
+    await tell();
+    await wait(3_000);
+    await probe({ isAsked: true });
+    await tell('Claude does the part of Grok.');
+    expect(state.notices).toEqual([]);
+    await wait(60_000);
+    await probe();
+    expect(state.notices).toEqual([MIXING, 'Claude does the part of Grok.']);
+    await wait(5_900);
+    expect(state.notices).toHaveLength(2);
+    await wait(200);
+    expect(state.notices).toEqual([]);
+  });
+
+  it('stays with its own conversation', async () => {
+    vi.useFakeTimers();
+    await probe({ threadId: 'b' });
+    await tell();
+    expect(state.notices).toEqual([]);
+    await probe();
+    expect(state.notices).toEqual([MIXING]);
   });
 });
 

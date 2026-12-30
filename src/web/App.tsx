@@ -99,11 +99,12 @@ import {
 } from './lib/saved-teams.js';
 import { useSavedTeams } from './lib/use-saved-teams.js';
 import { useTeamsSheet } from './lib/use-teams-sheet.js';
+import { useRunNotices } from './lib/use-run-notices.js';
 import { useToolCalls } from './lib/use-tool-calls.js';
 import { forgetSignOut, signOut, signOutWaits } from './lib/sign-out.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { useChanges } from './lib/use-changes.js';
-import { signsOfCalls, withWaiting } from './lib/tool-calls.js';
+import { isWaitingCall, signsOfCalls, withWaiting } from './lib/tool-calls.js';
 import { blockOf } from './lib/connections.js';
 import { useConnections } from './lib/use-connections.js';
 import { useLibrary } from './lib/use-library.js';
@@ -482,25 +483,15 @@ export function App() {
   const pushToast = useCallback(
     (
       message: string,
-      opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number; once?: boolean }
+      opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
     ) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) =>
-        opts?.once && prev.some((t) => t.message === message)
-          ? prev
-          : [...prev.slice(-3), { id, message, actionLabel: opts?.actionLabel, onAction: opts?.onAction }]
-      );
+      setToasts((prev) => [...prev.slice(-3), { id, message, actionLabel: opts?.actionLabel, onAction: opts?.onAction }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, opts?.durationMs ?? 3500);
     },
     []
-  );
-
-  /** Both the reply to a new message and the live events can bring the same notice. */
-  const showNotice = useCallback(
-    (message: string) => pushToast(message, { durationMs: 6000, once: true }),
-    [pushToast]
   );
 
   const changes = useChanges(activeThreadId, pushToast);
@@ -519,6 +510,7 @@ export function App() {
     credentialId: services?.overview?.yesKey?.credentialId ?? null,
   });
   const { reloadSoon: reloadCallsSoon } = toolCalls;
+  const { notices, tell: showNotice } = useRunNotices(activeThreadId, toolCalls.calls.some(isWaitingCall));
   const { show: showChanges, reload: reloadChanges, reloadSoon: reloadChangesSoon } = changes;
 
   // Sync URL with History API
@@ -1600,7 +1592,7 @@ export function App() {
 
         case 'run.notice': {
           if (typeof p.message === 'string') {
-            showNotice(p.message);
+            showNotice(ev.threadId, p.message);
           }
           break;
         }
@@ -2650,7 +2642,7 @@ export function App() {
       // The parts of a workflow come by themselves, one after the other.
       if (!res) return true;
       // The first events of a new conversation can be over before it is open.
-      res.notices?.forEach((notice) => showNotice(notice));
+      res.notices?.forEach((notice) => showNotice(sent.threadId, notice));
       // The owner may be reading another conversation by now.
       if (activeThreadIdRef.current !== sent.threadId) return true;
 
@@ -3139,6 +3131,11 @@ export function App() {
           </button>
         </div>
       )}
+      {notices.map((message) => (
+        <div key={message} className="toast-item">
+          <span>{message}</span>
+        </div>
+      ))}
       {toasts.map((t) => (
         <div key={t.id} className="toast-item">
           <span>{t.message}</span>

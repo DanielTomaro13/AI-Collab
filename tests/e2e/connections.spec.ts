@@ -123,6 +123,30 @@ test.describe('the question of an agent', () => {
     });
   }
 
+  test('is not covered by what the run says meanwhile, which comes when it is over', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 640 });
+    const fake = new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] });
+    await open(page, fake);
+    const deadline = card(page).getByText(/^Without your answer by/);
+    await deadline.scrollIntoViewIfNeeded();
+    const words = 'This run can use Notion and Tracker. Words from one could end up in the other.';
+    const notice = page.locator('.toast-item', { hasText: words });
+    await emit(page, 'run.notice', { message: words });
+    await emit(page, 'message.delta', { messageId: 'm-claude', delta: '\n\nThis came after it.' });
+    await expect(page.getByText('This came after it.')).toBeAttached();
+    // Looks only once: it goes away by itself, and waiting for that would prove nothing.
+    expect(await notice.count()).toBe(0);
+    const isOnTop = await deadline.evaluate((line) => {
+      const { left, width, top, height } = line.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2, top + height / 2) === line;
+    });
+    expect(isOnTop).toBe(true);
+
+    fake.change('q-1', { state: 'refused', reason: 'nobody', endedAt: Date.now() });
+    await fake.tell(page);
+    await expect(notice).toBeVisible();
+  });
+
   test('is found again from further up and from another conversation', async ({ page }) => {
     const long = connectedConversation({ content: 'A long text.\n\n'.repeat(60) });
     const elsewhere = { ...fakeThread({ id: 'other', title: 'The garden' }), waitingCalls: 1 };
