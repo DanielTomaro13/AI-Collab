@@ -14,10 +14,12 @@ import { nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
   measureWork,
+  waitedMs,
   workKindOf,
   workStart,
   type ActiveRun,
   type ActiveStep,
+  type AskedOwner,
   type WorkKind,
   type WorkloadOverview,
 } from '../../shared/workload.js';
@@ -36,6 +38,7 @@ import {
 import { countWords, visibleText } from './readable.js';
 import { describeJob } from './saved-teams.js';
 import { buildTeamSections } from './team.js';
+import type { MessageHere } from './tool-calls.js';
 import { highestWarning, toPercent } from './usage.js';
 
 /** One thing an agent did in a run. */
@@ -54,6 +57,8 @@ export interface WorkStep {
   /** `queued`: it could start, but too many agents are at work. */
   state: 'queued' | 'working' | 'done' | 'failed' | 'stopped';
   words: number;
+  /** While it goes on: what the owner was asked in it. An agent that waits for a yes does not work. */
+  asked: readonly AskedOwner[];
   message: MessageRecord;
 }
 
@@ -89,7 +94,7 @@ function wordsOf(message: MessageRecord): number {
 /** The steps of a run in the order they started. */
 export function buildRunSteps(
   run: RunRecord,
-  messages: MessageRecord[],
+  messages: MessageHere[],
   workItems: WorkItemRecord[] = [],
 ): WorkStep[] {
   const runItems = workItems.filter((item) => item.runId === run.id);
@@ -127,6 +132,7 @@ export function buildRunSteps(
                 ? 'failed'
                 : 'stopped',
           words: wordsOf(message),
+          asked: message.asked ?? [],
           message,
         },
       ];
@@ -144,9 +150,9 @@ export const findOngoing = <T extends { state: string }>(steps: readonly T[]): T
 /** The steps an agent worked on. In the others it waits for a free place, or never got one. */
 export const listBegun = (steps: readonly WorkStep[]) => steps.filter((s) => gotPlace(s.message));
 
-/** Until when a step reaches on the time line. */
+/** Until when a step reaches on the time line. What it waited for a yes is left out, as when it is done. */
 export function endOf(step: WorkStep, now: number): number {
-  return goesOn(step) ? Math.max(step.start, now) : (step.end ?? step.start);
+  return goesOn(step) ? Math.max(step.start, now - waitedMs(step.asked, now)) : (step.end ?? step.start);
 }
 
 // ---------------------------------------------------------------------------
@@ -521,7 +527,7 @@ export function describeRows(
         detail:
           describeLatestActivity(ongoing.message) ??
           (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : 'Thinking'),
-        time: formatClock(opts.now - ongoing.start),
+        time: formatClock(endOf(ongoing, opts.now) - ongoing.start),
       };
     }
     if (next) return { ...base, status: 'waiting', text: nextText };

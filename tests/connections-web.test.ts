@@ -7,6 +7,7 @@ import type { AnswerResult, CallReason, ConnectionsOverview, ConnectionView, Too
 import type { ToolActivity } from '../src/shared/access.js';
 import type { MessageRecord, RunRecord, ThreadSummary } from '../src/shared/types.js';
 import type { WorkflowViewStep } from '../src/shared/workflows.js';
+import { waitedMs } from '../src/shared/workload.js';
 import { ConnectionsPane } from '../src/web/components/connections/ConnectionsPane.js';
 import { ConnectionSwitches } from '../src/web/components/connections/ConnectionSwitches.js';
 import { QuestionBar } from '../src/web/components/connections/QuestionBar.js';
@@ -18,7 +19,7 @@ import { describeChoices, describeLatestActivity, NEW_CONVERSATION } from '../sr
 import { ApiClientError } from '../src/web/lib/api.js';
 import { connectionsApi } from '../src/web/lib/api-connections.js';
 import { blockOf, describeAlways, describeAsking, describeNews, describeState, describeTooMany, describeTools, describeUnable, describeWithout } from '../src/web/lib/connections.js';
-import { describeCall, outcomeOf, reasonOf, signsOfCalls, waitedMs, warningsOf, withWaiting } from '../src/web/lib/tool-calls.js';
+import { describeCall, outcomeOf, reasonOf, signsOfCalls, warningsOf, withWaiting } from '../src/web/lib/tool-calls.js';
 import { useConnections, type ConnectionsState } from '../src/web/lib/use-connections.js';
 import { useToolCalls, type CallAnswer, type ToolCallsState } from '../src/web/lib/use-tool-calls.js';
 import { describeSeats } from '../src/web/lib/workflows.js';

@@ -395,7 +395,7 @@ function StepNow({
       {working && step.startedAt !== null ? (
         <span className="work-run-clock">
           <span className="work-live-dot" aria-hidden="true" />
-          {formatClock(Math.max(0, now - step.startedAt))}
+          {formatClock(Math.max(0, now - step.startedAt - (step.waitedMs ?? 0)))}
         </span>
       ) : (
         <span className="team-status-pill">Waiting</span>

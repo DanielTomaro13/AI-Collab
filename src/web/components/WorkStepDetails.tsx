@@ -1,11 +1,10 @@
 import { useContext, useMemo, useState } from 'react';
 import type { MessageRecord, ProviderId, RunRecord, WorkItemRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
-import { gotPlace } from '../../shared/workload.js';
+import { gotPlace, waitedMs } from '../../shared/workload.js';
 import { AGENT_META, isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
-import { waitedMs } from '../lib/tool-calls.js';
 import {
   barLabel,
   buildRunSteps,
