@@ -2,7 +2,7 @@
 
 AI-Collab is one local server that runs several agent CLIs and an app for phone and Mac. It is built on Node.js (`>=22.16.0`, with its own `node:sqlite`), Hono, and a React/Vite PWA. For what the app does, start with the [README](../README.md).
 
-**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Library](#library) · [Workflows](#workflows) · [Scheduled tasks](#scheduled-tasks) · [Connections](#connections) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
+**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Library](#library) · [Workflows](#workflows) · [Scheduled tasks](#scheduled-tasks) · [Connections](#connections) · [Linked AIs](#linked-ais) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
 
 ---
 
@@ -39,6 +39,11 @@ flowchart TB
         Out["Services over HTTPS\nPrograms in a sandbox of their own"]
     end
 
+    subgraph Own["Linked AIs (src/server/linked/)"]
+        Ask["askServer()\n(one address, one key)"]
+        Srv["Own computers, or a company\n(Ollama, or like OpenAI)"]
+    end
+
     subgraph Store["Local Persistence (src/server/db/)"]
         DB["node:sqlite WAL (0600)\ndata/ai-collab.db"]
     end
@@ -48,6 +53,7 @@ flowchart TB
     Engine --> Trace
     Engine --> Reg --> Adp --> SB
     SB -->|"tools of this turn"| Gate --> Out
+    Reg -->|"text only"| Ask --> Srv
     Bus <--> DB
     Reg <--> DB
     Engine <--> DB
@@ -62,7 +68,8 @@ flowchart TB
 6. **File changes (`src/server/changes/`):** The only code that copies a project folder or writes to one. The engine opens a copy for a run and hands it the answers; the routes look, apply, undo, and throw away. See [Suggested File Changes](#suggested-file-changes).
 7. **Library, workflows, and scheduled tasks (`src/server/library/`, `workflows/`, `schedules/`):** Texts that the owner chooses, and what starts runs of the engine one after the other or at a time. They add nothing to a run that they do not start or that nothing was chosen for. See [Library](#library), [Workflows](#workflows), and [Scheduled Tasks](#scheduled-tasks).
 8. **Connections (`src/server/connections/`):** The only way from an agent to a service or a program that the owner connected. The engine opens a gateway for a turn; nothing here runs for a conversation without a connection. See [Connections](#connections).
-9. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the owner's part of the library, workflows, scheduled tasks, connections and the steps in them, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`), and the sign-ins and keys of connections files in `data/connections/`. Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
+9. **Linked AIs (`src/server/linked/`):** AIs besides the four, which the owner linked on the Mac. Each is an adapter of its own in the registry that speaks HTTP and starts no program. Without a linked AI nothing of it takes part. See [Linked AIs](#linked-ais).
+10. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the owner's part of the library, workflows, scheduled tasks, connections and the steps in them, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`), and the sign-ins and keys of connections files in `data/connections/`. Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
 
 ---
 
@@ -233,6 +240,23 @@ flowchart LR
 - **What comes back** is cleaned of keys and of signs that nobody can see, marked as material and not instructions, and cut at 200,000 characters. An agent gets it in parts that its program takes whole. It is deleted after 90 days.
 - **Skills and plugins from elsewhere** (`parcel*.ts`) come in through a bare clone in an empty folder of its own, with a `git` that knows no settings of this Mac. Only texts are read out of it; nothing is unpacked or started.
 - **Tests:** `tests/stand-in-service.ts` is a service with a sign-in, a key, and tools that misbehave on request. `tests/connections-*.test.ts` have the calls, the gateway, and the store, `tests/connection-sandbox*.test.ts` the profile for programs.
+
+### Linked AIs
+
+`src/server/linked/` makes other AIs take part: Ollama, everything that speaks like OpenAI (`/chat/completions`) on the owner's computers, and companies with a key. The [guide](other-ais.md) is for the owner; this is for whoever works on the code.
+
+- **An id** is `own:` and ten signs (`ProviderId = BuiltInId | LinkedId` in `src/shared/types.ts`). It never changes and is never given out again. People and prompts see the name and the short name behind the `@` (`names.ts`). Those of removed ones stay known, so that old answers keep their author.
+- **A row and a file.** `linked_ais` (`016_linked_ais.sql`) holds what everybody may know. `data/linked/<id>.json` holds the address once more, the place, and the key (`permit.ts`). `openLink()` (`link.ts`) gives an AI only when both agree, and reads both each time. So a change on the Mac counts for the next question, and a second later also for an answer that is being written.
+- **Who may change what** is the same as for connections. `WidenAis` (`widen.ts`) adds, changes, and removes; only the page on the Mac uses it. `LinkedStore` can switch on and off and learn how a server counts. `tests/linked-doors.test.ts` reads the imports, and looks for addresses and keys in what a device gets.
+- **The place** (`place.ts`) follows from the address: `this-mac`, `own-network`, or `company`. The owner can only make it stricter, for a program at home that passes questions on. `askServer()` (`ask.ts`) is the only function that sends something. It follows no redirect, and `refusesFor()` looks at the number behind the name before the connection stands.
+- **One question** (`asking.ts`): ask Ollama whether the model is loaded and load it if not, send, read the stream (`stream.ts`), and end with `done` or one error. What went wrong is told by `problems.ts`, in words for the owner, with those of the server as a quotation. An answer has begun once its first word came; after that nothing is asked again. Two on one server take turns.
+- **Ollama** is asked through its own `/api/chat`, because only there it refuses a question that is too long, and with `:local` behind the name of the model, so that it refuses to pass the question on.
+- **Nothing is cut in silence.** `fit.ts` counts more carefully than the rest of the app, and learns from what each server says that it counted. `roomFor()` says how much one AI takes in. The engine builds a prompt of its own for each linked reader; the four share theirs, as before. What had no room is kept in the run (`missed`) and shown below the answer.
+- **Who is asked:** `chosenByItself()` in `src/shared/linked.ts` decides alone whom the app takes without being told, on the server and in the app: one of the four if any can answer, else own computers that may, else, for Auto, a company that may. `tests/unchanged-without-extras.test.ts` holds that without a linked AI every prompt and every choice stays as it was.
+- **Money** (`money.ts`): the adapter counts itself while it writes, and stops at what the run and the day still allow. A price that is not known counts high.
+- **The page on the Mac** (`mac-page-ais.ts`, `mac-page-ai-views.ts`) is part of the one for connections, at `/ais`. What a person chose stays in memory until the last step (`Draft`). `lists.ts` reads the lists of models, `known-ais.ts` has the ready choices with their dated prices. Nothing is switched on before `tryOut()` got an answer.
+- **Going back to a copy** switches all of them off (`scripts/restored-ais.ts`).
+- **Tests:** `tests/stand-in-chat.ts` is a server that answers, and misbehaves on request, in both forms; `tests/stand-in-lists.ts` has the lists of models. `tests/linked-*.test.ts` have the rest.
 
 ### Messages for Later
 
@@ -462,7 +486,7 @@ The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, 
   - With connections (`tests/real-gateway.test.ts`) all four see exactly the tools of the turn, call them, wait for a slow one, and get nothing else.
   - Antigravity (`tests/real-agy.test.ts`) answers, is refused every tool in a chat, reads only in the project folder, searches the web only when that is on, and keeps its limits when it is started in Auto mode. This runs with and without the sandbox.
 
-**Not covered:** real accounts, also at the services that can be connected, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.
+**Not covered:** real accounts, also at the services that can be connected and at the companies that can be linked, a linked AI on a Mac, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.
 
 ---
 
