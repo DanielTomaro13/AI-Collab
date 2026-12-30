@@ -1,7 +1,7 @@
 import { mayHaveAnswered, TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
 import type { MessageRecord, RunRecord } from '../../shared/types.js';
 import type { AskedOwner } from '../../shared/workload.js';
-import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 
 /*
  * Steps of the agents in connections, in words for the owner. One row of the Mac is the question, the live line and the
@@ -24,14 +24,19 @@ export const kindOf = ({ looks }: Pick<ToolCallView, 'looks'>): string =>
   looks ? 'only looks something up' : 'changes something';
 
 /** What was read for this answer already, and so could travel along. */
-function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
+function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string[] {
   const runs = call.question?.runs ?? [call.runId];
   const others = all.filter((one) => runs.includes(one.runId) && mayHaveAnswered(one) && one.connection !== call.connection);
   const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
-  if (from.length === 0) return `Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`;
+  const { writers = [], hasFiles } = call.question ?? {};
+  const wrote = writers.length > 0
+    ? [`${nameAgents(writers)} ${writers.length === 1 ? 'has' : 'have'} written something for this question, and ${nameOf(call)} may have read it. Look closely at what would be sent.`]
+    : [];
+  if (from.length === 0 && wrote.length > 0 && !hasFiles) return wrote;
+  if (from.length === 0) return [`Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`, ...wrote];
   const places = joinNames([...new Set(from.map((one) => one.connection))]);
-  return `${nameOf(from[0]!)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`;
+  return [`${nameOf(from[0]!)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`, ...wrote];
 }
 
 function whereItGoes(addresses: readonly string[] = []): string {
@@ -52,7 +57,7 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
   }
   if (because === 'address') lines.push(whereItGoes(question?.addresses));
   if (because === 'long') lines.push('This is a lot of text for looking something up.');
-  if (because === 'mixed') lines.push(whatCouldGo(call, all));
+  if (because === 'mixed') lines.push(...whatCouldGo(call, all));
   if (because === 'unlisted') lines.push(`${connection} did not say what one of these fields does.`);
   if (question?.webInTurn) lines.push(`Before this, ${nameOf(call)} searched the web ${times(question.webInTurn)}.`);
   const earlier = all.slice(0, all.findIndex((one) => one.id === call.id));

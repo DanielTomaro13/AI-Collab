@@ -1,4 +1,5 @@
 import type { ConnectionView, ToolCallDetail, ToolCallView } from '../../shared/connections.js';
+import type { ProviderId } from '../../shared/types.js';
 import type { Repository } from '../db/repo.js';
 import { addressesElsewhere, shownAddresses } from './addresses.js';
 import { runFactsOf } from './run-facts.js';
@@ -33,6 +34,10 @@ export interface CallViews {
   addressesIn(call: CallRow): string[];
   /** The runs for the same question. */
   runsOf(call: CallRow): string[];
+  /** Linked AIs that have written for the same question. */
+  writersOf(call: CallRow): ProviderId[];
+  /** Whether texts of the project may have been read for the same question. */
+  hasFiles(call: CallRow): boolean;
   /** This tool runs without asking in the conversation, so there is another reason to ask. */
   isFree(call: CallRow): boolean;
   /** Whether a scheduled task leaves out the same change until the owner has looked what became of this one. */
@@ -50,6 +55,8 @@ export function factsOfCalls(threadId: string, repo: Repository, store: Connecti
       return connection ? shownAddresses(addressesElsewhere(JSON.parse(argsJson), { looks, connection, ownWords: runs.ownWords(runId) })) : [];
     },
     runsOf: ({ runId }) => runs.ofQuestion(runId),
+    writersOf: ({ runId }) => [...new Set(runs.ofQuestion(runId).flatMap(runs.linkedWriters))],
+    hasFiles: ({ runId }) => runs.ofQuestion(runId).some(runs.hasProjectText),
     isFree({ threadId: thread, connectionId, tool: name }) {
       const tool = store.get(connectionId)?.tools.find((one) => one.name === name);
       return tool !== undefined && (tool.rule === 'free' || (store.onIn(thread)[connectionId] ?? []).includes(toolKey(tool)));
@@ -74,7 +81,7 @@ function doneBefore(call: CallRow, among: readonly CallRow[]): Pick<ToolCallView
 const present = <T extends object>(fields: T): { [K in keyof T]?: NonNullable<T[K]> } =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined)) as { [K in keyof T]?: NonNullable<T[K]> };
 
-export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesIn, runsOf, isFree, holdsTask }: CallViews): ToolCallView {
+export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesIn, runsOf, writersOf, hasFiles, isFree, holdsTask }: CallViews): ToolCallView {
   const { id, runId, messageId, agentId, connectionName, tool, title, looks, argsJson, digest, state, askedAt } = call;
   return {
     id, runId, messageId, agent: agentId, connection: connectionName, tool, title, looks, short: shortOf(argsJson), state, askedAt,
@@ -84,7 +91,7 @@ export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesI
       question: state !== 'waiting' ? null : {
         args: shownArgs(argsJson), webInTurn: webIn(messageId), digest, challenges: challengesOf(call),
         ...(call.askedBecause === 'address' ? { addresses: addressesIn(call) } : {}),
-        ...(call.askedBecause === 'mixed' ? { runs: runsOf(call) } : {}),
+        ...(call.askedBecause === 'mixed' ? { runs: runsOf(call), writers: writersOf(call), hasFiles: hasFiles(call) } : {}),
         ...(isFree(call) ? { isFree: true } : {}),
       },
     }),

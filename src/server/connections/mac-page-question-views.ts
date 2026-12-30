@@ -1,7 +1,7 @@
 import { html } from 'hono/html';
 import { sayAlways } from '../../shared/connection-words.js';
 import { mayHaveAnswered, TOOL_LIMITS, type ToolCallView } from '../../shared/connections.js';
-import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 import { AGAIN, agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
 import { act, back, noteBox, type Note } from './mac-page-views.js';
 import { shownArgs } from './shown.js';
@@ -35,14 +35,19 @@ ${questions.length > 0 ? html`<ul class="rows">${questions.map(({ call, where })
 }
 
 /** What was read for this answer already, and so could travel along. */
-function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
+function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string[] {
   const runs = call.question?.runs ?? [call.runId];
   const others = all.filter((one) => runs.includes(one.runId) && mayHaveAnswered(one) && one.connection !== call.connection);
   const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
-  if (from.length === 0) return `Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`;
+  const { writers = [], hasFiles } = call.question ?? {};
+  const wrote = writers.length > 0
+    ? [`${nameAgents(writers)} ${writers.length === 1 ? 'has' : 'have'} written something for this question, and ${agentName(call.agent)} may have read it. Look closely at what would be sent.`]
+    : [];
+  if (from.length === 0 && wrote.length > 0 && !hasFiles) return wrote;
+  if (from.length === 0) return [`Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`, ...wrote];
   const places = joinNames([...new Set(from.map((one) => one.connection))]);
-  return `${agentName(from[0]!.agent)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`;
+  return [`${agentName(from[0]!.agent)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`, ...wrote];
 }
 
 function whereItGoes(addresses: readonly string[] = []): string {
@@ -75,7 +80,7 @@ function warningsOf({ view, all }: QuestionFacts): string[] {
       : []),
     ...(because === 'address' ? [whereItGoes(question?.addresses)] : []),
     ...(because === 'long' ? ['This is a lot of text for looking something up.'] : []),
-    ...(because === 'mixed' ? [whatCouldGo(view, all)] : []),
+    ...(because === 'mixed' ? whatCouldGo(view, all) : []),
     ...(because === 'unlisted' ? [`${connection} did not say what one of these fields does.`] : []),
     ...(webInTurn > 0 ? [`Before this, ${agentName(agent)} searched the web ${webInTurn === 1 ? 'once' : `${webInTurn} times`}.`] : []),
     ...(twin ? [`${agentName(twin.agent)} asks for exactly the same in another question.`] : []),

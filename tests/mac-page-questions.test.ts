@@ -5,7 +5,9 @@ import type { ToolActivity } from '../src/shared/access.js';
 import { factsOfCalls, viewCall } from '../src/server/connections/view.js';
 import { Repository } from '../src/server/db/repo.js';
 import { kindOf, titleOf, warningsOf } from '../src/web/lib/tool-calls.js';
+import { setLinkedNames } from '../src/shared/wording.js';
 import { connect } from './connections-harness.js';
+import { STUDY, linkedAi } from './linked-harness.js';
 import { askFor, openMac, send, type VisitedMac } from './mac-page-visitor.js';
 
 let mac: VisitedMac;
@@ -246,6 +248,19 @@ describe('questions on the Mac', () => {
       }
       expect(await said({ askedBecause: 'mixed', runId: 'second' })).toEqual(['Grok has already read something in Mail. Part of it could go to Notes with this.']);
       expect(await said({ askedBecause: 'mixed', runId: 'third' })).toEqual([expect.stringContaining('Files of your project')]);
+    });
+
+    it('which linked AI has written for the same question', async () => {
+      earlier({ state: 'failed', reason: 'away' });
+      const repo = new Repository(mac.db);
+      const triggerMsgId = repo.createMessage({ threadId: 't', role: 'user', kind: 'prompt', content: 'What now?' }).id;
+      repo.createRun({ id: 'mixed', threadId: 't', triggerMsgId, mode: 'parallel', quality: 'fast', selectedAgents: ['claude'], status: 'running' });
+      repo.createMessage({ threadId: 't', runId: 'mixed', role: 'assistant', kind: 'reply', agentId: 'own:study00001', content: 'The next step is this.' });
+      setLinkedNames([linkedAi(STUDY)]);
+      const wrote = 'Study has written something for this question, and Claude may have read it. Look closely at what would be sent.';
+      expect(await said({ askedBecause: 'mixed', runId: 'mixed' })).toEqual([wrote]);
+      earlier({ runId: 'mixed' });
+      expect(await said({ askedBecause: 'mixed', runId: 'mixed' })).toEqual([expect.stringContaining('something in Mail'), wrote]);
     });
 
     it('that the agent was on the web', async () => {

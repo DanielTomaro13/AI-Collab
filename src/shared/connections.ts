@@ -60,8 +60,8 @@ export interface ToolCallView {
   mayBeDone?: boolean;                                         // with doneBeforeAt: nobody knows whether it was done then
   holdsTask?: boolean;                                         // a scheduled task leaves out the same change until the owner has looked
   askedAt: number; untilAt?: number; decidedAt?: number; endedAt?: number;
-  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[]; runs?: string[]; isFree?: boolean };
-}                                                              // question: only while state = 'waiting'; addresses: with because = 'address'; runs: with because = 'mixed', those for the same question; isFree: this tool runs without asking otherwise
+  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[]; runs?: string[]; writers?: ProviderId[]; hasFiles?: boolean; isFree?: boolean };
+}                                                              // question: only while state = 'waiting'; addresses: with because = 'address'; runs, writers, hasFiles: with because = 'mixed', the runs for the same question, the linked AIs that have written in them, and whether texts of the project were read there; isFree: this tool runs without asking otherwise
 export interface ToolCallDetail extends ToolCallView { args: [string, string][]; result: string | null; resultChars: number | null }
 export type OwnerAct =
   | { do: 'use'; thread: string | null; connection: string }   // null: the next conversation this device starts
