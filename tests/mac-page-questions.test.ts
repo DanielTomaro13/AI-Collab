@@ -81,7 +81,7 @@ describe('questions on the Mac', () => {
     const call = ask();
     await open(call);
     await at().press('Always in this conversation');
-    expect(at().text).toContain('Claude and the others may then use Create page in “Trip to Rome” with any content and any recipient, without asking.');
+    expect(at().text).toContain('Claude and the others may then use Create page in “Trip to Rome” without asking, whatever it sends. You are still asked when that holds something like a password, a mail address that you did not name, or a field that Notes did not describe, and before the same change is made again.');
     expect(mac.store.call(call.id)!.state).toBe('waiting');
     await at().press('Yes, always here');
     expect(mac.store.call(call.id)!.state).toBe('allowed');

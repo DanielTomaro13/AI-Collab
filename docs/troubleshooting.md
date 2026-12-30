@@ -459,7 +459,7 @@ A task that is paused does nothing until you tap **Go on**.
 | "There is no such service at this address." | Look at the address again. The one of the website is not the right one; the help page of the service has the address for MCP. |
 | "This service does not say where to sign in." | Then it wants a key, or the address is not the one for MCP. |
 | "The service sent the app on to another address. The app does not follow that." | Enter the address to which it leads, if you find it in its help page. |
-| "This address is not on the public internet." | If it is a device in your own home, tick **It is in my home network** below the address. |
+| "This address is not on the public internet." | If it is a device in your own home or a program on this Mac, tick **It is in my home network** below the address. |
 | "The address has to begin with https://." | The same. Only in your home network may it begin with `http://`. |
 | "… sends you to a sign-in that is not its own. The app stopped here.", "That can be a trick, so the app stopped here." | Do not go on, unless you know why this service signs people in at that place. |
 | "The service wants a sign-in, or it does not take the key." | Copy the key once more, without a space at its end. Some keys have a day on which they end. |

@@ -1,3 +1,5 @@
+import { sayNews } from '../../shared/connection-words.js';
+import { leadsHere } from './safe-fetch.js';
 import { isOpen } from './store.js';
 import type { ConnectionRecord, ConnectionTool } from './types.js';
 
@@ -42,24 +44,11 @@ export function toolsInWords(tools: readonly ConnectionTool[]): string {
   return `${words}, ${free === on.length ? 'all' : free} ${free === 1 && on.length > 1 ? 'runs' : 'run'} without asking`;
 }
 
-/** "Notion changed 1 tool and has 2 new ones. They are off until you have looked at them." */
-export function newsInWords({ name, tools }: Pick<ConnectionRecord, 'name' | 'tools'>): string | null {
-  const news = newsIn(tools);
-  const of = (kind: ConnectionTool['news']): number => news.filter((tool) => tool.news === kind).length;
-  const [changed, fresh, gone] = [of('changed'), of('new'), of('gone')];
-  if (news.length === 0) return null;
-  const parts = [
-    ...(changed ? [`changed ${count(changed, 'tool')}`] : []),
-    ...(fresh ? [`has ${count(fresh, 'new tool')}`] : []),
-    ...(gone ? [`no longer has ${count(gone, 'tool')}`] : []),
-  ];
-  const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
-  const waiting = changed + fresh;
-  if (waiting === 0) return `${name} ${what}.`;
-  return `${name} ${what}. ${waiting === 1 ? 'It is off until you have looked at it.' : 'They are off until you have looked at them.'}`;
-}
+export const newsInWords = ({ name, tools }: Pick<ConnectionRecord, 'name' | 'tools'>): string | null => sayNews(name, tools);
 
 /** The host that gets the key at every call, or what runs on this Mac. */
 export function placeInWords({ target }: Pick<ConnectionRecord, 'target'>): string {
-  return 'url' in target ? new URL(target.url).host : `${target.package} ${target.version}`;
+  if (!('url' in target)) return `${target.package} ${target.version}`;
+  const { host } = new URL(target.url);
+  return leadsHere(target.url) ? `On this Mac, at ${host}` : host;
 }

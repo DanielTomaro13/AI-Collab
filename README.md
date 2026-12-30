@@ -414,7 +414,7 @@ This opens a page in your browser. Keep the Terminal window open while you use i
 
 It is then connected, and still off in every conversation until you [switch it on there](#use-it-in-a-conversation).
 
-- **Is each tool in the right group?** The service itself says which tools only look things up. AI-Collab goes by that and by the name of the tool, and cannot check it. Read the list once, and correct it with **Only looks things up**.
+- **Is each tool in the right group?** At first a tool counts as only looking things up when the service says so and its name fits, such as "search" or "list". AI-Collab cannot check that. Read the list once, and correct it with **Only looks things up**.
 - **When a service changes a tool** or adds one, that tool is off until you have looked at it on this page.
 - **The page closes by itself** after 30 minutes without use. Its address works only on this Mac and only until then. Do not pass it on.
 

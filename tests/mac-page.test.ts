@@ -171,6 +171,7 @@ describe('connecting an address', () => {
     expect(at.title).toBe('Notes has 3 tools');
     expect(at.text).toContain('Every tool asks you first, until you say otherwise here.');
     expect(at.text).not.toContain('are kept');
+    expect(at.text).toContain('At first a tool counts as only looking things up when Notes says so and its name fits, such as “search” or “list”. The app cannot check that, so correct it here.');
     expect(only()).toMatchObject({ isOn: false, agents: [], problem: { kind: 'not_finished' }, target: { url: service!.url, atHome: true } });
     expect(only().tools.map(({ rule }) => rule)).toEqual(['off', 'off', 'off']);
 
@@ -530,6 +531,21 @@ describe('a connection that is there', () => {
       ['delete_page', 'off', 'new'],
     ]);
     expect(at.text).toContain('Notes has 1 new tool. It is off until you have looked at it.');
+  });
+
+  it('says where it is, and that nothing leaves this Mac for a program here', async () => {
+    const at = await connected();
+    const about = async (url: string, atHome = true) => {
+      mac.db.run('UPDATE connections SET target_json = ?', JSON.stringify({ url, ...(atHome ? { atHome } : {}) }));
+      return (await at.open(`${mac.page.url}c/${only().id}`)).text;
+    };
+    for (const place of ['127.0.0.1:8123', 'localhost:8123', '[::1]:8123', 'notes.localhost']) {
+      const text = await about(`http://${place}/mcp`);
+      expect(text).toContain(`On this Mac. The program at ${place} gets what agents ask there.`);
+      expect(text).not.toContain('leaves this Mac');
+    }
+    expect(await about('http://house.local:8123/mcp')).toContain('At house.local:8123, in your home network. What agents ask there leaves this Mac.');
+    expect(await about('https://notes.example.com/mcp', false)).toContain('At notes.example.com. What agents ask there leaves this Mac.');
   });
 
   it('saves nothing when it changed while the owner was looking', async () => {
