@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { CritiqueVerdictSchema, SynthesisVerdictSchema, TeamPlanSchema, type ProviderId, type WorkItemRecord } from '../src/shared/types.js';
+import { CritiqueVerdictSchema, SynthesisVerdictSchema, TeamPlanSchema, TeamReviewSchema, type ProviderId, type WorkItemRecord } from '../src/shared/types.js';
 import { setLinkedNames } from '../src/shared/wording.js';
 import { isOnlyReview } from '../src/server/orchestrator/finished-work.js';
-import { extractFencedTrailer, extractVerdictTrailer } from '../src/server/orchestrator/prompts.js';
+import {
+  buildTeamPlanSystemPrompt,
+  buildTeamReviewSystemPrompt,
+  buildTeamSubtaskSystemPrompt,
+  extractFencedTrailer,
+  extractVerdictTrailer,
+} from '../src/server/orchestrator/prompts.js';
 import { extractTeamNotes } from '../src/server/orchestrator/team-notes.js';
 import { sectionsNamedIn } from '../src/server/orchestrator/teamwork.js';
 import { aliasesOf } from '../src/server/orchestrator/trailer-json.js';
@@ -53,6 +59,28 @@ describe('a linked AI in a trailer', () => {
   it('leaves other words of a verdict as they are', () => {
     const text = '```ai-collab-verdict\n{"stance":"kept","ranking":["proposal_A","self"]}\n```';
     expect(extractVerdictTrailer(text, CritiqueVerdictSchema, aliases).verdict?.ranking).toEqual(['proposal_A', 'self']);
+  });
+});
+
+describe('an example that is only repeated', () => {
+  const o = { nonce: 'n1', lead: HOME.id, agentId: HOME.id, participants: ['claude', HOME.id] as ProviderId[], role: 'Writer', teammates: ['claude'] as ProviderId[] };
+
+  it('is no plan, and still says that one is enough', () => {
+    const read = (allowSolo: boolean) => extractFencedTrailer(buildTeamPlanSystemPrompt({ ...o, allowSolo }), 'ai-collab-plan', TeamPlanSchema, aliases).verdict;
+    expect(read(false)).toBeNull();
+    expect(read(true)).toEqual({
+      goal: 'One good answer', execution: 'solo', soloAgent: HOME.id, needsRevisionRound: false, successCriteria: [], subtasks: [], sharedArtifactOutline: [],
+    });
+    const half = plan('qwen-at-home').replace('"Part 1"', '"..."').replace('"Ship it"', '"…"');
+    expect(extractFencedTrailer(half, 'ai-collab-plan', TeamPlanSchema, aliases).verdict).toMatchObject({ goal: 'Write.', subtasks: [{ title: 'Write.' }] });
+  });
+
+  it('finds nothing in a review, and asks nobody anything', () => {
+    const review = buildTeamReviewSystemPrompt({ ...o, checksFiles: true });
+    expect(extractFencedTrailer(review, 'ai-collab-review', TeamReviewSchema).verdict).toMatchObject({ criticalGap: false, gaps: [], patchedSections: [], files: [] });
+    expect(extractTeamNotes(buildTeamSubtaskSystemPrompt(o), aliases).notes).toBeNull();
+    const text = '```ai-collab-review\n{"criticalGap":true,"gaps":["s2: ...","s2: The price is missing..."]}\n```';
+    expect(extractFencedTrailer(text, 'ai-collab-review', TeamReviewSchema).verdict?.gaps).toEqual(['s2: The price is missing...']);
   });
 });
 
