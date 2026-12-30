@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AnswerResult, ConnectionsOverview, ConnectionView, LowerBody } from '../../shared/connections.js';
 import { ApiClientError } from './api.js';
 import { connectionsApi } from './api-connections.js';
-import { faceWords, sayYes, setUpYes } from './yes.js';
+import { faceWords, sayNotFinished, sayYes, setUpYes } from './yes.js';
 
 /** How often to look for what was changed on the Mac while connections are on screen. */
 const LOOK_AGAIN_MS = 15_000;
@@ -168,7 +168,7 @@ export function useConnections({
           if (!overview?.yesKey) return proofProblem('no_key');
           if (!challenge) return proofProblem('other');
           const proof = await sayYes(challenge, overview.yesKey.credentialId);
-          if (!proof) return null;
+          if (!proof) return sayNotFinished('it stays off');
           const problem = proofProblem(await connectionsApi.switchOn(threadId, id, proof));
           if (problem) return problem;
         }

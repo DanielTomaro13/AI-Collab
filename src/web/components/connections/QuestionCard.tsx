@@ -4,7 +4,7 @@ import { formatMoment } from '../../../shared/wording.js';
 import { isWaitingCall, kindOf, outcomeOf, titleOf, warningsOf } from '../../lib/tool-calls.js';
 import { proofProblem } from '../../lib/use-connections.js';
 import type { AnswerCall, CallAnswer } from '../../lib/use-tool-calls.js';
-import { faceWords, whyNoYes } from '../../lib/yes.js';
+import { sayNotFinished, whyNoYes } from '../../lib/yes.js';
 import { AGENT_META } from '../../lib/format.js';
 import { ApiClientError } from '../../lib/api.js';
 import { AgentMark } from '../AgentMark.js';
@@ -345,7 +345,7 @@ function CannotSayYes({ why, onSetUp }: { why: string; onSetUp?: () => void }) {
 
 /** What stands in the card when the question is still open after a tap. */
 function wordsFor(result: AnswerResult | null, say: CallAnswer['say'], agent: string): string | null {
-  if (result === null) return `${faceWords()} was not finished, so nothing was allowed.`;
+  if (result === null) return sayNotFinished('nothing was allowed');
   if (result === 'already') return 'It was answered already.';
   if (result === 'over') return say === 'no' ? null : 'It is too late for this one. Nothing was done.';
   if (result === 'other') return `${agent} wants something else by now. Look at it again.`;

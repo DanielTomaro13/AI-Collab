@@ -272,7 +272,7 @@ describe('the sheet of a task', () => {
     await soon();
     const say = () => tap('Yes, switch it on');
     await say();
-    expect(alert()).toMatch(/ was not finished, so nothing was switched on\.$/);
+    expect(alert()).toMatch(/ was not finished, so nothing was switched on\. If it does not work any more, set it up again in Library → Connections\.$/);
     await say();
     expect(alert()).toBe('That did not work. Try again.');
     expect(save).toHaveBeenCalledTimes(1);

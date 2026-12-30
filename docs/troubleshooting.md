@@ -490,6 +490,7 @@ A program that worked and then says that something is missing may need a step du
 | "First let this device say yes. It takes a minute at your Mac." | Tap **Set this device up**. The [README](../README.md#let-your-phone-say-yes) has the steps. |
 | "Open http://localhost:8787 to say yes here." | The browser on the Mac cannot do it at `127.0.0.1`. |
 | "This browser cannot say yes. Use a phone that is set up, or your Mac." | The page is not open over `https://`, or the browser is too old. |
+| "Face ID was not finished, so it stays off. …" | Try once more. If your phone does not ask for your face at all, it has lost its key: open **Library → Connections → It does not work any more** and enter a new number. |
 | "This device was not recognized. If your Mac has a new address, set up Face ID once more." | The key of the device belongs to one address. |
 | "This number does not work any more. Get a new one on your Mac." | It works for ten minutes, once, and ends after five wrong tries. |
 | "Saying yes does not work at this address." | The address is not in `AI_COLLAB_PUBLIC_URL` or `ALLOWED_HOSTS`. |

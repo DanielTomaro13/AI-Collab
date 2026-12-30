@@ -22,7 +22,7 @@ import { sayFirst, sayState, sayWhatWillHappen, usefulChoices, zoneHere } from '
 import { connectionsOfTask, isSameYes, whyNotForTask, withConnections } from '../../lib/task-connections.js';
 import type { ConnectionsState } from '../../lib/use-connections.js';
 import { wordsOf } from '../../lib/use-task-acts.js';
-import { faceWords, sayYes } from '../../lib/yes.js';
+import { sayNotFinished, sayYes } from '../../lib/yes.js';
 import { AgentMark } from '../AgentMark.js';
 import { SegmentedChoice, SwitchRow } from '../Choices.js';
 import { ConfirmButton } from '../ConfirmButton.js';
@@ -235,7 +235,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
     try {
       const proof = await sayYes(yes.challenge, credentialId);
       if (proof) await go(going, proof);
-      else say(`${faceWords()} was not finished, so nothing was ${going === 'on' ? 'switched on' : 'done'}.`);
+      else say(sayNotFinished(`nothing was ${going === 'on' ? 'switched on' : 'done'}`));
     } catch {
       say('That did not work. Try again.');
     } finally {

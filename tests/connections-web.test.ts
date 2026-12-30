@@ -413,7 +413,7 @@ describe('the question of an agent', () => {
     await asked([call()]);
     await wait(600);
     expect(await problem('proof_old')).toBe('Please tap once more.');
-    expect(await problem(null)).toMatch(/was not finished, so nothing was allowed\.$/);
+    expect(await problem(null)).toMatch(/was not finished, so nothing was allowed\. If it does not work any more, set it up again in Library → Connections\.$/);
     expect(await problem('other')).toBe('Claude wants something else by now. Look at it again.');
     expect(await problem('over')).toBe('It is too late for this one. Nothing was done.');
   });
@@ -629,7 +629,9 @@ describe('what is on in a conversation', () => {
     });
     const sign = vi.spyOn(yes, 'sayYes').mockResolvedValue(null);
     await probe({ shown: true, threadId: null });
-    await act(async () => void (await state!.switchOn('notion-1')));
+    let problem: string | null = null;
+    await act(async () => void (problem = await state!.switchOn('notion-1')));
+    expect(problem).toMatch(/ was not finished, so it stays off\. If it does not work any more, set it up again in Library → Connections\.$/);
     expect(use).not.toHaveBeenCalled();
     expect(state!.forNewThread).toEqual([]);
     sign.mockResolvedValue(proof);

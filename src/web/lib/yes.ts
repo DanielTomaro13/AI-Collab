@@ -43,6 +43,10 @@ export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
 /** The browser says the same whether the owner cancelled, took too long, or has no such key. */
 const isNotDone = (err: unknown) => err instanceof DOMException && ['NotAllowedError', 'AbortError'].includes(err.name);
 
+/** What the owner reads then. The device may have lost its key, and only setting it up again helps with that. */
+export const sayNotFinished = (so: string): string =>
+  `${faceWords()} was not finished, so ${so}. If it does not work any more, set it up again in Library → Connections.`;
+
 /** It has to begin in the tap itself. Null: the owner did not go through with it. */
 export async function sayYes(challenge: string, credentialId: string): Promise<OwnerProof | null> {
   try {
