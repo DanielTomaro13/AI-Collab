@@ -73,7 +73,7 @@ describe('from “I have Ollama” to the first question', () => {
     await v.press('Go on', { fast: 'small:8b', tokens: '16384' });
     expect(v.title).toBe('What do you want to call it?');
     expect(v.document.querySelector<HTMLInputElement>('input[name="name"]')!.value).toBe('Small');
-    expect(v.text).toContain('Also in scheduled tasks for anybody.');
+    expect(v.text).toContain('Also in scheduled tasks that “Whoever has room” does.');
     expect(v.text).not.toContain('home network');
     expect(store().all()).toEqual([]);
     expect(tested).toEqual([]);

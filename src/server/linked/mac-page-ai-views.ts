@@ -361,7 +361,7 @@ export function nameSheet(o: NameForm): Sheet {
   const { action, back: backLink, view, isNew, now, limits, isUnsure, tokens, isOnlyOne, note } = o;
   const isCompany = view.place === 'company';
   const chosen = now.byItself === undefined ? undefined : now.byItself ? 'app' : 'me';
-  const may = html`${isCompany ? `Each answer costs money, ${limits}.` : 'Also in scheduled tasks for anybody.'}${isOnlyOne ? ' It is your only AI. Without this you choose it each time.' : ''}`;
+  const may = html`${isCompany ? `Each answer costs money, ${limits}.` : 'Also in scheduled tasks that “Whoever has room” does.'}${isOnlyOne ? ' It is your only AI. Without this you choose it each time.' : ''}`;
   return {
     title: isNew ? 'Its name' : `Name of ${now.name}`,
     body: html`${backLink}
@@ -415,7 +415,7 @@ ${isOn ? '' : html`<div class="btns wide">${act(`${base}/ais/a/${id}/on`, 'Switc
 <ol><li>Open AI-Collab, here or on your phone.</li><li>Write <strong>@${short}</strong> and your question behind it, for example:</li></ol>
 <pre class="words" tabindex="0">@${short} What is a good name for a cat?</pre>
 <div class="btns">${html`<a class="btn ${isOn ? 'main' : ''}" href="${appAt}" target="_blank" rel="noreferrer noopener">Open AI-Collab</a>`}</div>
-<p class="small">If nothing opens there, AI-Collab is not running. Start it in the Terminal with “npm start”.</p></div>
+<p class="small">If nothing opens there, AI-Collab is not running. Close this page, and then type “npm start” in the same window of the Terminal.</p></div>
 ${minutes && minutes >= 1 ? html`<div class="card"><h2>${name} takes its time</h2><p>For a short question that does not matter. When a conversation is long, it reads for about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} before it answers.</p>
 ${less ? html`<div class="btns">${act(`${base}/ais/a/${id}/less`, `Let it read only ${pages(less.pages)} at once`, '', { tokens: String(less.tokens) })}</div>` : ''}</div>` : ''}
 ${worksInTeams ? '' : html`<p class="quiet">It reads ${pages(n)} at once. That is too little for a team, so it answers alone.</p>`}
