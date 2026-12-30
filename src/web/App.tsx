@@ -1081,6 +1081,12 @@ export function App() {
     void refreshAccess();
   }, [canUseLiveSession, accessSheetOpen, settingsOpen, editedSchedule, refreshAccess]);
 
+  // So are other AIs, while this page may stand open beside it.
+  const showsAgents = settingsOpen || modeSheetOpen || teamsSheet.open || editedSchedule !== null;
+  useEffect(() => {
+    if (canUseLiveSession && showsAgents) void refreshHealth();
+  }, [canUseLiveSession, showsAgents, refreshHealth]);
+
   useEffect(() => {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
   }, [canUseLiveSession, settingsOpen, workOpen, refreshUsage]);
