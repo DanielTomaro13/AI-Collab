@@ -12,6 +12,7 @@ import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
 import { Repository } from '../db/repo.js';
 import { createLibrary, type Library } from '../library/index.js';
+import { aiRoutes, type AiPageOptions } from '../linked/mac-page-ais.js';
 import { createLogger } from '../logger.js';
 import { openServiceWith } from './client.js';
 import { connectionRoutes } from './mac-page-connections.js';
@@ -43,6 +44,8 @@ export interface MacPage {
 export interface MacPageDeps {
   config: AppConfig;
   db: DbClient;
+  /** What it opens with: the connections, or the AIs that are linked. */
+  start?: PageStart;
   /** Only tests set these. */
   port?: number;
   idleMs?: number;
@@ -50,7 +53,11 @@ export interface MacPageDeps {
   isAppRunning?: PageOptions['isAppRunning'];
   programs?: PageOptions['programs'];
   linksAt?: string;
+  ais?: AiPageOptions;
 }
+
+type PageStart = '/' | '/ais';
+const COMMANDS: Record<PageStart, string> = { '/': 'npm run connections', '/ais': 'npm run ais' };
 
 const HOST = '127.0.0.1';
 const IDLE_MS = 30 * 60_000;
@@ -275,6 +282,8 @@ interface PageOptions {
   library: Library;
   /** An address on this Mac that stands in for the internet, for links to skills. */
   linksAt?: string;
+  start: PageStart;
+  ais?: AiPageOptions;
 }
 
 type Close = (c: Context, why: string) => Response | Promise<Response>;
@@ -286,6 +295,7 @@ function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions, c
   programRoutes(app, desk, connections, o.home, o.programs);
   skillRoutes(app, desk, connections, o.library, { home: o.linksAt });
   questionRoutes(app, desk, connections, o.isAppRunning);
+  aiRoutes(app, desk, o.ais);
 
   app.get('/wait/:job', (c) => {
     const job = desk.jobs.get(c.req.param('job'));
@@ -309,7 +319,7 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
   const close: Close = (c, why) => {
     // After the answer has left.
     setTimeout(o.end, 200);
-    return c.html(sheet(saySheet('This page is closed', `${why} To open the page again, run “npm run connections” in the Terminal.`)));
+    return c.html(sheet(saySheet('This page is closed', `${why} To open the page again, run “${COMMANDS[o.start]}” in the Terminal.`)));
   };
 
   app.use(async (c, next) => {
@@ -330,7 +340,7 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
   app.get('/open/:once', (c) => {
     if (isOpened || !isSame(c.req.param('once'), o.once)) return c.text('There is nothing here.', 404);
     isOpened = true;
-    return desk.go(c, '/');
+    return desk.go(c, o.start);
   });
 
   // Whoever comes without a sign-in that was begun here does not learn the address of the page.
@@ -344,7 +354,7 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
   app.route(desk.base, insideRoutes(desk, connections, o, close));
   app.notFound((c) => c.text('There is nothing here.', 404));
   app.onError((error, c) => {
-    if (error instanceof PageError) return desk.go(c, '/', { words: error.message });
+    if (error instanceof PageError) return desk.go(c, c.req.path.startsWith(`${desk.base}/ais`) ? '/ais' : '/', { words: error.message });
     return c.html(sheet(saySheet('Something went wrong', wordsOf(error))), 500);
   });
   return app;
@@ -360,8 +370,8 @@ function listen(answer: (request: Request) => Response | Promise<Response>, port
   });
 }
 
-/** The page on this Mac on which the owner connects services, chooses their tools and takes them away again. */
-export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = IDLE_MS, home = os.homedir(), ...o }: MacPageDeps): Promise<MacPage> {
+/** The page on this Mac on which the owner connects services, chooses their tools, links other AIs and takes all of it away again. */
+export async function openMacPage({ config, db, start = '/', port = MAC_PAGE_PORT, idleMs = IDLE_MS, home = os.homedir(), ...o }: MacPageDeps): Promise<MacPage> {
   const [secret, once] = [random(), random()];
   // Its address is known only once it listens, and nobody asks for anything before that.
   let app: Hono | null = null;
@@ -397,6 +407,6 @@ export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = I
 
   const logger = createLogger('warn', undefined, { stdoutWriter: (line) => process.stderr.write(line) });
   const library = createLibrary({ config, repo: new Repository(db), logger });
-  app = pageApp(desk, connections, { library, host, once, onUse: () => (lastUse = Date.now()), isUnused, isReplaced, end: () => void close(), home, ...o });
-  return { url: `http://${host}/${secret}/`, once: `http://${host}/open/${once}`, ended, close };
+  app = pageApp(desk, connections, { library, host, once, onUse: () => (lastUse = Date.now()), isUnused, isReplaced, end: () => void close(), home, start, ...o });
+  return { url: `http://${host}/${secret}${start}`, once: `http://${host}/open/${once}`, ended, close };
 }

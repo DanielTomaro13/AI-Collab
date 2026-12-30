@@ -111,13 +111,13 @@ export class LinkedWiden {
     return { name, short, letters: lettersOf(name) };
   }
 
-  /** It answered. From now on the owner can switch it on, here and on the phone. */
-  passed(id: LinkedId, speed: LinkedSpeed | null): LinkedAi | null {
+  /** It answered. From now on the owner can switch it on, here and on the phone. `turnsOn`: that is done at once. */
+  passed(id: LinkedId, speed: LinkedSpeed | null, turnsOn: boolean): LinkedAi | null {
     return this.db.transaction(() => {
       if (!this.change(id, { settings: { testedAt: this.now(), speed } })) return null;
       // Whatever went wrong before says nothing about the key and the address of now. The app that runs reads it there.
       this.db.run('DELETE FROM provider_circuit_state WHERE provider = ?', id);
-      return this.store.setOn(id, true);
+      return turnsOn ? this.store.setOn(id, true) : this.store.get(id);
     });
   }
 
