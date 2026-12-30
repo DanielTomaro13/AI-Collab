@@ -14,6 +14,7 @@ import { isNearlyUsedUp, orderAgents } from '../../shared/workflows.js';
 import { projectPathProblem, snapshotRunAccess } from '../access.js';
 import { currentWindows } from '../adapters/usage-readings.js';
 import { UsageService } from '../adapters/usage.js';
+import { ConnectionStore, freeToolsFor } from '../connections/store.js';
 import type { ScheduleDeps } from './index.js';
 import type { Line, ScheduleStore, StoredTask } from './store.js';
 import type { World } from './world.js';
@@ -35,7 +36,14 @@ export interface Starters {
 /** `pauses`: waiting does not help, the owner has to change something. */
 export type GateAnswer = { hold: Hold; pauses: boolean } | { starters: Starters };
 
-type Where = { webAccess: boolean; workspaceId: string | null };
+type Where = { webAccess: boolean; workspaceId: string | null; connections?: string[] };
+
+/** The switches that the conversation of a task gets from it. */
+export const whereOf = ({ web, projectId, connections }: ScheduledTask): Where => ({
+  webAccess: web,
+  workspaceId: projectId,
+  connections,
+});
 
 const HOST_OF: Record<ProviderId, string> = {
   antigravity: 'generativelanguage.googleapis.com',
@@ -79,21 +87,42 @@ export class StartGate {
   whoMay(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Hold | { who: ProviderId[] } {
     const onPlan = this.onPlan(task);
     if (onPlan.length === 0) return { why: 'nobody_ready' };
-    if (task.needs.some((need) => need.startsWith('connection:'))) return { why: 'not_allowed', about: { need: 'connection' } };
     if (task.projectId && this.isFolderGone(task.projectId)) return { why: 'folder_gone' };
     const access = this.allowedNow(task, thread, ceiling);
     const withWeb = onPlan.filter((agent) => !needsWeb(task) || access[agent]?.web);
     if (withWeb.length === 0) return { why: 'not_allowed', about: { need: 'web' } };
-    const who = withWeb.filter((agent) => !needsFolder(task) || access[agent]?.files);
-    return who.length > 0 ? { who } : { why: 'not_allowed', about: { need: 'folder' } };
+    const withFolder = withWeb.filter((agent) => !needsFolder(task) || access[agent]?.files);
+    if (withFolder.length === 0) return { why: 'not_allowed', about: { need: 'folder' } };
+    const { connections = [] } = task;
+    const isConnected = (agent: ProviderId) => connections.every((id) => access[agent]?.connections?.includes(id));
+    const who = this.lacksConnection(task) ? [] : withFolder.filter(isConnected);
+    return who.length > 0 ? { who } : { why: 'not_allowed', about: { need: 'connection' } };
+  }
+
+  /** Whether it needs a service that none of its connections is for. */
+  private lacksConnection({ needs, connections = [] }: ScheduledTask): boolean {
+    const needed = needs.filter((need) => need.startsWith('connection:')).map((need) => need.slice('connection:'.length));
+    if (needed.length === 0) return false;
+    const chosen = new ConnectionStore(this.deps.repo.db).list().filter(({ id }) => connections.includes(id));
+    return needed.some((name) => !chosen.some(({ slug, service }) => slug === name || service === name));
   }
 
   /** The lower of what stood on the screen and what is allowed now. Changes to files never belong to it. */
   ceilingOf(task: ScheduledTask, shown: RunCeiling): RunCeiling {
-    const access = this.allowedNow(task, { webAccess: task.web, workspaceId: task.projectId }, shown);
+    const access = this.allowedNow(task, whereOf(task), shown);
     return Object.fromEntries(
-      Object.entries(access).map(([agent, { web, files }]) => [agent, { web, files, changes: false }]),
+      Object.entries(access).map(([agent, { web, files, connections }]) => [
+        agent,
+        { web, files, changes: false, ...this.toolsIn(agent as ProviderId, connections) },
+      ]),
     );
+  }
+
+  /** Nobody is there to say yes, so only what runs without asking, and only what does today. */
+  private toolsIn(agent: ProviderId, ids: readonly string[] = []): Pick<RunAgentAccess, 'connections' | 'tools'> {
+    const tools = freeToolsFor(this.deps.repo.db, agent, ids);
+    const connections = ids.filter((id) => tools.some((tool) => tool.startsWith(`${id}:`)));
+    return connections.length > 0 ? { connections, tools } : {};
   }
 
   /** Whether a run that nobody answered ended because of the connection. */

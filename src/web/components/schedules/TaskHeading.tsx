@@ -1,7 +1,7 @@
 import { readExtras } from '../../../shared/run-extras.js';
 import type { ScheduledRun, ScheduleView } from '../../../shared/schedules.js';
 import type { RunRecord } from '../../../shared/types.js';
-import { sayHeading, zoneHere } from '../../lib/schedule-words.js';
+import { sayHeading, sayLeftOut, zoneHere } from '../../lib/schedule-words.js';
 import { ClockIcon } from '../Icons.js';
 
 /** Which time of the task a run belongs to. */
@@ -29,6 +29,7 @@ export function TaskHeading({ run, task }: TaskHeadingProps) {
       <span>
         {when}
         {late && <span className="task-heading-late"> · {late}</span>}
+        {time.line?.leftOut && <span className="task-heading-late"> · {sayLeftOut(time.line.leftOut)}</span>}
       </span>
     </h3>
   );

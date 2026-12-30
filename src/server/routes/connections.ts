@@ -1,18 +1,21 @@
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import {
-  TOOL_LIMITS, type AnswerResult, type ConnectionCode, type ConnectionsOverview, type OwnerAct, type OwnerProof, type ToolRule,
+  TOOL_LIMITS, type AnswerResult, type ConnectionCode, type ConnectionsOverview, type OwnerAct, type OwnerProof, type TaskYes, type ToolRule,
 } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ErrorCode } from '../../shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
-import { ConnectionStore, isOpen } from '../connections/store.js';
+import type { RunCeiling } from '../../shared/access.js';
+import { ceilingDigest } from '../connections/digest.js';
+import { plainName } from '../connections/results.js';
+import { ConnectionStore, isOpen, toolKey } from '../connections/store.js';
 import { Widen } from '../connections/store-widen.js';
 import { oneLine } from '../connections/tools.js';
 import type { CallRow, YesKey } from '../connections/types.js';
 import { isTooMany, mostTools, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
 import type { AuthContext } from '../security/auth.js';
-import { challengeFor, checkProof, isUsableKey, originsOf, takeDeviceCode } from '../security/owner-yes.js';
+import { challengeFor, checkProof, isUsableKey, originsOf, ProofSchema, Signed, takeDeviceCode } from '../security/owner-yes.js';
 import type { AppEnv, PartDeps } from './parts.js';
 
 /** How long a device may take from "Switch on" to the first message of a new conversation. */
@@ -20,8 +23,6 @@ const PERMISSION_MS = 60 * 60_000;
 const NEW_THREAD = 'new';
 
 const Id = z.string().min(1).max(64);
-const Signed = z.string().regex(/^[A-Za-z0-9_-]{1,4000}$/);
-const ProofSchema = z.strictObject({ clientData: Signed, authData: Signed, signature: Signed });
 const LowerSchema = z.strictObject({
   isOn: z.literal(false).optional(),
   withoutAgents: z.array(z.enum(PROVIDER_IDS)).optional(),
@@ -61,7 +62,29 @@ export interface ConnectionDoor {
    * just before. What it returns switches them on in the new conversation, which uses the permission up.
    */
   forNewThread(ids: readonly string[], auth: AuthContext): (threadId: string) => void;
+  /**
+   * For a scheduled task that uses connections. Throws `NeedsYes` unless the owner said yes to exactly this ceiling.
+   * What it returns switches the connections on in the conversation of the task.
+   */
+  forTask(id: string, ceiling: RunCeiling, proof: OwnerProof | undefined, auth: AuthContext): (threadId: string) => void;
 }
+
+/** With what the owner has to say yes to. */
+export class NeedsYes extends AppError {
+  constructor(
+    message: string,
+    readonly what: TaskYes,
+  ) {
+    super({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 403, problem: 'needs_yes' });
+  }
+}
+
+const YES_MISSING = {
+  none: 'Look at what this task may do while you are not there, and say yes to it.',
+  no_key: 'This device cannot say yes yet. Set it up under Connections.',
+  proof_old: 'That took too long. Try once more.',
+  proof_wrong: 'That did not work. Try once more.',
+};
 
 /** Connections that devices may switch on in the next conversation that they begin. Kept in memory only. */
 class Permissions {
@@ -241,7 +264,30 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     return c.json({ ok: true });
   });
 
+  /** What a task may do in connections while nobody is there, in the words of the owner. */
+  function usesOf(ceiling: RunCeiling): TaskYes['uses'] {
+    const names = new Set(Object.values(ceiling).flatMap(({ tools = [] }) => tools));
+    return store.list().flatMap(({ id, name, tools }) => {
+      const open = tools.filter((tool) => names.has(`${id}:${toolKey(tool)}`));
+      const titles = (looks: boolean) => open.filter((tool) => tool.looks === looks).map(({ title }) => plainName(title));
+      return open.length > 0 ? [{ name: plainName(name), looks: titles(true), changes: titles(false) }] : [];
+    });
+  }
+
   return {
+    forTask(task, ceiling, proof, auth) {
+      const act: OwnerAct = { do: 'schedule_on', task, digest: ceilingDigest(ceiling) };
+      const proved = !keyOf(auth) ? 'no_key' : proof ? prove(auth, act, proof) : 'none';
+      if (proved !== 'ok') throw new NeedsYes(YES_MISSING[proved], { challenge: challengeOf(auth, act), uses: usesOf(ceiling) });
+      const ids = new Set(Object.values(ceiling).flatMap(({ connections = [] }) => connections));
+      return (threadId) => {
+        for (const id of ids) {
+          checkRoom(id, (other) => Object.hasOwn(store.onIn(threadId), other));
+          widen.switchOn(threadId, id);
+        }
+        tellThread(threadId);
+      };
+    },
     forNewThread(ids, auth) {
       if (ids.length === 0) return () => {};
       if (auth.kind !== 'session' || !ids.every((id) => permissions.has(auth.sessionId, id))) throw switchOnAgain();

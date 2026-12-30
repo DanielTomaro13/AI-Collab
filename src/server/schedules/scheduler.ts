@@ -12,6 +12,7 @@ import {
 import type { ProviderId, ThreadRecord } from '../../shared/types.js';
 import type { WorkflowState } from '../../shared/workflows.js';
 import { readChosenTexts, writeChosenTexts } from '../db/chosen-texts.js';
+import { RunConflictError } from '../db/repo.js';
 import { newestText } from '../orchestrator/earlier-results.js';
 import { planOf, sayDay } from './briefing.js';
 import { StartGate, type Hold, type Starters } from './gate.js';
@@ -158,6 +159,10 @@ export class Scheduler implements Schedules {
     if (running?.workflowRunId) this.stopWorkflow(running.workflowRunId);
     this.tellDevices(threadId);
     this.keepTime();
+  }
+
+  countOf(sessionId: string): number {
+    return this.store.tasks().filter(({ state, onSessionId }) => state === 'on' && onSessionId === sessionId).length;
   }
 
   private act(id: string, change: () => StoredTask): ScheduleView {
@@ -316,7 +321,9 @@ export class Scheduler implements Schedules {
   private cannotGoOn(line: Line, hold: Hold): void {
     this.deps.repo.db.transaction(() => {
       const stored = this.store.task(line.taskId)!;
-      if (stored.state === 'on') this.pause(stored, hold);
+      // Another device than the one that switched it on may have asked for this time.
+      const isOnlyThisTime = hold.why === 'device_signed_out' && !this.isSignedOut(stored.onSessionId);
+      if (stored.state === 'on' && !isOnlyThisTime) this.pause(stored, hold);
       const waits = this.store.line(line.taskId, line.dueAt);
       if (waits?.state === 'waiting') this.endLine(waits, { state: 'missed', why: hold.why, about: hold.about ?? null });
     });
@@ -346,11 +353,10 @@ export class Scheduler implements Schedules {
     } catch (err) {
       this.log(err);
       const problem = err instanceof AppError ? err.problem : undefined;
-      if (problem === 'nobody_ready' || problem === 'still_working') {
-        this.store.putLine({ ...waiting, why: problem === 'still_working' ? 'busy' : problem, about: null });
-      } else {
-        this.fail(line, 'agent_failed');
-      }
+      // The owner was faster and has asked something there meanwhile.
+      const isBusy = err instanceof RunConflictError || problem === 'still_working';
+      if (isBusy || problem === 'nobody_ready') this.store.putLine({ ...waiting, why: isBusy ? 'busy' : 'nobody_ready', about: null });
+      else this.fail(line, 'agent_failed');
       return false;
     }
   }
@@ -361,7 +367,7 @@ export class Scheduler implements Schedules {
     const old = repo.getThread(threadId!)!;
     if (this.store.timesIn(old.id, id) < SCHEDULE_LIMITS.resultsPerConversation) return old.id;
     return repo.db.transaction(() => {
-      const next = this.owner.createConversation(old);
+      const next = this.owner.createConversation(old, task, old);
       const chosen = readChosenTexts(repo.db, old.id);
       if (chosen) writeChosenTexts(repo.db, next.id, chosen);
       this.store.putTask({ ...this.store.task(id)!, threadId: next.id });

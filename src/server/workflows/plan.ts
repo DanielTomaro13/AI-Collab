@@ -80,6 +80,9 @@ function withRole(library: Library, step: WorkflowStep): WorkflowStep {
 function ceilingOf({ config, repo, adapters }: PlanDeps, thread: ThreadRecord): RunCeiling {
   const { agents } = snapshotRunAccess({ config, repo, adapters, thread, agents: PROVIDER_IDS });
   return Object.fromEntries(
-    Object.entries(agents).map(([agent, { web, files }]) => [agent, { web, files, changes: false }]),
+    Object.entries(agents).map(([agent, { web, files, connections }]) => [
+      agent,
+      { web, files, changes: false, ...(connections ? { connections } : {}) },
+    ]),
   );
 }
