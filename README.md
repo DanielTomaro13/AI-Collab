@@ -22,31 +22,33 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 - **Teamwork you can follow.** The agents plan, ask each other questions, check each other's parts, and fix what was found. You can look at the plan first.
 - **Who does what.** See what each agent works on, how much it did, and how much of a subscription is used, where the provider tells. Stop one, hand its part to another, or let it do more or less.
 - **File changes that you approve.** Agents suggest them, you look at each file, and what you applied can be undone for 90 days.
+- **A library** of roles, skills, and workflows for tasks where one typed line is not enough. You can change every word and add your own.
+- **Scheduled tasks.** Your Mac asks a question by itself at the times you choose, such as a short briefing every morning.
 - **Your own teams**, text files and PDFs, messages for later, and a search through all conversations.
 - **Private access.** The app opens only on devices that you paired, through your own Tailscale network. The answers come from your subscriptions; a paid API key is optional.
 - **Measured.** A [benchmark](docs/benchmark-live-results.md) tests the teamwork, an exam, and drawings, also with your own accounts.
 
 **What the agents cannot do:** they cannot run commands, open web pages, or write to your folders. Every conversation starts with chat only. For each conversation you can allow web search, reading one project folder, and suggesting changes to the files in it. Agents make such changes in a copy. Your folder stays as it is until you have looked at them and said yes.
 
-**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [The library](#the-library) · [Scheduled tasks](#scheduled-tasks) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
 
 ---
 
 ## A live run
 
-On 30 December 2026 the benchmark ran on this version of the app with the real programs of Claude, Antigravity, and Grok, signed in. ChatGPT was not in this run. There were 54 tasks: 48 passed, 2 were wrong, and 4 had no usable answer. No task hit a quota, a timeout, or a missing login.
+On 30 December 2026 the benchmark ran with the real programs of Claude, Antigravity, and Grok, signed in. ChatGPT was not in this run. There were 54 tasks: 48 passed, 2 were wrong, and 4 had no usable answer. No task hit a quota, a timeout, or a missing login.
 
 This is a small sample: 3 tasks per entry. The 95% intervals overlap, so the run does not show that one agent or way of working is better than another.
 
 ![Drawings from the live run: a pelican on a bicycle, a hedgehog with a kite, and an octopus at a piano, by each agent alone, by Auto, and by Work Together. Work It Out produced no picture.](docs/images/benchmark-live-drawings.png)
 
-Automatic checks only say whether a drawing is a valid SVG. Compare the pictures yourself. Work It Out wrote a review of the three drafts and did not put an SVG in the final reply, so those three cells are empty.
+Automatic checks only say whether a drawing is a valid SVG. Compare the pictures yourself. Work It Out wrote a review of the three drafts and did not put an SVG in the final reply, so those three cells are empty. This was repaired afterwards, see below.
 
 **A drawing, with Auto.** "Generate an SVG of a pelican riding a bicycle." Auto sent it to Claude. The reply was a valid SVG with 23 shapes, in 13.8 seconds, with one model message.
 
 **A correction while the team works.** Work Together wrote a notice for a village bread fair. While the team was working, a correction arrived: the venue is Station Rooms, not Orchard Hall. The notice used Station Rooms, 14:30, and extension 4070, in 34.1 seconds.
 
-Work It Out missed 5 of its 9 tasks. In those cases the final reply was a review of the drafts, rather than the drawing, the register, or a single workshop code. It did pass all 3 exam questions and the correction. Work Together passed all 9 of its tasks, and was the slowest (median 113.2 seconds on a drawing, 142.4 seconds on an exam question).
+Work It Out missed 5 of its 9 tasks. In those cases the final reply was a review of the drafts, rather than the drawing, the register, or a single workshop code. It did pass all 3 exam questions and the correction. Since then its answer starts with the finished work, but the run has not been repeated. Work Together passed all 9 of its tasks, and was the slowest (median 113.2 seconds on a drawing, 142.4 seconds on an exam question).
 
 The [full live results](docs/benchmark-live-results.md) have every table and four examples. The [earlier results](docs/benchmark-results.md) used stand-ins for three of the four agents.
 
@@ -65,7 +67,7 @@ npm run dev:mock
 
 Open **`http://localhost:5173`** in your browser. The answers are made up, so nothing costs anything and nothing leaves your Mac. This trial has its own data folder (`data-mock/`) and its own port, so it can run next to a real AI-Collab.
 
-Things to try: a short question, a request that starts with "Work together on…", and the same with "ask me" (the team asks you something first) or "ask each other" (the agents ask each other).
+Things to try: a short question, a request that starts with "Work together on…", the same with "ask me" (the team asks you something first) or "ask each other" (the agents ask each other), and one of the suggestions from the [library](#the-library).
 
 ---
 
@@ -171,7 +173,7 @@ Type and send. The button **Auto** next to the prompt decides who answers; tap i
 - **Pictures:** up to three per message. ChatGPT can look at them with its subscription. The others need an API key, and the message then costs money; without a key it is refused.
 - **Text files and PDFs:** up to three per message, for every agent and without an API key. More about them [below](#text-files-and-pdfs).
 - **A message for later:** write the next one while an answer is still being written and tap **Send when this answer is done**. When an agent is at its limit, the button says **Send when Claude is back**, with the time.
-- **Ask again:** the three dots on a message of yours copy it, put it back into the message box (**Change and ask again**), or ask another agent the same. **Try again** stands below a team, a Work It Out, or a Relay that was stopped, failed, or cut off by a restart. A Relay goes on after its last finished step; the others start from the beginning.
+- **Ask again:** the three dots on a message of yours copy it, put it back into the message box (**Change and ask again**), ask another agent the same, or [repeat it regularly](#scheduled-tasks). **Try again** stands below a team, a Work It Out, or a Relay that was stopped, failed, or cut off by a restart. A Relay goes on after its last finished step; the others start from the beginning.
 - **Brief**, at the top, holds goals and decisions that every agent should know in this conversation.
 - **Quality**, behind **Auto**, is Fast or Deep. Deep uses stronger models or lets them think longer.
 
@@ -205,6 +207,52 @@ A team keeps who takes part, how they work, and what each agent does. You make i
 - When somebody of the team is at a limit, the others work without them. In a Relay, others of the team do the steps of an agent that is not ready, and the app says who does them.
 - A message for later, **Try again**, and **Change and ask again** keep the team that the question was asked with.
 - A job never allows an agent more. A team also never switches on **Suggest file changes**; choosing a team with another folder switches it off.
+
+---
+
+## The library
+
+22 things are ready to use. Each one shows an example of what you give and what you get.
+
+| | What it does | How long it counts | For example |
+| :--- | :--- | :--- | :--- |
+| **Role** | Says how an agent works and writes. | It stays on in the conversation. | Editor, Critic, Patient teacher, Troubleshooter |
+| **Skill** | Says how to make one kind of result. | Your next message | Read before you sign, Complaint with a deadline |
+| **Workflow** | Takes several steps, each done by its own agent. | One message, which costs like 3 or 4 questions | Write, check, finish · Fresh ideas |
+| **Scheduled task** | Comes back by itself. | Until you pause it | Morning briefing, Dinner plan for the week |
+
+![Three screens on a phone: a new conversation with three suggestions under "Ready to go", the library with its list, and the finished rota of the workflow "Write, check, finish" with the steps below it](docs/images/library.png)
+
+1. In a new conversation, tap one of the suggestions or **See all 22**. Everywhere else, **Library** is beside **New conversation** in the list of your conversations, and in the menu behind **Auto**.
+2. Tap what you need. It then stands above the message box, with **Take off** beside it. A tap never sends anything.
+3. Write your question and send it.
+
+- **The round button beside each one** opens a page about it: an example, who does the work, and what it needs. In **Your two lines** you can write what it should always know, such as "I run a small bakery". **See and change every word** opens its text, and **Back to the original** takes your changes back.
+- One role and two skills can be on at once. **Keep it on** keeps a skill for the whole conversation.
+- **A workflow** says before you send who does which step. You read the last text; the others are below it under **How it came about**. You can close the app while it works. If a step fails, the workflow says why and keeps what is done, and one tap goes on.
+- **Make your own**, at the bottom of the library: a name and two lines are enough. More is in the [guide](docs/library.md).
+- **It never lets an agent do more than you have allowed.** When something needs web search or a project folder, the app says so, and you switch it on.
+- For a reply, a summary, or a translation, just ask. Nothing ready-made did that better when it was [measured](docs/library-results.md). Only Claude models were tried so far.
+
+### Scheduled tasks
+
+![Three screens on a phone: the settings of the scheduled task "Morning briefing", its conversation with the results of two mornings, and the list of scheduled tasks in the library with a switch for each](docs/images/scheduled-tasks.png)
+
+1. Tap a scheduled task in the library, such as **Morning briefing**. Or tap the three dots on a question that you have asked already, then **Do this regularly…**
+2. Say what it is about, and choose when. The box **What will happen** says how many questions a month that takes and what the task may do.
+3. **Try it once** shows you a result now. **Switch it on** starts it. Allow notifications when the app asks, so that you hear of the results.
+
+The results come into one conversation of their own. **Different next time…** below the newest one takes a wish, such as "shorter", and keeps to it from then on. You can also just write below a result; the next one takes it into account.
+
+**What it needs from your Mac:** it has to be on, signed in, connected to the internet, and awake. AI-Collab cannot wake it. A MacBook sleeps when its lid is closed or when it runs on battery. If the Mac slept, the task runs when it wakes, as long as that is not too late; you choose how late. Otherwise the app says what was missed and why, and offers **Do it now**.
+
+**What it may do:** search the web, if you switch that on, and read one project folder, if you choose one. It never changes files, never sends anything, and never uses a paid API.
+
+**What it takes from your subscriptions:** all tasks together ask at most 30 questions in 24 hours. An agent whose subscription is more than 85% used is left for you.
+
+**A task pauses by itself**, and the app says why, when it failed three times in a row, when you have not opened its last 10 results, when you archive or delete its conversation, or when something it needs is gone or switched off. It also pauses when the device that switched it on is signed out. That happens at the latest 30 days after you connected the device: connect it again and tap **Go on**.
+
+**Pause all** in the library stops all of them at once.
 
 ---
 
@@ -338,9 +386,10 @@ If you start the app yourself with `npm start`, run `npm ci` and `npm run build`
 - Node.js must be **22.16 or newer**. When you change how Node.js is installed, run `npm run deploy:mac` again, so that the service finds it.
 - If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`. With the old values long answers are cut off. `npm run doctor` tells you.
 - The database gets an upgrade at the first start. AI-Collab makes its own copy first, in `data/backups/`, and keeps the newest three of these copies. If the copy does not work, it changes nothing and says why.
-- The first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test. Until then the phone says that your Mac cannot be reached, and `npm run deploy:mac` can end with "has not answered yet". Do not stop the app in that time; if it is stopped anyway, the next start goes on with it.
-- The upgrade needs free space of about seven times the size of `data/ai-collab.db`, and the database stays almost three times as big as before. With too little space nothing is changed, and the message says how much is needed.
-- Nothing new is switched on by the update. Agents can change no files until you [allow it](#let-agents-suggest-file-changes).
+- When your version has the search already, that upgrade is short. If not, the first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test. Until then the phone says that your Mac cannot be reached, and `npm run deploy:mac` can end with "has not answered yet". Do not stop the app in that time; if it is stopped anyway, the next start goes on with it.
+- Preparing the search needs free space of about seven times the size of `data/ai-collab.db`, and the database stays almost three times as big as before. With too little space nothing is changed, and the message says how much is needed.
+- Nothing new is switched on by the update. No scheduled task runs until you [switch one on](#scheduled-tasks), and agents can change no files until you [allow it](#let-agents-suggest-file-changes).
+- The first page of a new conversation looks different. In place of the four ways of asking it shows three things from the [library](#the-library). The four ways are behind **Other ways to ask**, and as before behind **Auto**.
 
 On the phone, tap **Reload** when the app says that a new version is there.
 
@@ -365,13 +414,16 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 | **"No agent is ready"** | The app says why, and until when an agent is at its limit. Wait, or sign in to another one as above. |
 | A team shows a plan and nothing happens | It waits for you. Tap **Start**, or wait until the countdown ends. |
 | **Suggest file changes** cannot be switched on | The app shows the command that opens the folder on the Mac. If the switch of an agent in **Settings → Access** is grey, this agent cannot do it yet. |
+| A scheduled task did not run | Its conversation and the list in the **Library** say why, mostly because the Mac was asleep. **Do it now** makes up for it. When it happens at the same time every day, choose another time. More [reasons](docs/troubleshooting.md#15-the-library-and-scheduled-tasks) are in the guide. |
+| A scheduled task is paused | Its conversation says why. Put that right, then tap **Go on**. |
+| No notification comes | Look at **Settings → General → Notifications**. On an iPhone the app has to be opened from the Home Screen. |
 | **"Not sent. …"** above the message box | A message for later could not be sent, and the line says why. **Put it back** brings your text back into the box. |
 | The card with file changes says that the Mac stopped in the middle and the folder cannot be reached | The old texts are kept. Connect the disk with the folder, then tap **Try again** on the card, and the app puts the files back. |
 | The phone says **"Your Tailscale account"** | The account that the phone uses in Tailscale is not in `TAILSCALE_ALLOWED_LOGINS`. Add it to that line in `.env`, then [restart the app](#update). |
 | The phone asks for a PIN | Run `npm run auth:pair` on the Mac. Five wrong PINs lock a code; just make a new one. |
 | The phone still shows the old version | Close the app completely and open it again. |
 | Nothing opens at all | `npm run doctor` says whether the service runs. If it does not, `./scripts/install-launchd.sh` starts it again and shows why it could not start. |
-| You lost a phone | `npm run auth:revoke` on the Mac signs out all devices at once. |
+| You lost a phone | `npm run auth:revoke` on the Mac signs out all devices at once. Scheduled tasks pause then. |
 
 More problems and their causes are in the [troubleshooting guide](docs/troubleshooting.md).
 
@@ -379,7 +431,7 @@ More problems and their causes are in the [troubleshooting guide](docs/troublesh
 
 ## Your data
 
-Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, copies in `backups/`. Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
+Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations, your own library, scheduled tasks, and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, copies in `backups/`. Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
 
 The phone keeps a copy of your latest 25 conversations for reading without a connection. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days. If you sign out without a connection, the Mac hears of it the next time the app is open and reaches it.
 
@@ -392,7 +444,7 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
   ./scripts/install-launchd.sh
   ```
 
-  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent.
+  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused.
 - **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too. Then delete the folder.
 
 ---
@@ -475,8 +527,8 @@ A paid API is used only when you choose it: with **Retry via API ($)** on a fail
 ### Security in short
 
 - **Two locks.** A request from another device needs your Tailscale login and a device that you paired. The server listens only on `127.0.0.1`, and anything that comes through Tailscale Funnel is refused.
-- **Limited programs.** The agents' programs get no shell, no way to write files, and no MCP servers. They suggest file changes as text; only the app writes to a project folder, and only what you applied. On a Mac the sandbox also closes private folders such as `~/.ssh`, `~/Documents`, browser profiles, and AI-Collab's own data.
-- **A check for keys.** `SECRET_GUARD_MODE=block|redact|warn|off` looks for keys and passwords in messages, added files, profiles, and briefs before they are stored or sent. It knows the formats of more than a dozen services, not every format.
+- **Limited programs.** The agents' programs get no shell, no way to write files, and no MCP servers. They suggest file changes as text; only the app writes to a project folder, and only what you applied. A scheduled task gets even less: it never changes files and never uses a paid API. On a Mac the sandbox also closes private folders such as `~/.ssh`, `~/Documents`, browser profiles, and AI-Collab's own data.
+- **A check for keys.** `SECRET_GUARD_MODE=block|redact|warn|off` looks for keys and passwords in messages, added files, profiles, briefs, and your own library before they are stored or sent. It knows the formats of more than a dozen services, not every format.
 
 Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and how to report a problem. Before several people use one AI-Collab, read [its part on accounts](SECURITY.md#6-personal-single-user-cli-subscription-auth--tos-boundary-vs-multi-user-api-keys).
 
@@ -493,8 +545,10 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 | Guide | What it covers |
 | :--- | :--- |
 | [Phone and Tailscale setup](docs/phone-tailscale-setup.md) | Private HTTPS, pairing, installing the app, notifications, the background service, the iPhone shortcut |
-| [Troubleshooting](docs/troubleshooting.md) | Fixes for the phone app, Tailscale, the service, sign-ins, the sandbox, and the database |
-| [Architecture](docs/architecture.md) | The server, the ways of working step by step, file changes, the sandbox, the database, the web app, and the tests |
+| [Troubleshooting](docs/troubleshooting.md) | Fixes for the phone app, Tailscale, the service, sign-ins, the sandbox, the database, and scheduled tasks |
+| [Your own roles, skills, workflows and tasks](docs/library.md) | How to write them, in the app or as a file |
+| [What the library was measured against](docs/library-results.md) | How often each part was better than one typed line |
+| [Architecture](docs/architecture.md) | The server, the ways of working step by step, the library and scheduled tasks, file changes, the sandbox, the database, the web app, and the tests |
 | [API reference](docs/api-reference.md) | Every endpoint, event, and error code |
 | [Adapters](docs/adapters.md) | How each agent's program is run and limited, and how to add one |
 | [Benchmark](docs/benchmark.md), [live results](docs/benchmark-live-results.md), and [earlier stand-in results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |

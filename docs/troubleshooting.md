@@ -9,7 +9,7 @@ npm run doctor -- --redact   # without names and addresses, for a GitHub issue
 
 The most common problems are in a [table in the README](../README.md#when-something-is-wrong). This guide has the causes and the rarer cases.
 
-**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. All error codes](#15-all-error-codes)
+**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. All error codes](#16-all-error-codes)
 
 ---
 
@@ -197,7 +197,7 @@ rm -r "$HOME/~"
   ```
   Devices and keys that you removed since then stay removed. If the damaged database cannot tell, the command says so: check the devices in Settings, or run `npm run auth:revoke`.
 - **Pictures and files you added** are in `data/attachments/` and are not part of a copy. After a move of the folder or on another Mac they work again as soon as they are in `data/attachments/` there. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
-- **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text.
+- **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text. A workflow that was at work in the copy waits until you go on with it. Scheduled tasks that you paused or deleted since then stay paused, and times that are over are not made up for. If the current database cannot tell which ones were on, the command says so: look through them in the **Library**.
 - **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
@@ -362,7 +362,81 @@ A message for later that cannot be sent stays above the message box as "Not sent
 
 ---
 
-## 15. All error codes
+## 15. The library and scheduled tasks
+
+### A scheduled task did not run
+
+Its conversation says why, above the message box, and so does the list of tasks in the **Library**. Tap a task in that list to see all its times under **So far**. A time that **waits** still comes when the reason is over, unless it gets too late. A time that was **missed** or **did not work** does not come back by itself; **Do it now** makes up for it.
+
+| The reason | What it means, and what to do |
+| :--- | :--- |
+| "Mac asleep" | AI-Collab cannot wake a Mac. Choose a time at which it is awake, or look at [section 4](#4-the-mac-cannot-be-reached). After three times in a row the app says "Your Mac is always asleep at 6:50." and offers **Choose another time**. |
+| "Mac off" | It was off, or nobody had signed in. AI-Collab starts when you sign in to the Mac, also after an update of macOS. |
+| "AI-Collab not running" | `npm run doctor` says whether the service is installed and running. |
+| "during an update" | AI-Collab was being updated just then. |
+| "no internet" | The Mac had no connection. |
+| "another answer was being written" | One task runs at a time, and never beside another answer in its conversation. |
+| "at a limit" | Every agent that this task may ask was at its limit. In **Change**, under **Who**, you can choose more, or **Whoever has room**. |
+| "signed out" | See [section 5](#5-an-agent-has-to-sign-in-again). |
+| "the rest was left for you" | More than 85% of your plans is used. While the task waits, **Do it anyway** uses the rest for this one time. |
+| "questions of the day used" | All tasks together may ask 30 questions in 24 hours. A task with several steps needs one for each agent in each step. |
+| "no answer" | The agent did not answer, and no other one could step in. The conversation shows what happened. |
+| "no agent ready" | See [section 3](#3-the-service-cannot-find-or-use-an-agents-program). An agent that only works through a paid API does not count here. |
+| "cut off" | AI-Collab was stopped twice in the middle of it. |
+| "older backup restored" | You went back to a copy in which this time was still open. |
+
+- **It ran at another time than I chose:** times count in the place where you set the task up, also when you travel. The app then says, for example, "6:50 is the time in London, where you set this up." **Use the time here** changes it.
+- **It ran later than the time I chose:** the Mac slept, or something else was in the way. In **Change**, the choice **If your Mac sleeps then** says how late it may still run.
+- **"NOTHING NEW"**, or **"nothing new"** in the list: the task only tells you when there is something. There is no notification then.
+
+### A scheduled task is paused
+
+A task that is paused does nothing until you tap **Go on**.
+
+| What the app says | What to do |
+| :--- | :--- |
+| "You paused it." | Tap **Go on**, or **Go on with all** in the library if you had paused all of them. |
+| "This task needs web search, and it is switched off now." | Switch it on in **Settings → Access**, then tap **Go on**. |
+| "Paused, because its folder is not there any more." | Connect the disk or move the folder back. Or choose another folder with **Change**. |
+| "Paused, because it did not work three times in a row: …" | The sentence at the end is the reason of the last time. |
+| "Paused, because you have not opened the last 10 results." | It stopped using your subscription for results that nobody reads. |
+| "Paused, because you put its conversation away. Switch it on again for a new one." | You archived or deleted the conversation. The old results stay in an archived one. |
+| "An older backup was restored." | You had paused or deleted the task after that copy was made. Tap **Go on** if you want it, or delete it again. |
+| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key), then tap **Go on** in each task. |
+
+- **"Look at what this task may do, then switch it on again."** Tap **Change** and switch it on there, where it says what the task may do.
+- **"This time is over. Choose another one."** The task was meant for one day, and that day is gone.
+- **"You can have 10 tasks switched on. Pause one first."** or **"You can keep 20 tasks. Delete one you do not need any more."** There is no room for another one.
+- **A task does less than its conversation may:** what it may use is what stood on its page when you switched it on. If you allow more later, tap **Change** in the task and switch it on again.
+
+### No notification comes
+
+1. On an iPhone, open the app from the Home Screen, not in Safari. Only the app there can show notifications.
+2. Look at **Settings → General → Notifications**, on each device. Tap **Turn on**, then **Send a test**.
+3. If the test does not come, allow notifications for AI-Collab in the settings of the phone, and look whether a Focus holds them back.
+4. While the Mac sleeps it cannot send anything. You hear of a missed time when it is awake again.
+5. A task that misses its time again and again stops telling you after the third time. A result without news does not tell you either, if you chose that in the task.
+
+### A workflow stopped
+
+- **"Stopped at step 2 of 3: … What is done stays."** The reason stands in between. **Go on with …** gives the step to another agent, **Try again** asks the same one again, and **Stop here** leaves it as it is.
+- **"Fresh ideas needs 2 agents. Only Claude can answer now."** Wait for another agent, or choose another workflow.
+- **"… is still at work here."** One workflow works in a conversation at a time. Wait, stop it, or use another conversation.
+- **The Mac was restarted:** a workflow goes on by itself with the step it was at.
+
+### Something of the library is missing, or cannot be saved
+
+- **"This was changed on another device a moment ago. Here is the newer version."** Your text was not saved. Look at the newer one, then change it again.
+- **"This is not in your library any more."** It was deleted, perhaps on another device. A conversation that uses it keeps its copy.
+- **"This name is taken. Choose another one."**, or the same with the name. Small and capital letters count as the same.
+- **"This text is too long. 4,000 characters are possible."** Shorten it. What you write goes along with every question for which it is on, so shorter is better anyway.
+- **"… and these skills are too long together. Take one off."** or **"2 skills can be on at once. Take one off first."** Use fewer at a time.
+- **"You can keep 100 of these. Delete one you do not need any more."** That many of one kind have room.
+- **A file that you added to `library/` does not show up:** files are read when the app starts, so build and restart it. If something is wrong in the file, it is left out, and `data/logs/server.log` has a line `library_file_left_out` with the reason. How a file has to look is in the [guide](library.md).
+
+---
+
+## 16. All error codes
 
 A failed answer says what went wrong in a sentence. The code is in its details, in the log, and in the answers of the [API](api-reference.md#4-error-envelope--error_codes-taxonomy).
 
