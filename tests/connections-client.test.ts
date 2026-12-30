@@ -158,6 +158,14 @@ describe('how a call can end', () => {
     expect(await session.call('fetch', { id: '7' }, once)).toEqual({ text: 'The note is locked.', isError: true });
   });
 
+  it('is not taken for a lost session because the reason speaks of one', async () => {
+    const session = await open();
+    await session.listTools(never);
+    service.habit = 'bad-request';
+    expect(await session.call('fetch', { id: '7' }, once)).toEqual({ text: 'session_id has to be a number.', isError: true });
+    expect(service.calls).toHaveLength(1);
+  });
+
   it('ends at once when it is stopped, and the service hears of it', async () => {
     const session = await withHabit('silent');
     const stop = new AbortController();
@@ -244,6 +252,25 @@ describe('a service that forgot the connection', () => {
     service.forgetSessions();
     await expect(unseen.call('create_page', { title: 'x' }, once)).rejects.toMatchObject({ kind: 'away' });
     expect(service.calls).toEqual([]);
+  });
+});
+
+describe('a program on this Mac', () => {
+  it('is opened by the function that was handed over, and its keys stay here as well', async () => {
+    service = await startStandInService();
+    keysOf(dataDir).write('c1', { variables: { NOTES_KEY: 'variable-value-7' } });
+    const openProgram = vi.fn(async (): Promise<ServiceClient> => ({
+      listTools: async () => ({ tools: [{ name: 'one', description: 'With variable-value-7', inputSchema: {} }], unusable: [] }),
+      call: async () => ({ text: 'NOTES_KEY=variable-value-7', isError: false }),
+      close: async () => {},
+    }));
+    const program: ConnectionRecord = {
+      ...connection(service.url), kind: 'program', target: { package: 'x', version: '1.0.0', entry: 'x', args: [], internet: false, variables: ['NOTES_KEY'] },
+    };
+    client = await openServiceWith({ dataDir, port: 1 }, { openProgram })(program, never);
+    expect(openProgram).toHaveBeenCalledWith(program, never);
+    expect((await client.listTools(never)).tools[0]!.description).toBe('With [REDACTED]');
+    expect((await client.call('one', {}, once)).text).toBe('NOTES_KEY=[REDACTED]');
   });
 });
 

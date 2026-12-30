@@ -42,6 +42,7 @@ export const HABITS = {
   busy: 'asks to wait when a call arrives',
   forbids: 'does not allow any call',
   declines: 'answers a call with a reason why not',
+  'bad-request': 'answers a call with status 400 and the reason',
   'asks-back': 'asks the app for things before it answers a call',
   'text-ids': 'writes the numbers of the requests as text',
   structured: 'answers a call with data and no text',
@@ -447,6 +448,7 @@ export async function startStandInService(options: StandInOptions = {}): Promise
     if (habit === 'page') return reply(200, '<!doctype html><title>Welcome</title>', { 'content-type': 'text/html' });
     if (habit === 'breaks') return reply(502, 'Bad gateway', { 'content-type': 'text/plain' });
     if (habit === 'busy') return reply(429, 'Slow down', { 'content-type': 'text/plain' });
+    if (habit === 'bad-request') return reply(400, { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'session_id has to be a number.' } });
     if (habit === 'forbids') return reply(403, 'No', { 'content-type': 'text/plain' });
     const event = (value: Message): string => `event: message\r\ndata: ${JSON.stringify(value)}\r\n\r\n`;
     res.writeHead(200, { 'content-type': 'text/event-stream' });

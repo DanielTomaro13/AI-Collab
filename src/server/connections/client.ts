@@ -170,10 +170,11 @@ class WebTransport implements RpcTransport {
     }
     const text = await readText(response);
     const messages = readMessages(text);
-    const isLost = session !== undefined && (response.status === 404 || (response.status === 400 && /session/i.test(text)));
+    const ours = messages.find(isOurs);
+    const isLost = session !== undefined && (response.status === 404 || (response.status === 400 && !ours && /session/i.test(text)));
     if (isLost) throw new SessionLost();
     // Some services refuse without saying which request they mean.
-    const answer = messages.find(isOurs) ?? messages.find((m) => m.error && (m.id === null || m.id === undefined));
+    const answer = ours ?? messages.find((m) => m.error && (m.id === null || m.id === undefined));
     if (answer) return pass({ ...answer, id });
     if (isFine || response.status === 408 || response.status >= 500) throw new ServiceError('lost', 'The service gave no answer that can be read.');
     throw new ServiceError('refused', wordsFor(response.status));
