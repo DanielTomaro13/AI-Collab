@@ -1,4 +1,4 @@
-import type { ProviderHealth, RunRecord } from '../../shared/types.js';
+import { isBuiltIn, type ProviderHealth, type RunRecord } from '../../shared/types.js';
 import {
   countTeam,
   formatRoutingBadgeLabel,
@@ -32,8 +32,9 @@ export function RoutingBadge({
     escalateAvailable &&
     healthyCount >= 2 &&
     Boolean(onEscalate);
+  // Somebody who has linked one AI and has nobody else is not told so above every answer.
   const showEscalateHint =
-    completed && escalateAvailable && healthyCount < 2 && Boolean(onEscalate);
+    completed && escalateAvailable && healthyCount < 2 && run.selectedAgents.every(isBuiltIn) && Boolean(onEscalate);
   if (!label && !canEscalate && !showEscalateHint) return null;
 
   return (
