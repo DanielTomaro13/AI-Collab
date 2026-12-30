@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import {
-  PROVIDER_IDS,
+  inOrder,
+  isAgentId,
   type MessageRecord,
   type ProviderId,
   type RelayStepConfig,
@@ -10,6 +11,7 @@ import {
   type WorkItemRecord,
 } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import {
   gotPlace,
   measureWork,
@@ -23,7 +25,6 @@ import {
 import { describeLatestActivity } from './access.js';
 import { ApiClientError } from './api.js';
 import {
-  AGENT_META,
   MODE_LABELS,
   NEXT_WORDS,
   describeQueued,
@@ -100,7 +101,7 @@ export function buildRunSteps(
   return messages
     .flatMap((message): WorkStep[] => {
       const kind = workKindOf(message.kind);
-      if (!message.agentId || !AGENT_META[message.agentId] || !kind) return [];
+      if (!isAgentId(message.agentId) || !kind) return [];
       // An answer that was copied from an earlier run took no time here.
       if (message.status === 'completed' && message.latencyMs === null) return [];
       const streaming = message.status === 'streaming';
@@ -215,7 +216,7 @@ export function describeNext(step: Pick<ActiveStep, 'kind' | 'title' | 'waitsFor
   const what = step.title ? `“${step.title}”` : (NEXT_WORDS[step.kind] ?? 'its part');
   if (step.waitsFor.length === 0) return `Next: ${what}`;
   const whom = step.waitsFor.map(
-    ({ agentId, title }) => AGENT_META[agentId].name + (title ? ` (“${title}”)` : ''),
+    ({ agentId, title }) => agentName(agentId) + (title ? ` (“${title}”)` : ''),
   );
   return `Next: ${what}. Waits for ${joinNames(whom)}`;
 }
@@ -255,7 +256,7 @@ export function describeWork(
   const open = unfinished.filter((s) => !worked(s));
   for (const step of open) {
     const taker = takerOf(step, all);
-    if (taker) parts.push(`passed “${step.title}” to ${AGENT_META[taker].name}`);
+    if (taker) parts.push(`passed “${step.title}” to ${agentName(taker)}`);
   }
   const missed = [
     ...new Set(
@@ -465,7 +466,7 @@ export function describeAmounts(amounts: readonly AgentAmount[], measure: Measur
   if (total === 0) return null;
   const ranked = [...active].sort((a, b) => valueOf(b, measure) - valueOf(a, measure));
   const top = ranked[0]!;
-  const name = AGENT_META[top.agentId].name;
+  const name = agentName(top.agentId);
   if (ranked.length === 1) return `Only ${name} ${ONLY_ONE[measure]}.`;
   if (valueOf(ranked.at(-1)!, measure) >= valueOf(top, measure) * 0.9) {
     return ranked.length === 2 ? 'Both did about the same.' : 'All did about the same.';
@@ -548,7 +549,7 @@ function readRelay(run: RunRecord): RelayStepConfig[] {
 export function agentsOfRun(run: RunRecord, steps: readonly WorkStep[]): ProviderId[] {
   const ids = new Set<ProviderId>(steps.map((s) => s.agentId));
   if (isRunActive(run.status)) for (const id of run.selectedAgents) ids.add(id);
-  return PROVIDER_IDS.filter((id) => ids.has(id));
+  return inOrder(ids);
 }
 
 // ---------------------------------------------------------------------------

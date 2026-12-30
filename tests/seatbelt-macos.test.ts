@@ -15,7 +15,7 @@ import { swapFiles, takeBack } from '../src/server/changes/swap.js';
 import type { SwapJob, SwapProblem, SwapStep } from '../src/server/changes/types.js';
 import { loadConfig } from '../src/server/config.js';
 import { ensureIsolatedProviderDir, probeSeatbelt, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
-import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
+import { PROVIDER_IDS, type BuiltInId } from '../src/shared/types.js';
 
 /**
  * Runs the shipped profile through the real `sandbox-exec`. `sandbox-access.test.ts` covers every
@@ -96,7 +96,7 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
 
   /** Which of these files and folders a program can use inside the sandbox of one CLI. */
   async function reach(
-    provider: ProviderId,
+    provider: BuiltInId,
     want: { reads?: string[]; writes?: string[]; lists?: string[] },
     projectDir?: string,
   ) {
@@ -111,7 +111,7 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
   }
 
   /** How Node.js is started inside the sandbox of one CLI. */
-  async function start(provider: ProviderId, argv: string[], projectDir?: string) {
+  async function start(provider: BuiltInId, argv: string[], projectDir?: string) {
     const wrapped = await wrapWithSeatbelt({
       mode: 'strict',
       binary: process.execPath,

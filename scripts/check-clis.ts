@@ -8,7 +8,7 @@ import { buildGrokCliArgs } from '../src/server/adapters/grok.js';
 import { probeCliBinary } from '../src/server/adapters/process-runner.js';
 import type { AdapterRegistry } from '../src/server/adapters/registry.js';
 import type { AppConfig } from '../src/server/config.js';
-import type { ProviderHealth, ProviderId } from '../src/shared/types.js';
+import type { BuiltInId, ProviderHealth } from '../src/shared/types.js';
 
 /** Checks that `npm run doctor` makes for each CLI and each paid API. None of them asks a model anything. */
 export interface CliCheck {
@@ -22,7 +22,7 @@ const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..
 const FULL_ACCESS = { web: true, projectDir: '/project', changes: false };
 
 /** Every command line that the adapters use, with and without web search and project files. */
-const COMMAND_LINES: Record<ProviderId, () => string[][]> = {
+const COMMAND_LINES: Record<BuiltInId, () => string[][]> = {
   claude: () =>
     [undefined, FULL_ACCESS].map((access) =>
       buildClaudeCliArgs({
@@ -46,7 +46,7 @@ const COMMAND_LINES: Record<ProviderId, () => string[][]> = {
 /** Claude Code 2.1.358 and Grok 1.0.116 accept these, but leave them out of their help. */
 const UNLISTED_FLAGS = new Set(['--system-prompt-file', '--no-auto-update']);
 
-export function flagsOf(provider: ProviderId): string[] {
+export function flagsOf(provider: BuiltInId): string[] {
   const flags = COMMAND_LINES[provider]().flatMap((args) =>
     args.flatMap((arg) => /^(--[a-z][a-z-]*)(?:=|$)/.exec(arg)?.[1] ?? []),
   );
@@ -54,7 +54,7 @@ export function flagsOf(provider: ProviderId): string[] {
 }
 
 /** Options that AI-Collab uses and the installed CLI does not list. Null when its help cannot be read. */
-export async function missingFlags(config: AppConfig, provider: ProviderId): Promise<string[] | null> {
+export async function missingFlags(config: AppConfig, provider: BuiltInId): Promise<string[] | null> {
   const probe = await probeCliBinary(config.providers[provider].bin, {
     args: provider === 'codex' ? ['exec', '--help'] : ['--help'],
     extraEnv: config.cliEnv[provider],
@@ -67,7 +67,7 @@ export async function missingFlags(config: AppConfig, provider: ProviderId): Pro
 }
 
 /** The CLI version whose output the tests play back, if there is a recording. */
-export function recordedVersion(provider: ProviderId, fixturesDir = FIXTURES_DIR): string | undefined {
+export function recordedVersion(provider: BuiltInId, fixturesDir = FIXTURES_DIR): string | undefined {
   const dir = path.join(fixturesDir, provider === 'antigravity' ? 'agy' : provider);
   const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   return names.flatMap((name) => /^(\d+\.\d+\.\d+)-/.exec(name)?.[1] ?? []).sort().at(-1);
@@ -81,7 +81,7 @@ function signIn(health: ProviderHealth): string {
 export async function checkCli(
   config: AppConfig,
   registry: AdapterRegistry,
-  provider: ProviderId,
+  provider: BuiltInId,
 ): Promise<CliCheck> {
   const { bin, transport } = config.providers[provider];
   const name = `CLI: ${provider} (${bin})`;
@@ -118,7 +118,7 @@ export async function checkCli(
 
 /** Where each provider describes one model, for free. */
 const MODEL_LOOKUPS: Partial<
-  Record<ProviderId, (key: string, model: string) => { url: string; headers: Record<string, string> }>
+  Record<BuiltInId, (key: string, model: string) => { url: string; headers: Record<string, string> }>
 > = {
   claude: (key, model) => ({
     url: `https://api.anthropic.com/v1/models/${model}`,
@@ -138,7 +138,7 @@ const MODEL_LOOKUPS: Partial<
 export async function checkApiModels(
   config: AppConfig,
   registry: AdapterRegistry,
-  provider: ProviderId,
+  provider: BuiltInId,
 ): Promise<CliCheck | null> {
   const key = config.providers[provider].apiKey;
   const lookup = MODEL_LOOKUPS[provider];

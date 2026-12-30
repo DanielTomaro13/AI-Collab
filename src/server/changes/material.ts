@@ -1,5 +1,5 @@
 import type { FileReason, FileRef } from '../../shared/changes.js';
-import { PROVIDER_DISPLAY_NAMES } from '../orchestrator/prompts.js';
+import { agentName } from '../../shared/wording.js';
 import { newMark, parseBlocks } from './blocks.js';
 import type { Block, BuildFollowUp, BuildMaterial, ChangedSoFar } from './types.js';
 
@@ -61,7 +61,7 @@ class Pack {
 const readable = (text: string): string => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
 const linesOf = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const namesOf = (by: ChangedSoFar['by']): string =>
-  [...new Set(by.map(({ agent }) => PROVIDER_DISPLAY_NAMES[agent]))].join(', ');
+  [...new Set(by.map(({ agent }) => agentName(agent)))].join(', ');
 
 /** Adds lines `from` to `to` (exclusive), or as many of them as there is room for. */
 function addLines(pack: Pack, path: string, lines: readonly string[], from: number, to: number): boolean {
@@ -147,7 +147,7 @@ function addFindings(pack: Pack, changed: readonly ChangedSoFar[]): void {
       .flatMap(({ path, findings }) =>
         findings
           .filter((f) => (f.earlier ?? false) === earlier)
-          .map((f) => `- ${path}: ${f.problem.replace(/\s+/g, ' ').trim()} (${PROVIDER_DISPLAY_NAMES[f.agent]})`),
+          .map((f) => `- ${path}: ${f.problem.replace(/\s+/g, ' ').trim()} (${agentName(f.agent)})`),
       )
       .join('\n');
   const open = found(false);

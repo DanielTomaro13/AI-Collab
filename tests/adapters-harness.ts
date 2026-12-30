@@ -7,7 +7,7 @@ import type { CircuitStateStore } from '../src/server/adapters/circuit-breaker.j
 import { AdapterRegistry, type AdapterRegistryOptions } from '../src/server/adapters/registry.js';
 import { loadConfig } from '../src/server/config.js';
 import type { Logger } from '../src/server/logger.js';
-import type { AdapterEvent, AdapterTurnRequest, ProviderId } from '../src/shared/types.js';
+import { isBuiltIn, type AdapterEvent, type AdapterTurnRequest, type BuiltInId, type ProviderId } from '../src/shared/types.js';
 
 /** Runs the real adapters with small scripts in place of the CLIs. */
 
@@ -23,9 +23,15 @@ export function removeTempDirs(): void {
   while (tempDirs.length > 0) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
 }
 
+/** Only the four are programs. */
+function programOf(id: ProviderId): BuiltInId {
+  if (!isBuiltIn(id)) throw new Error(`${id} is no program.`);
+  return id;
+}
+
 /** What each CLI prints for a complete answer, in its documented format. */
 export function answerLines(provider: ProviderId, text: string): unknown[] {
-  switch (provider) {
+  switch (programOf(provider)) {
     case 'claude':
       return [
         { type: 'system', subtype: 'init', model: 'claude-sonnet-5-6' },
@@ -56,13 +62,13 @@ export const prints = (lines: unknown[]): string =>
   `process.stdout.write(${JSON.stringify(lines.map((l) => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join(''))});`;
 
 /** Side questions that a health check asks before or besides the turn. */
-const SIDE_COMMANDS: Record<ProviderId, string> = {
+const SIDE_COMMANDS: Record<BuiltInId, string> = {
   claude: `if (argv[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }`,
   antigravity: `if (argv[0] === 'login') { console.log('Signed in'); process.exit(0); }`,
   grok: `if (argv[0] === 'models') { console.log('You are logged in with grok.com.'); process.exit(0); }`,
   codex: `if (argv[0] === 'login') { console.error('Logged in using ChatGPT'); process.exit(0); }`,
 };
-const VERSIONS: Record<ProviderId, string> = {
+const VERSIONS: Record<BuiltInId, string> = {
   claude: '2.1.300 (Claude Code)',
   antigravity: '1.6.4',
   grok: 'grok 1.0.116',
@@ -91,8 +97,8 @@ export function writeFakeCli(
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const argv = process.argv.slice(2);
-if (argv[0] === '--version') { console.log(${JSON.stringify(opts.version ?? VERSIONS[provider])}); process.exit(0); }
-${opts.side ?? SIDE_COMMANDS[provider]}
+if (argv[0] === '--version') { console.log(${JSON.stringify(opts.version ?? VERSIONS[programOf(provider)])}); process.exit(0); }
+${opts.side ?? SIDE_COMMANDS[programOf(provider)]}
 const promptFile = argv[argv.indexOf('--system-prompt-file') + 1];
 const run = {
   argv, cwd: process.cwd(), env: process.env, stdin: fs.readFileSync(0, 'utf8'),

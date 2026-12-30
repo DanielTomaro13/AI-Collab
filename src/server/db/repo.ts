@@ -3,8 +3,10 @@ import path from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
 import {
   CouncilConfigSchema,
+  isBuiltIn,
   PlanCheckSchema,
   SynthesisVerdictSchema,
+  type AgentMap,
   type AttachmentRecord,
   type CircuitState,
   type CouncilConfig,
@@ -31,6 +33,7 @@ import {
 } from '../../shared/types.js';
 import {
   DEFAULT_ACCESS_LIMITS,
+  NO_ACCESS,
   type AgentAccess,
   type Citation,
   type ToolActivity,
@@ -2035,7 +2038,7 @@ export class Repository {
     );
     return row
       ? { web: row.web === 1, files: row.files === 1, changes: row.changes === 1 }
-      : { ...DEFAULT_ACCESS_LIMITS[provider] };
+      : { ...(isBuiltIn(provider) ? DEFAULT_ACCESS_LIMITS[provider] : NO_ACCESS) };
   }
 
   setAccessLimit(provider: ProviderId, limit: AgentAccess): void {
@@ -2175,7 +2178,7 @@ export class Repository {
   }
 
   /** Finished answers and their tokens per provider since a moment. */
-  getProviderTotals(sinceMs: number): Partial<Record<ProviderId, ProviderUsage['last7Days']>> {
+  getProviderTotals(sinceMs: number): AgentMap<ProviderUsage['last7Days']> {
     const rows = this.db.all<ProviderUsage['last7Days'] & { provider: ProviderId }>(
       `SELECT agent_id AS provider, COUNT(*) AS messages,
               COALESCE(SUM(input_tokens), 0) AS inputTokens,

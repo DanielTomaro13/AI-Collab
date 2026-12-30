@@ -1,6 +1,6 @@
 import { TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
 import type { MessageRecord, RunRecord } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
 
 /*
  * Steps of the agents in connections, in words for the owner. One row of the Mac is the question, the live line and the
@@ -14,7 +14,7 @@ export const isWaitingCall = (call: Pick<ToolCallView, 'state'>): boolean => cal
 export const isOver = ({ state }: Pick<ToolCallView, 'state'>): boolean =>
   !['waiting', 'allowed', 'running'].includes(state);
 
-const nameOf = ({ agent }: Pick<ToolCallView, 'agent'>): string => PROVIDER_DISPLAY_NAMES[agent];
+const nameOf = ({ agent }: Pick<ToolCallView, 'agent'>): string => agentName(agent);
 const times = (count: number): string => (count === 1 ? 'once' : `${count} times`);
 
 /** `Claude wants to use Notion` */
@@ -79,7 +79,7 @@ export function reasonOf({ agent, connection, reason, state, words }: Words): st
     lost: `${connection} took too long.`,
     too_slow: `${connection} took too long.`,
     service_error: words ? `${connection} refused: “${words}”` : `${connection} refused.`,
-    too_many: `${PROVIDER_DISPLAY_NAMES[agent]} used ${TOOL_LIMITS.callsInAnswer} steps in this answer. More are not allowed.`,
+    too_many: `${agentName(agent)} used ${TOOL_LIMITS.callsInAnswer} steps in this answer. More are not allowed.`,
     too_big: 'This was too much text to send.',
     restarted: 'The app was restarted before you answered. Nothing was done.',
     program_gone: 'The answer was stopped. Nothing was done.',
@@ -124,7 +124,7 @@ export function outcomeOf(call: ToolCallView, mine: boolean): string {
   const { agent, connection, decidedBy, decidedOn, endedAt, reason, state } = call;
   const elsewhere = decidedBy === 'owner' && !mine ? `Already answered${decidedOn ? ` on ${decidedOn}` : ''}. ` : '';
   if (state === 'refused' && reason === 'said_no') {
-    return `${elsewhere}${elsewhere ? '' : 'Refused. '}${PROVIDER_DISPLAY_NAMES[agent]} goes on without it.`;
+    return `${elsewhere}${elsewhere ? '' : 'Refused. '}${agentName(agent)} goes on without it.`;
   }
   if (state === 'waiting') return 'Not answered yet.';
   if (state === 'allowed' || state === 'running') return `${elsewhere}Allowed. ${connection} is working on it…`;

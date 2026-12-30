@@ -1,4 +1,4 @@
-import type { ProviderId } from './types.js';
+import type { AgentMap, ProviderId } from './types.js';
 
 /** How much there may be of each. The time for a yes is a setting: `TOOL_YES_TIMEOUT_MS`. */
 export const TOOL_LIMITS = Object.freeze({
@@ -37,7 +37,7 @@ export interface ConnectionView {
 }
 export interface ConnectionsOverview {
   connections: ConnectionView[];
-  agents: Record<ProviderId, 'yes' | 'too_old' | 'not_here'>;  // not_here: paid API or stand-in transport
+  agents: AgentMap<'yes' | 'too_old' | 'not_here'>;  // not_here: paid API or stand-in transport
   yesKey: { credentialId: string } | null;                     // of the device that asks
   waiting: { threadId: string; calls: number }[];
 }

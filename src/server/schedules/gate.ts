@@ -8,7 +8,7 @@ import {
   type ProblemFacts,
   type ScheduledTask,
 } from '../../shared/schedules.js';
-import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { PROVIDER_IDS, entriesOf, isBuiltIn, type AgentMap, type BuiltInId, type ProviderId } from '../../shared/types.js';
 import { castWorkflow, isNearlyUsedUp, orderAgents } from '../../shared/workflows.js';
 import { projectPathProblem, snapshotRunAccess } from '../access.js';
 import { currentWindows } from '../adapters/usage-readings.js';
@@ -46,7 +46,7 @@ export const whereOf = ({ web, projectId, connections }: ScheduledTask): Where =
   connections,
 });
 
-const HOST_OF: Record<ProviderId, string> = {
+const HOST_OF: Record<BuiltInId, string> = {
   antigravity: 'generativelanguage.googleapis.com',
   claude: 'api.anthropic.com',
   grok: 'api.x.ai',
@@ -117,9 +117,9 @@ export class StartGate {
   ceilingOf(task: ScheduledTask, shown: RunCeiling): RunCeiling {
     const access = this.allowedNow(task, whereOf(task), shown);
     return Object.fromEntries(
-      Object.entries(access).map(([agent, { web, files, connections }]) => [
+      entriesOf(access).map(([agent, { web, files, connections }]) => [
         agent,
-        { web, files, changes: false, ...this.toolsIn(agent as ProviderId, connections) },
+        { web, files, changes: false, ...this.toolsIn(agent, connections) },
       ]),
     );
   }
@@ -134,7 +134,7 @@ export class StartGate {
   /** Whether a run that nobody answered ended because of the connection. */
   async lostConnection(agent: ProviderId): Promise<boolean> {
     if (!this.usesInternet(agent)) return false;
-    return this.world.isOffline() || !(await this.world.canFind(HOST_OF[agent]));
+    return this.world.isOffline() || !(await this.world.canFind(isBuiltIn(agent) ? HOST_OF[agent] : 'example.invalid'));
   }
 
   private onPlan({ who }: ScheduledTask): ProviderId[] {
@@ -144,7 +144,7 @@ export class StartGate {
     );
   }
 
-  private allowedNow(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Partial<Record<ProviderId, RunAgentAccess>> {
+  private allowedNow(task: ScheduledTask, thread: Where, ceiling: RunCeiling): AgentMap<RunAgentAccess> {
     const { repo, adapters, config } = this.deps;
     const agents = this.onPlan(task);
     // What the owner has agreed to is about the folder of the task, and not about another one.

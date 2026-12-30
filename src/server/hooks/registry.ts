@@ -1,6 +1,7 @@
 import { AppError, ERROR_CODES, type ErrorCode } from '../../shared/errors.js';
 import type {
   AdapterTurnRequest,
+  AgentMap,
   AttachmentRecord,
   ProviderId,
   QualityTier,
@@ -56,7 +57,7 @@ export interface AfterRoundContext {
   roundKind: RoundKind;
   succeededProviders: ProviderId[];
   failedProviders: ProviderId[];
-  outputs: Partial<Record<ProviderId, string>>;
+  outputs: AgentMap<string>;
   metadata?: Record<string, unknown>;
 }
 

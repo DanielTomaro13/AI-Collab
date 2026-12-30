@@ -1,11 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DependencyList } from 'react';
 import type { AnswerResult, ToolCallView } from '../../../shared/connections.js';
-import { formatMoment } from '../../../shared/wording.js';
+import { agentName, formatMoment } from '../../../shared/wording.js';
 import { isWaitingCall, kindOf, outcomeOf, titleOf, warningsOf } from '../../lib/tool-calls.js';
 import { proofProblem } from '../../lib/use-connections.js';
 import type { AnswerCall, CallAnswer } from '../../lib/use-tool-calls.js';
 import { faceWords, whyNoYes } from '../../lib/yes.js';
-import { AGENT_META } from '../../lib/format.js';
 import { ApiClientError } from '../../lib/api.js';
 import { AgentMark } from '../AgentMark.js';
 import { SecondTap } from '../SecondTap.js';
@@ -79,7 +78,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
     };
   }, [hasButtons]);
 
-  const agent = AGENT_META[call.agent].name;
+  const agent = agentName(call.agent);
   const waits = isWaitingCall(call);
   const args = question?.args ?? [];
   const cannot = whyNoYes() ?? (question?.challenges ? null : 'not_set_up');

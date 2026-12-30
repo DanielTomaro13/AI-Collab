@@ -1,8 +1,9 @@
 import { useId } from 'react';
 import { LIBRARY_LIMITS } from '../../../shared/library.js';
 import { PROVIDER_IDS, type ProviderId } from '../../../shared/types.js';
+import { agentName } from '../../../shared/wording.js';
 import { castWorkflow, type Who, type WorkflowStep } from '../../../shared/workflows.js';
-import { AGENT_META, joinNames } from '../../lib/format.js';
+import { joinNames } from '../../lib/format.js';
 import { describeWay, emptyStep, removeStep, stepName } from '../../lib/library.js';
 import { SegmentedChoice } from '../Choices.js';
 import { PlusIcon, TrashIcon } from '../Icons.js';
@@ -25,7 +26,7 @@ function whoOptions(before: WorkflowStep[], now: Who): { who: Who; label: string
     { who: 'any', label: 'Anyone' },
     ...before.map((_, i) => ({ who: { not: [i + 1] }, label: `A different agent than for ${titleOf(i + 1)}` })),
     ...before.map((_, i) => ({ who: { same: i + 1 }, label: `The same agent as for ${titleOf(i + 1)}` })),
-    ...PROVIDER_IDS.map((id) => ({ who: id, label: AGENT_META[id].name })),
+    ...PROVIDER_IDS.map((id) => ({ who: id, label: agentName(id) })),
   ];
   if (options.some(({ who }) => whoKey(who) === whoKey(now)) || typeof now === 'string') return options;
   const others = 'not' in now ? now.not : [now.same];

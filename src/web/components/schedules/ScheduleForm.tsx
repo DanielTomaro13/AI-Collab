@@ -3,9 +3,10 @@ import type { AccessOverview } from '../../../shared/access.js';
 import type { LibraryEntry } from '../../../shared/library.js';
 import { SCHEDULE_LIMITS, type ScheduledTask, type ScheduleView } from '../../../shared/schedules.js';
 import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
+import { agentName } from '../../../shared/wording.js';
 import { ApiClientError, generateIdempotencyKey } from '../../lib/api.js';
 import { schedulesApi, type DoNow } from '../../lib/api-schedules.js';
-import { AGENT_META, joinNames, listAvailableAgents } from '../../lib/format.js';
+import { joinNames, listAvailableAgents } from '../../lib/format.js';
 import {
   canAnyone,
   ceilingOf,
@@ -390,7 +391,7 @@ interface WhoProps {
 function Who({ task: { who }, agents, paid, onChange }: WhoProps) {
   // With one agent there is nothing to choose.
   if (agents.length < 2 && who.length === 0 && paid.length === 0) return null;
-  const names = joinNames(paid.map((agent) => AGENT_META[agent].name));
+  const names = joinNames(paid.map((agent) => agentName(agent)));
   return (
     <div className="field-group">
       <span className="field-label">Who</span>
@@ -410,7 +411,7 @@ function Who({ task: { who }, agents, paid, onChange }: WhoProps) {
               onClick={() => onChange(isOn ? who.filter((one) => one !== agent) : [...who, agent])}
             >
               <AgentMark agentId={agent} size={18} />
-              {AGENT_META[agent].name}
+              {agentName(agent)}
             </button>
           );
         })}

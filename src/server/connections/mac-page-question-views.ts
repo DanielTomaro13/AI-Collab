@@ -1,6 +1,6 @@
 import { html } from 'hono/html';
 import { TOOL_LIMITS } from '../../shared/connections.js';
-import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
 import { AGAIN, agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
 import { act, back, noteBox, type Note } from './mac-page-views.js';
 import { shownArgs } from './shown.js';
@@ -8,7 +8,7 @@ import type { CallRow } from './types.js';
 
 /* The questions of the agents, and the number that lets a phone answer them. The words are those of the app. */
 
-const nameOf = ({ agentId }: Pick<CallRow, 'agentId'>): string => PROVIDER_DISPLAY_NAMES[agentId];
+const nameOf = ({ agentId }: Pick<CallRow, 'agentId'>): string => agentName(agentId);
 const kindOf = ({ looks }: Pick<CallRow, 'looks'>): string => (looks ? 'only looks something up' : 'changes something');
 const titleOf = (call: CallRow): string => `${nameOf(call)} wants to use ${call.connectionName}`;
 export const NOT_RUNNING = 'AI-Collab is not running, so nothing can be done now.';

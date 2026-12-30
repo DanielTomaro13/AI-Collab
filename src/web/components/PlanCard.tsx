@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RunAccessSnapshot } from '../../shared/access.js';
 import { openQuestions } from '../../shared/plan-answers.js';
 import type { PlanDecision, ProviderId, RunRecord, TeamPlan } from '../../shared/types.js';
-import { AGENT_META, formatClock } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { formatClock } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import { NO_PLAN_DRAFT, readPlanDraft, sendPlanDraft, writePlanDraft, type PlanDraft } from '../lib/plan-draft.js';
 import { AgentMark } from './AgentMark.js';
@@ -41,7 +42,7 @@ const cannotChange = (run: RunRecord, part: Part, id: ProviderId) =>
 function describeFiles(run: RunRecord, part: Part, id: ProviderId): string | null {
   if (!part.files?.length || !accessOf(run)?.changes) return null;
   if (cannotChange(run, part, id)) {
-    return `${AGENT_META[id].name} cannot change files. This part is about ${part.files.join(', ')}.`;
+    return `${agentName(id)} cannot change files. This part is about ${part.files.join(', ')}.`;
   }
   return `Will change: ${part.files.join(', ')}`;
 }
@@ -218,7 +219,7 @@ export function PlanCard({ run, plan, agents, wait, onDecide, onHold, onStop }: 
                               : missingAccess(run, id);
                         return (
                           <option key={id} value={id}>
-                            {missing ? `${AGENT_META[id].name} (${missing})` : AGENT_META[id].name}
+                            {missing ? `${agentName(id)} (${missing})` : agentName(id)}
                           </option>
                         );
                       })}

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  PROVIDER_IDS,
   DecisionOptionSchema,
   ProviderIdSchema,
   TeamPlanSchema,
@@ -455,7 +456,7 @@ export function removeSpans(text: string, spans: readonly TextSpan[]): string {
 
 /** Names the app itself uses for a provider. Anything else is not a provider. */
 const PROVIDER_ALIASES = new Map<string, ProviderId>([
-  ...ProviderIdSchema.options.map((id): [string, ProviderId] => [id, id]),
+  ...PROVIDER_IDS.map((id): [string, ProviderId] => [id, id]),
   ['agy', 'antigravity'],
   ['gemini', 'antigravity'],
   ['google antigravity', 'antigravity'],
@@ -508,6 +509,18 @@ function arrayLimit(schema: z.ZodArray, check: 'min_length' | 'max_length'): num
 }
 
 /** Converts `value` towards `schema`. Returns undefined when nothing usable is left. */
+const namesAgent = (schema: unknown): boolean => schema === ProviderIdSchema;
+const isChoice = (schema: unknown): boolean => schema instanceof z.ZodEnum || namesAgent(schema);
+
+function coerceAgent(value: unknown, field: string): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const written = value.trim().toLowerCase();
+  // Dissenters may be named by the label their draft carried in the prompt.
+  const name = field === 'dissent_by' ? written.replace(/_round[12]$/, '') : written;
+  const known = PROVIDER_ALIASES.get(name);
+  return known ?? (ProviderIdSchema.safeParse(name).success ? name : undefined);
+}
+
 function coerce(schema: unknown, value: unknown, field: string): unknown {
   if (value === undefined || value === null) return undefined;
   if (schema instanceof z.ZodOptional) {
@@ -517,6 +530,7 @@ function coerce(schema: unknown, value: unknown, field: string): unknown {
   if (schema instanceof z.ZodString) return coerceString(schema, value);
   if (schema instanceof z.ZodNumber) return coerceNumber(schema, value);
   if (schema instanceof z.ZodBoolean) return coerceBoolean(value);
+  if (namesAgent(schema)) return coerceAgent(value, field);
   if (schema instanceof z.ZodEnum) return coerceEnum(schema, value, field);
   if (schema instanceof z.ZodArray) return coerceArray(schema, value, field);
   if (schema instanceof z.ZodObject) return isPlainObject(value) ? coerceObject(schema, value) : undefined;
@@ -561,11 +575,6 @@ function coerceBoolean(value: unknown): boolean | undefined {
 
 function coerceEnum(schema: z.ZodEnum, value: unknown, field: string): string | undefined {
   if (typeof value !== 'string') return undefined;
-  if (schema === (ProviderIdSchema as unknown)) {
-    const name = value.trim().toLowerCase();
-    // Dissenters may be named by the label their draft carried in the prompt.
-    return PROVIDER_ALIASES.get(field === 'dissent_by' ? name.replace(/_round[12]$/, '') : name);
-  }
   const word = canonical(value);
   const exact = schema.options.find((option) => canonical(String(option)) === word);
   if (exact !== undefined) return String(exact);
@@ -577,7 +586,7 @@ function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown
   const element: unknown = schema.element;
   let items: unknown[];
   if (Array.isArray(value)) items = value;
-  else if (typeof value === 'string' && element instanceof z.ZodEnum) items = value.split(',');
+  else if (typeof value === 'string' && isChoice(element)) items = value.split(',');
   else items = [value];
 
   const usable: unknown[] = [];
@@ -591,7 +600,7 @@ function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown
         ? coerceObject(element, item, index)
         : coerce(element, item, field);
     if (coerced === undefined) continue;
-    if (element instanceof z.ZodEnum && usable.includes(coerced)) continue;
+    if (isChoice(element) && usable.includes(coerced)) continue;
     usable.push(coerced);
   }
   return usable.length >= (arrayLimit(schema, 'min_length') ?? 0) ? usable : undefined;

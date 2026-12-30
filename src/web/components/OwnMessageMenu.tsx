@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { MessageRecord, ProviderHealth, ProviderId, RunRecord } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { otherAgents, type OtherAgents } from '../lib/again.js';
-import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { AgentMark } from './AgentMark.js';
 import { ClockIcon, CloseIcon, CopyIcon, EditIcon, MoreIcon } from './Icons.js';
@@ -135,7 +135,7 @@ export function OwnMessageMenu({
                         onClick={() => choose(() => onAsk(run.id, id, others.how))}
                       >
                         <AgentMark agentId={id} size={18} />
-                        {AGENT_META[id].name}
+                        {agentName(id)}
                       </button>
                     ))}
                   </div>

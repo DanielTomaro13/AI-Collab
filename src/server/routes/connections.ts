@@ -5,7 +5,7 @@ import {
   TOOL_LIMITS, type AnswerResult, type ConnectionCode, type ConnectionsOverview, type OwnerAct, type OwnerProof, type TaskYes, type ToolRule,
 } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ErrorCode } from '../../shared/errors.js';
-import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { PROVIDER_IDS, valuesOf, type ProviderId } from '../../shared/types.js';
 import { addressesElsewhere, shownAddresses } from '../connections/addresses.js';
 import { ceilingDigest } from '../connections/digest.js';
 import { plainName } from '../connections/results.js';
@@ -276,7 +276,7 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
 
   /** What a task may do in connections while nobody is there, in the words of the owner. */
   function usesOf(ceiling: RunCeiling): TaskYes['uses'] {
-    const names = new Set(Object.values(ceiling).flatMap(({ tools = [] }) => tools));
+    const names = new Set(valuesOf(ceiling).flatMap(({ tools = [] }) => tools));
     return store.list().flatMap(({ id, name, tools }) => {
       const open = tools.filter((tool) => names.has(`${id}:${toolKey(tool)}`));
       const titles = (looks: boolean) => open.filter((tool) => tool.looks === looks).map(({ title }) => plainName(title));
@@ -289,7 +289,7 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
       const act: OwnerAct = { do: 'schedule_on', task, digest: ceilingDigest(ceiling) };
       const proved = !keyOf(auth) ? 'no_key' : proof ? prove(auth, act, proof) : 'none';
       if (proved !== 'ok') throw new NeedsYes(YES_MISSING[proved], { challenge: challengeOf(auth, act), uses: usesOf(ceiling) });
-      const ids = new Set(Object.values(ceiling).flatMap(({ connections = [] }) => connections));
+      const ids = new Set(valuesOf(ceiling).flatMap(({ connections = [] }) => connections));
       return (threadId) => {
         for (const id of ids) {
           checkRoom(id, (other) => Object.hasOwn(store.onIn(threadId), other));

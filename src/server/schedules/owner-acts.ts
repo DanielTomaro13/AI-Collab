@@ -2,7 +2,7 @@ import { inBoth, underCeiling, type RunCeiling } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
 import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
-import type { ProviderId, ThreadRecord } from '../../shared/types.js';
+import { entriesOf, type ThreadRecord } from '../../shared/types.js';
 import { workflowProblem } from '../../shared/workflows.js';
 import { ConnectionStore } from '../connections/store.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
@@ -25,8 +25,8 @@ const usesTheSame = (a: ScheduledTask, b: ScheduledTask): boolean =>
 /** What both allow, for each agent. */
 function lowerOf(some: RunCeiling, others: RunCeiling): RunCeiling {
   return Object.fromEntries(
-    Object.entries(some).flatMap(([agent, access]) => {
-      const most = others[agent as ProviderId];
+    entriesOf(some).flatMap(([agent, access]) => {
+      const most = others[agent];
       const tools = inBoth(access.tools, most?.tools);
       return most ? [[agent, { ...underCeiling(access, most), ...(tools.length > 0 ? { tools } : {}) }]] : [];
     }),

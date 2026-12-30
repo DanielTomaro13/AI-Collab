@@ -8,7 +8,7 @@ import { mostBytes } from '../src/server/connections/turn-tools.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import { TOOL_LIMITS, type TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter, ProviderId } from '../src/shared/types.js';
+import type { AdapterEvent, AdapterTurnRequest, BuiltInId, ProviderAdapter } from '../src/shared/types.js';
 import { bootConnected } from './connected-engine.js';
 import { closeAll } from './engine-harness.js';
 import { programs, realAdapters, versionOf } from './real-programs.js';
@@ -26,7 +26,7 @@ const TOOLS = ['notes_search', 'notes_add'];
 
 /** What differs between the programs: how a tool is offered, and how the model calls it. */
 interface Program {
-  id: ProviderId;
+  id: BuiltInId;
   /** The names that the turn adds to what the program offers its model. */
   offers(given: string[]): string[];
   use(given: string, args: Record<string, unknown>, server?: string): ScriptedCall;

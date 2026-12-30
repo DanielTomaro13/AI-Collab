@@ -30,6 +30,7 @@ import { mentionInstead, parseMentions } from '../shared/mentions.js';
 import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
 import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import { agentName } from '../shared/wording.js';
 import { tooFewAgents } from '../shared/workflows.js';
 import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
@@ -55,7 +56,6 @@ import {
   type StartRunInput,
 } from './lib/api.js';
 import {
-  AGENT_META,
   defaultRelaySteps,
   intentToRunMode,
   isComposerIntent,
@@ -969,7 +969,7 @@ export function App() {
 
   const handleReconnectProvider = useCallback(
     async (provider: ProviderId) => {
-      const name = AGENT_META[provider].name;
+      const name = agentName(provider);
       try {
         const health = await api.resetProvider(provider);
         setProviders((prev) => prev.map((h) => (h.provider === provider ? health : h)));
@@ -2518,7 +2518,7 @@ export function App() {
   const askBeside = (runId: string, agentId: ProviderId) =>
     void api
       .addAgentToRun(runId, agentId)
-      .then(() => pushToast(`Asking ${AGENT_META[agentId].name}…`))
+      .then(() => pushToast(`Asking ${agentName(agentId)}…`))
       .catch((err) =>
         pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
       );
@@ -2533,7 +2533,7 @@ export function App() {
           ? prev.map((r) => (r.id === run.id ? { ...r, ...run } : r))
           : [...prev, run]
       );
-      pushToast(agentId ? `Asking ${AGENT_META[agentId].name}…` : 'Trying again…');
+      pushToast(agentId ? `Asking ${agentName(agentId)}…` : 'Trying again…');
     } catch (err) {
       pushToast(
         err instanceof ApiClientError && err.actionHint
@@ -3395,7 +3395,7 @@ export function App() {
           onCancelAgent={(runId, agentId) =>
             void api
               .stopRun(runId, agentId)
-              .then(() => pushToast(`Stopped ${AGENT_META[agentId].name}`))
+              .then(() => pushToast(`Stopped ${agentName(agentId)}`))
               .catch((err) =>
                 pushToast(err instanceof Error ? err.message : 'Could not stop it. Try again.')
               )
@@ -3491,7 +3491,7 @@ export function App() {
                 providers={providers}
                 onAsk={(agent) => {
                   if (!mentionOverride) handleToggleAgent(agent);
-                  else handleDraftChange(mentionInstead(draft, AGENT_META[agent].name.toLowerCase()));
+                  else handleDraftChange(mentionInstead(draft, agentName(agent).toLowerCase()));
                 }}
                 onReconnect={handleReconnectProvider}
               />

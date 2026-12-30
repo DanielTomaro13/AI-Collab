@@ -1,7 +1,7 @@
 import type { ConnectionsOverview, ConnectionView, ToolView } from '../../shared/connections.js';
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import type { ProviderId } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES, joinNames, nameAgents } from '../../shared/wording.js';
+import { agentName, joinNames, nameAgents } from '../../shared/wording.js';
 import type { AccessBlock } from './access.js';
 import { isUsable } from './use-connections.js';
 
@@ -84,7 +84,7 @@ export function describeUnable(asked: readonly ProviderId[], overview: Connectio
   const paid = asked.filter((id) => overview.agents[id] === 'not_here');
   return [
     ...(old.length > 0 ? [`Update ${nameAgents(old)} on your Mac to use connections.`] : []),
-    ...paid.map((id) => `${PROVIDER_DISPLAY_NAMES[id]} answers over the paid API here, so it cannot use connections.`),
+    ...paid.map((id) => `${agentName(id)} answers over the paid API here, so it cannot use connections.`),
   ];
 }
 

@@ -7,7 +7,7 @@ import {
   whyNotReady,
 } from '../../shared/readiness.js';
 import { TASK_CLASS_LABELS } from '../../shared/routing.js';
-import { nameAgents } from '../../shared/wording.js';
+import { agentName, nameAgents } from '../../shared/wording.js';
 import {
   PROVIDER_IDS,
   RouteDecisionSchema,
@@ -27,7 +27,7 @@ import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
 import { firstInLine, isNamed, preferred, steerByUsage } from './lead.js';
-import { PROVIDER_DISPLAY_NAMES, extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
+import { extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
 import { TurnBill } from './spend.js';
 
@@ -237,10 +237,10 @@ function agentAskedFor(prompt: string, healthy: readonly ProviderId[]): Provider
   const asked = HANDED_TO_RE.exec(prompt)?.[1]?.toLowerCase();
   if (!asked) return null;
   const named = PROVIDER_IDS.filter((id) =>
-    new RegExp(`\\b${PROVIDER_DISPLAY_NAMES[id]}\\b`, 'i').test(prompt),
+    new RegExp(`\\b${agentName(id)}\\b`, 'i').test(prompt),
   );
   const [only] = named;
-  if (named.length !== 1 || !only || PROVIDER_DISPLAY_NAMES[only].toLowerCase() !== asked) return null;
+  if (named.length !== 1 || !only || agentName(only).toLowerCase() !== asked) return null;
   return healthy.includes(only) ? only : null;
 }
 
@@ -333,7 +333,7 @@ export function classifyHeuristic(opts: {
 
   const askedFor = agentAskedFor(prompt, able);
   if (askedFor) {
-    return single(askedFor, `You asked for ${PROVIDER_DISPLAY_NAMES[askedFor]}`, 0.9);
+    return single(askedFor, `You asked for ${agentName(askedFor)}`, 0.9);
   }
 
   if (signals.multiPartBuild && healthy.length >= 2) {
@@ -349,7 +349,7 @@ export function classifyHeuristic(opts: {
   }
 
   if (sticky) {
-    return single(sticky, `Follow-up stays with ${PROVIDER_DISPLAY_NAMES[sticky]}`, 0.86);
+    return single(sticky, `Follow-up stays with ${agentName(sticky)}`, 0.86);
   }
 
   if (GREETING_RE.test(prompt) && prompt.length <= 80) {
@@ -842,7 +842,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       mode: 'parallel',
       quality,
       source: 'single_healthy',
-      reason: `Only ${PROVIDER_DISPLAY_NAMES[only.id]} is ready right now`,
+      reason: `Only ${agentName(only.id)} is ready right now`,
       taskClass,
       confidence: 1,
     });

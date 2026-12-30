@@ -1,8 +1,9 @@
 import type { ProviderId, RouteDecision } from '../../shared/types.js';
 import { HIGH_USAGE, type UsageWindow } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import type { WorkShare } from '../../shared/workload.js';
 import { currentWindows, type UsageReadings } from '../adapters/usage-readings.js';
-import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
+
 
 const MAX_REASON_CHARS = 240;
 
@@ -28,8 +29,8 @@ function describeHigh(provider: ProviderId, window: UsageWindow): string {
   const limit = [adjectives[period] ?? period, ...rest, 'limit'].join(' ');
   const used = window.utilization ?? 0;
   return used >= 1
-    ? `${PROVIDER_DISPLAY_NAMES[provider]} has reached its ${limit}`
-    : `${PROVIDER_DISPLAY_NAMES[provider]} is at ${Math.floor(used * 100)}% of its ${limit}`;
+    ? `${agentName(provider)} has reached its ${limit}`
+    : `${agentName(provider)} is at ${Math.floor(used * 100)}% of its ${limit}`;
 }
 
 function chosenShare(provider: ProviderId, readings: AgentReadings): WorkShare {
@@ -44,7 +45,7 @@ export function shareOf(provider: ProviderId, readings: AgentReadings): WorkShar
 /** Why an agent gets less than the others, for a sentence that goes on with what happens instead. */
 export function whyLess(provider: ProviderId, readings: AgentReadings): string {
   const high = highWindow(provider, readings);
-  return high ? describeHigh(provider, high) : `${PROVIDER_DISPLAY_NAMES[provider]} is set to do less`;
+  return high ? describeHigh(provider, high) : `${agentName(provider)} is set to do less`;
 }
 
 function usualLead(participants: readonly ProviderId[]): ProviderId {
@@ -80,7 +81,7 @@ function explainChange(
   readings: AgentReadings,
   gets: string,
 ): string {
-  const name = PROVIDER_DISPLAY_NAMES[ahead];
+  const name = agentName(ahead);
   const hasMoreRoom = !highWindow(ahead, readings) && highWindow(behind, readings);
   const isSpared = chosenShare(behind, readings) === 'less' && chosenShare(ahead, readings) !== 'less';
   return hasMoreRoom || isSpared
@@ -89,7 +90,7 @@ function explainChange(
 }
 
 export function isNamed(provider: ProviderId, prompt: string): boolean {
-  return new RegExp(`\\b${PROVIDER_DISPLAY_NAMES[provider]}\\b`, 'i').test(prompt);
+  return new RegExp(`\\b${agentName(provider)}\\b`, 'i').test(prompt);
 }
 
 /** Gives a place in Auto's own team to an agent that is further ahead in line than one that has it. */
@@ -116,7 +117,7 @@ function swapMembers(
   if (!joins || !leaves || order(joins) >= order(leaves)) return kept;
 
   const members = [...route.agents.filter((id) => id !== leaves), joins];
-  const gets = `joins in place of ${PROVIDER_DISPLAY_NAMES[leaves]}`;
+  const gets = `joins in place of ${agentName(leaves)}`;
   return {
     agents: healthy.filter((id) => members.includes(id)),
     why: explainChange(joins, leaves, readings, gets),
@@ -173,6 +174,6 @@ export function steerByUsage(
     ...route,
     provider,
     agents: [provider],
-    reason: `${whyLess(chosen, readings)}, so ${PROVIDER_DISPLAY_NAMES[provider]} answers`,
+    reason: `${whyLess(chosen, readings)}, so ${agentName(provider)} answers`,
   };
 }

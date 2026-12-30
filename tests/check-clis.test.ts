@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkApiModels, checkCli, checkLimits, flagsOf, recordedVersion } from '../scripts/check-clis.js';
-import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
+import { PROVIDER_IDS, type BuiltInId } from '../src/shared/types.js';
 import { makeTempDir, removeTempDirs, setupCli } from './adapters-harness.js';
 
 afterEach(() => {
@@ -13,7 +13,7 @@ afterEach(() => {
 /** A CLI that answers `--help` and the question whether somebody is signed in. */
 const withHelp = (help: string, side = '') =>
   `if (argv.includes('--help')) { console.log(${JSON.stringify(help)}); process.exit(0); } ${side}`;
-const helpFor = (provider: ProviderId, without?: string) =>
+const helpFor = (provider: BuiltInId, without?: string) =>
   flagsOf(provider)
     .filter((flag) => flag !== without)
     .map((flag) => `  ${flag} <value>  text`)

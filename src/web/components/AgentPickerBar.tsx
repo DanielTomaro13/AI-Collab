@@ -1,6 +1,7 @@
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
-import { AGENT_META, getProviderChipBadge, listAvailableAgents } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { agentMeta, getProviderChipBadge, listAvailableAgents } from '../lib/format.js';
 import { highestWarning, toPercent } from '../lib/usage.js';
 
 interface AgentPickerBarProps {
@@ -30,7 +31,7 @@ export function AgentPickerBar({
         aria-label={singleSelect ? 'Select one AI agent' : 'Select AI agents'}
       >
         {listAvailableAgents(providers).map((id) => {
-          const meta = AGENT_META[id];
+          const meta = agentMeta(id);
           const health = healthMap.get(id);
           const { statusClass, badgeText } = getProviderChipBadge(health);
           const high = badgeText ? null : highestWarning(usage, id);
@@ -72,7 +73,7 @@ export function AgentPickerBar({
       {mentionOverride && mentionOverride.length > 0 && (
         <div className="mention-hint" role="status">
           This message goes to{' '}
-          {mentionOverride.map((id) => AGENT_META[id].name).join(', ')}
+          {mentionOverride.map((id) => agentName(id)).join(', ')}
         </div>
       )}
     </div>

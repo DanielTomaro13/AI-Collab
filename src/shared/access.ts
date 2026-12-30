@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ProviderId } from './types.js';
+import type { AgentMap, BuiltInId, ProviderId } from './types.js';
 
 /**
  * What an agent may use while it answers.
@@ -36,7 +36,7 @@ export interface RunAgentAccess extends AgentAccess {
 export const NO_ACCESS: Readonly<AgentAccess> = Object.freeze({ web: false, files: false, changes: false });
 
 /** The owner's limits until they change them. */
-export const DEFAULT_ACCESS_LIMITS: Readonly<Record<ProviderId, AgentAccess>> = Object.freeze({
+export const DEFAULT_ACCESS_LIMITS: Readonly<Record<BuiltInId, AgentAccess>> = Object.freeze({
   antigravity: { web: false, files: false, changes: false },
   claude: { web: true, files: true, changes: false },
   grok: { web: true, files: true, changes: false },
@@ -70,7 +70,7 @@ export interface RunAccessSnapshot {
   projectName: string | null;
   /** Changes were on in the conversation, for a folder that is open for them. Missing in older runs: no. */
   changes?: boolean;
-  agents: Partial<Record<ProviderId, RunAgentAccess>>;
+  agents: AgentMap<RunAgentAccess>;
   /** The connections that were on in the conversation, with their names of then. Missing: none. */
   connections?: { id: string; name: string }[];
   /** The most the agents may use in this run, whatever is allowed meanwhile. Missing: no such limit. */
@@ -92,7 +92,7 @@ export const choiceOf = ({ web, projectId, changes, connections }: RunAccessSnap
 });
 
 /** The most each agent may use in a run. An agent that is not named here may use nothing. */
-export type RunCeiling = Partial<Record<ProviderId, RunAgentAccess>>;
+export type RunCeiling = AgentMap<RunAgentAccess>;
 
 /** The lower of the two in every point. A point that `most` lacks counts as not allowed. */
 export function underCeiling(access: RunAgentAccess, most: RunAgentAccess | undefined): RunAgentAccess {

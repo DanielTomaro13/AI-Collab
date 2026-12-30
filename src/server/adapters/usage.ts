@@ -1,13 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ERROR_CODES } from '../../shared/errors.js';
-import type { AdapterTurnRequest, ProviderHealth, ProviderId, TransportMode } from '../../shared/types.js';
+import type {
+  AdapterTurnRequest,
+  AgentMap,
+  BuiltInId,
+  ProviderHealth,
+  ProviderId,
+  TransportMode,
+} from '../../shared/types.js';
 import type { ProviderUsage, UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
-import { PROVIDER_DISPLAY_NAMES } from '../orchestrator/prompts.js';
 import { ensureExternalSandboxDir, ensureIsolatedProviderDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
 import { agyCliEnv } from './antigravity.js';
 import { ensureIsolatedGrokHome } from './grok.js';
@@ -53,7 +60,7 @@ interface CommandResult {
 }
 
 interface CommandOptions {
-  provider: ProviderId;
+  provider: BuiltInId;
   args: string[];
   /** The provider's own isolated folder. */
   homeDir: string;
@@ -129,7 +136,7 @@ async function runCommand(deps: AskPlanDeps, opts: CommandOptions): Promise<Comm
 }
 
 function whyNoFigures(provider: ProviderId, result: CommandResult): string {
-  const name = PROVIDER_DISPLAY_NAMES[provider];
+  const name = agentName(provider);
   if (result.timedOut) return `${name} did not answer in time. Try again in a few minutes.`;
   if (SIGNED_OUT_RE.test(`${result.stderr}\n${result.stdout}`)) {
     return `${name} is signed out. Sign in on your Mac, then try again.`;
@@ -211,7 +218,7 @@ async function askCodex(deps: AskPlanDeps): Promise<UsageAnswer> {
 }
 
 /** Claude has no such command; its CLI reports its limits with every answer. */
-const ASK: Partial<Record<ProviderId, (deps: AskPlanDeps) => Promise<UsageAnswer>>> = {
+const ASK: AgentMap<(deps: AskPlanDeps) => Promise<UsageAnswer>> = {
   antigravity: askAntigravity,
   grok: askGrok,
   codex: askCodex,
@@ -232,7 +239,7 @@ export async function askPlan(provider: ProviderId, deps: AskPlanDeps): Promise<
       error: err instanceof Error ? err.message : String(err),
     });
   }
-  return { note: `${PROVIDER_DISPLAY_NAMES[provider]} could not show its limits.` };
+  return { note: `${agentName(provider)} could not show its limits.` };
 }
 
 // =============================================================================
@@ -331,7 +338,7 @@ export class UsageService {
   }
 
   private whyEmpty(provider: ProviderId, canRefresh: boolean): string {
-    const name = PROVIDER_DISPLAY_NAMES[provider];
+    const name = agentName(provider);
     if (this.deps.adapters.getConfiguredTransport(provider) === 'api') {
       return `${name} runs on a paid API key here, so there is no plan limit to show.`;
     }

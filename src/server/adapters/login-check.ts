@@ -1,6 +1,6 @@
 import { getLoginCommand } from '../../shared/errors.js';
-import type { ProviderHealth, ProviderId } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../orchestrator/prompts.js';
+import type { BuiltInId, ProviderHealth, ProviderId } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { probeCliBinary, type CliProbeResult } from './process-runner.js';
 import { parseJsonRecord } from './tool-use.js';
 
@@ -14,7 +14,7 @@ const KEEP_MS = 10 * 60 * 1000;
 
 /** How to ask a CLI whether somebody is signed in, without using the plan. */
 const QUESTIONS: Partial<
-  Record<ProviderId, { args: string[]; read: (output: string, exitCode: number | null) => LoginStatus }>
+  Record<BuiltInId, { args: string[]; read: (output: string, exitCode: number | null) => LoginStatus }>
 > = {
   claude: {
     args: ['auth', 'status', '--json'],
@@ -50,7 +50,7 @@ export class LoginCheck {
   private kept: { status: LoginStatus; until: number } | null = null;
 
   constructor(
-    private readonly provider: ProviderId,
+    private readonly provider: BuiltInId,
     private readonly bin: string,
   ) {}
 
@@ -77,7 +77,7 @@ export function cliReadiness(
     return {
       ready: false,
       authStatus: 'expired',
-      detail: `${PROVIDER_DISPLAY_NAMES[provider]} is not signed in. Run \`${getLoginCommand(provider)}\` on your Mac.`,
+      detail: `${agentName(provider)} is not signed in. Run \`${getLoginCommand(provider)}\` on your Mac.`,
     };
   }
   return { ready: true, authStatus: login };

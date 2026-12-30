@@ -1,7 +1,8 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import type { MessageRecord, RunRecord, WorkItemRecord } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { gotPlace } from '../../shared/workload.js';
-import { AGENT_META, describeQueued, formatClock, isRunActive } from '../lib/format.js';
+import { describeQueued, formatClock, isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import {
   agentsOfRun,
@@ -74,7 +75,7 @@ export function RunWorkView({ run, work, rows, compact, inline, onExpand }: RunW
           onOpen={(agentId, tapped) => {
             onExpand({
               kind: 'markdown',
-              title: AGENT_META[agentId].name,
+              title: agentName(agentId),
               step: { runId: run.id, agentId, messageId: tapped?.id ?? null },
             });
           }}
@@ -110,7 +111,7 @@ function summarize(amounts: readonly AgentAmount[], live: boolean): string {
   const active = amounts.filter((a) => a.workingMs > 0);
   if (active.length === 0) return live ? 'Nobody has started yet' : 'No time was measured';
   return active
-    .map((a) => `${AGENT_META[a.agentId].name} ${formatSpan(a.workingMs)}`)
+    .map((a) => `${agentName(a.agentId)} ${formatSpan(a.workingMs)}`)
     // Breaks between two agents only
     .map((text) => text.replaceAll(' ', '\u00a0'))
     .join(' · ');
@@ -147,7 +148,7 @@ function StepTable({
             {steps.map((step) => (
               <tr key={step.id}>
                 <td>
-                  {AGENT_META[step.agentId].name}
+                  {agentName(step.agentId)}
                   <span className="option-card-desc">
                     {step.state === 'working'
                       ? 'Working now'

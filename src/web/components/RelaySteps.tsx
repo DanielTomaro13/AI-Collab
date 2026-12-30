@@ -4,7 +4,7 @@ import {
   type ProviderId,
   type RelayStepConfig,
 } from '../../shared/types.js';
-import { AGENT_META } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
 import { stepText, withStepText } from '../lib/saved-teams.js';
 import { AgentMark } from './AgentMark.js';
 import { PlusIcon, TrashIcon } from './Icons.js';
@@ -40,7 +40,7 @@ export function RelaySteps({ steps, available, onChange }: RelayStepsProps) {
       <span className="field-label">Who does what, from first to last</span>
       <ol className="relay-config-list">
         {steps.map((step, idx) => {
-          const name = AGENT_META[step.agentId].name;
+          const name = agentName(step.agentId);
           const options = available.includes(step.agentId) ? available : [step.agentId, ...available];
           return (
             <li key={idx} className="relay-config-row">
@@ -54,7 +54,7 @@ export function RelaySteps({ steps, available, onChange }: RelayStepsProps) {
                 >
                   {options.map((id) => (
                     <option key={id} value={id}>
-                      {AGENT_META[id].name}
+                      {agentName(id)}
                     </option>
                   ))}
                 </select>

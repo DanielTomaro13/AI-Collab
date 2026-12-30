@@ -2,9 +2,9 @@ import { useState } from 'react';
 import type { AccessLimitPatch, AccessOverview, AgentAccess } from '../../shared/access.js';
 import type { ConnectionsOverview } from '../../shared/connections.js';
 import type { ProviderId } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { BLOCK_REASONS } from '../lib/access.js';
 import { namesFor } from '../lib/connections.js';
-import { AGENT_META } from '../lib/format.js';
 import { ADD_FOLDER_COMMAND, NEVER_COMMANDS } from './AccessSheet.js';
 import { AgentMark } from './AgentMark.js';
 import { SwitchRow } from './Choices.js';
@@ -96,17 +96,17 @@ export function AccessSettings({
           <section
             key={provider}
             className="settings-card"
-            aria-label={`${AGENT_META[provider].name} access`}
+            aria-label={`${agentName(provider)} access`}
           >
             <h3 className="card-heading">
               <AgentMark agentId={provider} />
-              {AGENT_META[provider].name}
+              {agentName(provider)}
             </h3>
             {SWITCHES.map(({ key, title }) => (
               <SwitchRow
                 key={key}
                 title={title}
-                context={AGENT_META[provider].name}
+                context={agentName(provider)}
                 hint={hintFor(entry, key)}
                 checked={limit[key] && canSwitch(entry, key)}
                 disabled={!canSwitch(entry, key) || saving === provider}

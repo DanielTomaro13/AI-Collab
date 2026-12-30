@@ -1,4 +1,4 @@
-import { AGENT_META } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
 import {
   cssVars,
   describeAmounts,
@@ -60,7 +60,7 @@ export function WorkAmounts<T extends AgentAmount>({
             <li key={amount.agentId} data-agent={amount.agentId}>
               <span className="work-amount-head">
                 <AgentMark agentId={amount.agentId} size={24} />
-                <span className="agent-name-tag">{AGENT_META[amount.agentId].name}</span>
+                <span className="agent-name-tag">{agentName(amount.agentId)}</span>
                 <span className="work-amount-share">
                   {total > 0 ? `${Math.round((value / total) * 100)}%` : ''}
                 </span>

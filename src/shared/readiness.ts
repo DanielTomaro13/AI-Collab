@@ -1,6 +1,6 @@
 import { ERROR_CODES } from './errors.js';
 import type { LeftOut, ProviderHealth, ProviderId, RunMode } from './types.js';
-import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames, nameAgents } from './wording.js';
+import { agentName, formatMoment, joinNames, nameAgents } from './wording.js';
 
 export function isSetUp(health: ProviderHealth | undefined): boolean {
   if (!health?.enabled) return false;
@@ -24,7 +24,7 @@ export function whyNotReady(health: ProviderHealth): Omit<LeftOut, 'agent'> | nu
 
 /** `Claude is at its limit until 9:52 PM`, for a sentence that may go on. */
 export function describeNotReady({ agent, why, untilMs }: LeftOut, now = Date.now()): string {
-  const name = PROVIDER_DISPLAY_NAMES[agent];
+  const name = agentName(agent);
   const until = untilMs ? ` until ${formatMoment(untilMs, now)}` : '';
   switch (why) {
     case 'limit':
@@ -73,7 +73,7 @@ export function describeFirstBack(providers: readonly ProviderHealth[], now?: nu
   const [first, second] = waits.sort((a, b) => a.untilMs - b.untilMs);
   if (!first) return null;
   const back = second ? 'is back first, at' : 'is back at';
-  return `${PROVIDER_DISPLAY_NAMES[first.agent]} ${back} ${formatMoment(first.untilMs, now)}.`;
+  return `${agentName(first.agent)} ${back} ${formatMoment(first.untilMs, now)}.`;
 }
 
 /** What to do when nobody can answer. Only a login or a missing program takes the owner to the Mac. */

@@ -9,6 +9,7 @@ import {
   COUNCIL_LENSES,
   PROVIDER_IDS,
   QUALITY_TIERS,
+  type BuiltInId,
   type CouncilLens,
   type MessageRecord,
   type ProviderId,
@@ -45,7 +46,7 @@ Tips:
 `;
 
 function parseAgentsList(raw: string): ProviderId[] {
-  const aliasMap: Record<string, ProviderId> = {
+  const aliasMap: Record<string, BuiltInId> = {
     agy: 'antigravity',
     antigravity: 'antigravity',
     claude: 'claude',

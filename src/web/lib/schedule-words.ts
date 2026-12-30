@@ -17,7 +17,8 @@ import {
   type ScheduleView,
   type TimeRule,
 } from '../../shared/schedules.js';
-import { AGENT_META, joinNames } from './format.js';
+import { agentName } from '../../shared/wording.js';
+import { joinNames } from './format.js';
 import { likeQuestions } from './library.js';
 
 /** Times stand in the zone of the task, because that is where they count. */
@@ -192,7 +193,7 @@ export function sayFirst({ task, nextDueAt }: ScheduleView, now = Date.now()): s
 function factsOf(about: ProblemFacts | undefined, now: number): WordFacts {
   if (!about) return {};
   const { agent, until, need, last } = about;
-  const name = agent && AGENT_META[agent].name;
+  const name = agent && agentName(agent);
   const day = until && daysAhead(until, zoneHere(), now) !== 0 ? `${sayWhichDay(until, zoneHere(), now).replace('on ', '')}, ` : '';
   return {
     agent: name,

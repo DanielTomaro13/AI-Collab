@@ -8,8 +8,8 @@ import {
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { truncateHeadTail } from './context-budget.js';
-import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
 import type { TeamNotes } from './team-notes.js';
 
 /** No shared text is trimmed below this, even when the budget is tiny. */
@@ -419,7 +419,7 @@ export function sectionsNamedIn(text: string, items: readonly WorkItemRecord[]):
       mentions(text, item.title),
   );
   if (byName.length > 0) return byName;
-  return items.filter((item) => mentions(text, PROVIDER_DISPLAY_NAMES[item.owner]));
+  return items.filter((item) => mentions(text, agentName(item.owner)));
 }
 
 /** The one section a patch is meant for, or null when its name fits none or several. */
@@ -484,7 +484,7 @@ export function formatReview(
   withFiles = false,
 ): string {
   const { review } = entry;
-  const parts = [`Reviewer: ${PROVIDER_DISPLAY_NAMES[entry.agentId]}`];
+  const parts = [`Reviewer: ${agentName(entry.agentId)}`];
   if (review) {
     const gaps = about
       ? review.gaps.filter((gap) => {
@@ -515,7 +515,7 @@ export function formatReview(
 
 function patchHeading(section: TeamSection, withIds: boolean): string {
   const id = withIds ? ` [${section.item.subtaskId}]` : '';
-  return `${section.item.title} (${PROVIDER_DISPLAY_NAMES[section.item.owner]})${id}`;
+  return `${section.item.title} (${agentName(section.item.owner)})${id}`;
 }
 
 /**
@@ -544,7 +544,7 @@ export function assembleArtifact(
     groups.push(
       [
         `### ${patchHeading(section, forPrompt)}${conflict}`,
-        ...own.map((p) => `**${PROVIDER_DISPLAY_NAMES[p.reviewer]}:**\n\n${p.patch}`),
+        ...own.map((p) => `**${agentName(p.reviewer)}:**\n\n${p.patch}`),
       ].join('\n\n'),
     );
   }
@@ -554,7 +554,7 @@ export function assembleArtifact(
       [
         '### Patches that match no section',
         ...unmatched.map(
-          (p) => `**${PROVIDER_DISPLAY_NAMES[p.reviewer]}, for "${p.section}":**\n\n${p.patch}`,
+          (p) => `**${agentName(p.reviewer)}, for "${p.section}":**\n\n${p.patch}`,
         ),
       ].join('\n\n'),
     );

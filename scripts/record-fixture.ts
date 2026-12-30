@@ -25,7 +25,7 @@ import {
   ensureIsolatedProviderDir,
   wrapWithSeatbelt,
 } from '../src/server/sandbox/seatbelt.js';
-import { SafeModelIdSchema, type ProviderId } from '../src/shared/types.js';
+import { SafeModelIdSchema, type BuiltInId } from '../src/shared/types.js';
 
 type FixtureProvider = 'claude' | 'agy' | 'grok' | 'codex';
 
@@ -71,7 +71,7 @@ function normalizeFixtureProvider(raw: string): FixtureProvider {
   throw new Error(`Unsupported provider "${raw}". Use claude, agy, grok, or codex.`);
 }
 
-function toInternalProviderId(fp: FixtureProvider): ProviderId {
+function toInternalProviderId(fp: FixtureProvider): BuiltInId {
   return fp === 'agy' ? 'antigravity' : fp;
 }
 

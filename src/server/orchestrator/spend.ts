@@ -1,4 +1,4 @@
-import type { AdapterEvent, ProviderId, TokenUsage } from '../../shared/types.js';
+import { isBuiltIn, type AdapterEvent, type BuiltInId, type ProviderId, type TokenUsage } from '../../shared/types.js';
 
 /**
  * US dollars per million tokens [input, output], December 2026, from LiteLLM's public price list and,
@@ -7,7 +7,7 @@ import type { AdapterEvent, ProviderId, TokenUsage } from '../../shared/types.js
  * counts at the `other` price, which is high on purpose: a cap should trip early rather than late.
  */
 const API_PRICES: Partial<
-  Record<ProviderId, { models: ReadonlyArray<readonly [RegExp, number, number]>; other: readonly [number, number] }>
+  Record<BuiltInId, { models: ReadonlyArray<readonly [RegExp, number, number]>; other: readonly [number, number] }>
 > = {
   claude: {
     models: [
@@ -30,7 +30,7 @@ const API_PRICES: Partial<
 
 function apiCostUsd(provider: ProviderId, model: string, usage: TokenUsage): number {
   if (usage.costUsd !== undefined) return usage.costUsd;
-  const prices = API_PRICES[provider];
+  const prices = isBuiltIn(provider) ? API_PRICES[provider] : undefined;
   if (!prices) return 0;
   const listed = prices.models.find(([name]) => name.test(model.toLowerCase()));
   const [input, output] = listed ? [listed[1], listed[2]] : prices.other;

@@ -1,7 +1,6 @@
 import { useId, useState } from 'react';
 import type { ConnectionsOverview, ConnectionView, LowerBody, ToolRule, ToolView } from '../../../shared/connections.js';
-import { nameAgents } from '../../../shared/wording.js';
-import { AGENT_META } from '../../lib/format.js';
+import { agentName, nameAgents } from '../../../shared/wording.js';
 import { CONNECT_COMMAND, describeNews, describeState, describeTools, isToolOn } from '../../lib/connections.js';
 import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
 import { faceWords, whyNoYes } from '../../lib/yes.js';
@@ -112,11 +111,11 @@ function Connection({ connection, isOpen, onToggle, onLower }: ConnectionProps) 
             {agents.map((agent) => (
               <li key={agent} className="connection-row">
                 <AgentMark agentId={agent} size={24} />
-                <span className="option-card-title">{AGENT_META[agent].name}</span>
+                <span className="option-card-title">{agentName(agent)}</span>
                 <ConfirmButton
                   className="btn-ghost"
                   label="Take away"
-                  confirmLabel={`Tap again: no ${name} for ${AGENT_META[agent].name}`}
+                  confirmLabel={`Tap again: no ${name} for ${agentName(agent)}`}
                   onConfirm={() => onLower({ withoutAgents: [agent] })}
                 />
               </li>

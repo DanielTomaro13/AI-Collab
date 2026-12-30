@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import type { ProviderId } from '../../shared/types.js';
+import type { BuiltInId, ProviderId } from '../../shared/types.js';
 import { copiesDirFor } from '../changes/copies-dir.js';
 import { programsDirFor } from '../connections/programs-dir.js';
 
@@ -22,7 +22,7 @@ export interface WrapWithSeatbeltOptions {
   mode: SeatbeltMode;
   binary: string;
   argv: string[];
-  provider: ProviderId;
+  provider: BuiltInId;
   sandboxDir: string;
   appDataDir: string;
   /** The isolated homes of Grok and ChatGPT when they live outside `appDataDir`. */
@@ -353,7 +353,7 @@ export async function probeSeatbelt(
 }
 
 function resolveSiblingDenyDirs(
-  provider: ProviderId,
+  provider: BuiltInId,
   realAppDataDir: string,
   grokDir: string,
   codexDir: string,
@@ -373,7 +373,7 @@ function resolveSiblingDenyDirs(
   }
 }
 
-function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, grokDir: string): string {
+function defaultProviderAuthDir(provider: BuiltInId, realHomeDir: string, grokDir: string): string {
   switch (provider) {
     case 'claude':
       return canonicalizePath(path.join(realHomeDir, '.claude'));
@@ -388,7 +388,7 @@ function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, grokD
 
 /** What a CLI keeps in the home folder besides its login folder. */
 function extraProviderPaths(
-  provider: ProviderId,
+  provider: BuiltInId,
   realHomeDir: string,
 ): { stateDir?: string; readDir?: string } {
   switch (provider) {
@@ -527,7 +527,7 @@ export function ensureIsolatedProviderDir(dirPath: string, provider: ProviderId)
  * Builds canonicalized Seatbelt `-D` parameter values for a given provider.
  */
 export function buildSeatbeltParams(opts: {
-  provider: ProviderId;
+  provider: BuiltInId;
   sandboxDir: string;
   appDataDir: string;
   grokHomeDir?: string;

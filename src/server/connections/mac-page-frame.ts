@@ -1,5 +1,5 @@
 import { html, raw } from 'hono/html';
-import type { ProviderId } from '../../shared/types.js';
+import { isBuiltIn, type BuiltInId, type ProviderId } from '../../shared/types.js';
 
 /** A piece of the page. Every value in it was escaped when it was put in. */
 export type Html = ReturnType<typeof html>;
@@ -184,13 +184,13 @@ const line = (width: string, shape: string): Html =>
 export const chevron = (): Html => line('18', '<path d="M9 6l6 6-6 6"/>');
 
 /** The same marks as in the app, so that agents can be told apart without relying on colour. */
-const AGENT_SHAPES: Record<ProviderId, string> = {
+const AGENT_SHAPES: Record<BuiltInId, string> = {
   antigravity: '<path d="M6 13l6-6 6 6M6 19l6-6 6 6"/>',
   claude: '<path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3L6.3 17.7"/>',
   grok: '<path d="M19 5L5 19M8 5H5v3M16 19h3v-3"/>',
   codex: '<path d="M12 4l7 4v8l-7 4-7-4V8z"/>',
 };
-export const agentMark = (agent: ProviderId): Html => html`<span class="agent ${agent}">${line('22', AGENT_SHAPES[agent])}</span>`;
+export const agentMark = (agent: ProviderId): Html => html`<span class="agent ${agent}">${line('22', isBuiltIn(agent) ? AGENT_SHAPES[agent] : '<circle cx="12" cy="12" r="6"/>')}</span>`;
 
 const APP_MARK = `<svg width="26" height="26" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#11162a"/>
 <g stroke-width="16" stroke-linecap="round" fill="none"><path d="M256 112L128 348" stroke="#7fa88b"/><path d="M256 112L384 348" stroke="#4c8ae6"/><path d="M128 348H384" stroke="#c07d80"/><path d="M256 112V268M128 348l128-80 128 80" stroke="#6366f1" stroke-opacity=".65" stroke-width="10"/></g>

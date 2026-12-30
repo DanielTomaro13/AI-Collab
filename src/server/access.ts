@@ -14,7 +14,7 @@ import {
   type TurnAccess,
 } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
-import { PROVIDER_IDS, type ProviderCapabilities, type ProviderId, type ThreadRecord } from '../shared/types.js';
+import { PROVIDER_IDS, valuesOf, type ProviderCapabilities, type ProviderId, type ThreadRecord } from '../shared/types.js';
 import { copiesDirFor } from './changes/copies-dir.js';
 import { programsDirFor } from './connections/programs-dir.js';
 import { ConnectionStore } from './connections/store.js';
@@ -212,14 +212,14 @@ export function snapshotRunAccess(deps: {
   ceiling?: RunCeiling;
 }): RunAccessSnapshot {
   const { ceiling } = deps;
-  const isPossible = (what: 'web' | 'files' | 'changes') => !ceiling || Object.values(ceiling).some((most) => most[what]);
+  const isPossible = (what: 'web' | 'files' | 'changes') => !ceiling || valuesOf(ceiling).some((most) => most[what]);
   const web = deps.thread.webAccess && isPossible('web');
   const folder = isPossible('files') || isPossible('changes') ? deps.thread.workspaceId : null;
   const project = folder ? deps.repo.getProject(folder) : undefined;
   const usable = project && projectPathProblem(project.path, deps.config) === null ? project : undefined;
   const changes = deps.thread.changeFiles && usable?.changes === true && isPossible('changes');
   const connections = usableAmong(deps.repo, deps.thread.connections)
-    .filter(({ id }) => !ceiling || Object.values(ceiling).some((most) => most.connections?.includes(id)));
+    .filter(({ id }) => !ceiling || valuesOf(ceiling).some((most) => most.connections?.includes(id)));
   const agents: RunAccessSnapshot['agents'] = {};
   for (const agent of deps.agents) {
     const allowed = effectiveAccess(

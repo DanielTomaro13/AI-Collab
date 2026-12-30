@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { MessageRecord, ProviderId } from '../../src/shared/types.js';
+import type { BuiltInId, MessageRecord, ProviderId } from '../../src/shared/types.js';
 import type { ProviderUsage, UsageWindow } from '../../src/shared/usage.js';
 import type { ActiveStep, AgentWork, WorkloadOverview } from '../../src/shared/workload.js';
 import {
@@ -143,7 +143,7 @@ const work = (agentId: ProviderId, minutes: number, more: Partial<AgentWork> = {
   ...more,
 });
 
-const PER_DAY: Array<Partial<Record<ProviderId, number>>> = [
+const PER_DAY: Array<Partial<Record<BuiltInId, number>>> = [
   { claude: 14, grok: 6, codex: 3 },
   {},
   { claude: 31, grok: 12, codex: 9, antigravity: 4 },

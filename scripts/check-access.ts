@@ -11,7 +11,7 @@ import { probeSeatbelt, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.
 import type { TurnAccess } from '../src/shared/access.js';
 import { ERROR_CODES, getLoginCommand } from '../src/shared/errors.js';
 import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter, ProviderId } from '../src/shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../src/shared/wording.js';
+import { agentName } from '../src/shared/wording.js';
 
 export interface AccessCheck {
   name: string;
@@ -70,7 +70,7 @@ function noAnswer(provider: ProviderId, error: NonNullable<ProbeResult['error']>
   return error.code === ERROR_CODES.CLI_AUTH_EXPIRED
     ? {
         summary: 'could not be checked, because nobody is signed in',
-        detail: `${PROVIDER_DISPLAY_NAMES[provider]} is not signed in. Run \`${getLoginCommand(provider)}\` on your Mac.`,
+        detail: `${agentName(provider)} is not signed in. Run \`${getLoginCommand(provider)}\` on your Mac.`,
       }
     : { summary: 'could not be checked', detail: error.message };
 }

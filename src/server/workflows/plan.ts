@@ -1,7 +1,7 @@
 import type { RunCeiling } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryEntry } from '../../shared/library.js';
-import { PROVIDER_IDS, type ProviderId, type ThreadRecord } from '../../shared/types.js';
+import { PROVIDER_IDS, entriesOf, type ProviderId, type ThreadRecord } from '../../shared/types.js';
 import { castWorkflow, tooFewAgents, type WorkflowPlan, type WorkflowStep } from '../../shared/workflows.js';
 import { snapshotRunAccess } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -81,7 +81,7 @@ function withRole(library: Library, step: WorkflowStep): WorkflowStep {
 function ceilingOf({ config, repo, adapters }: PlanDeps, thread: ThreadRecord): RunCeiling {
   const { agents } = snapshotRunAccess({ config, repo, adapters, thread, agents: PROVIDER_IDS });
   return Object.fromEntries(
-    Object.entries(agents).map(([agent, { web, files, connections }]) => [
+    entriesOf(agents).map(([agent, { web, files, connections }]) => [
       agent,
       { web, files, changes: false, ...(connections ? { connections } : {}) },
     ]),

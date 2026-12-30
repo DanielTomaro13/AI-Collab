@@ -3,7 +3,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { LOCK_SCREEN, type LibraryCode } from '../../shared/library-words.js';
 import { whyNotReady } from '../../shared/readiness.js';
 import { isTextFile } from '../../shared/text-files.js';
-import { PROVIDER_IDS, type AttachmentInput, type ProviderId } from '../../shared/types.js';
+import { PROVIDER_IDS, entriesOf, type AttachmentInput, type ProviderId } from '../../shared/types.js';
 import {
   castLater,
   isNearlyUsedUp,
@@ -289,7 +289,7 @@ export class Runner implements WorkflowRunner {
     const { ceiling, projectId } = plan;
     if (projectId === undefined || this.deps.repo.getThread(threadId)?.workspaceId === projectId) return ceiling;
     return Object.fromEntries(
-      Object.entries(ceiling).map(([agent, most]) => [agent, { ...most, files: false, changes: false }]),
+      entriesOf(ceiling).map(([agent, most]) => [agent, { ...most, files: false, changes: false }]),
     );
   }
 

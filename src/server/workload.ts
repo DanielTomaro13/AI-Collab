@@ -2,6 +2,7 @@ import { readRunTeam } from '../shared/saved-teams.js';
 import {
   PROVIDER_IDS,
   TeamPlanSchema,
+  type AgentMap,
   type MessageKind,
   type MessageStatus,
   type ProviderId,
@@ -209,13 +210,13 @@ export class WorkloadService {
     };
   }
 
-  getShares(): Record<ProviderId, WorkShare> {
+  getShares(): AgentMap<WorkShare> {
     return Object.fromEntries(
       PROVIDER_IDS.map((id) => [id, this.repo.getWorkShare(id)]),
-    ) as Record<ProviderId, WorkShare>;
+    ) as AgentMap<WorkShare>;
   }
 
-  setShare(provider: ProviderId, share: WorkShare): Record<ProviderId, WorkShare> {
+  setShare(provider: ProviderId, share: WorkShare): AgentMap<WorkShare> {
     this.repo.setWorkShare(provider, share);
     return this.getShares();
   }

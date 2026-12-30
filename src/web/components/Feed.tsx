@@ -16,6 +16,7 @@ import { endedEarly } from '../../shared/again.js';
 import type { LibraryEntry } from '../../shared/library.js';
 import { readExtras } from '../../shared/run-extras.js';
 import type { ScheduleNews, ScheduleView } from '../../shared/schedules.js';
+import { agentName } from '../../shared/wording.js';
 import type { WorkflowView } from '../../shared/workflows.js';
 import type { ChangeSet } from '../../shared/changes.js';
 import type { ToolCallView } from '../../shared/connections.js';
@@ -27,7 +28,6 @@ import type { WorkflowAct } from '../lib/api-workflows.js';
 import { isWaiting } from '../lib/changes.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import {
-  AGENT_META,
   MODE_LABELS,
   getProviderChipBadge,
   groupThreadTurns,
@@ -323,7 +323,7 @@ const TurnBlock = memo(function TurnBlock({
                 <span>·</span>
                 <span>
                   {(singleRun.selectedAgents ?? [])
-                    .map((a) => AGENT_META[a]?.name ?? a)
+                    .map(agentName)
                     .join(', ')}
                 </span>
                 {readRunAccess(singleRun) && (
@@ -927,7 +927,7 @@ const FeedView = memo(function FeedView({
                 return (
                   <span key={id} className="readiness-pill">
                     <span className={`chip-status-dot ${badge.statusClass}`} />
-                    <span>{AGENT_META[id].name}</span>
+                    <span>{agentName(id)}</span>
                     {badge.badgeText && <span className="role-pill">{badge.badgeText}</span>}
                   </span>
                 );

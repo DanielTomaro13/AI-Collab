@@ -9,7 +9,7 @@ import type { MockFaultOptions } from './adapters/mock.js';
 import { AdapterRegistry } from './adapters/registry.js';
 import { ProviderSemaphore } from './adapters/semaphore.js';
 import { createUsageRecorder } from './adapters/usage.js';
-import { PROVIDER_IDS, type ProviderAdapter, type ProviderId } from '../shared/types.js';
+import { PROVIDER_IDS, type AgentMap, type ProviderAdapter } from '../shared/types.js';
 import { removeUnreferencedAttachments } from './attachments.js';
 import {
   acquirePidLock,
@@ -66,9 +66,9 @@ export interface StartServerOptions {
   /** What comes with the app for the library (defaults to `library/` beside `src/`). */
   libraryDir?: string;
   /** Optional adapter overrides for testing. */
-  primaryAdapterOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
+  primaryAdapterOverrides?: AgentMap<ProviderAdapter>;
   /** Optional mock fault options when using mock transport. */
-  mockOptions?: Partial<Record<ProviderId, MockFaultOptions>>;
+  mockOptions?: AgentMap<MockFaultOptions>;
   /** Optional custom Web Push sender for testing. */
   pushSender?: WebPushSender;
   /** Skip PID lock acquisition (useful in parallel unit/integration tests). */

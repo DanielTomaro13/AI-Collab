@@ -1,4 +1,5 @@
 import { MAX_ACTIVITY_PER_MESSAGE, type RunAccessSnapshot, type ToolActivity } from '../../shared/access.js';
+import { valuesOf } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
 
 /** What the calls of a run have to know about it. */
@@ -21,7 +22,7 @@ export function runFactsOf(db: DbClient): RunFacts {
     hasProjectText(runId) {
       const run = db.get<{ access: string | null }>(`SELECT json_extract(config_snapshot, '$.access') AS access FROM runs WHERE id = ?`, runId);
       const { agents = {} } = JSON.parse(run?.access ?? '{}') as Partial<RunAccessSnapshot>;
-      const all = Object.values(agents);
+      const all = valuesOf(agents);
       // These agents get the texts of the folder with the question.
       if (all.some((access) => access.text)) return true;
       const canRead = all.some((access) => access.files);

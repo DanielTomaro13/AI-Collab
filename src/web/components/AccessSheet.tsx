@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { allowChangesCommand, type AccessOverview } from '../../shared/access.js';
 import type { ProviderId } from '../../shared/types.js';
-import { joinNames } from '../../shared/wording.js';
+import { agentName, joinNames } from '../../shared/wording.js';
 import {
   BLOCK_REASONS,
   describeAgentAccess,
@@ -10,7 +10,6 @@ import {
   type ConversationChoices,
 } from '../lib/access.js';
 import { blockOf } from '../lib/connections.js';
-import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import type { ConnectionsState } from '../lib/use-connections.js';
 import { AgentMark } from './AgentMark.js';
@@ -209,7 +208,7 @@ export function AccessSheet({
               {states.map((state) => (
                 <li key={state.agentId}>
                   <AgentMark agentId={state.agentId} />
-                  <span className="agent-name-tag">{AGENT_META[state.agentId].name}</span>
+                  <span className="agent-name-tag">{agentName(state.agentId)}</span>
                   <span className="access-agent-states">
                     <AccessState label="Web search" block={state.web} />
                     <AccessState label="Files" block={state.files} yes={state.filesAsText ? 'as text' : 'yes'} />

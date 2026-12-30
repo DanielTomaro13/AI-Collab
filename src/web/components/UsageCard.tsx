@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ProviderUsage, UsageOverview, UsageWindow } from '../../shared/usage.js';
 import type { ProviderId } from '../../shared/types.js';
-import { AGENT_META } from '../lib/format.js';
+import { agentMeta } from '../lib/format.js';
 import { formatReset, isHigh, isOutdated, toPercent } from '../lib/usage.js';
 import { AgentMark } from './AgentMark.js';
 import { WarningIcon } from './Icons.js';
@@ -45,7 +45,7 @@ export function UsageCard({ usage, agents, onRefresh }: UsageCardProps) {
 }
 
 function ProviderUsageRow({ entry }: { entry: ProviderUsage }) {
-  const { name } = AGENT_META[entry.provider];
+  const { name } = agentMeta(entry.provider);
   const { messages } = entry.last7Days;
   return (
     <div className="usage-provider">

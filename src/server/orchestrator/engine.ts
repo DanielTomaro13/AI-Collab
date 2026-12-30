@@ -23,8 +23,10 @@ import {
   SynthesisVerdictSchema,
   TeamPlanSchema,
   TeamReviewSchema,
+  valuesOf,
   type AdapterEvent,
   type AdapterTurnRequest,
+  type AgentMap,
   type AttachmentRecord,
   type CouncilConfig,
   type CritiqueVerdict,
@@ -56,7 +58,7 @@ import {
 } from '../../shared/types.js';
 import { describeFirstBack, describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
-import { nameAgents } from '../../shared/wording.js';
+import { agentName, nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
@@ -99,7 +101,6 @@ import { firstInLine, pickLead, shareOf, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
   PROMPT_BUNDLE_VERSION,
-  PROVIDER_DISPLAY_NAMES,
   TOOLS_PROMPT_HASH,
   appendUserSteerRule,
   buildAutoTitleSystemPrompt,
@@ -301,11 +302,11 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
 ]);
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
-  return `${item.subtaskId} "${item.title}" (${PROVIDER_DISPLAY_NAMES[item.owner]}): ${why}`;
+  return `${item.subtaskId} "${item.title}" (${agentName(item.owner)}): ${why}`;
 }
 
 function joinNames(agents: readonly ProviderId[]): string {
-  const names = agents.map((id) => PROVIDER_DISPLAY_NAMES[id]);
+  const names = agents.map((id) => agentName(id));
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
 }
 
@@ -1095,7 +1096,7 @@ export class OrchestrationEngine {
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
         message:
           first.usable.message ??
-          `${PROVIDER_DISPLAY_NAMES[first.agentId]} is not ready right now.`,
+          `${agentName(first.agentId)} is not ready right now.`,
         status: 422,
         provider: first.agentId,
         retryable: false,
@@ -1143,7 +1144,7 @@ export class OrchestrationEngine {
 
     const [only] = selectedAgents;
     if (routeDecision.source === 'mention' && only && opts.mode && opts.mode !== 'parallel' && mode === 'parallel') {
-      const name = PROVIDER_DISPLAY_NAMES[only];
+      const name = agentName(only);
       notices.push(`You named only ${name}, so ${name} answers alone this time.`);
     }
 
@@ -1160,7 +1161,7 @@ export class OrchestrationEngine {
       if (apiImageAgents.length > 0) {
         notices.push(
           `Pictures go through the paid API of ${apiImageAgents
-            .map((id) => PROVIDER_DISPLAY_NAMES[id])
+            .map((id) => agentName(id))
             .join(' and ')}.`,
         );
       }
@@ -1855,7 +1856,7 @@ export class OrchestrationEngine {
       if (alreadyCompleted) {
         throw new AppError({
           code: ERROR_CODES.VALIDATION_ERROR,
-          message: `${PROVIDER_DISPLAY_NAMES[agentId]} has already answered here.`,
+          message: `${agentName(agentId)} has already answered here.`,
           status: 409,
         });
       }
@@ -3647,7 +3648,7 @@ export class OrchestrationEngine {
       for (const fallbackMod of fallbackCandidates) {
         if (handle.abortController.signal.aborted) break;
         handle.degraded = true;
-        const badge = `Synthesized by ${PROVIDER_DISPLAY_NAMES[fallbackMod]} (fallback)`;
+        const badge = `Synthesized by ${agentName(fallbackMod)} (fallback)`;
 
         this.repo.updateRunStatus(handle.runId, 'running', {
           moderatorAgent: fallbackMod,
@@ -3771,13 +3772,13 @@ export class OrchestrationEngine {
       successCriteria: ['Produce a unified answer'],
       subtasks: agents.map((owner, idx) => ({
         id: `s${idx + 1}`,
-        title: `${PROVIDER_DISPLAY_NAMES[owner]} specialist slice`,
+        title: `${agentName(owner)} specialist slice`,
         owner,
         role: 'Specialist',
         instructions: 'Address the user request from your specialist role without rewriting teammate sections.',
         dependsOn: [],
       })),
-      sharedArtifactOutline: agents.map((owner) => `${PROVIDER_DISPLAY_NAMES[owner]} contribution`),
+      sharedArtifactOutline: agents.map((owner) => `${agentName(owner)} contribution`),
     };
   }
 
@@ -3908,7 +3909,7 @@ export class OrchestrationEngine {
         reason: 'plan_fallback',
         failedAgent: lead,
         fallbackAgent: standIn,
-        message: `${PROVIDER_DISPLAY_NAMES[lead]} could not make the plan, so ${PROVIDER_DISPLAY_NAMES[standIn]} leads the team.`,
+        message: `${agentName(lead)} could not make the plan, so ${agentName(standIn)} leads the team.`,
       },
     });
     return { lead: standIn, outcome: await attempt(standIn), failed: [lead] };
@@ -3924,7 +3925,7 @@ export class OrchestrationEngine {
     const able = firstInLine(participants.filter((id) => access[id]?.changes), this.repo);
     const { subtasks: next, moved } = moveFileParts(subtasks, able);
     for (const { from, to, title } of moved) {
-      const [name, other] = [PROVIDER_DISPLAY_NAMES[from], PROVIDER_DISPLAY_NAMES[to]];
+      const [name, other] = [agentName(from), agentName(to)];
       this.publishNotice(handle, `${name} cannot change files here, so ${other} does "${title}" instead.`);
     }
     return next;
@@ -3948,7 +3949,7 @@ export class OrchestrationEngine {
     for (const from of new Set(moved.map((m) => m.from))) {
       const changes = moved
         .filter((m) => m.from === from)
-        .map((m) => `${PROVIDER_DISPLAY_NAMES[m.to]} does "${m.title}"`);
+        .map((m) => `${agentName(m.to)} does "${m.title}"`);
       this.publishNotice(run, `${whyLess(from, this.repo)}, so ${changes.join(' and ')} instead.`);
     }
     return next;
@@ -4124,8 +4125,8 @@ export class OrchestrationEngine {
       if (outsider) {
         throw new AppError({
           code: ERROR_CODES.VALIDATION_ERROR,
-          message: `${PROVIDER_DISPLAY_NAMES[outsider]} is not part of this team. Choose ${wait.participants
-            .map((id) => PROVIDER_DISPLAY_NAMES[id])
+          message: `${agentName(outsider)} is not part of this team. Choose ${wait.participants
+            .map((id) => agentName(id))
             .join(', ')}.`,
           status: 400,
         });
@@ -4277,7 +4278,7 @@ export class OrchestrationEngine {
   }
 
   private async assertCanTakeOver(handle: ActiveRunHandle, agent: ProviderId): Promise<void> {
-    const name = PROVIDER_DISPLAY_NAMES[agent];
+    const name = agentName(agent);
     const [health, usable] = await Promise.all([
       this.adapters.getHealth(agent),
       this.adapters.isUsable(agent),
@@ -4309,7 +4310,7 @@ export class OrchestrationEngine {
     if (limit <= 0 || handle.runCostUsd < limit || !this.mayUsePaidApi(agent, hasImages)) return;
     throw new AppError({
       code: ERROR_CODES.BUDGET_EXCEEDED,
-      message: `The spend limit for one run ($${limit.toFixed(2)}) is reached, and ${PROVIDER_DISPLAY_NAMES[agent]} uses a paid API.`,
+      message: `The spend limit for one run ($${limit.toFixed(2)}) is reached, and ${agentName(agent)} uses a paid API.`,
       status: 402,
       actionHint: getActionHint(ERROR_CODES.BUDGET_EXCEEDED),
     });
@@ -4728,7 +4729,7 @@ export class OrchestrationEngine {
   }): Promise<AgentStreamOutcome<SynthesisVerdict>> {
     const { run, lead, round } = opts;
     const attempt = async (writer: ProviderId): Promise<AgentStreamOutcome<SynthesisVerdict>> => {
-      const name = PROVIDER_DISPLAY_NAMES[writer];
+      const name = agentName(writer);
       if (writer !== lead) {
         this.eventBus.publish({
           threadId: run.threadId,
@@ -4738,7 +4739,7 @@ export class OrchestrationEngine {
             reason: 'final_answer_fallback',
             failedAgent: lead,
             fallbackAgent: writer,
-            message: `${PROVIDER_DISPLAY_NAMES[lead]} could not write the final answer, so ${name} writes it.`,
+            message: `${agentName(lead)} could not write the final answer, so ${name} writes it.`,
           },
         });
       }
@@ -5560,7 +5561,7 @@ export class OrchestrationEngine {
       fixedAgents: true,
       quality: source.quality,
       priorAnswerContext: prior
-        ? `${PROVIDER_DISPLAY_NAMES[prior.agentId ?? 'claude']} previously answered:\n\n${withSources(prior.content, prior.citations)}`
+        ? `${agentName(prior.agentId ?? 'claude')} previously answered:\n\n${withSources(prior.content, prior.citations)}`
         : null,
       escalateFromRunId: source.id,
       forkedFromRunId: source.id,
@@ -5730,7 +5731,7 @@ export class OrchestrationEngine {
         if (i === 0 && completedSteps.length === 0) {
           await this.finalizeRunAndPostProcess(handle, 'failed', {
             errorCode: outcome.errorCode ?? ERROR_CODES.PROVIDER_UNAVAILABLE,
-            errorMessage: outcome.errorMessage ?? `${PROVIDER_DISPLAY_NAMES[step.agentId]} could not do the first step.`,
+            errorMessage: outcome.errorMessage ?? `${agentName(step.agentId)} could not do the first step.`,
           });
           return;
         }
@@ -5742,7 +5743,7 @@ export class OrchestrationEngine {
           currentRound: stepNumber,
           errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
           errorMessage:
-            outcome.errorMessage ?? `${PROVIDER_DISPLAY_NAMES[step.agentId]} could not do step ${stepNumber}.`,
+            outcome.errorMessage ?? `${agentName(step.agentId)} could not do step ${stepNumber}.`,
         });
 
         this.eventBus.publish({
@@ -5756,7 +5757,7 @@ export class OrchestrationEngine {
             failedAgentId: step.agentId,
             failedRole: step.role,
             errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
-            errorMessage: outcome.errorMessage ?? `${PROVIDER_DISPLAY_NAMES[step.agentId]} could not do this step.`,
+            errorMessage: outcome.errorMessage ?? `${agentName(step.agentId)} could not do this step.`,
             actions: ['retry', 'skip'],
           },
         });
@@ -6321,7 +6322,7 @@ export class OrchestrationEngine {
             succeeded = false;
             if (!errorCode) {
               errorCode = ERROR_CODES.MODEL_NO_ANSWER;
-              errorMessage = `${PROVIDER_DISPLAY_NAMES[opts.agentId]} asked for files but did not write an answer.`;
+              errorMessage = `${agentName(opts.agentId)} asked for files but did not write an answer.`;
               retryable = true;
             }
           }
@@ -6355,7 +6356,7 @@ export class OrchestrationEngine {
             opts.handle
             ? FOLDER_AWAY
             : 'The project folder cannot be found. Its disk may be disconnected.'
-          : `${PROVIDER_DISPLAY_NAMES[opts.agentId]} was stopped, because something it was using was switched off or is not there any more.`;
+          : `${agentName(opts.agentId)} was stopped, because something it was using was switched off or is not there any more.`;
       retryable = true;
     }
 
@@ -6368,7 +6369,7 @@ export class OrchestrationEngine {
       // Only a further round went wrong. The answer before it is good.
       this.publishNotice(
         opts,
-        `${PROVIDER_DISPLAY_NAMES[opts.agentId]} could not finish a second try at its file changes, so you see its first answer.`,
+        `${agentName(opts.agentId)} could not finish a second try at its file changes, so you see its first answer.`,
       );
       errorCode = undefined;
       errorMessage = undefined;
@@ -6454,7 +6455,7 @@ export class OrchestrationEngine {
       const { cleanText } = extractVerdictTrailer(content, SynthesisVerdictSchema);
       if (cleanText.trim().length === 0) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
-        errorMessage = `${PROVIDER_DISPLAY_NAMES[opts.agentId]} sent its verdict without writing an answer.`;
+        errorMessage = `${agentName(opts.agentId)} sent its verdict without writing an answer.`;
         retryable = true;
       }
     }
@@ -6645,7 +6646,7 @@ export class OrchestrationEngine {
     const { leftOut } = this.filesFor(run);
     const [first, ...more] = leftOut;
     return [
-      ...(Object.values(access?.agents ?? {}).some((agent) => agent.web) ? [WEB_AND_ATTACHED_NOTICE] : []),
+      ...(valuesOf(access?.agents ?? {}).some((agent) => agent.web) ? [WEB_AND_ATTACHED_NOTICE] : []),
       ...(first
         ? [
             `The agents no longer get "${first}"${more.length > 0 ? ` and ${more.length} more` : ''} from earlier, because the new files need the room.`,
@@ -6863,12 +6864,12 @@ export class OrchestrationEngine {
     const more = tools.length > 3 ? ` and ${tools.length - 3} more` : '';
     this.publishNotice(
       { runId, threadId },
-      `${PROVIDER_DISPLAY_NAMES[agentId]} cannot take all the tools of your connections at once. It does without ${tools.slice(0, 3).join('; ')}${more}. Switch off those that you do not need.`,
+      `${agentName(agentId)} cannot take all the tools of your connections at once. It does without ${tools.slice(0, 3).join('; ')}${more}. Switch off those that you do not need.`,
     );
   }
 
   private tellNotConnected(turn: RunRef & { agentId: ProviderId }): void {
-    const name = PROVIDER_DISPLAY_NAMES[turn.agentId];
+    const name = agentName(turn.agentId);
     this.publishNotice(turn, `${name} could not reach your connections and answered without them.`);
   }
 
@@ -7966,7 +7967,7 @@ export class OrchestrationEngine {
     roundKind: RoundKind,
     outcomes: readonly AgentStreamOutcome<unknown>[],
   ): Promise<void> {
-    const outputs: Partial<Record<ProviderId, string>> = {};
+    const outputs: AgentMap<string> = {};
     const succeededProviders: ProviderId[] = [];
     const failedProviders: ProviderId[] = [];
 
@@ -8261,7 +8262,7 @@ export class OrchestrationEngine {
     if (!neverPaid && this.adapters.hasApiFallback(id)) return;
     throw new AppError({
       code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-      message: `${PROVIDER_DISPLAY_NAMES[id]} starts but cannot look at pictures. Let another agent start.`,
+      message: `${agentName(id)} starts but cannot look at pictures. Let another agent start.`,
       status: 422,
       provider: id,
       retryable: false,

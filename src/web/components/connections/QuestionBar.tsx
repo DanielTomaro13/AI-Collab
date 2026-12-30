@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ToolCallView } from '../../../shared/connections.js';
 import type { ThreadSummary } from '../../../shared/types.js';
-import { AGENT_META } from '../../lib/format.js';
+import { agentName } from '../../../shared/wording.js';
 import { isWaitingCall, titleOf } from '../../lib/tool-calls.js';
 import { cardOf } from '../../lib/use-question-place.js';
 import { ChevronIcon, QuestionIcon } from '../Icons.js';
@@ -69,7 +69,7 @@ function GoToQuestion({ calls }: { calls: ToolCallView[] }) {
   }, [ids, moments]);
 
   if (isOnScreen) return null;
-  const agent = AGENT_META[calls[0]!.agent].name;
+  const agent = agentName(calls[0]!.agent);
   return (
     <button
       type="button"

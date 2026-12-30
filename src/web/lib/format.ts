@@ -4,6 +4,9 @@ import {
   RouteDecisionSchema,
   TeamPlanSchema,
   TeamReviewSchema,
+  inOrder,
+  isBuiltIn,
+  type BuiltInId,
   type CouncilLens,
   type CritiqueVerdict,
   type MessageRecord,
@@ -22,7 +25,7 @@ import {
 import { describeLeftOut, describeNotReady, isSetUp } from '../../shared/readiness.js';
 import { TASK_CLASS_LABELS } from '../../shared/routing.js';
 import { readExtras } from '../../shared/run-extras.js';
-import { formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
   workKindOf,
@@ -42,7 +45,7 @@ export interface AgentMeta {
   colorClass: string;
 }
 
-export const AGENT_META: Record<ProviderId, AgentMeta> = {
+export const AGENT_META: Record<BuiltInId, AgentMeta> = {
   antigravity: {
     id: 'antigravity',
     name: 'Antigravity',
@@ -68,6 +71,13 @@ export const AGENT_META: Record<ProviderId, AgentMeta> = {
     colorClass: 'agent-codex',
   },
 };
+
+/** The same for every agent. A linked AI has its name from the server and one of three colours. */
+export function agentMeta(id: ProviderId): AgentMeta {
+  if (isBuiltIn(id)) return AGENT_META[id];
+  const name = agentName(id);
+  return { id, name, cliName: name, colorClass: 'agent-own-1' };
+}
 
 /** Who everybody starts with. ChatGPT only appears once it is set up. */
 const USUAL_AGENTS: readonly ProviderId[] = PROVIDER_IDS.filter((id) => id !== 'codex');
@@ -431,13 +441,13 @@ export function composerPillLabel(opts: {
   if (intent === 'auto') {
     const ready = listReadyProviders(providers);
     if (ready.length === 1 && ready[0]) {
-      return `Auto (${AGENT_META[ready[0]].name})`;
+      return `Auto (${agentName(ready[0])})`;
     }
     return 'Auto';
   }
   if (intent === 'single') {
     const picked = selectedAgents[0];
-    return picked ? AGENT_META[picked].name : 'Single';
+    return picked ? agentName(picked) : 'Single';
   }
   return MODE_LABELS[intentToRunMode(intent)].label;
 }
@@ -456,11 +466,11 @@ export function formatRoutingBadgeLabel(run: RunRecord): string | null {
 
   const agentId = singleAgent ?? run.selectedAgents[0];
   if (!agentId) return null;
-  const agentName = AGENT_META[agentId]?.name ?? agentId;
-  if (!decision) return agentName;
+  const who = agentName(agentId);
+  if (!decision) return who;
   if (decision.policy !== 'auto' || decision.source === 'mention') return null;
   const why = INTERNAL_REASON.test(decision.reason) ? TASK_CLASS_LABELS[decision.taskClass] : decision.reason;
-  return `Auto → ${agentName} · ${why}`;
+  return `Auto → ${who} · ${why}`;
 }
 
 /** Who was asked for but did not answer, and who does it instead. */
@@ -633,7 +643,7 @@ function handedOver(message: MessageRecord | null, runItems: WorkItemRecord[]): 
 function describeAnswering(verb: string, agentId: ProviderId, questions: TeamQuestion[]): string {
   const asked = questions.filter((q) => q.to === agentId);
   if (asked.length === 0) return `${verb} a question from a teammate`;
-  return `${verb} ${asked.map((q) => `${AGENT_META[q.from].name}: “${q.question}”`).join(' ')}`;
+  return `${verb} ${asked.map((q) => `${agentName(q.from)}: “${q.question}”`).join(' ')}`;
 }
 
 const quoted = (title: string) => `“${title}”`;
@@ -682,7 +692,7 @@ function describeRowStep(opts: {
       case 'reply':
         return 'Writing the final answer';
       default:
-        return `Writing ${section}${from ? `, taken over from ${AGENT_META[from].name}` : ''}`;
+        return `Writing ${section}${from ? `, taken over from ${agentName(from)}` : ''}`;
     }
   }
   if (status === 'reassigned') return `Taking over ${section}`;
@@ -691,7 +701,7 @@ function describeRowStep(opts: {
     if (latest?.kind === 'team_review') return "Checked the others' work";
     if (latest?.kind === 'team_answer') return describeAnswering('Answered', agentId, questions);
     const open = questions.find((q) => q.from === agentId && q.answer === null);
-    if (open) return `Asked ${AGENT_META[open.to].name}: “${open.question}”`;
+    if (open) return `Asked ${agentName(open.to)}: “${open.question}”`;
     if (latest?.kind === 'team_converge' || latest?.kind === 'reply') return 'Wrote the final answer';
     return `Finished ${section}`;
   }
@@ -702,11 +712,11 @@ function describeRowStep(opts: {
     if (latest?.kind === 'team_converge') return 'Could not write the final answer';
     const heir = runItems.find((i) => i.role === latest?.stepRoleLabel && i.owner !== latest?.agentId);
     return heir
-      ? `Could not finish “${heir.title}”. ${AGENT_META[heir.owner].name} took it over.`
+      ? `Could not finish “${heir.title}”. ${agentName(heir.owner)} took it over.`
       : `Could not finish ${section}`;
   }
   const given = handedOver(latest, runItems);
-  if (given && status === 'free') return `Gave “${given.title}” to ${AGENT_META[given.owner].name}`;
+  if (given && status === 'free') return `Gave “${given.title}” to ${agentName(given.owner)}`;
   return item ? `Next: ${section}` : 'Waiting for the next step';
 }
 
@@ -732,7 +742,7 @@ export function buildTeamAgentRows(opts: {
     for (const msg of messages) if (msg.agentId) agentIds.add(msg.agentId);
   }
 
-  return PROVIDER_IDS.filter((id) => agentIds.has(id)).map((agentId) => {
+  return inOrder(agentIds).map((agentId) => {
     const owned = runItems.filter((w) => w.owner === agentId).reverse();
     const own = messages.filter((m) => m.agentId === agentId);
     const open = own.filter((m) => m.status === 'streaming');
@@ -780,7 +790,7 @@ export function buildTeamAgentRows(opts: {
             ? 'Review'
             : kind === 'team_converge'
               ? 'Final answer'
-              : AGENT_META[agentId].name),
+              : agentName(agentId)),
       status,
       step: describeRowStep({ agentId, questions, status, item, writing, latest, waitsFor, runItems, messages }),
       snippet:

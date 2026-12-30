@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import { agentName } from '../../shared/wording.js';
 import type { AdapterTurnRequest, ProviderId, TeamPlan } from '../../shared/types.js';
 
 /*
@@ -72,7 +72,7 @@ function comment(file: string, text: string): string {
 
 /** Adds a line after the last line that is in the file only once. */
 function changeOf(mark: string, file: string, text: string, provider: ProviderId, fits: boolean): string {
-  const name = PROVIDER_DISPLAY_NAMES[provider];
+  const name = agentName(provider);
   const lines = text.split(/\r?\n/);
   const old = lines.findLast((line) => line.trim() && lines.filter((other) => other === line).length === 1) ?? '';
   return [
@@ -87,7 +87,7 @@ function changeOf(mark: string, file: string, text: string, provider: ProviderId
 }
 
 function newFile(mark: string, file: string, provider: ProviderId): string {
-  const name = PROVIDER_DISPLAY_NAMES[provider];
+  const name = agentName(provider);
   return [
     `${mark} ABOUT ${file}: A new file from ${name}.`,
     `${mark} NEW ${file}`,
@@ -148,7 +148,7 @@ export function reviewFiles(req: AdapterTurnRequest): Partial<Record<'files' | '
   if (!/"solvedFiles":/.test(req.systemPrompt)) return {};
   const known = /^--- (\w{6}) problems that were found .*---\n([\s\S]*?)\n--- \1 end ---$/m.exec(req.prompt)?.[2];
   if (known) return { solvedFiles: [...known.matchAll(/^- (.+?): /gm)].map((m) => m[1]) };
-  const own = PROVIDER_DISPLAY_NAMES[req.provider];
+  const own = agentName(req.provider);
   const others = [...req.prompt.matchAll(/^--- \w{6} differences in (\S+), \w+ by (.+) ---$/gm)].filter(
     ([, , by]) => !by!.split(', ').includes(own),
   );

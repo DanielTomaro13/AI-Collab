@@ -5,19 +5,40 @@ import type { ThreadTeam } from './saved-teams.js';
 import type { UsageWindow } from './usage.js';
 
 export const PROVIDER_IDS = ['antigravity', 'claude', 'grok', 'codex'] as const;
-export type ProviderId = (typeof PROVIDER_IDS)[number];
+/** The agents that come with the app. What only their programs have is a table with these keys. */
+export type BuiltInId = (typeof PROVIDER_IDS)[number];
+/** An AI that the owner linked. The app makes the id, and it never comes back. */
+export type LinkedId = `own:${string}`;
+export type ProviderId = BuiltInId | LinkedId;
 
-export const ProviderIdSchema = z.enum(PROVIDER_IDS);
+export const LinkedIdSchema = z.templateLiteral(['own:', z.string().regex(/^[a-z0-9]{10}$/)]);
+export const ProviderIdSchema = z.union([z.enum(PROVIDER_IDS), LinkedIdSchema]);
+export const isBuiltIn = (id: ProviderId): id is BuiltInId => (PROVIDER_IDS as readonly string[]).includes(id);
+/** Not one of an agent that only a later version of the app has. */
+export const isAgentId = (id: string | null): id is ProviderId => ProviderIdSchema.safeParse(id).success;
+
+/** Something for each agent that has it. */
+export type AgentMap<T> = { [id: string]: T | undefined };
+/** What is there, with the agent it belongs to. */
+export const entriesOf = <T>(map: AgentMap<T>): [ProviderId, T][] =>
+  Object.entries(map).filter((entry): entry is [ProviderId, T] => entry[1] !== undefined);
+export const valuesOf = <T>(map: AgentMap<T>): T[] => entriesOf(map).map(([, value]) => value);
+
+/** Each of them once: the four in their usual order, then linked ones as they come. */
+export function inOrder(ids: Iterable<ProviderId>): ProviderId[] {
+  const all = new Set(ids);
+  return [...PROVIDER_IDS.filter((id) => all.has(id)), ...[...all].filter((id) => !isBuiltIn(id))];
+}
 
 /** Most agents one run can use. */
-export const MAX_AGENTS_PER_RUN = PROVIDER_IDS.length;
+export const MAX_AGENTS_PER_RUN = 4;
 
 /** When a team shows its plan and waits for the owner before working. */
 export const PLAN_CHECKS = ['never', 'deep', 'always'] as const;
 export type PlanCheck = (typeof PLAN_CHECKS)[number];
 export const PlanCheckSchema = z.enum(PLAN_CHECKS);
 
-export const TRANSPORT_MODES = ['cli-oneshot', 'acp-stdio', 'api', 'mock'] as const;
+export const TRANSPORT_MODES = ['cli-oneshot', 'acp-stdio', 'api', 'linked', 'mock'] as const;
 export type TransportMode = (typeof TRANSPORT_MODES)[number];
 
 export const RUN_MODES = ['parallel', 'council', 'relay', 'collaborate'] as const;

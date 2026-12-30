@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { PROVIDER_IDS, type AgentMap, type ProviderId } from '../../shared/types.js';
 
 export interface ProviderSemaphoreOptions {
   maxGlobal?: number;
   maxPerProvider?: number;
-  perProviderLimits?: Partial<Record<ProviderId, number>>;
+  perProviderLimits?: AgentMap<number>;
 }
 
 export interface ProviderConcurrencyStats {
@@ -19,7 +19,7 @@ export interface SemaphoreStats {
   globalQueued: number;
   maxGlobal: number;
   maxPerProvider: number;
-  providers: Record<ProviderId, ProviderConcurrencyStats>;
+  providers: AgentMap<ProviderConcurrencyStats>;
 }
 
 interface Waiter {
@@ -46,13 +46,8 @@ export class ProviderSemaphore {
   readonly maxGlobal: number;
   readonly maxPerProvider: number;
 
-  private readonly providerLimits: Record<ProviderId, number>;
-  private readonly providerActive: Record<ProviderId, number> = {
-    antigravity: 0,
-    claude: 0,
-    grok: 0,
-    codex: 0,
-  };
+  private readonly providerLimits: AgentMap<number>;
+  private readonly providerActive = new Map<ProviderId, number>();
   private globalActive = 0;
   private readonly waitQueue: Waiter[] = [];
 
@@ -60,14 +55,9 @@ export class ProviderSemaphore {
     this.maxGlobal = PositiveIntSchema.parse(opts.maxGlobal ?? 6);
     this.maxPerProvider = PositiveIntSchema.parse(opts.maxPerProvider ?? 2);
 
-    this.providerLimits = {
-      antigravity: PositiveIntSchema.parse(
-        opts.perProviderLimits?.antigravity ?? this.maxPerProvider,
-      ),
-      claude: PositiveIntSchema.parse(opts.perProviderLimits?.claude ?? this.maxPerProvider),
-      grok: PositiveIntSchema.parse(opts.perProviderLimits?.grok ?? this.maxPerProvider),
-      codex: PositiveIntSchema.parse(opts.perProviderLimits?.codex ?? this.maxPerProvider),
-    };
+    this.providerLimits = Object.fromEntries(
+      Object.entries(opts.perProviderLimits ?? {}).map(([id, most]) => [id, PositiveIntSchema.parse(most)]),
+    );
   }
 
   /**
@@ -155,9 +145,9 @@ export class ProviderSemaphore {
       }
     }
     return {
-      active: this.providerActive[provider],
+      active: this.activeOf(provider),
       queued,
-      max: this.providerLimits[provider],
+      max: this.mostOf(provider),
     };
   }
 
@@ -165,8 +155,8 @@ export class ProviderSemaphore {
    * Exposes current global and per-provider counts for `/api/providers/health`.
    */
   getStats(): SemaphoreStats {
-    const providers = {} as Record<ProviderId, ProviderConcurrencyStats>;
-    for (const id of PROVIDER_IDS) {
+    const providers: AgentMap<ProviderConcurrencyStats> = {};
+    for (const id of new Set<ProviderId>([...PROVIDER_IDS, ...this.providerActive.keys()])) {
       providers[id] = this.getProviderStats(id);
     }
 
@@ -179,16 +169,24 @@ export class ProviderSemaphore {
     };
   }
 
+  private activeOf(id: ProviderId): number {
+    return this.providerActive.get(id) ?? 0;
+  }
+
+  private mostOf(id: ProviderId): number {
+    return this.providerLimits[id] ?? this.maxPerProvider;
+  }
+
   private canGrant(provider: ProviderId): boolean {
     return (
       this.globalActive < this.maxGlobal &&
-      this.providerActive[provider] < this.providerLimits[provider]
+      this.activeOf(provider) < this.mostOf(provider)
     );
   }
 
   private grantCounters(provider: ProviderId): void {
     this.globalActive += 1;
-    this.providerActive[provider] += 1;
+    this.providerActive.set(provider, this.activeOf(provider) + 1);
   }
 
   private createReleaser(provider: ProviderId): () => void {
@@ -198,7 +196,7 @@ export class ProviderSemaphore {
       released = true;
 
       this.globalActive = Math.max(0, this.globalActive - 1);
-      this.providerActive[provider] = Math.max(0, this.providerActive[provider] - 1);
+      this.providerActive.set(provider, Math.max(0, this.activeOf(provider) - 1));
       this.drainQueue();
     };
   }

@@ -1,4 +1,4 @@
-import { PROVIDER_IDS, type MessageRecord, type ProviderId } from '../../shared/types.js';
+import { inOrder as agentsInOrder, type MessageRecord, type ProviderId } from '../../shared/types.js';
 import type {
   ChangedFile,
   ChangeFinding,
@@ -9,8 +9,9 @@ import type {
   FileReason,
   NotCopied,
 } from '../../shared/changes.js';
+import { agentName } from '../../shared/wording.js';
 import { ApiClientError } from './api.js';
-import { AGENT_META, joinNames } from './format.js';
+import { joinNames } from './format.js';
 import { formatCount } from './work.js';
 
 // ---------------------------------------------------------------------------
@@ -109,9 +110,9 @@ export const MARK_WORDS: Record<ChangeMark, { short: string; long: string }> = {
 };
 
 export const shortName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-const nameOf = (agent: ProviderId) => AGENT_META[agent].name;
+const nameOf = (agent: ProviderId) => agentName(agent);
 export const authorsOf = (file: Pick<ChangedFile, 'by'>): ProviderId[] =>
-  PROVIDER_IDS.filter((id) => file.by.some((by) => by.agent === id));
+  agentsInOrder(file.by.map((by) => by.agent));
 export const nameAuthors = (file: Pick<ChangedFile, 'by'>) => joinNames(authorsOf(file).map(nameOf), 'and');
 
 /** What a reviewer found, and what became of it. */
@@ -168,7 +169,7 @@ export const countLines = (files: readonly ChangedFile[]) => ({
 
 /** How many files each agent worked on. Two agents in one file both count, and one file counts once. */
 export function filesPerAgent(files: readonly ChangedFile[]): Array<{ agent: ProviderId; files: number }> {
-  return PROVIDER_IDS.map((agent) => ({
+  return agentsInOrder(files.flatMap((file) => file.by.map((by) => by.agent))).map((agent) => ({
     agent,
     files: new Set(files.filter((file) => file.by.some((by) => by.agent === agent)).map((file) => file.path)).size,
   }))

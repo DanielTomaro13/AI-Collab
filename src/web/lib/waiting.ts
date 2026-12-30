@@ -1,6 +1,7 @@
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import { agentsToWaitFor, type MessageForLater, type WaitingMessage } from '../../shared/waiting.js';
-import { AGENT_META, joinNames, listAvailableAgents, runModeToIntent } from './format.js';
+import { agentName } from '../../shared/wording.js';
+import { joinNames, listAvailableAgents, runModeToIntent } from './format.js';
 import type { ComposerIntent } from './format.js';
 import { formatReset } from './usage.js';
 
@@ -29,7 +30,7 @@ export function describeReturn(
 ): string {
   const backAt = limits(providers);
   const untilMs = Math.max(...agents.map((id) => backAt.get(id) ?? 0)) || knownMs;
-  const names = joinNames(agents.map((id) => AGENT_META[id].name));
+  const names = joinNames(agents.map((id) => agentName(id)));
   const time = untilMs ? ` (${formatReset(untilMs)})` : '';
   return `${names} ${agents.length === 1 ? 'is' : 'are'} back${time}`;
 }

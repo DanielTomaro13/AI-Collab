@@ -9,8 +9,8 @@ import {
   type RelayStepConfig,
 } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   LENS_LABELS,
   MODE_LABELS,
   defaultRelaySteps,
@@ -156,7 +156,7 @@ export function ModeSheet({
             >
               <span className="option-card-title">Single Model</span>
               <span className="option-card-desc">
-                Pick {joinNames(available.map((id) => AGENT_META[id].name), 'or')}
+                Pick {joinNames(available.map((id) => agentName(id)), 'or')}
               </span>
             </button>
           </div>
@@ -188,7 +188,7 @@ export function ModeSheet({
                   >
                     <AgentMark agentId={id} />
                     <span className="option-card-text">
-                      <span className="option-card-title">{AGENT_META[id].name}</span>
+                      <span className="option-card-title">{agentName(id)}</span>
                       <span className="option-card-desc">
                         {ready ? 'Ready' : (health?.detail ?? 'Not ready')}
                         {high && ` · ${toPercent(high.utilization ?? 0)}% of ${high.label} used`}
@@ -292,7 +292,7 @@ export function ModeSheet({
                 <option value="auto">Picked for you</option>
                 {available.map((id) => (
                   <option key={id} value={id}>
-                    {AGENT_META[id].name}
+                    {agentName(id)}
                   </option>
                 ))}
               </select>

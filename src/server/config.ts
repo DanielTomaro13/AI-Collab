@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { SafeModelIdSchema, type ProviderId } from '../shared/types.js';
+import { SafeModelIdSchema, type BuiltInId, type ProviderId } from '../shared/types.js';
 import { readCliEnv, type CliEnv } from './adapters/cli-env.js';
 
 export type ConfiguredTransport = 'cli' | 'api' | 'mock';
@@ -58,7 +58,7 @@ export interface AppConfig {
   secretGuardMode: SecretGuardMode;
 
   defaultTransport: ConfiguredTransport;
-  providers: Record<ProviderId, ProviderConfig>;
+  providers: Record<BuiltInId, ProviderConfig>;
   /** Proxy, certificate and sign-in settings that each CLI gets. */
   cliEnv: CliEnv;
 
@@ -411,7 +411,7 @@ export function loadConfig(
 
   const defaultTransport = env.AI_COLLAB_DEFAULT_TRANSPORT;
 
-  const providers: Record<ProviderId, ProviderConfig> = {
+  const providers: Record<BuiltInId, ProviderConfig> = {
     claude: {
       id: 'claude',
       transport: env.CLAUDE_TRANSPORT ?? defaultTransport,

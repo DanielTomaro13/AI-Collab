@@ -1,6 +1,6 @@
 import type { MessageRecord, TeamPlan } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import type { TeamQuestion } from '../../shared/workload.js';
-import { AGENT_META } from '../lib/format.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
 import type { ReviewFinding, TeamReviewView, TeamSectionView } from '../lib/team.js';
 import { AgentMark } from './AgentMark.js';
@@ -89,9 +89,9 @@ export function TeamworkDetails({
                   <span className="teamwork-row-text">
                     <span className="option-card-title">{section.title}</span>
                     <span className="option-card-desc">
-                      {AGENT_META[section.owner].name} · {section.role}
+                      {agentName(section.owner)} · {section.role}
                       {section.takenOverFrom &&
-                        `, taken over from ${AGENT_META[section.takenOverFrom].name}`}
+                        `, taken over from ${agentName(section.takenOverFrom)}`}
                     </span>
                   </span>
                   <span className={`outcome-pill ${section.outcome}`}>
@@ -108,7 +108,7 @@ export function TeamworkDetails({
                   <span className="teamwork-row-text">
                     <span className="option-card-title">{draft.stepRoleLabel ?? 'Draft'}</span>
                     <span className="option-card-desc">
-                      {draft.agentId ? AGENT_META[draft.agentId].name : 'Agent'}
+                      {draft.agentId ? agentName(draft.agentId) : 'Agent'}
                     </span>
                   </span>
                 </div>
@@ -129,7 +129,7 @@ export function TeamworkDetails({
                   <AgentMark agentId={q.from} />
                   <span className="teamwork-row-text">
                     <span className="option-card-title">
-                      {AGENT_META[q.from].name} asked {AGENT_META[q.to].name}
+                      {agentName(q.from)} asked {agentName(q.to)}
                     </span>
                     <span className="option-card-desc">{q.question}</span>
                   </span>
@@ -137,7 +137,7 @@ export function TeamworkDetails({
                 <div className="teamwork-row">
                   <AgentMark agentId={q.to} />
                   <span className="teamwork-row-text">
-                    <span className="option-card-title">{AGENT_META[q.to].name}</span>
+                    <span className="option-card-title">{agentName(q.to)}</span>
                     {q.answer ? (
                       <MarkdownView content={q.answer} onExpand={onExpand} onToast={onToast} />
                     ) : (
@@ -226,7 +226,7 @@ function Drafts({
                 : m.status === 'completed'
                   ? 'draft'
                   : 'unfinished draft';
-            const name = m.agentId ? AGENT_META[m.agentId].name : 'Agent';
+            const name = m.agentId ? agentName(m.agentId) : 'Agent';
             return (
               <button
                 key={m.id}
@@ -282,7 +282,7 @@ function Review({
   onToast: (msg: string) => void;
 }) {
   const { message, critical, gaps, fixes, comments } = review;
-  const name = message.agentId ? AGENT_META[message.agentId].name : 'A reviewer';
+  const name = message.agentId ? agentName(message.agentId) : 'A reviewer';
   const verdict = critical ? 'Serious gap' : critical === false && gaps.length === 0 ? 'No gaps' : null;
 
   return (

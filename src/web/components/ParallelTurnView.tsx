@@ -5,7 +5,8 @@ import type {
   ProviderId,
   RunRecord,
 } from '../../shared/types.js';
-import { AGENT_META, isRunActive, listAvailableAgents, readRunRouteDecision } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { isRunActive, listAvailableAgents, readRunRouteDecision } from '../lib/format.js';
 import { AgentMark } from './AgentMark.js';
 import { TabStrip } from './Choices.js';
 import type { FullscreenContent } from './MarkdownView.js';
@@ -106,7 +107,7 @@ export function ParallelTurnView({
               label: (
                 <>
                   <AgentMark agentId={id} size={20} />
-                  <span>{AGENT_META[id].name}</span>
+                  <span>{agentName(id)}</span>
                 </>
               ),
             })),
@@ -144,7 +145,7 @@ export function ParallelTurnView({
               onClick={() => onAddAgent(run.id, agentId)}
             >
               <AgentMark agentId={agentId} size={20} />
-              + Ask {AGENT_META[agentId].name}
+              + Ask {agentName(agentId)}
             </button>
           ))}
 

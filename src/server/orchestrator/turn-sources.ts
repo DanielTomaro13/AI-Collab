@@ -9,6 +9,7 @@ import {
   type ToolActivity,
 } from '../../shared/access.js';
 import { TURN_MARKS } from '../../shared/file-name.js';
+import { valuesOf } from '../../shared/types.js';
 import { namesLink } from '../adapters/tool-use.js';
 import { plainName } from '../connections/results.js';
 import { redactSecrets, scanForSecrets, type SecretGuardMode } from '../hooks/secret-guard.js';
@@ -23,13 +24,13 @@ export const WEB_AND_ATTACHED_NOTICE =
 
 /** True when text from the project folder can reach a search query, directly or through a teammate. */
 export function mixesWebAndFiles(access: RunAccessSnapshot): boolean {
-  const agents = Object.values(access.agents);
+  const agents = valuesOf(access.agents);
   return agents.some((a) => a.web) && agents.some((a) => a.files || a.text);
 }
 
 /** What the owner should know when words from one place can reach another, directly or through a teammate. */
 export function mixNotice(access: RunAccessSnapshot): string | null {
-  const agents = Object.values(access.agents);
+  const agents = valuesOf(access.agents);
   const services = (access.connections ?? [])
     .filter(({ id }) => agents.some((a) => a.connections?.includes(id)))
     .map(({ name }) => plainName(name));

@@ -5,12 +5,13 @@ import type { ConnectionsOverview } from '../../shared/connections.js';
 import { getLoginCommand } from '../../shared/errors.js';
 import type { ProviderHealth, ProviderId, TransportMode } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import {
   api,
   type PairingOfferResponse,
 } from '../lib/api.js';
 import {
-  AGENT_META,
+  agentMeta,
   formatRelativeTime,
   getProviderChipBadge,
   isSetUp,
@@ -50,6 +51,7 @@ const TRANSPORT_WORDS: Record<TransportMode, string> = {
   'cli-oneshot': 'Your subscription',
   'acp-stdio': 'Your subscription',
   api: 'Paid API',
+  linked: 'Linked by you',
   mock: 'Practice answers',
 };
 
@@ -386,7 +388,7 @@ export function SettingsSheet({
                   <div key={h.provider} className="settings-row">
                     <span className="agent-status-name">
                       <AgentMark agentId={h.provider} />
-                      <strong>{AGENT_META[h.provider].name}</strong>
+                      <strong>{agentName(h.provider)}</strong>
                       <span className="option-card-desc">{TRANSPORT_WORDS[h.transport]}</span>
                     </span>
                     <span className="role-pill">
@@ -405,9 +407,9 @@ export function SettingsSheet({
                   <h4>Not set up</h4>
                   {notSetUp.map((h) => (
                     <div key={h.provider} className="not-set-up-row">
-                      <span>{AGENT_META[h.provider].name}</span>
+                      <span>{agentName(h.provider)}</span>
                       <span className="option-card-desc">
-                        To add it, install <code>{AGENT_META[h.provider].cliName}</code> on the Mac
+                        To add it, install <code>{agentMeta(h.provider).cliName}</code> on the Mac
                         and run <code>{getLoginCommand(h.provider)}</code>.
                       </span>
                     </div>

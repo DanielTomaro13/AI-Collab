@@ -1,17 +1,19 @@
 import { ERROR_CODES } from '../../shared/errors.js';
 import { AGREEMENT_HEADING } from '../../shared/final-answer.js';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
-import type {
-  AdapterEvent,
-  AdapterTurnRequest,
-  CritiqueVerdict,
-  ProviderAdapter,
-  ProviderCapabilities,
-  ProviderHealth,
-  ProviderId,
-  SynthesisVerdict,
-  TeamPlan,
-  TokenUsage,
+import { agentName } from '../../shared/wording.js';
+import {
+  isBuiltIn,
+  type AdapterEvent,
+  type AdapterTurnRequest,
+  type BuiltInId,
+  type CritiqueVerdict,
+  type ProviderAdapter,
+  type ProviderCapabilities,
+  type ProviderHealth,
+  type ProviderId,
+  type SynthesisVerdict,
+  type TeamPlan,
+  type TokenUsage,
 } from '../../shared/types.js';
 import type { UsageWindow } from '../../shared/usage.js';
 import { buildChangeBlocks, isSecondTry, planFiles, reviewFiles, withoutProjectText } from './mock-changes.js';
@@ -44,14 +46,14 @@ export interface MockAdapterOptions extends MockFaultOptions {
   supportsJsonSchema?: boolean;
 }
 
-const DEFAULT_MOCK_MODELS: Record<ProviderId, { fast: string; deep: string }> = {
+const DEFAULT_MOCK_MODELS: Record<BuiltInId, { fast: string; deep: string }> = {
   antigravity: { fast: 'mock-agy-fast', deep: 'mock-agy-deep' },
   claude: { fast: 'mock-claude-fast', deep: 'mock-claude-deep' },
   grok: { fast: 'mock-grok-fast', deep: 'mock-grok-deep' },
   codex: { fast: 'mock-codex-fast', deep: 'mock-codex-deep' },
 };
 
-const DEFAULT_PLAN_USAGE: Record<ProviderId, Record<string, number>> = {
+const DEFAULT_PLAN_USAGE: Record<BuiltInId, Record<string, number>> = {
   antigravity: { five_hour: 0.18, seven_day: 0.35 },
   claude: { five_hour: 0.42, seven_day: 0.61 },
   grok: { seven_day: 0.27 },
@@ -451,7 +453,7 @@ function buildTeamPlanResponse(provider: ProviderId, req: AdapterTurnRequest): s
   };
 
   return [
-    `### Collaborative Plan (${PROVIDER_DISPLAY_NAMES[provider]})`,
+    `### Collaborative Plan (${agentName(provider)})`,
     ``,
     `Split **${topic}** into architecture, implementation, and risk review.`,
     ``,
@@ -467,7 +469,7 @@ function buildTeamNotes(provider: ProviderId, req: AdapterTurnRequest): string[]
   if (!to || !requestSays(req, /\b(?:ask|question) each other\b/i)) return [];
   const asks = provider === 'claude' || provider === 'grok';
   const notes = {
-    decisions: [`${PROVIDER_DISPLAY_NAMES[provider]} keeps every step small enough to undo.`],
+    decisions: [`${agentName(provider)} keeps every step small enough to undo.`],
     assumptions: ['Everything runs on one machine.'],
     ...(asks ? { question: { to, question: 'Which part of yours has to be ready first?' } } : {}),
   };
@@ -477,14 +479,14 @@ function buildTeamNotes(provider: ProviderId, req: AdapterTurnRequest): string[]
 function buildTeamAnswerResponse(provider: ProviderId, req: AdapterTurnRequest): string {
   const ids = [...req.prompt.matchAll(/^(q\d) \(/gm)].map((m) => m[1]);
   return ids
-    .map((id) => `${id}: The plan of ${PROVIDER_DISPLAY_NAMES[provider]} comes first, the rest can follow.`)
+    .map((id) => `${id}: The plan of ${agentName(provider)} comes first, the rest can follow.`)
     .join('\n');
 }
 
 function buildTeamSubtaskResponse(provider: ProviderId, req: AdapterTurnRequest): string {
   const topic = extractTopicSnippet(req.prompt);
   return [
-    `### ${PROVIDER_DISPLAY_NAMES[provider]} subtask`,
+    `### ${agentName(provider)} subtask`,
     ``,
     `Completed the assigned specialist slice for **${topic}**.`,
     `- Scope stayed inside \`<your_subtask>\`.`,
@@ -501,14 +503,14 @@ function buildTeamReviewResponse(provider: ProviderId, req: AdapterTurnRequest):
     patchedSections: [
       {
         section: 'Risk review',
-        patch: `${PROVIDER_DISPLAY_NAMES[provider]}: add an explicit rollback checkpoint before rollout.`,
+        patch: `${agentName(provider)}: add an explicit rollback checkpoint before rollout.`,
       },
     ],
     ...reviewFiles(req),
     confidence: 0.84,
   };
   return [
-    `### Cross-review (${PROVIDER_DISPLAY_NAMES[provider]})`,
+    `### Cross-review (${agentName(provider)})`,
     ``,
     critical
       ? 'Found a critical gap: rollback behavior is unspecified.'
@@ -549,7 +551,7 @@ function buildTeamConvergeResponse(provider: ProviderId, req: AdapterTurnRequest
     },
   };
   return [
-    `### Converged Deliverable (${PROVIDER_DISPLAY_NAMES[provider]})`,
+    `### Converged Deliverable (${agentName(provider)})`,
     ``,
     `Unified answer for **${topic}** using the shared artifact and review patches.`,
     ``,
@@ -603,7 +605,7 @@ function buildDirectResponse(provider: ProviderId, req: AdapterTurnRequest): str
   }
 
   return [
-    `### ${PROVIDER_DISPLAY_NAMES[provider]} Pragmatic Stress-Test`,
+    `### ${agentName(provider)} Pragmatic Stress-Test`,
     ``,
     `Let's pressure-test **${topic}** against real-world failure modes:`,
     ``,
@@ -659,7 +661,7 @@ function buildCritiqueResponse(provider: ProviderId, req: AdapterTurnRequest): s
       top_risk: 'Adding layers that increase latency without measurable reliability gains.',
     };
     prose = [
-      `### Cross-Critique (${PROVIDER_DISPLAY_NAMES[provider]})`,
+      `### Cross-Critique (${agentName(provider)})`,
       ``,
       `- **Pushback on ${firstPeer}:** Solid engineering rigor, though some abstractions can wait until usage proves the need.`,
       `- **Maintained stance:** Keeping the execution path lean with hard timeouts and idempotent retries gives the best reliability-to-complexity ratio.`,
@@ -684,7 +686,7 @@ function buildSynthesisResponse(provider: ProviderId, req: AdapterTurnRequest): 
     consensus: 'majority',
     confidence: 0.87,
     dissent_by: [dissenter],
-    dissent_note: `${PROVIDER_DISPLAY_NAMES[dissenter]} favors an even leaner v1 footprint with fewer intermediate abstractions.`,
+    dissent_note: `${agentName(dissenter)} favors an even leaner v1 footprint with fewer intermediate abstractions.`,
     open_questions: [
       'Confirm target latency and retry thresholds for production traffic.',
       'Decide which optional v2 extensions stay deferred until after initial validation.',
@@ -706,7 +708,7 @@ function buildSynthesisResponse(provider: ProviderId, req: AdapterTurnRequest): 
         },
         {
           id: 'adopt-lean',
-          label: `Adopt ${PROVIDER_DISPLAY_NAMES[dissenter]}'s Leaner Variant`,
+          label: `Adopt ${agentName(dissenter)}'s Leaner Variant`,
           description: 'Trim extra abstractions and optimize purely for speed to first ship.',
           action: 'followup',
           promptText: 'Let us take the leaner variant and list the minimal files needed to ship.',
@@ -746,7 +748,7 @@ function buildSynthesisResponse(provider: ProviderId, req: AdapterTurnRequest): 
     ``,
     `## ${AGREEMENT_HEADING}`,
     `- **Agreed:** strict checks at the boundaries, safe retries, and a small first slice.`,
-    `- **Open:** ${PROVIDER_DISPLAY_NAMES[dissenter]} would leave out the optional parts until v2.`,
+    `- **Open:** ${agentName(dissenter)} would leave out the optional parts until v2.`,
     ``,
     '```ai-collab-verdict',
     JSON.stringify(verdict, null, 2),
@@ -755,7 +757,7 @@ function buildSynthesisResponse(provider: ProviderId, req: AdapterTurnRequest): 
 }
 
 function buildRelayResponse(provider: ProviderId, req: AdapterTurnRequest): string {
-  const name = PROVIDER_DISPLAY_NAMES[provider];
+  const name = agentName(provider);
   const topic = extractTopicSnippet(req.prompt);
 
   return [
@@ -778,7 +780,7 @@ export class MockProviderAdapter implements ProviderAdapter {
 
   constructor(opts: MockAdapterOptions) {
     this.id = opts.id;
-    const models = opts.models ?? DEFAULT_MOCK_MODELS[opts.id];
+    const models = opts.models ?? DEFAULT_MOCK_MODELS[isBuiltIn(opts.id) ? opts.id : 'claude'];
     this.capabilities = {
       supportsImages: opts.supportsImages ?? true,
       supportsJsonSchema: opts.supportsJsonSchema ?? true,
@@ -843,7 +845,7 @@ export class MockProviderAdapter implements ProviderAdapter {
   }
 
   private planUsage(): Array<[key: string, utilization: number, resetsAtMs: number]> {
-    const usage = this.faultOpts.planUsage ?? DEFAULT_PLAN_USAGE[this.id];
+    const usage = this.faultOpts.planUsage ?? (isBuiltIn(this.id) ? DEFAULT_PLAN_USAGE[this.id] : {});
     return Object.entries(usage).map(([key, utilization]) => [key, utilization, nextResetMs(key)]);
   }
 
@@ -949,7 +951,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     const shouldEmitThinking = this.faultOpts.emitThinking ?? req.quality === 'deep';
     let thinking = '';
     if (shouldEmitThinking) {
-      const thought = `Evaluating prompt context and constraints for ${PROVIDER_DISPLAY_NAMES[this.id]} (${req.quality} tier).`;
+      const thought = `Evaluating prompt context and constraints for ${agentName(this.id)} (${req.quality} tier).`;
       const ok = await sleepAbortable(delayMs, req.signal);
       if (!ok) {
         yield {

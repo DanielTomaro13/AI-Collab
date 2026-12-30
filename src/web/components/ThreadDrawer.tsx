@@ -5,8 +5,8 @@ import type {
   ProviderHealth,
   ThreadSummary,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   formatRelativeTime,
   getProviderChipBadge,
   isRunActive,
@@ -310,7 +310,7 @@ export function ThreadDrawer({
                 {filter === 'active'
                   ? 'Nothing is new, running or waiting for you.'
                   : `Start one to ask ${joinNames(
-                      agents.map((id) => AGENT_META[id].name),
+                      agents.map((id) => agentName(id)),
                       'or'
                     )}.`}
               </div>
@@ -321,7 +321,7 @@ export function ThreadDrawer({
                     return (
                       <span key={id} className="readiness-pill">
                         <span className={`chip-status-dot ${badge.statusClass}`} />
-                        <span>{AGENT_META[id].name}</span>
+                        <span>{agentName(id)}</span>
                       </span>
                     );
                   })}

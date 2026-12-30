@@ -1,6 +1,7 @@
 import { memo, type MouseEvent } from 'react';
 import type { ProviderId, RunRecord } from '../../shared/types.js';
-import { AGENT_META, formatClock, type TeamAgentLiveStatus } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { formatClock, type TeamAgentLiveStatus } from '../lib/format.js';
 import {
   barLabel,
   cssVars,
@@ -72,7 +73,7 @@ export function WorkTimeline({
               <span className="team-agent-row-head">
                 <AgentMark agentId={row.agentId} size={24} />
                 <span className="team-agent-row-title">
-                  <span className="agent-name-tag">{AGENT_META[row.agentId].name}</span>
+                  <span className="agent-name-tag">{agentName(row.agentId)}</span>
                   {row.role && <span className="option-card-desc">{row.role}</span>}
                   {inline && sentence}
                 </span>

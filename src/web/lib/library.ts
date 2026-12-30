@@ -2,8 +2,9 @@ import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type LibraryKind, 
 import type { AccessOverview } from '../../shared/access.js';
 import { sayProblem } from '../../shared/library-words.js';
 import type { ProviderId } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { tooFewAgents, workflowProblem, type Cast, type Who, type WorkflowStep } from '../../shared/workflows.js';
-import { AGENT_META, joinNames } from './format.js';
+import { joinNames } from './format.js';
 import { shorten } from './saved-teams.js';
 
 export const KIND_NAMES: Record<LibraryKind, string> = {
@@ -109,13 +110,13 @@ export const describeAmount = (steps: readonly WorkflowStep[], { seats }: Cast):
 export function describeWho(item: LibraryItem, cast: Cast, ready: readonly ProviderId[]): string {
   const { kind, steps, prefer } = item;
   if (steps) return tooFewAgents(item, ready) ?? `${capital(describeCast(steps, cast))}.`;
-  const best = prefer.length > 0 ? ` Best with ${joinNames(prefer.map((id) => AGENT_META[id].name), 'or')}.` : '';
+  const best = prefer.length > 0 ? ` Best with ${joinNames(prefer.map((id) => agentName(id)), 'or')}.` : '';
   return `${kind === 'schedule' ? 'Whoever has room.' : 'Whoever answers here.'}${best}`;
 }
 
 /** Who does a step, by name and each once. */
 function namesFor(step: number, { seats }: Cast): string {
-  const agents = seats.filter((seat) => seat.step === step).map(({ agent }) => AGENT_META[agent].name);
+  const agents = seats.filter((seat) => seat.step === step).map(({ agent }) => agentName(agent));
   return joinNames([...new Set(agents)]);
 }
 
@@ -126,7 +127,7 @@ export function describeCast(steps: readonly WorkflowStep[], cast: Cast): string
   const [first, ...others] = agentsOf(cast);
   if (!first) return '';
   if (others.length === 0 && cast.seats.length > 1) {
-    return `only ${AGENT_META[first].name} is ready, so it does every step, each time fresh`;
+    return `only ${agentName(first)} is ready, so it does every step, each time fresh`;
   }
   return steps.map(({ title }, i) => `${title}: ${namesFor(i + 1, cast)}`).join(' · ');
 }

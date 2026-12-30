@@ -9,7 +9,7 @@ import {
   type TeamSettings,
   type ThreadTeam,
 } from '../../shared/saved-teams.js';
-import { MAX_JOB_CHARS, type ProviderId, type RelayStepConfig } from '../../shared/types.js';
+import { MAX_JOB_CHARS, entriesOf, type RelayStepConfig } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { SavedTeamStore } from '../db/saved-teams.js';
@@ -29,7 +29,7 @@ function guardSteps(steps: RelayStepConfig[], mode: SecretGuardMode): RelayStepC
 
 function guardTeam<T extends TeamSettings>(team: T, mode: SecretGuardMode): T {
   const jobs: TeamJobs = {};
-  for (const [agent, job] of Object.entries(team.jobs)) jobs[agent as ProviderId] = guard(job, mode);
+  for (const [agent, job] of entriesOf(team.jobs)) jobs[agent] = guard(job, mode);
   const name = guard(team.name, mode, MAX_TEAM_NAME_CHARS);
   return { ...team, name, jobs, steps: guardSteps(team.steps, mode) };
 }

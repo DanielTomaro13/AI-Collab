@@ -11,7 +11,7 @@ import {
   type ThreadTeam,
 } from '../../shared/saved-teams.js';
 import {
-  PROVIDER_IDS,
+  inOrder,
   type CouncilConfig,
   type LeftOut,
   type ProviderHealth,
@@ -22,8 +22,8 @@ import {
   type RunRecord,
   type ThreadRecord,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   MODE_LABELS,
   intentToRunMode,
   joinNames,
@@ -117,7 +117,7 @@ export function pickSettings(team: TeamSettings): TeamSettings {
 function fingerprint(team: TeamSettings): string {
   const { agents, jobs, steps, ...rest } = pickSettings(team);
   return JSON.stringify([
-    PROVIDER_IDS.filter((id) => agents.includes(id)).map((id) => [id, jobs[id]?.trim() ?? '']),
+    inOrder(agents).map((id) => [id, jobs[id]?.trim() ?? '']),
     steps.map((step) => [step.agentId, stepText(step).trim()]),
     Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)),
   ]);
@@ -143,7 +143,7 @@ export function isChanged(team: TeamSettings, setup: TeamSetup): boolean {
 
 export function modeName(mode: RunMode, agents: readonly ProviderId[]): string {
   const [only] = agents;
-  return intentOf(mode, agents) === 'single' && only ? AGENT_META[only].name : MODE_LABELS[mode].label;
+  return intentOf(mode, agents) === 'single' && only ? agentName(only) : MODE_LABELS[mode].label;
 }
 
 /** The team in one line: `Relay · Deep · Web`. */
@@ -160,12 +160,12 @@ export function describeTeam(team: TeamSettings, access: AccessOverview | null):
 /** Who does what, in one line: `ChatGPT: writes the text · Claude: checks it`. */
 export function describeWho(team: TeamSettings): string {
   if (team.mode === 'relay') {
-    return team.steps.map((step) => `${AGENT_META[step.agentId].name}: ${stepText(step)}`).join(' → ');
+    return team.steps.map((step) => `${agentName(step.agentId)}: ${stepText(step)}`).join(' → ');
   }
   const jobs = team.agents.flatMap((id) =>
-    team.jobs[id] ? [`${AGENT_META[id].name}: ${team.jobs[id]}`] : [],
+    team.jobs[id] ? [`${agentName(id)}: ${team.jobs[id]}`] : [],
   );
-  return jobs.length > 0 ? jobs.join(' · ') : joinNames(team.agents.map((id) => AGENT_META[id].name));
+  return jobs.length > 0 ? jobs.join(' · ') : joinNames(team.agents.map((id) => agentName(id)));
 }
 
 /**
@@ -188,7 +188,7 @@ export function describeAbsent(
   const others = members.length - absent.length;
   if (others === 0) return `${why}.`;
   const then = others === 1 ? 'the other one works' : 'the others work';
-  return `${why}, so ${then} without ${absent.length === 1 ? AGENT_META[absent[0]!.agent].name : 'them'}.`;
+  return `${why}, so ${then} without ${absent.length === 1 ? agentName(absent[0]!.agent) : 'them'}.`;
 }
 
 /** Shortens a text to about `max` characters, at a space when there is one. */

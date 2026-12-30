@@ -1,5 +1,5 @@
 import type { TurnGateway } from '../../shared/connections.js';
-import type { ProviderId } from '../../shared/types.js';
+import { isBuiltIn, type BuiltInId, type ProviderId } from '../../shared/types.js';
 import type { RunNdjsonProcessOptions } from './process-runner.js';
 import { TOOL_TURN_MAX_STDOUT_BYTES } from './tool-use.js';
 import { isSince, type Version } from './versions.js';
@@ -15,7 +15,7 @@ export const LONGEST_CALL_SECONDS = 3_600;
 export const gatewayUrl = ({ port }: Pick<TurnGateway, 'port'>): string => `http://127.0.0.1:${port}/mcp`;
 
 /** The first version of each program that was seen to follow these settings. */
-const TOOLS_SINCE: Record<ProviderId, Version> = {
+const TOOLS_SINCE: Record<BuiltInId, Version> = {
   claude: [2, 1, 120],
   codex: [0, 180, 0],
   grok: [1, 0, 116],
@@ -24,7 +24,7 @@ const TOOLS_SINCE: Record<ProviderId, Version> = {
 
 /** An older program refuses the settings and gives no answer at all. One of unknown age is not asked to try. */
 export const takesTools = (provider: ProviderId, versionLine: string | undefined): boolean =>
-  isSince(versionLine, TOOLS_SINCE[provider]) === true;
+  isBuiltIn(provider) && isSince(versionLine, TOOLS_SINCE[provider]) === true;
 
 /** The gateway is on this Mac, so a company proxy must not be asked for it. `env` is what the program gets anyway. */
 export function reachesThisMac(env: Readonly<Record<string, string>>): Record<string, string> {

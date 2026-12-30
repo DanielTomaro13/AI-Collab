@@ -1,8 +1,9 @@
 import { useContext, useMemo, useState } from 'react';
 import type { MessageRecord, ProviderId, RunRecord, WorkItemRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import { gotPlace } from '../../shared/workload.js';
-import { AGENT_META, isRunActive } from '../lib/format.js';
+import { isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
 import { waitedMs } from '../lib/tool-calls.js';
@@ -84,7 +85,7 @@ export function WorkStepDetails({
   if (!run || (!step && !part)) {
     return (
       <p className="option-card-desc">
-        {AGENT_META[agentId].name} has not started yet. What it writes will be here.
+        {agentName(agentId)} has not started yet. What it writes will be here.
       </p>
     );
   }
@@ -99,7 +100,7 @@ export function WorkStepDetails({
   return (
     <div className="work-step">
       {choices.length > 1 && (
-        <div className="agent-tabs" role="group" aria-label={`What ${AGENT_META[agentId].name} did`}>
+        <div className="agent-tabs" role="group" aria-label={`What ${agentName(agentId)} did`}>
           {choices.map((choice, i) => {
             const current = choice.id === (step?.id ?? part?.id);
             return (

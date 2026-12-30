@@ -1,12 +1,12 @@
 import { AGREEMENT_HEADING, splitFinalAnswer } from '../../shared/final-answer.js';
 import { PROVIDER_IDS, type CritiqueVerdict, type ProviderId } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import { agentName } from '../../shared/wording.js';
 
 /** A text about the drafts that is shorter than this share of the shortest one does not hold the work. */
 const SHORT_SHARE = 0.6;
 const MIN_BLOCK_LINES = 5;
 
-const AGENT_NAMES = [...new Set([...PROVIDER_IDS, ...PROVIDER_IDS.map((id) => PROVIDER_DISPLAY_NAMES[id])])];
+const AGENT_NAMES = [...new Set([...PROVIDER_IDS, ...PROVIDER_IDS.map((id) => agentName(id))])];
 /** Words for the agents and their drafts. Finished work has no use for them. */
 const TEAM_WORDS = [...AGENT_NAMES, 'proposal_[A-Z]', 'drafts', 'critiques'];
 
@@ -97,7 +97,7 @@ export function withFinishedWork(text: string, from: AnswerMaterial): string {
   const [work, source] =
     start === 'previous'
       ? [splitFinalAnswer(from.previous!).work, 'the work above is from the answer before it']
-      : [start.content.trim(), `the work above is the draft of ${PROVIDER_DISPLAY_NAMES[start.agentId]}, as it was`];
+      : [start.content.trim(), `the work above is the draft of ${agentName(start.agentId)}, as it was`];
   const { work: remarks, agreement } = splitFinalAnswer(text);
   return [
     work,

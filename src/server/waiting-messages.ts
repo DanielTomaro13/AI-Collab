@@ -11,6 +11,7 @@ import {
   type WaitingMessage,
   type WaitsFor,
 } from '../shared/waiting.js';
+import { agentName } from '../shared/wording.js';
 import { snapshotRunAccess } from './access.js';
 import type { AdapterRegistryLike } from './adapters/types.js';
 import { removeAttachmentFiles, saveAttachments } from './attachments.js';
@@ -24,7 +25,6 @@ import type { Logger } from './logger.js';
 import { fileTextLimit } from './orchestrator/attached-files.js';
 import type { OrchestrationEngine } from './orchestrator/engine.js';
 import type { ThreadEventBus } from './orchestrator/event-bus.js';
-import { PROVIDER_DISPLAY_NAMES } from './orchestrator/prompts.js';
 import { guardJobs } from './routes/saved-teams.js';
 import { withCheckedFiles } from './text-files.js';
 
@@ -345,7 +345,7 @@ export class WaitingMessages {
     if (then.changes && !now.changes) return 'The folder is not open for changes any more.';
     for (const agent of askedAgents(message) ?? PROVIDER_IDS) {
       if (mayDoLess(then.agents[agent] ?? {}, now.agents[agent] ?? {})) {
-        return `${PROVIDER_DISPLAY_NAMES[agent]} may do less now than when you wrote this.`;
+        return `${agentName(agent)} may do less now than when you wrote this.`;
       }
     }
     return null;
@@ -358,7 +358,7 @@ export class WaitingMessages {
     const away = new Map<ProviderId, string>();
     for (const agent of new Set([...waiting.agents, ...(asked ?? [])])) {
       const { enabled, authStatus } = await adapters.getHealth(agent, true);
-      const name = PROVIDER_DISPLAY_NAMES[agent];
+      const name = agentName(agent);
       if (authStatus === 'expired') away.set(agent, `${name} is signed out.`);
       else if (!enabled || authStatus === 'missing') away.set(agent, `${name} is not set up on this Mac.`);
     }
@@ -368,7 +368,7 @@ export class WaitingMessages {
     const paid = (asked ?? PROVIDER_IDS).find(
       (id) => this.costsMoney(id, waiting.message) && !waiting.paidAgents.includes(id),
     );
-    return paid ? `${PROVIDER_DISPLAY_NAMES[paid]} would cost money now.` : null;
+    return paid ? `${agentName(paid)} would cost money now.` : null;
   }
 
   private accessNow(choice: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles' | 'connections'>): RunAccessSnapshot {

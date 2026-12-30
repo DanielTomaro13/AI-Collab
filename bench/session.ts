@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { ProviderId } from '../src/shared/types.js';
+import type { BuiltInId, ProviderId } from '../src/shared/types.js';
 import type { BenchIo } from './cli.js';
 import { BenchClient } from './client.js';
 import type { BenchSettingsRecord } from './report.js';
@@ -7,7 +7,7 @@ import { readAvailability, type Availability } from './runner.js';
 import { REPO_DIR, resolveBenchSettings, startBenchServer, type BenchServer } from './server.js';
 
 export interface SessionOptions {
-  providers: ProviderId[];
+  providers: BuiltInId[];
   out: string | null;
   serverDir: string;
   port: number;

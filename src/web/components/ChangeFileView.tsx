@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChangedFile, ChangeSet, DiffRow } from '../../shared/changes.js';
+import { agentName } from '../../shared/wording.js';
 import {
   cutLine,
   describeClash,
@@ -15,7 +16,7 @@ import {
   type RowBlock,
   type Span,
 } from '../lib/changes.js';
-import { AGENT_META, joinNames } from '../lib/format.js';
+import { joinNames } from '../lib/format.js';
 import type { LoadRows } from '../lib/use-changes.js';
 import { formatCount } from '../lib/work.js';
 import { BlockedIcon, CheckIcon, WarningIcon } from './Icons.js';
@@ -139,7 +140,7 @@ export function ChangeFileView({
           .map((by, i) => (
             <p key={i} className="change-said" dir="auto">
               <span>
-                <strong>{AGENT_META[by.agent].name}:</strong> “{by.about.trim()}”
+                <strong>{agentName(by.agent)}:</strong> “{by.about.trim()}”
               </span>
             </p>
           ))}
@@ -147,7 +148,7 @@ export function ChangeFileView({
           <p className="change-said">
             <CheckIcon size={16} />
             <span>
-              Checked by {joinNames(file.checkedBy.map((id) => AGENT_META[id].name), 'and')}, nothing found.
+              Checked by {joinNames(file.checkedBy.map((id) => agentName(id)), 'and')}, nothing found.
             </span>
           </p>
         )}

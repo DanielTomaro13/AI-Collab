@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ProviderIdSchema,
+  type AgentMap,
   type MessageKind,
   type MessageRecord,
   type ProviderId,
@@ -155,8 +156,8 @@ export interface WorkloadOverview {
   /** Every agent the app knows, in their usual order, also those that did nothing. */
   agents: AgentWork[];
   /** Working time per day, oldest first, for days in the server's time zone. Empty for one conversation. */
-  days: Array<{ day: string; workingMs: Partial<Record<ProviderId, number>> }>;
-  shares: Record<ProviderId, WorkShare>;
+  days: Array<{ day: string; workingMs: AgentMap<number> }>;
+  shares: AgentMap<WorkShare>;
 }
 
 /** Body of `PUT /api/workload/share/:provider`. */

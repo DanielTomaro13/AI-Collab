@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeSet } from '../../shared/changes.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import type {
   ActiveRun,
   ActiveStep,
@@ -13,7 +14,7 @@ import type {
 import { api } from '../lib/api.js';
 import { filesPerAgent } from '../lib/changes.js';
 import {
-  AGENT_META,
+  agentMeta,
   formatClock,
   listAvailableAgents,
   listReadyProviders,
@@ -387,7 +388,7 @@ function StepNow({
     <>
       <AgentMark agentId={step.agentId} size={24} />
       <span className="work-run-text">
-        <span className="agent-name-tag">{AGENT_META[step.agentId].name}</span>
+        <span className="agent-name-tag">{agentName(step.agentId)}</span>
         <span className="team-agent-row-step">
           {step.state === 'waiting' ? describeNext(step) : describeDoing(step, run.mode)}
         </span>
@@ -561,7 +562,7 @@ function ShareTheWork({
       </p>
       <ul className="work-share-list">
         {agents.map((id) => {
-          const { name } = AGENT_META[id];
+          const { name } = agentMeta(id);
           const entry = usage?.providers.find((p) => p.provider === id);
           const nearlyFull = highestWarning(usage, id) !== null;
           return (
@@ -586,7 +587,7 @@ function ShareTheWork({
               <SegmentedChoice
                 label={`How much work ${name} gets`}
                 options={SHARE_OPTIONS}
-                value={shares[id]}
+                value={shares[id] ?? 'normal'}
                 onChange={(share) => onChange(id, share)}
               />
             </li>

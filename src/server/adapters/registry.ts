@@ -1,15 +1,17 @@
 import { ERROR_CODES } from '../../shared/errors.js';
 import {
-  PROVIDER_IDS,
+  isBuiltIn,
   type AdapterEvent,
   type AdapterTurnRequest,
+  type AgentMap,
+  type BuiltInId,
   type ProviderAdapter,
   type ProviderCapabilities,
   type ProviderHealth,
   type ProviderId,
   type TransportMode,
 } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import { agentName } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { probeSeatbelt } from '../sandbox/seatbelt.js';
@@ -60,11 +62,11 @@ export interface AdapterRegistryOptions {
   /** Replaces the check whether the macOS sandbox works here (for tests). */
   probeSandbox?: typeof probeSeatbelt;
   /** Optional custom primary adapters (useful for unit/integration tests). */
-  primaryOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
+  primaryOverrides?: AgentMap<ProviderAdapter>;
   /** Optional custom API fallback adapters. */
-  apiFallbackOverrides?: Partial<Record<ProviderId, ProviderAdapter | null>>;
+  apiFallbackOverrides?: AgentMap<ProviderAdapter | null>;
   /** Optional default fault options applied when constructing MockProviderAdapters. */
-  mockOptions?: Partial<Record<ProviderId, MockFaultOptions>>;
+  mockOptions?: AgentMap<MockFaultOptions>;
 }
 
 interface HealthCacheEntry {
@@ -112,8 +114,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
   private readonly circuitBreaker: ProviderCircuitBreaker;
   private readonly healthCacheTtlMs: number;
 
-  private readonly primaryAdapters: Record<ProviderId, ProviderAdapter>;
-  private readonly apiFallbackAdapters: Record<ProviderId, ProviderAdapter | null>;
+  private readonly primaryAdapters: AgentMap<ProviderAdapter>;
+  private readonly apiFallbackAdapters: AgentMap<ProviderAdapter | null>;
   private readonly healthCache = new Map<ProviderId, HealthCacheEntry>();
   /** What each program last answered to `--version`. */
   private readonly versions = new Map<ProviderId, string>();
@@ -174,7 +176,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   private buildPrimaryAdapter(
-    provider: ProviderId,
+    provider: BuiltInId,
     mockOpts?: MockFaultOptions,
   ): ProviderAdapter {
     const providerCfg = this.config.providers[provider];
@@ -214,7 +216,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     }
   }
 
-  private buildApiFallbackAdapter(provider: ProviderId): ProviderAdapter | null {
+  private buildApiFallbackAdapter(provider: BuiltInId): ProviderAdapter | null {
     const providerCfg = this.config.providers[provider];
     if (!providerCfg.apiKey) return null;
 
@@ -231,15 +233,21 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getAdapter(provider: ProviderId): ProviderAdapter {
-    return this.primaryAdapters[provider];
+    const adapter = this.primaryAdapters[provider];
+    if (!adapter) throw new Error(`There is no agent ${provider}.`);
+    return adapter;
+  }
+
+  private hasKey(provider: ProviderId): boolean {
+    return !isBuiltIn(provider) || Boolean(this.config.providers[provider].apiKey);
   }
 
   getApiFallbackAdapter(provider: ProviderId): ProviderAdapter | null {
-    const primary = this.primaryAdapters[provider];
+    const primary = this.getAdapter(provider);
     if (primary.transport === 'api') {
-      return this.config.providers[provider].apiKey ? primary : null;
+      return this.hasKey(provider) ? primary : null;
     }
-    return this.apiFallbackAdapters[provider];
+    return this.apiFallbackAdapters[provider] ?? null;
   }
 
   getSemaphoreStats(): SemaphoreStats {
@@ -251,7 +259,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getCapabilities(provider: ProviderId): ProviderCapabilities {
-    const { capabilities, transport } = this.primaryAdapters[provider];
+    const { capabilities, transport } = this.getAdapter(provider);
     if (transport !== 'cli-oneshot' || capabilities.connections) return capabilities;
     return { ...capabilities, connections: this.canUseTools(provider) ? 'yes' : 'too_old' };
   }
@@ -274,7 +282,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getConfiguredTransport(provider: ProviderId): TransportMode {
-    return this.primaryAdapters[provider].transport;
+    return this.getAdapter(provider).transport;
   }
 
   hasApiFallback(provider: ProviderId): boolean {
@@ -289,7 +297,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     if (!forceRefresh && cached && now - cached.fetchedAt < this.healthCacheTtlMs) {
       base = cached.base;
     } else {
-      base = await this.primaryAdapters[provider].healthCheck();
+      base = await this.getAdapter(provider).healthCheck();
       if (base.cliVersion) this.versions.set(provider, base.cliVersion);
       if (base.transport === 'cli-oneshot' && base.ready) {
         const note = await (this.sandboxNote ??= this.checkSandbox());
@@ -333,17 +341,22 @@ export class AdapterRegistry implements AdapterRegistryLike {
     return 'Runs without the macOS sandbox, which does not work here. `npm run doctor` shows why.';
   }
 
+  /** The four and every linked AI, in the order they were linked. */
+  ids(): ProviderId[] {
+    return Object.keys(this.primaryAdapters) as ProviderId[];
+  }
+
   async getAllHealth(forceRefresh = false): Promise<ProviderHealth[]> {
-    return Promise.all(PROVIDER_IDS.map((provider) => this.getHealth(provider, forceRefresh)));
+    return Promise.all(this.ids().map((provider) => this.getHealth(provider, forceRefresh)));
   }
 
   canAskUsage(provider: ProviderId): boolean {
-    const primary = this.primaryAdapters[provider];
+    const primary = this.getAdapter(provider);
     return primary.readUsage !== undefined || canAskPlan(provider, primary.transport);
   }
 
   async askUsage(provider: ProviderId): Promise<UsageAnswer> {
-    const primary = this.primaryAdapters[provider];
+    const primary = this.getAdapter(provider);
     if (!primary.readUsage) {
       return askPlan(provider, {
         config: this.config,
@@ -377,16 +390,16 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+        message: `There is no API key for ${agentName(provider)}.`,
       };
     }
 
-    const primary = this.primaryAdapters[provider];
-    if (primary.transport === 'api' && !this.config.providers[provider].apiKey) {
+    const primary = this.getAdapter(provider);
+    if (primary.transport === 'api' && !this.hasKey(provider)) {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+        message: `There is no API key for ${agentName(provider)}.`,
       };
     }
 
@@ -402,7 +415,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: status.code ?? ERROR_CODES.CIRCUIT_OPEN,
-        message: status.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
+        message: status.message ?? `${agentName(provider)} is not ready right now.`,
         ...(status.resetsAtMs !== null ? { resetsAtMs: status.resetsAtMs } : {}),
       };
     }
@@ -428,7 +441,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
     const { request, messageId, forceApiFallback, neverPaid, userInitiated, onQueue } = opts;
     const provider = request.provider;
-    const primary = this.primaryAdapters[provider];
+    const primary = this.getAdapter(provider);
     const apiFallback =
       neverPaid || request.planOnly ? null : this.getApiFallbackAdapter(provider);
     const autoApi = this.config.autoApiFallback && !opts.noAutoApi;
@@ -439,7 +452,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: `${PROVIDER_DISPLAY_NAMES[provider]} can only answer over the paid API.`,
+        message: `${agentName(provider)} can only answer over the paid API.`,
         retryable: false,
       };
       return;
@@ -455,7 +468,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.API_KEY_MISSING,
-          message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+          message: `There is no API key for ${agentName(provider)}.`,
           retryable: false,
         };
         return;
@@ -482,7 +495,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
           yield {
             type: 'error',
             code: check.code ?? ERROR_CODES.CIRCUIT_OPEN,
-            message: check.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
+            message: check.message ?? `${agentName(provider)} is not ready right now.`,
             retryable: false,
             ...(check.resetsAtMs !== null ? { resetsAtMs: check.resetsAtMs } : {}),
           };
@@ -508,7 +521,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-          message: `${PROVIDER_DISPLAY_NAMES[provider]} cannot look at pictures.`,
+          message: `${agentName(provider)} cannot look at pictures.`,
           retryable: false,
         };
         return;
@@ -529,7 +542,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       yield {
         type: 'error',
         code: ERROR_CODES.RUN_ABORTED,
-        message: err instanceof Error ? err.message : `Stopped while waiting for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+        message: err instanceof Error ? err.message : `Stopped while waiting for ${agentName(provider)}.`,
         retryable: false,
       };
       return;
@@ -656,7 +669,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   resetCircuit(provider: ProviderId): void {
-    this.circuitBreaker.reset(provider, this.primaryAdapters[provider].transport);
+    this.circuitBreaker.reset(provider, this.getAdapter(provider).transport);
     this.healthCache.delete(provider);
   }
 
@@ -664,8 +677,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const seen = new Set<ProviderAdapter>();
     const toDispose: ProviderAdapter[] = [];
 
-    for (const provider of PROVIDER_IDS) {
-      const p = this.primaryAdapters[provider];
+    for (const provider of this.ids()) {
+      const p = this.getAdapter(provider);
       if (!seen.has(p)) {
         seen.add(p);
         toDispose.push(p);

@@ -8,9 +8,9 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import {
-  AGENT_META,
   isRunActive,
   listReadyProviders,
   parseSynthesisVerdict,
@@ -135,9 +135,9 @@ export function CollaborateTurnView({
   const missing = describeMissing(run, messages, runWorkItems);
 
   const moderatorLabel = convergeMessage?.agentId
-    ? AGENT_META[convergeMessage.agentId]?.name ?? 'Lead'
+    ? agentName(convergeMessage.agentId)
     : run.moderatorAgent
-      ? AGENT_META[run.moderatorAgent]?.name ?? 'Lead'
+      ? agentName(run.moderatorAgent)
       : 'Lead';
 
   if (run.status === 'waiting_steer' && plan && onDecidePlan && onStopRun) {
@@ -299,7 +299,7 @@ export function CollaborateTurnView({
         <MessageCard
           message={unfinishedMerge}
           title="Final merge"
-          roleOverride={`by ${unfinishedMerge.agentId ? AGENT_META[unfinishedMerge.agentId].name : 'Lead'}`}
+          roleOverride={`by ${unfinishedMerge.agentId ? agentName(unfinishedMerge.agentId) : 'Lead'}`}
           providerHealth={
             unfinishedMerge.agentId ? healthMap.get(unfinishedMerge.agentId) : undefined
           }

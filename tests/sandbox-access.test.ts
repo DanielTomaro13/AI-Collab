@@ -10,7 +10,7 @@ import {
   type SeatbeltParams,
 } from '../src/server/sandbox/seatbelt.js';
 import { SECRET_PATH_PATTERNS } from '../src/server/sandbox/secret-files.js';
-import type { ProviderId } from '../src/shared/types.js';
+import type { BuiltInId } from '../src/shared/types.js';
 
 /**
  * `sandbox-exec` exists only on a Mac. These tests read the real profile and apply its rules the
@@ -96,7 +96,7 @@ const USERS = path.join('/', 'Users');
 const HOME = `${USERS}/tester`;
 const REPO = `${HOME}/AI-Collab`;
 const DATA = `${REPO}/data`;
-const WRITE_DIRS: Record<ProviderId, string> = {
+const WRITE_DIRS: Record<BuiltInId, string> = {
   claude: `${DATA}/claude-home`,
   antigravity: `${DATA}/antigravity-home`,
   grok: `${DATA}/grok-home`,
@@ -105,7 +105,7 @@ const WRITE_DIRS: Record<ProviderId, string> = {
 const CLIS = ['claude', 'antigravity', 'grok'] as const;
 const ALL = [...CLIS, 'codex'] as const;
 
-const paramsFor = (provider: ProviderId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string } = {}) =>
+const paramsFor = (provider: BuiltInId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string } = {}) =>
   buildSeatbeltParams({
     provider,
     homeDir: HOME,
@@ -163,13 +163,13 @@ describe('what the macOS sandbox closes for every CLI', () => {
   });
 
   it('gives each CLI its own login and state only', () => {
-    const LOGINS: Array<[string, ProviderId]> = [
+    const LOGINS: Array<[string, BuiltInId]> = [
       [`${HOME}/.claude/.credentials.json`, 'claude'],
       [`${HOME}/.claude.json`, 'claude'],
       [`${HOME}/.codex/auth.json`, 'codex'],
       [`${HOME}/.gemini/antigravity-cli/conversations/x`, 'antigravity'],
       [`${HOME}/.gemini/config/config.json`, 'antigravity'],
-      ...ALL.map((id): [string, ProviderId] => [`${WRITE_DIRS[id]}/auth.json`, id]),
+      ...ALL.map((id): [string, BuiltInId] => [`${WRITE_DIRS[id]}/auth.json`, id]),
     ];
     for (const provider of ALL) {
       const params = paramsFor(provider);

@@ -2,7 +2,7 @@ import type { FileProblem } from './changes.js';
 import type { ConnectionCode } from './connections.js';
 import type { LibraryCode } from './library-words.js';
 import type { ProviderId } from './types.js';
-import { PROVIDER_DISPLAY_NAMES, formatMoment } from './wording.js';
+import { agentName, formatMoment } from './wording.js';
 
 /** The detail of an answer that ended because its project folder was out of reach, not switched off. */
 export const FOLDER_AWAY = 'The project folder cannot be found right now.';
@@ -132,7 +132,7 @@ export function getLoginCommand(provider?: ProviderId): string {
 }
 
 export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: number): string {
-  const name = provider ? PROVIDER_DISPLAY_NAMES[provider] : 'The agent';
+  const name = provider ? agentName(provider) : 'The agent';
 
   switch (code) {
     case ERROR_CODES.CLI_NOT_FOUND:

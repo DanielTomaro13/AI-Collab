@@ -6,9 +6,9 @@ import { AGREEMENT_HEADING, splitFinalAnswer } from '../../shared/final-answer.j
 import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
-  AGENT_META,
   STANCE_WORDS,
   WAITS_FOR_PLACE,
+  agentMeta,
   describeFailure,
   failureDetail,
   formatCostUsd,
@@ -65,7 +65,7 @@ export function MessageCard({
   onToast,
 }: MessageCardProps) {
   const role = useContext(RoleOfRun);
-  const agentMeta = message.agentId ? AGENT_META[message.agentId] : null;
+  const meta = message.agentId ? agentMeta(message.agentId) : null;
   const critique = message.kind === 'critique' ? parseCritiqueVerdict(message.parsedVerdictJson) : null;
   const text = visibleText(message);
   const { work, agreement } = isSynthesis ? splitFinalAnswer(text) : { work: text, agreement: '' };
@@ -90,7 +90,7 @@ export function MessageCard({
 
   const cardClasses = [
     'message-card',
-    agentMeta ? agentMeta.colorClass : '',
+    meta ? meta.colorClass : '',
     isSynthesis ? 'synthesis-card' : '',
   ]
     .filter(Boolean)
@@ -105,7 +105,7 @@ export function MessageCard({
             {title ??
               (isSynthesis
                 ? 'Final answer'
-                : agentMeta?.name ?? 'Assistant')}
+                : meta?.name ?? 'Assistant')}
             {role && message.kind === 'reply' && !title && !isSynthesis && ` as ${role}`}
           </span>
           {(roleOverride || message.stepRoleLabel) && (
@@ -129,7 +129,7 @@ export function MessageCard({
               type="button"
               className="card-action-btn"
               onClick={() => onCancelAgent(message.runId!, message.agentId!)}
-              aria-label={`Stop ${agentMeta?.name ?? 'agent'}`}
+              aria-label={`Stop ${meta?.name ?? 'agent'}`}
             >
               <StopIcon size={13} />
               Stop
@@ -142,7 +142,7 @@ export function MessageCard({
               onClick={() =>
                 onExpand({
                   kind: 'markdown',
-                  title: `${agentMeta?.name ?? 'Assistant'}${
+                  title: `${meta?.name ?? 'Assistant'}${
                     roleOverride || message.stepRoleLabel
                       ? ` · ${roleOverride || message.stepRoleLabel}`
                       : ''
@@ -151,7 +151,7 @@ export function MessageCard({
                   messageId: message.id,
                 })
               }
-              aria-label={`Open ${agentMeta ? `${agentMeta.name}'s answer` : 'the answer'} full size`}
+              aria-label={`Open ${meta ? `${meta.name}'s answer` : 'the answer'} full size`}
               title="Open full size"
             >
               <ExpandIcon />
@@ -235,7 +235,7 @@ export function MessageCard({
         {message.status === 'error' && (
           <div className="error-box" role="alert">
             <span className="error-box-title">
-              {describeFailure(message.errorCode, agentMeta?.name)}
+              {describeFailure(message.errorCode, meta?.name)}
             </span>
             {detail && <span>{detail}</span>}
             <HintText

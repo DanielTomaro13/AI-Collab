@@ -1,7 +1,7 @@
 import { ERROR_CODES } from '../../shared/errors.js';
 import { describeNotReady } from '../../shared/readiness.js';
 import type { LeftOut, RunMode } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import { agentName } from '../../shared/wording.js';
 import type { OnRunCompleteContext } from '../hooks/registry.js';
 
 export const DAY_SECONDS = 24 * 60 * 60;
@@ -44,7 +44,7 @@ function describeEnd(ctx: OnRunCompleteContext): string {
     return ctx.asksQuestions ? 'The team has questions for you' : "Your team's plan is ready to check";
   }
   if (status === 'paused_on_error') {
-    const who = ctx.failedAgent ? PROVIDER_DISPLAY_NAMES[ctx.failedAgent] : 'An agent';
+    const who = ctx.failedAgent ? agentName(ctx.failedAgent) : 'An agent';
     return `${whatStopped(ctx) ?? `${who} could not do its step`}. Choose how to go on.`;
   }
   if (status !== 'completed' && status !== 'completed_degraded') {
@@ -52,7 +52,7 @@ function describeEnd(ctx: OnRunCompleteContext): string {
   }
 
   const [only, another] = selectedAgents;
-  const done = only && !another ? `${PROVIDER_DISPLAY_NAMES[only]} has answered` : DONE[mode];
+  const done = only && !another ? `${agentName(only)} has answered` : DONE[mode];
   if (ctx.consensus === 'split') {
     return ctx.hasPendingDecision ? 'The agents disagree. A decision waits for you.' : 'The agents are done, but they disagree';
   }

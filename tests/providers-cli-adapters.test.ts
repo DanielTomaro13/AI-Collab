@@ -14,6 +14,7 @@ import { ERROR_CODES, getActionHint } from '../src/shared/errors.js';
 import type {
   AdapterEvent,
   AdapterTurnRequest,
+  BuiltInId,
   ProviderId,
 } from '../src/shared/types.js';
 
@@ -55,7 +56,7 @@ interface LogEntry {
   fields: Record<string, unknown>;
 }
 
-type OriginalProvider = Exclude<ProviderId, 'codex'>;
+type OriginalProvider = Exclude<BuiltInId, 'codex'>;
 
 function setup(provider: OriginalProvider, cliBody: string, env: Record<string, string> = {}) {
   const root = makeTempDir();

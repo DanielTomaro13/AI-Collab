@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { PROVIDER_IDS, type ProviderId, type QualityTier } from '../src/shared/types.js';
+import { PROVIDER_IDS, type BuiltInId, type QualityTier } from '../src/shared/types.js';
 import { runLibrary, type LibraryOptions } from './library/run.js';
 import { buildPlan, estimateCalls, type Estimate, type PlannedItem } from './plan.js';
 import { buildComparison, buildReport, type BenchResults } from './report.js';
@@ -52,7 +52,7 @@ answers. It runs on its own, without --modes, --runs, --seed and --limit.
 export interface BenchOptions {
   suites: SuiteId[];
   modes: string[];
-  providers: ProviderId[];
+  providers: BuiltInId[];
   runs: number;
   seed: string;
   limit: number | null;
@@ -159,7 +159,7 @@ export function parseCommand(argv: readonly string[]): Command {
     const foreign = given('modes', 'runs', 'seed', 'limit');
     if (listOf(values.suite).length > 1) throw new Error('The library suite runs on its own.');
     if (foreign.length > 0) throw new Error(`${foreign.join(' and ')} cannot be used with the library suite.`);
-    const one = (name: 'agent' | 'judge'): ProviderId | null =>
+    const one = (name: 'agent' | 'judge'): BuiltInId | null =>
       values[name] === undefined ? null : (choices(name, [values[name]], common.providers)[0] ?? null);
     const options = { ...common, items: listOf(values.item), small: values.small, agent: one('agent'), judge: one('judge') };
     return { kind: 'library', options };

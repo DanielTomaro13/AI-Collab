@@ -5,7 +5,7 @@ import type {
   ProviderId,
   RunRecord,
 } from '../../shared/types.js';
-import { AGENT_META } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
 import { plainDetail } from '../lib/readable.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
@@ -49,7 +49,7 @@ export function RelayTurnView({
             <span className="relay-step-num">{idx + 1}</span>
             <span>
               {msg.stepRoleLabel || `Step ${idx + 1}`}
-              {msg.agentId ? ` · ${AGENT_META[msg.agentId].name}` : ''}
+              {msg.agentId ? ` · ${agentName(msg.agentId)}` : ''}
             </span>
           </div>
           <MessageCard

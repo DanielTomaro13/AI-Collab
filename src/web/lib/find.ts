@@ -1,6 +1,7 @@
 import { findTerms, type SearchHit } from '../../shared/search.js';
 import type { ThreadSummary } from '../../shared/types.js';
-import { AGENT_META, formatDay } from './format.js';
+import { agentName } from '../../shared/wording.js';
+import { formatDay } from './format.js';
 
 /** The message that somebody opened from the search. A new object asks to show it again. */
 export interface FoundMessage {
@@ -49,7 +50,7 @@ export function describeWriter({
   team,
 }: Pick<SearchHit, 'role' | 'kind' | 'agentId' | 'stepRoleLabel' | 'team'>): string {
   if (role === 'user') return kind === 'interjection' ? 'Your note' : team ? `You · ${team}` : 'You';
-  const name = agentId ? AGENT_META[agentId].name : 'Agent';
+  const name = agentId ? agentName(agentId) : 'Agent';
   const what = KIND_WORDS[kind] ?? stepRoleLabel;
   return what ? `${name} · ${what}` : name;
 }

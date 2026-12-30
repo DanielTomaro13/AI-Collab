@@ -4,13 +4,15 @@ import { MAX_TEAM_NAME_CHARS, teamProblem, type TeamSettings } from '../../share
 import {
   COUNCIL_LENSES,
   MAX_JOB_CHARS,
+  isBuiltIn,
+  type BuiltInId,
   type CouncilConfig,
   type CouncilLens,
   type ProviderHealth,
   type ProviderId,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   LENS_LABELS,
   MODE_LABELS,
   defaultRelaySteps,
@@ -32,7 +34,7 @@ const WAYS: ReadonlyArray<{ value: ComposerIntent; label: string; desc: string }
   { value: 'single', label: 'One agent', desc: 'Always the same agent, with the same job' },
 ];
 
-const JOB_HINTS: Record<ProviderId, string> = {
+const JOB_HINTS: Record<BuiltInId, string> = {
   codex: 'For example: writes the text',
   claude: 'For example: checks numbers and sources',
   grok: 'For example: finds the latest news',
@@ -131,8 +133,8 @@ export function TeamEditor({
       className="job-input"
       value={jobs[id] ?? ''}
       maxLength={MAX_JOB_CHARS}
-      placeholder={JOB_HINTS[id]}
-      aria-label={`Job of ${AGENT_META[id].name}`}
+      placeholder={isBuiltIn(id) ? JOB_HINTS[id] : 'Write the first draft'}
+      aria-label={`Job of ${agentName(id)}`}
       onChange={(e) => setJob(id, e.target.value)}
     />
   );
@@ -197,7 +199,7 @@ export function TeamEditor({
               >
                 {shown.map((id) => (
                   <option key={id} value={id}>
-                    {AGENT_META[id].name}
+                    {agentName(id)}
                   </option>
                 ))}
               </select>
@@ -212,7 +214,7 @@ export function TeamEditor({
               return (
                 <div key={id} className="team-member">
                   <SwitchRow
-                    title={AGENT_META[id].name}
+                    title={agentName(id)}
                     icon={<AgentMark agentId={id} />}
                     checked={on}
                     onChange={(join) =>
@@ -277,7 +279,7 @@ export function TeamEditor({
                 <option value="auto">Picked for you</option>
                 {agents.map((id) => (
                   <option key={id} value={id}>
-                    {AGENT_META[id].name}
+                    {agentName(id)}
                   </option>
                 ))}
               </select>

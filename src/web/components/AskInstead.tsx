@@ -1,6 +1,6 @@
 import { describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import { agentName } from '../../shared/wording.js';
 import { listReadyProviders } from '../lib/format.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 
@@ -28,7 +28,7 @@ export function AskInstead({ asked, providers, onAsk, onReconnect }: AskInsteadP
       <div className="turn-followups">
         {ready.map((id) => (
           <button key={id} type="button" className="pill-btn" onClick={() => onAsk(id)}>
-            Ask {PROVIDER_DISPLAY_NAMES[id]}
+            Ask {agentName(id)}
             {ready.length === 1 && ' instead'}
           </button>
         ))}

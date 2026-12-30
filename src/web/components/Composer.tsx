@@ -16,7 +16,6 @@ import {
   TEXT_FILE_ACCEPT,
 } from '../../shared/text-files.js';
 import {
-  AGENT_META,
   composerPillLabel,
   isRunActive,
   joinNames,
@@ -24,6 +23,7 @@ import {
   type ComposerIntent,
 } from '../lib/format.js';
 import { describeNoneReady } from '../../shared/readiness.js';
+import { agentName } from '../../shared/wording.js';
 import { resizeImageFile } from '../lib/image-resize.js';
 import { isPdf } from '../lib/pdf-files.js';
 import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '../lib/pending-pdfs.js';
@@ -115,7 +115,7 @@ function isCoarsePointer(): boolean {
 function askPlaceholder(intent: ComposerIntent, agents: ProviderId[]): string {
   if (intent === 'auto' || intent === 'team' || agents.length === 0) return 'Ask anything…';
   if (agents.length > 2) return `Ask ${agents.length} agents…`;
-  return `Ask ${joinNames(agents.map((id) => AGENT_META[id].name), 'and')}…`;
+  return `Ask ${joinNames(agents.map((id) => agentName(id)), 'and')}…`;
 }
 
 function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string {

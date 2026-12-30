@@ -2,7 +2,7 @@ import { html } from 'hono/html';
 import { TOOL_LIMITS, type ToolRule } from '../../shared/connections.js';
 import { KNOWN_SERVICES, NOT_POSSIBLE, type KnownService } from '../../shared/known-services.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 import { showHidden } from '../changes/lines.js';
 import { agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
 import type { ConnectionRecord, ConnectionTool, JsonObject } from './types.js';
@@ -308,7 +308,7 @@ export function agentsSheet(base: string, { id, name, agents, updatedAt }: Conne
 ${noteBox(note)}
 <form class="form" method="post" action="${base}/c/${id}/agents"><input type="hidden" name="basedOn" value="${updatedAt}">
 <fieldset class="part"><legend class="unseen">Agents</legend>
-${PROVIDER_IDS.map((agent) => html`<label class="tick box"><input type="checkbox" name="agent.${agent}" value="yes" ${agents.includes(agent) ? 'checked' : ''}>${agentMark(agent)}<span>${PROVIDER_DISPLAY_NAMES[agent]}</span></label>`)}</fieldset>
+${PROVIDER_IDS.map((agent) => html`<label class="tick box"><input type="checkbox" name="agent.${agent}" value="yes" ${agents.includes(agent) ? 'checked' : ''}>${agentMark(agent)}<span>${agentName(agent)}</span></label>`)}</fieldset>
 <div class="btns wide"><button class="btn main">${isFirst ? 'Go on' : 'Save'}</button><button class="btn" name="all" value="yes">All four</button></div></form>`,
   };
 }

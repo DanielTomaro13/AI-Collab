@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { getLoginCommand } from '../../shared/errors.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
-import { AGENT_META, isLoginExpired } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { isLoginExpired } from '../lib/format.js';
 
 interface ProviderReconnectProps {
   providers: ProviderHealth[];
@@ -16,10 +17,10 @@ export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectP
     <div key={h.provider} className="settings-row provider-reconnect">
       <span className="option-card-desc">
         {h.transport === 'api' ? (
-          <>{AGENT_META[h.provider].name}: its API key was refused. Check it in .env on your Mac.</>
+          <>{agentName(h.provider)}: its API key was refused. Check it in .env on your Mac.</>
         ) : (
           <>
-            {AGENT_META[h.provider].name}: run <code>{getLoginCommand(h.provider)}</code> on your Mac.
+            {agentName(h.provider)}: run <code>{getLoginCommand(h.provider)}</code> on your Mac.
           </>
         )}
       </span>

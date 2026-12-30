@@ -1,9 +1,8 @@
 import { useRef, useState } from 'react';
 import { allowChangesCommand } from '../../shared/access.js';
 import type { ChangeSet } from '../../shared/changes.js';
-import { formatMoment } from '../../shared/wording.js';
+import { agentName, formatMoment } from '../../shared/wording.js';
 import { describeBlocked, filesPerAgent, isGood, isWaiting } from '../lib/changes.js';
-import { AGENT_META } from '../lib/format.js';
 import { formatCount } from '../lib/work.js';
 import { AgentMark } from './AgentMark.js';
 import { CheckIcon, EditIcon, RetryIcon, WarningIcon } from './Icons.js';
@@ -134,7 +133,7 @@ export function ChangesCard({
                 <li key={agent}>
                   <AgentMark agentId={agent} size={22} />
                   <span>
-                    {AGENT_META[agent].name} {count}
+                    {agentName(agent)} {count}
                   </span>
                 </li>
               ))}
