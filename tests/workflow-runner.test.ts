@@ -355,6 +355,27 @@ describe('what the user does meanwhile', () => {
     expect(t.asked()).toHaveLength(2);
   });
 
+  it('stopping the only one at a step stops the workflow, and of two the other one goes on', async () => {
+    const t = await bootWorkflows();
+    const stopClaude = async (id: string, name: string, title: string) => {
+      const step = t.hold(name);
+      await t.waitFor(() => step.isHeld, title);
+      await t.api(`/api/runs/${t.server.repo.getActiveRun(id)!.id}/stop`, 'POST', { agentId: 'claude' });
+      step.go();
+    };
+    const alone = t.thread().id;
+    t.workflows.begin('w', alone, planOf(WRITE));
+    await stopClaude(alone, 'WRITE', 'the text');
+    expect(await t.until(alone, 'stopped')).toMatchObject({ problem: { code: 'stopped' }, nextAgent: null });
+    expect(t.asked()).toHaveLength(1);
+
+    const together = t.thread().id;
+    t.workflows.begin('w2', together, planOf(READERS));
+    await stopClaude(together, 'READ', 'the readers');
+    const { steps } = await t.until(together, 'done', 'w2');
+    expect(steps[0]!.seats).toMatchObject([{ agent: 'claude', problem: 'stopped' }, { agent: 'grok' }]);
+  });
+
   it('a stop between two parts leaves no answer behind that nobody waits for', async () => {
     const t = await bootWorkflows();
     const { engine } = t.server;

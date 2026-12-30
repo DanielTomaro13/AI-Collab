@@ -32,6 +32,7 @@ const CODE_OF_ERROR: Partial<Record<string, LibraryCode>> = {
   [ERROR_CODES.API_QUOTA_EXCEEDED]: 'limit',
   [ERROR_CODES.CLI_AUTH_EXPIRED]: 'signed_out',
   [ERROR_CODES.API_AUTH_INVALID]: 'signed_out',
+  [ERROR_CODES.RUN_ABORTED]: 'stopped',
 };
 
 /** Why this agent has not answered in a try that is over, or null when it has. */
