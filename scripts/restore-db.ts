@@ -12,7 +12,9 @@ import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import type { LibraryCode } from '../src/shared/library-words.js';
 import { nextTimes, type ProblemFacts, type ScheduledTask } from '../src/shared/schedules.js';
+import { keepAisOff, readAis } from './restored-ais.js';
 import { keepConnectionsLow } from './restored-connections.js';
+import { keepLimitsLow, readLimits } from './restored-limits.js';
 
 /** What was there before an older backup was restored. */
 const SAFETY_COPY = 'pre-restore-';
@@ -98,9 +100,18 @@ function assertUsableBackup(client: DbClient, sourcePath: string): void {
   }
 }
 
+/** A second restore within the same second does not replace the copy of the first one. */
+function freeSafetyPath(backupsDir: string): string {
+  const wish = path.join(backupsDir, `${SAFETY_COPY}${backupTimestamp()}`);
+  for (let n = 1; ; n += 1) {
+    const safetyPath = `${wish}${n === 1 ? '' : `-${n}`}.db`;
+    if (!fs.existsSync(safetyPath)) return safetyPath;
+  }
+}
+
 /** Keeps what is there now, also when it is too damaged to be read. Throws when it cannot be kept. */
 function keepCurrentDatabase(dbPath: string, backupsDir: string): void {
-  const safetyPath = path.join(backupsDir, `${SAFETY_COPY}${backupTimestamp()}.db`);
+  const safetyPath = freeSafetyPath(backupsDir);
   try {
     const live = new DbClient(dbPath, { autoMigrate: false });
     try {
@@ -430,6 +441,8 @@ async function main(): Promise<void> {
       if (hasTable(sourceClient, 'connections')) {
         notes.push(...keepConnectionsLow(sourceClient, config, readConnectionsNow(dbPath, sourcePath), now));
       }
+      const [limitsNow, aisNow] = isTakenBack(sourcePath) ? [null, null] : [askCurrent(dbPath, readLimits), askCurrent(dbPath, readAis)];
+      notes.push(...keepLimitsLow(sourceClient, limitsNow), ...keepAisOff(sourceClient, aisNow));
       keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {
