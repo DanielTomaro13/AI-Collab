@@ -848,15 +848,18 @@ const FeedView = memo(function FeedView({
     observer.observe(el);
     const content = new ResizeObserver(() => {
       if (keepFound()) return;
-      if (holdAnswerRef.current) showAnswerTop();
-      else keepQuestion();
+      if (holdAnswerRef.current) return void showAnswerTop();
+      keepQuestion();
+      // A line with a clock in it can need one line more, without any new text. More than that was opened by the owner.
+      const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (working && toTheEndRef.current && below <= NEAR_END_PX) follow();
     });
     if (contentRef.current) content.observe(contentRef.current);
     return () => {
       observer.disconnect();
       content.disconnect();
     };
-  }, [empty, follow, showAnswerTop, keepFound, keepQuestion]);
+  }, [empty, working, follow, showAnswerTop, keepFound, keepQuestion]);
 
   // The card with changed files comes after everything else in an answer, where it is easy to miss.
   const filesToLookAt = working || !changesOnline

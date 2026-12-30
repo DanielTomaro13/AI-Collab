@@ -275,6 +275,17 @@ test('the question stays on screen until the owner goes down to the newest text'
   // From there on the end is followed.
   await write(40);
   await expect.poll(leftBelow).toBeLessThanOrEqual(2);
+  // Also when a line with a clock in it needs one line more. What the owner opens does not move the page.
+  const grow = (px: number) =>
+    page.locator('.work-note').evaluate((el, height) => {
+      el.style.paddingBottom = `${height}px`;
+    }, px);
+  await grow(13);
+  await expect.poll(leftBelow).toBeLessThanOrEqual(2);
+  await grow(313);
+  await page.waitForTimeout(200);
+  expect(await leftBelow()).toBe(300);
+  await grow(0);
 
   // Scrolling up holds the page still, and says when there is more.
   await feed.evaluate((el) => el.scrollBy(0, -600));
@@ -282,6 +293,30 @@ test('the question stays on screen until the owner goes down to the newest text'
   await emit(page, 'message.delta', { messageId: 'claude', text: 'One more line.' });
   await expect(newText).toBeVisible();
   expect(await leftBelow()).toBeGreaterThan(500);
+});
+
+test('the figures of who did how much do not break their line anew while the clock goes on', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.clock.install();
+  const agents = ['claude', 'grok', 'codex', 'antigravity'] as const;
+  await openFake(
+    page,
+    teamConversation({
+      runs: [fakeRun({ mode: 'parallel', selectedAgents: [...agents] })],
+      messages: [
+        ...teamConversation().messages,
+        ...agents.map((agentId) => fakeMessage({ id: agentId, agentId, status: 'streaming', content: 'Some words.' })),
+      ],
+    }),
+  );
+  const line = page.locator('.work-how-much-toggle');
+  await expect(line).toContainText(/Claude\s\d+\ss/);
+  const heights = new Set<number>();
+  for (let second = 0; second < 12; second += 1) {
+    await page.clock.runFor(1_000);
+    heights.add((await line.boundingBox())!.height);
+  }
+  expect([...heights]).toHaveLength(1);
 });
 
 test('a council never shows the raw verdicts while they are being written', async ({ page }) => {
