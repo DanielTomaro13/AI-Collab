@@ -189,6 +189,7 @@ describe('a phone that may say yes', () => {
   it('is set up with a number that the page shows', async () => {
     await at().press('Let a phone say yes');
     expect(at().title).toBe('May your phone say yes?');
+    expect(at().text).toContain('It can also let a tool run without asking, but only in one conversation.');
     expect(at().text).toContain('Devices that may say yes None yet.');
     const repo = new Repository(mac.db);
     const { id } = repo.createSession({ tokenHash: 'x', deviceLabel: 'My phone', tailscaleLogin: null, expiresAt: Date.now() + 60_000 });
