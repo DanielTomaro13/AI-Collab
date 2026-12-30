@@ -133,7 +133,8 @@ export function ScheduleForm(props: ScheduleFormProps) {
   };
 
   const isChanged = !saved || JSON.stringify(draft) !== JSON.stringify(saved.task);
-  const tryIt = () => act(async () => run({}, isChanged ? await save(state === 'on') : saved));
+  const now = saved && sayState(saved);
+  const tryIt = () => act(async () => run(now?.act?.how ?? {}, isChanged ? await save(state === 'on') : saved));
   const switchOn = () =>
     act(async () => {
       const view = await save(true);
@@ -171,25 +172,17 @@ export function ScheduleForm(props: ScheduleFormProps) {
       }
     }, false);
 
-  const now = saved && sayState(saved);
   return (
     <>
       <div ref={bodyRef} className="sheet-body" inert={saving}>
         {saved && now ? (
           <div className={now.isProblem ? 'schedule-now is-problem' : 'schedule-now'}>
             <p role="status">{now.words}</p>
-            <div className="task-line-buttons">
-              {now.act && (
-                <button type="button" className="btn-secondary" onClick={() => void act(() => run(now.act!.how, saved), false)}>
-                  {now.act.label}
-                </button>
-              )}
-              {state === 'on' && (
-                <button type="button" className="btn-secondary" onClick={() => void pause()}>
-                  Pause
-                </button>
-              )}
-            </div>
+            {state === 'on' && (
+              <button type="button" className="btn-secondary" onClick={() => void pause()}>
+                Pause
+              </button>
+            )}
           </div>
         ) : (
           entry && <p className="schedule-card">{entry.item.card}</p>
@@ -315,7 +308,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
           </p>
         )}
         <button type="button" className="btn-secondary" disabled={saving || missing !== null} onClick={() => void tryIt()}>
-          {state === 'off' ? 'Try it once' : 'Do it now'}
+          {state === 'off' ? 'Try it once' : (now?.act?.label ?? 'Do it now')}
         </button>
         <button type="button" className="btn-primary" disabled={saving || missing !== null} onClick={() => void switchOn()}>
           {saving ? 'One moment…' : state === 'on' ? 'Save' : state === 'paused' ? 'Go on' : 'Switch it on'}

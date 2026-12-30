@@ -8,6 +8,7 @@ import {
   nextTimes,
   questionsEachTime,
   questionsPerMonth,
+  SCHEDULE_LIMITS,
   wallClock,
   type ProblemFacts,
   type ScheduledRun,
@@ -125,7 +126,7 @@ export const sayZone = (at: string, zone: string): string =>
 
 const HOUR_MINUTES = 60;
 const DAY_MINUTES = 24 * HOUR_MINUTES;
-const USEFUL_FOR = [30, 60, 180, 300, 600, DAY_MINUTES, 3 * DAY_MINUTES, 7 * DAY_MINUTES];
+const USEFUL_FOR = [SCHEDULE_LIMITS.usefulMinutes, 60, 180, 300, 600, DAY_MINUTES, 3 * DAY_MINUTES, 7 * DAY_MINUTES];
 
 function sayUseful(minutes: number, at: string): string {
   if (minutes === USEFUL_FOR[0]) return 'Leave it out';

@@ -123,10 +123,6 @@
   margin-left: auto;
 }
 
-.news-card ul {
-  gap: 4px;
-}
-
 .schedule-box {
   display: flex;
   flex-direction: column;
@@ -326,6 +322,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.news-row + .news-row {
+  margin-top: 4px;
 }
 
 .news-row {

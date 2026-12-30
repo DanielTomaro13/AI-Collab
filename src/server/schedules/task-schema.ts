@@ -7,7 +7,6 @@ import { line, MAX_USEFUL_MINUTES, MAX_WISHES, StepSchema, TimeRuleSchema, WishS
 
 /** Far more than fits. Whatever is only too long for a task is refused in words. */
 const MAX_BODY_CHARS = 100_000;
-const MIN_USEFUL_MINUTES = 30;
 
 /** Chosen by the device, so that a request it repeats does not make a second one. */
 export const ScheduleIdSchema = z.string().regex(/^[A-Za-z0-9-]{8,64}$/);
@@ -26,7 +25,7 @@ const TaskSchema: z.ZodType<ScheduledTask> = z.object({
   needs: z.array(WishSchema).max(MAX_WISHES),
   rule: TimeRuleSchema,
   zone: z.string().max(100).refine(isZone, 'Your Mac does not know this time zone. Choose another one.'),
-  usefulMinutes: z.number().int().min(MIN_USEFUL_MINUTES).max(MAX_USEFUL_MINUTES),
+  usefulMinutes: z.number().int().min(SCHEDULE_LIMITS.usefulMinutes).max(MAX_USEFUL_MINUTES),
   tell: z.enum(['always', 'news']),
   remembers: z.number().int().min(0).max(SCHEDULE_LIMITS.remembers),
   who: AgentsSchema,
