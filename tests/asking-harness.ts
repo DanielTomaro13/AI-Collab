@@ -26,6 +26,7 @@ export const QUICK: LinkedLimits = {
   pausesMs: [20, 40],
   longestPauseMs: 1_500,
   tickMs: 20,
+  sleptMs: 10_000,
 };
 
 export interface Told {

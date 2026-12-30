@@ -200,4 +200,18 @@ describe('patience has an end', () => {
     const home = await askUntil(link('ollama'), () => false, () => {}, { limits: { answerMs: 5_000 }, request: { wallTimeoutMs: 300 } });
     expect(home.done?.fullText).toHaveLength(460);
   });
+
+  it.each(['ollama', 'program', 'company'] as const)('but not with a computer that slept in between: %s', async (kind) => {
+    server.pieceMs = 20;
+    // Nothing of this program runs for a while, and all of its clocks ring at once when it goes on.
+    const sleep = () => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_600);
+    const quick = { limits: { sleptMs: 200, answerMs: 1_200 }, request: { stallTimeoutMs: 1_000, wallTimeoutMs: 1_200 } };
+    server.answer = 'The sea is calm today.';
+    const ai = link(kind);
+    const told = await askUntil(ai, isText, sleep, quick);
+    expect([told.error, told.done?.fullText]).toEqual([undefined, server.answer]);
+    // Whoever says nothing afterwards either is not waited for much longer.
+    const silent = await askUntil(ai, isText, () => ((server.pieceMs = 5_000), sleep()), quick);
+    expect(silent.error).toMatchObject({ code: 'CLI_TIMEOUT_STALL' });
+  });
 });
