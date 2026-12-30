@@ -71,9 +71,38 @@ const VERSIONS: Record<ProviderId, string> = {
 
 export interface FakeRun {
   argv: string[];
+  cwd: string;
   env: Record<string, string>;
   stdin: string;
   systemPrompt?: string;
+}
+
+/** Puts a script at `bin` that notes how it was started in `log` and then does what `body` says. */
+export function writeFakeCli(
+  provider: ProviderId,
+  bin: string,
+  log: string,
+  body: string,
+  opts: { side?: string; version?: string } = {},
+): void {
+  fs.writeFileSync(
+    bin,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const argv = process.argv.slice(2);
+if (argv[0] === '--version') { console.log(${JSON.stringify(opts.version ?? VERSIONS[provider])}); process.exit(0); }
+${opts.side ?? SIDE_COMMANDS[provider]}
+const promptFile = argv[argv.indexOf('--system-prompt-file') + 1];
+const run = {
+  argv, cwd: process.cwd(), env: process.env, stdin: fs.readFileSync(0, 'utf8'),
+  ...(argv.includes('--system-prompt-file') ? { systemPrompt: fs.readFileSync(promptFile, 'utf8') } : {}),
+};
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(run) + '\\n');
+${body}
+`,
+    { mode: 0o755 },
+  );
 }
 
 export function setupCli(
@@ -84,23 +113,7 @@ export function setupCli(
   const root = makeTempDir();
   const bin = path.join(root, `${provider}.cjs`);
   const log = path.join(root, 'runs.ndjson');
-  fs.writeFileSync(
-    bin,
-    `#!${process.execPath}
-const fs = require('node:fs');
-const { spawn } = require('node:child_process');
-const argv = process.argv.slice(2);
-if (argv[0] === '--version') { console.log(${JSON.stringify(opts.version ?? VERSIONS[provider])}); process.exit(0); }
-${opts.side ?? SIDE_COMMANDS[provider]}
-const promptFile = argv[argv.indexOf('--system-prompt-file') + 1];
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
-  argv, env: process.env, stdin: fs.readFileSync(0, 'utf8'),
-  ...(argv.includes('--system-prompt-file') ? { systemPrompt: fs.readFileSync(promptFile, 'utf8') } : {}),
-}) + '\\n');
-${body}
-`,
-    { mode: 0o755 },
-  );
+  writeFakeCli(provider, bin, log, body, opts);
   const config = loadConfig(
     {
       AI_COLLAB_DATA_DIR: path.join(root, 'data'),
