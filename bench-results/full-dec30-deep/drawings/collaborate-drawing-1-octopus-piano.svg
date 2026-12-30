@@ -1,0 +1,522 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <title>Octopus playing a grand piano</title>
+  <desc>A cheerful pink cartoon octopus sits behind a black grand piano on a spotlit stage, six tentacles playing the keys while one holds sheet music and gold notes float in the air.</desc>
+
+  <!-- ================= MERGED DEFS (bg, pno, oct, note prefixes) ================= -->
+  <defs>
+    <!-- Background / stage -->
+    <linearGradient id="bg-stage-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2b1d3a"/>
+      <stop offset="100%" stop-color="#4a2f5c"/>
+    </linearGradient>
+    <radialGradient id="bg-spot-grad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffe6b0" stop-opacity="0.30"/>
+      <stop offset="55%" stop-color="#ffd98a" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffd98a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bg-beam-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff3d6" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#fff3d6" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="bg-curtain-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4a1832"/>
+      <stop offset="45%" stop-color="#7a2c52"/>
+      <stop offset="100%" stop-color="#5a1f3e"/>
+    </linearGradient>
+    <linearGradient id="bg-valance-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4a1832"/>
+      <stop offset="100%" stop-color="#6e2748"/>
+    </linearGradient>
+    <linearGradient id="bg-floor-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3d2638"/>
+      <stop offset="100%" stop-color="#1f121c"/>
+    </linearGradient>
+    <radialGradient id="bg-pool-grad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffe6b0" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#ffe6b0" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Piano -->
+    <linearGradient id="pno-lid-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2c2c34"/>
+      <stop offset="55%" stop-color="#18181e"/>
+      <stop offset="100%" stop-color="#0e0e12"/>
+    </linearGradient>
+    <linearGradient id="pno-lid-shine" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="pno-case-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#33333b"/>
+      <stop offset="45%" stop-color="#1b1b21"/>
+      <stop offset="100%" stop-color="#101014"/>
+    </linearGradient>
+    <linearGradient id="pno-rim-side-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#121216"/>
+      <stop offset="35%" stop-color="#2a2a32"/>
+      <stop offset="75%" stop-color="#18181e"/>
+      <stop offset="100%" stop-color="#0e0e12"/>
+    </linearGradient>
+    <linearGradient id="pno-interior-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1a1412"/>
+      <stop offset="65%" stop-color="#2c2018"/>
+      <stop offset="100%" stop-color="#16110e"/>
+    </linearGradient>
+    <linearGradient id="pno-leg-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#141418"/>
+      <stop offset="35%" stop-color="#34343d"/>
+      <stop offset="70%" stop-color="#1b1b21"/>
+      <stop offset="100%" stop-color="#0e0e12"/>
+    </linearGradient>
+    <linearGradient id="pno-rear-leg-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0f0f13"/>
+      <stop offset="40%" stop-color="#25252c"/>
+      <stop offset="100%" stop-color="#0c0c10"/>
+    </linearGradient>
+    <linearGradient id="pno-gold-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f0ca68"/>
+      <stop offset="50%" stop-color="#d4a640"/>
+      <stop offset="100%" stop-color="#9c7420"/>
+    </linearGradient>
+    <linearGradient id="pno-rail-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#303038"/>
+      <stop offset="40%" stop-color="#1b1b21"/>
+      <stop offset="100%" stop-color="#111115"/>
+    </linearGradient>
+    <linearGradient id="pno-white-key-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e8e8df"/>
+      <stop offset="12%" stop-color="#f8f8f0"/>
+      <stop offset="85%" stop-color="#f4f4ec"/>
+      <stop offset="100%" stop-color="#dcdcd0"/>
+    </linearGradient>
+    <linearGradient id="pno-black-key-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#35353c"/>
+      <stop offset="65%" stop-color="#1a1a1a"/>
+      <stop offset="100%" stop-color="#0c0c0e"/>
+    </linearGradient>
+
+    <!-- Octopus -->
+    <radialGradient id="oct-mantle-grad" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#f3889e"/>
+      <stop offset="48%" stop-color="#e0607e"/>
+      <stop offset="100%" stop-color="#a8406a"/>
+    </radialGradient>
+    <radialGradient id="oct-sucker-grad" cx="40%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#fde8ee"/>
+      <stop offset="65%" stop-color="#f7c6d0"/>
+      <stop offset="100%" stop-color="#e8a0b0"/>
+    </radialGradient>
+    <linearGradient id="oct-lid-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e07088"/>
+      <stop offset="100%" stop-color="#c85072"/>
+    </linearGradient>
+    <clipPath id="oct-eye-left-clip">
+      <ellipse cx="352" cy="252" rx="34" ry="30"/>
+    </clipPath>
+    <clipPath id="oct-eye-right-clip">
+      <ellipse cx="448" cy="252" rx="34" ry="30"/>
+    </clipPath>
+    <!-- Tips render only from the keybed edge (y=378) down -->
+    <clipPath id="oct-tips-clip">
+      <rect x="0" y="378" width="800" height="222"/>
+    </clipPath>
+  </defs>
+
+  <!-- ================= 1. BACKGROUND ================= -->
+  <g id="background">
+    <rect x="0" y="0" width="800" height="600" fill="url(#bg-stage-grad)"/>
+    <ellipse cx="400" cy="300" rx="340" ry="290" fill="url(#bg-spot-grad)"/>
+    <path d="M 340,0 L 460,0 L 700,560 L 100,560 Z" fill="url(#bg-beam-grad)"/>
+
+    <!-- Side curtains -->
+    <path d="M 0,0 L 70,0 C 58,120 40,260 52,420 C 58,480 46,530 30,560 L 0,560 Z" fill="url(#bg-curtain-grad)"/>
+    <path d="M 22,0 C 18,160 14,340 18,560 M 46,0 C 38,150 30,330 36,520" fill="none" stroke="#3a1228" stroke-width="2" stroke-opacity="0.6"/>
+    <path d="M 800,0 L 730,0 C 742,120 760,260 748,420 C 742,480 754,530 770,560 L 800,560 Z" fill="url(#bg-curtain-grad)"/>
+    <path d="M 778,0 C 782,160 786,340 782,560 M 754,0 C 762,150 770,330 764,520" fill="none" stroke="#3a1228" stroke-width="2" stroke-opacity="0.6"/>
+
+    <!-- Scalloped valance with gold fringe -->
+    <path d="M 0,0 L 800,0 L 800,30 Q 760,54 720,30 Q 680,54 640,30 Q 600,54 560,30 Q 520,54 480,30 Q 440,54 400,30 Q 360,54 320,30 Q 280,54 240,30 Q 200,54 160,30 Q 120,54 80,30 Q 40,54 0,30 Z" fill="url(#bg-valance-grad)"/>
+    <path d="M 800,30 Q 760,54 720,30 Q 680,54 640,30 Q 600,54 560,30 Q 520,54 480,30 Q 440,54 400,30 Q 360,54 320,30 Q 280,54 240,30 Q 200,54 160,30 Q 120,54 80,30 Q 40,54 0,30" fill="none" stroke="#d4a640" stroke-width="2" stroke-opacity="0.8"/>
+
+    <!-- Stage floor at y=560 -->
+    <rect x="0" y="560" width="800" height="40" fill="url(#bg-floor-grad)"/>
+    <line x1="0" y1="560" x2="800" y2="560" stroke="#6a4a68" stroke-width="1.5"/>
+    <line x1="0" y1="574" x2="800" y2="574" stroke="#2a1824" stroke-width="1"/>
+    <line x1="0" y1="590" x2="800" y2="590" stroke="#2a1824" stroke-width="1"/>
+    <ellipse cx="400" cy="570" rx="300" ry="22" fill="url(#bg-pool-grad)"/>
+    <ellipse cx="400" cy="561" rx="250" ry="7" fill="#000000" fill-opacity="0.4"/>
+  </g>
+
+  <!-- ================= 2. PIANO BACK ================= -->
+  <g id="piano-back">
+    <g id="pno-leg-rear">
+      <path d="M 473 340 L 499 340 L 494 542 L 478 542 Z" fill="url(#pno-rear-leg-grad)"/>
+      <rect x="477" y="537" width="18" height="6" rx="2" fill="url(#pno-gold-grad)"/>
+      <path d="M 480 543 L 492 543 L 490 550 L 482 550 Z" fill="#9c7420"/>
+      <circle cx="486" cy="554" r="6" fill="url(#pno-gold-grad)"/>
+      <circle cx="486" cy="554" r="2.2" fill="#4a3812"/>
+    </g>
+
+    <g id="pno-leg-left">
+      <rect x="174" y="436" width="36" height="22" rx="3" fill="url(#pno-leg-grad)"/>
+      <path d="M 178 458 L 206 458 L 201 540 L 183 540 Z" fill="url(#pno-leg-grad)"/>
+      <rect x="180" y="460" width="24" height="4" rx="1" fill="#2c2c34"/>
+      <rect x="182" y="535" width="20" height="6" rx="2" fill="url(#pno-gold-grad)"/>
+      <path d="M 185 541 L 199 541 L 197 549 L 187 549 Z" fill="#9c7420"/>
+      <circle cx="192" cy="553.5" r="6.5" fill="url(#pno-gold-grad)"/>
+      <circle cx="192" cy="553.5" r="2.5" fill="#4a3812"/>
+    </g>
+
+    <g id="pno-leg-right">
+      <rect x="590" y="436" width="36" height="22" rx="3" fill="url(#pno-leg-grad)"/>
+      <path d="M 594 458 L 622 458 L 617 540 L 599 540 Z" fill="url(#pno-leg-grad)"/>
+      <rect x="596" y="460" width="24" height="4" rx="1" fill="#2c2c34"/>
+      <rect x="598" y="535" width="20" height="6" rx="2" fill="url(#pno-gold-grad)"/>
+      <path d="M 601 541 L 615 541 L 613 549 L 603 549 Z" fill="#9c7420"/>
+      <circle cx="608" cy="553.5" r="6.5" fill="url(#pno-gold-grad)"/>
+      <circle cx="608" cy="553.5" r="2.5" fill="#4a3812"/>
+    </g>
+
+    <g id="pno-pedal-lyre">
+      <path d="M 384 438 L 391 438 L 391 536 L 384 536 Z" fill="url(#pno-leg-grad)"/>
+      <path d="M 409 438 L 416 438 L 416 536 L 409 536 Z" fill="url(#pno-leg-grad)"/>
+      <path d="M 372 438 L 385 480 M 428 438 L 415 480" stroke="#23232a" stroke-width="5" stroke-linecap="round"/>
+      <rect x="376" y="532" width="48" height="14" rx="3" fill="url(#pno-case-grad)"/>
+      <rect x="383" y="544" width="7" height="9" rx="3" fill="url(#pno-gold-grad)"/>
+      <rect x="396.5" y="544" width="7" height="9" rx="3" fill="url(#pno-gold-grad)"/>
+      <rect x="410" y="544" width="7" height="9" rx="3" fill="url(#pno-gold-grad)"/>
+    </g>
+
+    <g id="pno-body">
+      <path d="M 158 342 L 222 212 C 258 184, 385 182, 462 198 C 510 208, 526 254, 558 292 C 585 322, 616 334, 642 342 L 642 420 L 158 420 Z" fill="url(#pno-rim-side-grad)"/>
+      <path d="M 500 220 C 522 246, 540 278, 568 306 C 594 330, 618 338, 638 344 L 638 408 C 612 400, 584 388, 558 362 C 530 334, 512 300, 496 272 Z" fill="#ffffff" fill-opacity="0.05"/>
+      <path d="M 158 342 L 180 342 L 180 420 L 158 420 Z" fill="#222229"/>
+      <path d="M 172 342 L 226 220 C 262 196, 382 194, 456 208 C 500 217, 516 260, 548 296 C 574 324, 602 335, 628 342 L 628 362 L 172 362 Z" fill="url(#pno-interior-grad)"/>
+      <path d="M 176 340 L 228 224 C 264 202, 382 199, 454 213 C 494 221, 512 262, 544 298 C 570 326, 598 336, 622 342" fill="none" stroke="#d4a640" stroke-width="2" stroke-opacity="0.45"/>
+      <path d="M 556 314 L 598 344 M 566 322 L 606 344 M 576 330 L 614 344" stroke="#d4a640" stroke-width="1" stroke-opacity="0.35"/>
+      <path d="M 158 342 L 222 212 C 258 184, 385 182, 462 198 C 510 208, 526 254, 558 292 C 585 322, 616 334, 642 342" fill="none" stroke="#3c3c46" stroke-width="4" stroke-linecap="round"/>
+      <path d="M 160 342 L 640 342 L 640 382 L 160 382 Z" fill="url(#pno-case-grad)"/>
+      <rect x="164" y="346" width="472" height="10" rx="2" fill="#2c2c34"/>
+      <line x1="176" y1="378" x2="624" y2="378" stroke="#d4a640" stroke-width="1.5" stroke-opacity="0.75"/>
+    </g>
+
+    <g id="pno-lid">
+      <path d="M 160 338 L 222 208 C 256 128, 355 74, 488 64 C 570 58, 634 72, 656 104 L 652 114 L 164 342 Z" fill="#32323b"/>
+      <path d="M 162 338 L 224 211 C 258 134, 356 80, 488 70 C 566 64, 628 77, 650 107 L 162 338 Z" fill="url(#pno-lid-grad)"/>
+      <path d="M 224 211 C 258 134, 356 80, 488 70 C 520 68, 550 69, 576 74 L 320 264 L 178 330 Z" fill="url(#pno-lid-shine)"/>
+      <path d="M 162 338 L 650 107" stroke="#454552" stroke-width="3" stroke-linecap="round"/>
+      <rect x="172" y="306" width="8" height="12" rx="1.5" transform="rotate(-64 176 312)" fill="url(#pno-gold-grad)"/>
+      <rect x="202" y="242" width="8" height="12" rx="1.5" transform="rotate(-64 206 248)" fill="url(#pno-gold-grad)"/>
+    </g>
+
+    <g id="pno-prop-stick">
+      <path d="M 614 123 L 632 114 L 634 122 L 616 131 Z" fill="#2c2c34"/>
+      <path d="M 595 335 L 622 122 L 628 123 L 602 336 Z" fill="url(#pno-case-grad)"/>
+      <line x1="598" y1="334" x2="624" y2="123" stroke="#484854" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="598" cy="336" r="5" fill="url(#pno-gold-grad)"/>
+      <circle cx="625" cy="123" r="3.5" fill="url(#pno-gold-grad)"/>
+    </g>
+  </g>
+
+  <!-- ================= 3. OCTOPUS BODY ================= -->
+  <g id="octopus-body">
+    <g id="oct-tentacle-air-left">
+      <path d="M 315,298 C 258,268 198,252 160,278 C 128,298 126,338 162,350 C 194,360 218,338 208,316 C 200,300 176,304 164,318" fill="none" stroke="#a8406a" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 315,298 C 258,268 198,252 160,278 C 128,298 126,338 162,350 C 194,360 218,338 208,316 C 200,300 176,304 164,318" fill="none" stroke="#e0607e" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+      <ellipse cx="288" cy="280" rx="6" ry="4.5" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(-28 288 280)"/>
+      <ellipse cx="238" cy="266" rx="5.8" ry="4.3" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(-12 238 266)"/>
+      <ellipse cx="188" cy="272" rx="5.5" ry="4.1" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(18 188 272)"/>
+      <ellipse cx="148" cy="302" rx="5.2" ry="3.9" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(55 148 302)"/>
+      <ellipse cx="158" cy="336" rx="4.8" ry="3.6" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(10 158 336)"/>
+    </g>
+
+    <g id="oct-tentacle-air-right">
+      <path d="M 485,298 C 542,265 608,248 650,276 C 686,298 684,340 648,354 C 616,366 598,338 614,316 C 626,300 656,294 664,314" fill="none" stroke="#a8406a" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 485,298 C 542,265 608,248 650,276 C 686,298 684,340 648,354 C 616,366 598,338 614,316 C 626,300 656,294 664,314" fill="none" stroke="#e0607e" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+      <ellipse cx="518" cy="280" rx="6" ry="4.5" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(28 518 280)"/>
+      <ellipse cx="572" cy="260" rx="5.8" ry="4.3" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(14 572 260)"/>
+      <ellipse cx="628" cy="264" rx="5.5" ry="4.1" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(-16 628 264)"/>
+      <ellipse cx="668" cy="302" rx="5.2" ry="3.9" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(-55 668 302)"/>
+      <ellipse cx="640" cy="340" rx="4.8" ry="3.6" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.6" transform="rotate(-8 640 340)"/>
+    </g>
+
+    <ellipse id="oct-base-t7" cx="312" cy="300" rx="16" ry="14" fill="#e0607e"/>
+    <ellipse id="oct-base-t8" cx="488" cy="300" rx="16" ry="14" fill="#e0607e"/>
+    <ellipse id="oct-base-t1" cx="332" cy="328" rx="16" ry="13" fill="#e0607e"/>
+    <ellipse id="oct-base-t2" cx="358" cy="334" rx="15" ry="12" fill="#e0607e"/>
+    <ellipse id="oct-base-t3" cx="382" cy="338" rx="14" ry="11" fill="#e0607e"/>
+    <ellipse id="oct-base-t4" cx="418" cy="338" rx="14" ry="11" fill="#e0607e"/>
+    <ellipse id="oct-base-t5" cx="442" cy="334" rx="15" ry="12" fill="#e0607e"/>
+    <ellipse id="oct-base-t6" cx="468" cy="328" rx="16" ry="13" fill="#e0607e"/>
+    <path id="oct-webbing" d="M 328,328 Q 400,358 472,328 Q 400,344 328,328 Z" fill="#c85072" opacity="0.85"/>
+
+    <!-- Six playing tentacles: each continues straight past y=380 along its end direction; the extension is hidden under the keybed -->
+    <g id="oct-tentacle-play-1">
+      <path d="M 336,326 C 292,350 252,368 224,380 L 196,392" fill="none" stroke="#a8406a" stroke-width="21" stroke-linecap="round"/>
+      <path d="M 336,326 C 292,350 252,368 224,380 L 196,392" fill="none" stroke="#e0607e" stroke-width="16.5" stroke-linecap="round"/>
+      <ellipse cx="308" cy="336" rx="5.6" ry="4.2" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(38 308 336)"/>
+      <ellipse cx="276" cy="354" rx="5.3" ry="4" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(32 276 354)"/>
+      <ellipse cx="248" cy="368" rx="5" ry="3.7" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(28 248 368)"/>
+    </g>
+    <g id="oct-tentacle-play-2">
+      <path d="M 358,332 C 328,352 304,368 288,380 L 272,392" fill="none" stroke="#a8406a" stroke-width="20" stroke-linecap="round"/>
+      <path d="M 358,332 C 328,352 304,368 288,380 L 272,392" fill="none" stroke="#e0607e" stroke-width="15.5" stroke-linecap="round"/>
+      <ellipse cx="342" cy="344" rx="5.2" ry="3.9" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(42 342 344)"/>
+      <ellipse cx="318" cy="362" rx="5" ry="3.7" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(38 318 362)"/>
+      <ellipse cx="298" cy="374" rx="4.6" ry="3.4" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(32 298 374)"/>
+    </g>
+    <g id="oct-tentacle-play-3">
+      <path d="M 382,336 C 372,352 364,368 358,380 L 352,392" fill="none" stroke="#a8406a" stroke-width="18" stroke-linecap="round"/>
+      <path d="M 382,336 C 372,352 364,368 358,380 L 352,392" fill="none" stroke="#e0607e" stroke-width="14" stroke-linecap="round"/>
+      <ellipse cx="374" cy="352" rx="4.8" ry="3.6" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(70 374 352)"/>
+      <ellipse cx="365" cy="368" rx="4.4" ry="3.3" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(74 365 368)"/>
+    </g>
+    <g id="oct-tentacle-play-4">
+      <path d="M 418,336 C 428,352 434,368 438,380 L 442,392" fill="none" stroke="#a8406a" stroke-width="18" stroke-linecap="round"/>
+      <path d="M 418,336 C 428,352 434,368 438,380 L 442,392" fill="none" stroke="#e0607e" stroke-width="14" stroke-linecap="round"/>
+      <ellipse cx="426" cy="352" rx="4.8" ry="3.6" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-70 426 352)"/>
+      <ellipse cx="434" cy="368" rx="4.4" ry="3.3" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-74 434 368)"/>
+    </g>
+    <g id="oct-tentacle-play-5">
+      <path d="M 442,332 C 472,352 496,368 512,380 L 528,392" fill="none" stroke="#a8406a" stroke-width="20" stroke-linecap="round"/>
+      <path d="M 442,332 C 472,352 496,368 512,380 L 528,392" fill="none" stroke="#e0607e" stroke-width="15.5" stroke-linecap="round"/>
+      <ellipse cx="458" cy="344" rx="5.2" ry="3.9" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-42 458 344)"/>
+      <ellipse cx="482" cy="362" rx="5" ry="3.7" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-38 482 362)"/>
+      <ellipse cx="502" cy="374" rx="4.6" ry="3.4" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-32 502 374)"/>
+    </g>
+    <g id="oct-tentacle-play-6">
+      <path d="M 464,326 C 510,348 550,366 576,380 L 602,394" fill="none" stroke="#a8406a" stroke-width="21" stroke-linecap="round"/>
+      <path d="M 464,326 C 510,348 550,366 576,380 L 602,394" fill="none" stroke="#e0607e" stroke-width="16.5" stroke-linecap="round"/>
+      <ellipse cx="492" cy="336" rx="5.6" ry="4.2" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-38 492 336)"/>
+      <ellipse cx="524" cy="354" rx="5.3" ry="4" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-32 524 354)"/>
+      <ellipse cx="552" cy="368" rx="5" ry="3.7" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.55" transform="rotate(-28 552 368)"/>
+    </g>
+
+    <!-- Mantle / head -->
+    <path id="oct-mantle" fill="url(#oct-mantle-grad)" stroke="#a8406a" stroke-width="2.2" stroke-linejoin="round"
+          d="M 300,235 C 298,180 322,148 366,148 C 372,124 398,116 424,128 C 450,120 476,142 492,168 C 510,188 512,218 502,252 C 496,294 472,330 400,338 C 328,330 296,288 300,235 Z"/>
+    <ellipse id="oct-mantle-highlight" cx="358" cy="188" rx="38" ry="22" fill="#ffffff" opacity="0.22" transform="rotate(-22 358 188)"/>
+    <ellipse id="oct-mantle-shade" cx="400" cy="326" rx="72" ry="14" fill="#a8406a" opacity="0.28"/>
+
+    <!-- Face -->
+    <ellipse id="oct-blush-left" cx="318" cy="278" rx="18" ry="11" fill="#c8486c" opacity="0.4"/>
+    <ellipse id="oct-blush-right" cx="482" cy="278" rx="18" ry="11" fill="#c8486c" opacity="0.4"/>
+
+    <g id="oct-eye-left">
+      <ellipse cx="352" cy="252" rx="34" ry="30" fill="#ffffff" stroke="#a8406a" stroke-width="1.8"/>
+      <g clip-path="url(#oct-eye-left-clip)">
+        <circle cx="354" cy="260" r="14" fill="#1a1a1a"/>
+        <circle cx="348" cy="253" r="5" fill="#ffffff"/>
+        <circle cx="358" cy="264" r="2.2" fill="#ffffff" opacity="0.55"/>
+      </g>
+      <path id="oct-lid-left" fill="url(#oct-lid-grad)" stroke="#a8406a" stroke-width="1.4" stroke-linejoin="round" d="M 318,250 Q 320,222 352,220 Q 384,222 386,250 Q 352,236 318,250 Z"/>
+      <path d="M 320,249 Q 352,235 384,249" fill="none" stroke="#a8406a" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M 324,268 Q 352,274 380,268" fill="none" stroke="#a8406a" stroke-width="1.2" stroke-linecap="round" opacity="0.45"/>
+    </g>
+    <g id="oct-eye-right">
+      <ellipse cx="448" cy="252" rx="34" ry="30" fill="#ffffff" stroke="#a8406a" stroke-width="1.8"/>
+      <g clip-path="url(#oct-eye-right-clip)">
+        <circle cx="446" cy="260" r="14" fill="#1a1a1a"/>
+        <circle cx="440" cy="253" r="5" fill="#ffffff"/>
+        <circle cx="450" cy="264" r="2.2" fill="#ffffff" opacity="0.55"/>
+      </g>
+      <path id="oct-lid-right" fill="url(#oct-lid-grad)" stroke="#a8406a" stroke-width="1.4" stroke-linejoin="round" d="M 414,250 Q 416,222 448,220 Q 480,222 482,250 Q 448,236 414,250 Z"/>
+      <path d="M 416,249 Q 448,235 480,249" fill="none" stroke="#a8406a" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M 420,268 Q 448,274 476,268" fill="none" stroke="#a8406a" stroke-width="1.2" stroke-linecap="round" opacity="0.45"/>
+    </g>
+
+    <path id="oct-brow-left" d="M 322,214 Q 348,206 378,216" fill="none" stroke="#a8406a" stroke-width="3.2" stroke-linecap="round"/>
+    <path id="oct-brow-right" d="M 422,216 Q 452,206 478,214" fill="none" stroke="#a8406a" stroke-width="3.2" stroke-linecap="round"/>
+
+    <g id="oct-mouth">
+      <path d="M 372,286 Q 400,278 428,286 Q 400,324 372,286 Z" fill="#a8406a"/>
+      <ellipse cx="400" cy="308" rx="11" ry="6.5" fill="#f7c6d0"/>
+      <path d="M 372,286 Q 400,276 428,286" fill="none" stroke="#a8406a" stroke-width="2.4" stroke-linecap="round"/>
+    </g>
+
+    <!-- Tiny sheet of music in the left curl -->
+    <g id="oct-sheet-music" transform="translate(128,262) rotate(-22)">
+      <rect x="0" y="0" width="44" height="54" rx="2.5" fill="#f8f4e8" stroke="#a8406a" stroke-width="1.3"/>
+      <line x1="7" y1="14" x2="38" y2="14" stroke="#1a1a1a" stroke-width="0.55"/>
+      <line x1="7" y1="20" x2="38" y2="20" stroke="#1a1a1a" stroke-width="0.55"/>
+      <line x1="7" y1="26" x2="38" y2="26" stroke="#1a1a1a" stroke-width="0.55"/>
+      <line x1="7" y1="32" x2="38" y2="32" stroke="#1a1a1a" stroke-width="0.55"/>
+      <line x1="7" y1="38" x2="38" y2="38" stroke="#1a1a1a" stroke-width="0.55"/>
+      <path d="M 11,40 C 11,30 17,26 17,18 C 17,12 12,11 11,16 C 10,22 16,24 16,30 C 16,38 9,40 9,32" fill="none" stroke="#1a1a1a" stroke-width="1.15" stroke-linecap="round"/>
+      <ellipse cx="24" cy="32" rx="3.2" ry="2.3" fill="#1a1a1a" transform="rotate(-18 24 32)"/>
+      <line x1="27" y1="31" x2="27" y2="16" stroke="#1a1a1a" stroke-width="1.05"/>
+      <ellipse cx="33" cy="28" rx="3.2" ry="2.3" fill="#1a1a1a" transform="rotate(-18 33 28)"/>
+      <line x1="36" y1="27" x2="36" y2="14" stroke="#1a1a1a" stroke-width="1.05"/>
+      <path d="M 27,16 Q 31,13 36,14" fill="none" stroke="#1a1a1a" stroke-width="1.05"/>
+    </g>
+    <!-- Grip curl over the sheet, widened to sit closer to the air tentacle's 22/17 stroke -->
+    <path id="oct-t7-grip" d="M 182,307 C 170,300 156,306 152,318" fill="none" stroke="#a8406a" stroke-width="18" stroke-linecap="round"/>
+    <path d="M 182,307 C 170,300 156,306 152,318" fill="none" stroke="#e0607e" stroke-width="13.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- ================= 4. PIANO FRONT ================= -->
+  <g id="piano-front">
+    <path d="M 160 374 L 180 374 L 180 420 L 160 420 Z" fill="url(#pno-case-grad)"/>
+    <path d="M 160 374 L 180 374 L 180 378 L 160 378 Z" fill="#3e3e48"/>
+    <path d="M 620 374 L 640 374 L 640 420 L 620 420 Z" fill="url(#pno-case-grad)"/>
+    <path d="M 620 374 L 640 374 L 640 378 L 620 378 Z" fill="#3e3e48"/>
+
+    <rect x="180" y="378" width="440" height="44" fill="#0d0d10"/>
+
+    <!-- 22 white keys, x 180-620, y 380-420 -->
+    <g id="pno-white-keys" stroke="#b6b6ac" stroke-width="1">
+      <rect x="180" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="200" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="220" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="240" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="260" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="280" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="300" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="320" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="340" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="360" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="380" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="400" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="420" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="440" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="460" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="480" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="500" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="520" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="540" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="560" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="580" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+      <rect x="600" y="380" width="20" height="40" rx="1.5" fill="url(#pno-white-key-grad)"/>
+    </g>
+    <rect x="180" y="380" width="440" height="3" fill="#000000" fill-opacity="0.16"/>
+    <rect x="180" y="415" width="440" height="5" fill="#d0d0c4" fill-opacity="0.45"/>
+
+    <!-- 15 black keys, 2-3 grouping -->
+    <g id="pno-black-keys">
+      <rect x="194" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="196" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="214" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="216" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="254" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="256" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="274" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="276" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="294" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="296" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="334" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="336" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="354" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="356" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="394" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="396" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="414" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="416" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="434" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="436" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="474" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="476" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="494" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="496" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="534" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="536" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="554" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="556" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+      <rect x="574" y="380" width="12" height="24" rx="1.5" fill="url(#pno-black-key-grad)"/>
+      <rect x="576" y="381" width="8" height="18" rx="1" fill="#2c2c34"/>
+    </g>
+
+    <!-- Front case rail, y 420-440 -->
+    <g id="pno-front-rail">
+      <path d="M 160 420 L 640 420 L 640 437 Q 640 440 637 440 L 163 440 Q 160 440 160 437 Z" fill="url(#pno-rail-grad)"/>
+      <line x1="160" y1="420.5" x2="640" y2="420.5" stroke="#42424d" stroke-width="1"/>
+      <line x1="164" y1="436.5" x2="636" y2="436.5" stroke="#d4a640" stroke-width="1" stroke-opacity="0.65"/>
+      <path d="M 388 430 Q 400 425 412 430 Q 400 435 388 430 Z" fill="url(#pno-gold-grad)"/>
+    </g>
+  </g>
+
+  <!-- ================= 5. OCTOPUS TIPS ON THE KEYS ================= -->
+  <!-- Each tip enters along its body tentacle's end direction through the same crossing point at y=378, then curls onto its pad; the lead-in above y=378 is clipped -->
+  <g id="octopus-tips" clip-path="url(#oct-tips-clip)">
+    <g id="oct-tip-shadows" fill="#000000" fill-opacity="0.22">
+      <ellipse cx="222" cy="403" rx="12" ry="4"/>
+      <ellipse cx="292" cy="408" rx="12" ry="4"/>
+      <ellipse cx="362" cy="400" rx="11" ry="4"/>
+      <ellipse cx="442" cy="406" rx="11" ry="4"/>
+      <ellipse cx="512" cy="401" rx="12" ry="4"/>
+      <ellipse cx="582" cy="408" rx="12" ry="4"/>
+    </g>
+    <g id="oct-tip-1">
+      <path d="M 256.3,366.2 L 228.7,378 Q 215.8,383.5 220,395" fill="none" stroke="#a8406a" stroke-width="21" stroke-linecap="round"/>
+      <path d="M 256.3,366.2 L 228.7,378 Q 215.8,383.5 220,395" fill="none" stroke="#e0607e" stroke-width="16.5" stroke-linecap="round"/>
+      <ellipse cx="220" cy="395" rx="12" ry="7.5" fill="#e0607e" stroke="#a8406a" stroke-width="1.3" transform="rotate(-22 220 395)"/>
+      <ellipse cx="216" cy="388" rx="4.2" ry="3.1" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5" transform="rotate(18 216 388)"/>
+      <ellipse cx="221" cy="393" rx="3.6" ry="2.7" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5"/>
+    </g>
+    <g id="oct-tip-2">
+      <path d="M 314.7,360 L 290.7,378 Q 279.5,386.4 290,400" fill="none" stroke="#a8406a" stroke-width="20" stroke-linecap="round"/>
+      <path d="M 314.7,360 L 290.7,378 Q 279.5,386.4 290,400" fill="none" stroke="#e0607e" stroke-width="15.5" stroke-linecap="round"/>
+      <ellipse cx="290" cy="400" rx="11.5" ry="7.2" fill="#e0607e" stroke="#a8406a" stroke-width="1.3" transform="rotate(-12 290 400)"/>
+      <ellipse cx="284" cy="390" rx="4" ry="3" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5" transform="rotate(22 284 390)"/>
+      <ellipse cx="289" cy="398" rx="3.4" ry="2.6" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5"/>
+    </g>
+    <g id="oct-tip-3">
+      <path d="M 367.9,360.1 L 359,378 Q 354.5,386.9 360,392" fill="none" stroke="#a8406a" stroke-width="18" stroke-linecap="round"/>
+      <path d="M 367.9,360.1 L 359,378 Q 354.5,386.9 360,392" fill="none" stroke="#e0607e" stroke-width="14" stroke-linecap="round"/>
+      <ellipse cx="360" cy="392" rx="10.5" ry="6.8" fill="#e0607e" stroke="#a8406a" stroke-width="1.3" transform="rotate(8 360 392)"/>
+      <ellipse cx="354" cy="386" rx="3.8" ry="2.8" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5" transform="rotate(30 354 386)"/>
+      <ellipse cx="360" cy="391" rx="3.2" ry="2.4" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5"/>
+    </g>
+    <g id="oct-tip-4">
+      <path d="M 431,359 L 437.3,378 Q 440.5,387.5 440,398" fill="none" stroke="#a8406a" stroke-width="18" stroke-linecap="round"/>
+      <path d="M 431,359 L 437.3,378 Q 440.5,387.5 440,398" fill="none" stroke="#e0607e" stroke-width="14" stroke-linecap="round"/>
+      <ellipse cx="440" cy="398" rx="10.5" ry="6.8" fill="#e0607e" stroke="#a8406a" stroke-width="1.3" transform="rotate(-8 440 398)"/>
+      <ellipse cx="441" cy="390" rx="3.8" ry="2.8" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5" transform="rotate(-24 441 390)"/>
+      <ellipse cx="440" cy="397" rx="3.2" ry="2.4" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5"/>
+    </g>
+    <g id="oct-tip-5">
+      <path d="M 485.3,360 L 509.3,378 Q 520.5,386.4 510,393" fill="none" stroke="#a8406a" stroke-width="20" stroke-linecap="round"/>
+      <path d="M 485.3,360 L 509.3,378 Q 520.5,386.4 510,393" fill="none" stroke="#e0607e" stroke-width="15.5" stroke-linecap="round"/>
+      <ellipse cx="510" cy="393" rx="11.5" ry="7.2" fill="#e0607e" stroke="#a8406a" stroke-width="1.3" transform="rotate(14 510 393)"/>
+      <ellipse cx="516" cy="386" rx="4" ry="3" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5" transform="rotate(-20 516 386)"/>
+      <ellipse cx="511" cy="392" rx="3.4" ry="2.6" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5"/>
+    </g>
+    <g id="oct-tip-6">
+      <path d="M 545.9,363.8 L 572.3,378 Q 584.6,384.6 580,400" fill="none" stroke="#a8406a" stroke-width="21" stroke-linecap="round"/>
+      <path d="M 545.9,363.8 L 572.3,378 Q 584.6,384.6 580,400" fill="none" stroke="#e0607e" stroke-width="16.5" stroke-linecap="round"/>
+      <ellipse cx="580" cy="400" rx="12" ry="7.5" fill="#e0607e" stroke="#a8406a" stroke-width="1.3" transform="rotate(22 580 400)"/>
+      <ellipse cx="584" cy="390" rx="4.2" ry="3.1" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5" transform="rotate(-18 584 390)"/>
+      <ellipse cx="580" cy="398" rx="3.6" ry="2.7" fill="url(#oct-sucker-grad)" stroke="#c86880" stroke-width="0.5"/>
+    </g>
+  </g>
+
+  <!-- ================= 6. FLOATING MUSIC NOTES ================= -->
+  <g id="notes" fill="#d4a640">
+    <g id="note-1" transform="rotate(-12 100 180)">
+      <ellipse cx="100" cy="196" rx="9" ry="6.5" transform="rotate(-20 100 196)"/>
+      <rect x="106.2" y="156" width="2.6" height="38"/>
+      <path d="M 108.8,156 C 112,164 122,168 118,182 C 118,174 114,168 108.8,164 Z"/>
+    </g>
+    <g id="note-2" transform="rotate(10 176 104)" opacity="0.8">
+      <ellipse cx="176" cy="118" rx="7.5" ry="5.4" transform="rotate(-20 176 118)"/>
+      <rect x="181" y="86" width="2.2" height="31"/>
+    </g>
+    <g id="note-3" transform="rotate(8 700 190)">
+      <ellipse cx="684" cy="214" rx="9" ry="6.5" transform="rotate(-20 684 214)"/>
+      <ellipse cx="716" cy="200" rx="9" ry="6.5" transform="rotate(-20 716 200)"/>
+      <rect x="690.2" y="174" width="2.6" height="38"/>
+      <rect x="722.2" y="160" width="2.6" height="38"/>
+      <path d="M 690.2,174 L 724.8,160 L 724.8,167 L 690.2,181 Z"/>
+    </g>
+    <g id="note-4" transform="rotate(14 700 96)" opacity="0.7">
+      <ellipse cx="700" cy="108" rx="7" ry="5" transform="rotate(-20 700 108)"/>
+      <rect x="705" y="78" width="2.2" height="28"/>
+      <path d="M 707.2,78 C 710,84 718,88 715,99 C 715,93 711,88 707.2,85 Z"/>
+    </g>
+    <g id="note-sparkles" opacity="0.85">
+      <path d="M 252,112 Q 252,118 258,118 Q 252,118 252,124 Q 252,118 246,118 Q 252,118 252,112 Z"/>
+      <path d="M 648,184 Q 648,190 654,190 Q 648,190 648,196 Q 648,190 642,190 Q 648,190 648,184 Z"/>
+      <path d="M 118,136 Q 118,141 123,141 Q 118,141 118,146 Q 118,141 113,141 Q 118,141 118,136 Z"/>
+    </g>
+  </g>
+</svg>

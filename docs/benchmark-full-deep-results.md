@@ -10,8 +10,8 @@ This run covered every task of all three suites: 297 tasks, which gave 375 resul
 
 - **Auto did best overall.** It passed all 32 exam questions, all 22 teamwork tasks, and all 3 drawings. On the exam and the drawings, Auto sent every task to Claude (Opus).
 - **The exam was close.** Antigravity alone passed 30/30 of the questions it answered, Claude alone 29/32, and Grok alone 29/31. The report says there is no clear difference, because all the 95% intervals overlap.
-- **Work It Out (Council) was the weak spot.** It passed 30/30 of the exam questions it answered, but none of its 3 drawings: each final reply reviewed the drafts and recommended one, but did not include the SVG itself. It also missed 3 of its 8 teamwork tasks.
-- **Work Together (Collaborate) passed every task it finished** (drawings 2/2, exam 30/31, teamwork 6/6). Its third drawing timed out after 900 seconds. It was the slowest mode.
+- **Work It Out (Council) scored low because of its synthesis prompt and a handoff grader interaction, not because the agents failed to solve the tasks.** It passed 30/30 of the exam questions it answered, but scored 0/3 on drawings and 5/8 on teamwork. In all three drawings and one recall task, the agents produced valid drafts in Round 1, but the Council synthesis prompt (`BASE_COUNCIL_SYNTHESIS_PROMPT`) only asks the Moderator for Consensus, Key Disagreements, and a Recommended Action, never for the finished artifact itself. On both handoff tasks, the Moderator recommended one valid Part 1 + Part 2 draft, but its Consensus comparison table listed all three agents' candidate codes, which tripped the whole-body code check in `gradeHandoff`. See [Why Work It Out scored low](#why-work-it-out-scored-low) below.
+- **Work Together (Collaborate) passed every task it finished** (drawings 2/2, exam 30/31, teamwork 6/6). Its third drawing (octopus playing a piano) timed out at the default 900 s limit in the full run; on a follow-up rerun of the drawing suite with a 1,800 s timeout, it passed 3/3, finishing the octopus drawing in 1,058.6 s (valid SVG, 266 shapes). It was the slowest mode.
 
 Some limits:
 
@@ -88,7 +88,15 @@ Auto sent each drawing to Claude (Opus). Work It Out produced no drawing files. 
 | hedgehog-kite | Work It Out | No complete `<svg>` in the reply |
 | octopus-piano | Work It Out | No complete `<svg>` in the reply |
 
-Not counted: 1 x Work Together, error `BENCH_TIMEOUT`, no result within 900 seconds (octopus playing a piano).
+Not counted in the original run: 1 x Work Together, error `BENCH_TIMEOUT`, no result within 900 seconds (octopus playing a piano; 11 model messages were already in flight when the 900 s timer aborted the run).
+
+**Rerun (1,800 s timeout):** Re-running Work Together on the drawing suite with the same providers, Deep tier, seed `full-dec30`, and `--timeout 1800` (`npm run bench -- --suite pelican --modes collaborate --providers claude,antigravity,grok --quality deep --seed full-dec30 --concurrency 2 --timeout 1800 --yes`, 2026-12-30T06:07:46.894Z to 2026-12-30T06:31:45.286Z / 5:07 PM to 5:31 PM AEDT) passed **3/3 (100%)** with median time **546.2 s** and 8.0 model messages per task:
+
+- `drawing-1-pelican-bicycle`: pass, Valid SVG, 97 shapes, 546.2 s, 8 model messages
+- `drawing-1-hedgehog-kite`: pass, Valid SVG, 101 shapes, 375.7 s, 8 model messages
+- `drawing-1-octopus-piano`: pass, Valid SVG, 266 shapes, 1,058.6 s (17 m 39 s), 8 model messages ([SVG file](../bench-results/full-dec30-deep/drawings/collaborate-drawing-1-octopus-piano.svg))
+
+The rerun report and raw JSON are saved alongside the original run in [`rerun-collaborate-drawings-report.md`](../bench-results/full-dec30-deep/rerun-collaborate-drawings-report.md) and [`rerun-collaborate-drawings-results.json`](../bench-results/full-dec30-deep/rerun-collaborate-drawings-results.json).
 
 ## Exam
 
@@ -193,6 +201,15 @@ Not passed:
 | teamwork-1-recall-2 | Work It Out | register of mountain huts | The first reply did not contain the register it was asked for |
 | teamwork-1-handoff-2 | Work It Out | name and announce a night market | The parts use different codes: ML4829, NM4827, LX4827 |
 
+## Why Work It Out scored low
+
+Inspection of the stored synthesis replies and the orchestrator/benchmark code shows that Work It Out's 0/3 drawing score and 5/8 teamwork score were not caused by agents failing to solve the prompts:
+
+1. **Missing deliverables on all 3 drawings and `teamwork-1-recall-2` (prompt design issue).** In Round 1 all three agents produced full SVGs (for the drawings) and valid 60-line registers (for `teamwork-1-recall-2`), and cross-critiqued them in Round 2. In the final synthesis step (`src/server/orchestrator/engine.ts:3480-3504`), `BASE_COUNCIL_SYNTHESIS_PROMPT` (`src/server/orchestrator/prompts.ts:88-92`) instructs the Moderator only to write a Markdown synthesis with *(1) Consensus*, *(2) Key Disagreements*, and *(3) Recommended Action* — unlike Work Together's convergence prompt (`prompts.ts:193`), it never asks the Moderator to emit the finished deliverable itself. The benchmark's `readTurn()` (`bench/conversation.ts:114-116`) grades the final `synthesis` message, which recommended a peer's draft without including the `<svg>` block or the 60-line register.
+2. **False failures on `teamwork-1-handoff-1` and `teamwork-1-handoff-2` (prompt + grader interaction).** In both handoff tasks, the Moderator did include a single, internally consistent Part 1, Part 2, and `ANSWER:` line (`Velmendra / VR1847` and `LUMIVORA / LX4827`) under Recommended Action. However, its Consensus section also included a comparison table listing all three agents' candidate codes (`VR1847, KT4827, FX4829` and `ML4829, NM4827, LX4827`). Because `gradeHandoff()` (`bench/teamwork.ts:174`) scans the entire reply body for `/[A-Z]{2}\d{4}/g`, the comparison table tripped the multi-code failure check.
+
+Fixing this requires updating `BASE_COUNCIL_SYNTHESIS_PROMPT` to require including the complete deliverable when the user asks for an artifact, and scoping `gradeHandoff()`'s code scan to the Part 1 and Part 2 sections. The original scores are kept as-is until those code changes are made.
+
 ## Errors (not counted)
 
 10 results were errors. They are not counted as wrong answers, so they are left out of the pass rates above.
@@ -205,7 +222,7 @@ Not passed:
 | Work Together | 1 | `TEAM_INCOMPLETE`: Antigravity was stopped because it sent nothing for 2 minutes (exam-1-30-code-l3) |
 | Grok alone | 1 | `CLI_EXIT_NONZERO`: Grok stopped the turn because the model got stuck in a repeating response pattern (exam-1-30-code-l3) |
 | Side by side: Grok | 1 | `CLI_EXIT_NONZERO`: same looping stop (exam-1-30-code-l3) |
-| Work Together | 1 | `BENCH_TIMEOUT`: no result within 900 seconds (drawing-1-octopus-piano) |
+| Work Together | 1 | `BENCH_TIMEOUT`: no result within 900 seconds (drawing-1-octopus-piano); passed in 1,058.6 s (266 shapes) on 1,800 s rerun |
 
 Seven of the ten are on two hard level 3 code questions, exam-1-14 and exam-1-30. Because those questions dropped out for Antigravity, its exam score of 30/30 is over the 30 questions it answered, not all 32.
 
