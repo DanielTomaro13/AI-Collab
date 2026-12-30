@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
+import type { TurnText } from '../src/shared/library.js';
 import { readRunLinked, type MessageStage } from '../src/shared/linked.js';
+import type { RunExtras } from '../src/shared/run-extras.js';
 import type { AdapterEvent, AdapterTurnRequest, LinkedId, ProviderId, RunMode } from '../src/shared/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { tokensOf } from '../src/server/linked/fit.js';
@@ -64,6 +66,26 @@ describe('the prompt', () => {
     expect(alone[0]![1]).toContain('Question 3');
     expect(alone[0]![1]).not.toContain('Question 0');
     expect(await promptsWith(['claude', 'grok', TINY.id!])).toEqual(alone);
+  });
+
+  it('of a final answer that Antigravity may take over gives nothing of its room to a text of a linked AI', async () => {
+    const t = await bootEngine({ linked: [EIGHT], env: { CONTEXT_BUDGET_TOKENS: '60000' } });
+    const { adapters } = t.server;
+    const configured = adapters.getConfiguredTransport.bind(adapters);
+    // Its prompt has to fit into one command.
+    adapters.getConfiguredTransport = (id) => (id === 'antigravity' ? 'cli-oneshot' : configured(id));
+    t.h.script = ({ phase }) => (phase === 'synthesis' ? undefined : '\u20ac'.repeat(30_000));
+    const promptWith = async (texts: TurnText[]) => {
+      const run = await t.start(t.thread().id, 'council', {
+        selectedAgents: ['claude', 'antigravity', EIGHT.id!],
+        councilConfig: { anonymizePeers: false },
+        extras: { texts },
+      });
+      expect((await t.finish(run.id)).status).toBe('completed');
+      return plain(t.of('synthesis').at(-1)!.prompt);
+    };
+    const usual = await promptWith([]);
+    expect(await promptWith([{ kind: 'skill', name: 'Long', short: 'Short', text: 'SKILL '.repeat(900), only: EIGHT.id! }])).toBe(usual);
   });
 
   it.each([
@@ -133,8 +155,7 @@ describe('the prompt', () => {
     const run = await ask(t, thread.id, 'parallel', [id], 'LAST_QUESTION');
     // Its server is asked again four times, and at last with the question by itself.
     expect(sizes).toHaveLength(5);
-    sizes.slice(1).forEach((size, i) => expect(size).toBeLessThan(sizes[i]!));
-    expect(sizes[2]).toBeLessThan(sizes[0]! * 0.75 * 0.75 + 1);
+    sizes.slice(1).forEach((size, i) => expect(size).toBeLessThan(sizes[i]! * 0.75 + 1));
     expect(last).toBe('<current_prompt>\nLAST_QUESTION\n</current_prompt>');
     expect(t.messages(run.id, 'reply')[0]).toMatchObject({ status: 'error', errorDetail: 'This is too long for Eight.' });
     expect(readRunLinked(run)[id]?.missed?.sort()).toEqual(['notes', 'older']);
@@ -143,7 +164,7 @@ describe('the prompt', () => {
   it('keeps something of the texts it is about, however often it is built again', async () => {
     const t = await bootEngine({ linked: [EIGHT, STUDY], onlyLinked: true });
     const id = EIGHT.id as LinkedId;
-    t.h.script = () => `ANSWER ${'word, '.repeat(700)}`;
+    t.h.script = () => `ANSWER ${'word, '.repeat(3000)}`;
     const sizes: number[] = [];
     answerWith(t, id, async function* (req): AsyncGenerator<AdapterEvent> {
       for (let next: { prompt: string } | null = req; next && sizes.length < 5; next = req.shorter!(1e6)) {
@@ -154,7 +175,36 @@ describe('the prompt', () => {
     });
     await ask(t, t.thread().id, 'relay', [STUDY.id!, id]);
     expect(sizes).toHaveLength(5);
-    sizes.slice(1).forEach((size, i) => expect(size).toBeGreaterThan(sizes[i]! / 2));
+    for (const [i, size] of sizes.slice(1).entries()) {
+      expect(size).toBeGreaterThan(sizes[i]! / 2);
+      expect(size).toBeLessThan(sizes[i]! * 0.8);
+    }
+  });
+
+  it('is not built again when a hook has written it, for that would undo it', async () => {
+    const t = await bootEngine({ linked: [STUDY] });
+    const threadId = t.thread().id;
+    await ask(t, threadId, 'parallel', [STUDY.id!]);
+    expect(t.calls[0]!.req.shorter).toBeTypeOf('function');
+    t.server.hooks.onBeforeAdapterCall('example', ({ request }) => ({
+      action: 'allow',
+      request: { prompt: request.prompt.replace('USER_PROMPT', 'REDACTED') },
+    }));
+    await ask(t, threadId, 'parallel', [STUDY.id!]);
+    expect(t.calls[1]!.prompt).toContain('REDACTED');
+    expect(t.calls[1]!.req.shorter).toBeUndefined();
+  });
+
+  it('goes before those of tasks when the owner waits for it', async () => {
+    const t = await bootEngine({ linked: [STUDY] });
+    const asked = vi.spyOn(t.server.adapters, 'streamTurn');
+    const start = async (extras?: RunExtras) => {
+      const run = await t.start(t.thread().id, 'parallel', { selectedAgents: [STUDY.id!], ...(extras ? { extras } : {}) });
+      await t.finish(run.id);
+    };
+    await start();
+    await start({ unattended: true });
+    expect(asked.mock.calls.map(([{ goesFirst }]) => goesFirst)).toEqual([true, false]);
   });
 
   it('names a skill that is too long for it', async () => {

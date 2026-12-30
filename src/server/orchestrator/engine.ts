@@ -6475,7 +6475,7 @@ export class OrchestrationEngine {
                 if (ev.fullText && (isLinked || ev.fullText.length >= answer.length)) {
                   answer = ev.fullText;
                 }
-                if (ev.thinking && (isLinked || ev.thinking.length >= thought.length)) {
+                if (ev.thinking && ev.thinking.length >= thought.length) {
                   thought = ev.thinking;
                 }
                 if (ev.ttftMs !== undefined && rounds === 0) ttftMs = ev.ttftMs;
