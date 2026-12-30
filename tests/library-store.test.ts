@@ -223,6 +223,15 @@ describe('two devices', () => {
     expect(store.save('role', 'own', { item: own }).item).toEqual(own);
   });
 
+  it('bring back something taken in from elsewhere whole, although they do not know where it came from', () => {
+    const { store } = boot();
+    const long = item('own', 'Table', 'x'.repeat(10_000), { kind: 'skill' });
+    const source = { link: 'https://example.com/skills', leftOut: [] };
+    store.save('skill', 'own', { item: long, source });
+    store.remove('skill', 'own');
+    expect(store.save('skill', 'own', { item: long })).toMatchObject({ item: long, source });
+  });
+
   it('see what another program on the Mac adds, at once', () => {
     const { store, again } = boot();
     again().save('skill', 'own', { item: item('own', 'Table', 'x', { kind: 'skill' }), source: { link: 'https://example.com', leftOut: [] } });

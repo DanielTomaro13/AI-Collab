@@ -2,7 +2,7 @@
 
 AI-Collab is one local server that runs several agent CLIs and an app for phone and Mac. It is built on Node.js (`>=22.16.0`, with its own `node:sqlite`), Hono, and a React/Vite PWA. For what the app does, start with the [README](../README.md).
 
-**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
+**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Library](#library) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
 
 ---
 
@@ -172,6 +172,14 @@ flowchart LR
 - **Jobs** are added to the prompts by `orchestrator/job-prompts.ts` as an assignment from the user. They pass the secret guard when the team is saved, and they never change what an agent may use. A team does not hold **Suggest file changes**.
 - **Somebody is missing:** a team works without them. In a Relay `coverMissingSteps` gives their steps to others of the team, and the run says who does them.
 - **Two devices:** a save names the version that it builds on (`basedOn`), so a change made elsewhere is not overwritten without notice.
+
+### Library
+
+`src/server/library/` holds roles, skills, workflows, and scheduled tasks.
+
+- **What comes with the app** are the Markdown files in `library/`, read once at the start (`read-item.ts`, `shipped.ts`). A file that is wrong is left out and logged.
+- **What the owner makes, changes, or adds as a note** is a row in `library_items` (`store.ts`). While the words are ours, an update makes them better and the note stays. Words that the owner changed are never written over; the page then says that there is a newer original. The table is read at every call, so what another program on the Mac writes is there at once.
+- **A conversation keeps copies** of its role and its kept skills. New words count there when the thing is chosen again, which the app does by itself where the owner changes them.
 
 ### Messages for Later
 

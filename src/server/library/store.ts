@@ -43,6 +43,9 @@ const isSame = (a: object, b: object): boolean => JSON.stringify(a) === JSON.str
 
 /** The things that come with the app, below what the owner made or changed. */
 export class LibraryStore implements Library {
+  /** Where deleted things came from. A device that brings one back does not send it. */
+  private readonly sourcesOfDeleted = new Map<string, string>();
+
   constructor(
     private readonly db: DbClient,
     private readonly originals: readonly Original[],
@@ -99,7 +102,8 @@ export class LibraryStore implements Library {
       const row = this.row(kind, id);
       const original = this.original(kind, id);
       if (!row && !original && (!change.item || basedOn !== undefined)) throw refusal('gone', 404);
-      const next = this.withChange(storedOf(row), change.item ? { ...change, item: { ...change.item, kind, id } } : change, original);
+      const now = row ? storedOf(row) : { ...NOTHING, source_json: this.sourcesOfDeleted.get(`${kind} ${id}`) ?? null };
+      const next = this.withChange(now, change.item ? { ...change, item: { ...change.item, kind, id } } : change, original);
       if (!isSame(next, storedOf(row))) {
         if ((row?.updated_at || undefined) !== basedOn) throw refusal('changed_elsewhere', 409);
         if (next.title_key && next.title_key !== row?.title_key) {
@@ -115,8 +119,10 @@ export class LibraryStore implements Library {
     this.db.transaction(() => {
       const row = this.row(kind, id);
       if (!row) return;
-      if (!this.original(kind, id)) this.db.run('DELETE FROM library_items WHERE kind = ? AND id = ?', kind, id);
-      else if (row.item_json) this.write(kind, id, { ...NOTHING, note: row.note }, row);
+      if (!this.original(kind, id)) {
+        if (row.source_json) this.sourcesOfDeleted.set(`${kind} ${id}`, row.source_json);
+        this.db.run('DELETE FROM library_items WHERE kind = ? AND id = ?', kind, id);
+      } else if (row.item_json) this.write(kind, id, { ...NOTHING, note: row.note }, row);
     });
   }
 
