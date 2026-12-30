@@ -298,6 +298,19 @@ test.describe('what came, and what did not', () => {
     await expect(headings(page).last()).toContainText('ran at 9:12');
   });
 
+  test('is one line when there was nothing new, and opens with a tap', async ({ page }) => {
+    await fakeSchedules(page, []);
+    await openTask(page, fakeTask({ history: [line(0, { state: 'nothing_new' }), line(1)] }));
+    await expect(headings(page).last()).toContainText(/, 6:50.* · nothing new$/);
+    await expect(page.getByText('NOTHING NEW', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Different next time…' })).toBeVisible();
+    const row = headings(page).last().getByRole('button');
+    await expectFits(page, headings(page).last());
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('NOTHING NEW', { exact: true })).toBeVisible();
+  });
+
   test('is not offered twice when it did not work', async ({ page }) => {
     await fakeSchedules(page, []);
     const failed = line(0, { state: 'failed', why: 'agent_failed' });

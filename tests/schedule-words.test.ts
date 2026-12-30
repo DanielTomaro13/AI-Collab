@@ -191,10 +191,11 @@ describe('how a task goes', () => {
   it('heads its result with the day, and says why it came later', () => {
     const due = at('2027-01-05 06:50');
     expect(sayHeading(due, ZONE, run('2027-01-05 06:50')).when).toMatch(/^Tuesday.*5.*, /);
-    expect(sayHeading(due, ZONE, run('2027-01-05 06:50')).late).toBe('');
-    expect(sayHeading(due, ZONE, undefined).late).toBe('');
+    expect(sayHeading(due, ZONE, run('2027-01-05 06:50')).more).toBe('');
+    expect(sayHeading(due, ZONE, undefined).more).toBe('');
     const late = run('2027-01-05 06:50', { startedAt: at('2027-01-05 09:12'), why: 'asleep' });
-    expect(sayHeading(due, ZONE, late).late).toBe(`ran at ${clock('09:12')}, your Mac was asleep`);
+    expect(sayHeading(due, ZONE, late).more).toBe(`ran at ${clock('09:12')}, your Mac was asleep`);
+    expect(sayHeading(due, ZONE, run('2027-01-05 06:50', { state: 'nothing_new' })).more).toBe('nothing new');
   });
 
   it('is news in one row', () => {

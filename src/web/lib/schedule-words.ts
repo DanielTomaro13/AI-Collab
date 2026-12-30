@@ -290,12 +290,12 @@ export function sayRun(run: ScheduledRun, zone: string, now = Date.now()): strin
 
 const isLate = ({ dueAt, startedAt }: ScheduledRun): boolean => startedAt !== null && startedAt - dueAt > ON_TIME_MS;
 
-/** `Tuesday 5 January, 6:50`, and why it came later than that. */
-export function sayHeading(dueAt: number, zone: string, run: ScheduledRun | undefined): { when: string; late: string } {
+/** `Tuesday 5 January, 6:50`, and why it came later than that, or that there was nothing to tell. */
+export function sayHeading(dueAt: number, zone: string, run: ScheduledRun | undefined): { when: string; more: string } {
   const when = `${longDay(dueAt, zone)}, ${sayClock(dueAt, zone)}`;
-  if (!run || !isLate(run)) return { when, late: '' };
-  const because = run.why ? `, ${becauseOf(run.why)}` : '';
-  return { when, late: `ran at ${sayClock(run.startedAt!, zone)}${because}` };
+  const because = run?.why ? `, ${becauseOf(run.why)}` : '';
+  const late = run && isLate(run) ? `ran at ${sayClock(run.startedAt!, zone)}${because}` : '';
+  return { when, more: [late, run?.state === 'nothing_new' ? 'nothing new' : ''].filter(Boolean).join(' · ') };
 }
 
 /** `Morning briefing · ready since 6:53`, told on this device and therefore in its time. */
