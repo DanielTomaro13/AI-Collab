@@ -13,12 +13,14 @@ import {
   joinNames,
   listAvailableAgents,
 } from '../lib/format.js';
+import { pickerWords } from '../lib/linked.js';
 import { TabStrip } from './Choices.js';
 import { SearchField, SearchResults } from './ConversationSearch.js';
 import { useArchivedThreads } from '../lib/archived.js';
 import { describeAge } from '../lib/find.js';
 import { useHeldOrder } from '../lib/held-order.js';
 import { findOpener } from '../lib/hooks.js';
+import { LinkedPill } from './LinkedPill.js';
 import {
   ArchiveIcon,
   CloseIcon,
@@ -321,6 +323,8 @@ export function ThreadDrawer({
                 <div className="readiness-strip">
                   {agents.map((id) => {
                     const badge = getProviderChipBadge(healthByProvider.get(id));
+                    const linked = pickerWords(id, providers);
+                    if (linked) return <LinkedPill key={id} id={id} line={linked.line} />;
                     return (
                       <span key={id} className="readiness-pill">
                         <span className={`chip-status-dot ${badge.statusClass}`} />

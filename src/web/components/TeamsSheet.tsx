@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { AccessOverview } from '../../shared/access.js';
 import { MAX_SAVED_TEAMS, type SavedTeam, type TeamSettings } from '../../shared/saved-teams.js';
-import type { ProviderHealth } from '../../shared/types.js';
-import { listAvailableAgents, listReadyProviders } from '../lib/format.js';
+import { isBuiltIn, type ProviderHealth } from '../../shared/types.js';
+import { listAvailableAgents, listByItself } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { copyName, emptyTeam, pickSettings, teamIdeas } from '../lib/saved-teams.js';
 import type { SavedTeams } from '../lib/use-saved-teams.js';
@@ -58,7 +58,7 @@ export function TeamsSheet({
   }, [open, editing]);
 
   const full = teams.length >= MAX_SAVED_TEAMS;
-  const ideas = teamIdeas(listAvailableAgents(providers)).filter(
+  const ideas = teamIdeas(listAvailableAgents(providers).filter(isBuiltIn)).filter(
     (idea) => !teams.some((team) => team.name === idea.name),
   );
   const known = editing ? teams.find((team) => team.id === editing.id) : undefined;
@@ -187,7 +187,7 @@ export function TeamsSheet({
               type="button"
               className="btn-primary"
               disabled={full}
-              onClick={() => edit(newTeam(emptyTeam(listReadyProviders(providers))))}
+              onClick={() => edit(newTeam(emptyTeam(listByItself(providers))))}
             >
               <PlusIcon />
               New team
