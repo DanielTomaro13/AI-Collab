@@ -27,11 +27,14 @@ import type { ProgramBox } from '../src/server/sandbox/connection.js';
 const starts = vi.hoisted((): { box: ProgramBox; argv: readonly string[] }[] => []);
 /** Stands for the time that trying the sandbox takes. */
 const trying = vi.hoisted(() => ({ ms: 0 }));
+/** The code of an error with which npm ends at once. */
+const npmFails = vi.hoisted(() => ({ with: '' }));
 vi.mock('../src/server/sandbox/connection.js', async (original) => ({
   ...(await original<object>()),
   startInBox: async (box: ProgramBox, argv: readonly string[], variables: Record<string, string> = {}): Promise<ChildProcess> => {
     starts.push({ box, argv });
     await sleep(trying.ms);
+    if (npmFails.with) return spawn(process.execPath, ['-e', `console.error('npm error code ${npmFails.with}'); process.exit(1)`]);
     const tmp = path.join(box.stateDir, 'tmp');
     fs.mkdirSync(tmp, { recursive: true });
     const env = buildScrubbedEnv({ ...variables, HOME: box.stateDir, TMPDIR: tmp }, { PATH: process.env.PATH });
@@ -151,6 +154,7 @@ beforeEach(() => {
   variables = {};
   starts.length = 0;
   trying.ms = 0;
+  npmFails.with = '';
   const keys = { read: () => ({ variables }), scrub: (_id: string, text: string) => Object.values(variables).reduce((t, v) => t.replaceAll(v, '…'), text) };
   deps = { config, db, bootId: 'this-start', keys };
 });
@@ -315,6 +319,16 @@ describe('installing a program', { timeout: 90_000 }, () => {
     expect(await work).toBe('It was stopped. Nothing was installed.');
     expect(fs.existsSync(folderOf())).toBe(false);
     await install();
+  });
+
+  it.each([
+    ['ENOSPC', { kind: 'away', message: 'The disk of this Mac is full.' }],
+    ['ECONNRESET', { kind: 'away', message: 'npm could not be reached. Try it again later.' }],
+    ['ESOMETHING', { kind: 'refused', message: 'npm could not install “@example/demo” 1.4.2 (ESOMETHING).' }],
+  ])('says in plain words that npm failed with %s', async (code, words) => {
+    npmFails.with = code;
+    await expect(install()).rejects.toMatchObject(words);
+    expect(fs.readdirSync(folderOf())).toEqual([]);
   });
 
   it('ends with the app', async () => {
