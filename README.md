@@ -505,7 +505,7 @@ Something that is connected can be chosen in the settings of a [scheduled task](
 
 - **Before it is switched on, or tried once,** the app asks **Is this all right without you?** It names each connection, what the task may look up there, and what it may do there. You say yes with Face ID. When you give the task more to use later, the app asks again.
 - **With two connections, or with one and a folder or web search,** it also says what can end up where. This is the moment to think about it, because nobody asks later.
-- **Whatever else would need your yes is left out.** The result says how many steps that were.
+- **Whatever else would need your yes is left out,** and the result says so. A tool that asks first does not exist for the task.
 - **The same change can be made again the next time,** such as one new line each morning, but not twice for the same time. When nobody knows whether a change was made, the task leaves it out from then on. Look in the service, then tap the step below the result, and **I have looked. It may do it again**.
 - When the device that said yes is signed out, also after 30 days, the task waits for a new yes.
 
@@ -605,7 +605,7 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
   ./scripts/install-launchd.sh
   ```
 
-  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back with no more rights than they have now, and what you removed since is switched off.
+  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In a conversation in which a connection was on, it is on again.
 - **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too. Then delete the folder. If you have connections, take each one away first with **Remove** on the page of `npm run connections`: this also deletes the programs that belong to them, which are in a folder outside of `data/`.
 
 ---
