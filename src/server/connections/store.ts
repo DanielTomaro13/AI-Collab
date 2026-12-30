@@ -190,7 +190,7 @@ export class ConnectionStore {
     });
   }
 
-  /** An "always" ends when its tool or the rule for it changes, and is not back when the owner allows more again. */
+  /** An "always" ends when the rule for its tool changes, so that it is not back when the owner allows more again on the Mac. */
   forgetAlways(id: string, before: readonly ConnectionTool[], now: readonly ConnectionTool[]): void {
     const same = new Set(now.map((tool) => `${tool.rule} ${toolKey(tool)}`));
     const over = before.filter((tool) => !same.has(`${tool.rule} ${toolKey(tool)}`)).map(toolKey);
@@ -241,7 +241,6 @@ export class ConnectionStore {
       Math.max(Date.now(), before.updatedAt + 1),
       before.id,
     );
-    this.forgetAlways(before.id, before.tools, next.tools);
   }
 
   // --- Steps ---
