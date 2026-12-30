@@ -429,7 +429,6 @@ export const NOT_READY_REASONS = [
   'away',
   'too_small',
 ] as const;
-export type NotReadyReason = (typeof NOT_READY_REASONS)[number];
 
 /** An agent that was asked for or chosen but does not answer, and why. */
 export const LeftOutSchema = z.object({

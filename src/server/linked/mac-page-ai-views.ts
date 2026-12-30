@@ -34,7 +34,6 @@ const STANDS: Record<Stand, { words: string; tone: 'good' | 'look' | 'bad' | '' 
   key: { words: 'Needs a new key', tone: 'bad' },
   no_credit: { words: 'Has no credit left', tone: 'bad' },
 };
-export const standWords = (stand: Stand): string => STANDS[stand].words;
 const standOf = (stand: Stand): Html => html`<span class="state ${STANDS[stand].tone}">${STANDS[stand].words}</span>`;
 
 export interface Shown {
