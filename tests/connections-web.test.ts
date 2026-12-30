@@ -115,6 +115,7 @@ describe('words for a step', () => {
     expect(lines({})).toEqual([]);
     expect(lines({ because: 'secret' })).toEqual(['The text contains something that looks like a password.']);
     expect(lines({ because: 'again', doneBeforeAt: AT })[0]).toMatch(/^The same was already done in this conversation at 10:44/);
+    expect(lines({ because: 'again', doneBeforeAt: AT, mayBeDone: true })[0]).toMatch(/^The same may have been done already in this conversation at 10:44.*\. Look in Notion first\.$/);
     const both = lines({ because: 'secret', doneBeforeAt: AT });
     expect(both).toHaveLength(2);
     expect(both[1]).toMatch(/^The same was already done in this conversation at 10:44/);

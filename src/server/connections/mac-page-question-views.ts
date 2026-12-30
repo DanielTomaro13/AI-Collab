@@ -62,13 +62,14 @@ export interface QuestionFacts extends Question {
  * src/web/lib/tool-calls.ts, and tests/mac-page-questions.test.ts compares them.
  */
 function warningsOf({ view, all }: QuestionFacts): string[] {
-  const { agent, because, connection, doneBeforeAt, looks, question } = view;
+  const { agent, because, connection, doneBeforeAt, looks, mayBeDone, question } = view;
   const twin = all.find((one) => one.id !== view.id && one.question && one.question.digest === question?.digest);
   const webInTurn = question?.webInTurn ?? 0;
+  const when = `in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`;
   return [
     ...(because === 'secret' ? ['The text contains something that looks like a password.'] : []),
     ...(because === 'again' || doneBeforeAt
-      ? [`The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`]
+      ? [mayBeDone ? `The same may have been done already ${when} Look in ${connection} first.` : `The same was already done ${when}`]
       : []),
     ...(because === 'address' ? [whereItGoes(question?.addresses)] : []),
     ...(because === 'long' ? ['This is a lot of text for looking something up.'] : []),

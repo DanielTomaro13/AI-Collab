@@ -49,11 +49,16 @@ export function factsOfCalls(threadId: string, repo: Repository, store: Connecti
   };
 }
 
-/** When exactly this change was made before, or may have been. */
-function doneBefore(call: CallRow, among: readonly CallRow[]): number | undefined {
-  if (call.askedBecause === null || call.looks) return undefined;
-  const same = among.filter((other) => other.id !== call.id && other.digest === call.digest && other.sentAt !== null && ['done', 'running', 'unknown'].includes(other.state));
-  return same.map((other) => other.sentAt!).filter((at) => call.sentAt === null || at <= call.sentAt).at(-1);
+/** When exactly this change was made before, or may have been. One that is known to be made counts more. */
+function doneBefore(call: CallRow, among: readonly CallRow[]): Pick<ToolCallView, 'doneBeforeAt' | 'mayBeDone'> {
+  if (call.askedBecause === null || call.looks) return {};
+  const same = among.filter((other) =>
+    other.id !== call.id && other.digest === call.digest && other.sentAt !== null && (call.sentAt === null || other.sentAt <= call.sentAt));
+  const last = (...states: CallRow['state'][]) => same.findLast(({ state }) => states.includes(state))?.sentAt;
+  const doneAt = last('done');
+  if (doneAt) return { doneBeforeAt: doneAt };
+  const sentAt = last('running', 'unknown');
+  return sentAt ? { doneBeforeAt: sentAt, mayBeDone: true } : {};
 }
 
 /** Leaves out what is not there. */
@@ -66,7 +71,7 @@ export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesI
     id, runId, messageId, agent: agentId, connection: connectionName, tool, title, looks, short: shortOf(argsJson), state, askedAt,
     ...present({
       because: call.askedBecause, reason: call.reason, words: call.words, decidedBy: call.decidedBy, decidedOn: call.decidedOn,
-      doneBeforeAt: doneBefore(call, among), holdsTask: holdsTask(call) || null, untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
+      ...doneBefore(call, among), holdsTask: holdsTask(call) || null, untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
       question: state !== 'waiting' ? null : {
         args: shownArgs(argsJson), webInTurn: webIn(messageId), digest, challenges: challengesOf(call),
         ...(call.askedBecause === 'address' ? { addresses: addressesIn(call) } : {}),

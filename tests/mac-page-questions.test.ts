@@ -211,6 +211,11 @@ describe('questions on the Mac', () => {
       expect(await said({ askedBecause: 'secret' })).toEqual([expect.stringContaining('password'), before]);
     });
 
+    it('that nobody knows whether the same was done before', async () => {
+      ask(undefined, { state: 'unknown', reason: 'lost', sentAt: Date.now() });
+      expect(await said({ askedBecause: 'again' })).toEqual([expect.stringMatching(/^The same may have been done already in this conversation at \d.*\. Look in Notes first\.$/)]);
+    });
+
     it('what was read, and files of the project only when nothing else was', async () => {
       const files = 'Files of your project may have been read for this answer. Part of them could go to Notes with this.';
       expect(await said({ askedBecause: 'mixed' })).toEqual([files]);
