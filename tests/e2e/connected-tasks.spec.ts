@@ -207,7 +207,19 @@ test('says at the switches of its conversation what they mean for it', async () 
   const { page } = phone;
   await page.locator('.access-chip').click();
   await expect(page.getByText('“Learn a little” uses Notes at its times')).toBeVisible();
+  const notes = page.getByRole('switch', { name: 'Notes' });
+  await notes.click();
+  await expect(notes).not.toBeChecked();
   await press(page, 'Done').click();
+  await expect(taskLine(page)).toContainText('cannot run: Notes is switched off in its conversation');
+  await expect(taskLine(page)).not.toContainText('next');
+  expect(await taskLine(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+  await page.locator('.access-chip').click();
+  await notes.click();
+  await expect(notes).toBeChecked();
+  await press(page, 'Done').click();
+  await expect(taskLine(page)).toContainText(/ · next (today|tomorrow)/);
 });
 
 test('begins with the connections of a question, says what can end up where, and is tried after a yes', async () => {
