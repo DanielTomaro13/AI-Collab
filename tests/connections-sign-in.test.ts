@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +18,7 @@ const once = { signal: never, onSent() {} };
 let dataDir: string;
 let service: StandInService;
 let signIns: SignIns;
-const others: StandInService[] = [];
+const others: { close(): Promise<void> }[] = [];
 
 beforeEach(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-sign-in-'));
@@ -24,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.useRealTimers();
-  await Promise.all([service, ...others.splice(0)].map((s) => s.close()));
+  await Promise.all([service, ...others.splice(0)].map((s) => s?.close()));
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -44,6 +46,25 @@ async function signIn(tamper: (back: URLSearchParams) => void = () => {}): Promi
   tamper(back);
   return signIns.finishSignIn(back);
 }
+
+/** A service with pages of its own. Every other one gets a 404. */
+async function pages(answer: (url: string, res: http.ServerResponse, origin: string) => void): Promise<string> {
+  let origin = '';
+  const server = http.createServer((req, res) => {
+    res.statusCode = 404;
+    answer(req.url!, res, origin);
+    if (!res.headersSent) res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  others.push({
+    close: () => new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }),
+  });
+  return (origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+}
+const answerJson = (res: http.ServerResponse, status: number, value: unknown): void => void res.writeHead(status).end(JSON.stringify(value));
 
 describe('signing in', () => {
   it('goes to the page of the service and back, and then the service answers', async () => {
@@ -76,6 +97,28 @@ describe('signing in', () => {
     keysOf(dataDir).write('c1', { headers: { 'x-team': 'seven' } });
     await signIn();
     expect(keysOf(dataDir).read('c1').headers).toEqual({ 'x-team': 'seven' });
+  });
+});
+
+describe('looking for the sign-in', () => {
+  it.each<[string, (res: http.ServerResponse) => void]>([
+    ['a long page for people', (res) => void res.writeHead(200).end(`<!doctype html>${'x'.repeat(300_000)}`)],
+    ['a way to elsewhere', (res) => void res.writeHead(302, { location: 'https://www.example.com/404' }).end()],
+    ['a page that breaks off', (res) => void res.writeHead(200, { 'content-length': '500' }).write('{', () => res.destroy())],
+  ])('goes on when there is %s at an address that was only guessed', async (_name, instead) => {
+    const origin = await pages((url, res, own) => {
+      if (url === '/mcp') res.writeHead(401).end();
+      else if (url === '/.well-known/oauth-protected-resource') answerJson(res, 200, { resource: `${own}/mcp`, authorization_servers: [`${own}/team`] });
+      else if (url === '/apps') answerJson(res, 201, { client_id: 'app' });
+      else if (url === '/team/.well-known/openid-configuration') {
+        answerJson(res, 200, {
+          issuer: `${own}/team`, authorization_endpoint: `${own}/ask`, token_endpoint: `${own}/key`, registration_endpoint: `${own}/apps`,
+          code_challenge_methods_supported: ['S256'],
+        });
+      } else instead(res);
+    });
+    const { url } = await signIns.beginSignIn(connection({ target: { url: `${origin}/mcp`, atHome: true } }), BACK);
+    expect(url).toMatch(`${origin}/ask?`);
   });
 });
 
@@ -127,6 +170,7 @@ describe('a sign-in that does not fit together', () => {
     ['wants keys for another address', { resourceElsewhere: 'https://real.example/mcp' }, 'another address'],
     ['shows a page that is none', { pageElsewhere: 'javascript:alert(1)' }, 'https://'],
     ['has its page at an address inside', { aboutElsewhere: 'http://169.254.169.254/latest' }, 'https://'],
+    ['writes the name of somebody else with a dot behind it', { pageElsewhere: 'https://real.example./authorize' }, 'dot behind its name'],
     ['is signed in for by an address inside', { issuerElsewhere: 'https://10.0.0.1' }, 'not on the public internet'],
   ])('stops when the service %s', async (_name, habits, words) => {
     await start(habits);
@@ -200,6 +244,9 @@ describe('two names of one site', () => {
     ['one.github.io', 'github.io', false],
     ['10.0.0.1', '10.0.0.2', false],
     ['one.com', 'two.com', false],
+    ['one.com.', 'two.com.', false],
+    ['one..com', 'two..com', false],
+    ['one.us-east-1.on.aws', 'two.us-east-1.on.aws', false],
     ['com', 'one.com', false],
   ])('%s and %s: %s', (a, b, same) => {
     expect(isSameSite(a, b)).toBe(same);
@@ -253,6 +300,45 @@ describe('renewing the key', () => {
     expect(await signIns.currentKey(connection())).toBe(stored()!.accessToken);
     vi.setSystemTime(Date.now() + 60_000);
     await expect(signIns.currentKey(connection())).rejects.toMatchObject({ kind: 'away' });
+  });
+
+  /** A connection whose key is over, and a page that is asked for a new one. */
+  async function withOldKey(answer: (res: http.ServerResponse) => void): Promise<ConnectionRecord> {
+    const origin = await pages((url, res) => (url === '/key' ? answer(res) : undefined));
+    const signIn = { issuer: origin, clientId: 'app', accessToken: 'old-key-1', refreshToken: 'renewal-1', endsAt: 1, tokenUrl: `${origin}/key`, resource: `${origin}/mcp` };
+    keysOf(dataDir).write('c1', { signIn });
+    return connection({ target: { url: `${origin}/mcp`, atHome: true } });
+  }
+
+  it.each<[number, object, string]>([
+    [400, { error: 'invalid_grant' }, 'sign_in'],
+    [200, { error: 'bad_refresh_token' }, 'sign_in'],
+    [400, { error: 'invalid_token' }, 'sign_in'],
+    [401, {}, 'sign_in'],
+    [404, {}, 'sign_in'],
+    [400, { error: 'temporarily_unavailable' }, 'away'],
+    [403, {}, 'away'],
+    [429, { error: 'too_many_requests' }, 'away'],
+    [503, { error: 'invalid_grant' }, 'away'],
+    [200, {}, 'away'],
+  ])('answered with %i %j means %s', async (status, body, kind) => {
+    const old = await withOldKey((res) => answerJson(res, status, body));
+    await expect(signIns.currentKey(old)).rejects.toMatchObject({ kind });
+  });
+
+  it('that breaks off has not sent the call that waited for the key', async () => {
+    const old = await withOldKey((res) => void res.writeHead(200, { 'content-length': '500' }).write('{"acc', () => res.destroy()));
+    await expect(signIns.currentKey(old)).rejects.toMatchObject({ kind: 'away' });
+  });
+
+  it('keeps what somebody else stored beside the key meanwhile', async () => {
+    const old = await withOldKey((res) => {
+      const keys = keysOf(dataDir);
+      keys.write('c1', { ...keys.read('c1'), headers: { 'x-team': 'seven' } });
+      answerJson(res, 200, { access_token: 'new-key-2', refresh_token: 'renewal-2' });
+    });
+    expect(await signIns.currentKey(old)).toBe('new-key-2');
+    expect(keysOf(dataDir).read('c1')).toMatchObject({ headers: { 'x-team': 'seven' }, signIn: { accessToken: 'new-key-2', refreshToken: 'renewal-2' } });
   });
 
   it('is not possible without a renewal key: the key then works until its end', async () => {
