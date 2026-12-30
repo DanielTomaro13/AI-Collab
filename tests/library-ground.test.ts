@@ -11,26 +11,7 @@ import { bootEngine, closeAll } from './engine-harness.js';
 
 afterEach(closeAll);
 
-/** Each of them moves to the tests of its part when that part is built. */
-const NOT_BUILT: Array<[method: string, route: string]> = [
-  ['GET', '/api/schedules'],
-  ['PUT', '/api/schedules/s1'],
-  ['DELETE', '/api/schedules/s1'],
-  ['POST', '/api/schedules/s1/now'],
-  ['POST', '/api/schedules/s1/wishes'],
-  ['POST', '/api/schedules/s1/seen'],
-  ['POST', '/api/schedules/pause'],
-  ['POST', '/api/schedules/go-on'],
-];
-
-describe('what is not built yet', () => {
-  it.each(NOT_BUILT)('%s %s is not there', async (method, route) => {
-    const t = await bootEngine();
-    const res = await t.api<{ error: { code: string } }>(route.replace('THREAD', t.thread().id), method, method === 'GET' ? undefined : {});
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('NOT_FOUND');
-  });
-
+describe('without anything chosen', () => {
   it('does nothing by itself: no timer, and an empty place in each conversation', async () => {
     const timers: number[] = [];
     const t = await bootEngine({ clock: { now: () => Date.now(), every: (ms) => (timers.push(ms), () => {}) } });

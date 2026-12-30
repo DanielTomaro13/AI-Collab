@@ -8,6 +8,7 @@ interface Known {
   work: Work;
   /** Those that count. */
   tries: readonly Try[];
+  oldTries: readonly Try[];
   runIds: readonly string[];
 }
 
@@ -17,6 +18,10 @@ export function viewWorkflow(known: Known): WorkflowView {
   const { plan, state, part, problem } = work;
   const { next: nextAgent = null, ...facts } = problem ?? {};
   const answers = answersOf(known.repo, known.tries);
+  const isLast = ({ step }: Answer) => step === plan.steps.length;
+  const earlier = known.oldTries
+    .flatMap((one) => answersOf(known.repo, [one]).filter(isLast))
+    .map(({ agent, runId }) => ({ agent, runId }));
   return {
     id: work.id,
     title: plan.title,
@@ -25,9 +30,10 @@ export function viewWorkflow(known: Known): WorkflowView {
     problem: problem && { ...facts, code: problem.code },
     steps: plan.steps.map((_, i) => viewStep(known, i + 1, answers)),
     runIds: [...runIds],
-    resultRunId: answers.findLast(({ step }) => step === plan.steps.length)?.runId ?? null,
+    resultRunId: answers.findLast(isLast)?.runId ?? null,
+    ...(earlier.length > 0 ? { earlier: earlier.reverse() } : {}),
     nextAgent,
-    ...(runIds.length === 0 ? { question: plan.question } : {}),
+    ...(runIds.length === 0 && !plan.task ? { question: { text: plan.question, askedAt: work.createdAt } } : {}),
   };
 }
 

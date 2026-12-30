@@ -32,6 +32,7 @@ const CODE_OF_ERROR: Partial<Record<string, LibraryCode>> = {
   [ERROR_CODES.API_QUOTA_EXCEEDED]: 'limit',
   [ERROR_CODES.CLI_AUTH_EXPIRED]: 'signed_out',
   [ERROR_CODES.API_AUTH_INVALID]: 'signed_out',
+  [ERROR_CODES.RUN_ABORTED]: 'stopped',
 };
 
 /** Why this agent has not answered in a try that is over, or null when it has. */
@@ -43,5 +44,8 @@ export function whyNoAnswer(repo: Repository, one: Try, agent: ProviderId): Libr
   const leftOut = routing?.leftOut?.find((who) => who.agent === agent)?.why;
   if (leftOut === 'limit') return 'limit';
   if (leftOut === 'login') return 'signed_out';
-  return CODE_OF_ERROR[message?.errorCode ?? ''] ?? one.why ?? 'agent_failed';
+  const code = CODE_OF_ERROR[message?.errorCode ?? ''];
+  // An app that closes breaks off its answers the same way as the owner does.
+  if (code === 'stopped' && one.why === 'cut_off') return 'cut_off';
+  return code ?? one.why ?? 'agent_failed';
 }

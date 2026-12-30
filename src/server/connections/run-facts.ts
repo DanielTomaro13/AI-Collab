@@ -1,0 +1,31 @@
+import type { RunAccessSnapshot, ToolActivity } from '../../shared/access.js';
+import type { DbClient } from '../db/client.js';
+
+/** What the calls of a run have to know about it. */
+export interface RunFacts {
+  /** What the owner wrote to start the run. */
+  ownWords(runId: string): string;
+  /** Whether an agent of the run already has something from the project folder. */
+  hasProjectText(runId: string): boolean;
+}
+
+const OF_FILES = new Set<ToolActivity['kind']>(['read_file', 'search_files', 'list_files']);
+
+export function runFactsOf(db: DbClient): RunFacts {
+  return {
+    ownWords: (runId) =>
+      db.get<{ words: string }>(
+        `SELECT messages.content AS words FROM runs JOIN messages ON messages.id = runs.trigger_msg_id WHERE runs.id = ? AND messages.role = 'user'`,
+        runId,
+      )?.words ?? '',
+    hasProjectText(runId) {
+      const run = db.get<{ access: string | null }>(`SELECT json_extract(config_snapshot, '$.access') AS access FROM runs WHERE id = ?`, runId);
+      const { agents = {} } = JSON.parse(run?.access ?? '{}') as Partial<RunAccessSnapshot>;
+      // These agents get the texts of the folder with the question.
+      if (Object.values(agents).some((access) => access.text)) return true;
+      return db
+        .all<{ used: string }>('SELECT activity_json AS used FROM messages WHERE run_id = ? AND activity_json IS NOT NULL', runId)
+        .some(({ used }) => (JSON.parse(used) as ToolActivity[]).some(({ kind, outcome }) => OF_FILES.has(kind) && outcome === 'used'));
+    },
+  };
+}

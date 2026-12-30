@@ -318,6 +318,15 @@ export class ConnectionStore {
     return this.calls('thread_id = ?', threadId);
   }
 
+  callsIn(runId: string): CallRow[] {
+    return this.calls('run_id = ?', runId);
+  }
+
+  /** What came back, once it is on record that it did. `chars` counts all of it, also what is not kept. */
+  keepResult(id: string, { text, chars }: { text: string; chars: number }): void {
+    this.db.run('UPDATE tool_calls SET result_text = ?, result_chars = ? WHERE id = ?', text, chars, id);
+  }
+
   /** How many steps wait for the owner's yes, for each conversation that has some. */
   waiting(): { threadId: string; calls: number }[] {
     return this.db.all(

@@ -1,1 +1,167 @@
 /* Workflows: one block for all steps */
+
+.workflow-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.workflow-block:focus {
+  outline: none;
+}
+
+.workflow-block p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.workflow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 44px;
+}
+
+.workflow-title {
+  flex: 1 1 0;
+  /* With large text the rest moves below the title instead of squeezing it */
+  min-width: min(100%, 9em);
+  margin: 0;
+  font-size: calc(15.5 * var(--px));
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.workflow-now {
+  font-size: calc(13 * var(--px));
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.workflow-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.workflow-step {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workflow-step + .workflow-step {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.workflow-step > .cards-stack {
+  padding: 2px 8px 10px;
+}
+
+.workflow-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  color: inherit;
+  text-align: left;
+}
+
+.workflow-step-head .chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.workflow-step-head[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+.workflow-step-state {
+  flex: 0 0 auto;
+  min-width: 6.2em;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+  font-size: calc(11.5 * var(--px));
+  font-weight: 650;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.workflow-step-state.now {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.workflow-step-state.done {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.workflow-step-text {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workflow-step-title {
+  font-size: calc(14 * var(--px));
+  font-weight: 650;
+}
+
+.workflow-step-seats {
+  font-size: calc(13.5 * var(--px));
+  color: var(--text-secondary);
+}
+
+.workflow-again {
+  align-self: flex-start;
+  margin: -6px 0 2px 2px;
+  color: var(--accent-ink);
+}
+
+.workflow-block > .workflow-again {
+  margin: 0;
+}
+
+.workflow-end {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: calc(14 * var(--px));
+  color: var(--text-secondary);
+}
+
+.workflow-end.stuck {
+  padding: 12px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--text-primary);
+}
+
+.workflow-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workflow-gap {
+  font-size: calc(13.5 * var(--px));
+  color: var(--text-secondary);
+}
+
+.workflow-way > .workflow-steps {
+  margin-top: 2px;
+}

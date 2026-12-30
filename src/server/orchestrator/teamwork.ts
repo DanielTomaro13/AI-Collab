@@ -317,17 +317,24 @@ export function unavailableInputs(
   return dependencies.unavailable[plan.subtasks.findIndex((s) => s.id === subtaskId)] ?? [];
 }
 
+/** While a job waits for the owner, the time that is left for it stays the same. */
+const MIN_LOOK_MS = 100;
+
 /**
  * Runs one job per index, each as soon as its inputs have settled, so independent jobs
  * overlap. A job stops waiting `waitLimitMs` after the call and then runs without whatever
- * is still missing; `run` decides how to cope with that.
+ * is still missing; `run` decides how to cope with that. `ownerMs` says how long a job has waited
+ * for the owner so far, and by that time whoever needs it waits longer.
  */
 export async function runInDependencyOrder<T>(opts: {
   inputs: readonly (readonly number[])[];
   waitLimitMs: number;
+  ownerMs?: (index: number) => number;
   run: (index: number) => Promise<T>;
 }): Promise<T[]> {
   const deadline = Date.now() + opts.waitLimitMs;
+  const heldUp = (index: number): number =>
+    Math.max(0, ...(opts.inputs[index] ?? []).map((input) => (opts.ownerMs?.(input) ?? 0) + heldUp(input)));
   const jobs = new Map<number, Promise<T>>();
 
   const start = (index: number): Promise<T> => {
@@ -338,7 +345,12 @@ export async function runInDependencyOrder<T>(opts: {
       if (waitsFor.length > 0) {
         let timer: NodeJS.Timeout | undefined;
         const limit = new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+          const look = (soonest: number): void => {
+            const left = deadline + heldUp(index) - Date.now();
+            if (left <= 0) resolve();
+            else timer = setTimeout(() => look(MIN_LOOK_MS), Math.max(soonest, left));
+          };
+          look(0);
         });
         try {
           await Promise.race([Promise.all(waitsFor.map(start)), limit]);

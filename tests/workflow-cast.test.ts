@@ -3,6 +3,7 @@ import { LIBRARY_LIMITS } from '../src/shared/library.js';
 import type { ProviderId } from '../src/shared/types.js';
 import type { UsageOverview } from '../src/shared/usage.js';
 import {
+  castLater,
   castWorkflow,
   orderAgents,
   tooFewAgents,
@@ -42,6 +43,36 @@ describe('who does which step', () => {
 
   it('is empty when nobody is ready', () => {
     expect(castWorkflow(WRITE, [])).toEqual({ seats: [], parts: [] });
+  });
+});
+
+describe('who does the later steps when somebody else did an earlier one', () => {
+  /** Who does each step after `writer` wrote in place of the first of `planned`. */
+  const after = (steps: WorkflowStep[], planned: ProviderId[], writer: ProviderId, ready: ProviderId[] = planned) => {
+    const plan = { steps, ...castWorkflow(steps, planned) };
+    const later = castLater(plan, 1, [{ ...plan.seats[0]!, agent: writer }], ready);
+    return later && { agents: later.seats.map(({ agent }) => agent), parts: later.parts };
+  };
+
+  it('nobody checks their own text, and the writer finishes it', () => {
+    expect(after(WRITE, THREE, 'grok', ['claude', 'antigravity'])).toEqual({
+      agents: ['claude', 'claude', 'grok'], parts: [[0], [1], [2]],
+    });
+    expect(after(WRITE, THREE, 'antigravity')!.agents).toEqual(['claude', 'grok', 'antigravity']);
+  });
+
+  it('nobody changes when it went as planned, or when it was one of the writers from the start', () => {
+    expect(after(WRITE, THREE, 'claude')).toBeNull();
+    expect(after([WRITE[0]!, WRITE[1]!], ['claude'], 'claude', THREE)).toBeNull();
+  });
+
+  it('somebody who wrote it checks it when nobody else can', () => {
+    expect(after(WRITE, THREE, 'grok', ['grok'])!.agents).toEqual(['claude', 'grok', 'grok']);
+  });
+
+  it('two who check stay two', () => {
+    const steps = [WRITE[0]!, { ...WRITE[1]!, agents: 2 }];
+    expect(after(steps, THREE, 'grok', [...THREE, 'codex'])).toEqual({ agents: ['claude', 'claude', 'antigravity'], parts: [[0], [1, 2]] });
   });
 });
 

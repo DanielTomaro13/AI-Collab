@@ -110,7 +110,7 @@ import { useSchedules } from './lib/use-schedules.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
-import { castNow } from './lib/workflows.js';
+import { castNow, hasLaterStep } from './lib/workflows.js';
 import {
   clearCachedConversations,
   clearOfflineCache,
@@ -155,6 +155,7 @@ import { ChosenLine } from './components/library/ChosenLine.js';
 import { LibrarySheet } from './components/library/LibrarySheet.js';
 import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
 import { TaskLine } from './components/schedules/TaskLine.js';
+import { TaskList } from './components/schedules/TaskList.js';
 
 const THEME_STORAGE_KEY = 'ai_collab_theme';
 const INTENT_PREFIX = 'ai_collab_intent_';
@@ -430,7 +431,7 @@ export function App() {
   const agentSelectionLockedRef = useRef(false);
   const healthDefaultsAppliedRef = useRef(false);
   const escalateLockRef = useRef(false);
-  const activeRunRef = useRef<RunRecord | null>(null);
+  const atWorkRef = useRef(false);
   const latestSeqRef = useRef(0);
   /** The conversation whose content is on screen, which can lag behind the address. */
   const shownThreadIdRef = useRef<string | null>(null);
@@ -567,7 +568,7 @@ export function App() {
     let refreshing = false;
     const handleControllerChange = () => {
       if (!hadController || refreshing) return;
-      if (!updateWantedRef.current && (activeRunRef.current || isBusy(sendingRef.current))) {
+      if (!updateWantedRef.current && (atWorkRef.current || isBusy(sendingRef.current))) {
         setShellUpdateAvailable(true);
         return;
       }
@@ -578,7 +579,7 @@ export function App() {
 
     const applyIdleUpdate = (waiting: ServiceWorker | null, shellNewer: boolean) => {
       // A reload would throw away pictures and half-written text, so then the owner decides.
-      if (activeRunRef.current || isBusy(sendingRef.current)) {
+      if (atWorkRef.current || isBusy(sendingRef.current)) {
         if (waiting) setWaitingSw(waiting);
         if (shellNewer) setShellUpdateAvailable(true);
         return;
@@ -992,9 +993,9 @@ export function App() {
 
   // Folders are added on the Mac, so look again whenever the choices are about to be shown.
   useEffect(() => {
-    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen)) return;
+    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen || editedSchedule)) return;
     void refreshAccess();
-  }, [canUseLiveSession, accessSheetOpen, settingsOpen, refreshAccess]);
+  }, [canUseLiveSession, accessSheetOpen, settingsOpen, editedSchedule, refreshAccess]);
 
   useEffect(() => {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
@@ -1888,7 +1889,12 @@ export function App() {
     }
     return current;
   }, [runs]);
-  activeRunRef.current = activeRun;
+  // Before each step of a workflow nothing is being written for a moment. The message box stays the
+  // one for notes, and a note to the run before it reaches the step.
+  const workflowAtWork = extras.workflows.find(({ state }) => state === 'working');
+  const atWork = Boolean(activeRun || workflowAtWork);
+  const noteRun = activeRun ?? runs.find(({ id }) => id === workflowAtWork?.runIds.at(-1)) ?? null;
+  atWorkRef.current = atWork;
   const lastRun = runs.reduce<RunRecord | null>(
     (last, run) => (last && last.startedAt > run.startedAt ? last : run),
     null
@@ -2387,9 +2393,10 @@ export function App() {
       return [];
     });
     if (activeThreadIdRef.current !== message.threadId) return;
-    putIntoBox(message.content, run && choicesOfRun(run), loaded);
-    const texts = readExtras(run)?.texts ?? [];
-    library.putBack(texts.flatMap(({ kind, id }) => (kind === 'skill' && id ? [id] : [])));
+    const { texts = [], partOf } = readExtras(run) ?? {};
+    // Who did the last step of a workflow is not a choice of the owner.
+    putIntoBox(message.content, run && !partOf ? choicesOfRun(run) : null, loaded);
+    library.putBack(texts.flatMap(({ kind, id }) => (kind === 'skill' && id ? [id] : [])), partOf?.title);
   };
 
   /** Like `startInputFor`, with agents that cannot answer now but may be able to by then. */
@@ -2654,13 +2661,18 @@ export function App() {
   };
 
   const handleSteer = async (text: string): Promise<boolean> => {
-    if (!activeRun) return false;
+    if (!noteRun) {
+      if (workflowAtWork) pushToast('The first step begins in a moment. Send your note then.');
+      return false;
+    }
     try {
-      const { appliedTo } = await api.interjectRun(activeRun.id, text);
+      const { appliedTo } = await api.interjectRun(noteRun.id, text);
       pushToast(
-        appliedTo === 'next_round'
-          ? 'Note saved. The agents see it with your next message.'
-          : 'Note added. The agents see it in the next step.'
+        hasLaterStep(noteRun)
+          ? 'Your note counts from the next step.'
+          : appliedTo === 'next_round'
+            ? 'Note saved. The agents see it with your next message.'
+            : 'Note added. The agents see it in the next step.'
       );
       return true;
     } catch (err) {
@@ -2670,9 +2682,10 @@ export function App() {
   };
 
   const handleStopRun = async () => {
-    if (!activeRun) return;
+    if (!atWork) return;
     try {
-      await api.stopRun(activeRun.id);
+      if (activeRun) await api.stopRun(activeRun.id);
+      else await workflowsApi.act(workflowAtWork!.id, { do: 'stop' });
       pushToast('Stopping…');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not stop it. Try again.');
@@ -2789,7 +2802,7 @@ export function App() {
     }
     const isWorking =
       isRunActive(threads.find((t) => t.id === id)?.activeRunStatus) ||
-      (activeRun !== null && id === activeThreadId);
+      (atWork && id === activeThreadId);
     if (isWorking) {
       pushToast('Agents are still at work here. Archive it when they are done.');
       return;
@@ -3068,7 +3081,7 @@ export function App() {
     void refreshThreads();
   };
 
-  const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !activeRun);
+  const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !atWork);
 
   const notifications = (
     <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
@@ -3139,6 +3152,14 @@ export function App() {
         library={library}
         providers={providers}
         usage={usage}
+        tasks={
+          <TaskList
+            overview={schedules.overview}
+            onAnswer={schedules.put}
+            onOpen={(task) => setEditedSchedule({ task })}
+            onToast={pushToast}
+          />
+        }
         onUse={startWith}
         onPutInBox={(text) => {
           librarySheet.close();
@@ -3256,8 +3277,8 @@ export function App() {
           onOpenLibrary={() => librarySheet.show()}
           onOtherWays={() => setModeSheetOpen(true)}
           news={schedules.news}
-          onOpenNews={({ threadId, taskId }) => {
-            if (threadId) return navigateToThread(threadId);
+          onOpenNews={({ threadId, taskId, state }) => {
+            if (threadId && state === 'ready') return navigateToThread(threadId);
             const task = schedules.overview?.tasks.find(({ id }) => id === taskId);
             if (task) setEditedSchedule({ task });
           }}
@@ -3393,6 +3414,7 @@ export function App() {
               <TaskLine
                 task={extras.task}
                 onChange={() => extras.task && setEditedSchedule({ task: extras.task })}
+                onToast={pushToast}
               />
             )}
             <ChosenLine
@@ -3406,7 +3428,7 @@ export function App() {
               onKeep={library.keep}
               onTakeOff={library.takeOff}
             />
-            {teamNow && !activeRun && (
+            {teamNow && !atWork && (
               <TeamNote
                 name={teamNow.name}
                 changed={teamChanged}
@@ -3415,7 +3437,7 @@ export function App() {
                 onChangeBack={() => applyTeam(teamNow)}
               />
             )}
-            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !activeRun && (
+            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !atWork && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
                 providers={providers}
@@ -3426,7 +3448,7 @@ export function App() {
               />
             )}
 
-            {!activeRun && (mentionOverride || intent === 'single') && (
+            {!atWork && (mentionOverride || intent === 'single') && (
               <AskInstead
                 asked={nextAgents}
                 providers={providers}
@@ -3459,7 +3481,8 @@ export function App() {
               quality={quality}
               selectedAgents={nextAgents}
               providers={providers}
-              activeRun={readOnly ? null : activeRun}
+              activeRun={readOnly ? null : noteRun}
+              isBetweenSteps={!readOnly && !activeRun && atWork}
               sending={sending}
               readOnly={readOnly}
               accessControl={
@@ -3606,8 +3629,13 @@ export function App() {
           librarySheet.close();
           navigateToThread(threadId);
         }}
+        onOpenSettings={() => {
+          setSettingsTab('access');
+          setSettingsOpen(true);
+        }}
         onSaved={() => void schedules.refresh()}
         onClose={() => setEditedSchedule(null)}
+        onEdit={setEditedSchedule}
         onToast={pushToast}
       />
 

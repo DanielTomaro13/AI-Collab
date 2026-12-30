@@ -142,6 +142,23 @@ describe('when an agent does not answer', () => {
     expect(t.asked().at(-1)).toMatchObject({ step: 'WEIGH', reads: ['OUT_AGAINST_antigravity', 'OUT_FOR_claude'] });
   });
 
+  it('a text by a stand-in is checked by somebody else and finished by its writer', async () => {
+    const t = await bootWorkflows();
+    t.h.fail = (call) => t.isStep(call, 'WRITE') && call.agent === 'claude';
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOf(WRITE));
+    const { steps } = await t.until(id, 'done');
+    const [write, check, finish] = steps.map(({ seats }) => seats[0]!);
+    expect(write).toMatchObject({ agent: 'grok', insteadOf: 'claude' });
+    expect(check!.agent).toBe('antigravity');
+    expect(finish!.agent).toBe('grok');
+    expect(finish).not.toHaveProperty('insteadOf');
+
+    t.h.fail = () => false;
+    t.workflows.act('w', { do: 'from', part: 1 });
+    expect((await t.until(id, 'done')).steps.map(({ seats }) => seats[0]!.agent)).toEqual(['claude', 'antigravity', 'claude']);
+  });
+
   it('counts an empty answer as none', async () => {
     const t = await bootWorkflows();
     const script = t.h.script;
@@ -217,7 +234,7 @@ describe('when an agent does not answer', () => {
     const { id } = t.thread();
     t.only();
     t.workflows.begin('w', id, planOf(WRITE));
-    expect(await t.until(id, 'stuck')).toMatchObject({ question: 'LEASE fair?', runIds: [], problem: { code: 'limit' } });
+    expect(await t.until(id, 'stuck')).toMatchObject({ question: { text: 'LEASE fair?' }, runIds: [], problem: { code: 'limit' } });
     t.ready('grok');
     t.workflows.act('w', { do: 'from', part: 1 });
     expect(await t.until(id, 'done')).not.toHaveProperty('question');
@@ -261,6 +278,30 @@ describe('a restart', () => {
       expect([...before.asked(), ...after.asked()]).toHaveLength(3);
     },
   );
+
+  it('while one of two is still writing: a closed app is not taken for the owner stopping that one', async () => {
+    const root = newRoot();
+    let id = '';
+    for (const time of [1, 2]) {
+      const t = await bootWorkflows({ root });
+      const asked: string[] = [];
+      t.h.before = (call) => {
+        if (!t.isStep(call, 'READ')) return undefined;
+        asked.push(call.agent);
+        return call.agent === 'grok' ? new Promise(() => {}) : undefined;
+      };
+      if (time === 1) {
+        id = t.thread().id;
+        t.workflows.begin('w', id, planOf(READERS));
+      }
+      await t.waitFor(() => asked.includes('grok'), 'the second reader');
+      if (time === 1) await t.waitFor(() => t.server.repo.listMessages(id).some((m) => m.content === 'OUT_READ_claude'), 'the first reader');
+      await t.close();
+    }
+    const last = await bootWorkflows({ root });
+    const { steps } = await last.until(id, 'done');
+    expect(steps[0]!.seats).toMatchObject([{ agent: 'claude' }, { agent: 'grok', problem: 'cut_off' }]);
+  });
 
   it('while a part is being written: that part once more, and after the second time it is up to the user', async () => {
     const root = newRoot();
@@ -338,6 +379,27 @@ describe('what the user does meanwhile', () => {
     expect(t.asked()).toHaveLength(2);
   });
 
+  it('stopping the only one at a step stops the workflow, and of two the other one goes on', async () => {
+    const t = await bootWorkflows();
+    const stopClaude = async (id: string, name: string, title: string) => {
+      const step = t.hold(name);
+      await t.waitFor(() => step.isHeld, title);
+      await t.api(`/api/runs/${t.server.repo.getActiveRun(id)!.id}/stop`, 'POST', { agentId: 'claude' });
+      step.go();
+    };
+    const alone = t.thread().id;
+    t.workflows.begin('w', alone, planOf(WRITE));
+    await stopClaude(alone, 'WRITE', 'the text');
+    expect(await t.until(alone, 'stopped')).toMatchObject({ problem: { code: 'stopped' }, nextAgent: null });
+    expect(t.asked()).toHaveLength(1);
+
+    const together = t.thread().id;
+    t.workflows.begin('w2', together, planOf(READERS));
+    await stopClaude(together, 'READ', 'the readers');
+    const { steps } = await t.until(together, 'done', 'w2');
+    expect(steps[0]!.seats).toMatchObject([{ agent: 'claude', problem: 'stopped' }, { agent: 'grok' }]);
+  });
+
   it('a stop between two parts leaves no answer behind that nobody waits for', async () => {
     const t = await bootWorkflows();
     const { engine } = t.server;
@@ -368,6 +430,30 @@ describe('what the user does meanwhile', () => {
     await askOne(t, id, 'ASIDE');
     expect(t.asked().at(-1)!.reads).toEqual(['ASIDE', 'OUT2_FINISH_claude']);
     expect(t.questions(id)).toBe(1);
+  });
+
+  it('again, and stopped on the way: the finished text from before is still there, and later questions read it', async () => {
+    const t = await bootWorkflows();
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOf(WRITE));
+    const { resultRunId, ...first } = await t.until(id, 'done');
+    expect(first).not.toHaveProperty('earlier');
+
+    const finish = t.hold('FINISH');
+    expect(t.workflows.act('w', { do: 'from', part: 2 }).earlier).toEqual([{ agent: 'claude', runId: resultRunId }]);
+    await t.waitFor(() => finish.isHeld, 'the last step');
+    expect(t.workflows.act('w', { do: 'stop' })).toMatchObject({ resultRunId: null, earlier: [{ runId: resultRunId }] });
+    await t.waitFor(() => !t.server.repo.getActiveRun(id), 'the end of the answer');
+    await askOne(t, id, 'ASIDE');
+    expect(t.asked().at(-1)!.reads).toEqual(['ASIDE', 'OUT_FINISH_claude']);
+    const text = await (await fetch(`${t.server.baseUrl}/api/threads/${id}/export`)).text();
+    expect(text).toMatch(/### Answer · Claude[^#]*OUT_FINISH_claude/);
+
+    finish.go();
+    t.workflows.act('w', { do: 'from', part: 3 });
+    const again = await t.until(id, 'done');
+    expect(again.resultRunId).not.toBe(resultRunId);
+    expect(again.earlier).toEqual([{ agent: 'claude', runId: resultRunId }]);
   });
 
   it('a question in between is waited for and not read', async () => {

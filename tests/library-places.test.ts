@@ -150,7 +150,7 @@ describe('the screens', () => {
     expect(ready).toContain('Type below, or start with something that is ready to go.');
     expect(ready).not.toContain('preset-card');
     expect(ready).toContain('empty-state-logo');
-    const news = feed({ news: [{ taskId: 's', title: 'Briefing', threadId: 't', dueAt: 1, state: 'ready', why: null, times: 1, finishedAt: 1 }] });
+    const news = feed({ news: [{ taskId: 's', title: 'Briefing', threadId: 't', dueAt: 1, state: 'ready', why: null, times: 1, finishedAt: 1, at: '06:50', zone: 'Europe/London' }] });
     expect(news).not.toContain('empty-state-logo');
   });
 
