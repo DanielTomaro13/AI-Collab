@@ -212,6 +212,23 @@ test('while a linked AI answers, it says what takes so long', async ({ page }) =
   await expect(card.locator('.message-card-footer')).toContainText('small:8b');
 });
 
+test('what to type on the Mac is set apart, and does not stand between signs', async ({ page }) => {
+  await page.goto('/');
+  await choose(page, 'Study');
+  await page.route('**/api/threads/*/runs', (route) =>
+    route.fulfill({
+      status: 422,
+      json: { error: { code: 'AI_NOT_LINKED', message: 'Study is not linked any more.', actionHint: 'Link it again on your Mac with `npm run ais`.' } },
+    }),
+  );
+  await composer(page).fill('Is it still `there?');
+  await send(page).click();
+  const said = page.locator('.toast-item').filter({ hasText: 'Study is not linked any more.' });
+  await expect(said).toHaveText('Study is not linked any more. — Link it again on your Mac with npm run ais.');
+  await expect(said.locator('code')).toHaveText('npm run ais');
+  await expect(composer(page)).toHaveValue('Is it still `there?');
+});
+
 test('when the Mac asks first, nothing goes to the company before the yes', async ({ page }) => {
   await page.goto('/');
   await expect(composer(page)).toBeVisible();
