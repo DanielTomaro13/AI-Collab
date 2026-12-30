@@ -1,0 +1,520 @@
+// @vitest-environment jsdom
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AccessOverview } from '../src/shared/access.js';
+import { linkedHealth, type LinkedState, type LinkedView } from '../src/shared/linked.js';
+import type { UsageOverview } from '../src/shared/usage.js';
+import { PROVIDER_IDS, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
+import { agentName, setLinkedNames } from '../src/shared/wording.js';
+import { viewOf } from '../src/server/linked/view.js';
+import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
+import { BeforeSending } from '../src/web/components/BeforeSending.js';
+import { LinkedAis } from '../src/web/components/LinkedAis.js';
+import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
+import { NEW_CONVERSATION, describeAgentAccess } from '../src/web/lib/access.js';
+import {
+  countTeam,
+  describeFailure,
+  getProviderChipBadge,
+  listAvailableAgents,
+  listByItself,
+  listReadyProviders,
+  noReadyProviders,
+  selectDefaultAgentsFromHealth,
+  usableAgents,
+  waitsFor,
+} from '../src/web/lib/format.js';
+import {
+  canAskNow,
+  companiesAmong,
+  hasNoPrice,
+  hintFor,
+  inPicker,
+  keepNames,
+  keepRunNames,
+  mentionsHere,
+  namesToKeep,
+  notLinked,
+  notesOf,
+  pickerWords,
+  readProviders,
+  sayBefore,
+  sayBesideAsk,
+  sayFilesAsText,
+  sayMissed,
+  sayMoney,
+  sayNotLinked,
+  sayPlace,
+  sayPlaceAndMoney,
+  sayWhereTo,
+  whereItWas,
+  whoIsCalled,
+  whyNobodyByItself,
+  withLinkedView,
+  withNote,
+} from '../src/web/lib/linked.js';
+import { describeAbsent } from '../src/web/lib/saved-teams.js';
+import { barredAgents, newTask, sayBarred, whoeverHasRoom } from '../src/web/lib/schedule-draft.js';
+import { agentsAtLimit } from '../src/web/lib/waiting.js';
+import { describeRows } from '../src/web/lib/work.js';
+import { tellApart } from '../src/web/lib/tell-apart.js';
+import { CLOUD, GARAGE, STUDY, linkedAi, type LinkedInput } from './linked-harness.js';
+
+const STUDY_ID = STUDY.id as LinkedId;
+const GARAGE_ID = GARAGE.id as LinkedId;
+const CLOUD_ID = CLOUD.id as LinkedId;
+/** On the same computer as Study, slow, and only by hand. */
+const SLOW: LinkedInput = {
+  id: 'own:slow000001',
+  name: 'Slow',
+  byItself: false,
+  settings: { models: { fast: 'big:70b', deep: 'big:70b' }, context: 32_768, speed: { reads: 60, writes: 9 } },
+};
+/** Its context is too small for teamwork. */
+const SMALL: LinkedInput = { id: 'own:small00001', name: 'Small', address: 'http://127.0.0.1:1234', settings: { context: 4_096 } };
+
+/** What the Mac says about them, all ready. */
+function views(inputs: LinkedInput[]): LinkedView[] {
+  const ais = inputs.map((input) => linkedAi(input));
+  return ais.map((ai) => viewOf(ai, { state: 'ready' }, ais, 50_000));
+}
+const viewsWith = (input: LinkedInput, news: Partial<LinkedView>): LinkedView[] =>
+  views([input]).map((view) => ({ ...view, ...news }));
+
+const healthOf = (provider: ProviderId, news: Partial<ProviderHealth> = {}): ProviderHealth =>
+  ({ provider, enabled: true, ready: true, authStatus: 'ok', transport: 'cli-oneshot', circuitState: 'closed', ...news }) as ProviderHealth;
+const THE_FOUR = PROVIDER_IDS.map((id) => healthOf(id));
+const NOBODY = PROVIDER_IDS.map((id) => healthOf(id, { ready: false, authStatus: 'missing' }));
+
+const mac = (ais: LinkedView[], four = THE_FOUR): ProviderHealth[] =>
+  readProviders({ providers: four, linked: { ais, gone: [] } });
+const inState = (input: LinkedInput, state: LinkedState): ProviderHealth[] => mac(viewsWith(input, { state }));
+
+beforeEach(() => {
+  // Names are kept for as long as the page is open. A test must not live from those of another one.
+  setLinkedNames([STUDY, GARAGE, CLOUD, SLOW, SMALL].map(({ id }) => ({ id: id as LinkedId, name: 'forgotten', short: 'x' })));
+});
+
+describe('without a linked AI', () => {
+  it('nothing is said and nobody is added', () => {
+    for (const providers of [readProviders({ providers: THE_FOUR }), readProviders({ providers: THE_FOUR, linked: { ais: [], gone: [] } })]) {
+      expect(providers).toEqual(THE_FOUR);
+      expect(inPicker(['claude'], providers)).toEqual([...PROVIDER_IDS]);
+      expect(sayBefore({ intent: 'team', agents: ['claude', 'grok'] }, providers)).toBeNull();
+      expect(sayBesideAsk(['claude', 'grok'], providers)).toBeNull();
+      expect(whyNobodyByItself(providers)).toBeNull();
+      expect(sayNotLinked(['claude'], providers)).toBeNull();
+      expect(mentionsHere(providers)).toEqual([]);
+    }
+    expect(whyNobodyByItself(NOBODY)).toBeNull();
+    expect(pickerWords('claude', THE_FOUR)).toBeNull();
+    expect(sayMoney('claude', THE_FOUR, null)).toBeNull();
+    expect(sayWhereTo('claude', THE_FOUR)).toBeNull();
+  });
+
+  it('the settings have one quiet line with the command for the Mac', () => {
+    const html = renderToStaticMarkup(createElement(LinkedAis, { providers: THE_FOUR, onSwitch: async () => {} }));
+    expect(html).toMatch(/^<details(?! open)/);
+    expect(html).toContain('Use another AI');
+    expect(html).toContain('npm run ais');
+    expect(html).not.toContain('switch');
+  });
+});
+
+describe('the names', () => {
+  it('stay for the past when an AI is removed, and can be read without a connection', () => {
+    const [view] = views([STUDY]);
+    const providers = readProviders({ providers: THE_FOUR, linked: { ais: views([GARAGE]), gone: [view!] } });
+    expect(agentName(STUDY_ID)).toBe('Study');
+    expect(listAvailableAgents(providers)).toEqual([...PROVIDER_IDS, GARAGE_ID]);
+    expect(namesToKeep(providers).map(({ name }) => name).sort()).toEqual(['Garage', 'Study']);
+  });
+
+  it('come from the device or from an old question only where the Mac has not told a newer one', () => {
+    keepNames([{ id: 'own:kept000001', name: 'Kept', short: 'kept' }]);
+    expect(agentName('own:kept000001')).toBe('Kept');
+    keepRunNames([
+      { configSnapshot: { linked: { 'own:kept000001': { name: 'Older', short: 'older' }, 'own:past000001': { name: 'Past', short: 'past' } } } },
+    ]);
+    expect(agentName('own:kept000001')).toBe('Kept');
+    expect(agentName('own:past000001')).toBe('Past');
+  });
+
+  it.each(['Claude', '\u0421laude', 'CIaude', 'C l a u d e', 'gr0k', 'Grok.', 'Cha\u0442GPT', 'Ant\u0131gravity', 'Cl\u00e1ude'])(
+    'that look like one of the four get a word more: %s',
+    (name) => expect(tellApart({ id: STUDY_ID, name, short: 'x' }).name).toBe(`${name} (linked)`),
+  );
+
+  it.each(['Study', 'Claude 2 at home', 'Gork', 'Клод', '小書房'])('of others stay as they are: %s', (name) =>
+    expect(tellApart({ id: STUDY_ID, name, short: 'x' }).name).toBe(name),
+  );
+
+  it('written from right to left keep to themselves, however often they pass by', () => {
+    const once = tellApart({ id: STUDY_ID, name: 'مكتبة البيت', short: 'ai' });
+    expect(once.name).toBe('\u2068مكتبة البيت\u2069');
+    expect(tellApart(once)).toEqual(once);
+  });
+
+  it('are changed everywhere: in the list, and in the news about one', () => {
+    const [view] = views([{ ...STUDY, name: 'Claude' }]);
+    expect(mac([view!]).at(-1)!.linked!.name).toBe('Claude (linked)');
+    expect(agentName(STUDY_ID)).toBe('Claude (linked)');
+    expect(withLinkedView(THE_FOUR, view!).at(-1)!.linked!.name).toBe('Claude (linked)');
+  });
+});
+
+describe('the news about one', () => {
+  it('takes the place of what was known, or comes behind the others', () => {
+    const providers = mac(views([STUDY, GARAGE]));
+    const [garage] = viewsWith(GARAGE, { state: 'off', isOn: false });
+    const now = withLinkedView(providers, garage!);
+    expect(now.map(({ provider }) => provider)).toEqual(providers.map(({ provider }) => provider));
+    expect(now.at(-1)!.linked!.state).toBe('off');
+    expect(withLinkedView(THE_FOUR, garage!)).toHaveLength(5);
+    // Before the first look at everybody one of them alone would look like all there are.
+    expect(withLinkedView([], garage!)).toEqual([]);
+  });
+});
+
+describe('who can be asked', () => {
+  it('the linked ones stand after the four, without those that are off or not here', () => {
+    const ais = [...viewsWith(STUDY, {}), ...viewsWith(GARAGE, { state: 'off', isOn: false }), ...viewsWith(CLOUD, { state: 'not_here' })];
+    expect(inPicker(['claude'], mac(ais))).toEqual([...PROVIDER_IDS, STUDY_ID]);
+    // Somebody who was chosen before stays to be seen, so that the owner can take it out.
+    expect(inPicker([GARAGE_ID], mac(ais))).toContain(GARAGE_ID);
+  });
+
+  it('a computer that sleeps can be chosen, and Auto leaves it alone', () => {
+    const away = inState(STUDY, 'away');
+    expect(pickerWords(STUDY_ID, away)).toEqual(expect.objectContaining({ isOut: false, line: 'this Mac, no answer now' }));
+    expect(listReadyProviders(away)).toContain(STUDY_ID);
+    expect(listByItself(mac(viewsWith(STUDY, { state: 'away' }), NOBODY))).toEqual([]);
+  });
+
+  it.each([
+    ['key', 'Study needs a new key.'],
+    ['no_credit', 'Study has no credit left.'],
+    ['off', 'Study is switched off.'],
+  ] as const)('one that cannot answer is greyed with the reason: %s', (state, long) => {
+    expect(pickerWords(STUDY_ID, inState(STUDY, state))).toEqual(expect.objectContaining({ isOut: true, long }));
+  });
+
+  it('beside a name stands where it is or that it costs money, and that it cannot search the web', () => {
+    const providers = mac(views([STUDY, GARAGE, CLOUD]));
+    expect(pickerWords(STUDY_ID, providers)!.line).toBe('this Mac');
+    expect(pickerWords(GARAGE_ID, providers)!.line).toBe('your computer');
+    expect(pickerWords(CLOUD_ID, providers)!.line).toBe('costs money');
+    expect(pickerWords(STUDY_ID, providers)!.long).toBe('On this Mac · Costs nothing · No web search');
+    const free = mac(viewsWith(CLOUD, { price: { fast: 0, deep: 0, asOf: 0 } }));
+    expect(pickerWords(CLOUD_ID, free)!.line).toBe('costs nothing');
+  });
+
+  it('a new conversation begins with the four, and with others only when none of them is there', () => {
+    expect(selectDefaultAgentsFromHealth(mac(views([STUDY, CLOUD])))).toEqual([...PROVIDER_IDS]);
+    expect(selectDefaultAgentsFromHealth(mac(views([STUDY, GARAGE, CLOUD]), NOBODY))).toEqual([STUDY_ID]);
+    expect(selectDefaultAgentsFromHealth(mac(views([CLOUD]), NOBODY))).toEqual([CLOUD_ID]);
+  });
+
+  it('a linked AI that was chosen is never exchanged for somebody else', () => {
+    const providers = mac(viewsWith(STUDY, { state: 'off', isOn: false }));
+    expect(usableAgents([STUDY_ID], providers)).toEqual([STUDY_ID]);
+    expect(sayNotLinked([STUDY_ID], providers)!.words).toBe('Study is switched off. Nobody else is asked in its place.');
+    expect(notLinked([STUDY_ID], [])).toEqual([]);
+    expect(notLinked([STUDY_ID], inState(STUDY, 'away'))).toEqual([]);
+  });
+
+  it('`@all` means the four that are set up and own computers, four at most, and no company', () => {
+    const providers = mac(views([STUDY, GARAGE, CLOUD]), [healthOf('claude'), healthOf('grok', { ready: false, authStatus: 'missing' })]);
+    expect(whoIsCalled('@all hello', providers)).toEqual(['claude', STUDY_ID]);
+    expect(whoIsCalled('@all hello', mac(views([STUDY, SLOW])))).toEqual([...PROVIDER_IDS]);
+    expect(whoIsCalled('@cloud-example hello', providers)).toEqual([CLOUD_ID]);
+    expect(whoIsCalled('hello', providers)).toBeNull();
+  });
+
+  it('Auto says why it asks nobody, and who can be chosen instead', () => {
+    const company = mac(viewsWith(CLOUD, { byItself: false }), NOBODY);
+    expect(whyNobodyByItself(company)).toEqual({
+      words: 'Cloud Example may cost money, so Auto does not ask it by itself. Choose it yourself, or allow it on your Mac.',
+      choose: [CLOUD_ID],
+    });
+    expect(noReadyProviders(company)).toBe(false);
+    expect(canAskNow(company)).toEqual([CLOUD_ID]);
+    expect(whyNobodyByItself(mac(viewsWith(STUDY, { state: 'away' }), NOBODY))!.words).toBe(
+      'Study does not answer right now, so Auto does not ask it by itself. Choose it yourself.',
+    );
+    expect(whyNobodyByItself(mac(views([STUDY]), NOBODY))).toBeNull();
+    expect(whyNobodyByItself(mac(viewsWith(CLOUD, { byItself: false })))).toBeNull();
+  });
+
+  it('a linked AI with an empty account is at no limit that ends by itself', () => {
+    expect(agentsAtLimit({ content: 'Hello', mode: 'parallel', agents: [CLOUD_ID] } as never, inState(CLOUD, 'no_credit'))).toEqual([]);
+  });
+
+  it('the team that Auto would call has no company in it', () => {
+    expect(countTeam({ selectedAgents: [STUDY_ID] }, mac(views([STUDY, CLOUD]), NOBODY))).toBe(1);
+    expect(countTeam({ selectedAgents: ['claude'] }, mac(views([STUDY, CLOUD])))).toBe(4);
+  });
+});
+
+describe('before a message is sent', () => {
+  const all = [STUDY, GARAGE, CLOUD, SLOW, SMALL];
+  const say = (intent: 'auto' | 'single' | 'parallel' | 'team' | 'council', agents: ProviderId[], ais = views(all)) =>
+    sayBefore({ intent, agents }, mac(ais));
+
+  it('a company is named with its address and the money', () => {
+    expect(say('single', [CLOUD_ID])).toBe('Goes to Cloud Example (api.example.com) and costs money.');
+    expect(say('single', [CLOUD_ID], viewsWith(CLOUD, { price: { fast: 0, deep: 0, asOf: 0 } }))).toBe(
+      'Goes to Cloud Example (api.example.com).',
+    );
+    expect(say('single', [CLOUD_ID], viewsWith(CLOUD, { passesOn: true }))).toBe(
+      'Goes to Cloud Example, which passes it on to another company, and costs money.',
+    );
+    // Auto takes one of them, and nobody knows which.
+    const two = [...viewsWith(CLOUD, {}), ...viewsWith({ ...CLOUD, id: 'own:cloud00002', name: 'B', placeName: 'B (b.example)' }, {})];
+    expect(say('auto', [CLOUD_ID, 'own:cloud00002'], two)).toBe('Goes to Cloud Example (api.example.com) or B (b.example) and costs money.');
+    expect(say('parallel', [CLOUD_ID, 'own:cloud00002'], two)).toBe('Goes to Cloud Example (api.example.com) and B (b.example), and costs money.');
+  });
+
+  it('own computers that are quick and alone need no words', () => {
+    expect(say('single', [STUDY_ID])).toBeNull();
+    expect(say('parallel', ['claude', GARAGE_ID])).toBeNull();
+  });
+
+  it('a slow one says how long it needs, and longer when everybody answers twice', () => {
+    expect(say('single', ['own:slow000001'])).toBe('About 4 minutes on this Mac.');
+    expect(say('council', ['own:slow000001', 'claude'])).toBe('2 answers, one after the other, about 7 minutes.');
+    // How much a team writes shows only when it has a plan.
+    expect(say('team', ['own:slow000001', 'claude'])).toBeNull();
+  });
+
+  it('two on one computer take turns', () => {
+    expect(say('parallel', [STUDY_ID, 'own:slow000001'], views([STUDY, { ...SLOW, settings: { ...SLOW.settings, speed: null } }]))).toBe(
+      'Study and Slow share a computer and take turns.',
+    );
+  });
+
+  it('a team says who is too small for it, and what it does without anybody who divides the work', () => {
+    expect(say('team', ['claude', STUDY_ID, 'own:small00001'])).toContain('Small is too small for teamwork, so Claude and Study work without it.');
+    expect(say('team', [STUDY_ID, GARAGE_ID])).toBe(
+      'None of them can divide the work, so everybody answers and one of them joins the answers.',
+    );
+    expect(say('council', [STUDY_ID, GARAGE_ID])).toBeNull();
+  });
+
+  it('the companies that stand there are told to the Mac, and no others', () => {
+    expect(companiesAmong(['claude', STUDY_ID, CLOUD_ID], mac(views(all)))).toEqual([CLOUD_ID]);
+  });
+
+  it('beside a button that asks at once the same words stand', () => {
+    const providers = mac(views(all));
+    expect(sayBesideAsk(['claude', STUDY_ID, CLOUD_ID], providers)).toBe(
+      'Cloud Example: goes to Cloud Example (api.example.com) and costs money.',
+    );
+    expect(sayWhereTo(STUDY_ID, providers)).toBe('this Mac');
+    expect(sayPlaceAndMoney([STUDY_ID, GARAGE_ID], providers)).toBeNull();
+    expect(sayPlace([CLOUD_ID], providers)).toBe('Goes to Cloud Example (api.example.com).');
+  });
+
+  it('the question whether a company may be asked has a yes and a no', () => {
+    mac(views(all));
+    const html = renderToStaticMarkup(
+      createElement(BeforeSending, {
+        stop: null,
+        question: { words: 'Ask Cloud Example? It costs money.', where: 'Goes to Cloud Example (api.example.com).', yes: 'Ask Cloud Example' },
+        onChoose: () => {},
+        onYes: () => {},
+        onNo: () => {},
+      }),
+    );
+    expect(html).toContain('Ask Cloud Example? It costs money.');
+    expect(html).toContain('api.example.com');
+    expect(html.match(/<button/g)).toHaveLength(2);
+  });
+});
+
+describe('the picker', () => {
+  const bar = (chosen: ProviderId[], providers: ProviderHealth[], singleSelect = false) =>
+    renderToStaticMarkup(
+      createElement(AgentPickerBar, { selectedAgents: chosen, providers, onToggleAgent: () => {}, singleSelect } as never),
+    );
+
+  it('is full with four, and says so only while there are others', () => {
+    expect(bar([...PROVIDER_IDS], THE_FOUR)).not.toContain('at most');
+    const html = bar([...PROVIDER_IDS], mac(views([STUDY])));
+    expect(html).toContain('4 agents at most. Take one out to choose another.');
+    expect(html.match(/disabled=""/g)).toHaveLength(1);
+    expect(bar(['claude'], mac(views([STUDY])))).not.toContain('disabled');
+  });
+
+  it('says that the chosen ones cannot search the web', () => {
+    const providers = mac(views([STUDY, GARAGE]));
+    expect(bar(['claude'], providers)).not.toContain('picker-hint');
+    expect(bar([STUDY_ID], providers)).toContain('No web search with Study.');
+    expect(bar([STUDY_ID, GARAGE_ID], providers)).toContain('No web search with the AIs you linked.');
+  });
+
+  it('shows a name as text, whatever stands in it', () => {
+    const html = bar(['claude'], mac(viewsWith(STUDY, { name: '<b>Study</b>' })));
+    expect(html).toContain('&lt;b&gt;Study&lt;/b&gt;');
+  });
+});
+
+describe('an answer', () => {
+  const answer = (news: Partial<MessageRecord> = {}): MessageRecord =>
+    ({
+      id: 'm',
+      kind: 'reply',
+      role: 'assistant',
+      status: 'completed',
+      agentId: CLOUD_ID,
+      transportMode: 'linked',
+      modelId: 'cloud-fast',
+      content: 'Here it is.',
+      thinking: '',
+      citations: [],
+      activity: [],
+      estimatedCostUsd: null,
+      createdAt: 0,
+      ...news,
+    }) as MessageRecord;
+  const asked = { name: 'Cloud Example', short: 'cloud-example', place: 'company' as const, placeName: 'Cloud Example (api.example.com)', model: 'cloud-fast' };
+  const card = (message: MessageRecord, notes = {}, linked = { [CLOUD_ID]: asked }) =>
+    renderToStaticMarkup(
+      createElement(
+        LinkedOfTurn.Provider,
+        { value: linked },
+        createElement(NotesOfAnswers.Provider, { value: notes }, createElement(MessageCard, { message, onToast: () => {} } as never)),
+      ),
+    );
+
+  it('says where it was written, by which model and what it cost', () => {
+    mac(views([CLOUD]));
+    const html = card(answer({ estimatedCostUsd: 0.004 }));
+    expect(html).toContain('<span class="transport-tag">Cloud Example</span>');
+    expect(html).toContain('cloud-fast');
+    expect(html).not.toContain('price not known');
+    expect(card(answer())).toContain('price not known');
+    expect(hasNoPrice(answer(), { ...asked, place: 'this-mac' })).toBe(false);
+  });
+
+  it('keeps the place it was sent to, also when the AI moved since', () => {
+    const now = mac(viewsWith(CLOUD, { place: 'this-mac', placeName: 'Ollama' })).at(-1);
+    expect(whereItWas(asked, now)).toBe('Cloud Example');
+    expect(whereItWas(undefined, now)).toBe('this Mac');
+  });
+
+  it('says what it waits for before the first word', () => {
+    const writing = answer({ status: 'streaming', content: '', gotPlaceAt: 1 } as Partial<MessageRecord>);
+    expect(card(writing, notesOf({ m: 'loading' }))).toContain('Loading the model. This can take some minutes.');
+    expect(card(writing, notesOf({ m: 'reading' }))).toContain('Reading your question.');
+    expect(card({ ...writing, content: 'Now' }, notesOf({ m: 'reading' }))).not.toContain('Reading your question.');
+    expect(waitsFor(STUDY_ID)).toBe('Waits for its turn');
+    expect(waitsFor('claude')).not.toBe('Waits for its turn');
+  });
+
+  it('says so in the picture of who does what as well', () => {
+    const run = { id: 'r', mode: 'parallel', status: 'running', selectedAgents: [CLOUD_ID], configSnapshot: {}, startedAt: 0 } as unknown as RunRecord;
+    const step = { id: 'm', agentId: CLOUD_ID, kind: 'answer', state: 'working', words: 0, start: 0, end: null, asked: [], message: answer({ status: 'streaming', content: '' }) } as never;
+    const detail = (notes = {}) => describeRows(run, [step], { live: true, now: 1000, notes })[0]!.detail;
+    expect(detail(notesOf({ m: 'loading' }))).toBe('Loading the model. This can take some minutes.');
+    expect(detail()).toBe('Thinking');
+  });
+
+  it('says what the AI did not see, now and after a reload', () => {
+    mac(views([CLOUD]));
+    expect(sayMissed('Study', ['older', 'files', 'files'])).toBe(
+      'Study saw only the last part of this conversation and only the beginning and the end of a file.',
+    );
+    expect(sayMissed('Study')).toBeNull();
+    const words = 'Cloud Example saw only a part of your notes.';
+    expect(card(answer(), withNote({}, { messageId: 'm', missed: ['notes'] }))).toContain(words);
+    expect(card(answer(), {}, { [CLOUD_ID]: { ...asked, missed: ['notes'] } } as never)).toContain(words);
+    expect(card(answer({ status: 'error' }), withNote({}, { messageId: 'm', missed: ['notes'] }))).not.toContain(words);
+  });
+
+  it('news about one answer leave what is known of the others', () => {
+    const notes = withNote(notesOf({ a: 'loading', b: 'reading' }), { messageId: 'a', missed: ['older'] });
+    expect(notes).toEqual({ a: { stage: 'loading', missed: ['older'] }, b: { stage: 'reading' } });
+  });
+
+  it('that took too long goes on where it stopped', () => {
+    expect(hintFor({ errorCode: 'CLI_TIMEOUT_WALL', agentId: STUDY_ID } as MessageRecord)).toBe('Try again. It goes on where it stopped.');
+    expect(hintFor({ errorCode: 'CLI_TIMEOUT_WALL', agentId: 'claude' } as MessageRecord)).not.toContain('goes on');
+    expect(describeFailure('AUTH_EXPIRED', 'Study', true)).not.toMatch(/sign/i);
+  });
+});
+
+describe('money, files and tasks', () => {
+  const providers = () => mac(views([STUDY, GARAGE, CLOUD]));
+
+  it('what it has cost, or that nobody knows', () => {
+    const usage = { providers: [{ provider: CLOUD_ID, windows: [], canRefresh: false, last7Days: { messages: 3, inputTokens: 1, outputTokens: 1, costUsd: 0.03 } }] } as UsageOverview;
+    expect(sayMoney(CLOUD_ID, providers(), usage)).toBe('About 3 cents in 7 days');
+    expect(sayMoney(CLOUD_ID, providers(), null)).toBe('No costs in 7 days');
+    expect(sayMoney(STUDY_ID, providers(), null)).toBe('Costs nothing');
+    expect(sayMoney(CLOUD_ID, mac(viewsWith(CLOUD, { price: 'unknown' })), usage)).toBe('Price not known');
+  });
+
+  it('the settings show place, state and price of each, and a switch that works only where it can help', () => {
+    const html = (ais: LinkedView[]) => renderToStaticMarkup(createElement(LinkedAis, { providers: mac(ais), onSwitch: async () => {} }));
+    const all = html(views([STUDY, GARAGE, CLOUD]));
+    expect(all.match(/role="switch"/g)).toHaveLength(3);
+    for (const words of ['On this Mac', 'On another computer of yours (mini.local)', 'Cloud Example (api.example.com)', 'Costs nothing', 'about 0.4 cents']) {
+      expect(all).toContain(words);
+    }
+    expect(all).not.toContain('disabled');
+    expect(all).not.toContain('Use another AI');
+    expect(html(viewsWith(STUDY, { isTested: false, isOn: false, state: 'off' }))).toContain('Not tested yet. Test it on your Mac.');
+    expect(html(viewsWith(STUDY, { isTested: false, isOn: false, state: 'off' }))).toContain('disabled');
+    expect(html(viewsWith(STUDY, { state: 'not_here' }))).toContain('disabled');
+  });
+
+  it('files of a folder go to a company as text, and it is named', () => {
+    expect(sayFilesAsText(['claude', STUDY_ID, CLOUD_ID], providers())).toEqual([
+      'Study cannot open the folder. The app sends it the files it needs as text.',
+      'Cloud Example cannot open the folder. The app sends the texts of files to Cloud Example (api.example.com).',
+    ]);
+  });
+
+  it('a linked AI gets neither the web nor a folder, whatever is switched on', () => {
+    const access = {
+      agents: [{ provider: STUDY_ID, limit: { web: true, files: true, changes: true }, supported: { web: false, files: false, changes: true } }],
+      projects: [],
+    } as unknown as AccessOverview;
+    const [state] = describeAgentAccess(access, [STUDY_ID], { ...NEW_CONVERSATION, webAccess: true });
+    expect(state!.web).toBe('linked');
+  });
+
+  it('scheduled tasks go to nobody who may cost money or answers only by hand', () => {
+    expect(barredAgents(providers())).toEqual([GARAGE_ID, CLOUD_ID]);
+    expect(sayBarred(providers())).toEqual([
+      'Cloud Example may cost money, so it cannot do scheduled tasks.',
+      'Garage answers only when you choose it yourself, so it cannot do scheduled tasks.',
+    ]);
+    expect(whoeverHasRoom(providers())).toEqual([...PROVIDER_IDS]);
+    expect(whoeverHasRoom(mac(views([STUDY, GARAGE, CLOUD]), NOBODY))).toEqual([STUDY_ID]);
+    expect(whoeverHasRoom(mac(views([CLOUD]), NOBODY))).toEqual([]);
+  });
+
+  it('a saved team tells who is not linked any more, and says nothing before the first look', () => {
+    const team = ['claude', STUDY_ID] as const;
+    const gone = readProviders({ providers: THE_FOUR, linked: { ais: [], gone: views([STUDY]) } });
+    expect(describeAbsent(team, gone)).toBe('Study is not linked any more, so the other one works without Study.');
+    expect(describeAbsent(team, [])).toBeNull();
+    expect(describeAbsent(team, providers())).toBeNull();
+  });
+
+  it('a chip has a word for every state', () => {
+    for (const state of ['key', 'no_credit', 'rest', 'off', 'not_here'] as const) {
+      const [view] = viewsWith(STUDY, { state });
+      expect(getProviderChipBadge(linkedHealth(view!)).badgeText, state).toBeTruthy();
+    }
+  });
+});
+
+it('a task that is made of a message keeps the linked AI that the message calls', () => {
+  mac(views([STUDY]));
+  const task = newTask({ question: '@study Look at the weather' }, 'UTC', mentionsHere(mac(views([STUDY]))));
+  expect(task.who).toEqual([STUDY_ID]);
+});
