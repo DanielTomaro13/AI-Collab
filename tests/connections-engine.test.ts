@@ -247,6 +247,21 @@ describe('more of a run that is over', () => {
     expect(t.service.calls).toHaveLength(1);
   });
 
+  it('asks another agent the same question with the connections of the first time, and with none that came later', async () => {
+    const [first, later] = [t.connect({ rules: 'free' }), t.connect({ name: 'Later', rules: 'free' })];
+    const [connected, plain] = [t.threadWith(first), t.thread().id];
+    for (const thread of [connected, plain]) {
+      const run = await t.start(thread, 'parallel', { selectedAgents: ['claude'] });
+      await t.finish(run.id);
+      t.widen.switchOn(thread, later.id);
+      const again = await t.api<{ run: { id: string } }>(`/api/runs/${run.id}/again`, 'POST', { agentId: 'grok' });
+      expect(again.status).toBe(202);
+      await t.finish(again.body.run.id);
+    }
+    const names = t.of('direct').map((call) => [...new Set(toolsOf(call).map((given) => given.split('_')[0]))]);
+    expect(names).toEqual([['notes', 'app'], ['notes', 'app'], [], []]);
+  });
+
   it('goes on with a relay under what is allowed by then', async () => {
     const [notes, second] = [t.connect({ rules: 'free' }), t.connect({ name: 'Second', rules: 'free' })];
     const thread = t.threadWith(notes, second);
