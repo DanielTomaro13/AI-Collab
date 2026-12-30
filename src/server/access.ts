@@ -3,11 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   effectiveAccess,
+  underCeiling,
   NO_ACCESS,
   allowChangesCommand,
   type AccessOverview,
   type RunAccessSnapshot,
   type RunAgentAccess,
+  type RunCeiling,
   type TurnAccess,
 } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
@@ -191,17 +193,23 @@ export function snapshotRunAccess(deps: {
   config: AccessConfig;
   thread: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles'>;
   agents: readonly ProviderId[];
+  ceiling?: RunCeiling;
 }): RunAccessSnapshot {
+  const { ceiling } = deps;
   const project = deps.thread.workspaceId ? deps.repo.getProject(deps.thread.workspaceId) : undefined;
   const usable = project && projectPathProblem(project.path, deps.config) === null ? project : undefined;
-  const changes = deps.thread.changeFiles && usable?.changes === true;
+  const changes =
+    deps.thread.changeFiles &&
+    usable?.changes === true &&
+    (!ceiling || Object.values(ceiling).some((most) => most.changes));
   const agents: RunAccessSnapshot['agents'] = {};
   for (const agent of deps.agents) {
-    agents[agent] = effectiveAccess(
+    const allowed = effectiveAccess(
       deps.repo.getAccessLimit(agent),
       { web: deps.thread.webAccess, hasProject: Boolean(usable), changes },
       deps.adapters.getCapabilities(agent).access ?? NO_ACCESS,
     );
+    agents[agent] = underCeiling(allowed, mostFor(agent, ceiling));
   }
   return {
     web: deps.thread.webAccess,
@@ -209,8 +217,12 @@ export function snapshotRunAccess(deps: {
     projectName: usable?.name ?? null,
     changes,
     agents,
+    ...(ceiling ? { ceiling } : {}),
   };
 }
+
+const mostFor = (agent: ProviderId, ceiling: RunCeiling | undefined): RunAgentAccess | undefined =>
+  ceiling && (ceiling[agent] ?? NO_ACCESS);
 
 /** What an agent may use that takes over in a run: the run's choices, under the owner's limits of now. */
 export function accessInRun(deps: {
@@ -226,7 +238,8 @@ export function accessInRun(deps: {
     workspaceId: snapshot.projectId,
     changeFiles: snapshot.changes === true,
   };
-  return snapshotRunAccess({ ...rest, thread, agents: [agent] }).agents[agent] ?? NO_ACCESS;
+  const { ceiling } = snapshot;
+  return snapshotRunAccess({ ...rest, thread, agents: [agent], ceiling }).agents[agent] ?? NO_ACCESS;
 }
 
 /**
@@ -262,11 +275,12 @@ export function resolveTurnAccess(deps: {
   // apply, but it only reads.
   const granted: RunAgentAccess =
     snapshot.agents[agent] ?? { web: snapshot.web, files: snapshot.projectId !== null, changes: false };
-  const now = effectiveAccess(
+  const allowed = effectiveAccess(
     repo.getAccessLimit(agent),
     conversation,
     deps.adapters.getCapabilities(agent).access ?? NO_ACCESS,
   );
+  const now = underCeiling(allowed, mostFor(agent, snapshot.ceiling));
   const web = granted.web && now.web;
   const files = granted.files && now.files;
   const changes = granted.changes === true && now.changes;

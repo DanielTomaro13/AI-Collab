@@ -547,7 +547,7 @@ describe('Wave 3A SQLite backup and restore', () => {
     ]);
     expect(restored002.migrate()).toEqual(['003_collaborate.sql', '004_access_usage_projects.sql', '005_messages_created_index.sql',
         '006_workload.sql', '007_waiting_for_a_place.sql', '008_file_changes.sql', '009_search.sql',
-        '010_waiting_messages.sql', '011_saved_teams.sql']);
+        '010_waiting_messages.sql', '011_saved_teams.sql', '013_library.sql']);
     try {
       expect(new Repository(restored002).getThread(oldThread.id)?.title).toBe('Pre Wave 1');
       expect(restored002.all('PRAGMA foreign_key_check')).toEqual([]);

@@ -1,5 +1,6 @@
 import type { RunAccessSnapshot } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
+import type { TurnText } from '../shared/library.js';
 import { isTextFile } from '../shared/text-files.js';
 import { PROVIDER_IDS, type ProviderId, type ThreadRecord } from '../shared/types.js';
 import {
@@ -14,8 +15,11 @@ import { snapshotRunAccess } from './access.js';
 import type { AdapterRegistryLike } from './adapters/types.js';
 import { removeAttachmentFiles, saveAttachments } from './attachments.js';
 import type { AppConfig } from './config.js';
+import { readChosenTexts } from './db/chosen-texts.js';
 import { RunConflictError, type Repository } from './db/repo.js';
 import { applySecretGuardToStoredText } from './hooks/secret-guard.js';
+import { textsForMessage } from './library/choose.js';
+import type { Library } from './library/types.js';
 import type { Logger } from './logger.js';
 import { fileTextLimit } from './orchestrator/attached-files.js';
 import type { OrchestrationEngine } from './orchestrator/engine.js';
@@ -39,10 +43,13 @@ interface WaitingRow {
   problem: string | null;
 }
 
+/** With the texts from the library that were chosen for it, as they were then. */
+type LeftMessage = MessageForLater & { texts?: TurnText[] };
+
 interface Waiting {
   id: string;
   threadId: string;
-  message: MessageForLater;
+  message: LeftMessage;
   waitsFor: WaitsFor;
   agents: ProviderId[];
   /** What the agents were allowed to use when the owner left the message. */
@@ -59,6 +66,9 @@ export interface WaitingMessagesDeps {
   adapters: AdapterRegistryLike;
   eventBus: ThreadEventBus;
   logger: Logger;
+  library: Library;
+  /** Whether a workflow is still at work in the conversation, also between two of its answers. */
+  isBusy: (threadId: string) => boolean;
   /** Tells the owner's devices that a message was not sent. */
   notifyNotSent: (threadId: string) => Promise<unknown>;
 }
@@ -67,7 +77,7 @@ function mapRow(row: WaitingRow): Waiting {
   return {
     id: row.id,
     threadId: row.thread_id,
-    message: JSON.parse(row.input_json) as MessageForLater,
+    message: JSON.parse(row.input_json) as LeftMessage,
     waitsFor: row.waits_for,
     agents: JSON.parse(row.agents_json) as ProviderId[],
     access: JSON.parse(row.access_json) as RunAccessSnapshot,
@@ -133,10 +143,12 @@ export class WaitingMessages {
     }
     if (thread.archived) throw conflict('This conversation is archived. Take it out of the archive first.');
 
-    const message: MessageForLater = guardJobs(
+    const message: LeftMessage = guardJobs(
       { ...left, team: left.routing === 'auto' ? null : thread.team },
       config.secretGuardMode,
     );
+    const texts = textsForMessage(this.deps.library, readChosenTexts(repo.db, threadId), left.skills ?? []);
+    if (texts.length > 0) message.texts = texts;
     message.content = applySecretGuardToStoredText(message.content, config.secretGuardMode).text;
     if (message.attachments) {
       message.attachments = withCheckedFiles(message.attachments, config.secretGuardMode);
@@ -174,7 +186,8 @@ export class WaitingMessages {
     if (waiting?.id !== id) throw conflict('This message does not wait any more.');
     if (this.sending.has(id)) throw conflict('This message is being sent right now.');
     this.remove(waiting);
-    return waiting.message;
+    const { texts: _texts, ...message } = waiting.message;
+    return message;
   }
 
   private find(threadId: string): Waiting | null {
@@ -236,7 +249,7 @@ export class WaitingMessages {
     // The server stopped right after it had sent this one.
     if (repo.getRunByIdempotencyKey(threadId, waiting.id)) return this.remove(waiting);
     if (thread.archived) return this.keepUnsent(threadId, 'This conversation was archived.');
-    if (repo.getActiveRun(threadId)) return;
+    if (repo.getActiveRun(threadId) || this.deps.isBusy(threadId)) return;
     if (waiting.agents.some((id) => this.isHeldUp(id))) return;
     const limited = waiting.waitsFor === 'answer' ? await this.limitedAgents(waiting.message) : [];
     if (limited.length > 0) return this.waitForAgents(waiting, limited);
@@ -253,7 +266,7 @@ export class WaitingMessages {
 
   private async send(waiting: Waiting): Promise<void> {
     const { config, engine } = this.deps;
-    const { attachments: added, ...message } = waiting.message;
+    const { attachments: added, skills: _skills, texts = [], ...message } = waiting.message;
     this.sending.add(waiting.id);
     let files: string[] = [];
     try {
@@ -269,6 +282,7 @@ export class WaitingMessages {
         access: waiting.access,
         noAutoApi: true,
         team: message.team ?? null,
+        extras: { texts },
         ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
       });
       if (deduplicated) removeAttachmentFiles(files);

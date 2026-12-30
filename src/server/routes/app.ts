@@ -6,6 +6,7 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
+import { LibraryChoiceSchema, MessageSkillsSchema, viewChosen } from '../../shared/library.js';
 import { ThreadTeamSchema } from '../../shared/saved-teams.js';
 import { isTextFile, MessageAttachmentsSchema, TEXT_FILE_MIME } from '../../shared/text-files.js';
 import {
@@ -27,13 +28,17 @@ import { NO_CHANGES } from '../changes/none.js';
 import type { ChangeService } from '../changes/types.js';
 import type { AppConfig } from '../config.js';
 import { isDiskFull } from '../db/backup.js';
+import { readChosenTexts, writeChosenTexts } from '../db/chosen-texts.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
+import { changeChoice, textsForMessage } from '../library/choose.js';
+import { NO_LIBRARY, type Library } from '../library/index.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
 import type { OrchestrationEngine } from '../orchestrator/engine.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
+import { NO_SCHEDULES, type Schedules } from '../schedules/index.js';
 import { validatePushEndpointWithDns, type WebPushService } from '../push/web-push.js';
 import {
   PairingRateLimiter,
@@ -65,15 +70,19 @@ import {
   privateByDefault,
   securityHeadersMiddleware,
 } from '../security/middleware.js';
+import { NO_WORKFLOWS, type WorkflowRunner } from '../workflows/index.js';
 import { registerAgainRoutes } from './again.js';
 import { registerChangeRoutes } from './changes.js';
 import { compressJson } from './compress.js';
 import { registerExportRoutes } from './export.js';
+import { registerLibraryRoutes } from './library.js';
+import { registerScheduleRoutes } from './schedules.js';
 import { registerSearchRoutes } from './search.js';
 import { guardJobs, registerSavedTeamRoutes } from './saved-teams.js';
 import { registerStaticRoutes } from './static.js';
 import { registerUsageRoutes } from './usage.js';
 import { registerWaitingRoutes } from './waiting.js';
+import { registerWorkflowRoutes } from './workflows.js';
 import { registerWorkloadRoutes } from './workload.js';
 
 const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -99,6 +108,9 @@ export interface CreateAppDeps {
   pairingRateLimiter?: PairingRateLimiter;
   streamRegistry?: SessionStreamRegistry;
   sseHeartbeatIntervalMs?: number;
+  library?: Library;
+  workflows?: WorkflowRunner;
+  schedules?: Schedules;
 }
 
 export interface CreateAppResult {
@@ -162,6 +174,7 @@ const CreateThreadSchema = z.object({
   changeFiles: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
   team: ThreadTeamSchema.nullable().optional(),
+  ...LibraryChoiceSchema.shape,
 });
 
 const UpdateThreadSchema = z.object({
@@ -180,6 +193,7 @@ const UpdateThreadSchema = z.object({
   changeFiles: z.boolean().optional(),
   planCheck: PlanCheckSchema.optional(),
   team: ThreadTeamSchema.nullable().optional(),
+  ...LibraryChoiceSchema.shape,
 });
 
 const UpdateBriefSchema = z.object({
@@ -203,6 +217,7 @@ const StartRunSchema = z
     routing: RoutingPolicySchema.optional(),
     idempotencyKey: z.string().trim().min(1).max(128).optional(),
     attachments: MessageAttachmentsSchema.optional(),
+    skills: MessageSkillsSchema.optional(),
     parentTurnId: z.string().min(1).max(128).nullable().optional(),
     forkedFromRunId: z.string().min(1).max(128).nullable().optional(),
   })
@@ -389,6 +404,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     getBoundPort,
   } = deps;
   const changes = deps.changes ?? NO_CHANGES;
+  const library = deps.library ?? NO_LIBRARY;
+  const workflows = deps.workflows ?? NO_WORKFLOWS;
+  const schedules = deps.schedules ?? NO_SCHEDULES;
 
   const pairingRateLimiter = deps.pairingRateLimiter ?? new PairingRateLimiter();
   const streamRegistry = deps.streamRegistry ?? new SessionStreamRegistry();
@@ -401,7 +419,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     adapters,
     eventBus,
     logger,
-    notifyNotSent: (threadId) => pushService.notifyNotSent(threadId),
+    notifyNotSent: (threadId) => pushService.tell(threadId, 'Your message was not sent. Tap to see why.'),
+    library,
+    isBusy: (threadId) => workflows.isBusy(threadId),
   });
 
   const authDeps: AuthDeps = {
@@ -869,6 +889,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
+  const parts = { config, repo, adapters, library, workflows, schedules };
+  registerLibraryRoutes(app, authed, parts);
+  registerWorkflowRoutes(app, authed, parts);
+  registerScheduleRoutes(app, authed, parts);
   registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
@@ -965,12 +989,14 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     assertProjectExists(repo, body.workspaceId);
     assertMayChangeFiles({ repo, changes }, body);
     assertProfileExists(repo, body.profileId);
+    const chosen = changeChoice(library, null, body);
     const thread = repo.createThread({
       ...body,
       ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
     });
     if (body.team) savedTeams.choose(thread.id, (thread.team = body.team));
-    return c.json({ thread }, 201);
+    if (chosen) writeChosenTexts(repo.db, thread.id, chosen);
+    return c.json({ thread, ...(chosen ? { library: viewChosen(chosen) } : {}) }, 201);
   });
 
   app.get('/api/threads/:id', authed, (c) => {
@@ -1003,6 +1029,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
       waiting: waiting.view(id),
+      library: viewChosen(readChosenTexts(repo.db, id)),
+      workflows: workflows.view(id),
+      task: schedules.ofThread(id),
     });
   });
 
@@ -1012,7 +1041,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     assertProjectExists(repo, body.workspaceId);
     assertMayChangeFiles({ repo, changes }, body, repo.getThread(id));
     assertProfileExists(repo, body.profileId);
+    const chosen = changeChoice(library, readChosenTexts(repo.db, id), body);
     if (body.team !== undefined) savedTeams.choose(id, body.team);
+    if (chosen) writeChosenTexts(repo.db, id, chosen);
     const thread = repo.updateThread(id, body);
     if (!thread) {
       throw new AppError({
@@ -1023,13 +1054,14 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     }
     if (body.title) engine.titles.keep(id);
 
+    const changed = { thread, ...(chosen ? { library: viewChosen(chosen) } : {}) };
     eventBus.publish({
       threadId: id,
       type: 'thread.updated',
-      payload: { thread },
+      payload: changed,
     });
 
-    return c.json({ thread });
+    return c.json(changed);
   });
 
   app.delete('/api/threads/:id', authed, async (c) => {
@@ -1237,6 +1269,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       c.req.header('idempotency-key')?.trim() || body.idempotencyKey?.trim() || null;
 
     const content = body.content ?? body.prompt ?? '';
+    const texts = body.skills?.length
+      ? textsForMessage(library, readChosenTexts(repo.db, threadId), body.skills)
+      : undefined;
 
     const { attachments, notices } = saveAttachments(config.paths.attachmentsDir, body.attachments ?? [], {
       secretGuardMode: config.secretGuardMode,
@@ -1258,6 +1293,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
         parentTurnId: body.parentTurnId,
         forkedFromRunId: body.forkedFromRunId,
+        ...(texts ? { extras: { texts } } : {}),
       })
       .catch((err: unknown) => {
         discardFiles();

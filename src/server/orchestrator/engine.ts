@@ -6,6 +6,7 @@ import { briefHas } from '../../shared/brief.js';
 import type { FileRef } from '../../shared/changes.js';
 import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, FOLDER_AWAY, getActionHint, type ErrorCode } from '../../shared/errors.js';
+import { chosenTexts } from '../../shared/library.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   CouncilConfigSchema,
@@ -58,7 +59,9 @@ import { withoutAutoApi } from '../adapters/without-auto-api.js';
 import { attachmentInfo, picturesAmong } from '../attachments.js';
 import { AccessWatch, FolderLooks } from './access-watch.js';
 import { fenceFiles, fileTextLimit, hasAttachedFiles, pickFiles, type ConversationFiles } from './attached-files.js';
+import { systemClock, type Clock } from '../clock.js';
 import type { AppConfig } from '../config.js';
+import { readChosenTexts } from '../db/chosen-texts.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { removeFromSearch } from '../db/search.js';
 import { HookRegistry } from '../hooks/registry.js';
@@ -75,7 +78,11 @@ import {
   estimateTokens,
   selectTurnsForCompaction,
   truncateHeadTail,
+  type AssembledContext,
 } from './context-budget.js';
+import { extrasToRepeat, readExtras, storedExtras, type RunCeiling, type RunExtras } from './run-extras.js';
+import { composeInstructions, instructionBytes } from './turn-instructions.js';
+import { fenceResults, readResults } from './earlier-results.js';
 import type { ThreadEventBus } from './event-bus.js';
 import { pickStartingPoint, scoreRankings, withFinishedWork, type AnswerMaterial } from './finished-work.js';
 import { firstInLine, pickLead, shareOf, whyLess } from './lead.js';
@@ -303,6 +310,13 @@ export interface OrchestrationEngineDeps {
   traceStore?: TraceStore;
   logger?: Logger;
   serverBootId?: string;
+  clock?: Clock;
+}
+
+/** What the agents of a run are given to read. */
+interface RunContext extends AssembledContext {
+  /** Titles of the earlier results of which only the start and the end fit in. */
+  shortened: string[];
 }
 
 export interface StartRunOptions {
@@ -330,6 +344,7 @@ export interface StartRunOptions {
   noAutoApi?: boolean;
   /** The team this was asked with, when that is not the one chosen in the conversation now. */
   team?: ThreadTeam | null;
+  extras?: RunExtras;
 }
 
 export interface StartRunResult {
@@ -824,6 +839,7 @@ export class OrchestrationEngine {
 
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
   private readonly pendingNextRoundSteersByRun = new Map<string, PendingSteer[]>();
+  private readonly clock: Clock;
   readonly titles: ThreadTitles;
   private readonly backgroundControllers = new Set<AbortController>();
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
@@ -849,6 +865,7 @@ export class OrchestrationEngine {
         logger: this.logger,
       });
     this.serverBootId = deps.serverBootId ?? crypto.randomUUID();
+    this.clock = deps.clock ?? systemClock;
   }
 
   /**
@@ -906,8 +923,10 @@ export class OrchestrationEngine {
       });
     }
 
-    const rawContent = opts.content ?? '';
-    if (rawContent.trim().length === 0 && (!opts.attachments || opts.attachments.length === 0)) {
+    const shared = this.questionToShare(opts);
+    const rawContent = shared?.content ?? opts.content ?? '';
+    const attachments = shared ? this.repo.listAttachmentsByMessage(shared.id) : opts.attachments;
+    if (rawContent.trim().length === 0 && (!attachments || attachments.length === 0)) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
         message: 'Write something first.',
@@ -932,7 +951,8 @@ export class OrchestrationEngine {
     if (activeBeforeRoute) {
       throw new RunConflictError(activeBeforeRoute);
     }
-    const access = this.snapshotAccess(thread.id, PROVIDER_IDS, opts.access);
+    const extras = this.extrasFor(opts);
+    const access = this.snapshotAccess(thread.id, PROVIDER_IDS, opts.access, extras?.ceiling);
     this.assertFolderFree(thread.id, access);
 
     this.titles.nameAfterQuestion(thread, rawContent);
@@ -948,7 +968,7 @@ export class OrchestrationEngine {
       selectedAgents: opts.selectedAgents,
     });
 
-    const pictures = picturesAmong(opts.attachments);
+    const pictures = picturesAmong(attachments);
     const wantsRelay = routingPolicy === 'manual' && (opts.mode ?? thread.defaultMode) === 'relay';
     if (wantsRelay && pictures && !parsedMentions.mentionedAgents) {
       this.assertStarterSeesPictures(opts.relayConfig?.[0] ?? thread.relayConfig[0]);
@@ -958,7 +978,7 @@ export class OrchestrationEngine {
       {
         config: this.config,
         repo: this.repo,
-        adapters: opts.noAutoApi ? withoutAutoApi(this.adapters) : this.adapters,
+        adapters: opts.noAutoApi || extras?.neverPaid ? withoutAutoApi(this.adapters) : this.adapters,
       },
       {
         prompt: opts.fixedAgents ? routingPrompt.replaceAll('@', '') : routingPrompt,
@@ -1065,7 +1085,7 @@ export class OrchestrationEngine {
     }
 
     // 4. Daily spend budget check.
-    this.assertDailyBudget(selectedAgents, Boolean(pictures));
+    if (!extras?.neverPaid) this.assertDailyBudget(selectedAgents, Boolean(pictures));
 
     // 5. Execute `before_turn` intercept hook chain (includes secret-guard veto/redact!)
     const hookResult = await this.hooks.runBeforeTurn({
@@ -1074,7 +1094,7 @@ export class OrchestrationEngine {
       mode,
       quality,
       selectedAgents,
-      attachments: opts.attachments,
+      attachments,
     });
 
     if (hookResult.action === 'veto') {
@@ -1101,7 +1121,7 @@ export class OrchestrationEngine {
       notices.push(`Only ${nameAgents(selectedAgents)} takes part, so it does the work alone.`);
     }
 
-    if (pictures) {
+    if (pictures && !extras?.neverPaid) {
       const apiImageAgents = selectedAgents.filter(
         (id) =>
           !this.adapters.getCapabilities(id).supportsImages && this.adapters.hasApiFallback(id),
@@ -1119,7 +1139,7 @@ export class OrchestrationEngine {
 
     // 6. Atomically create user message + run (enforcing Idempotency-Key & single active run lock)
     const runId = crypto.randomUUID();
-    const userMsgId = crypto.randomUUID();
+    const userMsgId = shared?.id ?? crypto.randomUUID();
     const moderatorAgent =
       mode === 'council' || mode === 'collaborate'
         ? this.resolveInitialModerator(councilConfig, selectedAgents)
@@ -1158,12 +1178,13 @@ export class OrchestrationEngine {
           // Only a relay goes on later with what it was started with.
           ...(opts.noAutoApi && mode === 'relay' ? { noAutoApi: true } : {}),
           promptBundleHash: PROMPT_BUNDLE_HASH,
-          access: this.snapshotAccess(opts.threadId, selectedAgents, opts.access),
+          access: this.snapshotAccess(opts.threadId, selectedAgents, opts.access, extras?.ceiling),
           routing: routeDecision,
           ...(team ? { team } : {}),
           ...(opts.escalateFromRunId ? { escalateFromRunId: opts.escalateFromRunId } : {}),
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
           ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
+          ...(extras ? { extras } : {}),
         },
         promptBundleVersion: PROMPT_BUNDLE_VERSION,
         status: 'running',
@@ -1171,6 +1192,8 @@ export class OrchestrationEngine {
         parentTurnId: opts.parentTurnId ?? null,
         forkedFromRunId: opts.forkedFromRunId ?? null,
       });
+
+      if (shared) return { run: createdRun.run, userMessage: shared, deduplicated: false };
 
       const userMessage = this.repo.createMessage({
         id: userMsgId,
@@ -1212,7 +1235,7 @@ export class OrchestrationEngine {
         run: txResult.run,
         userMessage: txResult.userMessage,
         promptMessage: txResult.userMessage,
-        ...(opts.attachments?.length
+        ...(attachments?.length
           ? { attachments: this.repo.listAttachmentsByMessage(userMsgId).map(attachmentInfo) }
           : {}),
         routeDecision,
@@ -1225,7 +1248,7 @@ export class OrchestrationEngine {
     if (this.mixesWebAndFiles(txResult.run)) {
       notices.push(WEB_AND_FILES_NOTICE);
     }
-    if (opts.attachments && opts.attachments.length > (pictures?.length ?? 0)) {
+    if (attachments && attachments.length > (pictures?.length ?? 0)) {
       notices.push(...this.fileNotices(txResult.run));
     }
 
@@ -1248,6 +1271,7 @@ export class OrchestrationEngine {
       priorAnswerContext: opts.priorAnswerContext ?? null,
       routeDecision,
       userInitiatedAgent:
+        !extras?.unattended &&
         routeDecision.agents.length === 1 &&
         (routeDecision.source === 'manual' || routeDecision.source === 'mention')
           ? routeDecision.agents[0]!
@@ -1619,7 +1643,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active);
     }
-    this.assertDailyBudget([existing.agentId], this.attachmentsOf(run) !== undefined, opts?.forceApiFallback);
+    this.assertBudgetFor(run, [existing.agentId], opts?.forceApiFallback);
     this.assertFolderFree(run.threadId, run.configSnapshot.access as RunAccessSnapshot | undefined);
 
     const controller = new AbortController();
@@ -1771,7 +1795,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active);
     }
-    this.assertDailyBudget([agentId], this.attachmentsOf(run) !== undefined);
+    this.assertBudgetFor(run, [agentId]);
 
     // Checked before the run counts as running again: a stop meanwhile would find nothing to stop.
     const usable = await this.adapters.isUsable(agentId);
@@ -1806,13 +1830,10 @@ export class OrchestrationEngine {
         });
       }
 
-      const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
-      const triggerPrompt = triggerMsg?.content ?? '';
       const rounds = this.repo.listRounds(runId);
       const firstRoundId = rounds[0]?.id ?? null;
 
-      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
-      const systemPrompt = buildDirectSystemPrompt({ agentId, quality: run.quality });
+      const { systemPrompt, prompt } = this.buildDirectTurn(run, thread, [agentId]);
 
       const newMsg = this.repo.createMessage({
         threadId: thread.id,
@@ -1840,8 +1861,8 @@ export class OrchestrationEngine {
             message: newMsg,
             agentId,
             quality: run.quality,
-            systemPrompt,
-            prompt: assembled.prompt,
+            systemPrompt: systemPrompt(agentId),
+            prompt,
             attachments: this.attachmentsOf(run),
             signal: controller.signal,
             tracer,
@@ -1938,10 +1959,11 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active);
     }
-    this.assertDailyBudget(sourceRun.selectedAgents, this.attachmentsOf(sourceRun) !== undefined);
+    this.assertBudgetFor(sourceRun, sourceRun.selectedAgents);
 
     const triggerMsg = sourceRun.triggerMsgId ? this.repo.getMessage(sourceRun.triggerMsgId) : undefined;
     const triggerPrompt = triggerMsg?.content ?? '';
+    const extras = storedExtras(extrasToRepeat(sourceRun));
 
     const { run } = this.repo.createRun({
       threadId: thread.id,
@@ -1954,8 +1976,9 @@ export class OrchestrationEngine {
         councilConfig,
         promotedFromRunId: sourceRun.id,
         promptBundleHash: PROMPT_BUNDLE_HASH,
-        access: this.snapshotAccess(thread.id, selectedAgents),
+        access: this.snapshotAccess(thread.id, selectedAgents, undefined, extras?.ceiling),
         ...(sourceRun.configSnapshot.team ? { team: sourceRun.configSnapshot.team } : {}),
+        ...(extras ? { extras } : {}),
       },
       promptBundleVersion: PROMPT_BUNDLE_VERSION,
       status: 'running',
@@ -2022,7 +2045,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active);
     }
-    this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
+    this.assertBudgetFor(run, run.selectedAgents);
 
     const thread = this.repo.getThread(run.threadId);
     if (!thread) {
@@ -2147,7 +2170,7 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active);
     }
-    this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
+    this.assertBudgetFor(run, run.selectedAgents);
 
     const thread = this.repo.getThread(run.threadId);
     if (!thread) {
@@ -2241,7 +2264,7 @@ export class OrchestrationEngine {
     if (active && active.id !== run.id) {
       throw new RunConflictError(active);
     }
-    this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
+    this.assertBudgetFor(run, run.selectedAgents);
 
     const thread = this.repo.getThread(run.threadId);
     if (!thread) {
@@ -2833,8 +2856,8 @@ export class OrchestrationEngine {
       attributes: { roundIndex: 1, roundKind: 'direct' },
     });
 
-    const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
-    handle.needsCompaction = assembled.needsCompaction;
+    const turn = this.buildDirectTurn(this.repo.getRun(handle.runId)!, thread, handle.selectedAgents);
+    handle.needsCompaction = turn.needsCompaction;
 
     const ask = async (agentId: ProviderId, neverPaid = false) => {
       const msg = this.repo.createMessage({
@@ -2859,8 +2882,8 @@ export class OrchestrationEngine {
         message: msg,
         agentId,
         quality: handle.quality,
-        systemPrompt: buildDirectSystemPrompt({ agentId, quality: handle.quality }),
-        prompt: assembled.prompt,
+        systemPrompt: turn.systemPrompt(agentId),
+        prompt: turn.prompt,
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
@@ -3939,7 +3962,7 @@ export class OrchestrationEngine {
   /** A plan that asks the user something waits as well, unless plans are never to wait. */
   private shouldCheckPlan(handle: ActiveRunHandle, thread: ThreadRecord, plan: TeamPlan): boolean {
     const planCheck = this.planCheckOf(thread);
-    if (planCheck === 'never') return false;
+    if (planCheck === 'never' || readExtras(this.repo.getRun(handle.runId))?.unattended) return false;
     return planCheck === 'always' || handle.quality === 'deep' || Boolean(plan.questions?.length);
   }
 
@@ -4247,6 +4270,7 @@ export class OrchestrationEngine {
     if (hasImages && !providerCanReceiveImages(health, this.adapters)) {
       throw unavailable(`${name} cannot look at the images in your message.`);
     }
+    if (readExtras(this.repo.getRun(handle.runId))?.neverPaid) return;
     this.assertDailyBudget([agent], hasImages);
     this.assertRunBudget(handle, agent, hasImages);
   }
@@ -5503,6 +5527,7 @@ export class OrchestrationEngine {
         : null,
       escalateFromRunId: source.id,
       forkedFromRunId: source.id,
+      extras: extrasToRepeat(source),
     });
     return started.run;
   }
@@ -5880,6 +5905,9 @@ export class OrchestrationEngine {
       },
     });
 
+    const extras = readExtras(this.repo.getRun(opts.runId));
+    // Only the user can send this one answer over the paid API after all.
+    const neverPaid = !opts.forceApiFallback && Boolean(opts.neverPaid || extras?.neverPaid);
     const readiness = () => JSON.stringify(this.adapters.peekCircuit?.(opts.agentId));
     const readinessBefore = readiness();
     let startMs = Date.now();
@@ -5955,13 +5983,14 @@ export class OrchestrationEngine {
         opts.handle &&
         this.config.maxRunCostUsd > 0 &&
         opts.handle.runCostUsd >= this.config.maxRunCostUsd &&
+        !neverPaid &&
         this.mayUsePaidApi(opts.agentId, hasImages, opts.forceApiFallback)
       ) {
         errorCode = ERROR_CODES.BUDGET_EXCEEDED;
         errorMessage = `The spend limit for one run ($${this.config.maxRunCostUsd.toFixed(2)}) for paid API use is reached.`;
       } else {
         const needsImageApiFallback =
-          !opts.neverPaid &&
+          !neverPaid &&
           Boolean(opts.attachments && opts.attachments.length > 0) &&
           !this.adapters.getCapabilities(opts.agentId).supportsImages &&
           this.adapters.hasApiFallback(opts.agentId);
@@ -6016,7 +6045,9 @@ export class OrchestrationEngine {
               .filter(Boolean)
               .join('\n\n');
             const room =
-              this.roomForTexts(opts.agentId, prompt, turn?.rules ?? '') - Buffer.byteLength(followUp?.projectText ?? '');
+              this.roomForTexts(opts.agentId, prompt, turn?.rules ?? '') -
+              Buffer.byteLength(followUp?.projectText ?? '') -
+              instructionBytes(extras, [opts.agentId]);
             if (followUp && room < 0) break;
             const reads = Boolean(access?.projectDir || sentTexts);
             const material =
@@ -6038,8 +6069,9 @@ export class OrchestrationEngine {
               runId: opts.runId,
               threadId: opts.threadId,
               provider: opts.agentId,
-              systemPrompt: prependTurnFacts(this.withJobs(opts), {
-                now: new Date(),
+              systemPrompt: prependTurnFacts(this.withInstructions(opts), {
+                now: new Date(this.clock.now()),
+                zone: extras?.partOf?.task?.zone,
                 web: access?.web ?? false,
                 projectName,
                 ...(changes ? { changes } : {}),
@@ -6106,7 +6138,7 @@ export class OrchestrationEngine {
               request: hookRes.context.request,
               messageId: opts.message.id,
               forceApiFallback: overApi,
-              neverPaid: opts.neverPaid,
+              neverPaid,
               userInitiated,
               noAutoApi: opts.handle?.noAutoApi,
               onQueue,
@@ -6507,6 +6539,7 @@ export class OrchestrationEngine {
     threadId: string,
     agents: readonly ProviderId[],
     choice?: StartRunOptions['access'],
+    ceiling?: RunCeiling,
   ): RunAccessSnapshot | undefined {
     const thread = this.repo.getThread(threadId);
     return (
@@ -6519,6 +6552,7 @@ export class OrchestrationEngine {
           ? { webAccess: choice.web, workspaceId: choice.projectId, changeFiles: choice.changes === true }
           : thread,
         agents,
+        ceiling,
       })
     );
   }
@@ -6579,6 +6613,32 @@ export class OrchestrationEngine {
     return MAX_ARGUMENT_PROMPT_BYTES - Buffer.byteLength(prompt) - Buffer.byteLength(rules);
   }
 
+  /** The stored question that a run answers as well, in place of a new one. */
+  private questionToShare({ threadId, extras }: StartRunOptions): MessageRecord | undefined {
+    if (!extras?.sameQuestionAs) return undefined;
+    const run = this.repo.getRun(extras.sameQuestionAs);
+    const question = run?.threadId === threadId && run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
+    if (question) return question;
+    throw new AppError({
+      code: ERROR_CODES.NOT_FOUND,
+      message: 'The question was not saved. Write it again.',
+      status: 404,
+    });
+  }
+
+  /** What is chosen in the conversation goes into the run, so that whatever comes later uses the same words. */
+  private extrasFor({ threadId, extras }: StartRunOptions): RunExtras | undefined {
+    const chosen = extras?.texts || extras?.partOf ? [] : chosenTexts(readChosenTexts(this.repo.db, threadId));
+    return storedExtras({ ...extras, texts: extras?.texts ?? chosen });
+  }
+
+  /** The results that reached a run only in part, by their titles. */
+  shortenedResults(runId: string): string[] {
+    const run = this.repo.getRun(runId);
+    const thread = run && this.repo.getThread(run.threadId);
+    return thread ? this.buildDirectTurn(run, thread, run.selectedAgents).shortened : [];
+  }
+
   private questionOf(runId: string): string {
     const id = this.repo.getRun(runId)?.triggerMsgId;
     return (id && this.repo.getMessage(id)?.content) || '';
@@ -6622,12 +6682,13 @@ export class OrchestrationEngine {
     return { access, projectName: access?.projectDir || access?.text ? (snapshot?.projectName ?? '') : null };
   }
 
-  /** Puts what the owner's saved team says about jobs before the prompt of the turn. */
-  private withJobs(turn: {
+  /** Puts what the owner's saved team says about jobs, and what is chosen from the library, before the prompt of the turn. */
+  private withInstructions(turn: {
     runId: string;
     agentId: ProviderId;
     message: MessageRecord;
     systemPrompt: string;
+    adoptSources?: boolean;
   }): string {
     const run = this.repo.getRun(turn.runId);
     const jobs = describeJobs(run?.configSnapshot.team as ThreadTeam | undefined, {
@@ -6636,7 +6697,11 @@ export class OrchestrationEngine {
       mode: run?.mode ?? 'parallel',
       participants: run?.selectedAgents ?? [],
     });
-    return jobs ? `${jobs}\n\n${turn.systemPrompt}` : turn.systemPrompt;
+    return composeInstructions(jobs, turn.systemPrompt, readExtras(run)?.texts, {
+      kind: turn.message.kind,
+      agent: turn.agentId,
+      lastStep: turn.message.kind === 'relay_step' && turn.adoptSources === true,
+    });
   }
 
   /** In a relay of a saved team others of it do the steps of an agent that is not ready. */
@@ -6818,8 +6883,17 @@ export class OrchestrationEngine {
     return merged;
   }
 
-  /** The notes a run already carries when it is started again; an interrupt is not one. */
+  /** The notes a run already carries when it is started again, and those that were sent to the parts before it. */
   private loadRunSteers(runId: string): PendingSteer[] {
+    return [...this.earlierNotes(runId), ...this.notesTo(runId)];
+  }
+
+  private earlierNotes(runId: string): PendingSteer[] {
+    return (readExtras(this.repo.getRun(runId))?.notesFrom ?? []).flatMap((id) => this.notesTo(id));
+  }
+
+  /** An interrupt is not a note. */
+  private notesTo(runId: string): PendingSteer[] {
     const notes = this.repo
       .listMessagesByRun(runId)
       .filter((m) => m.role === 'user' && m.kind === 'interjection');
@@ -6836,7 +6910,7 @@ export class OrchestrationEngine {
   }
 
   /** Adds the rule that makes `<user_steer>` binding, when the user has sent this run a note. */
-  private withSteerRule(notes: RunNotes, systemPrompt: string, nonce: string): string {
+  private withSteerRule(notes: Pick<RunNotes, 'userSteers'>, systemPrompt: string, nonce: string): string {
     return notes.userSteers.length > 0 ? appendUserSteerRule(systemPrompt, nonce) : systemPrompt;
   }
 
@@ -6889,13 +6963,31 @@ export class OrchestrationEngine {
     return anonymizePeers ? describeProposalLabels(critique.labelToAgent, nameOf) : '';
   }
 
+  /** What agents get that answer by themselves. A part of a workflow also gets the notes to the parts before it. */
+  private buildDirectTurn(run: RunRecord, thread: ThreadRecord, readers: readonly ProviderId[]) {
+    const question = this.questionOf(run.id);
+    const systemPrompt = (agentId: ProviderId) => buildDirectSystemPrompt({ agentId, quality: run.quality });
+    if (!readExtras(run)) return { ...this.buildContextForThread(thread, question, run.id), systemPrompt };
+
+    const nonce = generateNonce();
+    const notes = { runId: run.id, triggerPrompt: question, userSteers: this.earlierNotes(run.id) };
+    return {
+      ...this.buildSharedContext(notes, thread, nonce, { readers, texts: [], fence: () => [] }),
+      systemPrompt: (agentId: ProviderId) => this.withSteerRule(notes, systemPrompt(agentId), nonce),
+    };
+  }
+
   /**
    * Builds the prompt of a phase that reads other agents' text. The text stays whole while
    * the context budget allows, after a share of it is set aside for earlier turns. The
    * user's notes come last.
    */
-  private buildSharedPrompt(
-    notes: RunNotes,
+  private buildSharedPrompt(...args: Parameters<OrchestrationEngine['buildSharedContext']>): string {
+    return this.buildSharedContext(...args).prompt;
+  }
+
+  private buildSharedContext(
+    notes: Omit<RunNotes, 'copy'>,
     thread: ThreadRecord,
     nonce: string,
     opts: {
@@ -6910,7 +7002,7 @@ export class OrchestrationEngine {
       before?: readonly string[];
       after?: readonly string[];
     },
-  ): string {
+  ): RunContext {
     const before = opts.before ?? [];
     const after = [...(opts.after ?? [])];
     if (notes.userSteers.length > 0) {
@@ -6921,7 +7013,7 @@ export class OrchestrationEngine {
         ),
       );
     }
-    const build = (budget: number): string => {
+    const build = (budget: number): RunContext => {
       const assemble = (blocks: string[]) =>
         this.buildContextForThread(
           thread,
@@ -6939,25 +7031,27 @@ export class OrchestrationEngine {
         free * 4 - (opts.texts.length + 1) * FENCE_OVERHEAD_CHARS,
         opts.whole,
       );
-      return assemble(opts.fence(texts)).prompt;
+      return assemble(opts.fence(texts));
     };
 
-    let budget = this.config.contextBudgetTokens;
-    let prompt = build(budget);
+    const run = this.repo.getRun(notes.runId);
+    const maxBytes = MAX_ARGUMENT_PROMPT_BYTES - instructionBytes(readExtras(run), opts.readers);
+    let budget = this.contextBudgetOf(run);
+    let context = build(budget);
     // The Antigravity CLI takes its prompt as an argument, which the system limits in bytes.
     if (
       opts.readers.includes('antigravity') &&
       this.adapters.getConfiguredTransport('antigravity') === 'cli-oneshot'
     ) {
       for (let attempt = 0; attempt < MAX_ARGUMENT_FIT_ATTEMPTS; attempt++) {
-        const bytes = Buffer.byteLength(prompt);
-        if (bytes <= MAX_ARGUMENT_PROMPT_BYTES) break;
-        const used = Math.min(budget, Math.ceil(prompt.length / 4));
-        budget = Math.floor(used * (MAX_ARGUMENT_PROMPT_BYTES / bytes) * 0.95);
-        prompt = build(budget);
+        const bytes = Buffer.byteLength(context.prompt);
+        if (bytes <= maxBytes) break;
+        const used = Math.min(budget, Math.ceil(context.prompt.length / 4));
+        budget = Math.floor(used * (maxBytes / bytes) * 0.95);
+        context = build(budget);
       }
     }
-    return prompt;
+    return context;
   }
 
   /**
@@ -7262,13 +7356,10 @@ export class OrchestrationEngine {
       };
     }
 
-    const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
+    const { systemPrompt, prompt } = this.buildDirectTurn(run, thread, [existing.agentId!]);
     return {
-      systemPrompt: buildDirectSystemPrompt({
-        agentId: existing.agentId!,
-        quality: run.quality,
-      }),
-      prompt: assembled.prompt,
+      systemPrompt: systemPrompt(existing.agentId!),
+      prompt,
       sources: [],
       attachments,
       // One of several answers only reads, and so does an agent that was asked later.
@@ -7657,24 +7748,47 @@ export class OrchestrationEngine {
     thread: ThreadRecord,
     currentPrompt: string,
     currentRunId: string,
-    volatileBlocks?: readonly string[],
+    volatileBlocks: readonly string[] = [],
     nonce?: string,
-    budgetTokens = this.config.contextBudgetTokens,
-  ) {
+    budgetTokens?: number,
+  ): RunContext {
+    const run = this.repo.getRun(currentRunId);
+    const budget = budgetTokens ?? this.contextBudgetOf(run);
+    const assemble = (blocks: readonly string[]) =>
+      this.assembleContext(thread, currentPrompt, currentRunId, [...blocks, ...volatileBlocks], nonce, budget);
+
+    const reads = readExtras(run)?.reads;
+    if (!reads || reads.results.length + (reads.more?.length ?? 0) === 0) return { ...assemble([]), shortened: [] };
+    const { staticTokens, volatileTokens } = assemble([]);
+    const results = readResults(this.repo, reads, (budget - staticTokens - volatileTokens) * 4);
+    const shortened = results.filter((result) => result.shortened).map((result) => result.title);
+    return { ...assemble(fenceResults(results)), shortened };
+  }
+
+  /** What the instructions of a run take comes off the room for everything else. */
+  private contextBudgetOf(run: RunRecord | undefined): number {
+    const taken = instructionBytes(readExtras(run), run?.selectedAgents ?? []);
+    return Math.max(0, this.config.contextBudgetTokens - Math.ceil(taken / 4));
+  }
+
+  private assembleContext(
+    thread: ThreadRecord,
+    currentPrompt: string,
+    currentRunId: string,
+    volatileBlocks: readonly string[],
+    nonce: string | undefined,
+    budgetTokens: number,
+  ): AssembledContext {
     const userProfile = thread.useUserProfile ? this.repo.getUserDefaultProfile() : undefined;
     const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
-    const latestSummary = this.repo.getLatestThreadSummary(thread.id);
     const current = this.repo.getRun(currentRunId);
-    const runs = current ? this.runsUpTo(current) : this.repo.listRuns(thread.id, 100);
-    // Answers that are worked out come as drafts of this run already, and there without names.
-    const promoted = current?.configSnapshot.promotedFromRunId ?? null;
-    const messages = this.repo.listMessages(thread.id).filter((m) => !promoted || m.runId !== promoted);
+    const { runs, messages, latestSummary } = this.conversationFor(thread, current);
 
     return assembleThreadContext({
       thread,
       userProfile: userProfile ?? null,
       projectProfile: projectProfile ?? null,
-      latestSummary: latestSummary ?? null,
+      latestSummary,
       runs,
       messages,
       currentPrompt,
@@ -7684,6 +7798,27 @@ export class OrchestrationEngine {
       budgetTokens,
       ...(nonce ? { nonce } : {}),
     });
+  }
+
+  /** What a run may know of the conversation. */
+  private conversationFor(thread: ThreadRecord, run: RunRecord | undefined) {
+    const latestSummary = this.repo.getLatestThreadSummary(thread.id) ?? null;
+    const runs = run ? this.runsUpTo(run) : this.repo.listRuns(thread.id, 100);
+    // Answers that are worked out come as drafts of this run already, and there without names.
+    const promoted = run?.configSnapshot.promotedFromRunId ?? null;
+    const messages = this.repo.listMessages(thread.id).filter((m) => !promoted || m.runId !== promoted);
+    const reads = readExtras(run)?.reads;
+    if (!run || !reads) return { runs, messages, latestSummary };
+    if (!reads.conversation) return { runs: [], messages: [], latestSummary: null };
+
+    // A question that was asked between two parts of a workflow stood there after its own question.
+    const askedAt = Math.min(...runs.filter((r) => r.triggerMsgId === run.triggerMsgId).map((r) => r.startedAt));
+    const summarised = latestSummary?.coversUntilRunId ? this.repo.getRun(latestSummary.coversUntilRunId) : undefined;
+    return {
+      runs: runs.filter((r) => r.startedAt < askedAt),
+      messages: messages.filter((m) => m.createdAt < askedAt),
+      latestSummary: summarised && summarised.startedAt >= askedAt ? null : latestSummary,
+    };
   }
 
   private resolveInitialModerator(
@@ -7966,7 +8101,7 @@ export class OrchestrationEngine {
     let failed = false;
     let overApi = false;
     let outputTokens = 0;
-    const neverPaid = Boolean(routeDecision?.insteadOf);
+    const neverPaid = Boolean(routeDecision?.insteadOf || readExtras(this.repo.getRun(request.runId))?.neverPaid);
     for await (const ev of this.adapters.streamTurn({ request, neverPaid, noAutoApi })) {
       bill.add(ev);
       if (ev.type === 'init') {
@@ -8001,6 +8136,13 @@ export class OrchestrationEngine {
       provider: id,
       retryable: false,
     });
+  }
+
+  /** The same for a run that is there already. */
+  private assertBudgetFor(run: RunRecord, agents: readonly ProviderId[], forced = false): void {
+    if (forced || !readExtras(run)?.neverPaid) {
+      this.assertDailyBudget(agents, this.attachmentsOf(run) !== undefined, forced);
+    }
   }
 
   /** Paid API use only: the daily limit never stops work that stays on subscriptions. */

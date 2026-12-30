@@ -815,7 +815,7 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 
 /** Events that do not make a conversation unread. */
 const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place',
-  'thread.updated', 'waiting.updated', 'changes.updated'`;
+  'thread.updated', 'waiting.updated', 'changes.updated', 'workflow.updated', 'schedule.updated'`;
 
 // =============================================================================
 // Repository Implementation

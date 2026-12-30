@@ -319,6 +319,12 @@ export function generateNonce(bytes = 16): string {
 /** Holds the text of a file that the user added to a message. */
 export const ATTACHED_FILE_TAG = 'attached_file';
 
+/** Holds the words of a role, a skill or a step. A plain `<instructions>` is common in what people write. */
+export const INSTRUCTIONS_TAG = 'work_instructions';
+
+/** Holds what an earlier run has written. */
+export const EARLIER_RESULT_TAG = 'earlier_result';
+
 export const HARNESS_XML_TAGS = [
   'peer_output',
   'prior_step',
@@ -349,6 +355,8 @@ export const HARNESS_XML_TAGS = [
   'your_last_critique',
   'previous_synthesis',
   ATTACHED_FILE_TAG,
+  INSTRUCTIONS_TAG,
+  EARLIER_RESULT_TAG,
 ] as const;
 
 const UNTRUSTED_MODEL_TAGS = new Set<string>([
@@ -519,6 +527,8 @@ export function prependTurnFacts(
   systemPrompt: string,
   facts: {
     now: Date;
+    /** Where it is today, when that is not where the server is. */
+    zone?: string;
     web: boolean;
     /** Name of the project whose files the agent can read, or null. */
     projectName: string | null;
@@ -532,7 +542,7 @@ export function prependTurnFacts(
     hasSources?: boolean;
   },
 ): string {
-  const today = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full' }).format(facts.now);
+  const today = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: facts.zone }).format(facts.now);
   const files = facts.projectName !== null;
   const name = sanitizeUntrustedModelOutput(facts.projectName ?? '').replace(/["\s]+/g, ' ').trim();
   const lines = [

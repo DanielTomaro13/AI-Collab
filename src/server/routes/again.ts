@@ -15,6 +15,7 @@ import { copyAttachments, removeAttachmentFiles } from '../attachments.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import type { OrchestrationEngine, StartRunOptions } from '../orchestrator/engine.js';
+import { extrasToRepeat } from '../orchestrator/run-extras.js';
 
 const AskAgainSchema = z.object({ agentId: ProviderIdSchema.optional() });
 
@@ -68,6 +69,7 @@ async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): 
       ...(agentId ? { mode: 'parallel', selectedAgents: [agentId], team: null } : sameChoices(run)),
       ...(access ? { access: { web: access.web, projectId: access.projectId, changes: access.changes } } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
+      extras: extrasToRepeat(run, agentId),
     });
     return started.run;
   } catch (err) {
