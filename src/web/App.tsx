@@ -2081,8 +2081,15 @@ export function App() {
     setCustomRelay(setup.relayConfig);
   };
 
+  /** Whoever chooses a way of asking wants that one, and no longer the workflow that was chosen before. */
+  const leaveWorkflow = () => {
+    const { workflow } = library.chosen;
+    if (workflow) library.takeOff(workflow.item.id);
+  };
+
   /** Sets everything the team decides, as if the owner had tapped it. */
   const applyTeam = (team: ThreadTeam) => {
+    leaveWorkflow();
     const patch = patchForTeam(team, councilConfig, access);
     const before = { intent, agents: selectedAgents, quality, councilConfig, relayConfig: customRelay };
     const chosen = {
@@ -2121,8 +2128,11 @@ export function App() {
   const chosenAgents = teamNow
     ? selectedAgents.filter((id) => listAvailableAgents(providers).includes(id))
     : usableAgents(selectedAgents, providers);
+  /** The steps of a workflow say who answers and how. What is chosen for other messages rests as long. */
+  const nextWorkflow = library.chosen.workflow && castNow(library.chosen.workflow, providers, usage);
   /** The agents that may answer the next message. */
   const nextAgents: ProviderId[] =
+    nextWorkflow?.agents ??
     mentionOverride ??
     (intent === 'auto' || (intent === 'team' && !teamNow)
       ? listReadyProviders(providers)
@@ -3266,6 +3276,7 @@ export function App() {
           onDifferent={(said) => extras.task && setEditedWish({ task: extras.task, said })}
           onApplyPreset={(nextIntent, nextAgents) => {
             if (teamNow) changeChoices({ team: null });
+            leaveWorkflow();
             agentSelectionLockedRef.current = true;
             applyIntent(nextIntent);
             setSelectedAgents(nextAgents);
@@ -3391,7 +3402,7 @@ export function App() {
             <ChosenLine
               entries={library.entries}
               chosen={library.chosen}
-              cast={library.chosen.workflow && castNow(library.chosen.workflow, providers, usage).cast}
+              cast={nextWorkflow ? nextWorkflow.cast : null}
               ready={listReadyProviders(providers)}
               has={isOn}
               onSwitchOn={switchOn}
@@ -3399,7 +3410,7 @@ export function App() {
               onKeep={library.keep}
               onTakeOff={library.takeOff}
             />
-            {teamNow && !atWork && (
+            {teamNow && !nextWorkflow && !atWork && (
               <TeamNote
                 name={teamNow.name}
                 changed={teamChanged}
@@ -3408,7 +3419,7 @@ export function App() {
                 onChangeBack={() => applyTeam(teamNow)}
               />
             )}
-            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !atWork && (
+            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !nextWorkflow && !atWork && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
                 providers={providers}
@@ -3419,7 +3430,7 @@ export function App() {
               />
             )}
 
-            {!atWork && (mentionOverride || intent === 'single') && (
+            {!nextWorkflow && !atWork && (mentionOverride || intent === 'single') && (
               <AskInstead
                 asked={nextAgents}
                 providers={providers}
@@ -3445,7 +3456,8 @@ export function App() {
               draft={draft}
               putBack={putBack}
               onPutBackDone={() => setPutBack(null)}
-              intent={intent}
+              intent={nextWorkflow ? 'auto' : intent}
+              hasWorkflow={nextWorkflow !== null}
               teamName={teamNow?.name}
               question={library.question}
               focusCount={focusCount}
@@ -3470,7 +3482,7 @@ export function App() {
               onSend={handleSend}
               onSteer={handleSteer}
               agentsAtLimit={limitedAgents}
-              onSendLater={waiting || library.chosen.workflow ? undefined : handleSendLater}
+              onSendLater={waiting || nextWorkflow ? undefined : handleSendLater}
               onStopRun={() => void handleStopRun()}
               onReconnectProvider={handleReconnectProvider}
               onToast={pushToast}
@@ -3522,13 +3534,18 @@ export function App() {
           library.entries.length > 0 && (
             <button
               type="button"
-              className="btn-secondary"
+              className="option-card"
               onClick={() => {
                 setModeSheetOpen(false);
                 librarySheet.show();
               }}
             >
-              Library
+              <span className="option-card-title">Library</span>
+              <span className="option-card-desc">
+                {library.chosen.workflow
+                  ? `“${library.chosen.workflow.item.title}” is chosen for your next message. What you choose below takes its place`
+                  : 'Roles, skills, workflows and scheduled tasks, ready to use'}
+              </span>
             </button>
           )
         }
@@ -3548,10 +3565,12 @@ export function App() {
         }
         onClose={() => setModeSheetOpen(false)}
         onChangeIntent={(next) => {
+          leaveWorkflow();
           if (next === 'auto' && teamNow) changeChoices({ team: null });
           applyIntent(next);
         }}
         onChangeSingleAgent={(agentId) => {
+          leaveWorkflow();
           setSelectedAgents([agentId]);
           void persistThreadDefaults({ defaultAgents: [agentId], defaultMode: 'parallel' });
         }}

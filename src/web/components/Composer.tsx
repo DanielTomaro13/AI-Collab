@@ -69,6 +69,8 @@ interface ComposerProps {
   putBack?: PutBack | null;
   onPutBackDone?: () => void;
   intent: ComposerIntent;
+  /** The next message begins a workflow, whatever is chosen here for the others. */
+  hasWorkflow?: boolean;
   /** The saved team that is chosen here. */
   teamName?: string;
   /** What something from the library asks for, in place of "Ask anything…". */
@@ -131,6 +133,7 @@ export function Composer({
   putBack,
   onPutBackDone,
   intent,
+  hasWorkflow = false,
   teamName,
   question,
   focusCount = 0,
@@ -202,7 +205,8 @@ export function Composer({
   const picturesNote = pictureCount > 0 ? pictureNote(intent, selectedAgents, providers) : null;
   const longFiles =
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
-  const pillLabel = teamName ?? composerPillLabel({ intent, providers, selectedAgents });
+  const isTeam = Boolean(teamName) && !hasWorkflow;
+  const pillLabel = hasWorkflow ? 'Workflow' : (teamName ?? composerPillLabel({ intent, providers, selectedAgents }));
   const noneReady = noReadyProviders(providers);
   const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
 
@@ -387,10 +391,10 @@ export function Composer({
       className="mode-pill-btn"
       onClick={onOpenModeSheet}
       aria-haspopup="dialog"
-      aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
+      aria-label={hasWorkflow ? 'Mode: Workflow' : `Mode: ${pillLabel}, Quality: ${quality}`}
     >
-      <span className={teamName ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
-      {quality === 'deep' && <span className="role-pill">Deep</span>}
+      <span className={isTeam ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
+      {quality === 'deep' && !hasWorkflow && <span className="role-pill">Deep</span>}
       <span aria-hidden="true">▾</span>
     </button>
   );

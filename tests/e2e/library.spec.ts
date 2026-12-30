@@ -4,6 +4,7 @@ import { startProxy } from './servers.js';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
 const sheet = (page: Page) => page.locator('dialog[aria-labelledby="library-sheet-title"]');
+const modes = (page: Page) => page.getByRole('dialog', { name: 'How should this run?' });
 const title = (page: Page) => sheet(page).locator('#library-sheet-title');
 const chosen = (page: Page) => page.getByRole('region', { name: 'Chosen for your message' });
 const cards = (page: Page) => page.getByRole('region', { name: 'Ready to go' });
@@ -125,7 +126,7 @@ test('a skill is for one message unless it is kept', async ({ page }) => {
   await expect(chosen(page)).toBeHidden();
 
   await page.locator('button.mode-pill-btn').click();
-  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await modes(page).getByRole('button', { name: /^Library Roles, skills, workflows and scheduled tasks/ }).click();
   await row(page, 'Read before you sign').locator('.option-card').click();
   await chosen(page).getByRole('button', { name: 'Keep Read before you sign on' }).click();
   await expect(chosen(page)).toContainText('stays on in this conversation');
@@ -311,6 +312,31 @@ test('a workflow for two agents says that only one can answer, and begins nothin
   await expect(composer(page)).toHaveValue('A name for a bakery');
   expect(made).toEqual([]);
   expect(new URL(page.url()).pathname).toBe('/');
+});
+
+test('a workflow answers in place of the agents that are chosen, until another way of asking is', async ({ page }) => {
+  await page.goto('/');
+  const pill = page.locator('button.mode-pill-btn');
+  const agents = page.getByRole('group', { name: 'Select AI agents' });
+  await pill.click();
+  await modes(page).getByRole('button', { name: /^Ask Selected/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(pill).toHaveText(/^Ask Selected/);
+  await expect(agents).toBeVisible();
+
+  await openLibrary(page);
+  await row(page, 'Write, check, finish').locator('.option-card').click();
+  await expect(chosen(page)).toContainText('Write, check, finish');
+  await expect(pill).toHaveText(/^Workflow/);
+  await expect(agents).toBeHidden();
+
+  await pill.click();
+  await expect(modes(page)).toContainText('“Write, check, finish” is chosen for your next message. What you choose below takes its place');
+  await modes(page).getByRole('button', { name: /^Ask Selected/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(chosen(page)).toBeHidden();
+  await expect(pill).toHaveText(/^Ask Selected/);
+  await expect(agents).toBeVisible();
 });
 
 test('what another device deletes is named, and holds up nothing else', async ({ page }) => {
