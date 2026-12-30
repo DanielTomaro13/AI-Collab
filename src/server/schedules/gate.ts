@@ -1,6 +1,6 @@
 import { inBoth, type RunAgentAccess, type RunCeiling } from '../../shared/access.js';
 import type { LibraryCode } from '../../shared/library-words.js';
-import { chosenByItself, doesTasks, linkedOnes } from '../../shared/linked.js';
+import { chosenByItself, linkedOnes } from '../../shared/linked.js';
 import { whyNotThere } from '../../shared/readiness.js';
 import {
   needsFolder,
@@ -17,8 +17,7 @@ import { currentWindows } from '../adapters/usage-readings.js';
 import { UsageService } from '../adapters/usage.js';
 import { plainName } from '../connections/results.js';
 import { ConnectionStore, freeToolsFor, isOpen, toolKey } from '../connections/store.js';
-import type { LinkedAi } from '../linked/types.js';
-import { viewOf } from '../linked/view.js';
+import { namedIn, worksAlone } from '../workflows/linked-steps.js';
 import type { ScheduleDeps } from './index.js';
 import type { Line, ScheduleStore, StoredTask } from './store.js';
 import type { World } from './world.js';
@@ -59,15 +58,9 @@ const HOST_OF: Record<BuiltInId, string> = {
 };
 
 /** Those of the linked AIs that a task names, for itself or for one of its steps. */
-export const linkedIn = ({ who, steps = [] }: Pick<ScheduledTask, 'who' | 'steps'>): LinkedId[] => [
+export const linkedIn = ({ who, steps }: Pick<ScheduledTask, 'who' | 'steps'>): LinkedId[] => [
   ...new Set(linkedOnes([...who, ...namedIn(steps)])),
 ];
-
-const namedIn = (steps: ScheduledTask['steps'] = []): LinkedId[] =>
-  linkedOnes(steps.flatMap(({ who }) => (typeof who === 'string' && who !== 'any' ? [who] : [])));
-
-/** An own computer, at an address that means the same computer everywhere. */
-export const canDoTasks = (ai: LinkedAi): boolean => doesTasks(viewOf(ai, { state: 'ready' }, [], 0));
 
 const about = (agent: ProviderId | undefined): Pick<Hold, 'about'> => (agent ? { about: { agent } } : {});
 
@@ -259,8 +252,7 @@ export class StartGate {
   }
 
   private doesTasks(id: LinkedId): boolean {
-    const ai = this.deps.adapters.linkedOf(id);
-    return ai !== null && canDoTasks(ai);
+    return worksAlone(this.deps.adapters.linkedOf(id));
   }
 
   private allowedNow(
