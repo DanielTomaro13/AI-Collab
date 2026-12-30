@@ -9,6 +9,7 @@ import { openMacPage } from '../src/server/connections/mac-page.js';
 import { TOOL_LIMITS } from '../src/shared/connections.js';
 import { Widen } from '../src/server/connections/store-widen.js';
 import { backupDatabase } from '../src/server/db/client.js';
+import { Repository } from '../src/server/db/repo.js';
 import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
 import { connect } from './connections-harness.js';
 import { openMac, send, Visitor, type VisitedMac } from './mac-page-visitor.js';
@@ -171,6 +172,7 @@ describe('connecting an address', () => {
     expect(at.title).toBe('Notes has 3 tools');
     expect(at.text).toContain('Every tool asks you first, until you say otherwise here.');
     expect(at.text).not.toContain('are kept');
+    expect(at.text).toContain('At first a tool counts as only looking things up when Notes says so and its name fits, such as “search” or “list”. The app cannot check that, so correct it here.');
     expect(only()).toMatchObject({ isOn: false, agents: [], problem: { kind: 'not_finished' }, target: { url: service!.url, atHome: true } });
     expect(only().tools.map(({ rule }) => rule)).toEqual(['off', 'off', 'off']);
 
@@ -187,6 +189,23 @@ describe('connecting an address', () => {
     expect(at.text).toContain('Claude and Grok may use it now. It is off in every conversation until you switch it on there.');
     expect(only()).toMatchObject({ isOn: true, agents: ['claude', 'grok'], problem: null });
     expect((await at.press('Done')).text).toContain('Ready 3 tools on · Claude and Grok');
+  });
+
+  it('goes on to the phone at the end, as long as no device can switch a connection on', async () => {
+    const at = await connectTo();
+    await at.press('Go on');
+    await at.press('Go on', { 'agent.claude': true });
+    const main = () => at.document.querySelector('.btn.main')!.textContent;
+    expect(at.text).toContain('One step is left. You switch it on with Face ID, Touch ID or the code of your device, so let your phone say yes first.');
+    expect(main()).toBe('Let your phone say yes');
+
+    const repo = new Repository(mac.db);
+    const { id } = repo.createSession({ tokenHash: 'x', deviceLabel: 'My phone', tailscaleLogin: null, expiresAt: Date.now() + 60_000 });
+    repo.setYesKey(id, { credentialId: 'c', spki: 's', alg: -7, rpId: 'example.ts.net', at: Date.now() });
+    await at.open(`${mac.page.url}c/${only().id}/connected`);
+    expect(at.text).not.toContain('One step is left');
+    expect(main()).toBe('Done');
+    expect((await at.press('Let your phone say yes')).text).toContain('You need that too to switch a connection on in a conversation.');
   });
 
   it('lets the tools that only look things up run without asking when the owner ticks that', async () => {
@@ -530,6 +549,21 @@ describe('a connection that is there', () => {
       ['delete_page', 'off', 'new'],
     ]);
     expect(at.text).toContain('Notes has 1 new tool. It is off until you have looked at it.');
+  });
+
+  it('says where it is, and that nothing leaves this Mac for a program here', async () => {
+    const at = await connected();
+    const about = async (url: string, atHome = true) => {
+      mac.db.run('UPDATE connections SET target_json = ?', JSON.stringify({ url, ...(atHome ? { atHome } : {}) }));
+      return (await at.open(`${mac.page.url}c/${only().id}`)).text;
+    };
+    for (const place of ['127.0.0.1:8123', 'localhost:8123', '[::1]:8123', 'notes.localhost']) {
+      const text = await about(`http://${place}/mcp`);
+      expect(text).toContain(`On this Mac. The program at ${place} gets what agents ask there.`);
+      expect(text).not.toContain('leaves this Mac');
+    }
+    expect(await about('http://house.local:8123/mcp')).toContain('At house.local:8123, in your home network. What agents ask there leaves this Mac.');
+    expect(await about('https://notes.example.com/mcp', false)).toContain('At notes.example.com. What agents ask there leaves this Mac.');
   });
 
   it('saves nothing when it changed while the owner was looking', async () => {

@@ -1,8 +1,8 @@
-import { useId, useState } from 'react';
-import type { ConnectionsOverview, ConnectionView, LowerBody, ToolRule, ToolView } from '../../../shared/connections.js';
+import { useId, useRef, useState } from 'react';
+import { isToolOn, type ConnectionsOverview, type ConnectionView, type LowerBody, type ToolRule, type ToolView } from '../../../shared/connections.js';
 import { nameAgents } from '../../../shared/wording.js';
 import { AGENT_META } from '../../lib/format.js';
-import { CONNECT_COMMAND, describeNews, describeState, describeTools, isToolOn } from '../../lib/connections.js';
+import { CONNECT_COMMAND, describeNews, describeState, describeTools } from '../../lib/connections.js';
 import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
 import { faceWords } from '../../lib/yes.js';
 import { AgentMark } from '../AgentMark.js';
@@ -22,6 +22,8 @@ interface ConnectionsPaneProps {
 export function ConnectionsPane({ connections, onToast }: ConnectionsPaneProps) {
   const { overview, failed, refresh, lower, setUp } = connections;
   const [open, setOpen] = useState<string | null>(null);
+  /** Without it nothing can be switched on, so it comes first, and stays there to say that it worked. */
+  const beginsWithYes = useRef(false);
 
   if (!overview) {
     return (
@@ -37,8 +39,11 @@ export function ConnectionsPane({ connections, onToast }: ConnectionsPaneProps) 
   }
 
   const isEmpty = overview.connections.length === 0;
+  beginsWithYes.current ||= !isEmpty && !overview.yesKey;
+  const sayingYes = <SayingYes yesKey={overview.yesKey} isEmpty={isEmpty} onSetUp={setUp} />;
   return (
     <div className="connections-pane">
+      {beginsWithYes.current && sayingYes}
       {isEmpty ? (
         <Beginning />
       ) : (
@@ -59,7 +64,7 @@ export function ConnectionsPane({ connections, onToast }: ConnectionsPaneProps) 
           </ul>
         </>
       )}
-      <SayingYes yesKey={overview.yesKey} isEmpty={isEmpty} onSetUp={setUp} />
+      {!beginsWithYes.current && sayingYes}
       {!isEmpty && <AddSkill />}
     </div>
   );
@@ -264,7 +269,7 @@ function SayingYes({ yesKey, isEmpty, onSetUp }: SayingYesProps) {
         Saying yes on this device
       </h3>
       <p className="option-card-desc">
-        Not set up. Before an agent changes something in a service, you say yes with {face}. Without it you can still say no here.
+        Not set up. You need {face} to switch a connection on, and to say yes before an agent changes something. Without it you can still say no here.
       </p>
       {form}
     </section>

@@ -22,6 +22,13 @@ const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.s
 const usesTheSame = (a: ScheduledTask, b: ScheduledTask): boolean =>
   isSame([a.web, a.projectId, a.who, a.needs, a.connections], [b.web, b.projectId, b.who, b.needs, b.connections]);
 
+const belongsTo = ({ sessionId, label }: AskingDevice): Pick<StoredTask, 'onSessionId' | 'onDevice'> => ({
+  onSessionId: sessionId,
+  onDevice: label,
+});
+
+const NOBODYS = belongsTo({ sessionId: null, label: null });
+
 /** What both allow, for each agent. */
 function lowerOf(some: RunCeiling, others: RunCeiling): RunCeiling {
   return Object.fromEntries(
@@ -60,15 +67,15 @@ export class OwnerActs {
 
   save(id: string, change: SaveSchedule, device: AskingDevice): StoredTask {
     const now = this.deps.clock.now();
-    const stored = this.store.task(id);
-    const before = stored && this.withoutEndedYes(stored);
+    const before = this.store.task(id);
     if (!before && change.basedOn !== undefined) throw refusal('gone', 404);
     const task = this.guard(change.task);
     // Without a connection nobody has to say yes before a try.
     const willTry = change.tryIt === true && !change.on && task.connections !== undefined;
     const ceiling = this.ceilingFor(task, { ...change, on: change.on || willTry }, before);
+    const known = before ?? this.emptyTask(id, change.from ?? null, now);
     const next: StoredTask = {
-      ...(before ?? this.emptyTask(id, change.from ?? null, now)),
+      ...known,
       task,
       ceiling,
       ...this.stateAfter(change.on, before),
@@ -79,11 +86,11 @@ export class OwnerActs {
     if (isAsBefore && !needsYes && (isAlreadyOn || !change.on)) return before;
     if (before && before.updatedAt !== change.basedOn) throw refusal('changed_elsewhere', 409);
     this.assertRoom(before, change.on);
-    const saved = this.store.putTask(this.touched(next, device, now));
+    const saved = this.store.putTask(this.touched(next, device, now, known));
     if (before) this.renameConversation(before, task.title);
     this.takeAway(before, task);
-    if (change.on) return this.switchOn(saved, before, now, change);
-    if (willTry) this.agree(saved, before, change.permit);
+    if (change.on) return this.switchOn(saved, before, now, change, device);
+    if (willTry) this.agree(saved, before, change.permit, device);
     return this.switchOff(this.get(id), before);
   }
 
@@ -97,7 +104,7 @@ export class OwnerActs {
     if (!this.hasConversation(before)) return this.pause(before, 'conversation_gone');
     this.assertRoom(before, true);
     if (this.store.state().all_paused) return this.store.putTask(next);
-    return this.switchOn(next, before, now, { keepsSettings: true });
+    return this.switchOn(next, before, now, { keepsSettings: true }, device);
   }
 
   doNow(id: string, { id: tapId, dueAt, anyway = false }: DoNow, device: AskingDevice): StoredTask {
@@ -127,7 +134,7 @@ export class OwnerActs {
   }
 
   wish(id: string, change: WishChange, device: AskingDevice): StoredTask {
-    const stored = this.withoutEndedYes(this.get(id));
+    const stored = this.get(id);
     const wishes = 'add' in change ? this.withWish(stored.wishes, change.add) : stored.wishes.filter((one) => one !== change.remove);
     if (isSame(wishes, stored.wishes)) return stored;
     return this.store.putTask(this.touched({ ...stored, wishes }, device, this.deps.clock.now()));
@@ -206,13 +213,17 @@ export class OwnerActs {
     };
   }
 
-  /** A version of its own for each change of the owner, also when the clock stands still. Whoever changes it has seen it. */
-  private touched(stored: StoredTask, device: AskingDevice, now: number): StoredTask {
+  /**
+   * A version of its own for each change of the owner, also when the clock stands still. Whoever changes it has seen it,
+   * and the task goes with their device. One that uses connections stays with the device that gave the yes, and is
+   * nobody's until there is one.
+   */
+  private touched(stored: StoredTask, device: AskingDevice, now: number, before = stored): StoredTask {
+    const { onSessionId, onDevice } = before.task.connections ? before : NOBODYS;
     return {
       ...stored,
+      ...(stored.task.connections ? { onSessionId, onDevice } : belongsTo(device)),
       newsAt: null,
-      onSessionId: device.sessionId,
-      onDevice: device.label,
       updatedAt: Math.max(now, stored.updatedAt + 1),
     };
   }
@@ -244,12 +255,13 @@ export class OwnerActs {
     before: StoredTask | undefined,
     now: number,
     { permit, keepsSettings = false }: Pick<SaveSchedule, 'permit'> & { keepsSettings?: boolean },
+    device: AskingDevice,
   ): StoredTask {
     const { task } = stored;
     const [nextDueAt] = nextTimes(task.rule, task.zone, now, 1);
     if (!nextDueAt) throw refuse('This time is over. Choose another one.');
     const wasOn = before?.state === 'on';
-    const placed = this.agree(stored, before, permit);
+    const placed = this.agree(stored, before, permit, device);
     if (this.store.state().all_paused) this.pauseOthers(stored.id);
     return this.store.putTask({
       ...(keepsSettings ? placed : this.withSettings(placed)),
@@ -260,39 +272,40 @@ export class OwnerActs {
   }
 
   /** The task as it is about to run, in its conversation, with the yes of the owner where it takes one. */
-  private agree(stored: StoredTask, before: StoredTask | undefined, permit: SaveSchedule['permit']): StoredTask {
+  private agree(
+    stored: StoredTask,
+    before: StoredTask | undefined,
+    permit: SaveSchedule['permit'],
+    device: AskingDevice,
+  ): StoredTask {
     const { task, ceiling } = stored;
     const allowed = this.gate.whoMay(task, whereOf(task), ceiling ?? {});
     if ('why' in allowed) throw task.connections && allowed.about?.need === 'connection' ? cannotUse() : refuseFor(allowed);
     const isAgreed = this.isAgreed(stored, before);
     if (!isAgreed && !permit) throw cannotUse();
-    const connect = isAgreed ? undefined : permit!({ ceiling: ceiling!, projectId: task.projectId });
-    const placed = this.withConversation(stored);
+    const threadId = this.hasConversation(stored) ? stored.threadId : null;
+    const connect = isAgreed ? undefined : permit!({ ceiling: ceiling!, projectId: task.projectId, threadId });
+    const placed = this.withConversation(connect ? this.store.putTask({ ...stored, ...belongsTo(device) }) : stored);
     connect?.(placed.threadId!);
     return placed;
   }
 
   /**
-   * Whether the owner said yes to all of this before. Switching on takes a yes of its own. So does a connection that was
-   * switched off in the conversation meanwhile, and a new conversation in place of one that was put away.
+   * Whether the owner said yes to all of this before, and that yes still counts. Switching on takes a yes of its own. So
+   * does a connection that was switched off in the conversation meanwhile, and a new conversation in place of one that
+   * was put away.
    */
   private isAgreed({ task, ceiling, state }: StoredTask, before?: StoredTask): boolean {
     if (!task.connections) return true;
-    if (!before || !this.hasConversation(before) || (state === 'on' && before.state !== 'on')) return false;
+    if (!before || this.isYesOver(before) || !this.hasConversation(before)) return false;
+    if (state === 'on' && before.state !== 'on') return false;
     const isOnThere = this.connections.onIn(before.threadId!);
     return task.connections.every((id) => Object.hasOwn(isOnThere, id)) && isSame(lowerOf(ceiling!, agreedBefore(task, before)), ceiling);
   }
 
-  /** The yes to connections ends with the device that gave it. */
+  /** The yes to connections ends with the device that gave it, whichever one has changed the task since. */
   private isYesOver({ task, onSessionId }: StoredTask): boolean {
-    return task.connections !== undefined && this.gate.isSignedOut(onSessionId);
-  }
-
-  /** Another device that changes the task does not take over a yes that has ended. */
-  private withoutEndedYes(stored: StoredTask): StoredTask {
-    if (!stored.ceiling || !this.isYesOver(stored)) return stored;
-    const ceiling = Object.fromEntries(Object.entries(stored.ceiling).map(([agent, { tools: _agreed, ...access }]) => [agent, access]));
-    return { ...stored, ceiling };
+    return task.connections !== undefined && (onSessionId === null || this.gate.isSignedOut(onSessionId));
   }
 
   /** What the task does not use any more is off in its conversation too. */

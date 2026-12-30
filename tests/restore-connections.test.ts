@@ -6,7 +6,7 @@ import { keysOf } from '../src/server/connections/keys.js';
 import { toolKey } from '../src/server/connections/store.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
 import type { ConnectionsOverview, TaskYes, ToolCallView } from '../src/shared/connections.js';
-import type { ScheduleView } from '../src/shared/schedules.js';
+import type { SchedulesOverview, ScheduleView } from '../src/shared/schedules.js';
 import { reasonOf } from '../src/web/lib/tool-calls.js';
 import { bootConnected, type ConnectedEngine } from './connected-engine.js';
 import { closeAll } from './engine-harness.js';
@@ -31,7 +31,6 @@ const PAGE = { selectedAgents: ['claude' as const], content: 'Write it down [[to
 const FREE = { search: 'free', create_page: 'free' } as const;
 const overview = async (t: ConnectedEngine) => (await t.api<ConnectionsOverview>('/api/connections')).body;
 const callsOf = async (t: ConnectedEngine, thread: string) => (await t.api<{ calls: ToolCallView[] }>(`/api/threads/${thread}/tool-calls`)).body.calls;
-const tasksOf = async (t: ConnectedEngine) => (await t.api<{ tasks: ScheduleView[] }>('/api/schedules')).body.tasks;
 const giveKey = (t: ConnectedEngine, { id }: ConnectionRecord) =>
   keysOf(t.server.config.dataDir).write(id, { headers: { Authorization: `Bearer ${STAND_IN_KEY}` } });
 
@@ -77,7 +76,7 @@ describe('the connections in an older backup', { timeout: 60_000 }, () => {
     expect([t, later].flatMap(({ service }) => service.seen).filter((seen) => seen.endsWith('tools/call'))).toHaveLength(1);
   });
 
-  it('work at once on the same Mac, but give nothing that was taken away since', async () => {
+  it('work at once on the same Mac, but are off in each conversation, and give nothing that was taken away since', async () => {
     const root = newRoot();
     const copy = path.join(root, 'copy.db');
     const t = await boot(root);
@@ -90,26 +89,116 @@ describe('the connections in an older backup', { timeout: 60_000 }, () => {
     t.server.repo.db.run('UPDATE threads SET connections_json = ? WHERE id = ?', JSON.stringify(always), thread);
     await backUp(root, copy);
     t.store.lower(notes!.id, { withoutAgents: ['grok'], tools: { create_page: 'ask' } });
+    const { tools: seen, updatedAt } = t.store.get(notes!.id)!;
+    const corrected = seen.find(({ name }) => name === 'search')!;
+    t.widen.saveTools(notes!.id, [{ name: corrected.name, digest: corrected.digest, looks: false }], updatedAt);
     t.store.lower(mail!.id, { isOn: false });
     t.widen.remove(tasks!.id);
     await t.close();
 
-    expect(await restore(root, copy)).not.toContain('connections');
+    const said = await restore(root, copy);
+    expect(said).toContain('Connections are off in all conversations, so switch them on again where you need them.\n');
+    expect(said).not.toContain('as they were');
     const later = await boot(root);
     const { connections } = await overview(later);
     expect(connections.map(({ name, isOn, problem }) => [name, isOn, problem])).toEqual([['Notes', true, null], ['Mail', false, null], ['Tasks', false, null]]);
     const { agents, tools } = connections[0]!;
     expect(agents).toEqual(notes!.agents.filter((agent) => agent !== 'grok'));
     expect(Object.fromEntries(tools.map(({ name, rule }) => [name, rule]))).toMatchObject({ search: 'free', create_page: 'ask' });
-    // Still on in the conversation, without the "always".
-    expect(later.store.onIn(thread)).toEqual({ [notes!.id]: [] });
+    expect(notes!.tools.find(({ name }) => name === 'search')).toMatchObject({ looks: true });
+    expect(Object.fromEntries(tools.map(({ name, looks }) => [name, looks]))).toMatchObject({ search: false, create_page: false });
+    expect(later.store.onIn(thread)).toEqual({});
+    await later.finish((await later.start(thread, 'parallel', PAGE)).id);
+    expect((await callsOf(later, thread)).map(({ runId }) => runId)).toEqual([run.id]);
+  });
+
+  it('get no tool back that waits for a look of the owner now, or that the service does not have any more', async () => {
+    const root = newRoot();
+    const copy = path.join(root, 'copy.db');
+    const t = await boot(root);
+    const { id, tools } = t.connect({ rules: { search: 'free', fetch: 'free', create_page: 'free' } });
+    await backUp(root, copy);
+    const raw = tools.map(({ name, title, description, schema, looks }) => ({ name, title, description, inputSchema: schema, annotations: { readOnlyHint: looks } }));
+    t.store.takeNews(id, { tools: raw.flatMap((tool) => (tool.name === 'fetch' ? [] : [{ ...tool, ...(tool.name === 'search' ? { description: 'Other words' } : {}) }])), unusable: [] });
+    const { tools: news, updatedAt } = t.store.get(id)!;
+    const gone = news.find(({ name }) => name === 'fetch')!;
+    expect(gone).toMatchObject({ news: 'gone' });
+    t.widen.saveTools(id, [{ name: gone.name, digest: gone.digest }], updatedAt);
+    await t.close();
+
+    expect(await restore(root, copy)).not.toContain('conversations');
+    const later = await boot(root);
+    expect(Object.fromEntries(later.store.get(id)!.tools.map(({ name, rule }) => [name, rule]))).toMatchObject({ search: 'off', fetch: 'off', create_page: 'free' });
+  });
+
+  it('are used by a scheduled task only after a new yes', async () => {
+    const root = newRoot();
+    const copy = path.join(root, 'copy.db');
+    const t = await boot(root);
+    const { id } = t.connect({ rules: FREE });
+    const phone = await new Phone(t, 'My phone').setUp();
+    /** As the sheet does it: look at what the task may do, sign, send again. */
+    const save = async (on: Phone, name: string, connections: string[], rest: object = {}) => {
+      const put = (more: object = {}) =>
+        on.ask<{ task: ScheduleView; needsYes?: TaskYes }>(`/api/schedules/${name}`, 'PUT', {
+          task: { ...LESSON, who: ['claude'], connections }, on: true, ceiling: { claude: { web: true, files: true, connections } }, ...rest, ...more,
+        });
+      const first = await put();
+      return first.body.needsYes ? put({ proof: on.device.says(first.body.needsYes.challenge!) }) : first;
+    };
+    expect((await save(phone, 'with-one', [id])).body.task).toMatchObject({ state: 'on' });
+    expect((await save(phone, 'tried-one', [id], { on: false, tryIt: true })).body.task).toMatchObject({ state: 'off' });
+    expect((await save(phone, 'without-1', [])).body.task).toMatchObject({ state: 'on' });
+    await backUp(root, copy);
+    await t.close();
+
+    const said = await restore(root, copy);
+    expect(said).toContain('Scheduled tasks that wait for a new yes from you, because they use a connection: 1. Open them in the Library of the app.\n');
+    expect(said).not.toContain('Paused scheduled tasks');
+    const later = await boot(root);
+    const tasks = async () => Object.fromEntries((await later.api<SchedulesOverview>('/api/schedules')).body.tasks.map((task) => [task.id, task]));
+    expect(await tasks()).toMatchObject({
+      'with-one': { state: 'paused', why: 'restored', about: { need: 'connection' }, nextDueAt: null, onDevice: null },
+      'tried-one': { state: 'off', onDevice: null },
+      'without-1': { state: 'on', onDevice: 'My phone' },
+    });
+
+    // The device of the yes is still signed in, and has to say it again.
+    const there = later.server.repo.getSession(phone.sessionId)!;
+    expect(there.revokedAt).toBeNull();
+    for (const name of ['with-one', 'tried-one']) {
+      expect(await later.api(`/api/schedules/${name}/now`, 'POST', { id: `tap-${name}` })).toMatchObject({ status: 422 });
+    }
+    const other = await new Phone(later, 'My tablet').setUp();
+    const { updatedAt } = (await tasks())['with-one']!;
+    expect((await save(other, 'with-one', [id], { basedOn: updatedAt })).body.task).toMatchObject({ state: 'on', onDevice: 'My tablet' });
+    expect(later.calls).toEqual([]);
+  });
+
+  it('are off in each conversation also when a restore is taken back', async () => {
+    const root = newRoot();
+    const copy = path.join(root, 'copy.db');
+    const t = await boot(root);
+    await backUp(root, copy);
+    const notes = t.connect({ rules: FREE });
+    const thread = t.threadWith(notes);
+    await t.close();
+    expect(await restore(root, copy)).not.toContain('onnections');
+    const backups = path.join(path.dirname(dbOf(root)), 'backups');
+    const before = fs.readdirSync(backups).find((name) => name.startsWith('pre-restore-'))!;
+    const said = await restore(root, path.join(backups, before));
+    expect(said).toContain('Your connections are as they were when this backup was made.');
+    expect(said).toContain('Connections are off in all conversations');
+    const later = await boot(root);
+    expect(later.store.get(notes.id)).toMatchObject({ isOn: true });
+    expect(later.store.onIn(thread)).toEqual({});
   });
 
   it('have to be looked through when nobody can tell how they are now', async () => {
     const { t, root, copy } = await withQuestion();
     await t.close();
     fs.writeFileSync(dbOf(root), 'not a database at all, just some text');
-    expect(await restore(root, copy)).toContain('Connections are on again as they were when this backup was made.');
+    expect(await restore(root, copy)).toContain('Your connections are as they were when this backup was made.');
   });
 
   it('need a sign-in where nobody can read their keys, and are restored all the same', async () => {
@@ -125,36 +214,5 @@ describe('the connections in an older backup', { timeout: 60_000 }, () => {
       vi.restoreAllMocks();
     }
     expect(t.store.get(notes.id)!.problem).toMatchObject({ kind: 'sign_in' });
-  });
-
-  it('do not give a scheduled task back what the owner has taken from it since', async () => {
-    const root = newRoot();
-    const copy = path.join(root, 'copy.db');
-    const t = await boot(root);
-    const [notes, mail] = ['Notes', 'Mail'].map((name) => t.connect({ name, rules: FREE }).id) as [string, string];
-    const phone = await new Phone(t, 'My phone').setUp();
-    /** As the sheet does it: look at what the task may do, sign, send again. */
-    const switchOn = async (id: string, connections: string[]) => {
-      const basedOn = (await tasksOf(t)).find((task) => task.id === id)?.updatedAt;
-      const put = (proof?: object) =>
-        phone.ask<{ task: ScheduleView; needsYes?: TaskYes }>(`/api/schedules/${id}`, 'PUT', {
-          task: { ...LESSON, who: ['claude'], connections }, on: true, ceiling: { claude: { web: true, files: true, connections } }, basedOn, proof,
-        });
-      const { body } = await put();
-      expect((body.needsYes ? await put(phone.device.says(body.needsYes.challenge!)) : { body }).body.task.state).toBe('on');
-    };
-    await switchOn('less-task', [notes, mail].sort());
-    await switchOn('same-task', [notes]);
-    await switchOn('more-task', [notes]);
-    await backUp(root, copy);
-    await switchOn('less-task', [notes]);
-    await switchOn('more-task', [notes, mail].sort());
-    await t.close();
-
-    expect(await restore(root, copy)).toContain('Paused scheduled tasks: 1.');
-    const later = await boot(root);
-    expect(Object.fromEntries((await tasksOf(later)).map(({ id, state, why }) => [id, [state, why]]))).toEqual({
-      'less-task': ['paused', 'restored'], 'same-task': ['on', null], 'more-task': ['on', null],
-    });
   });
 });

@@ -284,7 +284,7 @@ function Now({ runs: unsorted, threadId, ...rest }: NowProps) {
   const runs = sortRuns(unsorted);
   const now = useNow(runs.length > 0);
   const active = runs.flatMap((run) => run.steps).filter((step) => step.state !== 'waiting');
-  const working = active.filter((step) => step.state === 'working');
+  const working = active.filter((step) => step.state === 'working' && !step.waitsForYes);
   const agents = new Set(working.map((step) => step.agentId)).size;
   return (
     <section className="work-part work-now" aria-labelledby="work-now">
@@ -382,7 +382,7 @@ function StepNow({
   now: number;
   helpers: ReturnType<typeof listHelpers>;
 }) {
-  const working = step.state === 'working';
+  const working = step.state === 'working' && !step.waitsForYes;
   return (
     <>
       <AgentMark agentId={step.agentId} size={24} />

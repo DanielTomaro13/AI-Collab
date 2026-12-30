@@ -415,6 +415,73 @@ describe('The check whether a CLI is signed in', () => {
 });
 
 // =============================================================================
+// Antigravity
+// =============================================================================
+
+describe('Antigravity that ends well without a word', () => {
+  const SILENT = [{ type: 'init', model: 'gemini-4-hydrogen-low', permission_mode: 'request-review' }, { type: 'result', status: 'ok', result: '' }];
+  const run = (lines: unknown[], after = '') => `${prints(lines)} ${after}`;
+  /** Does the first the first time, and the second from then on. */
+  const inTurn = (first: string, second: string) =>
+    `if (fs.readFileSync(__dirname + '/runs.ndjson', 'utf8').trim().split('\\n').length === 1) { ${first} } else { ${second} }`;
+
+  it('is asked once more by itself, and nobody hears of it', async () => {
+    const { turn, runs, logs } = setupCli('antigravity', inTurn(run(SILENT), fine('antigravity')));
+    const events = await turn();
+    expect(events.map(({ type }) => type)).toEqual(['init', 'text_delta', 'done']);
+    expect(answerOf(events)).toBe('Fine.');
+    const [first, second] = runs();
+    expect(second!.argv).toEqual(first!.argv);
+    expect(logs.map(({ event }) => event).filter((event) => /silent|without_text/.test(event))).toEqual(['antigravity_silent']);
+  });
+
+  it('is an error with Retry the second time', async () => {
+    const { turn, runs } = setupCli('antigravity', run(SILENT));
+    const events = await turn();
+    expect(runs()).toHaveLength(2);
+    expect(only(events, 'error')).toMatchObject([{ code: ERROR_CODES.CLI_PARSE_ERROR, retryable: true }]);
+    expect(only(events, 'init')).toHaveLength(1);
+    expect(answerOf(events)).toBeUndefined();
+  });
+
+  it.each<[string, unknown[], { after?: string; code?: string }]>([
+    ['has shown what it thinks', [{ type: 'step_update', step: { kind: 'thinking', text: 'First the numbers.' } }, SILENT[1]], {}],
+    ['has used a tool', [{ type: 'step_update', step: { tool_name: 'search_web', state: 'done', output: 'Sunny' } }, SILENT[1]], {}],
+    ['was not allowed to use one', [{ ...SILENT[1], denied_actions: ['command(ls)'] }], {}],
+    ['has ended with an error', [SILENT[1]], { after: 'process.exitCode = 1;', code: ERROR_CODES.CLI_EXIT_NONZERO }],
+  ])('is not asked again when it %s', async (_when, lines, { after, code = ERROR_CODES.CLI_PARSE_ERROR }) => {
+    const { turn, runs } = setupCli('antigravity', run([SILENT[0], ...lines], after));
+    const events = await turn({ access: { web: true, projectDir: null, changes: false } });
+    expect(runs()).toHaveLength(1);
+    expect(only(events, 'error')).toMatchObject([{ code }]);
+  });
+
+  it('gets no more time than one answer may take', async () => {
+    const WALL = 3_000;
+    const { turn, runs } = setupCli('antigravity', inTurn(`setTimeout(() => { ${run(SILENT)} }, 1_500);`, 'setTimeout(() => {}, 60_000);'));
+    const startedAt = Date.now();
+    const events = await turn({ wallTimeoutMs: WALL });
+    expect(Date.now() - startedAt).toBeLessThan(WALL + 1_400);
+    expect(runs()).toHaveLength(2);
+    expect(only(events, 'error')).toMatchObject([
+      { code: ERROR_CODES.CLI_TIMEOUT_WALL, message: 'Antigravity was stopped after 3 seconds, the longest an answer may take.' },
+    ]);
+  });
+
+  it('is not asked again once the owner has stopped the answer', async () => {
+    const stop = new AbortController();
+    const { stream, runs } = setupCli('antigravity', run(SILENT, 'setTimeout(() => {}, 60_000);'));
+    const events: AdapterEvent[] = [];
+    for await (const event of stream({ signal: stop.signal })) {
+      events.push(event);
+      if (event.type === 'init') stop.abort();
+    }
+    expect(only(events, 'error')).toMatchObject([{ code: ERROR_CODES.RUN_ABORTED }]);
+    expect(runs()).toHaveLength(1);
+  });
+});
+
+// =============================================================================
 // Grok
 // =============================================================================
 

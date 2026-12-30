@@ -163,6 +163,42 @@ test.describe('the question of an agent', () => {
     await expect(pill).toBeHidden();
   });
 
+  test('stays in its place with several of them, when it comes once more', async ({ page }) => {
+    const fake = new FakeConnections({ ...notion(), calls: ['q-1', 'q-2', 'q-3'].map((id) => fakeCall({ id, question: short })) });
+    await open(page, fake);
+    const ids = () => card(page).evaluateAll((cards) => cards.map(({ id }) => id));
+    await expect(card(page)).toHaveCount(3);
+    fake.change('q-1', { because: 'again', doneBeforeAt: Date.now(), askedAt: Date.now() });
+    fake.calls = [...fake.calls.slice(1), fake.calls[0]!];
+    await fake.tell(page);
+    await expect(card(page).first()).toContainText('The same was already done in this conversation');
+    expect(await ids()).toEqual(['question-q-1', 'question-q-2', 'question-q-3']);
+  });
+
+  for (const { width, height, text } of [{ width: 390, height: 844, text: '100%' }, { width: 360, height: 640, text: '150%' }]) {
+    test(`leads to where this device is set up, at ${width} x ${height} with text of ${text}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((size) => {
+        document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = size));
+      }, text);
+      const connections = ['Notion', 'Linear', 'GitHub', 'Sentry'].map((name) => fakeConnection({ id: `c-${name}`, name }));
+      const fake = new FakeConnections({ connections, calls: [fakeCall({ question: { ...short, challenges: null } })] });
+      await open(page, fake);
+      await press(page, 'Set this device up').click();
+      await isInSight(page.locator('.saying-yes input'));
+      await page.keyboard.press('Escape');
+
+      // Also from the switch, however many there are below it.
+      fake.isOnHere.clear();
+      await page.locator('.access-chip').click();
+      for (let i = 0; i < 2; i += 1) {
+        await page.getByRole('switch', { name: /^Notion/ }).click();
+        await isInSight(page.locator('.connection-switches').getByText('First let this device say yes.'));
+        await isInSight(press(page, 'Set this device up').last());
+      }
+    });
+  }
+
   test('keeps the field for the reason in view when the keyboard takes half of the screen', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, new FakeConnections({ ...notion(), calls: [fakeCall({ question: short })] }));
@@ -346,7 +382,7 @@ test.describe('with a notebook that is connected on the Mac', () => {
     await send(page, createPage('Third offsite'));
     await press(page, 'Always in this conversation').click();
     // The question before this one keeps its place above it.
-    await expect(waiting(page)).toContainText('with any content and any recipient, without asking.');
+    await expect(waiting(page)).toContainText('You are still asked when that holds something like a password, a mail address that you did not name,');
     await press(page, 'Yes, always here').click();
     await expect.poll(created).toContain('Third offsite');
     await expect(press(page, 'Send prompt')).toBeAttached();

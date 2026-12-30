@@ -42,11 +42,12 @@ function whereItGoes(addresses: readonly string[] = []): string {
 /** What the owner should know before a yes, beside the values themselves. */
 export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): string[] {
   const lines: string[] = [];
-  const { because, connection, doneBeforeAt, question } = call;
+  const { because, connection, doneBeforeAt, mayBeDone, question } = call;
   if (because === 'secret') lines.push('The text contains something that looks like a password.');
   // Also when something else is the first reason to ask.
   if (because === 'again' || doneBeforeAt) {
-    lines.push(`The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`);
+    const when = `in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`;
+    lines.push(mayBeDone ? `The same may have been done already ${when} Look in ${connection} first.` : `The same was already done ${when}`);
   }
   if (because === 'address') lines.push(whereItGoes(question?.addresses));
   if (because === 'long') lines.push('This is a lot of text for looking something up.');

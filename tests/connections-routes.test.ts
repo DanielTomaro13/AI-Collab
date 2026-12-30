@@ -224,6 +224,18 @@ describe('a question', () => {
     expect((await phone.calls(thread)).at(-1)).toMatchObject({ because: 'secret', doneBeforeAt: 1_000 });
   });
 
+  it('says that nobody knows whether the same was done before', async () => {
+    waitingCall(notes, { state: 'unknown', reason: 'lost', sentAt: 1_000, endedAt: 1_001 });
+    waitingCall(notes, { askedBecause: 'again' });
+    expect((await phone.calls(thread)).at(-1)).toMatchObject({ doneBeforeAt: 1_000, mayBeDone: true });
+    waitingCall(notes, { state: 'done', sentAt: 2_000, endedAt: 2_001 });
+    waitingCall(notes, { state: 'unknown', reason: 'lost', sentAt: 3_000, endedAt: 3_001 });
+    waitingCall(notes, { askedBecause: 'again' });
+    const now = (await phone.calls(thread)).at(-1);
+    expect(now).toMatchObject({ doneBeforeAt: 2_000 });
+    expect(now).not.toHaveProperty('mayBeDone');
+  });
+
   it('names where it would go, when that is why the owner is asked', async () => {
     const addressesOf = async (content: string, over: Partial<NewCall> = {}) => {
       const { id } = waitingCall(notes, { argsJson: JSON.stringify({ title: 'Plan', content }), askedBecause: 'address', ...over });
@@ -258,6 +270,14 @@ describe('a question', () => {
     expect(await alwaysHere()).toEqual(['Create page']);
     expect(await alwaysHere('new')).toBeUndefined();
     expect(store.onIn(thread)[notes.id]).toEqual([expect.stringMatching(/^create-page#/)]);
+    // Asked all the same for another reason, it has nothing to give a second time.
+    const isFree = async () => (await phone.calls(thread)).at(-1)!.question!.isFree;
+    waitingCall(notes, { askedBecause: 'secret' });
+    expect(await isFree()).toBe(true);
+    store.switchOff(thread, notes.id);
+    await phone.use(thread, notes.id);
+    waitingCall(notes);
+    expect(await isFree()).toBeUndefined();
   });
 
   it('takes no yes with a proof for something else', async () => {

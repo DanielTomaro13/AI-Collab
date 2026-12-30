@@ -6634,9 +6634,10 @@ export class OrchestrationEngine {
     if (folder?.changes) this.changes.assertMayUse(threadId, folder);
   }
 
+  /** Not at the times of a scheduled task: its sheet has said so before the owner switched it on. */
   private mixNotice(run: RunRecord): string | null {
     const access = run.configSnapshot.access as RunAccessSnapshot | undefined;
-    return access ? mixNotice(access) : null;
+    return access && !readExtras(run)?.partOf?.task ? mixNotice(access) : null;
   }
 
   /** What the owner should know about the text files that came with this message. */

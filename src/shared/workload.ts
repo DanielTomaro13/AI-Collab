@@ -113,6 +113,8 @@ export interface ActiveStep {
   /** `queued`: it could start, but waits for a free place because too many agents are at work. */
   state: 'working' | 'queued' | 'waiting';
   startedAt: number | null;
+  /** While it works: it can only go on after a yes of the owner to a step in a connection. */
+  waitsForYes?: boolean;
   messageId: string | null;
   /** Set for a part of a team plan: this is what can be handed to another agent. */
   workItemId: string | null;

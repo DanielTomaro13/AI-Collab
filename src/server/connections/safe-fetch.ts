@@ -36,7 +36,7 @@ export interface SafeResponse {
 
 const withoutBrackets = (host: string): string => host.replace(/^\[|\]$/g, '');
 
-/** Reaches the app itself, by any of the addresses of this Mac. */
+/** One of the addresses of this Mac. The app itself is reached by any of them. */
 function isThisMac(address: string): boolean {
   const mine = new net.BlockList();
   mine.addSubnet('127.0.0.0', 8);
@@ -47,6 +47,12 @@ function isThisMac(address: string): boolean {
     mine.addAddress(card.address, card.family === 'IPv6' ? 'ipv6' : 'ipv4');
   }
   return mine.check(address, net.isIP(address) === 6 ? 'ipv6' : 'ipv4');
+}
+
+/** Whether this address names this Mac itself. Any other name in the home network can lead to another device later. */
+export function leadsHere(url: string): boolean {
+  const host = withoutBrackets(new URL(url).hostname);
+  return net.isIP(host) ? isThisMac(host) : host === 'localhost' || host.endsWith('.localhost');
 }
 
 export const refuse = (why: string): never => {
