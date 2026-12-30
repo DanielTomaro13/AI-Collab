@@ -28,7 +28,7 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 
 **What the agents cannot do:** they cannot run commands, open web pages, or write to your folders. Every conversation starts with chat only. For each conversation you can allow web search, reading one project folder, and suggesting changes to the files in it. Agents make such changes in a copy. Your folder stays as it is until you have looked at them and said yes.
 
-**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Full deep-tier run](#full-deep-tier-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
 
 ---
 
@@ -49,6 +49,16 @@ Automatic checks only say whether a drawing is a valid SVG. Compare the pictures
 Work It Out missed 5 of its 9 tasks. In those cases the final reply was a review of the drafts, rather than the drawing, the register, or a single workshop code. It did pass all 3 exam questions and the correction. Work Together passed all 9 of its tasks, and was the slowest (median 113.2 seconds on a drawing, 142.4 seconds on an exam question).
 
 The [full live results](docs/benchmark-live-results.md) have every table and four examples. The [earlier results](docs/benchmark-results.md) used stand-ins for three of the four agents.
+
+---
+
+## Full deep-tier run
+
+Later on 30 December 2026 the full benchmark ran on the Deep tier: Claude Opus 5.6, Grok 4.6, and Antigravity with `gemini-4-hydrogen-high`. It covered all 297 tasks, which gave 375 results: 349 passed, 11 were wrong, 5 had no usable answer, and 10 were errors that are not counted as wrong.
+
+Auto passed everything it was given: 32/32 exam questions, 22/22 teamwork tasks, and 3/3 drawings. On the exam, Antigravity alone passed 30/30 of the questions it answered, Claude alone 29/32, and Grok alone 29/31. Work It Out passed 30/30 exam questions, but none of its 3 drawings included an SVG, and it missed 3 of 8 teamwork tasks. Most of the errors were Antigravity sending nothing for 2 minutes on two hard code questions. The samples are still modest, and most of the 95% intervals overlap.
+
+The [full deep-tier results](docs/benchmark-full-deep-results.md) have the tables, and the [raw files and drawings](bench-results/full-dec30-deep/) are in the repository.
 
 ---
 
@@ -497,7 +507,7 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 | [Architecture](docs/architecture.md) | The server, the ways of working step by step, file changes, the sandbox, the database, the web app, and the tests |
 | [API reference](docs/api-reference.md) | Every endpoint, event, and error code |
 | [Adapters](docs/adapters.md) | How each agent's program is run and limited, and how to add one |
-| [Benchmark](docs/benchmark.md), [live results](docs/benchmark-live-results.md), and [earlier stand-in results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |
+| [Benchmark](docs/benchmark.md), [live results](docs/benchmark-live-results.md), [full deep-tier results](docs/benchmark-full-deep-results.md), and [earlier stand-in results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |
 | [Security](SECURITY.md) | What is protected and how to report a problem |
 | [Contributing](CONTRIBUTING.md) | Working on the code, tests, and pull requests |
 | [Changelog](CHANGELOG.md) | What is new |

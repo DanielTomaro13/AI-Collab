@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 400 300" width="400" height="300">
+  <!-- Background: sky -->
+  <rect x="0" y="0" width="400" height="300" fill="#d6eef8"/>
+
+  <!-- Sun -->
+  <circle cx="362" cy="38" r="20" fill="#ffe27a" stroke="#f5c84c" stroke-width="2"/>
+
+  <!-- Clouds -->
+  <g fill="#ffffff" opacity="0.9">
+    <ellipse cx="70" cy="48" rx="26" ry="11"/>
+    <ellipse cx="88" cy="40" rx="18" ry="12"/>
+    <ellipse cx="54" cy="42" rx="14" ry="9"/>
+    <ellipse cx="160" cy="28" rx="18" ry="7"/>
+    <ellipse cx="172" cy="23" rx="12" ry="8"/>
+  </g>
+
+  <!-- Motion lines behind the rider -->
+  <g stroke="#9fc3d6" stroke-width="3" stroke-linecap="round">
+    <line x1="12" y1="150" x2="44" y2="150"/>
+    <line x1="20" y1="185" x2="46" y2="185"/>
+    <line x1="8" y1="220" x2="42" y2="220"/>
+    <line x1="60" y1="115" x2="110" y2="115"/>
+  </g>
+
+  <!-- Ground -->
+  <rect x="0" y="275" width="400" height="25" fill="#9ccc65"/>
+  <line x1="0" y1="275" x2="400" y2="275" stroke="#7cb342" stroke-width="2"/>
+  <ellipse cx="200" cy="278" rx="130" ry="4" fill="#7cb342" opacity="0.6"/>
+
+  <g id="bicycle">
+    <!-- Far crank arm and pedal -->
+    <line x1="195" y1="220" x2="175" y2="235" stroke="#444" stroke-width="4" stroke-linecap="round"/>
+    <rect x="168" y="232.5" width="14" height="5" rx="2" fill="#222"/>
+
+    <!-- Rear wheel: center (110,220), outer radius 55 -->
+    <g stroke="#888" stroke-width="1.5">
+      <line x1="62" y1="220" x2="158" y2="220"/>
+      <line x1="68.4" y1="196" x2="151.6" y2="244"/>
+      <line x1="86" y1="178.4" x2="134" y2="261.6"/>
+      <line x1="110" y1="172" x2="110" y2="268"/>
+      <line x1="134" y1="178.4" x2="86" y2="261.6"/>
+      <line x1="151.6" y1="196" x2="68.4" y2="244"/>
+    </g>
+    <circle cx="110" cy="220" r="48" fill="none" stroke="#bbb" stroke-width="2"/>
+    <circle cx="110" cy="220" r="52" fill="none" stroke="#222" stroke-width="6"/>
+    <circle cx="110" cy="220" r="6" fill="#666" stroke="#444" stroke-width="1.5"/>
+
+    <!-- Front wheel: center (290,220), outer radius 55 -->
+    <g stroke="#888" stroke-width="1.5">
+      <line x1="242" y1="220" x2="338" y2="220"/>
+      <line x1="248.4" y1="196" x2="331.6" y2="244"/>
+      <line x1="266" y1="178.4" x2="314" y2="261.6"/>
+      <line x1="290" y1="172" x2="290" y2="268"/>
+      <line x1="314" y1="178.4" x2="266" y2="261.6"/>
+      <line x1="331.6" y1="196" x2="248.4" y2="244"/>
+    </g>
+    <circle cx="290" cy="220" r="48" fill="none" stroke="#bbb" stroke-width="2"/>
+    <circle cx="290" cy="220" r="52" fill="none" stroke="#222" stroke-width="6"/>
+
+    <!-- Chain loop from rear hub to chainring -->
+    <path d="M 110 214 L 195 206 A 14 14 0 0 1 195 234 L 110 226 A 6 6 0 0 1 110 214 Z" fill="none" stroke="#444" stroke-width="2"/>
+
+    <!-- Diamond frame and fork -->
+    <g stroke="#c0392b" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <line x1="110" y1="220" x2="195" y2="220" stroke-width="5"/>
+      <line x1="110" y1="220" x2="187" y2="152" stroke-width="4.5"/>
+      <line x1="195" y1="220" x2="187" y2="152" stroke-width="6"/>
+      <line x1="187" y1="152" x2="258" y2="146" stroke-width="6"/>
+      <line x1="195" y1="220" x2="264" y2="159" stroke-width="6"/>
+      <line x1="265" y1="162" x2="290" y2="220" stroke-width="5.5"/>
+      <line x1="257" y1="143" x2="265" y2="162" stroke-width="6"/>
+    </g>
+
+    <!-- Hub axle dots -->
+    <circle cx="110" cy="220" r="3.5" fill="#333"/>
+    <circle cx="290" cy="220" r="4" fill="#333"/>
+
+    <!-- Seatpost and saddle (top center at 185,135) -->
+    <line x1="187" y1="152" x2="185.5" y2="141" stroke="#777" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M 171 135 C 178 135 192 135 198 136 C 201 136.5 201 140 197 140.5 L 188 141.5 Q 179 144 171 141 C 168 139.5 168 135.5 171 135 Z" fill="#222"/>
+
+    <!-- Stem, handlebar and grip (ending at 285,110) -->
+    <path d="M 257 143 L 251 128 L 267 122 Q 272 111 277 110 L 285 110" fill="none" stroke="#777" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="276" y1="110" x2="285" y2="110" stroke="#222" stroke-width="6" stroke-linecap="round"/>
+
+    <!-- Chainring, near crank arm and near pedal -->
+    <circle cx="195" cy="220" r="14" fill="none" stroke="#555" stroke-width="2.5"/>
+    <circle cx="195" cy="220" r="4.5" fill="#555"/>
+    <line x1="195" y1="220" x2="215" y2="205" stroke="#555" stroke-width="4" stroke-linecap="round"/>
+    <rect x="208" y="202.5" width="14" height="5" rx="2" fill="#222"/>
+  </g>
+
+  <g id="pelican" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Tail feathers (behind rump) -->
+    <path d="M156 108 C140 104 130 108 126 116 C138 114 150 112 157 112 Z" fill="#f5f5f0" stroke="#333" stroke-width="1.6"/>
+    <path d="M155 114 C138 116 126 122 122 130 C138 124 150 118 157 116 Z" fill="#f5f5f0" stroke="#333" stroke-width="1.6"/>
+    <path d="M156 120 C144 128 134 136 128 142 C144 134 154 126 160 122 Z" fill="#f5f5f0" stroke="#333" stroke-width="1.6"/>
+
+    <!-- Rear leg to pedal (175,235) -->
+    <path d="M172 130 Q160 182 171 232 L181 232 Q176 184 186 131 Z" fill="#e08a2c" stroke="#333" stroke-width="1.5"/>
+    <path d="M175 232 L164 241 L173 237 L175 244 L177 237 L186 241 Z" fill="#e08a2c" stroke="#333" stroke-width="1.2"/>
+
+    <!-- Front leg to pedal (215,205) -->
+    <path d="M200 130 Q230 162 212 202 L222 204 Q238 164 212 131 Z" fill="#e08a2c" stroke="#333" stroke-width="1.5"/>
+    <path d="M215 202 L204 211 L213 207 L215.5 214 L218 207 L227 211 Z" fill="#e08a2c" stroke="#333" stroke-width="1.2"/>
+
+    <!-- Plump body; rump underside sits on saddle at (185,135) -->
+    <path d="M185 135 C165 133 148 122 150 108 C152 90 168 83 190 84 C214 85 232 93 230 112 C228 128 208 137 185 135 Z" fill="#f5f5f0" stroke="#333" stroke-width="2"/>
+    <ellipse cx="178" cy="100" rx="11" ry="7" fill="#ffffff" opacity="0.35"/>
+
+    <!-- Darker wing; wingtip grips handlebar at (285,110) -->
+    <path d="M190 92 C215 82 248 88 272 102 C280 106 284 109 285 110 C282 116 270 122 248 120 C222 118 200 116 188 110 C184 104 184 96 190 92 Z" fill="#c4c0b6" stroke="#333" stroke-width="2"/>
+    <path d="M200 104 C228 96 255 102 276 109" fill="none" stroke="#333" stroke-width="1.1" opacity="0.35"/>
+    <path d="M198 110 C226 104 250 108 270 114" fill="none" stroke="#333" stroke-width="1.1" opacity="0.35"/>
+    <path d="M200 116 C224 112 244 114 258 118" fill="none" stroke="#333" stroke-width="1.1" opacity="0.35"/>
+    <circle cx="285" cy="110" r="4.5" fill="#c4c0b6" stroke="#333" stroke-width="1.6"/>
+
+    <!-- S-curved neck rising to head -->
+    <path d="M200 98 C186 76 198 58 226 50 C232 48 238 48 244 51 L239 67 C228 62 218 68 214 80 C210 90 208 97 203 102 Z" fill="#f5f5f0" stroke="#333" stroke-width="2"/>
+
+    <!-- Head -->
+    <ellipse cx="236" cy="54" rx="18" ry="15.5" fill="#f5f5f0" stroke="#333" stroke-width="2"/>
+    <ellipse cx="228" cy="48" rx="6" ry="4" fill="#ffffff" opacity="0.4"/>
+
+    <!-- Sagging throat pouch (solid, closed under the bill) with a crease, then long flat beak pointing right -->
+    <path d="M250 57 C254 84 272 101 294 99 C314 97 323 78 320 61 L308 58 L250 57 Z" fill="#f2a93b" stroke="#333" stroke-width="1.5"/>
+    <path d="M308 58 C298 76 276 82 258 70 C252 64 250 60 250 57" fill="none" stroke="#d4922a" stroke-width="1.1"/>
+    <path d="M249 46 L312 50 L322 54 L320 61 L308 58 L249 56 Z" fill="#f2a93b" stroke="#333" stroke-width="1.5"/>
+    <path d="M318 52 Q326 55 323 64 Q318 60 317 57 Z" fill="#f2a93b" stroke="#333" stroke-width="1.4"/>
+    <path d="M252 56 L310 59" fill="none" stroke="#d4922a" stroke-width="1"/>
+
+    <!-- Eye -->
+    <circle cx="242" cy="50" r="4.4" fill="#f5f5f0" stroke="#333" stroke-width="1"/>
+    <circle cx="242.5" cy="50" r="2.8" fill="#1a1a1a"/>
+    <circle cx="243.5" cy="48.8" r="1" fill="#ffffff"/>
+  </g>
+</svg>

@@ -1,0 +1,442 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="An octopus sitting on a bench playing a grand piano">
+  <defs>
+    <!-- Stage & Spotlight -->
+    <radialGradient id="bgGrad" cx="46%" cy="42%" r="68%">
+      <stop offset="0%" stop-color="#1e2a4a" />
+      <stop offset="55%" stop-color="#10172b" />
+      <stop offset="100%" stop-color="#070a14" />
+    </radialGradient>
+
+    <linearGradient id="spotlight" x1="35%" y1="0%" x2="55%" y2="100%">
+      <stop offset="0%" stop-color="#ffe599" stop-opacity="0.22" />
+      <stop offset="65%" stop-color="#ffd166" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#ffd166" stop-opacity="0" />
+    </linearGradient>
+
+    <radialGradient id="floorGrad" cx="50%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#2a1f24" />
+      <stop offset="60%" stop-color="#171219" />
+      <stop offset="100%" stop-color="#0a090f" />
+    </radialGradient>
+
+    <!-- Piano Finishes -->
+    <linearGradient id="pianoLacquer" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2c303f" />
+      <stop offset="35%" stop-color="#14161f" />
+      <stop offset="100%" stop-color="#07080d" />
+    </linearGradient>
+
+    <linearGradient id="pianoLid" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#353b4e" />
+      <stop offset="40%" stop-color="#181b26" />
+      <stop offset="100%" stop-color="#0a0b10" />
+    </linearGradient>
+
+    <linearGradient id="soundboard" x1="0%" y1="20%" x2="100%" y2="80%">
+      <stop offset="0%" stop-color="#6b3e14" />
+      <stop offset="45%" stop-color="#a86a24" />
+      <stop offset="100%" stop-color="#5c330f" />
+    </linearGradient>
+
+    <linearGradient id="harpGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f3d27a" />
+      <stop offset="50%" stop-color="#c89b3c" />
+      <stop offset="100%" stop-color="#8b6518" />
+    </linearGradient>
+
+    <linearGradient id="brassGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffe89e" />
+      <stop offset="50%" stop-color="#d4a02c" />
+      <stop offset="100%" stop-color="#7d580d" />
+    </linearGradient>
+
+    <linearGradient id="ivoryKeys" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f7f4eb" />
+      <stop offset="75%" stop-color="#fffdf8" />
+      <stop offset="100%" stop-color="#dfd9ca" />
+    </linearGradient>
+
+    <!-- Octopus & Bench -->
+    <radialGradient id="octoHead" cx="38%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#ff8c69" />
+      <stop offset="55%" stop-color="#e45349" />
+      <stop offset="100%" stop-color="#9e2a2f" />
+    </radialGradient>
+
+    <linearGradient id="octoSkin" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f46b56" />
+      <stop offset="60%" stop-color="#d94542" />
+      <stop offset="100%" stop-color="#8f2329" />
+    </linearGradient>
+
+    <linearGradient id="velvetCushion" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#802338" />
+      <stop offset="100%" stop-color="#45101d" />
+    </linearGradient>
+
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background & Stage -->
+  <rect width="800" height="600" fill="url(#bgGrad)" />
+  <ellipse cx="410" cy="520" rx="450" ry="125" fill="url(#floorGrad)" />
+  <line x1="0" y1="432" x2="800" y2="432" stroke="#2c222a" stroke-width="1.5" opacity="0.45" />
+
+  <!-- Overhead Spotlight Cone -->
+  <polygon points="240,0 445,0 695,540 90,540" fill="url(#spotlight)" />
+
+  <!-- Floor Shadows -->
+  <ellipse cx="176" cy="508" rx="68" ry="15" fill="#04050a" opacity="0.72" />
+  <ellipse cx="458" cy="505" rx="190" ry="38" fill="#04050a" opacity="0.78" />
+
+  <!-- Piano Bench -->
+  <g id="piano-bench">
+    <!-- Back legs -->
+    <path d="M 148 432 L 143 502 L 151 502 L 156 432 Z" fill="#171216" />
+    <path d="M 196 429 L 194 498 L 202 498 L 204 429 Z" fill="#171216" />
+    <!-- Front legs -->
+    <path d="M 134 434 L 130 510 L 140 510 L 144 434 Z" fill="#291f24" />
+    <path d="M 205 434 L 206 512 L 216 512 L 215 434 Z" fill="#291f24" />
+    <!-- Wood frame -->
+    <rect x="128" y="423" width="94" height="14" rx="3" fill="#2b1e21" stroke="#422f33" stroke-width="1" />
+    <!-- Tufted cushion -->
+    <path d="M 126 423 C 126 408, 224 408, 224 423 Z" fill="url(#velvetCushion)" />
+    <circle cx="152" cy="417" r="2" fill="#320912" />
+    <circle cx="175" cy="416" r="2" fill="#320912" />
+    <circle cx="198" cy="417" r="2" fill="#320912" />
+  </g>
+
+  <!-- Grand Piano -->
+  <g id="grand-piano">
+    <!-- Far Spine Leg -->
+    <path d="M 355 360 L 372 360 L 368 468 L 357 468 Z" fill="#0d0e14" />
+    <rect x="357" y="468" width="11" height="6" rx="2" fill="url(#brassGrad)" />
+
+    <!-- Tail Leg -->
+    <path d="M 605 368 L 625 368 L 619 472 L 607 472 Z" fill="url(#pianoLacquer)" />
+    <ellipse cx="613" cy="476" rx="7" ry="4" fill="url(#brassGrad)" />
+
+    <!-- Pedal Lyre & 3 Brass Pedals -->
+    <g id="pedal-lyre">
+      <path d="M 326 415 L 348 415 L 352 496 L 332 496 Z" fill="#151722" />
+      <line x1="335" y1="418" x2="338" y2="492" stroke="url(#brassGrad)" stroke-width="2" />
+      <line x1="343" y1="418" x2="346" y2="492" stroke="url(#brassGrad)" stroke-width="2" />
+      <rect x="328" y="490" width="28" height="10" rx="2" fill="#1f2230" />
+      <!-- Three pedals -->
+      <path d="M 331 495 L 315 499 C 312 500, 312 504, 317 504 L 332 500 Z" fill="url(#brassGrad)" />
+      <path d="M 338 496 L 323 502 C 320 503, 321 507, 326 506 L 340 500 Z" fill="url(#brassGrad)" />
+      <path d="M 346 496 L 333 503 C 330 504, 331 508, 336 507 L 348 500 Z" fill="url(#brassGrad)" />
+    </g>
+
+    <!-- Front Treble Leg -->
+    <path d="M 294 426 L 318 426 L 312 516 L 298 516 Z" fill="url(#pianoLacquer)" />
+    <path d="M 297 434 L 315 434 L 311 490 L 299 490 Z" fill="#232736" opacity="0.55" />
+    <ellipse cx="305" cy="520" rx="8" ry="4.5" fill="url(#brassGrad)" />
+
+    <!-- Piano Case / Curved Skirt -->
+    <path d="M 295 396
+             L 295 436
+             C 365 446, 405 429, 445 413
+             C 505 390, 580 400, 632 370
+             C 662 352, 667 325, 663 295
+             L 635 268
+             L 345 325 Z"
+          fill="url(#pianoLacquer)" />
+
+    <!-- Specular Sheen on Curved Bentside -->
+    <path d="M 335 414 C 385 416, 415 403, 448 390 C 502 370, 575 376, 628 348"
+          fill="none" stroke="#5c6482" stroke-width="2" opacity="0.35" />
+
+    <!-- Interior Soundboard & Rim -->
+    <path d="M 345 325
+             L 635 268
+             C 668 272, 672 308, 632 332
+             C 580 362, 505 352, 445 375
+             C 405 390, 365 406, 325 404
+             L 295 396 Z"
+          fill="url(#soundboard)" stroke="#1b1d28" stroke-width="5" />
+
+    <!-- Cast-Iron Gold Harp & Diagonal Strings -->
+    <g id="piano-strings">
+      <line x1="350" y1="330" x2="625" y2="279" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="345" y1="337" x2="635" y2="287" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="340" y1="344" x2="640" y2="296" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="335" y1="351" x2="635" y2="306" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="330" y1="358" x2="622" y2="316" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="325" y1="365" x2="600" y2="326" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="320" y1="372" x2="570" y2="335" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="315" y1="379" x2="535" y2="342" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="310" y1="386" x2="495" y2="352" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <line x1="305" y1="392" x2="455" y2="365" stroke="#d9b25f" stroke-width="1" opacity="0.7" />
+      <!-- Gold Harp Struts -->
+      <path d="M 338 340 L 635 292" stroke="url(#harpGold)" stroke-width="5.5" stroke-linecap="round" />
+      <path d="M 318 374 L 560 338" stroke="url(#harpGold)" stroke-width="5" stroke-linecap="round" />
+      <path d="M 350 328 C 330 355, 315 378, 303 396" stroke="url(#harpGold)" stroke-width="6" fill="none" />
+      <!-- Soundboard holes -->
+      <ellipse cx="475" cy="336" rx="14" ry="8" transform="rotate(-14 475 336)" fill="#3b2009" opacity="0.75" />
+      <ellipse cx="555" cy="316" rx="11" ry="6" transform="rotate(-12 555 316)" fill="#3b2009" opacity="0.75" />
+    </g>
+
+    <!-- Open Grand Lid & Prop Stick -->
+    <path d="M 355 318
+             L 295 205
+             C 345 198, 400 185, 450 175
+             C 515 162, 580 188, 622 222
+             C 638 235, 645 255, 635 268 Z"
+          fill="url(#pianoLid)" stroke="#485069" stroke-width="1.5" />
+    <!-- Subtle inner lid reflection -->
+    <path d="M 315 215 C 380 202, 465 182, 540 204"
+          fill="none" stroke="#6c789c" stroke-width="2" opacity="0.25" />
+    <!-- Lid Prop Stick -->
+    <line x1="378" y1="392" x2="350" y2="200" stroke="#181a24" stroke-width="5.5" stroke-linecap="round" />
+    <line x1="378" y1="392" x2="350" y2="200" stroke="#454c66" stroke-width="1.5" stroke-linecap="round" />
+
+    <!-- Keybed & Keyboard -->
+    <g id="keyboard">
+      <!-- Keybed bottom wood/lacquer support -->
+      <polygon points="245,416 295,412 295,436 245,432" fill="#181a24" />
+      <polygon points="245,416 305,322 305,334 245,432" fill="#101219" />
+      <!-- Fallboard (vertical panel behind keys) -->
+      <polygon points="305,322 355,318 355,303 305,307" fill="#1d202d" />
+      <polygon points="295,412 355,318 355,303 295,397" fill="#141620" />
+
+      <!-- White Keys Surface -->
+      <polygon points="305,322 355,318 295,412 245,416" fill="url(#ivoryKeys)" />
+      <!-- Front lip of white keys -->
+      <polygon points="245,416 305,322 305,329 245,423" fill="#cfc8b6" />
+
+      <!-- White Key Dividers (18 keys across the span) -->
+      <g stroke="#9d9583" stroke-width="0.9">
+        <line x1="301.7" y1="327.2" x2="351.7" y2="323.2" />
+        <line x1="298.3" y1="332.4" x2="348.3" y2="328.4" />
+        <line x1="295.0" y1="337.7" x2="345.0" y2="333.7" />
+        <line x1="291.7" y1="342.9" x2="341.7" y2="338.9" />
+        <line x1="288.3" y1="348.1" x2="338.3" y2="344.1" />
+        <line x1="285.0" y1="353.3" x2="335.0" y2="349.3" />
+        <line x1="281.7" y1="358.6" x2="331.7" y2="354.6" />
+        <line x1="278.3" y1="363.8" x2="328.3" y2="359.8" />
+        <line x1="275.0" y1="369.0" x2="325.0" y2="365.0" />
+        <line x1="271.7" y1="374.2" x2="321.7" y2="370.2" />
+        <line x1="268.3" y1="379.4" x2="318.3" y2="375.4" />
+        <line x1="265.0" y1="384.7" x2="315.0" y2="380.7" />
+        <line x1="261.7" y1="389.9" x2="311.7" y2="385.9" />
+        <line x1="258.3" y1="395.1" x2="308.3" y2="391.1" />
+        <line x1="255.0" y1="400.3" x2="305.0" y2="396.3" />
+        <line x1="251.7" y1="405.6" x2="301.7" y2="401.6" />
+        <line x1="248.3" y1="410.8" x2="298.3" y2="406.8" />
+      </g>
+
+      <!-- Black Keys (2-3-2-3 pattern) -->
+      <g fill="#12141c" stroke="#303547" stroke-width="0.6">
+        <!-- Group of 2 -->
+        <polygon points="323,324 352,321 350,325 321,328" />
+        <polygon points="319,330 348,327 346,331 317,334" />
+        <!-- Group of 3 -->
+        <polygon points="313,340 342,337 340,341 311,344" />
+        <polygon points="309,346 338,343 336,347 307,350" />
+        <polygon points="306,351 335,348 333,352 304,355" />
+        <!-- Group of 2 -->
+        <polygon points="299,361 328,358 326,362 297,365" />
+        <polygon points="296,367 325,364 323,368 294,371" />
+        <!-- Group of 3 -->
+        <polygon points="289,377 318,374 316,378 287,381" />
+        <polygon points="286,382 315,379 313,383 284,386" />
+        <polygon points="283,388 312,385 310,389 281,392" />
+        <!-- Group of 2 -->
+        <polygon points="276,398 305,395 303,399 274,402" />
+        <polygon points="273,403 302,400 300,404 271,407" />
+      </g>
+
+      <!-- Near Cheek Block -->
+      <polygon points="245,416 295,412 304,418 250,422" fill="#1d202d" />
+    </g>
+
+    <!-- Sheet Music Stand & Open Score -->
+    <g id="music-stand">
+      <polygon points="316,315 352,306 364,264 328,273" fill="#1a1c26" />
+      <!-- Open music pages facing left toward octopus -->
+      <polygon points="314,312 332,308 342,267 324,271" fill="#f7f1e1" stroke="#c9bfaa" stroke-width="0.8" />
+      <polygon points="333,308 352,304 362,263 343,267" fill="#efe7d2" stroke="#c9bfaa" stroke-width="0.8" />
+      <!-- Staff lines & tiny notes -->
+      <g stroke="#5b5247" stroke-width="0.6" opacity="0.7">
+        <line x1="323" y1="278" x2="338" y2="274" />
+        <line x1="321" y1="285" x2="336" y2="281" />
+        <line x1="319" y1="292" x2="334" y2="288" />
+        <line x1="317" y1="299" x2="332" y2="295" />
+        <line x1="343" y1="274" x2="358" y2="270" />
+        <line x1="341" y1="281" x2="356" y2="277" />
+        <line x1="339" y1="288" x2="354" y2="284" />
+        <line x1="337" y1="295" x2="352" y2="291" />
+      </g>
+      <circle cx="328" cy="283" r="1.3" fill="#2b2620" />
+      <circle cx="348" cy="279" r="1.3" fill="#2b2620" />
+      <circle cx="345" cy="286" r="1.3" fill="#2b2620" />
+    </g>
+  </g>
+
+  <!-- The Octopus Pianist (8 distinct tentacles) -->
+  <g id="octopus">
+    <!-- Tentacle 1: Back-most arm arching to far treble/upper keys -->
+    <path d="M 196 325
+             C 235 305, 275 302, 314 334
+             C 319 338, 314 344, 308 339
+             C 272 313, 236 318, 198 337 Z"
+          fill="#ba3336" />
+
+    <!-- Tentacle 2: Upper-mid arm looping playfully to upper-mid keys -->
+    <path d="M 194 333
+             C 232 325, 265 322, 297 355
+             C 302 360, 295 365, 290 360
+             C 262 333, 230 338, 194 344 Z"
+          fill="#cf3d3c" />
+
+    <!-- Tentacle 6: Expressive arm turning sheet music / conducting -->
+    <path d="M 196 318
+             C 226 286, 265 256, 305 280
+             C 312 284, 314 290, 306 289
+             C 272 271, 236 297, 204 328 Z"
+          fill="url(#octoSkin)" />
+    <!-- Suction cups on Tentacle 6 -->
+    <g fill="#ffbfa8">
+      <circle cx="242" cy="283" r="2.6" />
+      <circle cx="256" cy="276" r="2.4" />
+      <circle cx="271" cy="273" r="2.1" />
+      <circle cx="285" cy="275" r="1.8" />
+    </g>
+
+    <!-- Tentacle 7: Left arm curled around bench edge for balance -->
+    <path d="M 154 344
+             C 132 366, 118 408, 134 432
+             C 142 444, 156 436, 148 426
+             C 134 410, 145 376, 164 356 Z"
+          fill="url(#octoSkin)" />
+    <g fill="#ffbfa8">
+      <circle cx="132" cy="396" r="2.5" />
+      <circle cx="131" cy="410" r="2.3" />
+      <circle cx="135" cy="422" r="2.0" />
+    </g>
+
+    <!-- Tentacle 8: Long lower arm reaching down to press the sustain pedal -->
+    <path d="M 168 352
+             C 175 405, 198 462, 245 486
+             C 275 501, 304 503, 322 503
+             C 327 503, 328 497, 321 496
+             C 295 495, 272 490, 248 475
+             C 210 452, 190 402, 182 350 Z"
+          fill="#c43838" />
+    <g fill="#ffbfa8">
+      <circle cx="206" cy="442" r="2.7" />
+      <circle cx="220" cy="462" r="2.5" />
+      <circle cx="238" cy="477" r="2.3" />
+      <circle cx="258" cy="489" r="2.1" />
+      <circle cx="278" cy="496" r="1.9" />
+      <circle cx="298" cy="499" r="1.7" />
+    </g>
+
+    <!-- Octopus Mantle / Head & Torso -->
+    <path d="M 155 348
+             C 145 325, 152 300, 146 276
+             C 138 242, 150 202, 178 198
+             C 208 194, 224 226, 218 265
+             C 214 290, 212 315, 200 344 Z"
+          fill="url(#octoHead)" />
+
+    <!-- Subtle Head Spots -->
+    <ellipse cx="164" cy="222" rx="7" ry="4.5" transform="rotate(-20 164 222)" fill="#b83232" opacity="0.55" />
+    <ellipse cx="179" cy="212" rx="4.5" ry="3" fill="#b83232" opacity="0.5" />
+    <ellipse cx="156" cy="242" rx="5" ry="3.5" transform="rotate(-10 156 242)" fill="#b83232" opacity="0.45" />
+
+    <!-- Expressive Eyes -->
+    <g id="eyes">
+      <!-- Left/Near Eye -->
+      <ellipse cx="182" cy="281" rx="9" ry="10.5" fill="#fff5e6" stroke="#8f2329" stroke-width="1.2" />
+      <circle cx="185" cy="282" r="5" fill="#231815" />
+      <circle cx="186.5" cy="279.5" r="2" fill="#ffffff" />
+      <!-- Right/Far Eye -->
+      <ellipse cx="206" cy="277" rx="7.5" ry="9" fill="#fff5e6" stroke="#8f2329" stroke-width="1.2" />
+      <circle cx="208.5" cy="278" r="4.2" fill="#231815" />
+      <circle cx="210" cy="276" r="1.7" fill="#ffffff" />
+      <!-- Joyful Eyelids / Brows -->
+      <path d="M 173 271 C 178 266, 187 266, 191 271" fill="none" stroke="#8f2329" stroke-width="2" stroke-linecap="round" />
+      <path d="M 199 267 C 203 263, 210 263, 213 268" fill="none" stroke="#8f2329" stroke-width="1.8" stroke-linecap="round" />
+      <!-- Rosy cheek & smile -->
+      <ellipse cx="174" cy="296" rx="6" ry="3.5" fill="#ff9f87" opacity="0.55" />
+      <path d="M 190 299 C 196 304, 204 303, 207 298" fill="none" stroke="#7d191e" stroke-width="2" stroke-linecap="round" />
+    </g>
+
+    <!-- Dapper Bow Tie -->
+    <g transform="translate(193,318) rotate(-8)">
+      <polygon points="0,0 -11,-6 -10,6" fill="#181a24" stroke="#454c66" stroke-width="0.7" />
+      <polygon points="0,0 11,-6 10,6" fill="#181a24" stroke="#454c66" stroke-width="0.7" />
+      <circle cx="0" cy="0" r="3" fill="#272b3b" />
+    </g>
+
+    <!-- Tentacle 3: Main central arm striking middle keys -->
+    <path d="M 190 340
+             C 224 345, 255 344, 286 372
+             C 291 377, 286 383, 279 378
+             C 252 356, 222 358, 188 352 Z"
+          fill="url(#octoSkin)" />
+    <g fill="#ffbfa8">
+      <circle cx="232" cy="354" r="2.6" />
+      <circle cx="247" cy="357" r="2.4" />
+      <circle cx="262" cy="363" r="2.1" />
+      <circle cx="274" cy="371" r="1.8" />
+    </g>
+
+    <!-- Tentacle 4: Forearm curving onto lower-mid white keys -->
+    <path d="M 183 347
+             C 212 365, 240 364, 271 391
+             C 276 396, 270 402, 263 396
+             C 236 374, 208 377, 179 357 Z"
+          fill="url(#octoSkin)" />
+    <g fill="#ffbfa8">
+      <circle cx="218" cy="371" r="2.5" />
+      <circle cx="233" cy="375" r="2.3" />
+      <circle cx="247" cy="381" r="2.0" />
+      <circle cx="259" cy="390" r="1.7" />
+    </g>
+
+    <!-- Tentacle 5: Front-most arm playing the bass/near edge keys -->
+    <path d="M 172 351
+             C 192 384, 225 384, 258 405
+             C 263 409, 258 415, 251 411
+             C 221 393, 186 394, 164 358 Z"
+          fill="url(#octoSkin)" />
+    <g fill="#ffbfa8">
+      <circle cx="195" cy="382" r="2.6" />
+      <circle cx="211" cy="389" r="2.4" />
+      <circle cx="227" cy="395" r="2.1" />
+      <circle cx="242" cy="402" r="1.8" />
+    </g>
+  </g>
+
+  <!-- Floating Musical Notes -->
+  <g fill="#ffe29a" filter="url(#softGlow)">
+    <!-- Beamed eighth notes -->
+    <g transform="translate(278,142) rotate(-8)" opacity="0.88">
+      <ellipse cx="0" cy="22" rx="5.5" ry="4" transform="rotate(-20 0 22)" />
+      <ellipse cx="18" cy="18" rx="5.5" ry="4" transform="rotate(-20 18 18)" />
+      <path d="M 4 21 L 4 0 L 22 -4 L 22 17" fill="none" stroke="#ffe29a" stroke-width="2.4" />
+      <polygon points="4,0 22,-4 22,1 4,5" />
+    </g>
+
+    <!-- Single eighth note -->
+    <g transform="translate(352,102) rotate(10)" opacity="0.72">
+      <ellipse cx="0" cy="20" rx="5" ry="3.6" transform="rotate(-20 0 20)" />
+      <path d="M 4 19 L 4 0 C 11 2, 14 7, 10 12" fill="none" stroke="#ffe29a" stroke-width="2.2" stroke-linecap="round" />
+    </g>
+
+    <!-- High treble note -->
+    <g transform="translate(465,126) rotate(-12)" opacity="0.6">
+      <ellipse cx="0" cy="18" rx="4.5" ry="3.2" transform="rotate(-20 0 18)" />
+      <path d="M 3.5 17 L 3.5 0 C 9 2, 12 6, 9 10" fill="none" stroke="#ffe29a" stroke-width="2" stroke-linecap="round" />
+    </g>
+  </g>
+</svg>
