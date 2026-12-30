@@ -45,6 +45,9 @@ export type CallState = 'waiting' | 'allowed' | 'running' | 'done' | 'failed' | 
 export type CallReason =                                       // tool_calls.reason; the screen has one sentence for each
   | 'said_no' | 'nobody' | 'unattended' | 'switched_off' | 'tool_changed' | 'too_many' | 'too_big' | 'away' | 'sign_in'
   | 'too_slow' | 'lost' | 'service_error' | 'restarted' | 'program_gone';
+/** It went out to the service, and something may have come back, if only the words of a refusal. */
+export const mayHaveAnswered = ({ state, reason }: { state: CallState; reason?: CallReason | null }): boolean =>
+  state === 'done' || state === 'unknown' || (state === 'failed' && ['service_error', 'lost', 'too_slow'].includes(reason ?? ''));
 /** Why a call waits for a yes. `mixed`: this run already got something from another connection or from project files. */
 export type AskedBecause = 'rule' | 'secret' | 'again' | 'address' | 'long' | 'mixed' | 'unlisted';
 export interface ToolCallView {

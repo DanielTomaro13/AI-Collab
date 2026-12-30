@@ -1,5 +1,9 @@
 import { TOOL_LIMITS, type ConnectionView, type ToolCallDetail, type ToolCallView } from '../../shared/connections.js';
+import type { Repository } from '../db/repo.js';
+import { addressesElsewhere, shownAddresses } from './addresses.js';
+import { runFactsOf } from './run-facts.js';
 import { shownArgs } from './shown.js';
+import type { ConnectionStore } from './store.js';
 import { oneLine } from './tools.js';
 import type { CallRow, ConnectionRecord } from './types.js';
 
@@ -27,6 +31,19 @@ export interface CallViews {
   challengesOf(call: CallRow): { once: string; always: string } | null;
   /** Where it would go, when the owner is asked because of an address. */
   addressesIn(call: CallRow): string[];
+}
+
+/** What the owner reads about the steps of a conversation, in the app and on the page of the Mac. */
+export function factsOfCalls(threadId: string, repo: Repository, store: ConnectionStore): Omit<CallViews, 'challengesOf'> {
+  const runs = runFactsOf(repo.db);
+  return {
+    among: store.callsOf(threadId),
+    webIn: (messageId) => (repo.getMessage(messageId)?.activity ?? []).filter(({ kind, outcome }) => kind === 'web_search' && outcome === 'used').length,
+    addressesIn({ connectionId, argsJson, looks, runId }) {
+      const connection = store.get(connectionId);
+      return connection ? shownAddresses(addressesElsewhere(JSON.parse(argsJson), { looks, connection, ownWords: runs.ownWords(runId) })) : [];
+    },
+  };
 }
 
 /** When exactly this change was made before, or may have been. */

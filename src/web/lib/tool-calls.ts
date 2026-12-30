@@ -1,4 +1,4 @@
-import { TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
+import { mayHaveAnswered, TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
 import type { MessageRecord, RunRecord } from '../../shared/types.js';
 import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wording.js';
 
@@ -22,13 +22,9 @@ export const titleOf = (call: ToolCallView): string => `${nameOf(call)} wants to
 export const kindOf = ({ looks }: Pick<ToolCallView, 'looks'>): string =>
   looks ? 'only looks something up' : 'changes something';
 
-/** It went out to the service, and something may have come back. */
-const wasSent = ({ state, reason }: ToolCallView): boolean =>
-  state === 'done' || state === 'unknown' || (state === 'failed' && ['service_error', 'lost', 'too_slow'].includes(reason ?? ''));
-
 /** What was read for this answer already, and so could travel along. */
 function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
-  const others = all.filter((one) => one.runId === call.runId && wasSent(one) && one.connection !== call.connection);
+  const others = all.filter((one) => one.runId === call.runId && mayHaveAnswered(one) && one.connection !== call.connection);
   const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
   if (from.length === 0) return `Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`;

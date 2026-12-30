@@ -9,6 +9,7 @@ import { alwaysSheet, NOT_RUNNING, phoneSheet, questionSheet, questionsSheet, ty
 import type { Note } from './mac-page-views.js';
 import { oneLine } from './tools.js';
 import type { CallRow } from './types.js';
+import { factsOfCalls, viewCall, type CallViews } from './view.js';
 
 /** Without the app nobody would carry out what the owner allows. */
 async function isRunning({ host, port }: AppConfig): Promise<boolean> {
@@ -43,12 +44,11 @@ export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunni
   app.get('/questions/:id', async (c) => {
     const call = store.call(c.req.param('id'));
     if (call?.state !== 'waiting') return desk.go(c, '/questions', isOver(call) ? OVER : SAID.already);
-    const searched = repo.getMessage(call.messageId)?.activity?.filter(({ kind, outcome }) => kind === 'web_search' && outcome === 'used') ?? [];
+    const views: CallViews = { ...factsOfCalls(call.threadId, repo, store), challengesOf: () => null };
     return desk.show(c, questionSheet(base, {
       ...about(call),
-      among: store.callsOf(call.threadId),
-      webInTurn: searched.length,
-      doneBeforeAt: store.sameChange(call.threadId, call.digest)?.sentAt ?? null,
+      view: viewCall(call, views),
+      all: views.among.map((one) => viewCall(one, views)),
       isRunning: await isAppRunning(),
       note: desk.noteOf(c),
     }));

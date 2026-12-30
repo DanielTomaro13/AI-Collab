@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { TOOL_LIMITS, type AskedBecause, type CallReason, type CallState } from '../../shared/connections.js';
+import { mayHaveAnswered, TOOL_LIMITS, type AskedBecause, type CallReason, type CallState } from '../../shared/connections.js';
 import type { AppConfig } from '../config.js';
 import { scanForSecrets } from '../hooks/secret-guard.js';
 import type { Logger } from '../logger.js';
@@ -194,7 +194,7 @@ export class TurnCalls {
     if (!tool) return 'rule';
     if (store.onIn(row.threadId)[row.connectionId]?.includes(toolKey(tool))) return null;
     if (tool.rule !== 'free') return 'rule';
-    const isFromElsewhere = store.callsIn(row.runId).some((call) => call.connectionId !== row.connectionId && call.sentAt !== null && call.endedAt !== null);
+    const isFromElsewhere = store.callsIn(row.runId).some((call) => call.connectionId !== row.connectionId && mayHaveAnswered(call));
     return isFromElsewhere || runs.hasProjectText(row.runId) ? 'mixed' : null;
   }
 

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectionRecord, JsonObject, NewCall } from '../src/server/connections/types.js';
 import { takeDeviceCode } from '../src/server/security/owner-yes.js';
+import type { ToolActivity } from '../src/shared/access.js';
+import { factsOfCalls, viewCall } from '../src/server/connections/view.js';
 import { Repository } from '../src/server/db/repo.js';
+import { kindOf, titleOf, warningsOf } from '../src/web/lib/tool-calls.js';
 import { connect } from './connections-harness.js';
 import { askFor, openMac, send, type MacWorld } from './mac-page-visitor.js';
 
@@ -163,25 +166,93 @@ describe('questions on the Mac', () => {
     expect(mac.store.call(call.id)!.state).toBe('waiting');
   });
 
-  it('say what the owner should know before', async () => {
-    const warning = async (over: Partial<NewCall>) => {
-      const call = ask(undefined, over);
+  describe('say what the owner should know before', () => {
+    /** The lines on the page, and those that the app has for the same question. */
+    async function lines(over: Partial<NewCall> = {}, args?: JsonObject) {
+      const { id } = ask(args, over);
+      await at().open(`${mac.page.url}questions/${id}`);
+      const here = [...at().document.querySelectorAll('.note li')].map((line) => line.textContent!);
+      const views = { ...factsOfCalls('t', new Repository(mac.db), mac.store), challengesOf: () => null };
+      const all = views.among.map((call) => viewCall(call, views));
+      const inTheApp = warningsOf(all.find((call) => call.id === id)!, all);
+      mac.store.move(id, ['waiting'], 'stopped', { reason: 'program_gone' });
+      return { here, inTheApp };
+    }
+    /** What stands there, after a look that the app says it in the same words. */
+    async function said(over?: Partial<NewCall>, args?: JsonObject): Promise<string[]> {
+      const { here, inTheApp } = await lines(over, args);
+      expect(here).toEqual(inTheApp);
+      return here;
+    }
+    const earlier = (over: Partial<NewCall>) => ask({ query: 'x' }, { tool: 'search', connectionId: 'other', connectionName: 'Mail', agentId: 'grok', state: 'done', ...over });
+
+    it('why it is asked', async () => {
+      expect(await said({ askedBecause: 'rule' })).toEqual([]);
+      expect(await said({ askedBecause: 'secret' })).toEqual(['The text contains something that looks like a password.']);
+      expect(await said({ askedBecause: 'long' })).toEqual(['This is a lot of text for looking something up.']);
+      expect(await said({ askedBecause: 'unlisted' })).toEqual(['Notes did not say what one of these fields does.']);
+    });
+
+    it('where it would go', async () => {
+      const to = (content: string) => said({ askedBecause: 'address' }, { content });
+      expect(await to('For eve@elsewhere.example')).toEqual(['It would send something to an address that is not from you: eve@elsewhere.example.']);
+      expect(await to('a@one.example, b@two.example, c@three.example, d@four.example')).toEqual([
+        'It would send something to addresses that are not from you: a@one.example, b@two.example, c@three.example and 1 more.',
+      ]);
+      // The connection was removed since.
+      expect(await said({ askedBecause: 'address', connectionId: 'gone' })).toEqual(['It would send something to an address that is not from you. Look at it closely.']);
+    });
+
+    it('that the same was done before, whatever else is the reason to ask', async () => {
+      ask(undefined, { state: 'done', sentAt: Date.now() });
+      const before = expect.stringMatching(/^The same was already done in this conversation at \d/);
+      expect(await said({ askedBecause: 'again' })).toEqual([before]);
+      expect(await said({ askedBecause: 'rule' })).toEqual([before]);
+      expect(await said({ askedBecause: 'secret' })).toEqual([expect.stringContaining('password'), before]);
+    });
+
+    it('what was read, and files of the project only when nothing else was', async () => {
+      const files = 'Files of your project may have been read for this answer. Part of them could go to Notes with this.';
+      expect(await said({ askedBecause: 'mixed' })).toEqual([files]);
+      earlier({ state: 'failed', reason: 'away' });
+      earlier({ runId: 'another' });
+      expect(await said({ askedBecause: 'mixed' })).toEqual([files]);
+      earlier({ state: 'failed', reason: 'service_error' });
+      expect(await said({ askedBecause: 'mixed' })).toEqual(['Grok has already read something in Mail. Part of it could go to Notes with this.']);
+      earlier({ agentId: 'claude', connectionId: 'third', connectionName: 'Linear', state: 'unknown' });
+      expect(await said({ askedBecause: 'mixed' })).toEqual(['Claude has already read something in Linear. Part of it could go to Notes with this.']);
+    });
+
+    it('that the agent was on the web', async () => {
+      const search: ToolActivity = { kind: 'web_search', detail: 'a', outcome: 'used' };
+      ask();
+      const repo = new Repository(mac.db);
+      const { id: messageId } = repo.createMessage({ threadId: 't', role: 'assistant', kind: 'reply', agentId: 'claude' });
+      for (const [activity, words] of [[[search], 'once'], [[search, search], '2 times']] as const) {
+        repo.updateMessageSources(messageId, { citations: [], activity: [...activity] });
+        expect(await said({ messageId }, { title: words })).toEqual([`Before this, Claude searched the web ${words}.`]);
+      }
+    });
+
+    it('that another agent asks for the same, wherever that question stands', async () => {
+      const other = ask(undefined, { agentId: 'grok' });
+      expect(await lines()).toEqual({ here: ['Grok asks for exactly the same in another question.'], inTheApp: ['Grok asks for exactly the same in a question above.'] });
+      await open(other);
+      expect(at().document.querySelectorAll('.note li')).toHaveLength(0);
+    });
+
+    it('that nobody can check what only looks something up', async () => {
+      expect(await lines({ tool: 'search' }, { query: 'a' })).toEqual({ here: ['It is marked as only looking things up. AI-Collab cannot check that.'], inTheApp: [] });
+    });
+
+    it('in the title too', async () => {
+      const call = ask();
       await open(call);
-      const lines = [...at().document.querySelectorAll('.note li')].map((line) => line.textContent);
-      if (!over.agentId) mac.store.move(call.id, ['waiting'], 'stopped', { reason: 'program_gone' });
-      return lines;
-    };
-    expect(await warning({ askedBecause: 'rule' })).toEqual([]);
-    expect(await warning({ agentId: 'grok' })).toEqual([]);
-    expect(await warning({})).toEqual(['Grok asks for exactly the same in another question.']);
-    for (const { id } of mac.store.callsOf('t')) mac.store.move(id, ['waiting'], 'stopped', { reason: 'program_gone' });
-    expect(await warning({ askedBecause: 'secret' })).toEqual(['The text contains something that looks like a password.']);
-    expect(await warning({ askedBecause: 'unlisted' })).toEqual(['Notes did not say what one of these fields does.']);
-    expect(await warning({ askedBecause: 'mixed' })).toEqual(['Files of your project were read for this answer. Part of them could go to Notes with this.']);
-    ask({ query: 'x' }, { tool: 'search', state: 'done', connectionId: 'other', connectionName: 'Mail', agentId: 'grok' });
-    expect(await warning({ askedBecause: 'mixed' })).toEqual(['Grok has already read something in Mail. Part of it could go to Notes with this.']);
-    ask(undefined, { state: 'done', sentAt: Date.now() });
-    expect((await warning({ askedBecause: 'again' }))[0]).toMatch(/^The same was already done in this conversation at \d/);
+      const views = { ...factsOfCalls('t', new Repository(mac.db), mac.store), challengesOf: () => null };
+      const view = viewCall(mac.store.call(call.id)!, views);
+      expect(at().title).toBe(titleOf(view));
+      expect(at().text).toContain(`${call.title} · ${kindOf(view)}`);
+    });
   });
 });
 
