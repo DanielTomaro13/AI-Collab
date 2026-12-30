@@ -76,7 +76,9 @@ function saidIn(body: unknown): string | null {
 
 /** Without the key, folders and the rest of a log. */
 export function cleanWords(permit: Pick<Permit, 'key'>, words: string): string {
-  return oneLine(withoutPaths(scrubKey(permit, words)), WORDS_CHARS);
+  // Once more behind that, because signs that nobody sees can stand in a key.
+  const seen = oneLine(withoutPaths(scrubKey(permit, words)), WORDS_CHARS * 10);
+  return oneLine(scrubKey(permit, seen), WORDS_CHARS);
 }
 
 /** What an answer other than 200 means. `all`: the body as it came, because the short codes stand beside the words. */

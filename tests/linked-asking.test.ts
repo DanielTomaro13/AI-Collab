@@ -579,6 +579,9 @@ describe('a key', () => {
     server.refuses = () => ({ status: 500, body: { error: { message: `Bearer ${KEY} and ${encodeURIComponent(KEY)}` } } });
     const { message } = (await ask(ai)).error!;
     expect(message).toContain('“Bearer [REDACTED] and [REDACTED]”');
+    // With signs between its letters that nobody sees.
+    server.refuses = () => ({ status: 500, body: { error: { message: `Wrong: ${[...KEY].join('\u200b')}` } } });
+    expect((await ask(ai)).error!.message).toContain('“Wrong: [REDACTED]”');
     server.refuses = null;
     server.answer = `Your key is ${KEY}, and this is all.`;
     server.thinking = `They sent ${KEY}.`;
