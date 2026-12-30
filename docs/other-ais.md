@@ -132,7 +132,8 @@ Be careful with everything in this list, and tell us when it works or does not.
 | **Ollama** | Linked with the page and asked in the app, with version 0.40.26 and small models, on Linux. Not on a Mac, not with the window of the Ollama app, and not with a large model |
 | **llama.cpp** | Linked with the page and tested with a small model, on Linux. Not on a Mac |
 | **LM Studio** | Never with the real program, only with a stand-in for it. We read its words "Developer", "Start server", and "Serve on Local Network"; they can be different in your version |
-| **DeepSeek, Qwen, Hugging Face, OpenRouter** | Never with a real key, only with stand-ins that answer as their help pages say |
+| **Hugging Face, OpenRouter** | Never with a real key, so no real answer either, only with stand-ins that answer as their help pages say. Their real lists of models were read on 30 December 2026: the models that the page suggests are in them, with their prices |
+| **DeepSeek, Qwen** | Never with a real key, only with stand-ins. The two addresses answer and ask for a key |
 | **The six buttons under Another address** | Never. The addresses come from the pages of these companies. Whether Z.ai and Groq list their models there is not certain; if not, you type the name |
 | **Another computer of yours** | The rules for it are tested. Nobody has gone from one real computer to another, neither at home nor through Tailscale |
 | **Good answers from small models in a team** | Not measured. A large model of one of the four is better at almost everything |
