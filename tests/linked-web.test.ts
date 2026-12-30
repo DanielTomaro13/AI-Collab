@@ -145,12 +145,12 @@ describe('the names', () => {
     expect(agentName('own:past000001')).toBe('Past');
   });
 
-  it.each(['Claude', '\u0421laude', 'CIaude', 'C l a u d e', 'gr0k', 'Grok.', 'Cha\u0442GPT', 'Ant\u0131gravity', 'Cl\u00e1ude'])(
+  it.each(['Claude', '\u0421laude', 'CIaude', 'C l a u d e', 'gr0k', 'Grok.', 'Cha\u0442GPT', 'Ant\u0131gravity', 'Cl\u00e1ude', 'My Claude', 'Grok 4 Fast', 'Groq'])(
     'that look like one of the four get a word more: %s',
     (name) => expect(tellApart({ id: STUDY_ID, name, short: 'x' }).name).toBe(`${name} (linked)`),
   );
 
-  it.each(['Study', 'Claude 2 at home', 'Gork', 'Клод', '小書房'])('of others stay as they are: %s', (name) =>
+  it.each(['Study', 'Gork', 'Claude (linked)', 'Клод', '小書房'])('of others stay as they are: %s', (name) =>
     expect(tellApart({ id: STUDY_ID, name, short: 'x' }).name).toBe(name),
   );
 
