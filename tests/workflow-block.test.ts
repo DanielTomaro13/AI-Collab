@@ -177,6 +177,14 @@ describe('the block', () => {
     expect(text('summary')).toEqual(['How it came about: 2 texts', 'The 2 finished texts from before']);
   });
 
+  it('opens the text of a step that was found by the search', () => {
+    vi.stubGlobal('CSS', { escape: String });
+    const onExpand = vi.fn();
+    const found = { messageId: 'p1-claude', terms: ['text'] } as never;
+    show({ workflows: [finished], runs: [part('p1', 1), part('p2', 2)], messages: all, found, onExpand });
+    expect(onExpand).toHaveBeenCalledWith(expect.objectContaining({ messageId: 'p1-claude', markdown: 'text of claude', terms: ['text'] }));
+  });
+
   it('waits with its buttons until another answer is written', () => {
     const other = { ...part('other', 3, 'running'), configSnapshot: {}, triggerMsgId: null };
     show({ workflows: [finished], runs: [part('p1', 1), part('p2', 2), other], messages: all });

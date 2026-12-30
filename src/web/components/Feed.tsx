@@ -239,7 +239,7 @@ const TurnBlock = memo(function TurnBlock({
   // A workflow is stopped and tried again as a whole, by the buttons of its own block.
   const singleRun = turn.workflow ? null : turn.run;
   return (
-    <section className="turn-block" data-turn-id={turn.run?.id}>
+    <section className="turn-block" data-turn-id={turn.run?.id} data-part-ids={turn.workflow?.runs.map(({ id }) => id).join(' ')}>
       {turn.run && taskId ? (
         <TaskHeading run={turn.run} task={task?.id === taskId ? task : null} />
       ) : turn.promptMessage && (
