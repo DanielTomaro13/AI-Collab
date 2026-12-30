@@ -93,7 +93,7 @@ const nameIn = (entry: JsonObject): string => {
   const name = String(entry.key ?? entry.id ?? entry.name ?? entry.model ?? '');
   return entry.owned_by === 'llamacpp' ? (name.split(/[/\\]/).at(-1) ?? '') : name;
 };
-const isPlaceOfFile = (name: string): boolean => /^(?:[/~.]|[A-Za-z]:)/.test(name);
+const isPlaceOfFile = (name: string): boolean => /^(?:[/~.]|[A-Za-z]:[/\\])/.test(name);
 
 function modelIn(entry: JsonObject, name: string): Model {
   const { capabilities } = entry;
