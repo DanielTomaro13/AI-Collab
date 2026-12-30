@@ -18,8 +18,9 @@ const USAGE = `Other AIs that you linked, such as Ollama, LM Studio, DeepSeek or
 function describe(ai: LinkedAi, isHere: boolean): string {
   const { name, short, settings, isOn } = ai;
   const { fast, deep } = settings.models;
-  const state = !isHere ? 'Not linked on this Mac' : settings.testedAt === null ? 'Not tested yet' : isOn ? 'Switched on' : 'Switched off';
-  return `${name} (@${short})\n  ${state}. ${whereWords(ai)}\n  ${fast === deep ? fast : `${fast}, with Deep ${deep}`}`;
+  const state = settings.testedAt === null ? 'Not tested yet' : isOn ? 'Switched on' : 'Switched off';
+  const stands = isHere ? `${state}. ${whereWords(ai)}` : 'Not linked on this Mac. It comes from a backup, and nobody can ask it until you link it here.';
+  return `${name} (@${short})\n  ${stands}\n  ${fast === deep ? fast : `${fast}, with Deep ${deep}`}`;
 }
 
 function list(store: LinkedStore, dataDir: string): string {
