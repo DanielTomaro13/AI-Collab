@@ -156,7 +156,7 @@ If the user wrote something below your last result, follow it. Nobody can answer
 - **Keep it short.** The app takes 4,000 characters, 3,000 for a step. What comes with it stays below 2,500.
 - **Try it against a plain question.** Many ideas do no better than one typed line, see [what was measured](library-results.md).
 
-For a file in `library/`, add three cases to `bench/library/` (look at a neighbour), then run:
+For a file in `library/`, end it with `# Example` and a good answer, add three cases to `bench/library/` (look at a neighbour), then run:
 
 ```bash
 npx vitest run tests/library-files.test.ts tests/bench-library.test.ts

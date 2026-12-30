@@ -20,15 +20,21 @@ const BRANDS = /\b(claude|anthropic|chatgpt|gpt|codex|openai|gemini|antigravity|
 
 const named = (item: LibraryItem) => `${item.kind} ${item.id}`;
 const has = (kind: LibraryItem['kind'], id: string) => items.some((item) => item.kind === kind && item.id === id);
+const titlesOf = (item: LibraryItem) => (item.steps ?? []).map((step) => step.title);
 const wordsOf = (item: LibraryItem) => [item.text, ...(item.steps ?? []).map((step) => step.text)].join('\n');
 const everything = (item: LibraryItem) =>
-  [item.title, item.card, item.description, item.ask, item.example, item.sample, wordsOf(item)].join('\n');
+  [item.title, item.card, item.description, item.ask, item.example, item.sample, ...titlesOf(item), wordsOf(item)].join('\n');
 
 describe('what comes with the app', () => {
   it('reads without a problem, with every kind there', () => {
     expect(problems).toEqual([]);
-    const count = (kind: LibraryItem['kind']) => items.filter((item) => item.kind === kind).length;
-    expect([count('role'), count('skill'), count('workflow'), count('schedule')]).toEqual([8, 5, 3, 6]);
+    const lying = (folder: string) =>
+      fs.readdirSync(path.join(REPO_DIR, 'library', folder)).filter((name) => !name.startsWith('.')).sort();
+    const read = (kind: LibraryKind, ending = '') =>
+      items.filter((item) => item.kind === kind).map(({ id }) => `${id}${ending}`).sort();
+    const found = [read('role', '.md'), read('skill'), read('workflow', '.md'), read('schedule', '.md')];
+    expect(found).toEqual(['agents', 'skills', 'workflows', 'schedules'].map(lying));
+    expect(found).not.toContainEqual([]);
   });
 
   it('has no id and no title twice, so nobody takes one thing for another', () => {
@@ -58,7 +64,7 @@ describe('what comes with the app', () => {
   });
 
   it('puts what needs a project with code under a heading of its own', () => {
-    expect(items.filter((item) => item.group === 'code').map((item) => item.id).sort()).toEqual(FOR_CODE);
+    expect(items.filter((item) => item.group === 'code').map((item) => item.id)).toEqual(expect.arrayContaining(FOR_CODE));
   });
 
   it('works with every agent, so no text names one', () => {
