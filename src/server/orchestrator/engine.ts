@@ -344,15 +344,16 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_converge',
 ]);
 
-/** Only its notes or its task. Of a linked AI, whose part then has an error of its own. */
+/** Only its notes, its task or its verdict. Of a linked AI, whose part then has an error of its own. */
 const wroteNoPart = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boolean =>
   !isBuiltIn(agentId) && errorCode === ERROR_CODES.MODEL_NO_ANSWER && rawText.trim() !== '';
 
-/** Nothing but the plan that came with the question, word for word. */
-function isPlanIn(prompt: string, written: string): boolean {
+/** Nothing but a plan for a team: the one that came with the question, or one of its own. */
+function isOnlyPlan(prompt: string, written: string): boolean {
   const words = (text: string) => text.replace(/\s+/g, ' ').trim();
   const text = words(written.replace(/^\s*```.*$/gm, ''));
-  return text.startsWith('{') && words(prompt).includes(text);
+  if (!text.startsWith('{') || !text.endsWith('}')) return false;
+  return words(prompt).includes(text) || (/"goal" ?:/.test(text) && /"subtasks" ?: ?\[/.test(text));
 }
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
@@ -4647,6 +4648,7 @@ export class OrchestrationEngine {
     thread: ThreadRecord,
     inputs: MergeInputs,
     writer: ProviderId,
+    withoutVerdict = false,
   ): AgentTurn {
     const { sections, openPatches, reviews } = inputs;
     const nonce = generateNonce();
@@ -4686,6 +4688,7 @@ export class OrchestrationEngine {
       hasNotes: teamNotes !== '',
       hasOpenQuestions: Boolean(inputs.plan.questions?.length),
       ...(notes.copy.hasChanges ? { hasChangedFiles: true } : {}),
+      ...(withoutVerdict ? { withoutVerdict } : {}),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
@@ -4855,9 +4858,9 @@ export class OrchestrationEngine {
     guardPrompt?: (prompt: string) => Promise<string>;
   }): Promise<AgentStreamOutcome<SynthesisVerdict>> {
     const { run, lead, round } = opts;
-    const attempt = async (writer: ProviderId): Promise<AgentStreamOutcome<SynthesisVerdict>> => {
+    const attempt = async (writer: ProviderId, withoutVerdict = false): Promise<AgentStreamOutcome<SynthesisVerdict>> => {
       const name = agentName(writer);
-      if (writer !== lead) {
+      if (writer !== lead && !withoutVerdict) {
         this.eventBus.publish({
           threadId: run.threadId,
           runId: run.runId,
@@ -4870,7 +4873,7 @@ export class OrchestrationEngine {
           },
         });
       }
-      const turn = this.buildMergeTurn(run, opts.thread, opts.inputs, writer);
+      const turn = this.buildMergeTurn(run, opts.thread, opts.inputs, writer, withoutVerdict);
       const { fit } = turn;
       const prompt = opts.guardPrompt ? await opts.guardPrompt(turn.prompt) : turn.prompt;
       const message = this.repo.createMessage({
@@ -4908,12 +4911,17 @@ export class OrchestrationEngine {
       });
     };
 
+    const write = async (writer: ProviderId) => {
+      const written = await attempt(writer);
+      return wroteNoPart(written) && !opts.signal.aborted ? attempt(writer, true) : written;
+    };
+
     const [first = lead, ...standIns] = opts.writers;
-    let outcome = await attempt(first);
+    let outcome = await write(first);
     for (const writer of standIns) {
       const isFinal = outcome.ok || outcome.aborted || opts.signal.aborted;
       if (isFinal || outcome.errorCode === ERROR_CODES.BUDGET_EXCEEDED) break;
-      outcome = await attempt(writer);
+      outcome = await write(writer);
     }
     return outcome;
   }
@@ -6703,7 +6711,7 @@ export class OrchestrationEngine {
       const task = [title, instructions, `Role: ${opts.message.stepRoleLabel}`];
       const own = task.reduce((left, given) => left.replaceAll(given, ''), written);
       // A small model can take the example of the notes, its task, or the plan of the team for the work itself.
-      if (!/[^\s*_#:.-]/.test(own) || isPlanIn(opts.prompt, written)) {
+      if (!/[^\s*_#:.-]/.test(own) || isOnlyPlan(opts.prompt, written)) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
         const instead = written.trim() ? 'repeated its task' : 'sent its notes';
         errorMessage = `${agentName(opts.agentId)} ${instead} without writing its part.`;
@@ -8096,7 +8104,7 @@ export class OrchestrationEngine {
       openPatches: team.patches.filter((p) => !p.itemId || !team.sections.get(p.itemId)?.revised),
     };
     return {
-      ...this.buildMergeTurn(notes, thread, inputs, agentId),
+      ...this.buildMergeTurn(notes, thread, inputs, agentId, !isBuiltIn(agentId) && existing.errorCode === ERROR_CODES.MODEL_NO_ANSWER),
       adoptSources: true,
       verdictSchema: SynthesisVerdictSchema,
       finished: async (first, retry) => {

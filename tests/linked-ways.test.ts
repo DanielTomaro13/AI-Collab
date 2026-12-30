@@ -250,7 +250,8 @@ describe('Work Together with a linked AI as the lead', () => {
 
     const itsTask = (): string => '## Part 1\nRole: Role 1\n\n**Do it.**';
     const thePlan = (prompt: string): string => `\`\`\`json\n${/<work_plan[^>]*>\s*(\{[^]*?\})\s*<\/work_plan>/.exec(prompt)![1]!}\n\`\`\``;
-    for (const repeat of [itsTask, thePlan]) {
+    const itsOwnPlan = (): string => '{\n  "goal": "Do it",\n  "subtasks": [{ "id": "s2", "owner": "shed", "instructions": "Do it later." }]\n}';
+    for (const repeat of [itsTask, thePlan, itsOwnPlan]) {
       t.h.script = ({ phase, agent, system, prompt }) => {
         if (phase === 'plan') return planOf('shed', 'Study');
         if (phase !== 'subtask') return undefined;
@@ -267,6 +268,24 @@ describe('Work Together with a linked AI as the lead', () => {
     t.h.script = () => 'PART after all';
     expect((await t.retry(t.messages(empty.id, 'subtask').at(-1)!.id)).message?.status).toBe('completed');
     expect(t.of('subtask')[0]!.system).not.toContain('ai-collab-notes');
+  });
+
+  it('asks once more for the final answer when only the verdict about it came', async () => {
+    const t = await bootEngine({ linked: [LEADER, SHED], onlyLinked: true });
+    const verdict = fenced('', 'ai-collab-verdict', { consensus: 'unanimous', confidence: 0.85, needs_another_round: false });
+    t.h.script = ({ phase, system }) => {
+      if (phase === 'plan') return planOf('Study', 'shed');
+      return phase === 'converge' ? (system.includes('ai-collab-verdict') ? verdict : 'The whole work.') : undefined;
+    };
+    const run = await work(t, 'collaborate', [study, shed]);
+    expect(run.status).toBe('completed');
+    const [first] = t.messages(run.id, 'team_converge');
+    expect(t.messages(run.id, 'team_converge')).toMatchObject([
+      { agentId: study, status: 'error', errorDetail: 'Study sent its verdict without writing an answer.' },
+      { agentId: study, status: 'completed', content: expect.stringContaining('The whole work.') },
+    ]);
+    expect(run.artifactMd).toContain('The whole work.');
+    expect((await t.retry(first!.id)).message).toMatchObject({ status: 'completed', content: expect.stringContaining('The whole work.') });
   });
 
   it('has the parts in its final answer, also when the lead only says who did what', async () => {
