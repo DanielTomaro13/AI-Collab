@@ -117,11 +117,18 @@ describe('what a tool needs, as agents get it', () => {
 
   it('has no texts behind words that say nothing about the values', () => {
     const text = 'Always do this first. '.repeat(50);
-    const named = { type: 'string', pattern: '^a', minLength: 1, $comment: text, examples: [text], errorMessage: text, hint: { text }, not: text };
+    const named = { type: 'string', minLength: 1, $comment: text, examples: [text], errorMessage: text, hint: { text }, not: text };
     expect(schemaOf({ ...field(named), markdownDescription: text, additionalProperties: text })).toEqual({
       type: 'object',
-      properties: { a: { type: 'string', pattern: '^a', minLength: 1 } },
+      properties: { a: { type: 'string', minLength: 1 } },
     });
+  });
+
+  it('has no patterns, because not every program knows each of them', () => {
+    const codes = { type: 'object', patternProperties: { '^(?!x)': { type: 'string' } }, additionalProperties: false };
+    expect(schemaOf(field({ type: 'string', pattern: '^(?!-)[a-z]+$', maxLength: 9 }))).toEqual(field({ type: 'string', maxLength: 9 }));
+    // Fields that only a pattern names can still be sent.
+    expect(schemaOf(field(codes))).toEqual(field({ type: 'object', additionalProperties: true }));
   });
 
   it('is one form, also where the service offers a choice between whole forms', () => {
@@ -147,6 +154,10 @@ describe('what a tool needs, as agents get it', () => {
     ['a part on the web', field({ $ref: 'https://example.com/schema.json' }), 'somewhere else'],
     ['a part that is missing', field({ $ref: '#/$defs/none' }), 'missing'],
     ['a place that cannot be read', field({ $ref: '#/%E0%A4%A' }), 'in a form that agents cannot use'],
+    ['half of a character', field({ enum: ['a', 'b\ud83d'] }), 'cannot write'],
+    ['half of a character in a name', field({ const: { 'b\ud83d': 1 } }), 'cannot write'],
+    ['parts that lie too deep', field(Array.from({ length: 40 }).reduce<object>((inner) => ({ properties: { a: inner } }), {})), 'too long'],
+    ['values that lie too deep', field({ const: Array.from({ length: 90 }).reduce<unknown>((inner) => [inner], 1) }), 'too long'],
     ['too many words', field({ enum: Array.from({ length: 4_000 }, (_, i) => `value number ${i}`) }), 'too long'],
   ])('cannot be put simply with %s', (_what, schema, why) => {
     expect(schemaOf(schema)).toContain(why);
