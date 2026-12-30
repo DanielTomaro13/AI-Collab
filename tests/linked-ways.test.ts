@@ -206,6 +206,18 @@ describe('Work Together with a linked AI as the lead', () => {
     expect(t.of('subtask')[0]!.system).not.toContain('ai-collab-notes');
   });
 
+  it('has the parts in its final answer, also when the lead only says who did what', async () => {
+    const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
+    const only = fenced('## What each agent contributed\nAll of it.', 'ai-collab-verdict', { consensus: 'unanimous', confidence: 0.8 });
+    t.h.script = ({ phase, agent }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? `PART of ${agent === shed ? 'the shed' : 'the study'}` : phase === 'converge' ? only : undefined);
+    const run = await work(t, 'collaborate', [shed, study]);
+    expect(run.artifactMd).toMatch(/^## Part 1 \(Shed\)\n\nPART of the shed\n\n## Part 2 \(Study\)\n\nPART of the study\n\nThis time .*\n\n## What each agent contributed/);
+    const [message] = t.messages(run.id, 'team_converge');
+    expect(message!.content).toBe(run.artifactMd);
+    t.h.script = () => only;
+    expect((await t.retry(message!.id)).message?.content).toBe(run.artifactMd);
+  });
+
   it('still says that something is missing when one of the four writes no findings', async () => {
     const t = await bootEngine({ linked: [STUDY] });
     t.h.script = ({ phase, agent }) => {

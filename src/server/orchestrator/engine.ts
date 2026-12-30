@@ -112,7 +112,7 @@ import { extrasToRepeat, readExtras, storedExtras, type RunCeiling, type RunExtr
 import { composeInstructions, instructionBytes, textsFor } from './turn-instructions.js';
 import { fenceResults, readResults } from './earlier-results.js';
 import type { ThreadEventBus } from './event-bus.js';
-import { pickStartingPoint, scoreRankings, withFinishedWork, type AnswerMaterial } from './finished-work.js';
+import { pickStartingPoint, scoreRankings, withFinishedWork, withPartsFirst, type AnswerMaterial } from './finished-work.js';
 import { firstInLine, pickLead, shareOf, whoMayLead, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
@@ -540,6 +540,8 @@ interface AgentTurn {
   /** The same for a linked AI, which gets one of its own in its own room. */
   fit?: FitPrompt;
   sources: Citation[];
+  /** Sees to it that a final answer holds the finished work. */
+  completeAnswer?: (text: string) => string;
 }
 
 /** The texts of one question, as an adapter gets them. */
@@ -555,7 +557,6 @@ interface RetryTurn extends AgentTurn {
   attachments?: AttachmentRecord[];
   verdictSchema?: z.ZodType<unknown>;
   transformVerdict?: (verdict: unknown) => unknown;
-  completeAnswer?: (text: string) => string;
   /** Called with the new message just before the agent starts on it. */
   started?: (message: MessageRecord) => void;
   /** Puts the result where the run keeps it. */
@@ -4683,6 +4684,7 @@ export class OrchestrationEngine {
       prompt,
       fit,
       sources: uniteCitations(...[...sections, ...reviews].map((part) => part.citations)),
+      ...(isBuiltIn(writer) ? {} : { completeAnswer: (text) => withPartsFirst(text, assembleArtifact(sections, openPatches)) }),
     };
   }
 
