@@ -275,6 +275,110 @@ describe('a company', () => {
     expect(v.text).toContain('Price not known');
   });
 
+  describe('with a price of 0', () => {
+    const FROM_IT = 'This 0 comes from the service itself, and no spending limit can stop answers that cost 0.';
+    const FROM_OWNER = 'You entered this 0 for the old address, and no spending limit can stop answers that cost 0.';
+    const valueOf = (v: Visitor, field: string) => v.document.querySelector<HTMLInputElement>(`input[name="${field}"]`)?.value;
+    const free = priced('0', '0');
+    const paid = { ...priced('0.0000005', '0.0000015'), id: 'cloud-deep' };
+    /** As `server` says it, and asked by its address for a company behind a program. */
+    const linkedAt = (server: Lists, price: LinkedAi['settings']['price'], choice = 'other'): LinkedAi =>
+      linked({ ...CLOUD, choice, address: `${server.url}/v1`, settings: { ...CLOUD.settings, models: { fast: 'cloud-fast', deep: 'cloud-fast' }, price } }, KEY);
+    const priceOf = (dollars: number, from: 'list' | 'owner') => ({ fast: { in: dollars, out: dollars }, deep: { in: dollars, out: dollars }, from, at: 1 });
+
+    it('in its list is not believed before the owner confirms it', async () => {
+      const v = await atCompany(await serve(others([free])));
+      await v.press('Go on', { fast: 'cloud-fast' });
+      expect(v.title).toBe('What does it cost?');
+      expect(v.text).toContain(FROM_IT);
+      expect([valueOf(v, 'fastIn'), valueOf(v, 'fastOut')]).toEqual(['0', '0']);
+      const at = v.at;
+      // Whoever goes round this page has no price.
+      await v.open(at.replace('/price', '/name'));
+      expect(v.text).toContain('Price not known.');
+      expect(v.text).toContain('Each answer costs money');
+      await v.open(at);
+      await v.press('Save the price');
+      expect(v.title).toBe('What do you want to call it?');
+      expect(v.text).toMatch(/Its price is 0, so no spending limit stops it\..* Costs nothing \(/);
+      expect(v.text).not.toMatch(/costs? money|cents/);
+      await v.press('Link it', { name: 'Cloud', choice: 'app' });
+      expect(v.text).toContain('Costs nothing');
+      expect(v.text).not.toMatch(/costs? money/);
+      expect(only().settings.price).toMatchObject({ fast: { in: 0, out: 0 }, deep: { in: 0, out: 0 }, from: 'owner' });
+    });
+
+    it('can be corrected, also when only one of the two models has it', async () => {
+      const v = await atCompany(await serve(others([free, paid])));
+      await v.press('Go on', { fast: 'cloud-fast', deep: 'cloud-deep' });
+      expect(v.text).toContain(FROM_IT);
+      expect(['fastIn', 'fastOut', 'deepIn', 'deepOut'].map((field) => valueOf(v, field))).toEqual(['0', '0', '0.5', '1.5']);
+      await v.press('Save the price');
+      expect(v.text).toMatch(/Some answers cost money, up to your limits/);
+      await v.press('‹ Model');
+      await v.press('Go on');
+      await v.press('Save the price', { fastIn: '0.25', fastOut: '1' });
+      expect(v.text).toMatch(/Each answer costs money, up to your limits/);
+      await v.press('Link it', { name: 'Cloud', choice: 'me' });
+      expect(only().settings.price).toMatchObject({ fast: { in: 0.25, out: 1 }, deep: { in: 0.5, out: 1.5 }, from: 'owner' });
+    });
+
+    it('is asked for as well when another model is chosen, but not at a service that the app knows', async () => {
+      const server = await serve(others([paid, free]));
+      await open();
+      const ai = linkedAt(server, priceOf(0.5, 'list'));
+      const v = await openAi(ai, '/model');
+      await v.press('Go on', { fast: 'cloud-fast' });
+      expect(v.text).toContain(FROM_IT);
+      expect(only().settings.price).toMatchObject({ fast: { in: 0.5 } });
+      await v.press('Save the price');
+      expect(v.title).toBe('Change Cloud Example?');
+      expect(v.text).not.toContain('cents');
+      await v.press('Test it and keep it');
+      expect(only().settings.price).toMatchObject({ fast: { in: 0, out: 0 }, from: 'owner' });
+      await openAi(ai, '/model');
+      await v.press('Go on', { fast: 'cloud-deep' });
+      expect(v.title).toBe('Change Cloud Example?');
+      expect(v.text).toContain('This can cost a few cents at most.');
+
+      mac.db.run('DELETE FROM linked_ais');
+      await openAi(linkedAt(server, null, 'openrouter'), '/model');
+      await v.press('Go on', { fast: 'cloud-fast' });
+      expect(v.title).toBe('Change Cloud Example?');
+    });
+
+    it('is asked for as well when its address changes', async () => {
+      const server = await serve({ '/v2/models': { data: [free] }, '/v3/models': { data: [{ ...paid, id: 'cloud-fast' }] } });
+      const v = await open();
+      const move = async (price: LinkedAi['settings']['price'], path: string) => {
+        mac.db.run('DELETE FROM linked_ais');
+        [server.asked, tested] = [[], []];
+        await openAi(linkedAt(server, price), '/address');
+        await v.press('Save and test', { address: server.url + path });
+      };
+      await move(priceOf(0.5, 'list'), '/v2');
+      expect(v.title).toBe('What does it cost?');
+      expect(v.text).toContain(FROM_IT);
+      expect([tested.length, only().address, only().settings.price!.fast.in]).toEqual([0, `${server.url}/v1`, 0.5]);
+      await v.press('Save the price', { fastOut: '2' });
+      expect(v.text).toContain(`From now on cloud-fast answers, at ${server.url}/v2.`);
+      await v.press('Test it and keep it');
+      expect(v.note).toBe('Cloud Example answers.');
+      expect(only()).toMatchObject({ address: `${server.url}/v2`, settings: { price: { fast: { in: 0, out: 2 }, from: 'owner' }, context: 128_000 } });
+      expect(permits().read(only().id)).toMatchObject({ address: `${server.url}/v2`, key: KEY });
+
+      // What the owner typed counts, except a 0, because that was the price behind another address.
+      await move(priceOf(0.7, 'owner'), '/v2');
+      expect(v.note).toBe('Cloud Example answers.');
+      expect([server.asked, only().settings.price!.fast.in]).toEqual([[], 0.7]);
+      await move(priceOf(0, 'owner'), '/v4');
+      expect(v.text).toContain(FROM_OWNER);
+      await move(priceOf(0, 'owner'), '/v3');
+      expect(v.note).toBe('Cloud Example answers.');
+      expect(only().settings.price).toMatchObject({ fast: { in: 0.5, out: 1.5 }, from: 'list' });
+    });
+  });
+
   it('has its key in one file for the owner alone, and nowhere else', async () => {
     const server = await serve({ '/v1/models': (_: unknown, { authorization }: { authorization?: string }) => (authorization === `Bearer ${KEY}` ? { data: [priced('0', '0')] } : new Reply(401, { error: { message: `Incorrect API key provided: ${authorization}` } })) });
     const pages: string[] = [];
@@ -282,6 +386,8 @@ describe('a company', () => {
     const look = () => pages.push(v.document.documentElement.outerHTML);
     look();
     await v.press('Go on', { fast: 'cloud-fast' });
+    look();
+    await v.press('Save the price');
     look();
     await v.press('Link it', { name: 'Cloud', choice: 'me' });
     look();

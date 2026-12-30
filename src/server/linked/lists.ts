@@ -66,7 +66,7 @@ function priceIn(entry: JsonObject): Price | null {
   // Nobody knows which of them will answer, so the highest counts.
   const all = companiesIn(entry).flatMap(({ pricing }) => {
     const [input, output] = [numberIn(inside(pricing, 'input'), MAX_PRICE), numberIn(inside(pricing, 'output'), MAX_PRICE)];
-    return input === null || output === null ? [] : [{ in: input, out: output }];
+    return input === null || output === null ? [] : [{ in: rounded(input), out: rounded(output) }];
   });
   if (all.length === 0) return null;
   return { in: Math.max(...all.map((price) => price.in)), out: Math.max(...all.map((price) => price.out)) };

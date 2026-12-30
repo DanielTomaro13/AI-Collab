@@ -22,6 +22,7 @@ import {
   aiAddressSheet,
   aiKeySheet,
   aiSheet,
+  canCost,
   aisSheet,
   changeSheet,
   chooseAiSheet,
@@ -70,6 +71,8 @@ interface Draft {
   passesTo?: string | null;
   list: ModelList | null;
   settings: Partial<LinkedSettings>;
+  /** With a 0 in it that the owner has not confirmed. Until then the price is not known. */
+  unsure?: LinkedPrice | null;
   /** Where one came from, and how that page is called. */
   back: { to: string; words: string };
 }
@@ -199,6 +202,14 @@ class AiDesk {
     return draft;
   }
 
+  /** To give one that is linked another model or another address. */
+  draftFor(ai: LinkedAi, permit: Permit, back: Draft['back']): Draft {
+    const known = knownAi(ai.choice);
+    const isOther = known.key === OTHER_ADDRESS;
+    const passesTo = isOther && ai.place === 'company' && readAddress(permit.address).place !== 'company' ? ai.placeName : null;
+    return this.keep({ id: ai.id, ai, known, name: isOther ? ai.name : known.name, permit, passesTo, back });
+  }
+
   // --- What was chosen ---
 
   /** Takes over the models, and what the server says about them. */
@@ -229,12 +240,27 @@ class AiDesk {
       context,
       seesPictures: chosen.every((model) => model.seesPictures ?? picture(model.name) ?? typed.pictures === 'yes'),
       thinks: known.speaks === 'ollama' && chosen.every((model) => model.thinks === false) ? 'no' : known.thinks,
-      price: permit.place === 'company' ? priceOf(known, models, chosen) : null,
       passesOn: known.passesOn ?? false,
       // It counts anew, and nobody measured it yet.
       countFactor: 1,
       speed: null,
     };
+    this.setPrice(draft, permit.place === 'company' ? priceOf(known, models, chosen) : null);
+  }
+
+  /** With a price of 0 no limit counts anything, so nobody takes one from a service that the app does not know. */
+  private setPrice(draft: Draft, price: LinkedPrice | null): void {
+    draft.unsure = draft.known.key === OTHER_ADDRESS && hasZero(price) ? price : null;
+    draft.settings.price = draft.unsure ? null : price;
+  }
+
+  /** Behind a new address the price can be another one. What the owner typed stays, except a 0. */
+  async lookAtPrice(draft: Draft, { models, price }: LinkedSettings, signal: AbortSignal): Promise<void> {
+    draft.settings = { models, price };
+    if (draft.permit.place !== 'company' || draft.known.key !== OTHER_ADDRESS || (price?.from === 'owner' && !hasZero(price))) return;
+    // Whoever does not answer now does not pass the test either.
+    draft.list = await modelsOf(linkTo(draft.known, draft.permit), signal).catch(() => null);
+    this.setPrice(draft, priceOf(draft.known, models, draft.list?.models ?? []) ?? price);
   }
 
   private roomOf({ known, permit }: Draft, chosen: readonly Model[], typed: number): number {
@@ -252,6 +278,11 @@ class AiDesk {
     if (isCompany ? known.context !== undefined || says('most') : known.isHome ? known.key !== 'ollama' : says('now')) return [];
     const most = known.speaks === 'ollama' ? Math.max(LEAST_CONTEXT, ...(list?.models ?? []).map((model) => model.most ?? Infinity)) : Infinity;
     return (isCompany ? ROOMS_OF_COMPANIES : ROOMS_AT_HOME).filter((tokens) => tokens <= most).map((tokens) => this.room(tokens, permit.place));
+  }
+
+  /** With what is about to change. */
+  canCost(ai: LinkedAi, settings: Partial<LinkedSettings>): boolean {
+    return canCost(this.shown({ ...ai, settings: { ...ai.settings, ...settings } }).view);
   }
 
   room(tokens: number, place: Permit['place']): Room {
@@ -360,6 +391,9 @@ function priceOf(known: KnownAi, models: Record<QualityTier, string>, chosen: re
   const isFromList = listed(models.fast) !== null;
   return { fast, deep, from: isFromList ? 'list' : 'app', at: isFromList ? Date.now() : KNOWN_AIS_AT };
 }
+
+const hasZero = (price: LinkedPrice | null): boolean =>
+  price !== null && [price.fast, price.deep].some((one) => one.in === 0 || one.out === 0);
 
 /** Undefined: something that is no price. */
 function typedPrice(typed: Typed, isSame: boolean): LinkedPrice | null | undefined {
@@ -507,9 +541,13 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
 
   app.get('/ais/d/:id/price', (c) => {
     const draft = ais.draftOf(c);
-    const { name, settings } = draft;
+    const { name, settings, unsure } = draft;
     if (!settings.models) return desk.go(c, at(draft, 'model'));
-    return desk.show(c, priceSheet({ name, models: settings.models, action: base + at(draft, 'price'), back: backTo(at(draft, 'model'), 'Model'), typed: inFields(settings.price), note: desk.noteOf(c) }));
+    const price = settings.price ?? unsure;
+    return desk.show(c, priceSheet({
+      name, models: settings.models, action: base + at(draft, 'price'), back: backTo(at(draft, 'model'), 'Model'), typed: inFields(price), note: desk.noteOf(c),
+      ...(unsure && price === unsure ? { zeroFrom: unsure.from } : {}),
+    }));
   });
   app.post('/ais/d/:id/price', async (c) => {
     const draft = ais.draftOf(c);
@@ -524,7 +562,11 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
   app.get('/ais/d/:id/change', (c) => {
     const draft = ais.draftOf(c);
     if (!draft.ai || !draft.settings.models) return desk.go(c, at(draft, 'model'));
-    return desk.show(c, changeSheet({ name: draft.ai.name, models: draft.settings.models, action: base + at(draft, 'change'), back: backTo(at(draft, 'model'), 'Model'), isCompany: draft.permit.place === 'company' }));
+    const { ai, permit, settings } = draft;
+    return desk.show(c, changeSheet({
+      name: ai.name, models: draft.settings.models, action: base + at(draft, 'change'), back: backTo(at(draft, 'model'), 'Model'), canCost: ais.canCost(ai, settings),
+      address: permit.address === ai.address ? null : permit.address,
+    }));
   });
   app.post('/ais/d/:id/change', (c) => {
     const draft = ais.draftOf(c);
@@ -640,11 +682,8 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
 
   app.get('/ais/a/:id/model', (c) => {
     const { ai, permit } = linkOf(c);
-    const known = knownAi(ai.choice);
-    const passesTo = known.key === OTHER_ADDRESS && ai.place === 'company' && readAddress(permit.address).place !== 'company' ? ai.placeName : null;
-    const name = known.key === OTHER_ADDRESS ? ai.name : known.name;
-    return desk.work(c, `Asking ${name}`, 'This takes a few seconds.', async (signal) => {
-      const draft = ais.keep({ id: ai.id, ai, known, name, permit, passesTo, back: { to: `/ais/a/${ai.id}`, words: ai.name } });
+    const draft = ais.draftFor(ai, permit, { to: `/ais/a/${ai.id}`, words: ai.name });
+    return desk.work(c, `Asking ${draft.name}`, 'This takes a few seconds.', async (signal) => {
       try {
         return await orStopped(ais.reach(draft, signal), signal);
       } catch (error) {
@@ -733,7 +772,14 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     } catch (error) {
       return again(wordsOf(error));
     }
-    return ais.prove(c, ai, { permit: next, change: ai.place === 'own-network' ? { placeName: host } : {}, isFirst: ai.settings.testedAt === null });
+    const change: LinkedChange = ai.place === 'own-network' ? { placeName: host } : {};
+    if (next.address !== permit.address) {
+      const draft = ais.draftFor(ai, next, { to: `/ais/a/${ai.id}/address`, words: 'Address' });
+      await ais.lookAtPrice(draft, ai.settings, c.req.raw.signal);
+      if (draft.unsure) return desk.go(c, at(draft, 'price'));
+      change.settings = draft.settings;
+    }
+    return ais.prove(c, ai, { permit: next, change, isFirst: ai.settings.testedAt === null });
   });
 
   app.get('/ais/a/:id/remove', (c) => {
