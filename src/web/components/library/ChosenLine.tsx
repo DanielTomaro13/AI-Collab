@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import type { LibraryEntry, LibraryKind, Wish } from '../../../shared/library.js';
-import type { Cast } from '../../../shared/workflows.js';
-import { describeAmount, describeCast, needsMoreAgents, wishName } from '../../lib/library.js';
+import type { ProviderId } from '../../../shared/types.js';
+import { tooFewAgents, type Cast } from '../../../shared/workflows.js';
+import { describeAmount, describeCast, wishName } from '../../lib/library.js';
 import type { Chosen } from '../../lib/use-library.js';
 
 interface ChosenLineProps {
@@ -9,6 +10,7 @@ interface ChosenLineProps {
   chosen: Chosen;
   /** Who does which step, when a workflow is chosen. */
   cast: Cast | null;
+  ready: ProviderId[];
   /** What is switched on in this conversation. */
   has: (wish: Wish) => boolean;
   onSwitchOn: (wish: Wish) => void;
@@ -81,10 +83,10 @@ function LastTap({ label, name, onTap }: { label: string; name?: string; onTap: 
 }
 
 /** Says above the message box what is chosen, and nothing when nothing is. */
-export function ChosenLine({ entries, chosen, cast, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
+export function ChosenLine({ entries, chosen, cast, ready, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
   const rows = rowsOf(chosen, cast);
   if (rows.length === 0) return null;
-  const tooFew = chosen.workflow && cast && needsMoreAgents(chosen.workflow.item, cast);
+  const tooFew = chosen.workflow && tooFewAgents(chosen.workflow.item, ready);
   return (
     <section className="chosen" aria-label="Chosen for your message">
       {rows.map(({ kind, id, name, says, canStay }) => (
