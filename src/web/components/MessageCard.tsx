@@ -269,7 +269,7 @@ export function MessageCard({
           </div>
         )}
 
-        <UsedList activity={message.activity} />
+        <UsedList messageId={message.id} activity={message.activity} />
         <SourceList citations={citations ?? message.citations} />
       </div>
 

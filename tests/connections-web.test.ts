@@ -4,17 +4,19 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnswerResult, CallReason, ConnectionsOverview, ConnectionView, ToolCallView, ToolView } from '../src/shared/connections.js';
+import type { ToolActivity } from '../src/shared/access.js';
 import type { MessageRecord, RunRecord, ThreadSummary } from '../src/shared/types.js';
 import { ConnectionsPane } from '../src/web/components/connections/ConnectionsPane.js';
 import { ConnectionSwitches } from '../src/web/components/connections/ConnectionSwitches.js';
 import { QuestionBar } from '../src/web/components/connections/QuestionBar.js';
 import { QuestionCard } from '../src/web/components/connections/QuestionCard.js';
 import { SkillSourceNote } from '../src/web/components/connections/SkillSourceNote.js';
-import { ToolCallsHere, UsedCalls } from '../src/web/components/connections/UsedCalls.js';
+import { ToolCallsHere } from '../src/web/components/connections/UsedCalls.js';
+import { UsedList } from '../src/web/components/AnswerExtras.js';
 import { describeChoices, describeLatestActivity, NEW_CONVERSATION } from '../src/web/lib/access.js';
 import { ApiClientError } from '../src/web/lib/api.js';
 import { connectionsApi } from '../src/web/lib/api-connections.js';
-import { blockOf, describeAsking, describeNews, describeState, describeTooMany, describeTools, describeUnable, describeWithout } from '../src/web/lib/connections.js';
+import { blockOf, describeAlways, describeAsking, describeNews, describeState, describeTooMany, describeTools, describeUnable, describeWithout } from '../src/web/lib/connections.js';
 import { describeCall, outcomeOf, reasonOf, signsOfCalls, waitedMs, warningsOf, withWaiting } from '../src/web/lib/tool-calls.js';
 import { useConnections, type ConnectionsState } from '../src/web/lib/use-connections.js';
 import { useToolCalls, type CallAnswer, type ToolCallsState } from '../src/web/lib/use-tool-calls.js';
@@ -113,6 +115,15 @@ describe('words for a step', () => {
     expect(lines({ because: 'mixed' })[0]).toBe('Files of your project were read for this answer. Part of them could go to Notion with this.');
     const read = over({ id: 'before', connection: 'Linear', state: 'done' });
     expect(lines({ because: 'mixed' }, [read])[0]).toBe('Claude has already read something in Linear. Part of it could go to Notion with this.');
+    // It can have said something also when it did not do it.
+    for (const sent of [{ state: 'failed', reason: 'service_error' }, { state: 'unknown', reason: 'lost' }] as const) {
+      expect(lines({ because: 'mixed' }, [{ ...read, ...sent }])[0]).toContain('in Linear');
+    }
+    expect(lines({ because: 'mixed' }, [{ ...read, state: 'failed', reason: 'away' }])[0]).toContain('Files of your project');
+    expect(lines({ because: 'address' })[0]).toBe('It would send something to an address that is not from you. Look at it closely.');
+    const to = (addresses: string[]) => lines({ because: 'address', question: { ...call().question!, addresses } })[0];
+    expect(to(['x@example.org'])).toBe('It would send something to an address that is not from you: x@example.org.');
+    expect(to(['x@example.org', 'example.net', '2 more'])).toBe('It would send something to addresses that are not from you: x@example.org, example.net and 2 more.');
     expect(lines({ question: { ...call().question!, webInTurn: 2 } })).toEqual(['Before this, Claude searched the web 2 times.']);
     const other = call({ id: 'first', agent: 'grok' });
     expect(warningsOf(call(), [other, call()])).toEqual(['Grok asks for exactly the same in a question above.']);
@@ -164,6 +175,15 @@ describe('words for a connection', () => {
     expect(asking(tool('a'))).toBe('only looks things up');
     expect(asking(tool('b', { looks: false }))).toBe('may change some things without asking');
     expect(asking(tool('a', { rule: 'off' }))).toBe('all its tools are off');
+  });
+
+  it('says what runs here without asking since the owner said "always"', () => {
+    const tools = [tool('a'), tool('b', { looks: false, rule: 'ask', title: 'Create page' })];
+    expect(describeAlways(connection())).toEqual([]);
+    expect(describeAlways(connection({ tools, alwaysHere: ['Create page'] }))).toEqual([
+      'You said “Always in this conversation” to Create page, so it runs here without asking. To be asked again, switch Notion off and on.',
+    ]);
+    expect(describeAsking({ tools, alwaysHere: ['Create page'] })).toBe('may change some things without asking');
   });
 
   it('says which agents do not get it, and why', () => {
@@ -276,6 +296,52 @@ describe('the question of an agent', () => {
     expect(host.textContent).toContain('You have seen all of it.');
   });
 
+  it('counts as seen only what the owner could see, also when the Mac was away at first', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: 0, bottom: this.tagName === 'SPAN' ? 40 : 0 } as DOMRect;
+    });
+    await asked([call()], { online: false });
+    await wait(5_000);
+    await asked([call()]);
+    expect(button('Allow once')!.disabled).toBe(true);
+    await wait(600);
+    expect(button('Allow once')!.disabled).toBe(true);
+    expect(host.textContent).toContain('To allow it, scroll down and look at all of it first.');
+  });
+
+  it('is not allowed by a second tap on what takes its place for a moment', async () => {
+    await asked([call()]);
+    await wait(600);
+    const isTooSoon = async () => {
+      expect(button('Allow once')!.disabled).toBe(true);
+      await wait(600);
+      expect(button('Allow once')!.disabled).toBe(false);
+    };
+    await tap('Always in this conversation');
+    await tap('Not now');
+    await isTooSoon();
+    await tap('No, and say why');
+    await tap('Back');
+    await isTooSoon();
+    await asked([call()], { online: false });
+    await asked([call()]);
+    await isTooSoon();
+  });
+
+  it('says why it comes once more after a yes, and wants a new look', async () => {
+    await asked([call()]);
+    await wait(600);
+    await tap('Allow once');
+    await asked([over({ state: 'allowed', decidedBy: 'owner', decidedAt: AT })]);
+    expect(host.textContent).toContain('Allowed. Notion is working on it…');
+    await asked([call({ because: 'again', doneBeforeAt: AT, askedAt: AT + 1_000 })]);
+    expect(host.querySelector('.question-warnings')!.textContent).toMatch(/^The same was already done in this conversation at 10:44/);
+    expect(button('Allow once')!.disabled).toBe(true);
+    await wait(600);
+    expect(button('Allow once')!.disabled).toBe(false);
+    expect(host.querySelectorAll('section')).toHaveLength(1);
+  });
+
   it('counts every long text, and opening one as reading it', async () => {
     sizeTexts(900, 200);
     const long = 'Long '.repeat(400);
@@ -349,6 +415,14 @@ describe('the question of an agent', () => {
     expect(answers).toEqual([{ say: 'no' }]);
   });
 
+  it('names the address that works where no device can say yes', async () => {
+    vi.mocked(yes.whyNoYes).mockReturnValue('Open http://localhost:8787 to say yes here.');
+    await asked([call({ question: { ...call().question!, challenges: null } })], { onSetUp: vi.fn() });
+    expect(host.textContent).toContain('Open http://localhost:8787 to say yes here.');
+    expect(button('Set this device up')).toBeUndefined();
+    expect(button('No')!.disabled).toBe(false);
+  });
+
   it('cannot be answered while the Mac cannot be reached', async () => {
     await asked([call()], { online: false });
     expect(button('No')).toBeUndefined();
@@ -385,14 +459,9 @@ describe('the way to a question', () => {
 });
 
 describe('below an answer', () => {
-  const used = (calls: ToolCallView[]) =>
-    show(
-      createElement(
-        ToolCallsHere.Provider,
-        { value: calls },
-        createElement(UsedCalls, { activity: [{ kind: 'connection', detail: 'Notion: Create page', outcome: 'used', callId: 'call-1' }] }),
-      ),
-    );
+  const saved: ToolActivity[] = [{ kind: 'connection', detail: 'Notion: Create page', outcome: 'used', callId: 'call-1' }];
+  const used = (calls: ToolCallView[], activity = saved) =>
+    show(createElement(ToolCallsHere.Provider, { value: calls }, createElement(UsedList, { messageId: 'm-1', activity })));
 
   it('shows what was sent and what came back as plain text', async () => {
     const load = vi.spyOn(connectionsApi, 'call').mockResolvedValue({
@@ -419,6 +488,15 @@ describe('below an answer', () => {
   it('leaves out what still waits', async () => {
     await used([call()]);
     expect(host.textContent).toBe('');
+  });
+
+  it('also says what no answer could note down, because the app ended in the middle of it', async () => {
+    const lost = over({ id: 'call-2', state: 'unknown', reason: 'lost' });
+    await used([lost, over({ id: 'call-3', state: 'stopped', reason: 'restarted' }), over({ id: 'other', messageId: 'm-2', state: 'done' })], []);
+    expect([...host.querySelectorAll('summary')].map((line) => line.textContent)).toEqual([
+      'Not known if done: Notion, Create page · the answer was lost',
+      'Not done: Notion, Create page · the app was restarted',
+    ]);
   });
 });
 
@@ -652,6 +730,25 @@ describe('the places of connections', () => {
     await act(async () => send.click());
     expect(setUp).toHaveBeenCalledWith('482913');
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('That number is not right.');
+  });
+
+  it('can set a device up once more that lost its key', async () => {
+    const setUp = vi.fn(async () => null);
+    await show(pane(state(overviewOf([connection()]), { setUp })));
+    expect(host.textContent).toContain('This device can say yes with');
+    const again = host.querySelector<HTMLDetailsElement>('.saying-yes-later')!;
+    expect(again.open).toBe(false);
+    expect(again.querySelector('summary')!.textContent).toBe('It does not work any more');
+    again.open = true;
+    const field = again.querySelector<HTMLInputElement>('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '482913');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => again.querySelector('button')!.click());
+    expect(setUp).toHaveBeenCalledWith('482913');
+    await show(pane(state(overviewOf([connection()], { yesKey: { credentialId: 'key-2' } }), { setUp })));
+    expect(host.querySelector<HTMLDetailsElement>('.saying-yes-later')!.open).toBe(false);
   });
 
   it('says where a skill comes from', () => {

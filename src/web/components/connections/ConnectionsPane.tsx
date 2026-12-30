@@ -235,20 +235,6 @@ function SayingYes({ yesKey, isEmpty, onSetUp }: SayingYesProps) {
   const face = faceWords();
   const cannot = whyNoYes();
 
-  if (yesKey) {
-    return (
-      <section className="settings-card" aria-labelledby={`${id}-title`}>
-        <h3 id={`${id}-title`} className="card-heading">
-          Saying yes on this device
-        </h3>
-        <p className="saying-yes-done" role="status">
-          <CheckIcon size={16} />
-          This device can say yes with {face}.
-        </p>
-      </section>
-    );
-  }
-
   const form = cannot ? (
     <p className="option-card-desc">{cannot}</p>
   ) : (
@@ -292,17 +278,33 @@ function SayingYes({ yesKey, isEmpty, onSetUp }: SayingYesProps) {
     </form>
   );
 
-  if (isEmpty) {
+  const later = (words: string) => (
+    // Closed again once it worked.
+    <details key={yesKey?.credentialId} className="fold saying-yes-later">
+      <summary>
+        {words}
+        <ChevronIcon size={14} className="chevron" />
+      </summary>
+      <div className="fold-body">{form}</div>
+    </details>
+  );
+
+  if (yesKey) {
     return (
-      <details className="fold saying-yes-later">
-        <summary>
-          I have a number from my Mac
-          <ChevronIcon size={14} className="chevron" />
-        </summary>
-        <div className="fold-body">{form}</div>
-      </details>
+      <section className="settings-card" aria-labelledby={`${id}-title`}>
+        <h3 id={`${id}-title`} className="card-heading">
+          Saying yes on this device
+        </h3>
+        <p className="saying-yes-done" role="status">
+          <CheckIcon size={16} />
+          This device can say yes with {face}.
+        </p>
+        {/* The device can lose its half of the key, and then it says nothing but that it did not work. */}
+        {later('It does not work any more')}
+      </section>
     );
   }
+  if (isEmpty) return later('I have a number from my Mac');
   return (
     <section className="settings-card" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`} className="card-heading">

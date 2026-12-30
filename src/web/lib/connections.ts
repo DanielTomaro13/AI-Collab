@@ -1,7 +1,7 @@
 import type { ConnectionsOverview, ConnectionView, ToolView } from '../../shared/connections.js';
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import type { ProviderId } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES, nameAgents } from '../../shared/wording.js';
+import { PROVIDER_DISPLAY_NAMES, joinNames, nameAgents } from '../../shared/wording.js';
 import type { AccessBlock } from './access.js';
 import { isUsable } from './use-connections.js';
 
@@ -51,8 +51,18 @@ export function describeNews({ name, tools }: Pick<ConnectionView, 'name' | 'too
   return `${name} changed ${count(news, 'tool')}. ${news === 1 ? 'It is' : 'They are'} off until you look at ${news === 1 ? 'it' : 'them'} on your Mac.`;
 }
 
-/** When an agent asks before it uses this one. */
-export function describeAsking({ tools }: Pick<ConnectionView, 'tools'>): string {
+/** What the owner let run without asking in this conversation, and how to take that back. */
+export function describeAlways({ name, alwaysHere = [] }: Pick<ConnectionView, 'name' | 'alwaysHere'>): string[] {
+  if (alwaysHere.length === 0) return [];
+  const one = alwaysHere.length === 1;
+  return [
+    `You said “Always in this conversation” to ${joinNames([...alwaysHere])}, so ${one ? 'it runs' : 'they run'} here without asking. To be asked again, switch ${name} off and on.`,
+  ];
+}
+
+/** When an agent asks before it uses this one, by the rules that were set on the Mac. */
+export function describeAsking({ tools: all, alwaysHere = [] }: Pick<ConnectionView, 'tools' | 'alwaysHere'>): string {
+  const tools = all.map((tool): ToolView => (tool.rule === 'ask' && alwaysHere.includes(tool.title) ? { ...tool, rule: 'free' } : tool));
   const on = tools.filter(isToolOn);
   const changing = on.filter(({ looks }) => !looks);
   if (on.length === 0) return 'all its tools are off';

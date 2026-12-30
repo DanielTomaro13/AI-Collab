@@ -31,15 +31,19 @@ const NEAR_END_PX = 8;
  * its place and its height until the owner leaves the conversation, so that no button moves under a finger.
  */
 export function QuestionCard({ calls, online, onAnswer, onSetUp }: QuestionCardProps) {
-  const asked = useRef(new Map<string, Pick<QuestionProps, 'question' | 'warnings'>>());
+  const asked = useRef(new Map<string, Pick<QuestionProps, 'question' | 'warnings'> & { askedAt: number }>());
   for (const call of calls.filter(isWaitingCall)) {
-    // What it signs is new now and then. The lines above its buttons stay as they were.
-    const warnings = asked.current.get(call.id)?.warnings ?? warningsOf(call, calls);
-    asked.current.set(call.id, { question: call.question, warnings });
+    const { id, askedAt, question } = call;
+    const before = asked.current.get(id);
+    // What it signs is new now and then. The lines above its buttons stay as they were, until the same step is asked about anew.
+    const warnings = before?.askedAt === askedAt ? before.warnings : warningsOf(call, calls);
+    asked.current.set(id, { askedAt, question, warnings });
   }
   return calls.map((call) => {
     const known = asked.current.get(call.id);
-    return known && <Question key={call.id} call={call} {...known} online={online} onAnswer={onAnswer} onSetUp={onSetUp} />;
+    if (!known) return null;
+    const { askedAt, ...asIs } = known;
+    return <Question key={`${call.id} ${askedAt}`} call={call} {...asIs} online={online} onAnswer={onAnswer} onSetUp={onSetUp} />;
   });
 }
 
@@ -62,16 +66,23 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
   const [busy, setBusy] = useState<CallAnswer['say'] | null>(null);
   const [mine, setMine] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const whyRef = useInSight(asking === 'why');
 
-  useEffect(() => {
+  /** Yes and No are on screen, or would be if the question were still open. */
+  const hasButtons = online && asking === null;
+  useLayoutEffect(() => {
+    if (!hasButtons) return;
     const timer = window.setTimeout(() => setIsEarly(false), TOO_SOON_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
+    return () => {
+      window.clearTimeout(timer);
+      setIsEarly(true);
+    };
+  }, [hasButtons]);
 
   const agent = AGENT_META[call.agent].name;
   const waits = isWaitingCall(call);
   const args = question?.args ?? [];
-  const cannot = question?.challenges ? whyNoYes() : 'not_set_up';
+  const cannot = whyNoYes() ?? (question?.challenges ? null : 'not_set_up');
   const { endRef, actRef, isSeen } = useSeenToEnd(waits && !isEarly, unread, question?.digest);
   const isRead = unread.size === 0 && isSeen;
   // The line stays, so that the buttons below it do not move while a finger is on its way to them.
@@ -116,6 +127,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
     </SecondTap>
   ) : asking === 'why' ? (
     <form
+      ref={whyRef}
       className="question-why"
       onSubmit={(e) => {
         e.preventDefault();
@@ -269,20 +281,23 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
 
 /**
  * The buttons stay on screen, so what is sent can lie behind them. Whether its end has come out above them once; true
- * while nobody has looked yet. It counts anew when one of `contents` changes: a text that was opened is longer now.
+ * while nobody could look yet. It counts anew when one of `contents` changes: a text that was opened is longer now.
  */
 function useSeenToEnd(isOn: boolean, ...contents: DependencyList) {
   const endRef = useRef<HTMLSpanElement | null>(null);
   const actRef = useRef<HTMLDivElement | null>(null);
   const [isSeen, setIsSeen] = useState(true);
+  const wasSeen = useRef(false);
+  useLayoutEffect(() => {
+    wasSeen.current = false;
+  }, contents);
   // Before the page is drawn, so that nothing can be allowed in between.
   useLayoutEffect(() => {
     if (!isOn) return;
-    let wasSeen = false;
     const look = () => {
       if (!endRef.current || !actRef.current) return;
-      wasSeen ||= endRef.current.getBoundingClientRect().bottom <= actRef.current.getBoundingClientRect().top + 1;
-      setIsSeen(wasSeen);
+      wasSeen.current ||= endRef.current.getBoundingClientRect().bottom <= actRef.current.getBoundingClientRect().top + 1;
+      setIsSeen(wasSeen.current);
     };
     look();
     // Any box that scrolls can move it.
@@ -294,6 +309,19 @@ function useSeenToEnd(isOn: boolean, ...contents: DependencyList) {
     };
   }, [isOn, ...contents]);
   return { endRef, actRef, isSeen };
+}
+
+/** Keeps a form of the page in view when the keyboard comes up and the page gets shorter. */
+function useInSight(isShown: boolean) {
+  const ref = useRef<HTMLFormElement | null>(null);
+  useEffect(() => {
+    const page = ref.current?.closest('.feed-container');
+    if (!isShown || !page || typeof ResizeObserver === 'undefined') return;
+    const sizes = new ResizeObserver(() => ref.current?.scrollIntoView({ block: 'nearest' }));
+    sizes.observe(page);
+    return () => sizes.disconnect();
+  }, [isShown]);
+  return ref;
 }
 
 function CannotSayYes({ why, onSetUp }: { why: string; onSetUp?: () => void }) {

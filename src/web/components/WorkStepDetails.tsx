@@ -135,7 +135,7 @@ export function WorkStepDetails({
       </header>
 
       {step && <Facts step={step} now={now} />}
-      {step && <UsedList activity={step.message.activity} />}
+      {step && <UsedList messageId={step.id} activity={step.message.activity} />}
       {active && (!step || goesOn(step)) && (
         <WorkActions
           key={chosen}

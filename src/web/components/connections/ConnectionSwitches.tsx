@@ -3,6 +3,7 @@ import type { ConnectionView } from '../../../shared/connections.js';
 import type { ProviderId } from '../../../shared/types.js';
 import { nameAgents } from '../../../shared/wording.js';
 import {
+  describeAlways,
   describeAsking,
   describeState,
   describeTooMany,
@@ -37,6 +38,7 @@ export function ConnectionSwitches({ connections: state, agents, onOpenPane, onT
 
   const canUse = agents.filter((id) => overview.agents[id] === 'yes');
   const notes = [
+    ...on.flatMap(describeAlways),
     ...on.flatMap((one) => describeWithout(one, agents, overview)),
     ...(on.length > 0 ? describeUnable(agents, overview) : []),
     ...(on.length > 0 && canUse.length > 1 ? ['When several agents answer the same question, they only look things up.'] : []),

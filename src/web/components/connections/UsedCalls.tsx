@@ -11,17 +11,27 @@ export const ToolCallsHere = createContext<readonly ToolCallView[]>([]);
 
 const SHOWN = 4;
 
-/** Below an answer: each step in a connection, with what was sent and what came back behind it. */
-export function UsedCalls({ activity }: { activity: readonly ToolActivity[] }) {
-  const calls = useContext(ToolCallsHere);
-  const lines = activity.flatMap((one, i) => {
-    const call = calls.find(({ id }) => id === one.callId);
+/**
+ * The steps of a message in connections, the oldest first, and what was saved with it of steps that the Mac did not say.
+ * The Mac also knows those that no answer could note down, because the app ended in the middle of them.
+ */
+export function useCallsOf(messageId: string, activity: readonly ToolActivity[]): { calls: ToolCallView[]; unknown: ToolActivity[] } {
+  const calls = useContext(ToolCallsHere).filter((call) => call.messageId === messageId);
+  return {
     // The card of a question, or the line at the agent's name, says it until then.
-    if (call && !isOver(call)) return [];
-    return [call ? <UsedCall key={call.id} call={call} /> : <UnknownCall key={i} activity={one} />];
-  });
+    calls: calls.filter(isOver),
+    unknown: activity.filter(({ callId }) => !calls.some(({ id }) => id === callId)),
+  };
+}
+
+/** Below an answer: each step in a connection, with what was sent and what came back behind it. */
+export function UsedCalls({ calls, unknown }: ReturnType<typeof useCallsOf>) {
+  const lines = [
+    ...calls.map((call) => <UsedCall key={call.id} call={call} />),
+    ...unknown.map((one, i) => <UnknownCall key={i} activity={one} />),
+  ];
   if (lines.length <= SHOWN) return lines;
-  const names = joinNames([...new Set(calls.filter(({ id }) => activity.some((one) => one.callId === id)).map((call) => call.connection))]);
+  const names = joinNames([...new Set(calls.map((call) => call.connection))]);
   return (
     <details className="used-details used-calls">
       <summary>

@@ -22,14 +22,24 @@ export const titleOf = (call: ToolCallView): string => `${nameOf(call)} wants to
 export const kindOf = ({ looks }: Pick<ToolCallView, 'looks'>): string =>
   looks ? 'only looks something up' : 'changes something';
 
+/** It went out to the service, and something may have come back. */
+const wasSent = ({ state, reason }: ToolCallView): boolean =>
+  state === 'done' || state === 'unknown' || (state === 'failed' && ['service_error', 'lost', 'too_slow'].includes(reason ?? ''));
+
 /** What was read for this answer already, and so could travel along. */
 function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
-  const others = all.filter((one) => one.runId === call.runId && one.state === 'done' && one.connection !== call.connection);
+  const others = all.filter((one) => one.runId === call.runId && wasSent(one) && one.connection !== call.connection);
   const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
   if (from.length === 0) return `Files of your project were read for this answer. Part of them could go to ${call.connection} with this.`;
   const places = joinNames([...new Set(from.map((one) => one.connection))]);
   return `${nameOf(from[0]!)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`;
+}
+
+function whereItGoes(addresses: readonly string[] = []): string {
+  if (addresses.length === 0) return 'It would send something to an address that is not from you. Look at it closely.';
+  const what = addresses.length === 1 ? 'an address that is' : 'addresses that are';
+  return `It would send something to ${what} not from you: ${joinNames([...addresses])}.`;
 }
 
 /** What the owner should know before a yes, beside the values themselves. */
@@ -40,7 +50,7 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
   if (because === 'again') {
     lines.push(`The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`);
   }
-  if (because === 'address') lines.push('It would send something to an address that is not from you. Look at it closely.');
+  if (because === 'address') lines.push(whereItGoes(question?.addresses));
   if (because === 'long') lines.push('This is a lot of text for looking something up.');
   if (because === 'mixed') lines.push(whatCouldGo(call, all));
   if (because === 'unlisted') lines.push(`${connection} did not say what one of these fields does.`);
