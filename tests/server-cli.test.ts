@@ -136,6 +136,14 @@ describe('ai-collab in the terminal', () => {
     expect(lastRun(alone)).toMatchObject({ selectedAgents: [STUDY.id] });
   }, 30_000);
 
+  it('says that the app is not running', async () => {
+    const e = await bootEngine();
+    await e.close();
+    const { out, ended } = cli(e, ['ask', 'Hello']);
+    expect(await ended).toBe(1);
+    expect(out.err).toBe('ai-collab error: AI-Collab does not answer on this Mac. In its folder, npm run doctor says whether it is running.\n');
+  });
+
   it('ends the run on Ctrl+C with --cancel-on-exit, and says so when it could not', async () => {
     const e = await bootEngine();
     e.h.before = () => new Promise(() => {});

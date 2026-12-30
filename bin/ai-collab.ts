@@ -568,8 +568,14 @@ async function main(): Promise<void> {
   });
 }
 
+/** Nobody listens at the address of the app. `fetch` itself only says that it failed. */
+const isNobodyThere = (err: unknown): boolean =>
+  err instanceof TypeError && (err.cause as NodeJS.ErrnoException | undefined)?.code === 'ECONNREFUSED';
+
 main().catch((err: unknown) => {
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = isNobodyThere(err)
+    ? 'AI-Collab does not answer on this Mac. In its folder, npm run doctor says whether it is running.'
+    : err instanceof Error ? err.message : String(err);
   print(process.stderr, `ai-collab error: ${msg}\n`);
   process.exit(1);
 });

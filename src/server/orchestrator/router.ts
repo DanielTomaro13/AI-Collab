@@ -31,6 +31,7 @@ import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
+import { LINK_AGAIN } from '../linked/check.js';
 import { firstInLine, isNamed, preferred, steerByUsage } from './lead.js';
 import { extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
@@ -792,7 +793,7 @@ async function noneAvailableError(
 
 const LINKED_HINTS: Partial<Record<LeftOut['why'], (agent: ProviderId) => string>> = {
   off: () => 'Switch it on in Settings.',
-  gone: (agent) => getActionHint(ERROR_CODES.AI_NOT_LINKED, agent),
+  gone: () => LINK_AGAIN,
   not_here: (agent) => getActionHint(ERROR_CODES.AI_NOT_LINKED, agent),
   login: (agent) => getActionHint(ERROR_CODES.API_AUTH_INVALID, agent),
   limit: (agent) => getActionHint(ERROR_CODES.API_QUOTA_EXCEEDED, agent),

@@ -382,13 +382,22 @@ describe('the list to choose from', () => {
 
 describe('a program on a computer at home', () => {
   it('is asked where it usually is, and the page asks for an address only when nobody answers there', async () => {
-    const v = await open();
-    await v.press('Link an AI');
-    // No LM Studio runs where the tests run.
-    await v.press('LM Studio');
-    expect(v.title).toBe('LM Studio does not answer');
-    expect(v.text).toContain('Open LM Studio on this Mac');
-    expect(v.text).toContain('On another computer of yours');
+    // A real LM Studio may be open where the tests run.
+    const nobody = await serve(others());
+    await nobody.close();
+    const lmStudio = KNOWN_AIS.find(({ key }) => key === 'lm-studio') as { address: string };
+    const usually = lmStudio.address;
+    lmStudio.address = `${nobody.url}/v1`;
+    try {
+      const v = await open();
+      await v.press('Link an AI');
+      await v.press('LM Studio');
+      expect(v.title).toBe('LM Studio does not answer');
+      expect(v.text).toContain('Open LM Studio on this Mac');
+      expect(v.text).toContain('On another computer of yours');
+    } finally {
+      lmStudio.address = usually;
+    }
   });
 
   it('is asked who answers when nobody knows the program', async () => {

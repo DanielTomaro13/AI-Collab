@@ -23,7 +23,7 @@ import { readAddress } from '../src/server/linked/place.js';
 import { LinkedStore } from '../src/server/linked/store.js';
 import { viewOf } from '../src/server/linked/view.js';
 import { ProviderIdSchema, type LinkedId } from '../src/shared/types.js';
-import { agentName } from '../src/shared/wording.js';
+import { agentName, setLinkedNames } from '../src/shared/wording.js';
 import { CLOUD, GARAGE, STUDY, addLinked, linkedAi, noLinked, removeLinked } from './linked-harness.js';
 
 let dir: string;
@@ -225,6 +225,7 @@ describe('ids of AIs that are not linked', () => {
   });
 
   it('and one that is off is not answered for by somebody else', () => {
+    setLinkedNames([linkedAi(STUDY)]);
     expect(() => assertCalled(adapters, null)).not.toThrow();
     expect(() => assertCalled(adapters, ['claude'])).not.toThrow();
     expect(() => assertCalled(adapters, ['claude', STUDY_ID])).toThrow('Study is switched off. Nobody was asked.');

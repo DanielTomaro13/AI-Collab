@@ -185,11 +185,25 @@ describe('an AI that is not linked any more', () => {
     const ask = (content: string) => t.api<ApiErrorEnvelope>(`/api/threads/${id}/runs`, 'POST', { content, routing: 'auto' });
     const wasRemoved = await ask('@study and @claude: what now?');
     expect(wasRemoved.status).toBe(422);
-    expect(wasRemoved.body.error.message).toBe('Study is not linked any more. Nobody was asked.');
+    expect(wasRemoved.body.error).toMatchObject({
+      message: 'Study is not linked any more. Nobody was asked.',
+      actionHint: 'Link it again on your Mac with `npm run ais`, or ask another agent.',
+    });
     const isOff = await ask('@cloud-example what now?');
     expect(isOff.body.error.message).toBe('Cloud Example is switched off. Nobody was asked.');
     expect(t.calls).toEqual([]);
   });
+});
+
+it('that was linked again under its old name is called differently, and the owner reads how', async () => {
+  const t = await bootEngine({ linked: [STUDY] });
+  removeLinked(t.server.repo.db, STUDY_ID);
+  const { short } = addLinked(t.server.repo.db, { ...STUDY, id: 'own:study00002' });
+  const { id } = t.thread();
+  const answer = await t.api<ApiErrorEnvelope>(`/api/threads/${id}/runs`, 'POST', { content: '@study what now?', routing: 'auto' });
+  expect([answer.status, answer.body.error.message]).toEqual([422, 'You removed that Study. The one that is linked now is @study-2. Nobody was asked.']);
+  expect(short).toBe('study-2');
+  expect(t.calls).toEqual([]);
 });
 
 it('answers alone, by its name, in every way that works with one', async () => {

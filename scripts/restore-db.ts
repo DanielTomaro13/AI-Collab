@@ -7,7 +7,7 @@ import { FileChanges } from '../src/server/changes/service.js';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { ConnectionStore } from '../src/server/connections/store.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
-import { backupDatabase, backupTimestamp, ensureBackupsDir } from '../src/server/db/backup.js';
+import { backupDatabase, backupTimestamp, ensureBackupsDir, isDamaged } from '../src/server/db/backup.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import type { LibraryCode } from '../src/shared/library-words.js';
@@ -81,6 +81,18 @@ function assertSqliteFile(filePath: string): void {
   }
 }
 
+const damaged = (sourcePath: string, problem = 'unreadable'): Error =>
+  new Error(`This backup is damaged and was not used: ${sourcePath} (${problem})`);
+
+/** A file that was cut off while it was copied can often not even be opened. */
+function openBackup(copyPath: string, sourcePath: string): DbClient {
+  try {
+    return new DbClient(copyPath, { autoMigrate: false });
+  } catch (err) {
+    throw isDamaged(err) ? damaged(sourcePath, (err as Error).message) : err;
+  }
+}
+
 /** Refuses a damaged file, and one that is no AI-Collab database. Any older version is fine. */
 function assertUsableBackup(client: DbClient, sourcePath: string): void {
   let problem: string | undefined;
@@ -89,9 +101,7 @@ function assertUsableBackup(client: DbClient, sourcePath: string): void {
   } catch (err) {
     problem = err instanceof Error ? err.message : String(err);
   }
-  if (problem !== 'ok') {
-    throw new Error(`This backup is damaged and was not used: ${sourcePath} (${problem ?? 'unreadable'})`);
-  }
+  if (problem !== 'ok') throw damaged(sourcePath, problem);
   const tables = new Set(
     client.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((t) => t.name),
   );
@@ -426,7 +436,7 @@ async function main(): Promise<void> {
     fs.chmodSync(sourceCopy, 0o600);
 
     // Everything that can fail comes before the current database is touched.
-    const sourceClient = new DbClient(sourceCopy, { autoMigrate: false });
+    const sourceClient = openBackup(sourceCopy, sourcePath);
     try {
       assertUsableBackup(sourceClient, sourcePath);
       notes = await endWritingToFolders(config, sourceClient);

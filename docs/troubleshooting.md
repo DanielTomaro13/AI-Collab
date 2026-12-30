@@ -574,7 +574,9 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 - **"The model was not loaded after 10 minutes. Try a smaller one."**, **"There is not enough memory for this model…"** Close other programs, take a smaller model, or fewer pages.
 - **"This is too long for …"** The question alone is longer than it can read at once. Send less, give it more pages, or ask another agent.
 - **"This address does not lead to … any more, so the app stopped."** Another program answers there now, the name leads to another place, or the certificate is not right. Look at it with `npm run ais`. If the address is a new one, enter it there.
-- **"… is not linked any more. Nobody was asked."** Somebody removed it, switched it off, or gave it another name. Choose another agent.
+- **"… is switched off. Nobody was asked."** Switch it on in **Settings → General**, or ask another agent.
+- **"… is not linked any more. Nobody was asked."** Somebody removed it on the Mac. Link it again with `npm run ais`, or ask another agent.
+- **"You removed that … The one that is linked now is @…"** An AI that you link again is a new one, with its own name behind the `@`. The old name stays with the old answers. Write the one that the sentence gives, and take the new one into your teams and tasks.
 - **"… is not linked on this Mac."** The entry comes from a backup of another Mac. Run `npm run ais`, open it, and link it here.
 - **"… may cost money, so it cannot do scheduled tasks."** Only your own computers can do them.
 - **"… does scheduled tasks only if this Mac never leaves your home network."** Its address can belong to somebody else in another network. Use its address in Tailscale. Or say so on the page, under **Name and choice**.
