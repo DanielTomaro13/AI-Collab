@@ -90,7 +90,18 @@ describe('the parts of a workflow', () => {
   });
 });
 
-const entry = { item: { kind: 'role', id: 'editor', title: 'Editor' } } as LibraryEntry;
+const entry: LibraryEntry = {
+  item: {
+    kind: 'role', id: 'editor', title: 'Editor', card: 'Improves your text.', description: '', ask: 'Paste your text…',
+    example: '', sample: '', needs: [], helps: [], prefer: [], text: 'Improve it.',
+  },
+  from: 'app',
+  changed: false,
+  newerOriginal: false,
+  note: '',
+  lastUsedAt: null,
+  updatedAt: null,
+};
 const nothing = () => {};
 
 function draw(element: ReactNode): string {
@@ -189,8 +200,8 @@ describe('what the devices ask the Mac', () => {
   });
 
   it('uses the addresses and the words of the server', async () => {
-    answer(200, { entries: [entry], entry, library: NO_EXTRAS.library, workflow: { id: 'w' }, task: { id: 's' } });
-    expect(await libraryApi.list()).toEqual([entry]);
+    answer(200, { entries: [entry], version: 'v', entry, library: NO_EXTRAS.library, workflow: { id: 'w' }, task: { id: 's' } });
+    expect((await libraryApi.list())?.entries).toEqual([entry]);
     expect(await libraryApi.save('role', 'my own', { note: 'British spelling.', basedOn: 3 })).toEqual(entry);
     await libraryApi.remove('skill', 'brief');
     expect(await libraryApi.choose('t', { role: null })).toEqual(NO_EXTRAS.library);

@@ -1,7 +1,8 @@
 const DRAFT_PREFIX = 'ai_collab_draft_';
 const BRIEF_PREFIX = 'ai_collab_brief_';
 const PLAN_PREFIX = 'ai_collab_plan_';
-const PREFIXES = [DRAFT_PREFIX, BRIEF_PREFIX, PLAN_PREFIX];
+const NOTES_KEY = 'ai_collab_library_notes';
+const PREFIXES = [DRAFT_PREFIX, BRIEF_PREFIX, PLAN_PREFIX, NOTES_KEY];
 
 /** Text that was written but not sent or saved yet. It stays on this device until then. */
 function read(key: string): string | null {
@@ -45,6 +46,15 @@ export function readPlanChanges(runId: string): string | null {
 
 export function writePlanChanges(runId: string, value: string | null): void {
   write(`${PLAN_PREFIX}${runId}`, value);
+}
+
+/** The lines that the owner added to things of the library and that the Mac does not have yet, as JSON. */
+export function readUnsavedNotes(): string | null {
+  return read(NOTES_KEY);
+}
+
+export function writeUnsavedNotes(value: string | null): void {
+  write(NOTES_KEY, value);
 }
 
 export function clearAllDrafts(): void {
