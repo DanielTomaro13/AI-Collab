@@ -76,6 +76,7 @@ async function newTask(page: Page, name: string, question: string): Promise<void
 
 test('is chosen in the sheet, and a device is set up on the way without losing anything', async () => {
   const { page, key } = phone;
+  await page.setViewportSize({ width: 360, height: 640 });
   await newTask(page, 'Learn a little', `What is new? ${createPage('Lesson')}`);
   await expect(places(page).getByRole('switch')).toHaveCount(3);
   await expect(places(page).getByRole('switch', { name: 'Diary' })).toBeDisabled();
@@ -94,9 +95,14 @@ test('is chosen in the sheet, and a device is set up on the way without losing a
   await expect(sheet(page).getByRole('textbox').first()).toHaveValue(/What is new\?/);
   await press(sheet(page), 'Switch it on').click();
 
+  // As low as with the keyboard for the number.
+  await page.setViewportSize({ width: 360, height: 420 });
+  await step(page).evaluate((body) => body.scrollTo(0, body.scrollHeight));
   await step(page).locator('.saying-yes input').fill(mac.code());
   await press(step(page), /^Set up/).click();
   await expect(step(page)).toContainText('You say yes with');
+  await expect(step(page).getByRole('heading', { name: 'Is this all right without you?' })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 360, height: 640 });
   expect(await key.ids()).toHaveLength(1);
 
   // Turning away from the question of the device switches nothing on.
@@ -108,6 +114,7 @@ test('is chosen in the sheet, and a device is set up on the way without losing a
   await press(sheet(page), 'Yes, switch it on').click();
   await expect(toast(page, /^On\. The first one comes/)).toBeVisible();
   expect(await tasks(page)).toMatchObject([{ state: 'on', task: { title: 'Learn a little', connections: [expect.any(String)] } }]);
+  await page.setViewportSize({ width: 390, height: 844 });
 });
 
 /** Runs the task of this conversation now, and waits for its result. */

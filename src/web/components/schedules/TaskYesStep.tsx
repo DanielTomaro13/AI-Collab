@@ -33,7 +33,8 @@ export function TaskYesStep({ title, yes, label, isTry, problem, saving, credent
   const [isEarly, setIsEarly] = useState(true);
   const canSay = yes.challenge !== null;
   useEffect(() => {
-    headingRef.current?.focus({ preventScroll: true });
+    // After the device was set up further down, everything is in view again from its beginning.
+    headingRef.current?.focus();
     setIsEarly(true);
     const timer = window.setTimeout(() => setIsEarly(false), TOO_SOON_MS);
     return () => window.clearTimeout(timer);
