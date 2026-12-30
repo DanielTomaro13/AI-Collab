@@ -46,6 +46,16 @@ describe('the way of Ollama', () => {
     expect(server.questions()).toEqual([]);
   });
 
+  it('knows two words that cannot stand together, which a program that imitates it does not', async () => {
+    const show = async () => {
+      const res = await ask('/api/show', { model: 'x:cloud:local' });
+      return [res.status, await res.json()];
+    };
+    expect(await show()).toEqual([400, { error: 'use either :local or :cloud, not both: "x:cloud:local"' }]);
+    server.habit = 'imitates';
+    expect(await show()).toEqual([404, { error: "model 'x:cloud' not found" }]);
+  });
+
   it('refuses what does not fit, and a model that is not there', async () => {
     server.context = 5;
     const tooLong = await ask('/api/chat', { model: 'small:8b', messages });
@@ -93,6 +103,13 @@ describe('the way of everybody else', () => {
     expect(events.at(-1)).toBe('data: [DONE]');
     expect(JSON.parse(events.at(-2)!.slice(6))).toMatchObject({ choices: [], usage: { prompt_tokens: 6 } });
     expect(events[0]).toContain('"content":null');
+  });
+
+  it('counts a question without answering it, and in its own way', async () => {
+    server.countsTimes = 2;
+    const res = await ask('/v1/chat/completions/input_tokens', { model: 'small:8b', messages });
+    expect(await res.json()).toMatchObject({ input_tokens: 12 });
+    expect(JSON.parse((await asOthers()).at(-2)!.slice(6))).toMatchObject({ usage: { prompt_tokens: 12 } });
   });
 
   it('wants its key, and repeats a wrong one like some services do', async () => {
@@ -148,6 +165,37 @@ describe('its habits', () => {
     expect(await statusOf('busy')).toBe(503);
     expect(await statusOf('refuses-fields')).toBe(200);
     expect(await statusOf('refuses-fields', { reasoning_effort: 'low' })).toBe(400);
+  });
+
+  it('answer to nothing while a model is being loaded, and then to everything', async () => {
+    server.habit = 'still-loads';
+    server.loadMs = 200;
+    const status = async () => (await ask('/v1/chat/completions', { model: 'small:8b', messages })).status;
+    expect([await status(), (await fetch(`${server.url}/v1/models`)).status]).toEqual([503, 503]);
+    await expect.poll(status).toBe(200);
+  });
+
+  it('take the question and hang up, or say what a test wants to hear', async () => {
+    server.refuses = ({ question }) => (question.includes('sea') ? { status: 418, body: { error: 'No.' }, headers: { 'Retry-After': '9' } } : null);
+    const res = await ask('/v1/chat/completions', { model: 'small:8b', messages });
+    expect([res.status, await res.json(), res.headers.get('retry-after')]).toEqual([418, { error: 'No.' }, '9']);
+    server.refuses = null;
+    server.habit = 'hangs-up';
+    await expect(asOthers()).rejects.toThrow();
+  });
+
+  it('leave the connection open behind the last word', async () => {
+    server.habit = 'stays-open';
+    const stop = new AbortController();
+    const body = JSON.stringify({ model: 'small:8b', stream: true, messages });
+    const res = await fetch(`${server.url}/v1/chat/completions`, { method: 'POST', body, signal: stop.signal });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    while (!text.includes('"finish_reason":"stop"')) text += (await reader.read()).value ?? '';
+    expect(text).not.toContain('[DONE]');
+    const more = await Promise.race([reader.read(), new Promise((resolve) => setTimeout(resolve, 100, 'nothing'))]);
+    expect(more).toBe('nothing');
+    stop.abort();
   });
 
   it('notice when the other side goes away', async () => {

@@ -26,6 +26,14 @@ export interface SafeRequest {
   home?: string;
   /** The connection stands: from now on the other side may have read the request. */
   onSent?(): void;
+  /** What the address must not lead to, in place of the rules for services. Then http and a home are fine as well. */
+  refuses?(address: string): boolean;
+  /** Of several addresses behind a name go to those that are allowed, and do not refuse the name because of one. */
+  picks?: true;
+  /** Goes nowhere else, whatever the answer says. */
+  redirects?: 0;
+  /** How long the connection may take. */
+  connectMs?: number;
 }
 
 export interface SafeResponse {
@@ -37,7 +45,7 @@ export interface SafeResponse {
 const withoutBrackets = (host: string): string => host.replace(/^\[|\]$/g, '');
 
 /** One of the addresses of this Mac. The app itself is reached by any of them. */
-function isThisMac(address: string): boolean {
+export function isThisMac(address: string): boolean {
   const mine = new net.BlockList();
   mine.addSubnet('127.0.0.0', 8);
   mine.addSubnet('0.0.0.0', 8);
@@ -55,6 +63,9 @@ export function leadsHere(url: string): boolean {
   return net.isIP(host) ? isThisMac(host) : host === 'localhost' || host.endsWith('.localhost');
 }
 
+export const NOT_ALLOWED = 'This address is not one that the app may go to.';
+export const THE_APP_ITSELF = 'This is an address of AI-Collab itself.';
+
 export const refuse = (why: string): never => {
   throw new ServiceError('refused', why);
 };
@@ -63,15 +74,19 @@ export const refuse = (why: string): never => {
  * What this address must not lead to. Outside the home every private address is closed; inside it the app's own ports.
  * Throws when the address alone already says so.
  */
-function closedAddresses(url: URL, home: string | undefined): (address: string) => boolean {
+function closedAddresses(url: URL, { home, refuses }: Pick<SafeRequest, 'home' | 'refuses'>): (address: string) => boolean {
   const host = withoutBrackets(url.hostname);
   // With a dot at its end the same name would look like another one wherever names are compared.
   if (host.endsWith('.')) refuse('The address must not have a dot behind its name.');
   if (url.username || url.password) refuse('The address has a login in it. Leave it out.');
-  if (home !== undefined && url.origin === new URL(home).origin && /^https?:$/.test(url.protocol)) {
-    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
-    const closed = (address: string): boolean => OWN_PORTS.has(port) && isThisMac(address);
-    if (net.isIP(host) && closed(host)) refuse('This is an address of AI-Collab itself.');
+  const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+  const isTheApp = (address: string): boolean => OWN_PORTS.has(port) && isThisMac(address);
+  const isAllowed = refuses !== undefined || (home !== undefined && url.origin === new URL(home).origin);
+  if (isAllowed && /^https?:$/.test(url.protocol)) {
+    const closed = (address: string): boolean => isTheApp(address) || refuses?.(address) === true;
+    if (net.isIP(host) && isTheApp(host)) refuse(THE_APP_ITSELF);
+    // Node looks nothing up for a number, so it is checked here.
+    if (net.isIP(host) && closed(host)) refuse(NOT_ALLOWED);
     return closed;
   }
   if (url.protocol !== 'https:') refuse('The address has to begin with https://.');
@@ -81,28 +96,34 @@ function closedAddresses(url: URL, home: string | undefined): (address: string) 
 }
 
 /** Throws a `ServiceError` with a sentence for the owner when the app does not go to this address. */
-export function checkAddress(address: string, home?: string): URL {
+export const checkAddress = (address: string, home?: string): URL => checkedUrl(address, { home });
+
+function checkedUrl(address: string, o: Pick<SafeRequest, 'home' | 'refuses'>): URL {
   let url: URL;
   try {
     url = new URL(address);
   } catch {
     return refuse('This is not a complete address.');
   }
-  closedAddresses(url, home);
+  closedAddresses(url, o);
   return url;
 }
 
+/** Whether a server did not prove that the address is its own. */
+export const isUnproven = (error: unknown): boolean =>
+  error instanceof ServiceError && /CERT|SIGNATURE|TLS|SSL/.test(String(error.cause ?? ''));
+
 function unreachable(code = ''): ServiceError {
-  if (code === 'EACCES') return new ServiceError('refused', 'This address is not one that the app may go to.');
-  if (/CERT|SIGNATURE|TLS|SSL/.test(code)) {
-    return new ServiceError('away', 'The service could not prove that the address is its own.');
-  }
-  return new ServiceError('away', 'The service could not be reached.');
+  if (code === 'EACCES') return new ServiceError('refused', NOT_ALLOWED);
+  const error = new ServiceError('away', 'The service could not be reached.');
+  error.cause = code;
+  if (isUnproven(error)) error.message = 'The service could not prove that the address is its own.';
+  return error;
 }
 
 /** One request on a connection of its own, so that nothing is lost on one that the other side has just closed. */
 function once(url: URL, o: SafeRequest): Promise<SafeResponse> {
-  const lookup = checkedLookup(closedAddresses(url, o.home));
+  const lookup = checkedLookup(closedAddresses(url, o), o.picks);
   const secure = url.protocol === 'https:';
   return new Promise((resolve, reject) => {
     const body = o.body === undefined ? null : Buffer.from(o.body);
@@ -118,7 +139,7 @@ function once(url: URL, o: SafeRequest): Promise<SafeResponse> {
         ...(body ? { 'content-length': String(body.length) } : {}),
       },
     });
-    const late = setTimeout(() => request.destroy(), CONNECT_MS);
+    const late = setTimeout(() => request.destroy(), o.connectMs ?? CONNECT_MS);
     request.on('socket', (socket) => socket.once(secure ? 'secureConnect' : 'connect', () => {
       clearTimeout(late);
       try {
@@ -145,20 +166,20 @@ function once(url: URL, o: SafeRequest): Promise<SafeResponse> {
 }
 
 /** Where an answer sends the app on. Only the same service may do that, and only without changing the request. */
-function nextAddress(url: URL, response: SafeResponse, method: string): URL | null {
+function nextAddress(url: URL, response: SafeResponse, { method = 'GET', redirects }: SafeRequest): URL | null {
   const { location } = response.headers;
   if (response.status < 300 || response.status > 399 || !location) return null;
   response.body.destroy();
   const next = URL.canParse(location, url.href) ? new URL(location, url) : null;
   const same = method === 'GET' || response.status === 307 || response.status === 308;
-  if (same && next?.origin === url.origin) return next;
+  if (redirects !== 0 && same && next?.origin === url.origin) return next;
   // Only 307 and 308 say that nothing was done with the request yet.
-  throw new ServiceError(same ? 'refused' : 'lost', 'The service sent the app on to another address. The app does not follow that.');
+  throw new ServiceError(redirects === 0 || same ? 'refused' : 'lost', 'The service sent the app on to another address. The app does not follow that.');
 }
 
 /** Like `fetch`, for addresses that come from outside. Fails with a `ServiceError`; `away` means that nothing was read. */
 export async function safeFetch(address: string, o: SafeRequest): Promise<SafeResponse> {
-  let url = checkAddress(address, o.home);
+  let url = checkedUrl(address, o);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     let response: SafeResponse;
     try {
@@ -167,7 +188,7 @@ export async function safeFetch(address: string, o: SafeRequest): Promise<SafeRe
       // Such as a key with a sign in it that no header can hold.
       throw error instanceof ServiceError ? error : new ServiceError('refused', 'This request cannot be sent.');
     }
-    const next = nextAddress(url, response, o.method ?? 'GET');
+    const next = nextAddress(url, response, o);
     if (!next) return response;
     url = next;
   }

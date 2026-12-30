@@ -1,9 +1,11 @@
 import dns from 'node:dns';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
+import https from 'node:https';
 import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkAddress, MAC_PAGE_PORT, OWN_PORTS, readText, safeFetch } from '../src/server/connections/safe-fetch.js';
+import { checkAddress, isUnproven, MAC_PAGE_PORT, OWN_PORTS, readText, safeFetch } from '../src/server/connections/safe-fetch.js';
 import { checkedLookup, isPrivateAddress } from '../src/server/security/private-address.js';
 
 const signal = new AbortController().signal;
@@ -148,6 +150,58 @@ describe('being sent on', () => {
     seen = [];
     await expect(safeFetch(`${origin}/old`, { signal, home: origin })).rejects.toMatchObject({ kind: 'refused' });
     expect(seen).toHaveLength(4);
+  });
+});
+
+describe('whoever brings rules of his own', () => {
+  const refuses = (address: string) => address !== '127.0.0.1';
+
+  it('goes over http, and only where they allow it, also when no name is looked up', async () => {
+    expect(await readText(await safeFetch(origin, { signal, refuses }))).toBe('hello');
+    const port = new URL(origin).port;
+    for (const other of [`http://127.0.0.2:${port}`, `http://[::1]:${port}`, `https://192.0.2.7:${port}`]) {
+      await expect(safeFetch(other, { signal, refuses }), other).rejects.toMatchObject({ kind: 'refused' });
+    }
+    OWN_PORTS.add(Number(port));
+    await expect(safeFetch(origin, { signal, refuses })).rejects.toMatchObject({ kind: 'refused' });
+    OWN_PORTS.delete(Number(port));
+    expect(seen).toHaveLength(1);
+  });
+
+  it('can pick among the addresses of a name', async () => {
+    resolvesTo('192.0.2.7', '127.0.0.1');
+    const named = origin.replace('127.0.0.1', 'mini.local');
+    await expect(safeFetch(named, { signal, refuses })).rejects.toMatchObject({ kind: 'refused' });
+    expect(await readText(await safeFetch(named, { signal, refuses, picks: true }))).toBe('hello');
+  });
+
+  it('can forbid being sent on at all', async () => {
+    for (const status of [301, 302, 303, 307, 308]) {
+      answer = (_req, res) => void res.writeHead(status, { location: '/new' }).end();
+      const sent = safeFetch(`${origin}/old`, { signal, refuses, redirects: 0, method: 'POST', body: 'x' });
+      await expect(sent, String(status)).rejects.toMatchObject({ kind: 'refused' });
+    }
+    expect(seen.map(({ url }) => url)).toEqual(Array(5).fill('/old'));
+  });
+
+  it('can wait less for the connection, and learns when a server did not prove its name', async () => {
+    const quiet = net.createServer(() => {});
+    await new Promise<void>((resolve) => quiet.listen(0, '127.0.0.1', resolve));
+    const address = `https://127.0.0.1:${(quiet.address() as AddressInfo).port}`;
+    const late = await safeFetch(address, { signal, refuses, connectMs: 50 }).catch((error: unknown) => error);
+    expect(late).toMatchObject({ kind: 'away' });
+    expect(isUnproven(late)).toBe(false);
+    quiet.close();
+    vi.spyOn(https, 'request').mockImplementation((() => {
+      const request = Object.assign(new EventEmitter(), { end: () => {}, destroy: () => {} });
+      const error = Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+      setImmediate(() => request.emit('error', error));
+      return request;
+    }) as unknown as typeof https.request);
+    const wrong = await safeFetch('https://127.0.0.1:1/', { signal, refuses }).catch((error: unknown) => error);
+    expect(isUnproven(wrong)).toBe(true);
+    expect(wrong).toMatchObject({ message: 'The service could not prove that the address is its own.' });
+    expect(late).toMatchObject({ message: 'The service could not be reached.' });
   });
 });
 
