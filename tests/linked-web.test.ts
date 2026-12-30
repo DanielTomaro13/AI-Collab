@@ -210,6 +210,11 @@ describe('who can be asked', () => {
     expect(pickerWords(STUDY_ID, inState(STUDY, state))).toEqual(expect.objectContaining({ isOut: true, long }));
   });
 
+  it('one that was removed is not only switched off', () => {
+    const gone = readProviders({ providers: THE_FOUR, linked: { ais: [], gone: views([STUDY]) } });
+    expect(pickerWords(STUDY_ID, gone)).toEqual({ isOut: true, line: 'Not linked any more', long: 'Study is not linked any more.' });
+  });
+
   it('beside a name stands where it is or that it costs money, and that it cannot search the web', () => {
     const providers = mac(views([STUDY, GARAGE, CLOUD]));
     expect(pickerWords(STUDY_ID, providers)!.line).toBe('this Mac');

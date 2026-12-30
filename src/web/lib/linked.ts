@@ -123,7 +123,7 @@ export function pickerWords(id: ProviderId, providers: readonly ProviderHealth[]
   const { linked: view } = health;
   if (reason || !view) {
     const long = `${describeNotReady({ agent: id, ...(reason ?? { why: 'gone' }) })}.`;
-    return { line: getProviderChipBadge(health).badgeText ?? 'Not linked any more', long, isOut: true };
+    return { line: (view && getProviderChipBadge(health).badgeText) ?? 'Not linked any more', long, isOut: true };
   }
   const place = isCompany(view) ? (isFree(view) ? 'costs nothing' : 'costs money') : shortWhere(view);
   const isAway = view.state === 'away';
