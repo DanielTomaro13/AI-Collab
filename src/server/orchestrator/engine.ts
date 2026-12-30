@@ -478,14 +478,11 @@ interface RetryContext {
 }
 
 interface RelayPausedState {
-  runId: string;
-  threadId: string;
   failedStepIndex: number; // 0-based index into relayConfig
   relayConfig: RelayStepConfig[];
   completedSteps: FinishedRelayStep[];
   skippedSteps: SkippedRelayStepInfo[];
   triggerPrompt: string;
-  quality: QualityTier;
 }
 
 interface AgentStreamOutcome<TVerdict = unknown> {
@@ -827,7 +824,6 @@ export class OrchestrationEngine {
 
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
   private readonly pendingNextRoundSteersByRun = new Map<string, PendingSteer[]>();
-  private readonly pausedRelays = new Map<string, RelayPausedState>();
   readonly titles: ThreadTitles;
   private readonly backgroundControllers = new Set<AbortController>();
   private readonly backgroundTasks = new Map<Promise<void>, BackgroundWork>();
@@ -934,7 +930,7 @@ export class OrchestrationEngine {
     // or spend classifier tokens while another run already holds the lock.
     const activeBeforeRoute = this.repo.getActiveRun(opts.threadId);
     if (activeBeforeRoute) {
-      throw new RunConflictError(activeBeforeRoute.id);
+      throw new RunConflictError(activeBeforeRoute);
     }
     const access = this.snapshotAccess(thread.id, PROVIDER_IDS, opts.access);
     this.assertFolderFree(thread.id, access);
@@ -1144,7 +1140,7 @@ export class OrchestrationEngine {
       // Check active run lock before creating user message so 409 leaves zero dangling messages
       const activeRun = this.repo.getActiveRun(opts.threadId);
       if (activeRun) {
-        throw new RunConflictError(activeRun.id);
+        throw new RunConflictError(activeRun);
       }
 
       const createdRun = this.repo.createRun({
@@ -1159,6 +1155,8 @@ export class OrchestrationEngine {
         configSnapshot: {
           councilConfig,
           relayConfig,
+          // Only a relay goes on later with what it was started with.
+          ...(opts.noAutoApi && mode === 'relay' ? { noAutoApi: true } : {}),
           promptBundleHash: PROMPT_BUNDLE_HASH,
           access: this.snapshotAccess(opts.threadId, selectedAgents, opts.access),
           routing: routeDecision,
@@ -1342,7 +1340,6 @@ export class OrchestrationEngine {
       existing.status === 'running' ||
       existing.status === 'queued'
     ) {
-      this.pausedRelays.delete(runId);
       const updated = this.repo.updateRunStatus(runId, 'aborted', {
         errorCode: ERROR_CODES.RUN_ABORTED,
         errorMessage: reason,
@@ -1620,7 +1617,7 @@ export class OrchestrationEngine {
 
     const active = this.repo.getActiveRun(run.threadId);
     if (active) {
-      throw new RunConflictError(active.id);
+      throw new RunConflictError(active);
     }
     this.assertDailyBudget([existing.agentId], this.attachmentsOf(run) !== undefined, opts?.forceApiFallback);
     this.assertFolderFree(run.threadId, run.configSnapshot.access as RunAccessSnapshot | undefined);
@@ -1772,7 +1769,7 @@ export class OrchestrationEngine {
 
     const active = this.repo.getActiveRun(run.threadId);
     if (active) {
-      throw new RunConflictError(active.id);
+      throw new RunConflictError(active);
     }
     this.assertDailyBudget([agentId], this.attachmentsOf(run) !== undefined);
 
@@ -1790,7 +1787,7 @@ export class OrchestrationEngine {
     this.assertThreadOpen(thread.id);
     const startedMeanwhile = this.repo.getActiveRun(run.threadId);
     if (startedMeanwhile) {
-      throw new RunConflictError(startedMeanwhile.id);
+      throw new RunConflictError(startedMeanwhile);
     }
 
     const releaseLock = this.holdBackgroundTurnLock(this.repo.getRun(run.id) ?? run);
@@ -1939,7 +1936,7 @@ export class OrchestrationEngine {
 
     const active = this.repo.getActiveRun(sourceRun.threadId);
     if (active) {
-      throw new RunConflictError(active.id);
+      throw new RunConflictError(active);
     }
     this.assertDailyBudget(sourceRun.selectedAgents, this.attachmentsOf(sourceRun) !== undefined);
 
@@ -2023,7 +2020,7 @@ export class OrchestrationEngine {
 
     const active = this.repo.getActiveRun(run.threadId);
     if (active) {
-      throw new RunConflictError(active.id);
+      throw new RunConflictError(active);
     }
     this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
 
@@ -2148,7 +2145,7 @@ export class OrchestrationEngine {
 
     const active = this.repo.getActiveRun(run.threadId);
     if (active) {
-      throw new RunConflictError(active.id);
+      throw new RunConflictError(active);
     }
     this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
 
@@ -2242,7 +2239,7 @@ export class OrchestrationEngine {
 
     const active = this.repo.getActiveRun(run.threadId);
     if (active && active.id !== run.id) {
-      throw new RunConflictError(active.id);
+      throw new RunConflictError(active);
     }
     this.assertDailyBudget(run.selectedAgents, this.attachmentsOf(run) !== undefined);
 
@@ -2255,8 +2252,7 @@ export class OrchestrationEngine {
       });
     }
 
-    const pausedState = paused ? this.reconstructPausedRelayState(run) : this.endedRelayState(run);
-    this.pausedRelays.delete(runId);
+    const pausedState = this.relayStateOf(run);
 
     const updated = this.repo.updateRunStatus(run.id, 'running', {
       finishedAt: null,
@@ -2274,6 +2270,7 @@ export class OrchestrationEngine {
         action === 'retry'
           ? (pausedState.relayConfig[pausedState.failedStepIndex]?.agentId ?? null)
           : null,
+      noAutoApi: run.configSnapshot.noAutoApi === true,
     });
     handle.pendingRelaySteers.push(...this.takePersistedNextRoundSteers(run.id, handle));
 
@@ -5473,7 +5470,7 @@ export class OrchestrationEngine {
 
     const active = this.repo.getActiveRun(source.threadId);
     if (active) {
-      throw new RunConflictError(active.id);
+      throw new RunConflictError(active);
     }
 
     const trigger = source.triggerMsgId ? this.repo.getMessage(source.triggerMsgId) : undefined;
@@ -5677,17 +5674,6 @@ export class OrchestrationEngine {
         }
 
         // Step k (k > 1) failure -> transition to `paused_on_error` for explicit Retry or Skip!
-        this.pausedRelays.set(handle.runId, {
-          runId: handle.runId,
-          threadId: handle.threadId,
-          failedStepIndex: i,
-          relayConfig: [...steps],
-          completedSteps: [...completedSteps],
-          skippedSteps: [...skippedSteps],
-          triggerPrompt: handle.triggerPrompt,
-          quality: handle.quality,
-        });
-
         if (handle.copy.isOpen) await handle.copy.end();
         handle.settled = true;
         this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
@@ -5814,8 +5800,11 @@ export class OrchestrationEngine {
     );
   }
 
-  /** Where a relay that ended early goes on. Steps that the user left out stay left out. */
-  private endedRelayState(run: RunRecord): RelayPausedState {
+  /**
+   * Where a relay goes on that waits after a failed step or ended early. Read from what is stored, so
+   * a restart in between changes nothing. Steps that the user left out stay left out.
+   */
+  private relayStateOf(run: RunRecord): RelayPausedState {
     const { steps, completedSteps } = this.loadRelaySteps(run);
     const next = Math.min(
       steps.length,
@@ -5823,62 +5812,14 @@ export class OrchestrationEngine {
     );
     const before = completedSteps.filter((step) => step.stepIndex < next);
     return {
-      ...this.reconstructPausedRelayState(run),
       failedStepIndex: next - 1,
+      relayConfig: steps,
       completedSteps: before,
       skippedSteps: steps
         .slice(0, next - 1)
         .map(({ role, agentId }, i) => ({ stepIndex: i + 1, role, agentId }))
         .filter((step) => !before.some((done) => done.stepIndex === step.stepIndex)),
-    };
-  }
-
-  private reconstructPausedRelayState(run: RunRecord): RelayPausedState {
-    const cached = this.pausedRelays.get(run.id);
-    if (cached) return cached;
-
-    const snapRelay = Array.isArray(run.configSnapshot.relayConfig)
-      ? (run.configSnapshot.relayConfig as RelayStepConfig[])
-      : defaultRelayStepsForAgents(run.selectedAgents);
-    const msgs = this.repo.listMessagesByRun(run.id);
-    const completedSteps: RelayPausedState['completedSteps'] = [];
-
-    for (let idx = 0; idx < snapRelay.length; idx++) {
-      const step = snapRelay[idx]!;
-      const matching = msgs.find(
-        (m) =>
-          m.role === 'assistant' &&
-          m.kind === 'relay_step' &&
-          m.status === 'completed' &&
-          m.agentId === step.agentId &&
-          m.stepRoleLabel === step.role,
-      );
-      if (matching) {
-        completedSteps.push({
-          stepIndex: idx + 1,
-          agentId: step.agentId,
-          role: step.role,
-          content: matching.content,
-          citations: matching.citations,
-        });
-      }
-    }
-
-    const failedStepIndex = Math.max(
-      0,
-      Math.min(snapRelay.length - 1, (run.currentRound || completedSteps.length + 1) - 1),
-    );
-    const triggerMsg = run.triggerMsgId ? this.repo.getMessage(run.triggerMsgId) : undefined;
-
-    return {
-      runId: run.id,
-      threadId: run.threadId,
-      failedStepIndex,
-      relayConfig: snapRelay,
-      completedSteps,
-      skippedSteps: [],
-      triggerPrompt: triggerMsg?.content ?? '',
-      quality: run.quality,
+      triggerPrompt: this.questionOf(run.id),
     };
   }
 
@@ -7341,22 +7282,17 @@ export class OrchestrationEngine {
     indexOf: (message: MessageRecord) => number;
     completedSteps: FinishedRelayStep[];
   } {
-    const steps = this.reconstructPausedRelayState(run).relayConfig;
-    const stepOfRound = new Map<string, number>();
-    for (const { type, payload } of this.repo.listEventsForRun(run.id)) {
-      const roundId = (payload.round as RunRoundRecord | undefined)?.id;
-      if (type === 'round.started' && roundId && typeof payload.stepIndex === 'number') {
-        stepOfRound.set(roundId, payload.stepIndex - 1);
-      }
-    }
-    const indexOf = (m: MessageRecord) =>
-      stepOfRound.get(m.roundId ?? '') ??
-      steps.findIndex((step) => step.agentId === m.agentId && step.role === m.stepRoleLabel);
+    const steps = Array.isArray(run.configSnapshot.relayConfig)
+      ? (run.configSnapshot.relayConfig as RelayStepConfig[])
+      : defaultRelayStepsForAgents(run.selectedAgents);
+    const messages = this.repo.listMessagesByRun(run.id).filter((m) => m.kind === 'relay_step');
+    const stepOfRound = this.stepsOfRounds(run, steps, messages);
+    const indexOf = (m: MessageRecord) => stepOfRound.get(m.roundId ?? '') ?? -1;
     const finished = new Map<number, FinishedRelayStep>();
-    for (const m of this.repo.listMessagesByRun(run.id)) {
-      const step = m.kind === 'relay_step' && m.status === 'completed' && steps[indexOf(m)];
+    for (const m of messages) {
+      const step = m.status === 'completed' && steps[indexOf(m)];
       if (!step) continue;
-      const stepIndex = steps.indexOf(step) + 1;
+      const stepIndex = indexOf(m) + 1;
       const { agentId, role } = step;
       finished.set(stepIndex, { stepIndex, agentId, role, content: m.content, citations: m.citations });
     }
@@ -7365,6 +7301,35 @@ export class OrchestrationEngine {
       indexOf,
       completedSteps: [...finished.values()].sort((a, b) => a.stepIndex - b.stepIndex),
     };
+  }
+
+  /**
+   * Which step each round of a relay worked on, counted from 0. The events say it, but they are only
+   * kept for some days. After that the order decides, because two steps can have the same agent and
+   * the same name.
+   */
+  private stepsOfRounds(
+    run: RunRecord,
+    steps: readonly RelayStepConfig[],
+    messages: readonly MessageRecord[],
+  ): Map<string, number> {
+    const known = new Map<string, number>();
+    for (const { type, payload } of this.repo.listEventsForRun(run.id)) {
+      const roundId = (payload.round as RunRoundRecord | undefined)?.id;
+      if (type === 'round.started' && roundId && typeof payload.stepIndex === 'number') {
+        known.set(roundId, payload.stepIndex - 1);
+      }
+    }
+    let done = -1;
+    for (const { id, status } of this.repo.listRounds(run.id)) {
+      const message = messages.find((m) => m.roundId === id);
+      const index =
+        known.get(id) ??
+        steps.findIndex((s, i) => i > done && s.agentId === message?.agentId && s.role === message.stepRoleLabel);
+      known.set(id, index);
+      if (status === 'completed') done = index;
+    }
+    return known;
   }
 
   private retryRefused(message: string): AppError {

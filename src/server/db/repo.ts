@@ -48,15 +48,18 @@ import { readThreadTeam } from './saved-teams.js';
 export class RunConflictError extends AppError {
   readonly activeRunId: string;
 
-  constructor(activeRunId: string, message = 'The agents are still working in this conversation.') {
+  constructor(active: { id: string; status: string }) {
     super({
       code: ERROR_CODES.RUN_CONFLICT,
-      message,
+      message:
+        active.status === 'paused_on_error'
+          ? 'A relay waits for you in this conversation. Retry its step, leave the step out, or stop it.'
+          : 'The agents are still working in this conversation.',
       status: 409,
       retryable: false,
     });
     this.name = 'RunConflictError';
-    this.activeRunId = activeRunId;
+    this.activeRunId = active.id;
   }
 }
 
@@ -1229,7 +1232,7 @@ export class Repository {
           input.threadId,
         );
         if (active) {
-          throw new RunConflictError(active.id);
+          throw new RunConflictError(active);
         }
       }
 
