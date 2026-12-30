@@ -218,6 +218,46 @@ describe('a task whose device or conversation is gone', () => {
     expect(mac.view('task-phone')).toMatchObject({ state: 'on', nextDueAt: expect.any(Number) });
   });
 
+  it.each(['archived', 'deleted'])('stays paused when its conversation was %s before its device is connected again', async (how) => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    mac.scheduler.save('task-phone', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'phone', label: 'Phone' });
+    await mac.sleep(30 * DAY);
+    const threadId = mac.view('task-phone').threadId!;
+    if (how === 'archived') mac.repo.archiveThread(threadId, true);
+    else mac.repo.deleteThread(threadId);
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(mac.view('task-phone')).toMatchObject({ state: 'paused', why: 'conversation_gone', nextDueAt: null });
+    expect(mac.repo.listThreads()).toEqual([]);
+    expect(mac.scheduler.overview().news).toMatchObject([{ taskId: 'task-phone', state: 'paused', why: 'conversation_gone' }]);
+  });
+
+  it('leaves no more tasks on than there can be when its device is connected again', async () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    mac.scheduler.save('task-phone', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'phone', label: 'Phone' });
+    await mac.sleep(30 * DAY);
+    for (let i = 0; i < 10; i++) mac.add({ title: `Another ${i}` });
+    mac.scheduler.pauseAll();
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    mac.scheduler.goOnWithAll();
+    expect(mac.scheduler.overview().tasks.filter(({ state }) => state === 'on')).toHaveLength(10);
+    expect(mac.view('task-phone')).toMatchObject({ state: 'paused', why: 'device_signed_out' });
+  });
+
+  it('never keeps the owner from connecting a device, also when something is wrong with a task', () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    mac.scheduler.save('task-phone', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'phone', label: 'Phone' });
+    mac.db.run(`UPDATE scheduled_tasks SET next_due_at = 1, task_json = json_set(task_json, '$.zone', 'Not/AZone')`);
+    expect(() => mac.scheduler.check()).toThrow();
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(mac.warnings).toEqual([expect.stringContaining('schedule_problem')]);
+  });
+
   it('stays on when only the device that asked for one time is signed out', async () => {
     const mac = new FakeMac();
     session(mac, 'tablet');

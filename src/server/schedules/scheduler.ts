@@ -170,16 +170,23 @@ export class Scheduler implements Schedules {
   }
 
   signedInAgain(before: string, device: AskingDevice): void {
-    if (this.stopTimer) this.check();
-    for (const { id, state, why, onSessionId } of this.store.tasks()) {
-      const isPausedForIt = state === 'paused' && why === ('device_signed_out' satisfies LibraryCode);
-      if (onSessionId !== before || (state !== 'on' && !isPausedForIt)) continue;
-      try {
-        this.act(id, () => this.owner.goOnFor(id, device));
-      } catch (err) {
-        // It stays paused, and says why once the owner switches it on.
-        this.log(err);
+    this.tryTo(() => {
+      if (this.stopTimer) this.check();
+      for (const { id, state, why, onSessionId } of this.store.tasks()) {
+        const isPausedForIt = state === 'paused' && why === ('device_signed_out' satisfies LibraryCode);
+        if (onSessionId !== before || (state !== 'on' && !isPausedForIt)) continue;
+        // One that cannot go on stays paused, and says why once the owner switches it on.
+        this.tryTo(() => this.act(id, () => this.owner.goOnFor(id, device)));
       }
+    });
+  }
+
+  /** The device is signed in, whatever is wrong with a task. */
+  private tryTo(act: () => void): void {
+    try {
+      act();
+    } catch (err) {
+      this.log(err);
     }
   }
 
