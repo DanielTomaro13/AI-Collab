@@ -19,6 +19,7 @@ beforeEach(async () => {
   t = await bootConnected();
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await closeAll();
   await t.service.close();
 });
@@ -357,6 +358,92 @@ describe('more of a run that is over', () => {
     await t.finish(run.id);
     const agents = t.of('direct').map(({ agent }) => agent);
     if (t.of('direct')[0]!.req.gateway) expect(new Set(agents)).toEqual(new Set(['claude', 'grok']));
+  });
+});
+
+describe('a step whose end cannot be written down', () => {
+  /** From now on no step can end, as on a full disk. `times`: so often, and then there is room again. */
+  function fillDisk(times = Infinity): () => void {
+    const { db } = t.server;
+    db.exec(`CREATE TEMP TRIGGER disk_is_full BEFORE UPDATE OF state ON tool_calls WHEN NEW.state NOT IN ('waiting', 'allowed', 'running')
+      BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    const makeRoom = () => db.exec('DROP TRIGGER IF EXISTS disk_is_full');
+    let failed = 0;
+    vi.spyOn(t.server.logger, 'info').mockImplementation((event) => {
+      if (event === 'connection_call_not_noted' && (failed += 1) === times) makeRoom();
+    });
+    return makeRoom;
+  }
+  const steps = (thread: string) => t.store.callsOf(thread).map(({ state, reason }) => [state, reason]);
+  const begin = (thread: string, tool = `notes_create_page {"title":"Plan"}`) => t.start(thread, 'parallel', { selectedAgents: ['claude'], content: `[[tool ${tool}]]` });
+
+  it('ends with its run, and a change that may be done is never sent again by itself', async () => {
+    const thread = t.threadWith(t.connect({ rules: 'free' }));
+    fillDisk(1);
+    const run = await begin(thread);
+    expect((await t.finish(run.id)).status).toBe('completed');
+    expect(steps(thread)).toEqual([['unknown', 'lost']]);
+    expect(t.store.callsOf(thread)[0]!.endedAt).toEqual(expect.any(Number));
+    expect(t.service.calls).toHaveLength(1);
+
+    const next = await begin(thread);
+    const question = await t.question(thread);
+    expect(question.askedBecause).toBe('again');
+    await t.no(question);
+    await t.finish(next.id);
+    expect(t.service.calls).toHaveLength(1);
+  });
+
+  it('ends with its run when it only looked something up', async () => {
+    const thread = t.threadWith(t.connect({ rules: 'free' }));
+    fillDisk(1);
+    await t.finish((await begin(thread, 'notes_search {"query":"offsite"}')).id);
+    expect(steps(thread)).toEqual([['failed', 'lost']]);
+  });
+
+  it('waits for nobody any more once its run is stopped, and the devices hear of it', async () => {
+    const thread = t.threadWith(t.connect({ rules: FREE }));
+    const run = await begin(thread);
+    await t.question(thread);
+    const told: object[] = [];
+    t.server.eventBus.subscribe(thread, 0, ({ type, payload }) => void (type === 'tools.updated' && told.push(payload)));
+    fillDisk(1);
+    await t.server.engine.stopRun(run.id);
+    expect(steps(thread)).toEqual([['stopped', null]]);
+    expect(t.store.waiting()).toEqual([]);
+    await expect.poll(() => told.at(-1)).toMatchObject({ waiting: 0 });
+    expect(t.service.calls).toEqual([]);
+  });
+
+  it('ends with an answer that was tried again, and with a relay that pauses', async () => {
+    const thread = t.threadWith(t.connect({ rules: 'free' }));
+    const run = await begin(thread, 'notes_search {"query":"offsite"}');
+    await t.finish(run.id);
+    fillDisk(1);
+    await t.retry(t.messages(run.id, 'reply')[0]!.id);
+    expect(steps(thread)).toEqual([['done', null], ['failed', 'lost']]);
+
+    vi.restoreAllMocks();
+    t.h.before = async ({ agent, req }) => {
+      if (agent !== 'claude') return;
+      fillDisk(1);
+      await useTool(req, 'notes_create_page', { title: 'Plan' });
+    };
+    t.h.fail = ({ agent }) => agent === 'claude';
+    const relay = await t.start(thread, 'relay');
+    expect((await t.finish(relay.id)).status).toBe('paused_on_error');
+    expect(steps(thread).at(-1)).toEqual(['unknown', 'lost']);
+  });
+
+  it('keeps no run from ending, and ends at the next occasion', async () => {
+    const thread = t.threadWith(t.connect({ rules: 'free' }));
+    const makeRoom = fillDisk();
+    const run = await begin(thread);
+    expect((await t.finish(run.id)).status).toBe('completed');
+    expect(steps(thread)).toEqual([['running', null]]);
+    makeRoom();
+    await t.server.engine.stopRun(run.id);
+    expect(steps(thread)).toEqual([['unknown', 'lost']]);
   });
 });
 

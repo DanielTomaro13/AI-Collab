@@ -646,6 +646,62 @@ describe('a task that runs while nobody is there', () => {
     expect(t.service.calls).toEqual([]);
   });
 
+  it.each<[string, (w: World & { id: string; threadId: string }) => unknown, object]>([
+    ['is switched off', (w) => t.store.lower(w.id, { isOn: false }), { name: 'Notes', why: 'off' }],
+    ['is switched off in its conversation', (w) => t.store.switchOff(w.threadId, w.id), { name: 'Notes', why: 'off_here' }],
+    ['needs a sign-in', (w) => t.store.setProblem(w.id, 'sign_in'), { name: 'Notes', why: 'sign_in' }],
+    ['asks for everything', (w) => ['search', 'fetch'].forEach((name) => ruleFor(w.id, name, 'ask')), { name: 'Notes', why: 'asks' }],
+    ['is not for its agent', (w) => t.store.lower(w.id, { withoutAgents: ['claude'] }), { name: 'Notes', why: 'no_agent' }],
+    ['is removed', (w) => t.widen.remove(w.id), { name: null, why: 'gone' }],
+  ])('says already before its next time that a connection %s, and names it once it is paused', async (_how, change, lack) => {
+    const w = await taskThat('[[tool notes_search {"query":"offsite"}]]');
+    expect(await w.view()).not.toHaveProperty('lacks');
+    change(w);
+    expect(await w.view()).toMatchObject({ state: 'on', lacks: [lack] });
+    const paused = await w.runs('missed');
+    expect(paused).toMatchObject({ state: 'paused', why: 'not_allowed', about: { need: 'connection', lacks: [lack] } });
+    expect(paused).not.toHaveProperty('lacks');
+  });
+
+  it('names only those of its connections that it cannot use', async () => {
+    const w = await boot();
+    const [notes, tracker, mail] = [t.connect({ rules: FREE_LOOK }), t.connect({ name: 'Tracker', rules: FREE_LOOK }), t.connect({ name: 'Mail', rules: FREE_LOOK })];
+    const ids = [notes.id, tracker.id, mail.id].sort();
+    await w.switchOn(w.save(ids));
+    t.store.lower(notes.id, { isOn: false });
+    t.store.setProblem(tracker.id, 'sign_in');
+    const { lacks } = await w.view();
+    expect(lacks).toHaveLength(2);
+    expect(lacks).toEqual(expect.arrayContaining([{ name: 'Notes', why: 'off' }, { name: 'Tracker', why: 'sign_in' }]));
+    await w.phone.ask('/api/schedules/pause', 'POST');
+    expect(await w.view()).toMatchObject({ state: 'paused', why: 'paused_by_you' });
+    expect(await w.view()).not.toHaveProperty('lacks');
+  });
+
+  it('says nothing about its connections when nobody can do it for another reason', async () => {
+    const w = await taskThat('Look');
+    vi.spyOn(t.server.adapters, 'getConfiguredTransport').mockReturnValue('api');
+    expect(await w.view()).toMatchObject({ state: 'on' });
+    expect(await w.view()).not.toHaveProperty('lacks');
+  });
+
+  it('tells the devices that show it when one of its connections is switched off or on again', async () => {
+    const w = await taskThat('Look');
+    const told: string[] = [];
+    t.server.eventBus.subscribe(w.threadId, t.server.repo.getLatestSeq(w.threadId), ({ type }) => void told.push(type));
+    const after = async (act: Promise<{ status: number }>, count: number) => {
+      expect((await act).status).toBe(200);
+      await expect.poll(() => told.filter((type) => type === 'schedule.updated')).toHaveLength(count);
+    };
+    const other = t.connect({ name: 'Other', rules: FREE_LOOK });
+    await after(w.phone.ask(`/api/connections/${other.id}`, 'PATCH', { isOn: false }), 0);
+    await after(w.phone.ask(`/api/threads/${w.threadId}/connections/${w.id}`, 'DELETE'), 1);
+    expect(await w.view()).toHaveProperty('lacks');
+    await after(w.phone.use(w.threadId, w.id), 2);
+    expect(await w.view()).not.toHaveProperty('lacks');
+    await after(w.phone.ask(`/api/connections/${w.id}`, 'PATCH', { isOn: false }), 3);
+  });
+
   it('waits for the versions of the programs before it says that nobody can use its connection', async () => {
     const w = await taskThat('Look');
     const { adapters } = t.server;

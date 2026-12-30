@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from 'react';
+import { sayTasksPause } from '../../../shared/connection-words.js';
 import { isToolOn, type ConnectionsOverview, type ConnectionView, type LowerBody, type ToolRule, type ToolView } from '../../../shared/connections.js';
+import type { ScheduleView } from '../../../shared/schedules.js';
 import { agentName, nameAgents } from '../../../shared/wording.js';
 import { CONNECT_COMMAND, describeNews, describeState, describeTools } from '../../lib/connections.js';
 import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
@@ -14,11 +16,15 @@ import { SetUpYes } from './SetUpYes.js';
 
 interface ConnectionsPaneProps {
   connections: ConnectionsState;
+  /** The scheduled tasks, as far as they are known here. */
+  tasks?: readonly ScheduleView[];
   onToast: (msg: string) => void;
+  /** Less is allowed now, which may keep a task from running. */
+  onLowered?: () => void;
 }
 
 /** The tab "Connections" of the library: what is connected, what it may do, and how this device says yes. */
-export function ConnectionsPane({ connections, onToast }: ConnectionsPaneProps) {
+export function ConnectionsPane({ connections, tasks = [], onToast, onLowered }: ConnectionsPaneProps) {
   const { overview, failed, refresh, lower, setUp } = connections;
   const [open, setOpen] = useState<string | null>(null);
   /** Without it nothing can be switched on, so it comes first, and stays there to say that it worked. */
@@ -55,9 +61,10 @@ export function ConnectionsPane({ connections, onToast }: ConnectionsPaneProps) 
               <Connection
                 key={one.id}
                 connection={one}
+                tasksPause={sayTasksPause(tasks, one.id)}
                 isOpen={open === one.id}
                 onToggle={() => setOpen(open === one.id ? null : one.id)}
-                onLower={(change) => void lower(one.id, change).then((problem) => problem && onToast(problem))}
+                onLower={(change) => void lower(one.id, change).then((problem) => (problem ? onToast(problem) : onLowered?.()))}
               />
             ))}
           </ul>
@@ -85,12 +92,14 @@ function Beginning() {
 
 interface ConnectionProps {
   connection: ConnectionView;
+  /** What becomes of the scheduled tasks when it is switched off. Empty: nothing. */
+  tasksPause: string;
   isOpen: boolean;
   onToggle: () => void;
   onLower: (change: LowerBody) => void;
 }
 
-function Connection({ connection, isOpen, onToggle, onLower }: ConnectionProps) {
+function Connection({ connection, tasksPause, isOpen, onToggle, onLower }: ConnectionProps) {
   const id = useId();
   const [switchingOff, setSwitchingOff] = useState(false);
   const { name, agents, tools, isOn } = connection;
@@ -140,7 +149,7 @@ function Connection({ connection, isOpen, onToggle, onLower }: ConnectionProps) 
                   onLower({ isOn: false });
                 }}
               >
-                Agents stop using {name} now, in every conversation. To switch it on again, use your Mac.
+                Agents stop using {name} now, in every conversation. {tasksPause && `${tasksPause} `}To switch it on again, use your Mac.
               </SecondTap>
             ) : (
               <button type="button" className="btn-secondary" onClick={() => setSwitchingOff(true)}>

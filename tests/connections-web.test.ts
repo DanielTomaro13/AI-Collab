@@ -5,8 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnswerResult, CallReason, ConnectionsOverview, ConnectionView, ToolCallView, ToolView } from '../src/shared/connections.js';
 import type { ToolActivity } from '../src/shared/access.js';
+import type { ScheduleView } from '../src/shared/schedules.js';
 import type { MessageRecord, RunRecord, ThreadSummary } from '../src/shared/types.js';
 import type { WorkflowViewStep } from '../src/shared/workflows.js';
+import { waitedMs } from '../src/shared/workload.js';
 import { newsInWords } from '../src/server/connections/words.js';
 import { sayAlways } from '../src/shared/connection-words.js';
 import { ConnectionsPane } from '../src/web/components/connections/ConnectionsPane.js';
@@ -20,8 +22,9 @@ import { describeChoices, describeLatestActivity, NEW_CONVERSATION } from '../sr
 import { ApiClientError } from '../src/web/lib/api.js';
 import { connectionsApi } from '../src/web/lib/api-connections.js';
 import { blockOf, describeAlways, describeAsking, describeNews, describeState, describeTooMany, describeTools, describeUnable, describeWithout } from '../src/web/lib/connections.js';
-import { describeCall, outcomeOf, reasonOf, signsOfCalls, waitedMs, warningsOf, withWaiting } from '../src/web/lib/tool-calls.js';
+import { describeCall, outcomeOf, reasonOf, signsOfCalls, warningsOf, withWaiting } from '../src/web/lib/tool-calls.js';
 import { useConnections, type ConnectionsState } from '../src/web/lib/use-connections.js';
+import { useRunNotices } from '../src/web/lib/use-run-notices.js';
 import { useToolCalls, type CallAnswer, type ToolCallsState } from '../src/web/lib/use-tool-calls.js';
 import { describeSeats } from '../src/web/lib/workflows.js';
 import * as yes from '../src/web/lib/yes.js';
@@ -517,6 +520,55 @@ describe('the way to a question', () => {
   });
 });
 
+describe('what a run says beside a question', () => {
+  const MIXING = 'This run can use Notion and Tracker. Words from one could end up in the other.';
+  let state: ReturnType<typeof useRunNotices>;
+  function Probe({ threadId = 'a', isAsked = false }: { threadId?: string; isAsked?: boolean }) {
+    state = useRunNotices(threadId, isAsked);
+    return null;
+  }
+  const probe = (props: Parameters<typeof Probe>[0] = {}) => show(createElement(Probe, props));
+  const tell = (message = MIXING, from = 'a') => act(async () => state.tell(from, message));
+
+  it('is there for a moment, and only once', async () => {
+    vi.useFakeTimers();
+    await probe();
+    await tell();
+    await tell();
+    expect(state.notices).toEqual([MIXING]);
+    await wait(5_900);
+    expect(state.notices).toEqual([MIXING]);
+    await wait(200);
+    expect(state.notices).toEqual([]);
+  });
+
+  it('waits while the owner is asked, and is there for its whole time after that', async () => {
+    vi.useFakeTimers();
+    await probe();
+    await tell();
+    await wait(3_000);
+    await probe({ isAsked: true });
+    await tell('Claude does the part of Grok.');
+    expect(state.notices).toEqual([]);
+    await wait(60_000);
+    await probe();
+    expect(state.notices).toEqual([MIXING, 'Claude does the part of Grok.']);
+    await wait(5_900);
+    expect(state.notices).toHaveLength(2);
+    await wait(200);
+    expect(state.notices).toEqual([]);
+  });
+
+  it('stays with its own conversation', async () => {
+    vi.useFakeTimers();
+    await probe({ threadId: 'b' });
+    await tell();
+    expect(state.notices).toEqual([]);
+    await probe();
+    expect(state.notices).toEqual([MIXING]);
+  });
+});
+
 describe('below an answer', () => {
   const saved: ToolActivity[] = [{ kind: 'connection', detail: 'Notion: Create page', outcome: 'used', callId: 'call-1' }];
   const used = (calls: ToolCallView[], activity = saved) =>
@@ -789,6 +841,29 @@ describe('the places of connections', () => {
     });
     expect(lower).toHaveBeenCalledWith('notion-1', { tools: { create: 'off' } });
     expect(host.textContent).toContain('To allow more, use your Mac.');
+  });
+
+  it('says before it is switched off how many scheduled tasks will pause, and has them looked at again after that', async () => {
+    const task = (state: ScheduleView['state'], connections?: string[]) => ({ state, task: { connections } }) as ScheduleView;
+    const [lower, onLowered] = [vi.fn(async (): Promise<string | null> => null), vi.fn()];
+    const ask = async (tasks?: ScheduleView[]) => {
+      await show(createElement(ConnectionsPane, { key: Math.random(), connections: state(overviewOf([connection()]), { lower }), tasks, onToast: () => {}, onLowered }));
+      await act(async () => host.querySelector<HTMLElement>('.connection-head')!.click());
+      await tap('Switch off');
+      return host.querySelector('.second-tap .option-card-desc')!.textContent;
+    };
+    const others = [task('on', ['other-1']), task('on'), task('off', ['notion-1']), task('paused', ['notion-1'])];
+    const plain = 'Agents stop using Notion now, in every conversation. To switch it on again, use your Mac.';
+    expect(await ask()).toBe(plain);
+    expect(await ask(others)).toBe(plain);
+    expect(await ask([...others, task('on', ['notion-1'])])).toBe(plain.replace(' To', ' 1 scheduled task uses it and will pause. To'));
+    expect(await ask([task('on', ['notion-1', 'other-1']), task('on', ['notion-1'])])).toContain('. 2 scheduled tasks use it and will pause. ');
+    vi.useFakeTimers();
+    await ask();
+    await wait(700);
+    await tap('Switch it off');
+    expect(lower).toHaveBeenCalledWith('notion-1', { isOn: false });
+    expect(onLowered).toHaveBeenCalledOnce();
   });
 
   it('begins with setting this device up as long as it cannot say yes, and says what for', async () => {

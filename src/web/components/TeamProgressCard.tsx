@@ -4,7 +4,7 @@ import type {
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
-import type { TeamQuestion } from '../../shared/workload.js';
+import { waitedMs, type TeamQuestion } from '../../shared/workload.js';
 import {
   buildTeamAgentRows,
   deriveCollaboratePhase,
@@ -14,7 +14,7 @@ import {
 import { useNow } from '../lib/hooks.js';
 import { describeJob } from '../lib/saved-teams.js';
 import { describeTeamStep } from '../lib/team.js';
-import { describeLater, describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
+import { describeLater, describeProgress, findOngoing, formatSpan, type WorkRow } from '../lib/work.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { RunWorkView, useRunWork } from './WorkView.js';
 
@@ -67,9 +67,7 @@ export function TeamProgressCard({
       <RunWorkView
         run={run}
         work={work}
-        rows={rows.map((row) =>
-          toWorkRow(run, row, now, work.amounts.find((a) => a.agentId === row.agentId)?.workingMs ?? 0),
-        )}
+        rows={rows.map((row) => toWorkRow(run, row, now, work))}
         compact
         onExpand={onExpand}
       />
@@ -78,8 +76,10 @@ export function TeamProgressCard({
 }
 
 /** The clock of what an agent does now; when it is through with something, all its time so far. */
-function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, workingMs: number): WorkRow {
+function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, { steps, amounts }: ReturnType<typeof useRunWork>): WorkRow {
   const working = row.status === 'streaming';
+  const step = findOngoing(steps.filter((s) => s.agentId === row.agentId));
+  const workingMs = amounts.find((a) => a.agentId === row.agentId)?.workingMs ?? 0;
   const job = describeJob(run, row.agentId);
   return {
     agentId: row.agentId,
@@ -92,7 +92,7 @@ function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, workingM
         .join(' · ') || null,
     time:
       working && row.startedAt !== null
-        ? formatClock(Math.max(0, now - row.startedAt))
+        ? formatClock(Math.max(0, now - row.startedAt - waitedMs(step?.asked ?? [], now)))
         : row.status === 'done' && workingMs > 0
           ? formatSpan(workingMs)
           : null,

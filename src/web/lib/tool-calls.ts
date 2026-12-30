@@ -1,5 +1,6 @@
 import { mayHaveAnswered, TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
 import type { MessageRecord, RunRecord } from '../../shared/types.js';
+import type { AskedOwner } from '../../shared/workload.js';
 import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
 
 /*
@@ -133,19 +134,6 @@ export function outcomeOf(call: ToolCallView, mine: boolean): string {
   return `${elsewhere}${reasonOf(call)}`;
 }
 
-/** How long the owner was waited for, with questions at the same time counted once. */
-export function waitedMs(calls: readonly ToolCallView[], now: number): number {
-  let until = 0;
-  let sum = 0;
-  const asked = calls.filter((call) => call.untilAt !== undefined).sort((a, b) => a.askedAt - b.askedAt);
-  for (const { askedAt, decidedAt, endedAt } of asked) {
-    const end = decidedAt ?? endedAt ?? now;
-    sum += Math.max(0, end - Math.max(askedAt, until));
-    until = Math.max(until, end);
-  }
-  return sum;
-}
-
 /**
  * Whether a conversation has steps in connections, as a text that changes whenever there may be news of them. Empty when
  * it has none, so that nobody asks the Mac for them.
@@ -162,12 +150,21 @@ export function signsOfCalls(runs: readonly RunRecord[], messages: readonly Mess
   return [...ofRuns, ...ofMessages].join('\n');
 }
 
-/** A message whose agent waits for the owner. Only this app joins the two. */
-export type MessageHere = MessageRecord & { waitsForYes?: boolean };
+/** A message with what its agent asks the owner. Only this app joins the two. */
+export type MessageHere = MessageRecord & {
+  waitsForYes?: boolean;
+  /** While it is written: what the owner was asked in it so far. When it is done, its time is known without that. */
+  asked?: readonly AskedOwner[];
+};
 
 /** Every place that says what an agent does now reads it from its message. */
 export function withWaiting(messages: MessageRecord[], calls: readonly ToolCallView[]): MessageHere[] {
+  const asked = calls.filter(({ untilAt }) => untilAt !== undefined);
   const waiting = new Set(calls.filter(isWaitingCall).map(({ messageId }) => messageId));
-  if (waiting.size === 0) return messages;
-  return messages.map((message) => (waiting.has(message.id) ? { ...message, waitsForYes: true } : message));
+  const joined = messages.map((message): MessageHere => {
+    const own = message.status === 'streaming' ? asked.filter(({ messageId }) => messageId === message.id) : [];
+    if (own.length === 0 && !waiting.has(message.id)) return message;
+    return { ...message, ...(waiting.has(message.id) ? { waitsForYes: true } : {}), asked: own };
+  });
+  return joined.some((message, i) => message !== messages[i]) ? joined : messages;
 }

@@ -36,6 +36,12 @@ export function createConnections({ db, now = Date.now, ...deps }: ConnectionsDe
       };
       return Object.assign(opened, { leftOut: leftOut.map(({ title, connection }) => `${plainName(connection.name)}, ${plainName(title)}`) });
     },
+    endRun(runId) {
+      const ended = store.endRun(runId, now());
+      if (ended.length === 0) return;
+      const waiting = store.waiting().find(({ threadId }) => threadId === ended[0]!.threadId)?.calls ?? 0;
+      for (const { threadId, messageId } of ended) deps.publish({ threadId, runId, messageId, waiting });
+    },
     recover: () => store.recover(now()),
     stop: () => gateway.stop(),
   };

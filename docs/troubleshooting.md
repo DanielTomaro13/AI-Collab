@@ -400,7 +400,7 @@ A task that is paused does nothing until you tap **Go on**.
 | :--- | :--- |
 | "You paused it." | Tap **Go on**, or **Go on with all** in the library if you had paused all of them. |
 | "This task needs web search, and it is switched off now." | Switch it on in **Settings → Access**, then tap **Go on**. |
-| "This task needs a connection, and it is switched off now." | Something it uses is switched off, removed, or has no tool left that runs without asking. Look at it on the Mac with `npm run connections`, or switch it off for this task under **Change**. |
+| "This task needs Notion, and it is switched off now.", or another reason after the name | Something it uses is switched off, removed, waits for your sign-in, or has no tool left that runs without asking. Look at it on the Mac with `npm run connections`, or switch it off for this task under **Change**. A task that is still on says the same in its line, "cannot run: …", before its next time comes. |
 | "Paused, because its folder is not there any more." | Connect the disk or move the folder back. Or choose another folder with **Change**. |
 | "Paused, because it did not work three times in a row: …" | The sentence at the end is the reason of the last time. |
 | "Paused, because you have not opened the last 10 results." | It stopped using your subscription for results that nobody reads. |

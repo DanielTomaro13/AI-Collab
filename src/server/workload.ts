@@ -18,11 +18,13 @@ import {
   countWords,
   gotPlace,
   measureWork,
+  waitedMs,
   workKindOf,
   workStart,
   type ActiveRun,
   type ActiveStep,
   type AgentWork,
+  type AskedOwner,
   type WorkKind,
   type WorkShare,
   type WorkSpan,
@@ -83,6 +85,19 @@ function listSteps(repo: Repository, scope: StepScope): AgentStep[] {
     .map((row) => ({ ...row, runActive: row.runActive === 1 }));
 }
 
+/** What the owner is asked or was asked in a step that goes on, by its message. */
+type Asked = ReadonlyMap<string, readonly (AskedOwner & { state: string })[]>;
+
+function listAsked(repo: Repository): Asked {
+  const calls = repo.db.all<AskedOwner & { messageId: string; state: string }>(
+    `SELECT message_id AS messageId, state, asked_at AS askedAt, until_at AS untilAt, decided_at AS decidedAt, ended_at AS endedAt
+     FROM tool_calls WHERE run_id IN (SELECT id FROM runs WHERE status IN ${ACTIVE_STATUSES})`,
+  );
+  const asked = new Map<string, typeof calls>();
+  for (const call of calls) asked.set(call.messageId, [...(asked.get(call.messageId) ?? []), call]);
+  return asked;
+}
+
 interface MeasuredStep extends AgentStep {
   agentId: ProviderId;
   work: WorkKind;
@@ -94,16 +109,17 @@ interface MeasuredStep extends AgentStep {
 /**
  * When a step ran. Its end comes from how long the answer took: `updated_at` also changes when the
  * owner stars an old answer. An answer that was copied from another run took no time and is no step,
- * nor is one whose agent did not get a place yet or never got one.
+ * nor is one whose agent did not get a place yet or never got one. What an agent waited for a yes is no
+ * part of how long its answer took, so it does not count while the step goes on either.
  */
-function measureStep(step: AgentStep, now: number): MeasuredStep | null {
+function measureStep(step: AgentStep, now: number, asked: Asked): MeasuredStep | null {
   const work = workKindOf(step.kind);
   if (!work || !isAgentId(step.agentId)) return null;
   if (step.status === 'completed' && step.latencyMs === null) return null;
   if (!gotPlace(step)) return null;
   const running = step.status === 'streaming' && step.runActive;
   const start = workStart(step);
-  const end = running ? now : start + Math.max(0, step.latencyMs ?? 0);
+  const end = running ? now - waitedMs(asked.get(step.id) ?? [], now) : start + Math.max(0, step.latencyMs ?? 0);
   return {
     ...step,
     agentId: step.agentId,
@@ -193,8 +209,9 @@ export class WorkloadService {
     const since = 'days' in scope ? starts[0]! : scope.since;
     // A step that began the evening before may reach into the period.
     const rows = listSteps(this.repo, 'days' in scope ? { sinceMs: since - DAY_MS } : scope);
+    const asked = listAsked(this.repo);
     const steps = rows
-      .flatMap((row) => measureStep(row, now) ?? [])
+      .flatMap((row) => measureStep(row, now, asked) ?? [])
       .filter((s) => s.end > since || s.start >= since);
     const byAgent = groupByAgent(steps);
     const wordsOf = this.wordCounter(steps);
@@ -203,7 +220,7 @@ export class WorkloadService {
 
     return {
       since,
-      now: this.listActiveRuns(),
+      now: this.listActiveRuns(asked, now),
       agents: PROVIDER_IDS.map(workOf),
       ...(linked.length > 0 ? { linked: linked.map(workOf) } : {}),
       days: starts.slice(0, -1).map((start, i) => ({
@@ -230,7 +247,7 @@ export class WorkloadService {
     return this.getShares();
   }
 
-  listActiveRuns(): ActiveRun[] {
+  private listActiveRuns(asked: Asked, now: number): ActiveRun[] {
     return this.repo.db
       .all<{ id: string; title: string }>(
         `SELECT runs.id, threads.title FROM runs JOIN threads ON threads.id = runs.thread_id
@@ -239,7 +256,6 @@ export class WorkloadService {
       .flatMap(({ id, title }) => {
         const run = this.repo.getRun(id);
         if (!run) return [];
-        const asked = this.repo.db.all<{ id: string }>("SELECT message_id AS id FROM tool_calls WHERE run_id = ? AND state = 'waiting'", id);
         return [
           {
             runId: id,
@@ -255,7 +271,8 @@ export class WorkloadService {
                 run,
                 listSteps(this.repo, { runId: id }),
                 this.repo.listWorkItemsByRun(id),
-                new Set(asked.map((call) => call.id)),
+                asked,
+                now,
               ),
             ),
           },
@@ -286,21 +303,21 @@ function apartFromLinked(all: readonly ActiveStep[]): Pick<ActiveRun, 'steps' | 
   return { steps: all.filter(isOfFour), ...(linkedSteps.length > 0 ? { linkedSteps } : {}) };
 }
 
-/**
- * What each agent does now in a run that is still going, and what is known to come after it. `waitForYes` are the
- * messages whose agent has a question for the owner.
- */
-export function describeActiveSteps(
+/** What each agent does now in a run that is still going, and what is known to come after it. */
+function describeActiveSteps(
   run: RunRecord,
   steps: readonly AgentStep[],
   workItems: readonly WorkItemRecord[],
-  waitForYes: ReadonlySet<string> = new Set(),
+  asked: Asked,
+  now: number,
 ): ActiveStep[] {
   const working = steps.flatMap((step): ActiveStep[] => {
     const kind = workKindOf(step.kind);
     if (step.status !== 'streaming' || !kind || !isAgentId(step.agentId)) return [];
     const item = workItems.find((w) => w.messageId === step.id);
     const placed = gotPlace(step);
+    const questions = asked.get(step.id) ?? [];
+    const waited = waitedMs(questions, now);
     return [
       {
         agentId: step.agentId,
@@ -308,7 +325,8 @@ export function describeActiveSteps(
         title: item?.title ?? (run.mode === 'relay' ? step.roleLabel : null),
         state: placed ? 'working' : 'queued',
         startedAt: placed ? workStart(step) : null,
-        ...(waitForYes.has(step.id) ? { waitsForYes: true } : {}),
+        ...(questions.some(({ state }) => state === 'waiting') ? { waitsForYes: true } : {}),
+        ...(waited > 0 ? { waitedMs: waited } : {}),
         messageId: step.id,
         workItemId: item?.id ?? null,
         waitsFor: [],

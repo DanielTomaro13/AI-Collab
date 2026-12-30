@@ -34,11 +34,21 @@ export interface ScheduledTask {
 export type ScheduleState = 'off' | 'on' | 'paused';
 export type ScheduledRunState = 'waiting' | 'running' | 'ready' | 'nothing_new' | 'failed' | 'missed';
 
+/** A connection that a task needs and cannot use now. */
+export interface LackingConnection {
+  /** Null: it is not there any more, so nobody knows its name. */
+  name: string | null;
+  /** `off_here`: in the conversation of the task. `asks`: nothing that was agreed to runs without asking. */
+  why: 'off' | 'off_here' | 'sign_in' | 'asks' | 'no_agent' | 'gone';
+}
+
 /** What the sentence about a problem is filled with. */
 export interface ProblemFacts {
   agent?: ProviderId;
   until?: number;
   need?: 'web' | 'folder' | 'connection';
+  /** Which connections those are. Missing in what was written down before they were named. */
+  lacks?: LackingConnection[];
   /** The code of the last problem, for a task that is paused after three of them. */
   last?: string;
 }
@@ -82,6 +92,8 @@ export interface ScheduleView {
   /** A code of `library-words.ts`. */
   why: string | null;
   about?: ProblemFacts;
+  /** Of a task that is on: the connections without which it cannot run the next time. Missing: none. */
+  lacks?: LackingConnection[];
   nextDueAt: number | null;
   threadId: string | null;
   wishes: string[];

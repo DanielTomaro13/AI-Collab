@@ -48,6 +48,27 @@ export function countWords(text: string): number {
   return text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
+/** A step in a connection, as far as the owner was asked about it. Without `untilAt` nobody was. */
+export interface AskedOwner {
+  askedAt: number;
+  untilAt?: number | null;
+  decidedAt?: number | null;
+  endedAt?: number | null;
+}
+
+/** How long the owner was waited for, with questions at the same time counted once. */
+export function waitedMs(calls: readonly AskedOwner[], now: number): number {
+  let until = 0;
+  let sum = 0;
+  const asked = calls.filter((call) => (call.untilAt ?? null) !== null).sort((a, b) => a.askedAt - b.askedAt);
+  for (const { askedAt, decidedAt, endedAt } of asked) {
+    const end = decidedAt ?? endedAt ?? now;
+    sum += Math.max(0, end - Math.max(askedAt, until));
+    until = Math.max(until, end);
+  }
+  return sum;
+}
+
 export interface WorkSpan {
   kind: WorkKind;
   start: number;
@@ -116,6 +137,8 @@ export interface ActiveStep {
   startedAt: number | null;
   /** While it works: it can only go on after a yes of the owner to a step in a connection. */
   waitsForYes?: boolean;
+  /** How much of the time since `startedAt` it waited for a yes. That is no work. */
+  waitedMs?: number;
   messageId: string | null;
   /** Set for a part of a team plan: this is what can be handed to another agent. */
   workItemId: string | null;

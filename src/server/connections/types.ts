@@ -28,9 +28,11 @@ export interface GatewayTurn {
 }
 export interface Connections {
   open(turn: GatewayTurn): Promise<TurnGateway | null>;      // null: no tool is left for this turn
+  /** For steps whose end could not be written down. Nobody is at work on them any more when their run is over. */
+  endRun(runId: string): void;
   recover(): void; stop(): Promise<void>;
 }
-export const NO_CONNECTIONS: Connections = { open: async () => null, recover() {}, stop: async () => {} };
+export const NO_CONNECTIONS: Connections = { open: async () => null, endRun() {}, recover() {}, stop: async () => {} };
 export interface RawTool { name: string; title?: string; description?: string; inputSchema: JsonObject; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }
 /** What a service offers now. `unusable`: tools that cannot even be read, each with a sentence for the owner. */
 export interface ToolList { tools: RawTool[]; unusable: { name: string; why: string }[] }

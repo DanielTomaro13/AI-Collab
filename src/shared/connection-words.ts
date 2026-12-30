@@ -1,4 +1,5 @@
 import { isToolOn, TOOL_LIMITS, type ToolNews, type ToolView } from './connections.js';
+import type { ScheduleView } from './schedules.js';
 import type { ProviderId } from './types.js';
 import { joinNames } from './wording.js';
 
@@ -10,6 +11,13 @@ export function sayNoRoom(connections: readonly { agents: readonly ProviderId[];
   const most = Math.max(0, ...[...agents].map((agent) =>
     connections.filter((connection) => connection.agents.includes(agent)).reduce((sum, { tools }) => sum + tools.filter(isToolOn).length, 0)));
   return most > TOOL_LIMITS.toolsInTurn ? `That would be ${most} tools, ${TOOL_LIMITS.toolsInTurn} is the most. Switch some off on your Mac.` : null;
+}
+
+/** `2 scheduled tasks use it and will pause.`, before a connection is switched off or removed. Empty: none does. */
+export function sayTasksPause(tasks: readonly Pick<ScheduleView, 'state' | 'task'>[], connection: string): string {
+  const count = tasks.filter(({ state, task }) => state === 'on' && task.connections?.includes(connection)).length;
+  if (count === 0) return '';
+  return count === 1 ? '1 scheduled task uses it and will pause.' : `${count} scheduled tasks use it and will pause.`;
 }
 
 const tools = (n: number, kind = ''): string => `${n.toLocaleString('en-US')} ${kind}tool${n === 1 ? '' : 's'}`;

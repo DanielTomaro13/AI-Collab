@@ -1,6 +1,6 @@
 import { sayNoRoom } from '../../shared/connection-words.js';
 import { isToolOn, type ConnectionsOverview, type ConnectionView, type TaskYes } from '../../shared/connections.js';
-import type { ScheduledTask } from '../../shared/schedules.js';
+import type { LackingConnection, ScheduledTask } from '../../shared/schedules.js';
 import type { ProviderId } from '../../shared/types.js';
 import { joinNames, nameAgents } from '../../shared/wording.js';
 import { blockOf, describeState, describeTooMany, describeUnable, describeWithout } from './connections.js';
@@ -135,6 +135,39 @@ export function sayMixing({ uses, web, folder }: Pick<TaskYes, 'web' | 'folder'>
   if (names.length === 1 && folder === null) return `What it reads in ${first} can end up in web searches, and what it finds on the web can end up in ${first}.`;
   const from = [...names.map((name) => `in ${name}`), ...(folder === null ? [] : [`in the folder “${folder}”`]), ...(web ? ['on the web'] : [])];
   return `What it reads ${joinNames(from, 'or')} can end up ${joinNames([...names.map((name) => `in ${name}`), ...(web ? ['in web searches'] : [])], 'or')}.`;
+}
+
+/** What is wrong with one or several of them, in this order. */
+const LACK_WORDS: Record<LackingConnection['why'], (what: string, isOne: boolean) => string> = {
+  off: (what, isOne) => `${what} ${isOne ? 'is' : 'are'} switched off now`,
+  off_here: (what, isOne) => `${what} ${isOne ? 'is' : 'are'} switched off in its conversation`,
+  sign_in: (what, isOne) => `${what} ${isOne ? 'needs' : 'need'} your sign-in on the Mac`,
+  asks: (what, isOne) => `${what} ${isOne ? 'has' : 'have'} nothing that runs without asking`,
+  no_agent: (what, isOne) => `none of its agents can use ${what}${isOne ? '' : ' together'}`,
+  gone: (what, isOne) => `${what} ${isOne ? 'is' : 'are'} not there any more`,
+};
+const LACK_ORDER = Object.keys(LACK_WORDS) as LackingConnection['why'][];
+
+/** `Notes and a connection` */
+function nameLacking(lacks: readonly LackingConnection[]): string {
+  const names = lacks.flatMap(({ name }) => name ?? []);
+  const gone = lacks.length - names.length;
+  return joinNames([...names, ...(gone > 0 ? [gone === 1 ? 'a connection' : `${gone} connections`] : [])]);
+}
+
+/** Why a task cannot run: `Notes is switched off now, and Tracker needs your sign-in on the Mac` */
+export function sayLacks(lacks: readonly LackingConnection[]): string {
+  const each = LACK_ORDER.map((why) => lacks.filter((one) => one.why === why)).filter((those) => those.length > 0);
+  return each.map((those) => LACK_WORDS[those[0]!.why](nameLacking(those), those.length === 1)).join(', and ');
+}
+
+/** The reason of a task that was paused for it, in a whole sentence. */
+export function sayNeeds(lacks: readonly LackingConnection[]): string {
+  const [first] = lacks;
+  const isOne = lacks.length === 1;
+  if (!first || lacks.some(({ why }) => why !== first.why)) return `This task cannot run: ${sayLacks(lacks)}.`;
+  const them = isOne ? 'it' : first.why === 'no_agent' ? 'them' : 'they';
+  return `This task needs ${nameLacking(lacks)}, and ${LACK_WORDS[first.why](them, isOne)}.`;
 }
 
 /** Whether what was signed for is still what stands there. */

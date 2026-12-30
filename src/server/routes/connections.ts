@@ -117,7 +117,7 @@ class Permissions {
 
 /** `/api/connections` and `/api/tool-calls`: everybody may take away here, and only a proof of the owner gives more. */
 export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHandler<AppEnv>, deps: PartDeps): ConnectionDoor {
-  const { config, repo, adapters, getBoundPort, publish } = deps;
+  const { config, repo, adapters, schedules, getBoundPort, publish } = deps;
   const store = new ConnectionStore(repo.db);
   const widen = new Widen(repo.db);
   const permissions = new Permissions();
@@ -146,6 +146,13 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
   }
 
   const tellThread = (id: string): void => void publish({ threadId: id, type: 'thread.updated', payload: { thread: repo.getThread(id) } });
+
+  /** The line of a scheduled task says whether it can run with its connections. */
+  function tellTasksWith(connection: string): void {
+    for (const { task, threadId } of schedules.overview().tasks) {
+      if (threadId && task.connections?.includes(connection)) publish({ threadId, type: 'schedule.updated', payload: {} });
+    }
+  }
 
   function agentsNow(): ConnectionsOverview['agents'] {
     const stateOf = (agent: ProviderId) => adapters.getCapabilities(agent).connections ?? 'not_here';
@@ -183,7 +190,9 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     const ruleOf = new Map(connection.tools.map(({ name, rule }) => [name, rule]));
     const isWider = Object.entries(body.data.tools ?? {}).some(([name, rule]) => RULES.indexOf(rule) > RULES.indexOf(ruleOf.get(name) ?? 'off'));
     if (isWider) throw needsMac();
-    return c.json({ connection: viewConnection(store.lower(connection.id, body.data)) });
+    const lowered = store.lower(connection.id, body.data);
+    tellTasksWith(connection.id);
+    return c.json({ connection: viewConnection(lowered) });
   });
 
   /** Beside those that are on there already. An agent cannot take in more of them. */
@@ -205,7 +214,10 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     if (proved !== 'ok') return answer(proved);
     if (thread === null) permissions.add(auth.sessionId!, connection);
     else if (!widen.switchOn(thread, connection)) return answer('over');
-    else tellThread(thread);
+    else {
+      tellThread(thread);
+      tellTasksWith(connection);
+    }
     return answer('taken');
   });
 
@@ -217,6 +229,7 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     }
     store.switchOff(threadOf(id), connection);
     tellThread(id);
+    tellTasksWith(connection);
     return c.json({ ok: true });
   });
 

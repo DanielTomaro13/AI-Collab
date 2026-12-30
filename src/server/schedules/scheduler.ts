@@ -121,12 +121,12 @@ export class Scheduler implements Schedules {
   ofThread(threadId: string): ScheduleView | null {
     this.watch.deviceAsked(this.deps.clock.now());
     const stored = this.store.taskOfThread(threadId);
-    return stored ? viewOf(this.store, stored) : null;
+    return stored ? viewOf(this.store, stored, this.gate) : null;
   }
 
   overview(): SchedulesOverview {
     this.watch.deviceAsked(this.deps.clock.now());
-    return overviewOf(this.store, this.gate.usedToday());
+    return overviewOf(this.store, this.gate);
   }
 
   save(id: string, change: SaveSchedule, device: AskingDevice): ScheduleView {
@@ -137,7 +137,7 @@ export class Scheduler implements Schedules {
     this.act(id, () => this.owner.doNow(id, how, device));
     this.startNext();
     await this.settled();
-    return viewOf(this.store, this.owner.get(id));
+    return viewOf(this.store, this.owner.get(id), this.gate);
   }
 
   wish(id: string, change: WishChange, device: AskingDevice): ScheduleView {
@@ -197,7 +197,7 @@ export class Scheduler implements Schedules {
     const stored = this.deps.repo.db.transaction(change);
     this.tellDevices(stored.threadId);
     this.keepTime();
-    return viewOf(this.store, this.owner.get(id));
+    return viewOf(this.store, this.owner.get(id), this.gate);
   }
 
   private actOnAll(change: () => void): void {

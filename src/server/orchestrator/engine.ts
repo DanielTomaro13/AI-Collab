@@ -1433,6 +1433,7 @@ export class OrchestrationEngine {
   /** Closes, also on open pages, what a run left open whose end could not be stored, as on a full disk. */
   private closeAbandonedWork(run: RunRecord): void {
     this.eventBus.flush();
+    this.endOpenSteps(run.id);
     const { rounds, parts, messages } = this.repo.closeOpenWork(run, 'aborted');
     const publish = (type: Parameters<ThreadEventBus['publish']>[0]['type'], payload: Record<string, unknown>) =>
       this.eventBus.publish({ threadId: run.threadId, runId: run.id, type, payload });
@@ -5758,6 +5759,7 @@ export class OrchestrationEngine {
         // Step k (k > 1) failure -> transition to `paused_on_error` for explicit Retry or Skip!
         if (handle.copy.isOpen) await handle.copy.end();
         handle.settled = true;
+        this.endOpenSteps(handle.runId);
         this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
           currentRound: stepNumber,
           errorCode: outcome.errorCode ?? ERROR_CODES.INTERNAL_ERROR,
@@ -6895,6 +6897,18 @@ export class OrchestrationEngine {
     this.publishNotice(turn, `${name} could not reach your connections and answered without them.`);
   }
 
+  /**
+   * Ends the steps in connections that a run left open. Before the run counts as over, because it can begin again right
+   * after that.
+   */
+  private endOpenSteps(runId: string): void {
+    try {
+      this.connections.endRun(runId);
+    } catch (err) {
+      this.logger.warn('connection_steps_not_ended', { runId, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   /** Stores and announces one thing an agent used, so a reload in the middle of a turn shows it too. */
   private recordTurnSource(
     target: { threadId: string; runId: string; agentId: ProviderId; message: MessageRecord },
@@ -6945,6 +6959,7 @@ export class OrchestrationEngine {
     return ({ announce } = { announce: false }) => {
       if (alreadyActive) return;
       if (this.runInProgress(run.id)) return;
+      this.endOpenSteps(run.id);
       const current = this.repo.getRun(run.id);
       if (!current || current.status !== 'running') return;
       this.repo.updateRunStatus(run.id, previousStatus, {
@@ -8024,6 +8039,7 @@ export class OrchestrationEngine {
     },
   ): void {
     handle.settled = true;
+    this.endOpenSteps(handle.runId);
     const run = this.repo.updateRunStatus(handle.runId, status, {
       ...(extra?.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
       ...(extra?.errorMessage !== undefined

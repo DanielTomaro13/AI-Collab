@@ -587,6 +587,28 @@ describe('a connection that is there', () => {
     expect(mac.store.onIn('t')).toEqual({});
   });
 
+  it('says how many scheduled tasks will pause without it', async () => {
+    const at = await connected();
+    const { id } = only();
+    const add = (name: string, state: string, connections: string[]) =>
+      mac.db.run(
+        'INSERT INTO scheduled_tasks (id, title, task_json, state, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)', name, name, JSON.stringify({ connections }), state,
+      );
+    const remove = async () => (await at.open(`${mac.page.url}c/${id}/remove`)).text;
+    add('one', 'on', ['another-1']);
+    add('two', 'paused', [id]);
+    expect(await remove()).not.toContain('scheduled');
+    add('three', 'on', [id]);
+    expect(await remove()).toContain('in any conversation. 1 scheduled task uses it and will pause. Its key');
+    add('four', 'on', [id]);
+    mac.db.run('UPDATE schedule_state SET all_paused = 1');
+    expect(await remove()).not.toContain('scheduled');
+    mac.db.run('UPDATE schedule_state SET all_paused = 0');
+    await at.open(`${mac.page.url}c/${id}`);
+    await at.press('Switch off');
+    expect(at.note).toBe('Notes is switched off, in every conversation. 2 scheduled tasks use it and will pause.');
+  });
+
   it('is removed with its keys after a second look', async () => {
     const at = await connectTo({ access: 'key' });
     await at.press('Go on', { key: STAND_IN_KEY });

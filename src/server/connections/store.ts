@@ -73,6 +73,7 @@ const CALL = Object.entries(COLUMNS).map(([field, column]) => `${column} AS ${fi
 const ENDS: ReadonlySet<CallState> = new Set(['done', 'failed', 'refused', 'stopped', 'unknown']);
 /** The yes is still missing, or was given and nothing was sent yet. */
 const NOT_SENT: CallState[] = ['waiting', 'allowed'];
+const IS_OPEN = `state IN ('waiting', 'allowed', 'running')`;
 const RULES: ToolRule[] = ['off', 'ask', 'free'];
 /** A change that was made, or may have been. */
 const CHANGED = `looks = 0 AND state IN ('done', 'running', 'unknown')`;
@@ -411,12 +412,24 @@ export class ConnectionStore {
   /** At the start of the app, when nobody is at work on a step any more. Also forgets old answers of services. */
   recover(now: number): void {
     this.db.transaction(() => {
-      for (const call of this.calls(`state IN ('waiting', 'allowed', 'running')`)) {
-        if (call.state !== 'running') this.move(call.id, [call.state], 'stopped', { reason: 'restarted', endedAt: now });
-        else this.move(call.id, ['running'], call.looks ? 'failed' : 'unknown', { reason: 'lost', endedAt: now });
-      }
+      this.endOpen(this.calls(IS_OPEN), 'restarted', now);
       this.forgetOldResults(now);
     });
+  }
+
+  /** What is still open once a run is over: its end could not be written down, as on a full disk. */
+  endRun(runId: string, now: number): CallRow[] {
+    const open = this.calls(`run_id = ? AND ${IS_OPEN}`, runId);
+    if (open.length > 0) this.db.transaction(() => this.endOpen(open, null, now));
+    return open;
+  }
+
+  /** What was under way may have been done, so it is never sent again by itself. */
+  private endOpen(calls: readonly CallRow[], reason: CallReason | null, now: number): void {
+    for (const { id, state, looks } of calls) {
+      if (state !== 'running') this.move(id, [state], 'stopped', { reason, endedAt: now });
+      else this.move(id, ['running'], looks ? 'failed' : 'unknown', { reason: 'lost', endedAt: now });
+    }
   }
 
   /** What services sent back. Also while the app runs, because it can run for months. */
