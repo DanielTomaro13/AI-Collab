@@ -192,6 +192,10 @@ class Asking {
   private get expected(): number {
     return this.exact ?? Math.ceil(this.ours * this.ai.settings.countFactor);
   }
+  /** The same for the bill. That a service nobody knows counted little is no reason to count less the next time. */
+  private get payable(): number {
+    return this.turn.meter.isTrusted ? this.expected : Math.max(this.expected, this.ours);
+  }
 
   private async ask(): Promise<void> {
     const { room } = this.turn;
@@ -215,7 +219,7 @@ class Asking {
       try {
         if (this.ai.speaks === 'ollama' && !this.isInMemory) await this.loadModel();
         await this.countWhereItCan(form);
-        if (this.turn.meter.isSpent(this.expected)) throw new Stopped(this.spent(`so ${this.ai.name} was not asked`));
+        if (this.turn.meter.isSpent(this.payable)) throw new Stopped(this.spent(`so ${this.ai.name} was not asked`));
         await this.answerTo(form, sent);
         learned.forms.set(formKey, form);
         return this.finish();
@@ -323,12 +327,12 @@ class Asking {
       }
       this.turn.onSeen?.(true);
       this.setStage('reading');
-      meter.begin(this.expected);
+      meter.begin(this.payable);
       counts = true;
       await this.read(response, giveUp);
     } catch (error) {
       // Lost behind the question: nobody knows how far it came, so it counts.
-      if (sent.was && !counts) meter.begin(this.expected);
+      if (sent.was && !counts) meter.begin(this.payable);
       if (giveUp.signal.aborted && !this.stop.signal.aborted) throw giveUp.signal.reason;
       throw error;
     } finally {

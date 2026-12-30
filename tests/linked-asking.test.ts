@@ -547,6 +547,15 @@ describe('the spending limit', () => {
     expect((await ask(ai)).done!.usage).toMatchObject({ costIsAssumed: true });
   });
 
+  it('counts the same question the same every time, however little the server says that it counted', async () => {
+    const ai = link('company', { price: dear });
+    server.counts = { input: 1, output: 1 };
+    const costs: number[] = [];
+    for (let n = 0; n < 8; n += 1) costs.push((await ask(ai, { prompt: 'sea '.repeat(2_000) })).costUsd!);
+    expect(costs[0]).toBeGreaterThan(1);
+    expect(Math.min(...costs)).toBeCloseTo(costs[0]!);
+  });
+
   it('hears of every question that may have been read, also when its answer was lost', async () => {
     const ai = link('company', { price: dear });
     server.habit = 'hangs-up';
