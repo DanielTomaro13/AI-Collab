@@ -34,7 +34,7 @@ export function SetUpYes({ onSetUp }: SetUpYesProps) {
       }}
     >
       <label htmlFor={`${id}-code`} className="option-card-desc">
-        Get a number on your Mac with <code>{CONNECT_COMMAND}</code>, then enter it here.
+        Get a number on your Mac with <code>{CONNECT_COMMAND}</code>, under “Let a phone say yes”. Then enter it here.
       </label>
       <div className="saying-yes-row">
         <input

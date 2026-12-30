@@ -4,7 +4,7 @@ import { formatMoment } from '../../../shared/wording.js';
 import { isWaitingCall, kindOf, outcomeOf, titleOf, warningsOf } from '../../lib/tool-calls.js';
 import { proofProblem } from '../../lib/use-connections.js';
 import type { AnswerCall, CallAnswer } from '../../lib/use-tool-calls.js';
-import { faceWords, whyNoYes } from '../../lib/yes.js';
+import { sayNotFinished, whyNoYes } from '../../lib/yes.js';
 import { AGENT_META } from '../../lib/format.js';
 import { ApiClientError } from '../../lib/api.js';
 import { AgentMark } from '../AgentMark.js';
@@ -29,7 +29,8 @@ const LOOK_AGAIN_MS = 300;
 
 /**
  * Under an answer that waits: what the agent wants to do, for the owner to allow or refuse. A question that ended keeps
- * its place and its height until the owner leaves the conversation, so that no button moves under a finger.
+ * its place and its height until the owner leaves the conversation, so that no button moves under a finger. So does one
+ * that is asked once more, although it is the last one for the Mac then.
  */
 export function QuestionCard({ calls, online, onAnswer, onSetUp }: QuestionCardProps) {
   const asked = useRef(new Map<string, Pick<QuestionProps, 'question' | 'warnings'> & { askedAt: number }>());
@@ -40,10 +41,9 @@ export function QuestionCard({ calls, online, onAnswer, onSetUp }: QuestionCardP
     const warnings = before?.askedAt === askedAt ? before.warnings : warningsOf(call, calls);
     asked.current.set(id, { askedAt, question, warnings });
   }
-  return calls.map((call) => {
-    const known = asked.current.get(call.id);
-    if (!known) return null;
-    const { askedAt, ...asIs } = known;
+  return [...asked.current].map(([id, { askedAt, ...asIs }]) => {
+    const call = calls.find((one) => one.id === id);
+    if (!call) return null;
     return <Question key={`${call.id} ${askedAt}`} call={call} {...asIs} online={online} onAnswer={onAnswer} onSetUp={onSetUp} />;
   });
 }
@@ -192,7 +192,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
         </div>
       </div>
       <div className="question-more">
-        {!cannot && (
+        {!cannot && !question?.isFree && (
           <button type="button" className="btn-ghost" disabled={!canAllow} onClick={() => setAsking('always')}>
             Always in this conversation
           </button>
@@ -201,6 +201,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
           No, and say why
         </button>
       </div>
+      {question?.isFree && <p className="option-card-desc">Otherwise {call.title} runs without asking in this conversation.</p>}
       {deadline}
     </>
   );
@@ -345,7 +346,7 @@ function CannotSayYes({ why, onSetUp }: { why: string; onSetUp?: () => void }) {
 
 /** What stands in the card when the question is still open after a tap. */
 function wordsFor(result: AnswerResult | null, say: CallAnswer['say'], agent: string): string | null {
-  if (result === null) return `${faceWords()} was not finished, so nothing was allowed.`;
+  if (result === null) return sayNotFinished('nothing was allowed');
   if (result === 'already') return 'It was answered already.';
   if (result === 'over') return say === 'no' ? null : 'It is too late for this one. Nothing was done.';
   if (result === 'other') return `${agent} wants something else by now. Look at it again.`;

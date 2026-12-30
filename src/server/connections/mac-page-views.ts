@@ -313,12 +313,14 @@ ${PROVIDER_IDS.map((agent) => html`<label class="tick box"><input type="checkbox
   };
 }
 
-export function connectedSheet(base: string, { name, agents }: Connection): Sheet {
+/** `canSayYes`: a device is set up already with which the owner can switch it on. */
+export function connectedSheet(base: string, { name, agents }: Connection, canSayYes: boolean): Sheet {
   return {
     title: `${name} is connected`,
     body: html`<div class="head"><h1>${name} is connected</h1><p>${nameAgents(agents)} may use it now. It is off in every conversation until you switch it on there.</p></div>
+${canSayYes ? '' : html`<p class="note look">One step is left. You switch it on with Face ID, Touch ID or the code of your device, so let your phone say yes first.</p>`}
 <p class="note good">When ${agents.length === 1 ? 'the agent wants' : 'one of them wants'} to do something that you did not free, you are asked first: in the conversation, and on this page.</p>
-<div class="btns wide"><a class="btn main" href="${base}/">Done</a><a class="btn" href="${base}/new">Connect another service</a><a class="btn" href="${base}/phone">Let your phone say yes</a></div>`,
+<div class="btns wide">${canSayYes ? '' : html`<a class="btn main" href="${base}/phone">Let your phone say yes</a>`}<a class="btn ${canSayYes ? 'main' : ''}" href="${base}/">Done</a><a class="btn" href="${base}/new">Connect another service</a>${canSayYes ? html`<a class="btn" href="${base}/phone">Let your phone say yes</a>` : ''}</div>`,
   };
 }
 

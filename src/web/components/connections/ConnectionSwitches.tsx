@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ConnectionView } from '../../../shared/connections.js';
 import type { ScheduledTask } from '../../../shared/schedules.js';
 import type { ProviderId } from '../../../shared/types.js';
@@ -36,7 +36,13 @@ function hintOf(connection: ConnectionView): string {
 /** In "What agents can use here", below the folder. Nothing while nothing is connected. */
 export function ConnectionSwitches({ connections: state, agents, task, onOpenPane, onToast }: ConnectionSwitchesProps) {
   const [changing, setChanging] = useState<string | null>(null);
-  const [mustSetUp, setMustSetUp] = useState(false);
+  /** How often the owner tried without a device that can say yes. */
+  const [mustSetUp, setMustSetUp] = useState(0);
+  const setUpRef = useRef<HTMLDivElement | null>(null);
+  // Below several connections it would be out of sight, and the switch would seem to do nothing.
+  useEffect(() => {
+    setUpRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [mustSetUp]);
   const { overview, on, isOnHere, switchOn, switchOff } = state;
   if (!overview || overview.connections.length === 0) return null;
 
@@ -52,7 +58,7 @@ export function ConnectionSwitches({ connections: state, agents, task, onOpenPan
 
   const change = (id: string, wanted: boolean) => {
     if (wanted && !overview.yesKey) {
-      setMustSetUp(true);
+      setMustSetUp((times) => times + 1);
       return;
     }
     setChanging(id);
@@ -75,8 +81,8 @@ export function ConnectionSwitches({ connections: state, agents, task, onOpenPan
           onChange={(wanted) => change(one.id, wanted)}
         />
       ))}
-      {mustSetUp && !overview.yesKey && (
-        <div className="notice-box question-setup" role="status">
+      {mustSetUp > 0 && !overview.yesKey && (
+        <div ref={setUpRef} className="notice-box question-setup" role="status">
           <span>{whyNoYes() ?? 'First let this device say yes. It takes a minute at your Mac.'}</span>
           {whyNoYes() === null && (
             <button type="button" className="btn-secondary" onClick={onOpenPane}>

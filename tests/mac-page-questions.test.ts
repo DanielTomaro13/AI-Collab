@@ -88,6 +88,15 @@ describe('questions on the Mac', () => {
     expect(mac.store.onIn('t')[notes.id]).toHaveLength(1);
   });
 
+  it('offer "always" only where it changes something', async () => {
+    await open(ask());
+    await at().press('Always in this conversation');
+    await at().press('Yes, always here');
+    await open(ask(undefined, { askedBecause: 'secret' }));
+    expect([...at().document.querySelectorAll('main button')].map((one) => one.textContent)).toEqual(['Allow once', 'No', 'Send my no']);
+    expect(at().text).toContain('Otherwise Create page runs without asking in this conversation.');
+  });
+
   it('take a no, with words for the agent', async () => {
     const [one, other] = [ask(), ask()];
     await open(one);
@@ -209,6 +218,11 @@ describe('questions on the Mac', () => {
       expect(await said({ askedBecause: 'again' })).toEqual([before]);
       expect(await said({ askedBecause: 'rule' })).toEqual([before]);
       expect(await said({ askedBecause: 'secret' })).toEqual([expect.stringContaining('password'), before]);
+    });
+
+    it('that nobody knows whether the same was done before', async () => {
+      ask(undefined, { state: 'unknown', reason: 'lost', sentAt: Date.now() });
+      expect(await said({ askedBecause: 'again' })).toEqual([expect.stringMatching(/^The same may have been done already in this conversation at \d.*\. Look in Notes first\.$/)]);
     });
 
     it('what was read, and files of the project only when nothing else was', async () => {

@@ -115,6 +115,7 @@ describe('words for a step', () => {
     expect(lines({})).toEqual([]);
     expect(lines({ because: 'secret' })).toEqual(['The text contains something that looks like a password.']);
     expect(lines({ because: 'again', doneBeforeAt: AT })[0]).toMatch(/^The same was already done in this conversation at 10:44/);
+    expect(lines({ because: 'again', doneBeforeAt: AT, mayBeDone: true })[0]).toMatch(/^The same may have been done already in this conversation at 10:44.*\. Look in Notion first\.$/);
     const both = lines({ because: 'secret', doneBeforeAt: AT });
     expect(both).toHaveLength(2);
     expect(both[1]).toMatch(/^The same was already done in this conversation at 10:44/);
@@ -356,6 +357,24 @@ describe('the question of an agent', () => {
     expect(host.querySelectorAll('section')).toHaveLength(1);
   });
 
+  it('keeps its place between the others when it comes once more', async () => {
+    const [claude, grok] = [call({ id: 'a' }), call({ id: 'b', agent: 'grok' })];
+    const agents = () => [...host.querySelectorAll('h3')].map((title) => title.textContent!.split(' ')[0]);
+    await asked([claude, grok]);
+    await asked([grok, { ...claude, because: 'again', doneBeforeAt: AT, askedAt: AT + 1_000 }, call({ id: 'c', agent: 'codex' })]);
+    expect(agents()).toEqual(['Claude', 'Grok', 'ChatGPT']);
+    expect(host.querySelector('section')!.textContent).toContain('The same was already done');
+  });
+
+  it('does not offer for ever what this tool may already do', async () => {
+    await asked([call({ because: 'secret', question: { ...call().question!, isFree: true } })]);
+    await wait(600);
+    expect(button('Always in this conversation')).toBeUndefined();
+    expect(host.textContent).toContain('Otherwise Create page runs without asking in this conversation.');
+    await tap('Allow once');
+    expect(answers).toEqual([{ say: 'once' }]);
+  });
+
   it('counts every long text, and opening one as reading it', async () => {
     sizeTexts(900, 200);
     const long = 'Long '.repeat(400);
@@ -413,7 +432,7 @@ describe('the question of an agent', () => {
     await asked([call()]);
     await wait(600);
     expect(await problem('proof_old')).toBe('Please tap once more.');
-    expect(await problem(null)).toMatch(/was not finished, so nothing was allowed\.$/);
+    expect(await problem(null)).toMatch(/was not finished, so nothing was allowed\. If it does not work any more, set it up again in Library → Connections\.$/);
     expect(await problem('other')).toBe('Claude wants something else by now. Look at it again.');
     expect(await problem('over')).toBe('It is too late for this one. Nothing was done.');
   });
@@ -629,7 +648,9 @@ describe('what is on in a conversation', () => {
     });
     const sign = vi.spyOn(yes, 'sayYes').mockResolvedValue(null);
     await probe({ shown: true, threadId: null });
-    await act(async () => void (await state!.switchOn('notion-1')));
+    let problem: string | null = null;
+    await act(async () => void (problem = await state!.switchOn('notion-1')));
+    expect(problem).toMatch(/ was not finished, so it stays off\. If it does not work any more, set it up again in Library → Connections\.$/);
     expect(use).not.toHaveBeenCalled();
     expect(state!.forNewThread).toEqual([]);
     sign.mockResolvedValue(proof);
@@ -729,6 +750,19 @@ describe('the places of connections', () => {
     });
     expect(lower).toHaveBeenCalledWith('notion-1', { tools: { create: 'off' } });
     expect(host.textContent).toContain('To allow more, use your Mac.');
+  });
+
+  it('begins with setting this device up as long as it cannot say yes, and says what for', async () => {
+    const here = (yesKey: ConnectionsOverview['yesKey']) => show(pane(state(overviewOf([connection()], { yesKey }))));
+    const isFirst = () => host.querySelector('.connections-pane')!.firstElementChild!.textContent!.startsWith('Saying yes on this device');
+    await here(null);
+    expect(isFirst()).toBe(true);
+    expect(host.textContent).toMatch(/Not set up\. You need .+ to switch a connection on, and to say yes before an agent changes something\. Without it you can still say no here\./);
+    expect(host.textContent).toContain('Get a number on your Mac with npm run connections, under “Let a phone say yes”. Then enter it here.');
+    // That it worked is said in the same place.
+    await here({ credentialId: 'a2V5' });
+    expect(isFirst()).toBe(true);
+    expect(host.textContent).toContain('This device can say yes with');
   });
 
   it('takes a number only as a whole', async () => {

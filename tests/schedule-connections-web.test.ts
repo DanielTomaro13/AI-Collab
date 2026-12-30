@@ -114,7 +114,7 @@ describe('the words', () => {
   });
 
   it('keep one that is off or gone in sight, so that it can be taken off', () => {
-    expect(of(['off-1'], overviewOf(off))).toMatchObject({ rows: [{ hint: 'Switched off', isOn: true, isMissing: true }], problem: 'It cannot use Off now. Switch that off here.' });
+    expect(of(['off-1'], overviewOf(off))).toMatchObject({ rows: [{ hint: 'Switched off', isOn: true, isMissing: true }], problem: 'It cannot use Off now. Put that right on your Mac, or switch it off here.' });
     expect(of(['old-1'], overviewOf(notes))).toMatchObject({
       rows: [{ name: 'Notes' }, { hint: 'It is not there any more.', isOn: true }],
       problem: 'It cannot use a connection that is gone now. Switch that off here.',
@@ -272,7 +272,7 @@ describe('the sheet of a task', () => {
     await soon();
     const say = () => tap('Yes, switch it on');
     await say();
-    expect(alert()).toMatch(/ was not finished, so nothing was switched on\.$/);
+    expect(alert()).toMatch(/ was not finished, so nothing was switched on\. If it does not work any more, set it up again in Library → Connections\.$/);
     await say();
     expect(alert()).toBe('That did not work. Try again.');
     expect(save).toHaveBeenCalledTimes(1);

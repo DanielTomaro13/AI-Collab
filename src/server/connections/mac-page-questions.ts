@@ -29,6 +29,13 @@ const SAID: Record<'taken' | 'already' | 'over' | 'other', Note> = {
   other: { words: 'This is not the same question any more. Please read it again.' },
 };
 
+/** The devices with which the owner can say yes. */
+export const devicesThatSayYes = (repo: Repository): PhoneFacts['devices'] =>
+  repo.listSessions().flatMap(({ id, deviceLabel }) => {
+    const key = repo.yesKeyOf(id);
+    return key ? [{ name: deviceLabel, since: key.at }] : [];
+  });
+
 /** The questions of the agents, answered on this Mac, and the number with which a phone may answer them. */
 export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunning: () => Promise<boolean> = () => isRunning(desk.config)): void {
   const { base, store } = desk;
@@ -75,10 +82,7 @@ export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunni
 
   let code: (PhoneFacts['code'] & { madeAt: number }) | null = null;
   app.get('/phone', (c) => {
-    const devices = repo.listSessions().flatMap(({ id, deviceLabel }) => {
-      const key = repo.yesKeyOf(id);
-      return key ? [{ name: deviceLabel, since: key.at }] : [];
-    });
+    const devices = devicesThatSayYes(repo);
     const { madeAt = 0, until = 0 } = code ?? {};
     const isUsed = devices.some(({ since }) => since > madeAt);
     return desk.show(c, phoneSheet(base, { code: until > Date.now() && !isUsed ? code : null, devices, note: desk.noteOf(c) }));
