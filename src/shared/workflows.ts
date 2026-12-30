@@ -96,8 +96,8 @@ export interface WorkflowView {
   resultRunId: string | null;
   /** Who else could go on where it is stuck. */
   nextAgent: ProviderId | null;
-  /** The user's words, while no run holds them yet. */
-  question?: string;
+  /** What the user asked, while no run holds it yet. */
+  question?: { text: string; askedAt: number };
 }
 
 export const WORKFLOW_LIMITS = {
