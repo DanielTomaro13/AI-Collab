@@ -122,13 +122,44 @@ function hostsOf({ target }: Pick<ConnectionRecord, 'target'>): string[] {
   return [isSameSite(`a.${short}`, `b.${short}`) ? short : hostname, ...(target.hosts ?? [])];
 }
 
-/** Whether one of these addresses is neither of the service nor in the owner's own words. */
-export function leadsElsewhere(
-  addresses: readonly Address[],
-  connection: Pick<ConnectionRecord, 'target'>,
-  known: ReadonlySet<string>,
-): boolean {
+/** Every text in the values, also the names in them. */
+export function textsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.entries(value).flatMap(([name, inner]) => [...(Array.isArray(value) ? [] : [name]), ...textsIn(inner)]);
+}
+
+/**
+ * The addresses in the values of a step that are neither of the service nor in the owner's own words. A tool that
+ * changes something may be given any page on the web, but no address of a person.
+ */
+export function addressesElsewhere(
+  args: unknown,
+  { looks, connection, ownWords }: { looks: boolean; connection: Pick<ConnectionRecord, 'target'>; ownWords: string },
+): Address[] {
   const own = hostsOf(connection);
-  return addresses.some(({ host, whole }) =>
-    host === null || !(known.has(whole) || own.some((name) => host === name || host.endsWith(`.${name}`))));
+  const known = new Set([...webAddresses(ownWords), ...mailAddresses(ownWords)].map(({ whole }) => whole));
+  return textsIn(args)
+    .flatMap((text) => [...mailAddresses(text), ...(looks ? webAddresses(text) : [])])
+    .filter(({ host, whole }) => host === null || !(known.has(whole) || own.some((name) => host === name || host.endsWith(`.${name}`))));
+}
+
+const SHOWN_ADDRESSES = 3;
+const SHOWN_CHARS = 80;
+
+/** Letters that only look like others are written out, as in the address line of a browser. */
+const hostAsItIs = (host: string): string => (URL.canParse(`https://${host}`) ? new URL(`https://${host}`).hostname : host);
+
+/** The end says where it leads, so it is never what is left out. */
+const inShort = (text: string): string => (text.length > SHOWN_CHARS ? `${text.slice(0, 30)}…${text.slice(31 - SHOWN_CHARS)}` : text);
+
+/** What the owner reads of them: a place on the web without everything behind its name, and a mail address whole. */
+export function shownAddresses(addresses: readonly Address[]): string[] {
+  const names = addresses.flatMap(({ host, whole }) => {
+    if (host === null) return [];
+    const isMail = !whole.includes('://') && whole.includes('@');
+    return [inShort(`${isMail ? whole.slice(0, whole.lastIndexOf('@') + 1) : ''}${hostAsItIs(host)}`)];
+  });
+  const unlike = [...new Set(names)];
+  return unlike.length > SHOWN_ADDRESSES ? [...unlike.slice(0, SHOWN_ADDRESSES), `${unlike.length - SHOWN_ADDRESSES} more`] : unlike;
 }

@@ -228,7 +228,7 @@ describe('what agents may use', () => {
   it('does not give a number as exact when an answer keeps no more entries', () => {
     const changes = (count: number): ToolActivity[] =>
       Array.from({ length: count }, (_, i) => ({ kind: 'change_file', detail: `page-${i}.txt`, outcome: 'used' }));
-    const shown = (activity: ToolActivity[]) => renderToStaticMarkup(createElement(UsedList, { activity }));
+    const shown = (activity: ToolActivity[]) => renderToStaticMarkup(createElement(UsedList, { messageId: 'm-1', activity }));
     expect(shown(changes(59))).toContain('Changed 59 files in the copy');
     expect(shown(changes(60))).toContain('Changed at least 60 files in the copy');
   });

@@ -7,6 +7,7 @@ import type {
   ToolActivity,
 } from '../../shared/access.js';
 import type { MessageRecord, PlanCheck, ProviderId, RunRecord } from '../../shared/types.js';
+import type { MessageHere } from './tool-calls.js';
 
 /** What one conversation has switched on. */
 export interface ConversationChoices {
@@ -64,8 +65,19 @@ export function findProject(
 export const mayChange = (choices: ConversationChoices, project: ProjectSummary | null): boolean =>
   choices.changeFiles && project !== null && project.changes;
 
-/** The state of a conversation in a few words, such as `Web`, `Reads: shop` or `Changes: shop`. */
-export function describeChoices(choices: ConversationChoices, project: ProjectSummary | null): string {
+/** The state of a conversation in a few words, such as `Web`, `Reads: shop`, `Changes: shop` or `Web + Notion`. */
+export function describeChoices(
+  choices: ConversationChoices,
+  project: ProjectSummary | null,
+  services: readonly string[] = [],
+): string {
+  const connections = services.length > 1 ? `${services.length} connections` : services[0];
+  if (!connections) return describeOwn(choices, project);
+  const isAlone = !choices.webAccess && !project;
+  return isAlone ? connections : `${describeOwn(choices, project)} + ${connections}`;
+}
+
+function describeOwn(choices: ConversationChoices, project: ProjectSummary | null): string {
   if (project && mayChange(choices, project)) {
     return choices.webAccess ? `Web + changes: ${project.name}` : `Changes: ${project.name}`;
   }
@@ -76,7 +88,7 @@ export function describeChoices(choices: ConversationChoices, project: ProjectSu
 }
 
 /** `null` when the agent can use it, otherwise why it cannot. */
-export type AccessBlock = 'not_chosen' | 'settings' | 'connection' | 'folder' | null;
+export type AccessBlock = 'not_chosen' | 'settings' | 'connection' | 'folder' | 'mac' | 'too_old' | 'paid' | null;
 
 export interface AgentAccessState {
   agentId: ProviderId;
@@ -125,6 +137,9 @@ export const BLOCK_REASONS: Record<Exclude<AccessBlock, null>, string> = {
   settings: 'Off in Settings',
   connection: 'Not possible with this connection',
   folder: 'Folder not found on the Mac',
+  mac: 'Not allowed on your Mac',
+  too_old: 'Update it on your Mac',
+  paid: 'Not over the paid API',
 };
 
 /** What a run was allowed to use, stored with it when it started. */
@@ -132,10 +147,12 @@ export function readRunAccess(run: RunRecord): string | null {
   const snapshot = run.configSnapshot?.access as Partial<RunAccessSnapshot> | undefined;
   if (!snapshot || typeof snapshot !== 'object') return null;
   const name = typeof snapshot.projectName === 'string' ? snapshot.projectName : null;
-  if (!snapshot.web && !name) return null;
+  const services = (snapshot.connections ?? []).map((one) => one.name);
+  if (!snapshot.web && !name && services.length === 0) return null;
   return describeChoices(
     { ...NEW_CONVERSATION, webAccess: Boolean(snapshot.web), changeFiles: snapshot.changes === true },
     name ? { id: '', name, available: true, changes: true } : null,
+    services,
   );
 }
 
@@ -211,6 +228,8 @@ export interface ActivitySummary {
   /** Folders or patterns the agent looked through. */
   lookups: string[];
   other: string[];
+  /** Steps in connections, however they ended. */
+  connections: ToolActivity[];
   problems: Array<{ text: string; outcome: 'refused' | 'failed'; note?: string }>;
 }
 
@@ -229,7 +248,9 @@ const unique = (items: Array<string | undefined>): string[] => [
 ];
 
 export function summarizeActivity(activity: readonly ToolActivity[] | undefined): ActivitySummary {
-  const list = activity ?? [];
+  const all = activity ?? [];
+  const connections = all.filter((a) => a.kind === 'connection');
+  const list = connections.length > 0 ? all.filter((a) => a.kind !== 'connection') : all;
   const used = (...kinds: Array<ToolActivity['kind']>) =>
     list.filter((a) => a.outcome === 'used' && kinds.includes(a.kind));
   return {
@@ -238,6 +259,7 @@ export function summarizeActivity(activity: readonly ToolActivity[] | undefined)
     changed: unique(used('change_file').map((a) => a.detail ?? 'a file')),
     lookups: unique(used('list_files', 'search_files').map((a) => a.detail ?? 'the project folder')),
     other: unique(used('other').map((a) => a.detail ?? 'another tool')),
+    connections,
     problems: list.flatMap((a) =>
       a.outcome === 'used'
         ? []
@@ -257,7 +279,8 @@ export function summarizeActivity(activity: readonly ToolActivity[] | undefined)
 }
 
 /** The newest thing an agent is doing, in words, while it answers. */
-export function describeLatestActivity(message: MessageRecord | null): string | null {
+export function describeLatestActivity(message: MessageHere | null): string | null {
+  if (message?.waitsForYes) return 'Waits for your yes';
   const latest = message?.activity?.[message.activity.length - 1];
   if (!latest || latest.outcome !== 'used') return null;
   const detail = latest.detail?.trim();
@@ -272,6 +295,8 @@ export function describeLatestActivity(message: MessageRecord | null): string | 
       return detail ? `Looking through ${detail}` : 'Looking through the files';
     case 'change_file':
       return detail ? `Changing ${detail}` : 'Changing a file';
+    case 'connection':
+      return detail ?? 'Using a connection';
     default:
       return detail ? `Using ${detail}` : null;
   }

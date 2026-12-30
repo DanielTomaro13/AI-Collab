@@ -16,6 +16,7 @@ import {
 } from '../../shared/workflows.js';
 import { AGENT_META, joinNames, listReadyProviders, type TurnGroup } from './format.js';
 import { visibleText } from './readable.js';
+import type { MessageHere } from './tool-calls.js';
 
 /** Who would do which step if the workflow began now. `agents` goes along, so that it begins like this. */
 export function castNow(
@@ -52,7 +53,7 @@ export function stepNow({ steps, part }: WorkflowView): number {
 
 const hasText = (message: MessageRecord): boolean => message.status === 'streaming' || visibleText(message).trim() !== '';
 
-const messageOf = ({ agent, runId }: Pick<WorkflowViewSeat, 'agent' | 'runId'>, messages: readonly MessageRecord[]): MessageRecord | undefined =>
+const messageOf = ({ agent, runId }: Pick<WorkflowViewSeat, 'agent' | 'runId'>, messages: readonly MessageRecord[]): MessageHere | undefined =>
   messages.findLast((message) => message.runId === runId && message.agentId === agent);
 
 /** What was written for this step, or is being written now. */
@@ -87,7 +88,10 @@ function describeAtWork(seats: WorkflowViewSeat[], messages: readonly MessageRec
   const ready = own.filter((message) => message?.status === 'completed').length;
   const writing = own.find((message) => message?.status === 'streaming');
   const soFar = seats.length > 1 ? `, ${ready} of ${seats.length} ready` : '';
-  if (writing) return withStandIn(seat!, `${name} ${gotPlace(writing) ? 'is writing' : 'waits for a free place'}`) + soFar;
+  if (writing) {
+    const doing = writing.waitsForYes ? 'waits for your yes' : gotPlace(writing) ? 'is writing' : 'waits for a free place';
+    return withStandIn(seat!, `${name} ${doing}`) + soFar;
+  }
   if (ready === seats.length) return withStandIn(seat!, `${name} is ready`);
   if (seats.every(({ problem }) => problem)) return `${name} did not answer`;
   return withStandIn(seat!, name) + soFar;

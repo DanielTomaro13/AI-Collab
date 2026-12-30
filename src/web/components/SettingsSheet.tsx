@@ -129,6 +129,7 @@ export function SettingsSheet({
   onReloadAccess = () => {},
   onRefreshUsage = async () => {},
   onOpenConnections,
+  connections = null,
   onChangeTheme,
   onRefreshHealth,
   onReconnectProvider,
@@ -281,6 +282,8 @@ export function SettingsSheet({
             overview={access}
             loadFailed={accessFailed}
             agents={available}
+            connections={connections}
+            onOpenConnections={onOpenConnections}
             onChangeLimit={onChangeAccessLimit}
             onRetry={onReloadAccess}
           />
@@ -309,7 +312,10 @@ export function SettingsSheet({
             {onOpenConnections && (
               <div className="settings-card">
                 <div className="settings-row">
-                  <div className="option-card-title">Connections</div>
+                  <div>
+                    <div className="option-card-title">Connections</div>
+                    <div className="option-card-desc">Services that your agents may use</div>
+                  </div>
                   <button type="button" className="btn-secondary" onClick={onOpenConnections}>
                     Open
                   </button>

@@ -33,6 +33,7 @@ export interface ConnectionView {
   problem: { kind: ProblemKind; at: number } | null;
   agents: ProviderId[]; tools: ToolView[];
   isOnHere?: boolean; challenge?: string;                      // only when asked for a conversation: to switch it on there
+  alwaysHere?: string[];                                       // titles of the tools that the owner let run there without asking
 }
 export interface ConnectionsOverview {
   connections: ConnectionView[];
@@ -52,8 +53,8 @@ export interface ToolCallView {
   state: CallState; because?: AskedBecause; reason?: CallReason; words?: string;    // words: of the service or of the owner's No
   decidedBy?: 'owner' | 'rule'; decidedOn?: string; doneBeforeAt?: number;
   askedAt: number; untilAt?: number; decidedAt?: number; endedAt?: number;
-  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null };
-}                                                              // question: only while state = 'waiting'
+  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[] };
+}                                                              // question: only while state = 'waiting'; addresses: with because = 'address'
 export interface ToolCallDetail extends ToolCallView { args: [string, string][]; result: string | null; resultChars: number | null }
 export type OwnerAct =
   | { do: 'use'; thread: string | null; connection: string }   // null: the next conversation this device starts

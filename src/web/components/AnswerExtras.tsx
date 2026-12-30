@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MAX_ACTIVITY_PER_MESSAGE, type Citation, type ToolActivity } from '../../shared/access.js';
 import { summarizeActivity, toSafeLinks } from '../lib/access.js';
+import { UsedCalls, useCallsOf } from './connections/UsedCalls.js';
 import { BlockedIcon, ChevronIcon, EditIcon, FileIcon, GlobeIcon } from './Icons.js';
 
 const SHOWN_SEARCHES = 3;
@@ -9,11 +10,10 @@ const SHOWN_SOURCES = 4;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What an agent searched, read or was refused while it answered. */
-export function UsedList({ activity }: { activity: readonly ToolActivity[] | undefined }) {
-  const { searches, files, changed, lookups, other, problems } = summarizeActivity(activity);
-  if (searches.length + files.length + changed.length + lookups.length + other.length + problems.length === 0) {
-    return null;
-  }
+export function UsedList({ messageId, activity }: { messageId: string; activity: readonly ToolActivity[] | undefined }) {
+  const { searches, files, changed, lookups, other, connections, problems } = summarizeActivity(activity);
+  const { calls, unknown } = useCallsOf(messageId, connections);
+  if ([searches, files, changed, lookups, other, calls, unknown, problems].every((list) => list.length === 0)) return null;
   // An answer keeps only so many entries, so there can have been more.
   const atLeast = (activity?.length ?? 0) >= MAX_ACTIVITY_PER_MESSAGE ? 'at least ' : '';
 
@@ -54,6 +54,7 @@ export function UsedList({ activity }: { activity: readonly ToolActivity[] | und
           items={lookups}
         />
       )}
+      <UsedCalls calls={calls} unknown={unknown} />
       {other.length > 0 && (
         <p className="used-line">
           <span>Used: {other.join(', ')}</span>

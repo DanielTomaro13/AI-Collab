@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { allowChangesCommand, type AccessOverview } from '../../shared/access.js';
 import type { ProviderId } from '../../shared/types.js';
+import { joinNames } from '../../shared/wording.js';
 import {
   BLOCK_REASONS,
   describeAgentAccess,
@@ -8,8 +9,10 @@ import {
   type AccessBlock,
   type ConversationChoices,
 } from '../lib/access.js';
+import { blockOf } from '../lib/connections.js';
 import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
+import type { ConnectionsState } from '../lib/use-connections.js';
 import { AgentMark } from './AgentMark.js';
 import { SwitchRow } from './Choices.js';
 import { BlockedIcon, CheckIcon, CloseIcon, EditIcon, FolderIcon, GlobeIcon } from './Icons.js';
@@ -33,6 +36,8 @@ interface AccessSheetProps {
   answering: boolean;
   /** The switches for connected services. */
   connections?: ReactNode;
+  /** What of them is on here. */
+  services?: ConnectionsState | null;
   onChange: (patch: Partial<ConversationChoices>) => void;
   onOpenSettings: () => void;
   onRetry: () => void;
@@ -50,6 +55,7 @@ export function AccessSheet({
   hasChatGpt,
   answering,
   connections,
+  services,
   onChange,
   onOpenSettings,
   onRetry,
@@ -61,7 +67,10 @@ export function AccessSheet({
   // A folder that was taken off the list on the Mac stays visible, so it can be switched off here.
   if (chosenProject && !projects.some((p) => p.id === chosenProject.id)) projects.push(chosenProject);
   const states = overview ? describeAgentAccess(overview, agents, choices) : [];
-  const nothingOn = !choices.webAccess && !chosenProject;
+  const servicesOn = services?.on ?? [];
+  const nothingOn = !choices.webAccess && !chosenProject && servicesOn.length === 0;
+  /** Everything that text could travel between. */
+  const sources = [...(choices.webAccess ? ['web search'] : []), ...(chosenProject ? ['files'] : []), ...servicesOn.map(({ name }) => name)];
   const chatGpt = overview?.agents.find((a) => a.provider === 'codex');
   const sendsText =
     hasChatGpt && chatGpt !== undefined && !chatGpt.supported.files && chatGpt.supported.changes && chatGpt.limit.files;
@@ -170,10 +179,15 @@ export function AccessSheet({
 
         {connections}
 
-        {choices.webAccess && chosenProject && (
-          <p className="notice-box">
-            With web search and files both on, text from files could end up in searches.
-          </p>
+        {servicesOn.length > 0 && sources.length > 1 ? (
+          <p className="notice-box">With {joinNames(sources)} on, text from one could end up in the other.</p>
+        ) : (
+          choices.webAccess &&
+          chosenProject && (
+            <p className="notice-box">
+              With web search and files both on, text from files could end up in searches.
+            </p>
+          )
         )}
 
         <section className="settings-card" aria-label="What each agent gets">
@@ -200,6 +214,10 @@ export function AccessSheet({
                     <AccessState label="Web search" block={state.web} />
                     <AccessState label="Files" block={state.files} yes={state.filesAsText ? 'as text' : 'yes'} />
                     {state.changes !== undefined && <AccessState label="Changes" block={state.changes} />}
+                    {services?.overview &&
+                      servicesOn.map((one) => (
+                        <AccessState key={one.id} label={one.name} block={blockOf(state.agentId, one, services.overview!)} />
+                      ))}
                   </span>
                 </li>
               ))}
@@ -213,6 +231,7 @@ export function AccessSheet({
         <p className="option-card-desc">
           {NEVER_COMMANDS}
           {answering && ' The answer being written now keeps what it started with. Lower limits in Settings count at once.'}
+          {answering && services?.overview && services.overview.connections.length > 0 && ' So does switching a connection off.'}
         </p>
       </div>
 

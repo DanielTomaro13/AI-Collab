@@ -3,7 +3,7 @@ import { TOOL_LIMITS, type AskedBecause, type CallReason, type CallState } from 
 import type { AppConfig } from '../config.js';
 import { scanForSecrets } from '../hooks/secret-guard.js';
 import type { Logger } from '../logger.js';
-import { leadsElsewhere, mailAddresses, webAddresses } from './addresses.js';
+import { addressesElsewhere, textsIn } from './addresses.js';
 import { callDigest } from './digest.js';
 import type { CallWatch, ToolAnswer } from './gateway.js';
 import { isObject } from './json-rpc.js';
@@ -59,13 +59,6 @@ interface Step {
 }
 
 const no = (text: string): ToolAnswer => ({ text, isError: true });
-
-/** Every text in the values, also the names in them. */
-function textsIn(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (typeof value !== 'object' || value === null) return [];
-  return Object.entries(value).flatMap(([name, inner]) => [...(Array.isArray(value) ? [] : [name]), ...textsIn(inner)]);
-}
 
 /** Goes on after this time, or at once when nobody waits any more. */
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -163,13 +156,10 @@ export class TurnCalls {
   private oddities(tool: TurnTool, looks: boolean, args: JsonObject): AskedBecause | null {
     const json = JSON.stringify(args);
     if (Buffer.byteLength(json) > TOOL_LIMITS.argsBytes) return null;
-    const texts = textsIn(args);
-    if ([json, ...texts].some((text) => scanForSecrets(text).hasSecrets)) return 'secret';
+    if ([json, ...textsIn(args)].some((text) => scanForSecrets(text).hasSecrets)) return 'secret';
     const connection = this.deps.store.get(tool.connection.id);
-    const own = this.deps.runs.ownWords(this.turn.runId);
-    const known = new Set([...webAddresses(own), ...mailAddresses(own)].map(({ whole }) => whole));
-    const found = texts.flatMap((text) => [...mailAddresses(text), ...(looks ? webAddresses(text) : [])]);
-    if (connection && leadsElsewhere(found, connection, known)) return 'address';
+    const ownWords = this.deps.runs.ownWords(this.turn.runId);
+    if (connection && addressesElsewhere(args, { looks, connection, ownWords }).length > 0) return 'address';
     return looks && json.length > LONG_CHARS ? 'long' : null;
   }
 

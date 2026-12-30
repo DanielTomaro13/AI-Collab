@@ -67,6 +67,19 @@ describe('the screens', () => {
       );
     expect(sheet(createElement('p', null, 'SWITCHES'))).toBe(sheet().replace('</fieldset>', '</fieldset><p>SWITCHES</p>'));
   });
+
+  it('say that switching one off counts at once, also for the answer that is being written', () => {
+    const sheet = (connections: unknown[], answering = true) =>
+      renderToStaticMarkup(
+        createElement(AccessSheet, {
+          open: true, choices: { ...NEW_CONVERSATION }, overview: null, loadFailed: false, agents: [], autoPicks: true, canWrite: true,
+          hasChatGpt: false, answering, services: { on: [], overview: { connections } },
+        } as unknown as ComponentProps<typeof AccessSheet>),
+      );
+    expect(sheet([{ id: 'c' }])).toContain('Lower limits in Settings count at once. So does switching a connection off.');
+    expect(sheet([{ id: 'c' }], false)).not.toContain('switching a connection off');
+    expect(sheet([])).not.toContain('switching a connection off');
+  });
 });
 
 describe('what the devices ask the Mac', () => {

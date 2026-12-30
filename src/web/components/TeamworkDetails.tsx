@@ -212,7 +212,7 @@ function Drafts({
   return (
     <>
       {drafts.map((m) => (
-        <UsedList key={m.id} activity={m.activity} />
+        <UsedList key={m.id} messageId={m.id} activity={m.activity} />
       ))}
       {retryable.map((m) => (
         <DraftProblem key={m.id} message={m} onRetryMessage={onRetryMessage} />
@@ -297,7 +297,7 @@ function Review({
           <span className={critical ? 'outcome-pill failed' : 'outcome-pill written'}>{verdict}</span>
         )}
       </div>
-      <UsedList activity={message.activity} />
+      <UsedList messageId={message.id} activity={message.activity} />
       {message.status === 'error' && (
         <DraftProblem message={message} onRetryMessage={onRetryMessage} />
       )}
