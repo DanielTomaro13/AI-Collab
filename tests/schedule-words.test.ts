@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AccessOverview } from '../src/shared/access.js';
 import type { LibraryEntry } from '../src/shared/library.js';
-import type { ScheduledRun, ScheduledTask, ScheduleNews, ScheduleView, TimeRule } from '../src/shared/schedules.js';
+import type { LackingConnection, ScheduledRun, ScheduledTask, ScheduleNews, ScheduleView, TimeRule } from '../src/shared/schedules.js';
 import type { ProviderHealth } from '../src/shared/types.js';
 import { emptyItem } from '../src/web/lib/library.js';
 import { canAnyone, ceilingOf, draftProblem, missingNeed, newerWords, newTask, paidAgents } from '../src/web/lib/schedule-draft.js';
@@ -133,6 +133,41 @@ describe('how a task goes', () => {
     });
     const once: ScheduledTask = { ...task, rule: { every: 'once', date: '2027-01-02', at: '06:50' } };
     expect(says({ task: once, state: 'off', nextDueAt: null, history: [run('2027-01-02 06:50')] }).words).toMatch(/ · this time is over$/);
+  });
+
+  it('says that it cannot run instead of when it comes next, and why', () => {
+    const rule = `Weekdays, ${clock('06:50')}`;
+    const lacks = [{ name: 'Notes', why: 'off' as const }];
+    expect(says({ lacks })).toEqual({ words: `${rule} · cannot run: Notes is switched off now`, isProblem: true });
+    const missed = run('2027-01-01 06:50', { state: 'missed', why: 'asleep', startedAt: null });
+    expect(says({ lacks, history: [missed] })).toEqual({ words: `${rule} · cannot run: Notes is switched off now`, isProblem: true });
+    expect(says({ lacks: [{ name: 'Notes', why: 'off_here' }, { name: 'Mail', why: 'off_here' }] }).words).toMatch(
+      / · cannot run: Notes and Mail are switched off in its conversation$/,
+    );
+    expect(says({ lacks: [{ name: null, why: 'gone' }, { name: 'Notes', why: 'sign_in' }] }).words).toMatch(
+      / · cannot run: Notes needs your sign-in on the Mac, and a connection is not there any more$/,
+    );
+    expect(says({ lacks: [{ name: 'Notes', why: 'no_agent' }] }).words).toMatch(/ · cannot run: none of its agents can use Notes$/);
+    expect(says({ lacks, history: [run('2027-01-03 06:50', { state: 'running' })] }).words).toBe(`${rule} · at work now`);
+  });
+
+  it('names the connections for which it is paused', () => {
+    const paused = (...lacks: LackingConnection[]) =>
+      says({ state: 'paused', why: 'not_allowed', about: { need: 'connection', ...(lacks.length > 0 ? { lacks } : {}) } }).words;
+    const [notes, mail] = [(why: LackingConnection['why']) => ({ name: 'Notes', why }), (why: LackingConnection['why']) => ({ name: 'Mail', why })];
+    const gone: LackingConnection = { name: null, why: 'gone' };
+    expect(paused(notes('off'))).toBe('This task needs Notes, and it is switched off now.');
+    expect(paused(notes('off'), mail('off'))).toBe('This task needs Notes and Mail, and they are switched off now.');
+    expect(paused(notes('off_here'))).toBe('This task needs Notes, and it is switched off in its conversation.');
+    expect(paused(notes('sign_in'))).toBe('This task needs Notes, and it needs your sign-in on the Mac.');
+    expect(paused(notes('asks'))).toBe('This task needs Notes, and it has nothing that runs without asking.');
+    expect(paused(notes('no_agent'))).toBe('This task needs Notes, and none of its agents can use it.');
+    expect(paused(notes('no_agent'), mail('no_agent'))).toBe('This task needs Notes and Mail, and none of its agents can use them together.');
+    expect(paused(gone)).toBe('This task needs a connection, and it is not there any more.');
+    expect(paused(gone, gone)).toBe('This task needs 2 connections, and they are not there any more.');
+    expect(paused(notes('off'), mail('sign_in'))).toBe('This task cannot run: Notes is switched off now, and Mail needs your sign-in on the Mac.');
+    // Written down before they were named.
+    expect(paused()).toBe('This task needs a connection, and it is switched off now.');
   });
 
   it('says as well what became of a try, and of a time that was meant for once', () => {

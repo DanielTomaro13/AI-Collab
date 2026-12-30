@@ -20,7 +20,7 @@ import {
 } from '../../shared/schedules.js';
 import { AGENT_META, joinNames } from './format.js';
 import { likeQuestions } from './library.js';
-import { REST_IS_LEFT_OUT, sayMixing, usesOf } from './task-connections.js';
+import { REST_IS_LEFT_OUT, sayLacks, sayMixing, sayNeeds, usesOf } from './task-connections.js';
 
 /** Times stand in the zone of the task, because that is where they count. */
 
@@ -218,15 +218,17 @@ function factsOf(about: ProblemFacts | undefined, now: number): WordFacts {
 }
 
 /** The whole sentence for a problem, with names and times. */
-export const sayWhy = ({ why, about }: { why: string | null; about?: ProblemFacts }, now = Date.now()): string =>
-  why ? sayProblem(why, factsOf(about, now)) : '';
+export function sayWhy({ why, about }: { why: string | null; about?: ProblemFacts }, now = Date.now()): string {
+  if (why === 'not_allowed' && about?.lacks) return sayNeeds(about.lacks);
+  return why ? sayProblem(why, factsOf(about, now)) : '';
+}
 
 /** The Mac slept through the last times, so another time of day would help more than waiting. */
 export const isAlwaysAsleep = ({ state, history }: ScheduleView): boolean =>
   state === 'on' && history[0]?.why === 'asleep' && missedInARow(history) + (history[0].times - 1) >= ALWAYS;
 
 export interface TaskState {
-  /** `Weekdays, 6:50 · next tomorrow` */
+  /** `Weekdays, 6:50 · next tomorrow`, or `Weekdays, 6:50 · cannot run: Notes is switched off now` */
   words: string;
   /** Something the owner should know. */
   isProblem: boolean;
@@ -251,6 +253,7 @@ export function sayState(view: ScheduleView, now = Date.now()): TaskState {
     return { words: `${sayPast(newest.dueAt, zone, now)} waits. ${sayWhy(newest, now)}`, isProblem: true, ...act };
   }
   if (state === 'paused') return { words: sayWhy(view, now), isProblem: view.why !== 'paused_by_you' };
+  if (view.lacks) return { words: `${rule} · cannot run: ${sayLacks(view.lacks)}`, isProblem: true };
   const next = sayNext(view, now);
   if (isAlwaysAsleep(view)) {
     return { words: `Your Mac is always asleep at ${sayTimeOfDay(task.rule.at)}.`, isProblem: true, change: 'Choose another time' };

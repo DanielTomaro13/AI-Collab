@@ -5,6 +5,7 @@ import {
   needsFolder,
   needsWeb,
   SCHEDULE_LIMITS,
+  type LackingConnection,
   type ProblemFacts,
   type ScheduledTask,
 } from '../../shared/schedules.js';
@@ -13,7 +14,8 @@ import { castWorkflow, isNearlyUsedUp, orderAgents } from '../../shared/workflow
 import { projectPathProblem, snapshotRunAccess } from '../access.js';
 import { currentWindows } from '../adapters/usage-readings.js';
 import { UsageService } from '../adapters/usage.js';
-import { ConnectionStore, freeToolsFor } from '../connections/store.js';
+import { plainName } from '../connections/results.js';
+import { ConnectionStore, freeToolsFor, isOpen, toolKey } from '../connections/store.js';
 import type { ScheduleDeps } from './index.js';
 import type { Line, ScheduleStore, StoredTask } from './store.js';
 import type { World } from './world.js';
@@ -88,7 +90,6 @@ export class StartGate {
 
   /** Those with everything the task needs, under every limit there is, who do not cost money. */
   whoMay(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Hold | { who: ProviderId[] } {
-    const { repo } = this.deps;
     const onPlan = this.onPlan(task);
     if (onPlan.length === 0) return { why: 'nobody_ready' };
     if (task.projectId && this.isFolderGone(task.projectId)) return { why: 'folder_gone' };
@@ -98,11 +99,52 @@ export class StartGate {
     const withFolder = withWeb.filter((agent) => !needsFolder(task) || access[agent]?.files);
     if (withFolder.length === 0) return { why: 'not_allowed', about: { need: 'folder' } };
     const { connections = [] } = task;
-    // A connection of which nothing is left that the owner agreed to is of no use.
-    const isOpen = (agent: ProviderId, id: string) => inBoth(ceiling[agent]?.tools, freeToolsFor(repo.db, agent, [id])).length > 0;
-    const isConnected = (agent: ProviderId) => connections.every((id) => access[agent]?.connections?.includes(id) && isOpen(agent, id));
-    const who = this.lacksConnection(task) ? [] : withFolder.filter(isConnected);
-    return who.length > 0 ? { who } : { why: 'not_allowed', about: { need: 'connection' } };
+    const isConnected = (agent: ProviderId) => connections.every((id) => access[agent]?.connections?.includes(id) && this.hasAgreed(agent, id, ceiling));
+    const isAnotherNeeded = this.lacksConnection(task);
+    const who = isAnotherNeeded ? [] : withFolder.filter(isConnected);
+    if (who.length > 0) return { who };
+    const lacks = this.lacksOf(connections, thread, ceiling);
+    const named = lacks.length > 0 || isAnotherNeeded ? lacks : this.nobodyFor(connections);
+    return { why: 'not_allowed', about: { need: 'connection', ...(named.length > 0 ? { lacks: named } : {}) } };
+  }
+
+  /** Without which connections it cannot run the next time, as far as that is known without asking a program. */
+  lacking({ task, ceiling, threadId }: StoredTask): LackingConnection[] {
+    const { connections = [] } = task;
+    const thread = connections.length > 0 && threadId ? this.deps.repo.getThread(threadId) : undefined;
+    if (!thread) return [];
+    const lacks = this.lacksOf(connections, thread, ceiling ?? {});
+    const canAll = (agent: ProviderId) => connections.every((id) => this.hasAgreed(agent, id, ceiling ?? {}));
+    return lacks.length > 0 || this.onPlan(task).some(canAll) ? lacks : this.nobodyFor(connections);
+  }
+
+  /** A connection of which nothing is left that the owner agreed to is of no use. */
+  private hasAgreed(agent: ProviderId, id: string, ceiling: RunCeiling): boolean {
+    return inBoth(ceiling[agent]?.tools, freeToolsFor(this.deps.repo.db, agent, [id])).length > 0;
+  }
+
+  private lacksOf(ids: readonly string[], thread: Where, ceiling: RunCeiling): LackingConnection[] {
+    const store = new ConnectionStore(this.deps.repo.db);
+    const agreed = new Set(Object.values(ceiling).flatMap(({ tools = [] }) => tools));
+    return ids.flatMap((id): LackingConnection[] => {
+      const connection = store.get(id);
+      if (!connection) return [{ name: null, why: 'gone' }];
+      const { isOn, problem, tools } = connection;
+      const isFree = tools.some((tool) => tool.rule === 'free' && isOpen(tool) && agreed.has(`${id}:${toolKey(tool)}`));
+      const why =
+        !isOn || problem?.kind === 'not_finished' ? 'off'
+        : problem?.kind === 'sign_in' ? 'sign_in'
+        : !thread.connections?.includes(id) ? 'off_here'
+        : isFree ? null
+        : 'asks';
+      return why ? [{ name: plainName(connection.name), why }] : [];
+    });
+  }
+
+  /** Each of them works, but none of the agents of the task can use all of them. */
+  private nobodyFor(ids: readonly string[]): LackingConnection[] {
+    const store = new ConnectionStore(this.deps.repo.db);
+    return ids.map((id) => ({ name: plainName(store.get(id)!.name), why: 'no_agent' }));
   }
 
   /** Whether it needs a service that none of its connections is for. */
