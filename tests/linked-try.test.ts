@@ -46,6 +46,20 @@ describe('the test of a new AI', () => {
     expect(asked!.body).toMatchObject({ truncate: false, shift: false, think: false, options: { num_ctx: 16_384, num_predict: 300 } });
   });
 
+  it('says nothing about the speed when the numbers of the server cannot be', async () => {
+    const to = link('program');
+    const speedWith = async (timings: object): Promise<unknown> => {
+      const choices = [{ message: { role: 'assistant', content: 'Yes.' }, finish_reason: 'stop' }];
+      server.refuses = ({ question }) => (question ? { status: 200, body: { choices, timings } } : null);
+      return (await test(to)).at(-1)!.speed;
+    };
+    const usual = { prompt_n: 500, prompt_ms: 1_000, predicted_n: 20, predicted_ms: 1_000 };
+    expect(await speedWith(usual)).toEqual({ reads: 500, writes: 20 });
+    for (const odd of [{ prompt_n: 0 }, { predicted_n: 0 }, { prompt_ms: 1e-310 }, { predicted_ms: 1e300 }]) {
+      expect(await speedWith({ ...usual, ...odd }), JSON.stringify(odd)).toBeUndefined();
+    }
+  });
+
   it('sends another letter each time, because nobody reads again what he still knows', async () => {
     const to = link('program');
     await test(to);

@@ -128,6 +128,8 @@ export interface TryStep {
   speed?: LinkedSpeed;
 }
 
+/** Tokens in a second that a computer can have. By any other number nobody can say how long an answer takes. */
+const isSpeed = (tokens: number): boolean => tokens > 0.01 && tokens < 1_000_000;
 /** A model that thinks uses up some of it first. At home the owner waits for each of them. */
 const TRY_TOKENS = { atHome: 300, company: 1_000 } as const;
 const SEA =
@@ -179,7 +181,8 @@ export async function* tryOut(
       signal,
       learned,
       onTimed: ({ read, readMs, written, writeMs }) => {
-        speed ??= { reads: (read / readMs) * 1_000, writes: (written / writeMs) * 1_000 };
+        const [reads, writes] = [(read / readMs) * 1_000, (written / writeMs) * 1_000];
+        if (isSpeed(reads) && isSpeed(writes)) speed ??= { reads, writes };
       },
     });
     let hasWritten = false;
