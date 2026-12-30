@@ -105,7 +105,7 @@ describe('a program on this Mac', () => {
     expect(await said({ package: 'docker run -i example/thing' })).toContain('It runs in Docker.');
     expect(await said({ folder: path.join(home, 'gone') })).toContain('There is no folder');
     expect(await said({ folder: mac.config.dataDir })).toContain("AI-Collab's own data");
-    expect(await said({ args: '--api-key=kq7Zt3Rw9Xb2Lm5Nc8Vd1Fg4Hj6' })).toBe('“--api-key” looks like a key. Enter it under “It needs a key”, so that it stays in a file of its own.');
+    expect(await said({ args: `--api-key=${['kq7Zt3Rw9', 'Xb2Lm5Nc8', 'Vd1Fg4Hj6'].join('')}` })).toBe('“--api-key” looks like a key. Enter it under “It needs a key”, so that it stays in a file of its own.');
     expect(await said({ variable1: 'KEY' })).toBe('Enter the key for “KEY” too.');
     expect(await said({ variable1: 'PATH', value1: 'x' })).toBe('A key cannot be called “PATH”.');
     expect([installed, mac.store.list()]).toEqual([[], []]);

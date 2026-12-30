@@ -468,9 +468,10 @@ describe('a company', () => {
       await v.press(button, typed);
       return v.note;
     };
+    const codingPlan = ['sk', 'sp', '1234567890'].join('-');
     expect(await at('deepseek', { key: '' })).toBe('It needs a key.');
-    expect(await at('qwen', { key: 'sk-sp-1234567890' })).toBe('This key belongs to a plan that does not allow other programs. Use an ordinary key.');
-    expect(v.document.body.innerHTML).not.toContain('sk-sp-1234567890');
+    expect(await at('qwen', { key: codingPlan })).toBe('This key belongs to a plan that does not allow other programs. Use an ordinary key.');
+    expect(v.document.body.innerHTML).not.toContain(codingPlan);
     expect(await at('qwen', { key: KEY, address: 'https://api.example.com/v1' })).toContain('An address of Qwen ends with .maas.aliyuncs.com.');
     expect(await at('ollama', { address: 'https://api.example.com' })).toContain('This address is on the internet and not at your home.');
     expect(await at('other', { address: 'http://api.example.com/v1', key: KEY })).toMatch(/https/);

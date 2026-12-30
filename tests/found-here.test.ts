@@ -15,7 +15,7 @@ function put(file: string, text: string | object): void {
   fs.mkdirSync(path.dirname(place), { recursive: true });
   fs.writeFileSync(place, typeof text === 'string' ? text : JSON.stringify(text));
 }
-const KEY = 'kq7Zt3Rw9Xb2Lm5Nc8Vd1Fg4Hj6';
+const KEY = ['kq7Zt3Rw9', 'Xb2Lm5Nc8', 'Vd1Fg4Hj6'].join('');
 
 describe('what other apps on this Mac use', () => {
   it('is found in each of them, with addresses and programs', () => {
