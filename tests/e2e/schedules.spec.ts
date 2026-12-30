@@ -98,6 +98,16 @@ test.describe('setting a task up', () => {
     await expect(toast(page, 'was not saved')).toHaveCount(0);
   });
 
+  test('asks the same after a try that was switched on with one tap', async ({ page }) => {
+    await setPermission(page, 'default');
+    await setUp(page, 'Learn a little');
+    await sheet(page).getByRole('textbox', { name: 'What do you want to learn, and what for?' }).fill('Spanish');
+    await button(sheet(page), 'Try it once').click();
+    await button(taskLine(page), 'Switch it on').click();
+    const said = toast(page, /On\. The first one comes (today|tomorrow) at 6:30.*\. Shall this device tell you\?/);
+    await expect(button(said, 'Allow notifications')).toBeVisible();
+  });
+
   test('takes any time, down to a single day', async ({ page }) => {
     await setUp(page, 'Learn a little');
     await sheet(page).getByRole('radio', { name: 'Other' }).click();
@@ -149,6 +159,8 @@ test.describe('a task that is set up', () => {
     await expect(taskLine(page)).toContainText('This was a try. It is not switched on yet.');
     await button(taskLine(page), 'Switch it on').click();
     await expect(taskLine(page)).toContainText(/Every day, 6:30.* · next (today|tomorrow)/);
+    await expect(toast(page, /^On\. The first one comes (today|tomorrow) at 6:30/)).toBeVisible();
+    await expect(toast(page, 'Shall this device tell you?')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Different next time…' }).click();
     const wish = page.getByRole('textbox', { name: 'What should be different from now on?' });

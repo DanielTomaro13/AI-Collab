@@ -4,7 +4,7 @@ import type { LibraryEntry } from '../../../shared/library.js';
 import type { ScheduledTask, ScheduleView } from '../../../shared/schedules.js';
 import type { ProviderHealth } from '../../../shared/types.js';
 import { useSheet } from '../../lib/hooks.js';
-import { pushSupported, turnOnPush } from '../../lib/push.js';
+import { allowPush, mayAskForPush } from '../../lib/push-offer.js';
 import type { Toast } from '../../lib/use-library-entries.js';
 import { CloseIcon } from '../Icons.js';
 import { ScheduleForm } from './ScheduleForm.js';
@@ -36,8 +36,6 @@ interface ScheduleSheetProps extends EditedSchedule {
   onToast: Toast;
 }
 
-const mayAskForPush = () => pushSupported() && Notification.permission === 'default';
-
 /** Setting up a scheduled task, and changing it. */
 export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
   const { entry, task, question, hasFiles, onClose, onEdit, onToast } = props;
@@ -64,12 +62,6 @@ export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
     };
     // What it was opened with stays the same until it is closed.
   }, [open]);
-
-  const allowPush = () =>
-    void turnOnPush()
-      .then((problem) => onToast(problem ?? 'Notifications are on'))
-      .catch(() => onToast('Could not turn them on. Try again in Settings.'))
-      .finally(onClose);
 
   const title = task?.task.title ?? entry?.item.title ?? 'New scheduled task';
   return (
@@ -106,7 +98,7 @@ export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
             <button type="button" className="btn-secondary" onClick={onClose}>
               Not now
             </button>
-            <button type="button" className="btn-primary" onClick={allowPush}>
+            <button type="button" className="btn-primary" onClick={() => void allowPush(onToast).finally(onClose)}>
               Allow notifications
             </button>
           </div>
