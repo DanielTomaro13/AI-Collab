@@ -1,26 +1,68 @@
-import type { LinkedId } from '../../shared/types.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { PLACES, type Place } from '../../shared/linked.js';
+import { LinkedIdSchema, type LinkedId } from '../../shared/types.js';
+import { takeOut, writePrivately } from '../connections/keys.js';
+import { refuse } from '../connections/safe-fetch.js';
+import { isWhole } from './place.js';
 import type { Permit } from './types.js';
 
 /** The files with address and key: `<dataDir>/linked/<id without "own:">.json`, for the owner alone. */
 export interface Permits {
+  /** Null when there is none, when nobody here can read it, or when it does not make sense. */
   read(id: LinkedId): Permit | null;
   write(id: LinkedId, permit: Permit): void;
   remove(id: LinkedId): void;
+  /** Of every file that is there, also when no AI belongs to it any more. */
+  ids(): LinkedId[];
 }
 
-const NOT_BUILT = 'The files of linked AIs are not built yet.';
+/** Visible signs only, because a key goes into a header. */
+const KEY = /^[\x21-\x7e]{1,512}$/;
+const SHORTEST_KEY_OF_A_COMPANY = 8;
 
-export function permitsOf(_dataDir: string): Permits {
+const PermitSchema = z.strictObject({ address: z.string(), place: z.enum(PLACES), key: z.string().regex(KEY).optional() });
+
+export function permitsOf(dataDir: string): Permits {
+  const folder = path.join(dataDir, 'linked');
+  const nameOf = (id: LinkedId): string => `${LinkedIdSchema.parse(id).slice('own:'.length)}.json`;
+  const names = (): string[] => (fs.existsSync(folder) ? fs.readdirSync(folder) : []);
   return {
-    read: () => null,
-    write: () => {
-      throw new Error(NOT_BUILT);
+    read(id) {
+      try {
+        const permit = PermitSchema.parse(JSON.parse(fs.readFileSync(path.join(folder, nameOf(id)), 'utf8')));
+        return isWhole(permit) ? permit : null;
+      } catch {
+        return null;
+      }
     },
-    remove: () => {
-      throw new Error(NOT_BUILT);
+    write(id, permit) {
+      if (!isWhole(permit)) throw new Error('Address and place of this AI do not go together.');
+      writePrivately(path.join(folder, nameOf(id)), `${JSON.stringify(PermitSchema.parse(permit), null, 2)}\n`);
     },
+    remove(id) {
+      const file = nameOf(id);
+      // Also what a crash left behind while the file was written.
+      for (const name of names().filter((one) => one.startsWith(file))) fs.rmSync(path.join(folder, name), { force: true });
+    },
+    ids: () => names().map((name) => LinkedIdSchema.safeParse(`own:${name.replace(/\.json$/, '')}`).data).filter((id) => id !== undefined),
   };
 }
 
+/**
+ * A key as the owner pasted it. Undefined: the field was left empty. Throws a `ServiceError` with a sentence for the
+ * owner. `place` is where the address leads: programs at home take keys such as `none`.
+ */
+export function readKey(typed: string, place: Place): string | undefined {
+  const key = typed.replace(/\s+/g, ' ').trim().replace(/^Bearer /i, '').replaceAll(' ', '');
+  if (key === '') return undefined;
+  if (key.startsWith('sk-sp-')) refuse('This key belongs to a plan that does not allow other programs. Use an ordinary key.');
+  if (!KEY.test(key) || (place === 'company' && key.length < SHORTEST_KEY_OF_A_COMPANY)) {
+    refuse('This does not look like a key. Copy it again, as a whole.');
+  }
+  return key;
+}
+
 /** Takes the key out of a text of its server, in every form in which it may come back. */
-export const scrubKey = (_permit: Permit, text: string): string => text;
+export const scrubKey = ({ key }: Pick<Permit, 'key'>, text: string): string => (key ? takeOut([key], text) : text);
