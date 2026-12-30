@@ -41,7 +41,7 @@ export const COMPACTION_INPUT_MAX_CHARS = 120_000;
 export const COMPACTION_MAX_PARTS = 4;
 /** A shortened turn smaller than this says too little to be worth its place. */
 const MIN_SHORTENED_TURN_CHARS = 400;
-const SECTION_SEPARATOR = '\n\n';
+export const SECTION_SEPARATOR = '\n\n';
 export const TURN_SEPARATOR = '\n\n---\n\n';
 const CHARS_PER_TOKEN = 4;
 
@@ -311,7 +311,7 @@ export function buildCarryoverTurns(opts: {
   // Include standalone messages not attached to any run (if newer than summary cutoff)
   for (const msg of orphanMessages) {
     if (msg.createdAt <= coveredUntilTimestamp) continue;
-    const label = msg.role === 'user' ? 'User' : (msg.agentId ?? 'Assistant');
+    const label = msg.role === 'user' ? 'User' : promptName(msg.agentId ?? 'Assistant');
     const item = { label, content: msg.content.trim(), compactChars: DEFAULT_TURN_ITEM_MAX_CHARS };
     turns.push(makeTurn(null, msg.createdAt, [item], 1));
   }
@@ -321,7 +321,7 @@ export function buildCarryoverTurns(opts: {
 }
 
 /** Shortens the longest items of a turn, and only those, until the turn fits `maxChars`. */
-function shortenTurn(turn: CarryoverTurn, maxChars: number): string {
+export function shortenTurn(turn: CarryoverTurn, maxChars: number): string {
   const labels = renderItems(turn.items, []).length;
   let room = maxChars - labels;
   let itemCap = 0;
@@ -348,7 +348,7 @@ function compactLength(turn: CarryoverTurn): number {
  * turns need, are shortened but keep at least their compact size where possible. Older
  * turns that no longer fit are left out.
  */
-function fitTurns(turns: readonly CarryoverTurn[], maxChars: number): string[] {
+export function fitTurns(turns: readonly CarryoverTurn[], maxChars: number): string[] {
   const olderCompact: number[] = [];
   let sum = 0;
   for (const turn of turns) {
@@ -412,11 +412,44 @@ export function selectTurnsForCompaction(
   return picked;
 }
 
-export interface AssembleThreadContextOptions {
+/** What every turn in a conversation gets to know. */
+export interface NoteSources {
   thread: ThreadRecord;
   userProfile?: ProfileRecord | null;
   projectProfile?: ProfileRecord | null;
   latestSummary?: ThreadSummaryRecord | null;
+}
+
+export interface ContextNote {
+  text: string;
+  fence: (text: string) => string;
+}
+
+/** The notes in the order in which they stand, each at its usual most. */
+export function notesOf({ thread, userProfile, projectProfile, latestSummary }: NoteSources): ContextNote[] {
+  const notes: ContextNote[] = [];
+  const add = (text: string | undefined, maxChars: number, fence: ContextNote['fence']): void => {
+    if (text?.trim()) notes.push({ text: truncateHeadTail(text.trim(), maxChars), fence });
+  };
+  if (thread.useUserProfile) {
+    add(userProfile?.contentMd, USER_PROFILE_MAX_CHARS, (text) => fenceTaggedBlock('user_profile', text));
+  }
+  if (thread.profileId && projectProfile) {
+    const { name, contentMd } = projectProfile;
+    add(contentMd, PROJECT_BRIEF_MAX_CHARS, (text) => fenceTaggedBlock('project_brief', text, { name }));
+  }
+  // Parts of it can come from a model, through a decision.
+  add(thread.briefMd, ROOM_BRIEF_MAX_CHARS, (text) =>
+    fenceTaggedBlock('room_brief', text, { readonly: 'true' }, { sanitizeUntrusted: true }),
+  );
+  add(latestSummary?.summaryText, THREAD_SUMMARY_MAX_CHARS, (text) => fenceTaggedBlock('thread_summary', text));
+  return notes;
+}
+
+export const fenceQuestion = (question: string, nonce?: string): string =>
+  nonce ? fenceWithNonce('current_prompt', nonce, question.trim()) : fenceTaggedBlock('current_prompt', question.trim());
+
+export interface AssembleThreadContextOptions extends NoteSources {
   runs: readonly RunRecord[];
   messages: readonly MessageRecord[];
   currentPrompt: string;
@@ -454,36 +487,8 @@ export interface AssembledContext {
  *   7. Current user prompt + any `<peer_output>` / volatile blocks
  */
 export function assembleThreadContext(opts: AssembleThreadContextOptions): AssembledContext {
-  const staticSections: string[] = [];
-
-  // 1. <user_profile>
-  if (opts.thread.useUserProfile && opts.userProfile && opts.userProfile.contentMd.trim().length > 0) {
-    const capped = truncateHeadTail(opts.userProfile.contentMd.trim(), USER_PROFILE_MAX_CHARS);
-    staticSections.push(fenceTaggedBlock('user_profile', capped));
-  }
-
-  // 2. <project_brief>
-  if (opts.thread.profileId && opts.projectProfile && opts.projectProfile.contentMd.trim().length > 0) {
-    const capped = truncateHeadTail(opts.projectProfile.contentMd.trim(), PROJECT_BRIEF_MAX_CHARS);
-    staticSections.push(
-      fenceTaggedBlock('project_brief', capped, { name: opts.projectProfile.name }),
-    );
-  }
-
-  // 3. <room_brief> — read-only, ALWAYS preserved & exempt from rolling compaction!
-  if (opts.thread.briefMd && opts.thread.briefMd.trim().length > 0) {
-    const capped = truncateHeadTail(opts.thread.briefMd.trim(), ROOM_BRIEF_MAX_CHARS);
-    // Parts of it can come from a model, through a decision.
-    staticSections.push(
-      fenceTaggedBlock('room_brief', capped, { readonly: 'true' }, { sanitizeUntrusted: true }),
-    );
-  }
-
-  // 4. <thread_summary>
-  if (opts.latestSummary && opts.latestSummary.summaryText.trim().length > 0) {
-    const capped = truncateHeadTail(opts.latestSummary.summaryText.trim(), THREAD_SUMMARY_MAX_CHARS);
-    staticSections.push(fenceTaggedBlock('thread_summary', capped));
-  }
+  // 1. to 4. The room brief is read-only, ALWAYS preserved & exempt from rolling compaction!
+  const staticSections = notesOf(opts).map(({ text, fence }) => fence(text));
 
   // 5. <attached_file>
   staticSections.push(...(opts.fileBlocks ?? []));
@@ -494,11 +499,7 @@ export function assembleThreadContext(opts: AssembleThreadContextOptions): Assem
   // 7. Volatile section (Current Prompt + optional peer/relay/steer blocks)
   const volatileSections: string[] = [];
   if (opts.currentPrompt.trim().length > 0) {
-    volatileSections.push(
-      opts.nonce
-        ? fenceWithNonce('current_prompt', opts.nonce, opts.currentPrompt.trim())
-        : fenceTaggedBlock('current_prompt', opts.currentPrompt.trim()),
-    );
+    volatileSections.push(fenceQuestion(opts.currentPrompt, opts.nonce));
   }
   if (opts.volatileBlocks && opts.volatileBlocks.length > 0) {
     for (const block of opts.volatileBlocks) {

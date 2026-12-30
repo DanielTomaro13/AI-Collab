@@ -12,15 +12,21 @@ import { agentName } from '../../shared/wording.js';
 import { truncateHeadTail } from './context-budget.js';
 import type { TeamNotes } from './team-notes.js';
 
-/** No shared text is trimmed below this, even when the budget is tiny. */
+/** Usually no shared text is trimmed below this, even when the budget is tiny. */
 const MIN_SHARED_TEXT_CHARS = 1000;
 
 /**
  * Fits texts that share one prompt into `maxTotalChars`. Everything stays whole while it
  * fits; past that, only the longest texts are trimmed, all to the same length. The one at
- * the index `whole` is left alone as long as there is room for some of each other text.
+ * the index `whole` is left alone as long as there is room for some of each other text. `least`: no
+ * text is cut below that.
  */
-export function fitTexts(texts: readonly string[], maxTotalChars: number, whole = -1): string[] {
+export function fitTexts(
+  texts: readonly string[],
+  maxTotalChars: number,
+  whole = -1,
+  least = MIN_SHARED_TEXT_CHARS,
+): string[] {
   const total = texts.reduce((sum, t) => sum + t.length, 0);
   if (total <= maxTotalChars) return [...texts];
 
@@ -28,8 +34,8 @@ export function fitTexts(texts: readonly string[], maxTotalChars: number, whole 
   if (kept !== undefined) {
     const others = texts.filter((_, i) => i !== whole);
     const room = maxTotalChars - kept.length;
-    if (room >= others.reduce((sum, t) => sum + Math.min(t.length, MIN_SHARED_TEXT_CHARS), 0)) {
-      return fitTexts(others, room).toSpliced(whole, 0, kept);
+    if (room >= others.reduce((sum, t) => sum + Math.min(t.length, least), 0)) {
+      return fitTexts(others, room, -1, least).toSpliced(whole, 0, kept);
     }
   }
 
@@ -41,7 +47,7 @@ export function fitTexts(texts: readonly string[], maxTotalChars: number, whole 
     if (lengths[i]! > cap) break;
     left -= lengths[i]!;
   }
-  return texts.map((t) => truncateHeadTail(t, Math.max(cap, MIN_SHARED_TEXT_CHARS)));
+  return texts.map((t) => truncateHeadTail(t, Math.max(cap, least)));
 }
 
 // =============================================================================
