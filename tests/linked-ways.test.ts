@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { tokensOf } from '../src/server/linked/fit.js';
+import { titleFromQuestion } from '../src/server/orchestrator/thread-titles.js';
 import { readRunLinked } from '../src/shared/linked.js';
 import type { ProviderId, RunMode, RunRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll, fenced, section, teamPlan, type Call } from './engine-harness.js';
@@ -213,6 +214,7 @@ describe('a conversation with only an own AI', () => {
     expect(t.calls).toHaveLength(4);
     expect(t.server.repo.getThread(thread.id)!.title).toBe('What is question 0 about, please');
     expect(t.server.repo.getLatestThreadSummary(thread.id)).toBeFalsy();
+    expect(titleFromQuestion('@qwen-at-home What now?')).toBe('What now');
   });
 
   it('gets its title from one of the four when one takes part', async () => {
