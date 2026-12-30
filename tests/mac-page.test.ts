@@ -1,0 +1,421 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { keysOf } from '../src/server/connections/keys.js';
+import { openMacPage } from '../src/server/connections/mac-page.js';
+import { KNOWN_SERVICES } from '../src/shared/known-services.js';
+import { openMac, send, Visitor, type MacWorld } from './mac-page-visitor.js';
+import { answerAt, notebook, STAND_IN_KEY, startStandInService, type StandInOptions, type StandInService } from './stand-in-service.js';
+
+let mac: MacWorld;
+let service: StandInService | undefined;
+
+beforeEach(async () => {
+  mac = await openMac();
+});
+afterEach(async () => {
+  await mac.close();
+  await service?.close();
+  service = undefined;
+});
+
+const only = () => mac.store.list()[0]!;
+/** The address to which the service sends the browser after the owner's answer. */
+const backFrom = async (signInUrl: string, answer: 'yes' | 'no' = 'yes'): Promise<string> =>
+  `${new URL(mac.page.url).origin}/back?${(await answerAt(signInUrl, answer)).toString()}`;
+/** From the start of the page to the first answer of the service. */
+async function connectTo(options: StandInOptions = {}, name = 'Notes'): Promise<Visitor> {
+  service = await startStandInService(options);
+  await mac.visitor.press('Connect a service');
+  await mac.visitor.press('Another address');
+  return mac.visitor.press('Connect', { address: service.url, name, home: true });
+}
+
+describe('the address of the page', () => {
+  const [host, base] = [() => new URL(mac.page.url).host, () => new URL(mac.page.url).pathname];
+
+  it('is random, on this computer only, and its rules let nothing in', async () => {
+    expect(mac.page.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_-]{43}\/$/);
+    const { status, headers, body } = await send(mac.page.url);
+    expect(status).toBe(200);
+    expect(headers['content-security-policy']).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    expect(headers['referrer-policy']).toBe('same-origin');
+    expect(headers['cache-control']).toBe('no-store');
+    expect(body).not.toMatch(/<script|<img|<link|\son\w+=/i);
+  });
+
+  it('answers nobody who does not have it', async () => {
+    const origin = new URL(mac.page.url).origin;
+    for (const at of ['/', '/new', `${base().slice(0, -2)}/`, '/back/x']) {
+      const { status, body } = await send(origin + at);
+      expect(status).toBe(404);
+      expect(body).not.toContain(base().slice(1, -1));
+    }
+  });
+
+  it('answers only under its own name', async () => {
+    for (const name of [`localhost:${new URL(mac.page.url).port}`, 'example.org', '127.0.0.1', `${host()}.`]) {
+      const { status, body } = await send(mac.page.url, { headers: { host: name } });
+      expect([400, 403]).toContain(status);
+      expect(body).not.toContain('Connections');
+    }
+  });
+
+  it('takes forms only from itself', async () => {
+    const [connection] = [only];
+    await connectTo();
+    const form = (headers: Record<string, string>) =>
+      send(`${mac.page.url}c/${connection().id}/remove`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: '' });
+    for (const headers of [{}, { origin: 'null' }, { origin: 'http://127.0.0.1:1' }, { origin: 'https://example.org' }, { origin: `http://localhost:${new URL(mac.page.url).port}` }] as Record<string, string>[]) {
+      expect((await form(headers)).status).toBe(403);
+    }
+    expect(mac.store.list()).toHaveLength(1);
+    expect((await form({ origin: new URL(mac.page.url).origin })).status).toBe(303);
+    expect(mac.store.list()).toHaveLength(0);
+  });
+
+  it('leads the browser in once from an address that others may read', async () => {
+    const first = await send(mac.page.once);
+    expect(first.status).toBe(303);
+    expect(new URL(first.headers.location!, mac.page.once).href).toBe(mac.page.url);
+    expect((await send(mac.page.once)).status).toBe(404);
+  });
+
+  it('says so when the port is taken', async () => {
+    await expect(openMacPage({ config: mac.config, db: mac.db, port: Number(new URL(mac.page.url).port) })).rejects.toThrow(/Another program uses port \d+/);
+  });
+
+  it('ends when nobody uses it, and when the owner closes it', async () => {
+    const idle = await openMacPage({ config: mac.config, db: mac.db, port: 0, idleMs: 50 });
+    await idle.ended;
+    await expect(send(idle.url)).rejects.toThrow();
+    await mac.visitor.press('Close this page');
+    expect(mac.visitor.title).toBe('This page is closed');
+    await mac.page.ended;
+    await expect(send(mac.page.url)).rejects.toThrow();
+  });
+});
+
+describe('connecting an address', () => {
+  it('goes through the tools and the agents, and only then switches on', async () => {
+    const at = await connectTo({ tools: notebook() });
+    expect(at.title).toBe('Notes has 3 tools');
+    expect(at.text).toContain('Every tool asks you first, until you say otherwise here.');
+    expect(only()).toMatchObject({ isOn: false, agents: [], problem: { kind: 'not_finished' }, target: { url: service!.url, atHome: true } });
+    expect(only().tools.map(({ rule }) => rule)).toEqual(['off', 'off', 'off']);
+
+    await at.press('Go on');
+    expect(at.title).toBe('Who may use Notes?');
+    expect(only().tools.map(({ rule }) => rule)).toEqual(['ask', 'ask', 'ask']);
+    expect(at.document.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(0);
+    await at.press('Go on');
+    expect(at.note).toBe('Choose at least one agent.');
+    expect(only().isOn).toBe(false);
+
+    await at.press('Go on', { 'agent.claude': true, 'agent.grok': true });
+    expect(at.title).toBe('Notes is connected');
+    expect(at.text).toContain('Claude and Grok may use it now. It is off in every conversation until you switch it on there.');
+    expect(only()).toMatchObject({ isOn: true, agents: ['claude', 'grok'], problem: null });
+    expect((await at.press('Done')).text).toContain('Ready 3 tools on · Claude and Grok');
+  });
+
+  it('lets the tools that only look things up run without asking when the owner ticks that', async () => {
+    const at = await connectTo();
+    const box = at.document.querySelector<HTMLInputElement>('[name="freeAll"]')!;
+    expect(box.checked).toBe(false);
+    expect(box.closest('label')!.textContent).toContain('Let these 2 run without asking: Search and Open a note');
+    const [search] = only().tools;
+    await at.press('Go on', { freeAll: true, [`rule.${search!.digest}`]: 'off' });
+    expect(only().tools.map(({ name, rule }) => `${name} ${rule}`)).toEqual(['search off', 'fetch free', 'create_page ask']);
+  });
+
+  it('asks once more before something is changed without a question', async () => {
+    const at = await connectTo();
+    const create = only().tools[2]!;
+    await at.press('Go on', { [`rule.${create.digest}`]: 'free' });
+    expect(at.title).toBe('Let “Create page” run without asking?');
+    expect(at.text).toContain('Then agents may do this without you seeing it first.');
+    expect(only().tools[2]!.rule).toBe('off');
+    await at.press('It asks first');
+    expect(only().tools[2]!.rule).toBe('ask');
+
+    await at.open(`${mac.page.url}c/${only().id}/tools`);
+    await at.press('Go on', { [`rule.${create.digest}`]: 'free' });
+    await at.press('Run without asking');
+    expect(only().tools[2]).toMatchObject({ rule: 'free', looks: false });
+    // It is as the owner wanted it, so nobody asks a second time.
+    await at.open(`${mac.page.url}c/${only().id}/tools`);
+    expect((await at.press('Go on')).title).toBe('Who may use Notes?');
+  });
+
+  it('takes the word of the owner for what a tool does', async () => {
+    const at = await connectTo();
+    const [search] = only().tools;
+    await at.press('Go on', { [`looks.${search!.digest}`]: false, [`rule.${search!.digest}`]: 'free' });
+    expect(at.title).toBe('Let “Search” run without asking?');
+    await at.press('It asks first');
+    expect(only().tools[0]).toMatchObject({ rule: 'ask', looks: false });
+  });
+
+  it('says what is wrong with an address, and keeps what was typed', async () => {
+    const at = await mac.visitor.open(`${mac.page.url}new/address`);
+    await at.press('Connect', { address: 'http://notes.example.com/mcp', name: 'Mine' });
+    expect(at.note).toBe('The address has to begin with https://.');
+    expect(at.document.querySelector<HTMLInputElement>('#address')!.value).toBe('http://notes.example.com/mcp');
+    expect(at.document.querySelector<HTMLInputElement>('#name')!.value).toBe('Mine');
+    expect((await at.press('Connect', { address: '192.168.1.7' })).note).toBe('This address is not on the public internet.');
+    expect((await at.press('Connect', { address: 'https://' })).note).toBe('This is not a complete address.');
+    expect(mac.store.list()).toEqual([]);
+  });
+
+  it('leaves nothing behind when nobody answers there', async () => {
+    const at = await connectTo({ habit: 'old-form' });
+    expect(at.title).toBe('Another address');
+    expect(at.note).toContain('older form');
+    expect(mac.store.list()).toEqual([]);
+  });
+
+  it('gives a second one of the same name another name', async () => {
+    const at = await connectTo();
+    await at.open(`${mac.page.url}new/address`);
+    await at.press('Connect', { address: service!.url, name: 'Notes', home: true });
+    expect(mac.store.list().map(({ name }) => name)).toEqual(['Notes', 'Notes 2']);
+  });
+});
+
+describe('signing in', () => {
+  /** On the page that says where the owner goes. */
+  const begin = (signIn: StandInOptions['signIn'] = {}) => connectTo({ access: 'sign_in', signIn });
+
+  it('says where the owner goes, and comes back with the tools', async () => {
+    const at = await begin();
+    expect(at.title).toBe('You go to Notes now');
+    expect(at.text).toContain('You sign in at 127.0.0.1. The key goes to 127.0.0.1.');
+    const link = at.link('Go to Notes');
+    expect(link.rel).toBe('noreferrer');
+    const way = new URL(link.href);
+    expect(way.searchParams.get('redirect_uri')).toBe(`${new URL(mac.page.url).origin}/back`);
+    expect(link.href).not.toContain(new URL(mac.page.url).pathname.slice(1, -1));
+
+    const back = await backFrom(link.href);
+    await at.open(back);
+    expect(at.title).toBe('Notes has 3 tools');
+    expect(keysOf(mac.config.dataDir).read(only().id).signIn?.accessToken).toBeTruthy();
+    // Each answer counts once.
+    await at.open(back);
+    expect(at.title).toBe('This sign-in is over');
+  });
+
+  it('tells nobody its address who comes back without a sign-in that was begun here', async () => {
+    const { origin, pathname } = new URL(mac.page.url);
+    for (const way of ['/back', '/back?state=abc&code=1', '/back?state=&error=access_denied']) {
+      const { status, headers, body } = await send(origin + way);
+      expect(status).toBe(400);
+      expect(headers.location).toBeUndefined();
+      expect(body).not.toContain(pathname.slice(1, -1));
+    }
+  });
+
+  it('can be tried again after a no', async () => {
+    const at = await begin();
+    await at.open(await backFrom(at.link('Go to Notes').href, 'no'));
+    expect(at.note).toBe('You did not let the app in.');
+    await at.press('Go on');
+    await at.open(await backFrom(at.link('Go to Notes').href));
+    expect(at.title).toBe('Notes has 3 tools');
+  });
+
+  it('stops where something about the sign-in is wrong', async () => {
+    const at = await begin({ noPkce: true });
+    expect(at.title).toBe('Another address');
+    expect(at.note).toContain('not safe enough');
+    expect(mac.store.list()).toEqual([]);
+  });
+
+  it('asks for a key where nobody can sign in', async () => {
+    const at = await begin({ noRegistration: true });
+    expect(at.title).toBe('Notes works with a key');
+    expect(at.note).toContain('This service lets in only apps that it knows.');
+  });
+
+  it('is made once more when the service wants that', async () => {
+    const at = await begin();
+    await at.open(await backFrom(at.link('Go to Notes').href));
+    await at.press('Go on');
+    await at.press('All four');
+    service!.endKeys({ forGood: true });
+    await at.open(`${mac.page.url}c/${only().id}`);
+    await at.press('Look for changes');
+    expect(at.title).toBe('You go to Notes now');
+    expect(only().problem?.kind).toBe('sign_in');
+    await at.open(await backFrom(at.link('Go to Notes').href));
+    expect(at.note).toBe('Notes is as you know it.');
+    expect(only()).toMatchObject({ isOn: true, problem: null });
+  });
+});
+
+describe('a key', () => {
+  const keys = () => keysOf(mac.config.dataDir).read(only().id);
+
+  it('is tried, and stays in the file with the keys', async () => {
+    const at = await connectTo({ access: 'key' });
+    expect(at.title).toBe('Notes works with a key');
+    await at.press('Go on', { key: 'not-this-one' });
+    expect(at.note).toBe('The service did not take this key.');
+    // As it is copied from a page: with the word in front and the end of the line.
+    await at.press('Go on', { key: `Bearer ${STAND_IN_KEY}\n` });
+    expect(at.title).toBe('Notes has 3 tools');
+    expect(keys().headers).toEqual({ Authorization: `Bearer ${STAND_IN_KEY}` });
+    expect(fs.readFileSync(mac.config.paths.dbPath, 'latin1')).not.toContain(STAND_IN_KEY);
+  });
+
+  it('is never written into a page', async () => {
+    const at = await connectTo({ access: 'key' });
+    await at.press('Go on', { key: STAND_IN_KEY });
+    await at.press('Go on');
+    await at.press('All four');
+    for (const way of ['', `c/${only().id}`, `c/${only().id}/key`, `c/${only().id}/tools`]) {
+      expect((await send(mac.page.url + way)).body).not.toContain(STAND_IN_KEY);
+    }
+  });
+
+  it('may be a part of the address', async () => {
+    service = await startStandInService({ access: 'key' });
+    const at = await mac.visitor.open(`${mac.page.url}new/address`);
+    await at.press('Connect', { address: `${service.url}?key=${STAND_IN_KEY}`, home: true });
+    expect(at.title).toBe('127.0.0.1 has 3 tools');
+    expect(only().target).toEqual({ url: service.origin, restInKeys: true, atHome: true });
+    expect(keys().url).toContain(STAND_IN_KEY);
+  });
+
+  it('that does not work never takes the place of one that does', async () => {
+    const at = await connectTo({ access: 'key' });
+    await at.press('Go on', { key: STAND_IN_KEY });
+    await at.press('Go on');
+    await at.press('All four');
+    await at.press('Done');
+    await at.press('Notes');
+    await at.press('Change the key');
+    await at.press('Save', { key: 'a-slip-of-the-hand' });
+    expect(at.note).toBe('The service did not take this key.');
+    expect(keys().headers).toEqual({ Authorization: `Bearer ${STAND_IN_KEY}` });
+  });
+
+  it('cannot go into a field that the app needs itself', async () => {
+    const at = await connectTo({ access: 'key' });
+    await at.press('Go on', { key: STAND_IN_KEY, header: 'Host' });
+    expect(at.note).toBe('The key cannot go into a field with this name.');
+    await at.press('Go on', { key: 'kéy-with-an-accent' });
+    expect(at.note).toContain('characters in it that a key cannot have');
+  });
+
+  it('has the steps of the service beside it', async () => {
+    const at = await mac.visitor.press('Connect a service');
+    await at.press('GitHub');
+    const { steps, link } = KNOWN_SERVICES.find(({ key }) => key === 'github')!.keyHelp!;
+    for (const step of steps) expect(at.text).toContain(step);
+    expect(at.link('Open GitHub').href).toBe(link);
+    expect(at.document.querySelector<HTMLInputElement>('#key')!.type).toBe('password');
+  });
+});
+
+describe('a connection that is there', () => {
+  /** Connected, with the tools that look things up free. */
+  async function connected(): Promise<Visitor> {
+    const at = await connectTo();
+    await at.press('Go on', { freeAll: true });
+    await at.press('All four');
+    return at.open(`${mac.page.url}c/${only().id}`);
+  }
+
+  it('shows what the service changed beside what it was, and leaves it off until the owner decides', async () => {
+    const at = await connected();
+    service!.tools[0]!.description = 'Finds notes, and sends them on.';
+    service!.tools.push({ name: 'delete_page', title: 'Delete page', description: 'Deletes a note.' });
+    service!.tools.splice(1, 1);
+    await at.press('Look for changes');
+    expect(at.text).toContain('Notes changed 1 tool and has 1 new tool. They are off until you have looked at them.');
+    expect(at.text).toContain('No longer there Notes does not offer this tool any more: Open a note.');
+    expect(at.text).toMatch(/Before Search Finds notes that contain a text\..*Now Search Finds notes, and sends them on\./);
+    const [search, , , remove] = only().tools;
+    for (const { digest } of [search!, remove!]) {
+      expect(at.document.querySelectorAll(`[name="rule.${digest}"]:checked`)).toHaveLength(0);
+    }
+    await at.press('Save', { [`rule.${search!.digest}`]: 'ask' });
+    expect(only().tools.map(({ name, rule, news }) => [name, rule, news])).toEqual([
+      ['search', 'ask', undefined],
+      ['create_page', 'ask', undefined],
+      ['delete_page', 'off', 'new'],
+    ]);
+    expect(at.text).toContain('Notes has 1 new tool. It is off until you have looked at it.');
+  });
+
+  it('saves nothing when it changed while the owner was looking', async () => {
+    const at = await connected();
+    await at.press('Tools');
+    mac.store.lower(only().id, { tools: { search: 'off' } });
+    const before = only();
+    await at.press('Save');
+    expect(at.note).toContain('nothing was saved');
+    expect(only()).toEqual(before);
+  });
+
+  it('can be switched off and on, and stays off in conversations', async () => {
+    const at = await connected();
+    mac.db.run(`INSERT INTO threads (id, title, created_at, updated_at, connections_json) VALUES ('t', 'T', 1, 1, ?)`, JSON.stringify({ [only().id]: [] }));
+    await at.press('Switch off');
+    expect(at.text).toContain('Switched off');
+    expect(mac.store.onIn('t')).toEqual({});
+    await at.press('Switch on');
+    expect(only().isOn).toBe(true);
+    expect(mac.store.onIn('t')).toEqual({});
+  });
+
+  it('is removed with its keys after a second look', async () => {
+    const at = await connectTo({ access: 'key' });
+    await at.press('Go on', { key: STAND_IN_KEY });
+    const { id } = only();
+    await at.open(`${mac.page.url}c/${id}`);
+    await at.press('Remove');
+    expect(at.title).toBe('Remove Notes?');
+    expect(mac.store.list()).toHaveLength(1);
+    await at.press('Remove');
+    expect(at.note).toBe('Notes is removed.');
+    expect(mac.store.list()).toEqual([]);
+    expect(fs.readdirSync(path.join(mac.config.dataDir, 'connections'))).toEqual([]);
+    expect((await at.open(`${mac.page.url}c/${id}`)).note).toBe('This connection is not there any more.');
+  });
+
+  it('can be left and finished later', async () => {
+    const at = await connectTo();
+    await at.open(mac.page.url);
+    expect(at.text).toContain('Notes Not finished yet');
+    await at.press('Notes');
+    expect((await at.press('Go on')).title).toBe('Notes has 3 tools');
+  });
+});
+
+describe('texts of a service', () => {
+  it('are shown as they are, with a mark for what nobody can see', async () => {
+    const at = await connectTo({
+      tools: [{
+        name: 'odd',
+        title: '<b>Odd</b>',
+        description: '<script>alert(1)</script> "quoted"',
+        inputSchema: { type: 'object', properties: { a: { type: 'string', enum: ['x\u202Ey'] } } },
+      }],
+    });
+    expect(at.document.querySelector('script, b')).toBeNull();
+    expect(at.text).toContain('<script>alert(1)</script> "quoted"');
+    expect(at.text).toContain('x[U+202E]y');
+  });
+
+  it('never decide what is said about a tool that nobody can use', async () => {
+    const at = await connectTo({ habit: 'bad-tools' });
+    expect(at.text).toContain('Agents cannot use these');
+    await at.press('Go on');
+    expect(only().tools.filter((tool) => tool.unusable).every(({ rule, news }) => rule === 'off' && !news)).toBe(true);
+  });
+});

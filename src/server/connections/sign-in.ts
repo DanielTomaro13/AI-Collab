@@ -6,6 +6,12 @@ import { keysOf } from './keys.js';
 import { checkAddress, readText, refuse, safeFetch } from './safe-fetch.js';
 import { ServiceError, type ConnectionKeys, type ConnectionRecord, type JsonObject } from './types.js';
 
+const NO_PLACE = 'This service does not say where to sign in.';
+const ONLY_KNOWN_APPS = 'This service lets in only apps that it knows. This app is not one of them.';
+/** There is no way to sign in here, but nothing is wrong either: a key may still do. */
+export const wantsKeyInstead = (error: unknown): boolean =>
+  error instanceof ServiceError && [NO_PLACE, ONLY_KNOWN_APPS].includes(error.message);
+
 /** One request on the way to a sign-in. Shorter than the time after which a lock on the keys is void. */
 const STEP_MS = 15_000;
 const MAX_ANSWER_BYTES = 200_000;
@@ -186,7 +192,7 @@ async function aboutIssuer(issuer: string, home?: string): Promise<JsonObject> {
     if (withoutSlash(textOf(body.issuer)) !== withoutSlash(issuer)) refuse('The sign-in of this service names somebody else.');
     return body;
   }
-  return refuse('This service does not say where to sign in.');
+  return refuse(NO_PLACE);
 }
 
 /** A key must only go to the service that gave it, so everything about a sign-in has to lie in one hand. */
@@ -223,7 +229,7 @@ async function findSignIn(connection: ConnectionRecord, address: { url: string; 
     return together ? href : refuse(`This service signs people in at ${issuerHost} and at ${hostname}. That can be a trick, so the app stopped here.`);
   };
   const [authorizeUrl, tokenUrl, registerUrl] = [step('authorization_endpoint'), step('token_endpoint'), step('registration_endpoint')];
-  if (!tokenUrl) refuse('This service does not say where to sign in.');
+  if (!tokenUrl) refuse(NO_PLACE);
   if (!textsOf(about.code_challenge_methods_supported).includes('S256')) {
     refuse('The sign-in of this service is not safe enough. The app stopped here.');
   }
@@ -244,7 +250,7 @@ async function findSignIn(connection: ConnectionRecord, address: { url: string; 
 /** Tells the service which app this is. Each sign-in does so anew, because services forget apps. */
 async function introduce(place: SignInPlace, back: string, clientId: string | undefined, home?: string): Promise<Client> {
   if (clientId) return { id: clientId };
-  if (!place.registerUrl) return refuse('This service lets in only apps that it knows. This app is not one of them.');
+  if (!place.registerUrl) return refuse(ONLY_KNOWN_APPS);
   const { ok, body } = await askJson(place.registerUrl, {
     home,
     json: {
