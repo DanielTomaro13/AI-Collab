@@ -882,6 +882,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         status: 400,
       });
     }
+    assertLinked(adapters, [parsedId.data]);
     adapters.resetCircuit(parsedId.data);
     const health = await adapters.getHealth(parsedId.data, true);
     return c.json({ ok: true, health });
@@ -903,6 +904,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         status: 400,
       });
     }
+    assertLinked(adapters, [parsedId.data]);
     const patch = await parseJsonBody(c, AccessLimitPatchSchema);
     repo.setAccessLimit(parsedId.data, { ...repo.getAccessLimit(parsedId.data), ...patch });
     return c.json(getAccessOverview({ repo, adapters, config }));

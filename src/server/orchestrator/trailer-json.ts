@@ -517,8 +517,7 @@ function coerceAgent(value: unknown, field: string): string | undefined {
   const written = value.trim().toLowerCase();
   // Dissenters may be named by the label their draft carried in the prompt.
   const name = field === 'dissent_by' ? written.replace(/_round[12]$/, '') : written;
-  const known = PROVIDER_ALIASES.get(name);
-  return known ?? (ProviderIdSchema.safeParse(name).success ? name : undefined);
+  return PROVIDER_ALIASES.get(name);
 }
 
 function coerce(schema: unknown, value: unknown, field: string): unknown {

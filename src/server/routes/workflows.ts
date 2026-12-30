@@ -49,9 +49,11 @@ export function registerWorkflowRoutes(app: Hono<AppEnv>, authed: MiddlewareHand
     return c.json({ workflow }, 202);
   });
 
-  app.post('/api/workflows/:id', authed, async (c) =>
-    c.json({ workflow: workflows.act(c.req.param('id'), await readBody(c, ActSchema)) }),
-  );
+  app.post('/api/workflows/:id', authed, async (c) => {
+    const what = await readBody(c, ActSchema);
+    if (what.do === 'from') assertLinked(adapters, [what.agent], 'Nobody was asked.');
+    return c.json({ workflow: workflows.act(c.req.param('id'), what) });
+  });
 }
 
 async function readBody<T>(c: Context, schema: z.ZodType<T>): Promise<T> {

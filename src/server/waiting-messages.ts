@@ -366,7 +366,7 @@ export class WaitingMessages {
     if (missed) return away.get(missed)!;
     if (asked?.length && asked.every((id) => away.has(id))) return [...away.values()].join(' ');
     const paid = (asked ?? PROVIDER_IDS).find(
-      (id) => this.costsMoney(id, waiting.message) && !waiting.paidAgents.includes(id),
+      (id) => adapters.has(id) && this.costsMoney(id, waiting.message) && !waiting.paidAgents.includes(id),
     );
     return paid ? `${agentName(paid)} would cost money now.` : null;
   }
