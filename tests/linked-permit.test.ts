@@ -7,7 +7,7 @@ import { openLink } from '../src/server/linked/link.js';
 import { permitsOf, readKey, scrubKey, type Permits } from '../src/server/linked/permit.js';
 import type { Permit } from '../src/server/linked/types.js';
 import type { LinkedId } from '../src/shared/types.js';
-import { CLOUD, STUDY, addLinked, removeLinked } from './linked-harness.js';
+import { CLOUD, addLinked, removeLinked } from './linked-harness.js';
 
 const ID = 'own:study00001' as LinkedId;
 const HOME: Permit = { address: 'http://127.0.0.1:11434', place: 'this-mac' };
