@@ -217,7 +217,7 @@ Successful `202` body:
 - `configSnapshot.escalateFromRunId` / `priorAnswerContext`: present on runs started by escalate
 - `forkedFromRunId`: source run id when escalated
 - `configSnapshot.team`: the saved team the question was asked with, as it was then
-- `configSnapshot.extras`: what the library added, `RunExtras` in `src/shared/run-extras.ts`; missing for a run without it. `texts` are the role and the skills as they were then. A part of a workflow or of a scheduled task also has `partOf` (`{ workflow, part, of, title, task? }`), `reads` (which earlier answers it got), and `neverPaid`; a scheduled task also has `unattended` and `ceiling`, the most each agent may use
+- `configSnapshot.extras`: what the library added, `RunExtras` in `src/shared/run-extras.ts`; missing for a run without it. `texts` names the role and the skills of that run; their words stay on the Mac, so `text` is empty here. A part of a workflow or of a scheduled task also has `partOf` (`{ workflow, part, of, title, task? }`), `ceiling` (the most each agent may use), and `neverPaid`; a scheduled task also has `unattended`
 - Threads carry `webAccess`, `workspaceId` (a registered project folder), `changeFiles`, `planCheck` (`never` \| `deep` \| `always`), and `team`; all can be set on create and with `PATCH`
 - Messages carry `activity` (searches, files read, refusals) and `citations` (sources)
 

@@ -67,7 +67,7 @@ npm run dev:mock
 
 Open **`http://localhost:5173`** in your browser. The answers are made up, so nothing costs anything and nothing leaves your Mac. This trial has its own data folder (`data-mock/`) and its own port, so it can run next to a real AI-Collab.
 
-Things to try: a short question, a request that starts with "Work together on…", and the same with "ask me" (the team asks you something first) or "ask each other" (the agents ask each other).
+Things to try: a short question, a request that starts with "Work together on…", the same with "ask me" (the team asks you something first) or "ask each other" (the agents ask each other), and one of the suggestions from the [library](#the-library).
 
 ---
 
@@ -423,7 +423,7 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 | The phone asks for a PIN | Run `npm run auth:pair` on the Mac. Five wrong PINs lock a code; just make a new one. |
 | The phone still shows the old version | Close the app completely and open it again. |
 | Nothing opens at all | `npm run doctor` says whether the service runs. If it does not, `./scripts/install-launchd.sh` starts it again and shows why it could not start. |
-| You lost a phone | `npm run auth:revoke` on the Mac signs out all devices at once. |
+| You lost a phone | `npm run auth:revoke` on the Mac signs out all devices at once. Scheduled tasks pause then. |
 
 More problems and their causes are in the [troubleshooting guide](docs/troubleshooting.md).
 
