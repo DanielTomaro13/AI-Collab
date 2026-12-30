@@ -23,16 +23,18 @@ function whoOptions(before: WorkflowStep[], now: Who): { who: Who; label: string
   const titleOf = (n: number) => `“${stepName(before[n - 1] ?? { title: '' }, n)}”`;
   const options: { who: Who; label: string }[] = [
     { who: 'any', label: 'Anyone' },
-    ...before.map((_, i) => ({ who: { not: [i + 1] }, label: `Somebody else than for ${titleOf(i + 1)}` })),
-    ...before.map((_, i) => ({ who: { same: i + 1 }, label: `The same as for ${titleOf(i + 1)}` })),
+    ...before.map((_, i) => ({ who: { not: [i + 1] }, label: `A different agent than for ${titleOf(i + 1)}` })),
+    ...before.map((_, i) => ({ who: { same: i + 1 }, label: `The same agent as for ${titleOf(i + 1)}` })),
     ...PROVIDER_IDS.map((id) => ({ who: id, label: AGENT_META[id].name })),
   ];
   if (options.some(({ who }) => whoKey(who) === whoKey(now)) || typeof now === 'string') return options;
   const others = 'not' in now ? now.not : [now.same];
-  return [...options, { who: now, label: `Somebody else than for ${joinNames(others.map(titleOf))}` }];
+  return [...options, { who: now, label: `A different agent than for ${joinNames(others.map(titleOf))}` }];
 }
 
-/** What a step reads: the message of the user, or what came out of steps before it. */
+const READS = 'What else does it read, besides your message?';
+
+/** What a step reads: only the message of the user, or also what came out of steps before it. */
 function ReadsChoice({ step, before, onChange }: { step: WorkflowStep; before: WorkflowStep[]; onChange: (reads: WorkflowStep['reads']) => void }) {
   const reads = step.reads === 'conversation' ? [] : step.reads;
   const toggle = (number: number) => {
@@ -40,14 +42,14 @@ function ReadsChoice({ step, before, onChange }: { step: WorkflowStep; before: W
     onChange(next.length > 0 ? next : 'conversation');
   };
   return (
-    <div className="step-reads" role="group" aria-label="Reads">
+    <div className="step-reads" role="group" aria-label={READS}>
       <button
         type="button"
         className={reads.length === 0 ? 'pill-btn active' : 'pill-btn'}
         aria-pressed={reads.length === 0}
         onClick={() => onChange('conversation')}
       >
-        Your message
+        Nothing else
       </button>
       {before.map((one, i) => (
         <button
@@ -127,9 +129,9 @@ function StepCard({ steps, number, onChange }: { steps: WorkflowStep[]; number: 
         </select>
       </div>
       <div className="field-group">
-        <span className="field-label">How many, each alone</span>
+        <span className="field-label">How many agents, each on its own</span>
         <SegmentedChoice
-          label={`How many do step ${number}, each alone`}
+          label={`How many agents do step ${number}, each on its own`}
           options={[...COUNTS, { value: 'all', label: 'All' }]}
           value={String(step.agents)}
           onChange={(count) => change({ agents: count === 'all' ? 'all' : Number(count) })}
@@ -137,7 +139,7 @@ function StepCard({ steps, number, onChange }: { steps: WorkflowStep[]; number: 
       </div>
       {before.length > 0 && (
         <div className="field-group">
-          <span className="field-label">Reads</span>
+          <span className="field-label">{READS}</span>
           <ReadsChoice step={step} before={before} onChange={(reads) => change({ reads })} />
         </div>
       )}
