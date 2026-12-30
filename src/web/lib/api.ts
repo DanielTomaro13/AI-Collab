@@ -224,6 +224,8 @@ export interface SessionItem {
   lastSeenAt: number;
   expiresAt: number;
   current?: boolean;
+  /** Scheduled tasks that were switched on there. They pause when it is signed out. */
+  tasks?: number;
 }
 
 export interface AutomationTokenItem {

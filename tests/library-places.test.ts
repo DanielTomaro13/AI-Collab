@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryEntry } from '../src/shared/library.js';
 import type { RunExtras } from '../src/shared/run-extras.js';
-import type { ScheduledTask } from '../src/shared/schedules.js';
+import type { ScheduledTask, ScheduleView } from '../src/shared/schedules.js';
 import type { MessageRecord, RunRecord } from '../src/shared/types.js';
 import { Composer } from '../src/web/components/Composer.js';
 import { Feed } from '../src/web/components/Feed.js';
@@ -90,7 +90,18 @@ describe('the parts of a workflow', () => {
   });
 });
 
-const entry = { item: { kind: 'role', id: 'editor', title: 'Editor' } } as LibraryEntry;
+const entry: LibraryEntry = {
+  item: {
+    kind: 'role', id: 'editor', title: 'Editor', card: 'Improves your text.', description: '', ask: 'Paste your text…',
+    example: '', sample: '', needs: [], helps: [], prefer: [], text: 'Improve it.',
+  },
+  from: 'app',
+  changed: false,
+  newerOriginal: false,
+  note: '',
+  lastUsedAt: null,
+  updatedAt: null,
+};
 const nothing = () => {};
 
 function draw(element: ReactNode): string {
@@ -139,8 +150,14 @@ describe('the screens', () => {
     expect(ready).toContain('Type below, or start with something that is ready to go.');
     expect(ready).not.toContain('preset-card');
     expect(ready).toContain('empty-state-logo');
-    const news = feed({ news: [{ taskId: 's', title: 'Briefing', threadId: 't', dueAt: 1, state: 'ready', why: null, times: 1, finishedAt: 1 }] });
+    const news = feed({ news: [{ taskId: 's', title: 'Briefing', threadId: 't', dueAt: 1, state: 'ready', why: null, times: 1, finishedAt: 1, at: '06:50', zone: 'Europe/London' }] });
     expect(news).not.toContain('empty-state-logo');
+  });
+
+  it('say what comes into the conversation of a task before anything has come', () => {
+    const waiting = feed({ entries: [entry], task: { id: 's', task: { title: 'Briefing' }, history: [] } as unknown as ScheduleView });
+    expect(waiting).toContain('The results of “Briefing” come here.');
+    expect(waiting).not.toContain('Just ask');
   });
 
   it('name the role of an answer, and nothing where there is none', () => {
@@ -189,8 +206,8 @@ describe('what the devices ask the Mac', () => {
   });
 
   it('uses the addresses and the words of the server', async () => {
-    answer(200, { entries: [entry], entry, library: NO_EXTRAS.library, workflow: { id: 'w' }, task: { id: 's' } });
-    expect(await libraryApi.list()).toEqual([entry]);
+    answer(200, { entries: [entry], version: 'v', entry, library: NO_EXTRAS.library, workflow: { id: 'w' }, task: { id: 's' } });
+    expect((await libraryApi.list())?.entries).toEqual([entry]);
     expect(await libraryApi.save('role', 'my own', { note: 'British spelling.', basedOn: 3 })).toEqual(entry);
     await libraryApi.remove('skill', 'brief');
     expect(await libraryApi.choose('t', { role: null })).toEqual(NO_EXTRAS.library);

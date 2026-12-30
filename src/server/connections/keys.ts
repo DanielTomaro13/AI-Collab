@@ -78,7 +78,8 @@ function fileOf(folder: string, id: string, ending: string): string {
   return path.join(folder, `${id}.${ending}`);
 }
 
-function writePrivately(file: string, text: string): void {
+/** Readable by the owner only, and never half written. */
+export function writePrivately(file: string, text: string): void {
   const folder = path.dirname(file);
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   fs.chmodSync(folder, 0o700);

@@ -38,10 +38,16 @@ const SENTENCES: Record<LibraryCode, [facts: WordFacts, sentence: string]> = {
   device_signed_out: [{}, 'Paused, because the device that switched it on was signed out.'],
   changed_elsewhere: [{}, 'This was changed on another device a moment ago. Here is the newer version.'],
   nobody_ready: [{}, 'No agent is ready to answer.'],
+  too_few_agents: [
+    { title: 'Fresh ideas', need: '2 agents', agent: 'Claude' },
+    'Fresh ideas needs 2 agents. Only Claude can answer now.',
+  ],
   still_working: [{ title: 'Two readers' }, 'Two readers is still at work here.'],
   too_long: [{}, 'This text is too long. 4,000 characters are possible.'],
   too_long_together: [{ title: 'Editor' }, 'Editor and these skills are too long together. Take one off.'],
   too_many_skills: [{}, '2 skills can be on at once. Take one off first.'],
+  title_taken: [{ title: 'Editor' }, '"Editor" is taken already. Choose another name.'],
+  too_many_items: [{}, 'You can keep 100 of these. Delete one you do not need any more.'],
   too_many_tasks: [{}, 'You can have 10 tasks switched on. Pause one first.'],
   step_order: [{}, 'A step can only read steps before it.'],
   gone: [{}, 'This is not in your library any more.'],
@@ -66,6 +72,13 @@ describe('what the app says when something does not work', () => {
     expect(sayProblem('too_long', { max: 500 })).toBe('This text is too long. 500 characters are possible.');
   });
 
+  it('names the reason in a line of the history as well, also when the task was paused', () => {
+    const reasons = LIBRARY_CODES.slice(0, LIBRARY_CODES.indexOf('changed_elsewhere'));
+    expect(reasons.filter((code) => shortProblem(code) === 'did not work')).toEqual([]);
+    expect(shortProblem('paused_by_you')).toBe('paused by you');
+    expect(becauseOf('folder_gone')).toBe('its folder is not there any more');
+  });
+
   it('is plain for a code that a later version has stored, also one that every object knows', () => {
     for (const code of ['from_later', 'toString', '__proto__']) {
       expect(sayProblem(code)).toBe('Something went wrong on your Mac.');
@@ -76,7 +89,7 @@ describe('what the app says when something does not work', () => {
 
   it('says where a workflow stopped and what stays', () => {
     expect(sayStuck(2, 3, 'Grok is at its limit until 9:52.')).toBe(
-      'Stopped at step 2 of 3: Grok is at its limit until 9:52. What is done stays.',
+      'Stopped at step 2 of 3: Grok is at its limit until 9:52.',
     );
     expect(sayFewer(1, 2, 'Grok did not start on your Mac.')).toBe('Only 1 of 2 answered here. Grok did not start on your Mac.');
     expect(sayShortened(['Read', 'Check'])).toBe(

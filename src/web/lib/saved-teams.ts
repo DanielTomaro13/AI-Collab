@@ -285,17 +285,6 @@ export function teamIdeas(available: readonly ProviderId[]): TeamSettings[] {
   return [
     {
       ...EMPTY_TEAM,
-      name: 'Write and check',
-      mode: 'relay',
-      agents: [writer, checker],
-      steps: [
-        withStepText({ agentId: writer, role: '' }, 'Write the text'),
-        withStepText({ agentId: checker, role: '' }, 'Check facts and wording, then write the final text'),
-      ],
-      webAccess: true,
-    },
-    {
-      ...EMPTY_TEAM,
       name: 'For and against',
       mode: 'council',
       agents: [writer, checker, ...(doubter ? [doubter] : [])],

@@ -5,7 +5,7 @@ import type {
   LibraryItem,
   LibraryKind,
 } from '../../shared/library.js';
-import { apiFetch } from './api.js';
+import { ApiClientError, apiFetch } from './api.js';
 
 const addressOf = (kind: LibraryKind, id: string) => `/api/library/${kind}/${encodeURIComponent(id)}`;
 
@@ -17,8 +17,14 @@ export interface LibraryChange {
 }
 
 export const libraryApi = {
-  async list(): Promise<LibraryEntry[]> {
-    return (await apiFetch<{ entries: LibraryEntry[] }>('/api/library')).entries;
+  /** Null when nothing has changed since the version that is known here. */
+  async list(known = ''): Promise<{ entries: LibraryEntry[]; version: string } | null> {
+    try {
+      return await apiFetch('/api/library', known ? { headers: { 'If-None-Match': known } } : {});
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 304) return null;
+      throw err;
+    }
   },
 
   async save(kind: LibraryKind, id: string, change: LibraryChange): Promise<LibraryEntry> {
@@ -26,9 +32,9 @@ export const libraryApi = {
     return (await apiFetch<{ entry: LibraryEntry }>(addressOf(kind, id), { method: 'PUT', body })).entry;
   },
 
-  /** One of ours goes back to the original, an own one is gone. */
-  async remove(kind: LibraryKind, id: string): Promise<void> {
-    await apiFetch(addressOf(kind, id), { method: 'DELETE' });
+  /** One of ours goes back to the original, which is `entry`. An own one is gone. `removed` is what stood there. */
+  remove(kind: LibraryKind, id: string): Promise<{ entry: LibraryEntry | null; removed?: LibraryEntry | null }> {
+    return apiFetch(addressOf(kind, id), { method: 'DELETE' });
   },
 
   /** Changes what stays on in a conversation. */

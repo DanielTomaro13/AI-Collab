@@ -45,6 +45,7 @@ import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
 import type { AnswerCall } from '../lib/use-tool-calls.js';
 import { formatCount } from '../lib/work.js';
+import { addUnbegun } from '../lib/workflows.js';
 import { ChangesCard, type ChangeCardActions } from './ChangesCard.js';
 import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
@@ -64,7 +65,8 @@ import { UnsentAnswers } from './UnsentAnswers.js';
 import { QuestionCard } from './connections/QuestionCard.js';
 import { ReadyCards } from './library/ReadyCards.js';
 import { NewsCard } from './schedules/NewsCard.js';
-import { TaskHeading } from './schedules/TaskHeading.js';
+import { NextTime } from './schedules/NextTime.js';
+import { TaskHeading, timeOf } from './schedules/TaskHeading.js';
 import { WorkflowTurnView } from './workflows/WorkflowTurnView.js';
 
 /** What the owner can do inside of one turn. */
@@ -86,8 +88,10 @@ interface TurnActions extends ChangeCardActions {
   onTryAgain: (runId: string) => Promise<void>;
   onChangeMessage: (message: MessageRecord, run: RunRecord | null) => void;
   onAskOther: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
-  /** Makes a scheduled task of a message. */
-  onRepeat?: (message: MessageRecord) => void;
+  /** Makes a scheduled task of a message. Only its words come along. */
+  onRepeat?: (message: MessageRecord, hasFiles: boolean) => void;
+  /** Something should be different in the next results of a task. `said`: what the owner wrote below the last one. */
+  onDifferent: (said?: string) => void;
   onWorkflowAct: (id: string, what: WorkflowAct) => Promise<void>;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
@@ -190,6 +194,7 @@ interface TurnBlockProps extends TurnActions {
   escalateAvailable: boolean;
   /** An answer is being written somewhere in this conversation. */
   busy: boolean;
+  isNewest: boolean;
 }
 
 const roleOf = (run: RunRecord | null | undefined): string | null =>
@@ -213,6 +218,7 @@ const TurnBlock = memo(function TurnBlock({
   escalating,
   escalateAvailable,
   busy,
+  isNewest,
   onExpand,
   onProceedRun,
   onAddCouncilRound,
@@ -230,6 +236,7 @@ const TurnBlock = memo(function TurnBlock({
   onChangeMessage,
   onAskOther,
   onRepeat,
+  onDifferent,
   onWorkflowAct,
   onRetryMessage,
   onCancelAgent,
@@ -245,12 +252,20 @@ const TurnBlock = memo(function TurnBlock({
   const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
   const sentFiles = pictures?.filter(isTextFile) ?? [];
   const taskId = readExtras(turn.run)?.partOf?.task?.id;
+  /** A time with nothing to tell is one line, until the owner wants to see it. */
+  const isNothing = Boolean(turn.run && taskId && timeOf(turn.run, task)?.line?.state === 'nothing_new');
+  const [looking, setLooking] = useState(false);
   // A workflow is stopped and tried again as a whole, by the buttons of its own block.
   const singleRun = turn.workflow ? null : turn.run;
   return (
-    <section className="turn-block" data-turn-id={turn.run?.id}>
+    <section className="turn-block" data-turn-id={turn.run?.id} data-part-ids={turn.workflow?.runs.map(({ id }) => id).join(' ')}>
       {turn.run && taskId ? (
-        <TaskHeading run={turn.run} task={task?.id === taskId ? task : null} />
+        <TaskHeading
+          run={turn.run}
+          task={task?.id === taskId ? task : null}
+          open={isNothing ? looking : undefined}
+          onToggle={() => setLooking(!looking)}
+        />
       ) : turn.promptMessage && (
         <div className="user-bubble-wrap">
           <OwnMessageMenu
@@ -259,9 +274,9 @@ const TurnBlock = memo(function TurnBlock({
             answers={turn.messages}
             providers={providers}
             busy={busy}
-            onChange={onChangeMessage}
+            onChange={(message) => onChangeMessage(message, turn.run)}
             onAsk={onAskOther}
-            onRepeat={onRepeat}
+            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length)))}
             onToast={onToast}
           />
           <div className="user-bubble" data-message-id={turn.promptMessage.id}>
@@ -301,6 +316,12 @@ const TurnBlock = memo(function TurnBlock({
         </div>
       )}
 
+      {!turn.promptMessage && !turn.run && workflow?.question && (
+        <div className="user-bubble-wrap">
+          <div className="user-bubble">{workflow.question.text}</div>
+        </div>
+      )}
+
       {turn.interjections.map((inj) => (
         <div key={inj.id} className="interjection-pill" data-message-id={inj.id}>
           <span className="interjection-label">Your note</span>
@@ -311,13 +332,13 @@ const TurnBlock = memo(function TurnBlock({
       {singleRun && <StandInLine run={singleRun} />}
       {singleRun && <UnsentAnswers run={singleRun} onSendNote={onSendNote} onPutInBox={onPutInBox} />}
 
-      {turn.workflow ? (
+      {isNothing && !looking ? null : turn.workflow ? (
         <WorkflowTurnView
           view={workflow}
-          question={turn.promptMessage}
           runs={turn.workflow.runs}
           messages={turn.messages}
           providers={providers}
+          busy={busy}
           onAct={onWorkflowAct}
           onExpand={onExpand}
           onToggleStar={onToggleStar}
@@ -424,6 +445,16 @@ const TurnBlock = memo(function TurnBlock({
       {singleRun && singleRun.mode !== 'parallel' && escalateAvailable && endedEarly(singleRun.status) && (
         <TryAgain run={singleRun} messages={turn.messages} access={access} onTryAgain={onTryAgain} />
       )}
+
+      {task && (
+        <NextTime
+          run={turn.run}
+          task={task}
+          isLast={isNewest && !busy}
+          onDifferent={() => onDifferent(turn.workflow ? undefined : turn.promptMessage?.content)}
+          onToast={onToast}
+        />
+      )}
     </section>
   );
 });
@@ -436,12 +467,13 @@ function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
 function useTurns(
   runs: RunRecord[],
   rounds: RunRoundRecord[],
-  messages: MessageRecord[]
+  messages: MessageRecord[],
+  workflows: WorkflowView[]
 ): TurnGroup[] {
   const beforeRef = useRef<TurnGroup[]>([]);
   return useMemo(() => {
     const before = new Map(beforeRef.current.map((turn) => [turn.key, turn]));
-    const turns = groupThreadTurns(runs, rounds, messages).map((turn) => {
+    const turns = addUnbegun(groupThreadTurns(runs, rounds, messages), workflows).map((turn) => {
       const old = before.get(turn.key);
       const same =
         old &&
@@ -455,7 +487,7 @@ function useTurns(
     });
     beforeRef.current = turns;
     return turns;
-  }, [runs, rounds, messages]);
+  }, [runs, rounds, messages, workflows]);
 }
 
 const NO_TEAMS: SavedTeam[] = [];
@@ -525,7 +557,8 @@ const FeedView = memo(function FeedView({
       }),
   });
 
-  const turns = useTurns(runs, rounds, messages);
+  const turns = useTurns(runs, rounds, messages, workflows);
+  const newestTurn = turns.at(-1);
   const picturesOf = useMemo(() => {
     const byMessage = new Map<string, AttachmentInfo[]>();
     for (const picture of pictures) {
@@ -689,7 +722,10 @@ const FeedView = memo(function FeedView({
   const [announcement, setAnnouncement] = useState('');
   const workingRunRef = useRef<string | null>(null);
   const latestStatus = latestRun?.status;
+  // The block of a workflow with several steps says itself how far it is.
+  const isPart = (readExtras(latestRun)?.partOf?.of ?? 1) > 1;
   useEffect(() => {
+    if (isPart) return;
     if (isRunActive(latestStatus)) {
       holdAnswerRef.current = false;
       workingRunRef.current = latestRunId;
@@ -708,7 +744,7 @@ const FeedView = memo(function FeedView({
     placedRunRef.current = latestRunId;
     holdAnswerRef.current = true;
     setHasUnseenBelow(false);
-  }, [latestRunId, latestStatus, latestRun?.mode, showAnswerTop]);
+  }, [latestRunId, latestStatus, latestRun?.mode, isPart, showAnswerTop]);
 
   const empty = turns.length === 0;
   const lastTurnKey = turns.at(-1)?.key;
@@ -825,10 +861,15 @@ const FeedView = memo(function FeedView({
               Try again
             </button>
           </section>
+        ) : empty && task ? (
+          <section className="empty-state">
+            <h2>Nothing here yet</h2>
+            <p>The results of “{task.task.title}” come here.</p>
+          </section>
         ) : empty ? (
           <section className="empty-state">
             {news.length > 0 ? (
-              <NewsCard news={news} onOpen={onOpenNews} onDismiss={onDismissNews} />
+              <NewsCard news={news} onOpen={onOpenNews} onDismiss={onDismissNews} onToast={actions.onToast} />
             ) : (
               <img
                 src="/icons/icon.svg"
@@ -862,6 +903,8 @@ const FeedView = memo(function FeedView({
             {entries.length > 0 && (
               <ReadyCards
                 entries={entries}
+                providers={providers}
+                access={access}
                 onUse={onUseEntry}
                 onSeeAll={onOpenLibrary}
                 onOtherWays={onOtherWays}
@@ -918,6 +961,7 @@ const FeedView = memo(function FeedView({
                   escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
                   escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
                   busy={hasActiveRun}
+                  isNewest={turn === newestTurn}
                   {...actions}
                 />
               </RoleOfRun.Provider>

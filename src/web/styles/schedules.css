@@ -1,1 +1,367 @@
 /* Scheduled tasks */
+.is-problem,
+.task-history-problem {
+  color: var(--warning-ink);
+}
+
+/* Setting one up */
+.schedule-sheet .sheet-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.schedule-card,
+.schedule-now p,
+.schedule-done,
+.schedule-box p,
+.schedule-box h3,
+.task-history h3,
+.task-line-text,
+.news-card-head h2 {
+  margin: 0;
+}
+
+.schedule-card {
+  font-size: calc(15 * var(--px));
+}
+
+.schedule-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  font-size: calc(14 * var(--px));
+}
+
+.schedule-now p {
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.schedule-done {
+  font-size: calc(17 * var(--px));
+  font-weight: 650;
+}
+
+.schedule-question {
+  width: 100%;
+  padding: 10px 12px;
+  resize: vertical;
+  font-size: calc(16 * var(--px));
+  line-height: 1.45;
+  field-sizing: content;
+  min-height: 76px;
+  max-height: 40dvh;
+}
+
+.schedule-sheet .segmented-btn {
+  white-space: normal;
+}
+
+.when-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.when-row .field-group {
+  flex: 1 1 8rem;
+}
+
+.day-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.day-row .pill-btn {
+  padding: 0;
+}
+
+.schedule-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.schedule-who .pill-btn:disabled {
+  opacity: 0.55;
+}
+
+.schedule-hint,
+.zone-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 8px;
+  font-size: calc(13 * var(--px));
+  color: var(--text-secondary);
+}
+
+.schedule-hint .btn-ghost,
+.zone-hint .btn-ghost,
+.task-line .btn-ghost,
+.task-list-head .btn-ghost {
+  padding: 0 8px;
+  color: var(--accent-ink);
+}
+
+.zone-hint .btn-ghost {
+  margin-left: -8px;
+}
+
+.task-list-head .btn-ghost {
+  margin-left: auto;
+}
+
+.schedule-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  font-size: calc(14 * var(--px));
+  line-height: 1.45;
+}
+
+.schedule-wishes,
+.task-history ul,
+.task-list ul,
+.news-card ul {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-wishes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  font-size: calc(14 * var(--px));
+}
+
+.schedule-wishes .btn-ghost {
+  flex-shrink: 0;
+}
+
+.task-history ul {
+  gap: 4px;
+  font-size: calc(14 * var(--px));
+}
+
+.task-history .btn-secondary,
+.schedule-delete {
+  align-self: flex-start;
+}
+
+/* The list in the library */
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.task-list h4 {
+  margin: 12px 0 0;
+}
+
+.task-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 44px;
+}
+
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.task-row .option-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.task-row .option-card-desc {
+  overflow-wrap: anywhere;
+}
+
+.task-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  min-height: 44px;
+}
+
+.task-switch[aria-checked='true'] .switch-track {
+  background: var(--accent);
+}
+
+.task-switch[aria-checked='true'] .switch-thumb {
+  transform: translateX(18px);
+}
+
+/* In its conversation */
+.task-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: calc(16 * var(--px));
+  line-height: 1.35;
+}
+
+.task-heading svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+.task-heading button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+}
+
+.task-heading .chevron {
+  margin-left: auto;
+  transition: transform 0.15s ease;
+}
+
+.task-heading [aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+.task-heading-more {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.next-time {
+  align-self: flex-start;
+}
+
+.next-time.btn-ghost {
+  padding: 0 8px;
+  color: var(--accent-ink);
+}
+
+.task-line {
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.task-line-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  column-gap: 4px;
+}
+
+.task-line-text {
+  flex: 1 1 9.5rem;
+  min-width: 0;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+  font-size: calc(13 * var(--px));
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.task-line-text.is-problem {
+  color: var(--warning-ink);
+}
+
+.task-line-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* Since you were here */
+.news-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 4px 6px 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  text-align: left;
+}
+
+.news-card h2.field-label {
+  font-size: calc(14 * var(--px));
+  font-weight: 650;
+  letter-spacing: normal;
+}
+
+.news-card-head,
+.news-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.news-row + .news-row {
+  margin-top: 4px;
+}
+
+.news-row {
+  min-height: 52px;
+  padding-right: 8px;
+  font-size: calc(14 * var(--px));
+  line-height: 1.35;
+}
+
+.news-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.news-row .btn-secondary {
+  flex-shrink: 0;
+  min-width: 68px;
+}
+
+@media (min-width: 900px) {
+  dialog.schedule-sheet {
+    width: min(640px, 92vw);
+  }
+
+  .task-list ul {
+    gap: 8px;
+  }
+}

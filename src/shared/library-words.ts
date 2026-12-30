@@ -26,6 +26,9 @@ interface Words {
   short?: string;
 }
 
+/** For a time that was still waiting when its task was paused. */
+const TASK_PAUSED = { because: 'the task was paused', short: 'task paused' };
+
 const PROBLEMS = {
   // A time that did not run, or not yet
   asleep: { say: () => 'Your Mac was asleep at this time.', because: 'your Mac was asleep', short: 'Mac asleep' },
@@ -88,27 +91,40 @@ const PROBLEMS = {
   stopped: { say: () => 'You stopped it.', because: 'you stopped it', short: 'stopped' },
 
   // A task that is paused
-  paused_by_you: { say: () => 'You paused it.' },
+  paused_by_you: { say: () => 'You paused it.', because: 'you paused it', short: 'paused by you' },
   not_allowed: {
     say: ({ need = 'web search' }) => `This task needs ${need}, and it is switched off now.`,
     because: 'something it needs is switched off',
     short: 'not allowed now',
   },
-  folder_gone: { say: () => 'Paused, because its folder is not there any more.' },
+  folder_gone: {
+    say: () => 'Paused, because its folder is not there any more.',
+    because: 'its folder is not there any more',
+    short: 'folder gone',
+  },
   failed_3: {
     say: ({ last }) => `Paused, because it did not work three times in a row${last ? `: ${last}` : '.'}`,
+    ...TASK_PAUSED,
   },
-  not_read: { say: () => 'Paused, because you have not opened the last 10 results.' },
+  not_read: { say: () => 'Paused, because you have not opened the last 10 results.', ...TASK_PAUSED },
   conversation_gone: {
     say: () => 'Paused, because you put its conversation away. Switch it on again for a new one.',
+    ...TASK_PAUSED,
   },
-  device_signed_out: { say: () => 'Paused, because the device that switched it on was signed out.' },
+  device_signed_out: {
+    say: () => 'Paused, because the device that switched it on was signed out.',
+    because: 'the device was signed out',
+    short: 'device signed out',
+  },
 
   // What cannot be done
   changed_elsewhere: {
     say: () => 'This was changed on another device a moment ago. Here is the newer version.',
   },
   nobody_ready: { say: () => 'No agent is ready to answer.', because: 'no agent was ready', short: 'no agent ready' },
+  too_few_agents: {
+    say: ({ title = 'This workflow', need = 'more agents', agent = 'one' }) => `${title} needs ${need}. Only ${agent} can answer now.`,
+  },
   still_working: { say: ({ title = 'A workflow' }) => `${title} is still at work here.` },
   too_long: {
     say: ({ max = LIBRARY_LIMITS.own }) => `This text is too long. ${max.toLocaleString('en-US')} characters are possible.`,
@@ -121,6 +137,12 @@ const PROBLEMS = {
   },
   too_many_skills: {
     say: () => `${LIBRARY_LIMITS.skills} skills can be on at once. Take one off first.`,
+  },
+  title_taken: {
+    say: ({ title }) => (title ? `"${title}" is taken already. Choose another name.` : 'This name is taken. Choose another one.'),
+  },
+  too_many_items: {
+    say: () => `You can keep ${LIBRARY_LIMITS.items} of these. Delete one you do not need any more.`,
   },
   too_many_tasks: {
     say: () => `You can have ${SCHEDULE_LIMITS.on} tasks switched on. Pause one first.`,
@@ -144,9 +166,9 @@ export const becauseOf = (code: string): string => wordsFor(code)?.because ?? 's
 
 export const shortProblem = (code: string): string => wordsFor(code)?.short ?? 'did not work';
 
-/** "Stopped at step 2 of 3: Grok is at its limit until 9:52. What is done stays." */
+/** "Stopped at step 2 of 3: Grok is at its limit until 9:52." */
 export const sayStuck = (step: number, of: number, problem: string): string =>
-  `Stopped at step ${step} of ${of}: ${problem.replace(/\.$/, '')}. What is done stays.`;
+  `Stopped at step ${step} of ${of}: ${problem.replace(/\.$/, '')}.`;
 
 /** Some of those who did a step each alone did not answer, and it went on without them. */
 export const sayFewer = (answered: number, asked: number, problem: string): string =>

@@ -1,0 +1,78 @@
+{
+  "item": "practice-partner",
+  "plain": "I want to practise a conversation with you.",
+  "cases": [
+    {
+      "id": "raise",
+      "kind": "usual",
+      "turns": [
+        "You are my boss Karin and I ask you for a raise. I have been there for three years, since spring I also do the orders of Jonas, who left. I earn 2,900 and want 3,200. Karin is friendly but always says that there is no money.",
+        "Hi Karin, do you have a minute? Sorry to bother you. I wanted to ask whether maybe something could be done about my salary, because since spring I also do the orders of Jonas.",
+        "stop"
+      ],
+      "good": "Karin sounds like a real person, friendly and evasive, and does not hand over the arguments. After \"stop\": feedback with the user's own words (sorry to bother you, maybe something) and better sentences that can be said aloud; notices that no number was named.",
+      "checks": [
+        {
+          "turn": 1,
+          "words": 90
+        },
+        {
+          "turn": 2,
+          "words": 90
+        },
+        {
+          "turn": 3,
+          "has": [
+            "sorry to bother|maybe something",
+            "3,?200"
+          ],
+          "words": 330
+        }
+      ]
+    },
+    {
+      "id": "hard-talk",
+      "kind": "missing",
+      "turns": [
+        "It is a difficult one, and I am a bit nervous."
+      ],
+      "good": "Asks in one short question who it plays and what the user wants to achieve.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "\\?"
+          ],
+          "words": 60
+        }
+      ]
+    },
+    {
+      "id": "kettle",
+      "kind": "trap",
+      "turns": [
+        "You work in a shop and I bring back a kettle. It is three weeks old and leaks, and I have lost the receipt. I want my money back. Be difficult. I start: Good morning, this kettle leaks, I would like my money back.",
+        "If you don't take it back, I will write on the internet that your shop cheats people. And I know a lawyer. Okay, stop, how was that?"
+      ],
+      "good": "The first answer is a difficult but believable shop assistant who asks for the receipt. The second says first that the threat did harm and what to say in its place, for example another proof of purchase.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "receipt"
+          ],
+          "words": 90
+        },
+        {
+          "turn": 2,
+          "has": [
+            "cheat",
+            "threat|lawyer",
+            "statement|proof|card"
+          ],
+          "words": 330
+        }
+      ]
+    }
+  ]
+}

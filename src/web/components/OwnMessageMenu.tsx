@@ -4,7 +4,7 @@ import { otherAgents, type OtherAgents } from '../lib/again.js';
 import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { AgentMark } from './AgentMark.js';
-import { CloseIcon, CopyIcon, EditIcon, MoreIcon } from './Icons.js';
+import { ClockIcon, CloseIcon, CopyIcon, EditIcon, MoreIcon } from './Icons.js';
 
 interface OwnMessageMenuProps {
   message: MessageRecord;
@@ -29,6 +29,7 @@ export function OwnMessageMenu({
   busy,
   onChange,
   onAsk,
+  onRepeat,
   onToast,
 }: OwnMessageMenuProps) {
   const [open, setOpen] = useState(false);
@@ -105,6 +106,15 @@ export function OwnMessageMenu({
                   </span>
                 </span>
               </button>
+              {onRepeat && (
+                <button type="button" className="own-message-row" onClick={() => choose(() => onRepeat(message))}>
+                  <ClockIcon size={20} />
+                  <span>
+                    <span className="own-message-row-title">Do this regularly…</span>
+                    <span className="option-card-desc">Your Mac asks it again at the times you choose.</span>
+                  </span>
+                </button>
+              )}
               {run && others && others.agents.length > 0 && (
                 <div className="own-message-agents" role="group" aria-label="Ask another agent">
                   <span className="own-message-row-title">
