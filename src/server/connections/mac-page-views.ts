@@ -6,7 +6,7 @@ import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames, nameAgents } from '../
 import { showHidden } from '../changes/lines.js';
 import { agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
 import type { ConnectionRecord, ConnectionTool, JsonObject } from './types.js';
-import { count, newsInWords, newsIn, placeInWords, stateOf, toolsInWords } from './words.js';
+import { count, isUnfinished, newsInWords, newsIn, placeInWords, stateOf, toolsInWords } from './words.js';
 
 /* What the page on the Mac shows about connections. Every link and form begins with `base`, the random part of the address. */
 
@@ -84,9 +84,9 @@ const nothingYet = (): Html => html`<div class="card"><h2>Nothing is connected y
 <p class="quiet">With a connection your agents can look things up in a service such as Notion or Linear, and change something there once you said yes. You choose which of its tools they get, and which of them ask you first.</p></div>`;
 
 function connectionRow(base: string, connection: Connection): Html {
-  const { id, name, agents, tools, problem } = connection;
+  const { id, name, agents, tools } = connection;
   const state = stateOf(connection);
-  const isBegun = problem?.kind === 'not_finished';
+  const isBegun = isUnfinished(connection);
   const more = isBegun ? [] : [toolsInWords(tools), agents.length > 0 ? nameAgents(agents) : 'no agent may use it'];
   const about = html`<span class="state ${state.tone}">${state.words}</span>${more.length > 0 ? html`<br>${more.join(' · ')}` : ''}
     ${!isBegun && newsIn(tools).length > 0 ? html`<br>${newsInWords(connection)}` : ''}`;
@@ -96,7 +96,7 @@ function connectionRow(base: string, connection: Connection): Html {
 // --- Choosing a service ---
 
 export function chooseSheet(base: string, connections: readonly Connection[], note: Note | null): Sheet {
-  const isThere = (service: KnownService): boolean => connections.some((one) => one.service === service.key && one.problem?.kind !== 'not_finished');
+  const isThere = (service: KnownService): boolean => connections.some((one) => one.service === service.key && !isUnfinished(one));
   const row = (service: KnownService): Html => html`<li><button class="row" name="service" value="${service.key}">
     <span class="text"><span class="name">${service.name} ${isThere(service) ? html`<span class="tag">Connected</span>` : ''}</span>
     <span class="about">${service.about}${service.seen === 'answers' ? '' : html` <span class="small">Not tried yet by us.</span>`}</span></span>
@@ -332,7 +332,7 @@ export function connectionSheet(base: string, connection: Connection, { access, 
   const { id, name, tools, agents, isOn, lookedAt } = connection;
   const at = `${base}/c/${id}`;
   const state = stateOf(connection);
-  const isBegun = connection.problem?.kind === 'not_finished';
+  const isBegun = isUnfinished(connection);
   const needsYou = connection.problem?.kind === 'sign_in';
   const news = isBegun ? null : newsInWords(connection);
   const again = access === 'sign_in' ? html`<a class="btn ${needsYou ? 'main' : ''}" href="${at}/sign-in">Sign in again</a>` : access === 'key' ? html`<a class="btn ${needsYou ? 'main' : ''}" href="${at}/key">${needsYou ? 'Enter the key again' : 'Change the key'}</a>` : '';

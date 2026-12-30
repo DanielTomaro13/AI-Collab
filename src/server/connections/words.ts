@@ -1,5 +1,5 @@
-import type { ConnectionRecord, ConnectionTool } from './types.js';
 import { isOpen } from './store.js';
+import type { ConnectionRecord, ConnectionTool } from './types.js';
 
 /* The state of a connection in words for the owner on this Mac: on the page, in the Terminal and in the doctor. */
 
@@ -20,8 +20,11 @@ const PROBLEMS: Record<string, State> = {
   no_sandbox: { words: 'Programs need the protection of macOS, and it does not work here', tone: 'bad' },
 };
 
+/** The owner has not been through all the steps yet, so no agent can use it. */
+export const isUnfinished = ({ problem }: Pick<ConnectionRecord, 'problem'>): boolean => problem?.kind === 'not_finished';
+
 export function stateOf({ isOn, problem, tools }: Pick<ConnectionRecord, 'isOn' | 'problem' | 'tools'>): State {
-  if (problem?.kind === 'not_finished') return PROBLEMS.not_finished!;
+  if (isUnfinished({ problem })) return PROBLEMS.not_finished!;
   if (!isOn) return { words: 'Switched off', tone: 'off' };
   if (problem) return PROBLEMS[problem.kind]!;
   return newsIn(tools).length > 0 ? { words: 'Something changed', tone: 'look' } : { words: 'Ready', tone: 'good' };

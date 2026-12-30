@@ -75,7 +75,7 @@ main { max-width: 47.5rem; margin: 0 auto; padding: 1.25rem 1.25rem 4rem; displa
 .small { color: var(--text-muted); font-size: 0.8125rem; }
 
 .card { padding: 1rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
-.card.marked { padding-left: 2rem; }
+.card.marked, .note.marked { padding-left: 2rem; }
 .cards { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.625rem; }
 .rows { list-style: none; padding: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); overflow: hidden; }
 .rows > li + li { border-top: 1px solid var(--border-subtle); }

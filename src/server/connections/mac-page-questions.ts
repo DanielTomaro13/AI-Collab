@@ -1,0 +1,90 @@
+import type { Hono } from 'hono';
+import { TOOL_LIMITS } from '../../shared/connections.js';
+import type { AppConfig } from '../config.js';
+import { Repository } from '../db/repo.js';
+import { redactSecrets } from '../hooks/secret-guard.js';
+import { newDeviceCode } from '../security/owner-yes.js';
+import { typedIn, wordsOf, type Desk, type Giving } from './mac-page-desk.js';
+import { alwaysSheet, NOT_RUNNING, phoneSheet, questionSheet, questionsSheet, type PhoneFacts, type Question } from './mac-page-question-views.js';
+import type { Note } from './mac-page-views.js';
+import { oneLine } from './tools.js';
+import type { CallRow } from './types.js';
+
+/** Without the app nobody would carry out what the owner allows. */
+async function isRunning({ host, port }: AppConfig): Promise<boolean> {
+  try {
+    const response = await fetch(`http://${host.includes(':') ? `[${host}]` : host}:${port}/api/health`, { signal: AbortSignal.timeout(1_500) });
+    return response.ok && ((await response.json()) as { status?: unknown }).status === 'ok';
+  } catch {
+    return false;
+  }
+}
+
+const OVER: Note = { words: 'This question is over. Nothing was done.' };
+const SAID: Record<'taken' | 'already' | 'over' | 'other', Note> = {
+  taken: { words: 'Allowed. It goes on now.', good: true },
+  already: { words: 'This question was answered already.' },
+  over: OVER,
+  other: { words: 'This is not the same question any more. Please read it again.' },
+};
+
+/** The questions of the agents, answered on this Mac, and the number with which a phone may answer them. */
+export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunning: () => Promise<boolean> = () => isRunning(desk.config)): void {
+  const { base, store } = desk;
+  const repo = new Repository(desk.db);
+  const about = (call: CallRow): Question => ({ call, where: repo.getThread(call.threadId)?.title ?? 'a conversation' });
+  const waiting = (): Question[] =>
+    store.waiting().flatMap(({ threadId }) => store.callsOf(threadId).filter(({ state }) => state === 'waiting').map(about));
+
+  app.get('/questions', (c) =>
+    desk.show(c, questionsSheet(base, waiting(), { looksAgain: c.req.query('still') === undefined, note: desk.noteOf(c) })));
+
+  app.get('/questions/:id', async (c) => {
+    const call = store.call(c.req.param('id'));
+    if (call?.state !== 'waiting') return desk.go(c, '/questions', call?.decidedBy === 'owner' ? SAID.already : OVER);
+    const searched = repo.getMessage(call.messageId)?.activity?.filter(({ kind, outcome }) => kind === 'web_search' && outcome === 'used') ?? [];
+    return desk.show(c, questionSheet(base, {
+      ...about(call),
+      among: store.callsOf(call.threadId),
+      webInTurn: searched.length,
+      doneBeforeAt: store.sameChange(call.threadId, call.digest)?.sentAt ?? null,
+      isRunning: await isAppRunning(),
+      note: desk.noteOf(c),
+    }));
+  });
+
+  const refuse = (call: CallRow, why: string): boolean => {
+    const words = oneLine(desk.config.secretGuardMode === 'off' ? why : redactSecrets(why).redactedText, TOOL_LIMITS.wordsChars);
+    return store.move(call.id, ['waiting'], 'refused', { reason: 'said_no', words: words || null, decidedBy: 'owner', decidedOn: 'your Mac', decidedAt: Date.now() });
+  };
+  app.post('/questions/:id', async (c) => {
+    const call = store.call(c.req.param('id'));
+    const { answer, digest = '', sure, why = '' } = await typedIn(c);
+    if (!call) return desk.go(c, '/questions', OVER);
+    if (!(await isAppRunning())) return desk.go(c, `/questions/${call.id}`, { words: NOT_RUNNING });
+    if (answer === 'no') return desk.go(c, '/questions', refuse(call, why) ? { words: 'You said no. It goes on without it.', good: true } : SAID.already);
+    if (answer === 'always' && !sure && call.state === 'waiting') return desk.show(c, alwaysSheet(base, about(call)));
+    if (answer !== 'once' && answer !== 'always') return desk.go(c, `/questions/${call.id}`);
+    const said = giving.allow(call.id, digest, answer);
+    return desk.go(c, said === 'other' ? `/questions/${call.id}` : '/questions', SAID[said]);
+  });
+
+  // --- The number for a phone ---
+
+  let code: PhoneFacts['code'] = null;
+  app.get('/phone', (c) => {
+    const devices = repo.listSessions().flatMap(({ id, deviceLabel }) => {
+      const key = repo.yesKeyOf(id);
+      return key ? [{ name: deviceLabel, since: key.at }] : [];
+    });
+    return desk.show(c, phoneSheet(base, { code: code && code.until > Date.now() ? code : null, devices, note: desk.noteOf(c) }));
+  });
+  app.post('/phone', (c) => {
+    try {
+      code = newDeviceCode(desk.config.dataDir);
+    } catch (error) {
+      return desk.go(c, '/phone', { words: wordsOf(error) });
+    }
+    return desk.go(c, '/phone');
+  });
+}
