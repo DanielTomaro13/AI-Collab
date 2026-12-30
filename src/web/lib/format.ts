@@ -1028,9 +1028,10 @@ const saysNotReady = (agent: ProviderId, message: string): boolean =>
 
 /** What the app says of a linked AI itself, where the headline and the hint say the same. */
 const SAID_ALREADY = /^(?:.+ (?:did not accept the key\. Enter a new one|wants a key\. Enter it) on your Mac: npm run ais\.?|There is no credit left at .+?\. Top it up there\.)\s*/;
+const HINTED_BELOW = / Choose another one on your Mac\.$/;
 
 function onlyNew(detail: string, headline: string): string | null {
-  const rest = detail.startsWith(headline) ? detail.slice(headline.length) : detail.replace(SAID_ALREADY, '');
+  const rest = detail.startsWith(headline) ? detail.slice(headline.length) : detail.replace(SAID_ALREADY, '').replace(HINTED_BELOW, '');
   return rest.trim() || null;
 }
 

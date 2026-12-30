@@ -679,6 +679,11 @@ describe('an answer', () => {
       'It takes in about 18 pages at once.',
       'Shorten the message, start a new conversation, or ask another agent.',
     ]);
+    expect(card('no-model')).toEqual([
+      'Cloud Example does not know the chosen model.',
+      'The model big:70b is not there any more.',
+      'Choose another model for Cloud Example on your Mac with `npm run ais`.',
+    ]);
     expect(card('other')[1]).toBe('Cloud Example says: “Try later”');
     expect(card('content')).toEqual([
       'Cloud Example stopped without an answer.',
