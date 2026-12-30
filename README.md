@@ -473,7 +473,7 @@ A skill is a text that tells agents how to do something. A plugin holds several 
 A connection is switched on, and a question answered with yes, only by you: with Face ID, Touch ID, or the code of the device. Set this up once for each device.
 
 1. On the page on your Mac, open **Let a phone say yes** and press **Show me the number**.
-2. On the phone, open **Library → Connections**, enter the number, and tap **Set up Face ID**. On a Mac this is Touch ID, on Android **Set up Face ID or the device code**.
+2. On the phone, open **Library → Connections**, enter the number, and tap **Set up Face ID**. On a Mac the button is **Set up Touch ID**, on Android and on an iPad only **Set up**.
 
 - The number works for ten minutes and for one device.
 - In a browser on the Mac it works at your `https://` address or at `http://localhost:8787`, not at `http://127.0.0.1:8787`.
@@ -488,10 +488,10 @@ Tap the button above the prompt and switch the connection on. Your phone asks fo
 
 - **Allow once** does exactly what stands there.
 - **No** refuses it, and **No, and say why** tells the agent what to do instead.
-- **Always in this conversation** lets this tool run here from now on, whatever it sends. To take that back, switch the connection off and on.
+- **Always in this conversation** lets this tool run here from now on, whatever it sends, apart from the unusual cases below. To take that back, switch the connection off and on.
 - Without an answer the agent goes on after ten minutes without this step.
 
-**A tool that runs without asking** still asks you when something is unusual, for example: the text looks as if it holds a password, it leads to an address that you did not name, it sends a lot of text only to look something up, or the agents already got something from another connection or from your project folder for the same question. The card says why.
+**A tool that runs without asking** still asks you when something is unusual, for example: the text looks as if it holds a password, it holds a mail address that you did not name in your question, it sends a lot of text only to look something up, or the agents already got something from another connection or from your project folder for the same question. The card says why. After **Always in this conversation** only the last of these is no reason to ask any more.
 
 **A change that was already made** is not made a second time without asking, also after **Always in this conversation**. When the connection breaks off in the middle of a change, the app says "It may have been done. Look there before you try again." and does not repeat it.
 
@@ -575,7 +575,7 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 | A scheduled task did not run | Its conversation and the list in the **Library** say why, mostly because the Mac was asleep. **Do it now** makes up for it. When it happens at the same time every day, choose another time. More [reasons](docs/troubleshooting.md#15-the-library-and-scheduled-tasks) are in the guide. |
 | A scheduled task is paused | Its conversation says why. Put that right, then tap **Go on**. |
 | A connection cannot be switched on | The app says why. **Set this device up**: [let your phone say yes](#let-your-phone-say-yes) first. "Update …": the program of that agent is too old for it. More [reasons](docs/troubleshooting.md#16-connections) are in the guide. |
-| A connection says **Needs your sign-in or key again** | Run `npm run connections` on the Mac, open the connection, and sign in again. |
+| A connection says **Needs your sign-in or key again**, in the app **Needs your sign-in on the Mac** | Run `npm run connections` on the Mac, open the connection, and sign in again. |
 | An agent did not use a connection | Was it switched on in this conversation, and may this agent use it? Name it in your question, for example "Look in Notion for…". |
 | No notification comes | Look at **Settings → General → Notifications**. On an iPhone the app has to be opened from the Home Screen. |
 | **"Not sent. …"** above the message box | A message for later could not be sent, and the line says why. **Put it back** brings your text back into the box. |
@@ -592,7 +592,7 @@ More problems and their causes are in the [troubleshooting guide](docs/troublesh
 
 ## Your data
 
-Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations, your own library, scheduled tasks, and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, the sign-ins and keys of your connections in `connections/`, copies in `backups/`. What a connection sent back is kept for 90 days, and goes with its conversation when you delete that. Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
+Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations, your own library, scheduled tasks, and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, the sign-ins and keys of your connections in `connections/`, copies in `backups/`. What a connection sent back is kept there for 90 days, and goes with its conversation when you delete that; the program of Antigravity also keeps [a record of its own](SECURITY.md#7-zero-standalone-app-pollution). Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
 
 The phone keeps a copy of your latest 25 conversations for reading without a connection. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days. If you sign out without a connection, the Mac hears of it the next time the app is open and reaches it.
 
