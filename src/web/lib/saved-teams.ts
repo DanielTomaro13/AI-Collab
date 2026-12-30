@@ -178,7 +178,7 @@ export function describeAbsent(
   providers: readonly ProviderHealth[],
   told: readonly LeftOut[] = [],
 ): string | null {
-  const isKnown = (id: ProviderId) => providers.length === 0 || providers.some((health) => health.provider === id);
+  const isKnown = (id: ProviderId) => providers.some((health) => health.provider === id);
   const members = [
     ...providers.filter((health) => team.includes(health.provider)),
     ...linkedOnes(team).flatMap((id) => (isKnown(id) ? [] : goneHealth(id))),

@@ -214,6 +214,11 @@ describe('who can be asked', () => {
     expect(pickerWords(CLOUD_ID, free)!.line).toBe('costs nothing');
   });
 
+  it('no more than three answer without being chosen', () => {
+    const many = ['a', 'b', 'c', 'd'].map((letter): LinkedInput => ({ ...STUDY, id: `own:many00000${letter}`, name: `Many ${letter}` }));
+    expect(listByItself(mac(views(many), NOBODY))).toHaveLength(3);
+  });
+
   it('a new conversation begins with the four, and with others only when none of them is there', () => {
     expect(selectDefaultAgentsFromHealth(mac(views([STUDY, CLOUD])))).toEqual([...PROVIDER_IDS]);
     expect(selectDefaultAgentsFromHealth(mac(views([STUDY, GARAGE, CLOUD]), NOBODY))).toEqual([STUDY_ID]);
@@ -234,6 +239,9 @@ describe('who can be asked', () => {
     expect(whoIsCalled('@all hello', mac(views([STUDY, SLOW])))).toEqual([...PROVIDER_IDS]);
     expect(whoIsCalled('@cloud-example hello', providers)).toEqual([CLOUD_ID]);
     expect(whoIsCalled('hello', providers)).toBeNull();
+    // Whoever calls one that was removed is told so, and nobody else answers.
+    const gone = readProviders({ providers: THE_FOUR, linked: { ais: [], gone: views([STUDY]) } });
+    expect(whoIsCalled('@study hello', gone)).toEqual([STUDY_ID]);
   });
 
   it('Auto says why it asks nobody, and who can be chosen instead', () => {
@@ -244,19 +252,26 @@ describe('who can be asked', () => {
     });
     expect(noReadyProviders(company)).toBe(false);
     expect(canAskNow(company)).toEqual([CLOUD_ID]);
+    expect(canAskNow(mac(viewsWith(CLOUD, { state: 'key' }), NOBODY))).toEqual([]);
     expect(whyNobodyByItself(mac(viewsWith(STUDY, { state: 'away' }), NOBODY))!.words).toBe(
       'Study does not answer right now, so Auto does not ask it by itself. Choose it yourself.',
     );
+    // The company is named, and not the computer that answers only by hand.
+    const both = mac([...viewsWith(CLOUD, { byItself: false }), ...views([GARAGE]).map((view) => ({ ...view, byItself: false }))], NOBODY);
+    expect(whyNobodyByItself(both)!.words).toContain('Cloud Example may cost money, so Auto does not ask it');
+    expect(whyNobodyByItself(both)!.choose).toEqual([CLOUD_ID, GARAGE_ID]);
     expect(whyNobodyByItself(mac(views([STUDY]), NOBODY))).toBeNull();
     expect(whyNobodyByItself(mac(viewsWith(CLOUD, { byItself: false })))).toBeNull();
   });
 
   it('a linked AI with an empty account is at no limit that ends by itself', () => {
-    expect(agentsAtLimit({ content: 'Hello', mode: 'parallel', agents: [CLOUD_ID] } as never, inState(CLOUD, 'no_credit'))).toEqual([]);
+    expect(agentsAtLimit({ content: 'Hello', mode: 'parallel', selectedAgents: [CLOUD_ID] }, inState(CLOUD, 'no_credit'))).toEqual([]);
+    expect(describeFailure('API_QUOTA_EXCEEDED', 'Cloud Example', true)).toBe('Cloud Example has no credit left.');
   });
 
   it('the team that Auto would call has no company in it', () => {
     expect(countTeam({ selectedAgents: [STUDY_ID] }, mac(views([STUDY, CLOUD]), NOBODY))).toBe(1);
+    expect(countTeam({ selectedAgents: [] }, mac(views([CLOUD]), NOBODY))).toBe(0);
     expect(countTeam({ selectedAgents: ['claude'] }, mac(views([STUDY, CLOUD])))).toBe(4);
   });
 });
@@ -304,6 +319,10 @@ describe('before a message is sent', () => {
       'None of them can divide the work, so everybody answers and one of them joins the answers.',
     );
     expect(say('council', [STUDY_ID, GARAGE_ID])).toBeNull();
+    const small: LinkedInput[] = [SMALL, { ...SMALL, id: 'own:small00002', name: 'Tiny' }];
+    expect(say('team', ['own:small00001', 'own:small00002'], views(small))).toContain(
+      'Small and Tiny are too small for teamwork. Let one of them answer alone.',
+    );
   });
 
   it('the companies that stand there are told to the Mac, and no others', () => {
@@ -348,6 +367,9 @@ describe('the picker', () => {
     const html = bar([...PROVIDER_IDS], mac(views([STUDY])));
     expect(html).toContain('4 agents at most. Take one out to choose another.');
     expect(html.match(/disabled=""/g)).toHaveLength(1);
+    const mixed = bar(['claude', 'grok', STUDY_ID, GARAGE_ID], mac(views([STUDY, GARAGE, CLOUD])));
+    expect(mixed.match(/disabled=""/g)).toHaveLength(3);
+    expect(mixed.match(/aria-pressed="true"[^>]*disabled/g)).toBeNull();
     expect(bar(['claude'], mac(views([STUDY])))).not.toContain('disabled');
   });
 
@@ -445,7 +467,15 @@ describe('an answer', () => {
   it('that took too long goes on where it stopped', () => {
     expect(hintFor({ errorCode: 'CLI_TIMEOUT_WALL', agentId: STUDY_ID } as MessageRecord)).toBe('Try again. It goes on where it stopped.');
     expect(hintFor({ errorCode: 'CLI_TIMEOUT_WALL', agentId: 'claude' } as MessageRecord)).not.toContain('goes on');
-    expect(describeFailure('AUTH_EXPIRED', 'Study', true)).not.toMatch(/sign/i);
+  });
+
+  it('that failed says so in words for a linked AI', () => {
+    mac(views([STUDY]));
+    expect(describeFailure('AI_AWAY', 'Study', true)).toBe('Study does not answer right now.');
+    expect(describeFailure('AI_NOT_LINKED', 'Study', true)).toBe('Study is not linked any more, or it is switched off.');
+    expect(describeFailure('CONTEXT_BUDGET_EXCEEDED', 'Study', true)).toBe('This is too long for Study.');
+    const hint = hintFor({ errorCode: 'API_AUTH_INVALID', agentId: STUDY_ID } as MessageRecord);
+    expect(hint).toBe('Enter a new key for Study on your Mac with `npm run ais`, then tap Retry.');
   });
 });
 
