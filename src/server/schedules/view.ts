@@ -7,7 +7,7 @@ import {
 } from '../../shared/schedules.js';
 import type { Line, ScheduleStore, StoredTask } from './store.js';
 
-const toRun = (line: Line): ScheduledRun => ({
+const toRun = (line: Line, leftOut = 0): ScheduledRun => ({
   dueAt: line.dueAt,
   state: line.state,
   why: line.why,
@@ -19,6 +19,7 @@ const toRun = (line: Line): ScheduledRun => ({
   startedAt: line.startedAt,
   finishedAt: line.finishedAt,
   seenAt: line.seenAt,
+  ...(leftOut > 0 ? { leftOut } : {}),
 });
 
 /** While all are paused, one that is on is shown as paused too. It goes on with all others. */
@@ -37,7 +38,7 @@ export function viewOf(store: ScheduleStore, stored: StoredTask, allPaused = sto
     wishes: stored.wishes,
     onDevice: stored.onDevice,
     updatedAt: stored.updatedAt,
-    history: store.lines(stored.id).map(toRun),
+    history: store.lines(stored.id).map((line) => toRun(line, store.leftOut(line))),
   };
 }
 

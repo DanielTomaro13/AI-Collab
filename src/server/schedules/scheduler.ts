@@ -361,7 +361,7 @@ export class Scheduler implements Schedules {
     const old = repo.getThread(threadId!)!;
     if (this.store.timesIn(old.id, id) < SCHEDULE_LIMITS.resultsPerConversation) return old.id;
     return repo.db.transaction(() => {
-      const next = this.owner.createConversation(old);
+      const next = this.owner.createConversation(old, task, old);
       const chosen = readChosenTexts(repo.db, old.id);
       if (chosen) writeChosenTexts(repo.db, next.id, chosen);
       this.store.putTask({ ...this.store.task(id)!, threadId: next.id });

@@ -8,7 +8,7 @@ import { notebook, startStandInService, type StandInService } from './stand-in-s
 
 /** The real server with mock agents and with a service that they can use. */
 
-const RAW: RawTool[] = notebook().map(({ answer: _answer, ...tool }) => tool as RawTool);
+export const RAW: RawTool[] = notebook().map(({ answer: _answer, ...tool }) => tool as RawTool);
 
 /** Calls a tool as the program of an agent does, and gives back what the agent reads. */
 export async function useTool({ gateway, signal }: Pick<AdapterTurnRequest, 'gateway' | 'signal'>, name: string, args: object = {}): Promise<string> {

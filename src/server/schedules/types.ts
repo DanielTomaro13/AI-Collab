@@ -16,6 +16,11 @@ export interface SaveSchedule {
   basedOn?: number;
   /** Id of the ready-made one it is made from. */
   from?: string;
+  /**
+   * Asked before a task that uses connections is switched on. Throws unless the owner said yes to exactly this. What it
+   * returns switches them on in the conversation of the task.
+   */
+  permit?(ceiling: RunCeiling): (threadId: string) => void;
 }
 
 export interface DoNow {

@@ -63,7 +63,14 @@ export interface OwnerProof { clientData: string; authData: string; signature: s
 export type AnswerBody = { answer: 'no'; why?: string } | { answer: 'once' | 'always'; digest: string; proof: OwnerProof };
 export type AnswerResult = 'taken' | 'already' | 'over' | 'other' | 'proof_old' | 'proof_wrong' | 'no_key';
 /** Where a route says no: only the Mac can give more, a turn would have too many tools, or this device has to switch it on again. */
-export type ConnectionCode = 'needs_mac' | 'too_many_tools' | 'switch_on_again';
+export type ConnectionCode = 'needs_mac' | 'too_many_tools' | 'switch_on_again' | 'needs_yes';
+/** Stands beside `needs_yes`: what a scheduled task may do while nobody is there, and what to sign to switch it on. */
+export interface TaskYes {
+  /** For `{ do: 'schedule_on' }`. Null: this device cannot say yes. */
+  challenge: string | null;
+  /** The connections with the titles of the tools that would run without asking. */
+  uses: { name: string; looks: string[]; changes: string[] }[];
+}
 export type LowerBody = { isOn?: false; withoutAgents?: ProviderId[]; tools?: Record<string, 'off' | 'ask'> };
 
 /** What the engine opens for one message and hands to the adapter. Only the server has one. */

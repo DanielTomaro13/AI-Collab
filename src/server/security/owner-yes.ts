@@ -1,6 +1,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomInt, timingSafeEqual, verify, type KeyObject } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { z } from 'zod';
 import type { OwnerAct, OwnerProof } from '../../shared/connections.js';
 import type { AppConfig } from '../config.js';
 import { canonicalJson } from '../connections/digest.js';
@@ -11,6 +12,10 @@ import type { YesKey } from '../connections/types.js';
  * The proof that the owner is at the device, with Face ID, Touch ID or the code of the device, and says yes to exactly
  * one thing. The device signs a text that names this thing, with a key that never leaves it.
  */
+
+/** What a device sends of its key and its signatures. */
+export const Signed = z.string().regex(/^[A-Za-z0-9_-]{1,4000}$/);
+export const ProofSchema = z.strictObject({ clientData: Signed, authData: Signed, signature: Signed });
 
 /** A text to sign counts in the five minutes in which it was handed out, and in the next five. */
 const SLOT_MS = 5 * 60_000;

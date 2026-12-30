@@ -277,6 +277,10 @@ export function sayHeading(dueAt: number, zone: string, run: ScheduledRun | unde
   return { when, late: `ran at ${sayClock(run.startedAt!, zone)}${because}` };
 }
 
+/** Nobody was there to say yes to these steps in connections. */
+export const sayLeftOut = (steps: number): string =>
+  steps === 1 ? '1 step needed your yes and was left out' : `${steps} steps needed your yes and were left out`;
+
 /** `Morning briefing · ready since 6:53`, told on this device and therefore in its time. */
 export function sayNews({ title, state, why, times, finishedAt, dueAt }: ScheduleNews, now = Date.now()): string {
   if (state === 'ready') {

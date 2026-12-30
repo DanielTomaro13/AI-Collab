@@ -27,6 +27,8 @@ export interface ScheduledTask {
   speed?: QualityTier;
   web: boolean;
   projectId: string | null;
+  /** Ids of the connections it uses, sorted. Missing: none. */
+  connections?: string[];
 }
 
 export type ScheduleState = 'off' | 'on' | 'paused';
@@ -64,6 +66,8 @@ export interface ScheduledRun {
   startedAt: number | null;
   finishedAt: number | null;
   seenAt: number | null;
+  /** Steps in connections that needed the owner's yes, so they were not done. Missing: none. */
+  leftOut?: number;
 }
 
 /** What the screens show of one task. */

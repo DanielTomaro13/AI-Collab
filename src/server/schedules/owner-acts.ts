@@ -3,9 +3,10 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
 import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
 import type { ThreadRecord } from '../../shared/types.js';
+import { ConnectionStore } from '../connections/store.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
-import type { Hold, StartGate } from './gate.js';
+import { whereOf, type Hold, type StartGate } from './gate.js';
 import type { ScheduleDeps } from './index.js';
 import { newLine, type Line, type ScheduleStore, type StoredTask } from './store.js';
 import type { AskingDevice, DoNow, SaveSchedule, WishChange } from './types.js';
@@ -18,15 +19,19 @@ const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.s
 
 /** Whether a task asks for the same access as before. Its words and its times may be others. */
 const usesTheSame = (a: ScheduledTask, b: ScheduledTask): boolean =>
-  isSame([a.web, a.projectId, a.who, a.needs], [b.web, b.projectId, b.who, b.needs]);
+  isSame([a.web, a.projectId, a.who, a.needs, a.connections], [b.web, b.projectId, b.who, b.needs, b.connections]);
 
 /** What the owner does with tasks. Each of these runs inside of one transaction. */
 export class OwnerActs {
+  private readonly connections: ConnectionStore;
+
   constructor(
     private readonly deps: ScheduleDeps,
     private readonly store: ScheduleStore,
     private readonly gate: StartGate,
-  ) {}
+  ) {
+    this.connections = new ConnectionStore(deps.repo.db);
+  }
 
   get(id: string): StoredTask {
     const stored = this.store.task(id);
@@ -54,7 +59,8 @@ export class OwnerActs {
     this.assertRoom(before, change.on);
     const saved = this.store.putTask(this.touched(next, device, now));
     if (before) this.renameConversation(before, task.title);
-    return change.on ? this.switchOn(saved, before, now) : this.switchOff(saved, before);
+    this.takeAway(before, task);
+    return change.on ? this.switchOn(saved, before, now, change.permit) : this.switchOff(saved, before);
   }
 
   doNow(id: string, { id: tapId, dueAt, anyway = false }: DoNow, device: AskingDevice): StoredTask {
@@ -112,9 +118,15 @@ export class OwnerActs {
     }
   }
 
-  createConversation(like: Pick<ThreadRecord, 'title' | 'webAccess' | 'workspaceId'>): ThreadRecord {
-    const { title, webAccess, workspaceId } = like;
-    return this.deps.repo.createThread({ title, webAccess, workspaceId });
+  /** `old`: where the task has been so far. The connections that it uses there go along with it. */
+  createConversation(
+    { title, webAccess, workspaceId }: Pick<ThreadRecord, 'title' | 'webAccess' | 'workspaceId'>,
+    { connections }: ScheduledTask,
+    old?: ThreadRecord,
+  ): ThreadRecord {
+    const { id } = this.deps.repo.createThread({ title, webAccess, workspaceId });
+    if (old) this.connections.moveOn(old.id, id, connections);
+    return this.deps.repo.getThread(id)!;
   }
 
   private emptyTask(id: string, fromId: string | null, now: number): StoredTask {
@@ -162,21 +174,42 @@ export class OwnerActs {
     return same ? before.ceiling : null;
   }
 
-  private switchOn(stored: StoredTask, before: StoredTask | undefined, now: number): StoredTask {
+  private switchOn(
+    stored: StoredTask,
+    before: StoredTask | undefined,
+    now: number,
+    permit: SaveSchedule['permit'],
+  ): StoredTask {
     const { task } = stored;
     const [nextDueAt] = nextTimes(task.rule, task.zone, now, 1);
     if (!nextDueAt) throw refuse('This time is over. Choose another one.');
-    const where = { webAccess: task.web, workspaceId: task.projectId };
-    const allowed = this.gate.whoMay(task, where, stored.ceiling ?? {});
-    if ('why' in allowed) throw refuseFor(allowed);
-    if (this.store.state().all_paused) this.pauseOthers(stored.id);
+    const allowed = this.gate.whoMay(task, whereOf(task), stored.ceiling ?? {});
+    if ('why' in allowed) throw task.connections && allowed.about?.need === 'connection' ? cannotUse() : refuseFor(allowed);
     const wasOn = before?.state === 'on';
+    const isAgreed = !task.connections || (wasOn && isSame([before.ceiling, before.task.connections], [stored.ceiling, task.connections]));
+    const connect = isAgreed ? undefined : this.permitted(stored, permit);
+    if (this.store.state().all_paused) this.pauseOthers(stored.id);
+    const there = this.withConversation(stored);
+    connect?.(there.threadId!);
     return this.store.putTask({
-      ...this.withConversation(stored),
+      ...there,
       nextDueAt,
       onAt: wasOn ? before.onAt : now,
       ...(wasOn ? {} : { failures: 0 }),
     });
+  }
+
+  private permitted({ ceiling }: StoredTask, permit: SaveSchedule['permit']): (threadId: string) => void {
+    if (!permit) throw cannotUse();
+    return permit(ceiling!);
+  }
+
+  /** What the task does not use any more is off in its conversation too. */
+  private takeAway(before: StoredTask | undefined, { connections = [] }: ScheduledTask): void {
+    if (!before?.threadId) return;
+    for (const id of before.task.connections ?? []) {
+      if (!connections.includes(id)) this.connections.switchOff(before.threadId, id);
+    }
   }
 
   private switchOff(stored: StoredTask, before?: StoredTask): StoredTask {
@@ -206,7 +239,7 @@ export class OwnerActs {
     const thread = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
     if (thread && !thread.archived) return this.withSettings(stored);
     const { title, web: webAccess, projectId: workspaceId } = stored.task;
-    const { id } = this.createConversation({ title, webAccess, workspaceId });
+    const { id } = this.createConversation({ title, webAccess, workspaceId }, stored.task, thread);
     return this.store.putTask({ ...stored, threadId: id });
   }
 
@@ -279,6 +312,9 @@ export class OwnerActs {
     return applySecretGuardToStoredText(text, this.deps.config.secretGuardMode).text;
   }
 }
+
+const cannotUse = (): AppError =>
+  refuse('This task cannot use its connection. It has to be on, with tools that run without asking. You choose them on your Mac.');
 
 function refuseFor({ why, about }: Hold): AppError {
   const facts: WordFacts = about?.need ? { need: NEED_WORDS[about.need] } : {};
