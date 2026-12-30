@@ -90,6 +90,12 @@ export function whoeverHasRoom(providers: readonly ProviderHealth[]): ProviderId
   return inOrder((four.length > 0 ? four : chosenByItself(able, 'stand-in')).map(({ provider }) => provider));
 }
 
+/** The task with who will do it, when nobody was chosen and only linked AIs are there. They cannot do what the four can. */
+export function withLinkedDoers(task: ScheduledTask, providers: readonly ProviderHealth[]): ScheduledTask {
+  const linked = task.who.length === 0 ? linkedOnes(whoeverHasRoom(providers)) : [];
+  return linked.length > 0 ? { ...task, who: linked } : task;
+}
+
 /** Why somebody cannot be chosen for a task, one sentence for each reason. */
 export function sayBarred(providers: readonly ProviderHealth[]): string[] {
   const barred = setUpBut(providers);

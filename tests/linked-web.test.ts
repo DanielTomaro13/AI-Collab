@@ -14,6 +14,7 @@ import { wordsFor, type Reason } from '../src/server/linked/problems.js';
 import { viewOf } from '../src/server/linked/view.js';
 import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
 import { BeforeSending } from '../src/web/components/BeforeSending.js';
+import { ScheduleForm } from '../src/web/components/schedules/ScheduleForm.js';
 import { CouncilTurnView } from '../src/web/components/CouncilTurnView.js';
 import { LinkedAis } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
@@ -700,6 +701,25 @@ describe('money, files and tasks', () => {
     expect(missingNeed({ ...task, connections: ['notes-1'] })).toContain('Study cannot use connections.');
     expect(missingNeed({ ...task, who: ['claude', STUDY_ID], web: true })).toBeNull();
     expect(missingNeed({ ...task, who: [], web: true })).toBeNull();
+  });
+
+  it('a new task for whoever has room says what a linked AI can do, when only those are there', () => {
+    const access = { agents: PROVIDER_IDS.map((provider) => ({ provider, limit: { web: true, files: true }, supported: { web: true, files: true } })), projects: [] } as unknown as AccessOverview;
+    const sheet = (health: ProviderHealth[], needs: string[] = []): string =>
+      renderToStaticMarkup(
+        createElement(ScheduleForm, {
+          entry: { item: { id: 'x', title: 'Hello', ask: 'What?', text: 'Say hello.', needs, prefer: [], card: 'Hello.' }, note: '' },
+          entries: [], access, providers: health, services: null,
+          onOpenThread: () => {}, onOpenSettings: () => {}, onSaved: () => {}, onClose: () => {}, onTyped: () => {}, onSwitchedOn: () => {}, onToast: () => {},
+        } as unknown as Parameters<typeof ScheduleForm>[0]),
+      ).replace(/<[^>]+>/g, '|');
+    const alone = sheet(mac(views([STUDY]), NOBODY));
+    expect(alone).not.toContain('from your plans');
+    expect(alone).toContain('Study cannot search the web.');
+    expect(alone).not.toContain('Allow it in Settings');
+    const four = sheet(providers());
+    expect(four).toContain('from your plans');
+    expect(four).not.toContain('cannot search the web.|');
   });
 
   it('a workflow that needs the web takes only linked AIs with a step of their own', () => {

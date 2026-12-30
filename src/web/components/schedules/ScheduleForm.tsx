@@ -4,7 +4,7 @@ import type { OwnerProof, TaskYes } from '../../../shared/connections.js';
 import type { LibraryEntry } from '../../../shared/library.js';
 import { SCHEDULE_LIMITS, type ScheduledTask, type ScheduleView } from '../../../shared/schedules.js';
 import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
-import { agentName } from '../../../shared/wording.js';
+import { agentName, nameAgents } from '../../../shared/wording.js';
 import { ApiClientError, generateIdempotencyKey } from '../../lib/api.js';
 import { schedulesApi, type DoNow } from '../../lib/api-schedules.js';
 import { joinNames, listAvailableAgents } from '../../lib/format.js';
@@ -20,7 +20,9 @@ import {
   newTask,
   sayBarred,
   whenProblem,
+  onlyLinked,
   whoeverHasRoom,
+  withLinkedDoers,
 } from '../../lib/schedule-draft.js';
 import { sayFirst, sayState, sayWhatWillHappen, usefulChoices, zoneHere } from '../../lib/schedule-words.js';
 import { connectionsOfTask, isSameYes, whyNotForTask, withConnections } from '../../lib/task-connections.js';
@@ -133,8 +135,9 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const isLoaded = access !== null && (!draft.connections || connected !== null);
   /** By now it can be known here what stands behind a refusal, and what helps. */
   const refused = problem && (inConnections?.problem ?? problem);
-  const missing = missingNeed(draft) ?? (isLoaded ? (inConnections?.problem ?? null) : 'Waiting for your Mac…');
-  const nobodySearches = access !== null && !canAnyone('web', draft, access, barred);
+  const told = withLinkedDoers(draft, providers);
+  const missing = missingNeed(told) ?? (isLoaded ? (inConnections?.problem ?? null) : 'Waiting for your Mac…');
+  const nobodySearches = access !== null && !canAnyone('web', told, access, barred);
   const wrong = draftProblem(draft);
   const neverComes = whenProblem(draft.rule, draft.zone);
 
@@ -367,7 +370,12 @@ export function ScheduleForm(props: ScheduleFormProps) {
           disabled={nobodySearches && !draft.web}
           onChange={(web) => change({ web })}
         />
-        {nobodySearches && (
+        {nobodySearches && onlyLinked(told) && (
+          <div className="schedule-hint">
+            <span>{nameAgents(told.who)} cannot search the web.</span>
+          </div>
+        )}
+        {nobodySearches && !onlyLinked(told) && (
           <div className="schedule-hint">
             <span>No agent may search the web.</span>
             <button type="button" className="btn-ghost" onClick={onOpenSettings}>
@@ -421,7 +429,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
 
         <section className="schedule-box" aria-label="What will happen">
           <h3 className="field-label">What will happen</h3>
-          {(neverComes ? [neverComes] : sayWhatWillHappen(draft, access, Date.now(), connected)).map((line) => (
+          {(neverComes ? [neverComes] : sayWhatWillHappen(told, access, Date.now(), connected)).map((line) => (
             <p key={line}>{line}</p>
           ))}
         </section>
