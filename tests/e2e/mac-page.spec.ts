@@ -85,6 +85,26 @@ test.describe('with a service that asks for a sign-in', () => {
   }
 });
 
+test('what is reached with the Tab key is never below the bar with the buttons', async ({ page }) => {
+  const notes = connect(mac.db, { name: 'Notes', agents: ['claude'] });
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${mac.page.url}c/${notes.id}/tools`);
+    const reached: string[] = [];
+    while (!reached.includes('Save')) {
+      await page.keyboard.press('Tab');
+      const { name, isBelow } = await page.evaluate(() => {
+        const one = document.activeElement!.closest('label') ?? document.activeElement!;
+        const bar = document.querySelector('.stick')!;
+        return { name: one.textContent!.trim(), isBelow: !bar.contains(one) && one.getBoundingClientRect().bottom > bar.getBoundingClientRect().top };
+      });
+      reached.push(name);
+      expect(isBelow, `${name} at ${viewport.width}`).toBe(false);
+      expect(reached.length).toBeLessThan(60);
+    }
+  }
+});
+
 test('every page of it fits, also with large text', async ({ page }) => {
   const notes = connect(mac.db, { name: 'Notes', agents: ['claude', 'grok'] });
   const question = askFor(mac, notes, { title: 'Offsite', content: `${'x'.repeat(400)} ${'words '.repeat(100)}` }, { askedBecause: 'secret' });

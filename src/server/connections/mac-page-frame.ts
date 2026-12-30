@@ -116,6 +116,10 @@ a.note { display: flex; align-items: center; justify-content: space-between; gap
 .btn.danger-ink { color: var(--danger-ink); }
 .stick { position: sticky; bottom: 0; margin: 0 -1.25rem; padding: 0.75rem 1.25rem; border-top: 1px solid var(--border-subtle); background: var(--bg-canvas); }
 
+/* What is reached with the Tab key does not end up below it, and it does not take the page where there is little height. */
+:root:has(.stick) { scroll-padding-bottom: 6rem; }
+@media (max-height: 34rem) { .stick { position: static; } :root:has(.stick) { scroll-padding-bottom: 0; } }
+
 .form { display: flex; flex-direction: column; gap: 1.125rem; }
 .field { display: flex; flex-direction: column; gap: 0.375rem; }
 .field > label, .field > .label { font-weight: 600; font-size: 0.875rem; }
