@@ -4,13 +4,12 @@ import { whyNotReady } from '../../shared/readiness.js';
 import {
   needsFolder,
   needsWeb,
-  questionsEachTime,
   SCHEDULE_LIMITS,
   type ProblemFacts,
   type ScheduledTask,
 } from '../../shared/schedules.js';
 import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
-import { isNearlyUsedUp, orderAgents } from '../../shared/workflows.js';
+import { castWorkflow, isNearlyUsedUp, orderAgents } from '../../shared/workflows.js';
 import { projectPathProblem, snapshotRunAccess } from '../access.js';
 import { currentWindows } from '../adapters/usage-readings.js';
 import { UsageService } from '../adapters/usage.js';
@@ -30,6 +29,8 @@ export interface Hold {
 export interface Starters {
   who: ProviderId[];
   ready: ProviderId[];
+  /** How many may still be asked today. */
+  questions: number;
 }
 
 /** `pauses`: waiting does not help, the owner has to change something. */
@@ -64,11 +65,12 @@ export class StartGate {
     if (await this.isStillOffline(this.onPlan(task), line)) return waits('offline');
     const allowed = this.whoMay(task, thread, ceiling ?? {});
     if ('why' in allowed) return { hold: allowed, pauses: allowed.why !== 'nobody_ready' };
-    const ready = await this.whoCan(allowed.who, line.anyway);
-    if ('why' in ready) return { hold: ready, pauses: false };
-    if (this.usedToday() + questionsEachTime(task) > SCHEDULE_LIMITS.questionsPerDay) return waits('daily_limit');
-    const usage = await this.usage.getOverview();
-    return { starters: { who: allowed.who, ready: orderAgents(task.prefer, ready.ready, usage) } };
+    const able = await this.whoCan(allowed.who, line.anyway);
+    if ('why' in able) return { hold: able, pauses: false };
+    const ready = orderAgents(task.prefer, able.ready, await this.usage.getOverview());
+    const questions = SCHEDULE_LIMITS.questionsPerDay - this.usedToday();
+    const asks = task.steps ? castWorkflow(task.steps, ready).seats.length : 1;
+    return asks > questions ? waits('daily_limit') : { starters: { who: allowed.who, ready, questions } };
   }
 
   usedToday(): number {

@@ -356,6 +356,8 @@ export class Runner implements WorkflowRunner {
 
   private addTry(work: Work, seats: readonly Seat[], tries: readonly Try[]): boolean {
     if (this.isTooLate(work)) return this.endLate(work, tries);
+    const asked = tries.reduce((sum, one) => sum + one.seats.length, seats.length);
+    if (asked > (work.plan.task?.questions ?? Infinity)) return this.end(work, 'gaps', { code: 'daily_limit' });
     this.store.addTry(work.id, work.part, seats, { now: this.deps.clock.now() });
     return true;
   }

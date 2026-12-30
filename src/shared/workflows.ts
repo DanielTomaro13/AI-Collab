@@ -52,6 +52,8 @@ export interface WorkflowPlan extends Cast {
     endBy: number;
     /** Only these may step in for another agent. */
     who: ProviderId[];
+    /** What is left of the questions for one day. Whoever has to step in counts as well. */
+    questions?: number;
     /** The user said to do it although little is left of the plans. */
     anyway?: boolean;
   };

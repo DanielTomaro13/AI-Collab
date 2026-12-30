@@ -81,6 +81,7 @@ export function planOf(input: BriefingInput): WorkflowPlan {
       before,
       endBy: now + SCHEDULE_LIMITS.runMinutes * MINUTE,
       who: starters.who,
+      questions: starters.questions,
       zone: task.zone,
       ...(more.length > 0 ? { more } : {}),
       ...(line.anyway ? { anyway: true } : {}),

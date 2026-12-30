@@ -42,6 +42,7 @@ const COMES_LATER: readonly string[] = [
   'limit',
   'signed_out',
   'left_for_you',
+  'daily_limit',
   'nobody_ready',
 ] satisfies LibraryCode[];
 

@@ -100,6 +100,17 @@ describe('a workflow of a scheduled task', () => {
     expect(t.asked().slice(3).map(({ agent }) => agent)).toEqual(['claude', 'grok', 'claude']);
   });
 
+  it('asks for no more than what is left for the day, also when somebody has to step in', async () => {
+    const t = await bootWorkflows();
+    const ends = listen(t);
+    t.h.fail = (call) => t.isStep(call, 'CHECK') && call.agent === 'grok';
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOf(WRITE, undefined, { task: task({ questions: 3 }) }));
+    await t.until(id, 'gaps');
+    expect(t.asked()).toHaveLength(3);
+    expect(ends).toEqual([['w', 'gaps', 'daily_limit', 3]]);
+  });
+
   it('begins nothing after its time', async () => {
     const t = await bootWorkflows();
     const ends = listen(t);

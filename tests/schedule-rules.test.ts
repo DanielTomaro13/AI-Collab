@@ -268,6 +268,22 @@ describe('a task cannot run away', () => {
     expect(mac.view(last).history[0]).toMatchObject({ state: 'ready' });
   });
 
+  it('counts everybody it would ask, and gives a task no more than what is left', async () => {
+    const mac = new FakeMac('2027-01-04T00:00:00Z');
+    mac.reply = () => ({ ...DONE, asked: 27 });
+    mac.add({ ...LESSON, ...daily('01:00') });
+    const everybody = { title: 'Write', agents: 'all' as const, who: 'any' as const, reads: 'conversation' as const, text: 'Write.' };
+    const four = mac.add({ ...LESSON, ...daily('02:00'), steps: [everybody], usefulMinutes: 60 * 24 });
+    const one = mac.add({ ...LESSON, ...daily('03:00') });
+    await mac.until('2027-01-04 02:30');
+    expect(mac.history(four)).toEqual(['2027-01-04 02:00 waiting daily_limit']);
+    mac.reply = () => ({ state: 'gaps', why: 'daily_limit', asked: 3 });
+    await mac.until('2027-01-04 03:30');
+    expect(mac.plans.map(({ plan }) => plan.task!.questions)).toEqual([30, 3]);
+    // It has done nothing wrong, and goes on when there is room again.
+    expect(mac.history(one)).toEqual(['2027-01-04 03:00 waiting daily_limit']);
+  });
+
   it('pauses after three failures in a row, once', async () => {
     const mac = new FakeMac();
     const id = mac.add();
