@@ -6906,9 +6906,9 @@ export class OrchestrationEngine {
     let tries = 0;
     const shorter = (tokens: number): Pick<AdapterTurnRequest, 'systemPrompt' | 'prompt'> | null => {
       tries += 1;
-      let next = build(Math.min(tokens, (taken + tokensOf(sent.prompt)) * LESS_WHEN_TOO_LONG));
-      // At last the question by itself. Without the texts of teammates their work would have no sense.
-      if (tries === TRIES_WHEN_TOO_LONG && !told.has('texts')) next = build(0);
+      // At last the question by itself, unless it is about the texts of teammates.
+      const isAlone = tries === TRIES_WHEN_TOO_LONG && !fit(0, around).missed.includes('texts');
+      const next = build(isAlone ? 0 : Math.min(tokens, (taken + tokensOf(sent.prompt)) * LESS_WHEN_TOO_LONG));
       if (next.prompt.length >= sent.prompt.length) return null;
       sent = next;
       return { systemPrompt, prompt: next.prompt };

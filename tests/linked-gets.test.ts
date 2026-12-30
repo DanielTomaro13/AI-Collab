@@ -140,6 +140,23 @@ describe('the prompt', () => {
     expect(readRunLinked(run)[id]?.missed?.sort()).toEqual(['notes', 'older']);
   });
 
+  it('keeps something of the texts it is about, however often it is built again', async () => {
+    const t = await bootEngine({ linked: [EIGHT, STUDY], onlyLinked: true });
+    const id = EIGHT.id as LinkedId;
+    t.h.script = () => `ANSWER ${'word, '.repeat(700)}`;
+    const sizes: number[] = [];
+    answerWith(t, id, async function* (req): AsyncGenerator<AdapterEvent> {
+      for (let next: { prompt: string } | null = req; next && sizes.length < 5; next = req.shorter!(1e6)) {
+        if (req.prompt.includes('ANSWER')) sizes.push(next.prompt.length);
+        else break;
+      }
+      yield done('ANSWER');
+    });
+    await ask(t, t.thread().id, 'relay', [STUDY.id!, id]);
+    expect(sizes).toHaveLength(5);
+    sizes.slice(1).forEach((size, i) => expect(size).toBeGreaterThan(sizes[i]! / 2));
+  });
+
   it('names a skill that is too long for it', async () => {
     const t = await bootEngine({ linked: [TINY] });
     answerWith(t, TINY.id as LinkedId, async function* () {
