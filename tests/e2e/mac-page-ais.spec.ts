@@ -5,6 +5,7 @@ import type { LinkedAi } from '../../src/server/linked/types.js';
 import { addLinked, CLOUD, GARAGE, STUDY, type LinkedInput } from '../linked-harness.js';
 import { startMac, type MacWorld } from '../mac-page-world.js';
 import { startStandInChat, type StandInChat } from '../stand-in-chat.js';
+import { startLists } from '../stand-in-lists.js';
 import { fits } from './fits.js';
 
 /** Linking other AIs on the page on the Mac, in a real browser. */
@@ -97,6 +98,32 @@ test('the same way with the keyboard alone', async ({ page, browserName }) => {
   await page.keyboard.press('Enter');
   await heading(page, 'Kitchen is linked');
   expect(only()).toMatchObject({ name: 'Kitchen', byItself: false, settings: { models: { fast: 'tiny:1b' } } });
+});
+
+test('a price of 0 that comes from a service is confirmed before anything is asked there', async ({ page }) => {
+  const free = { id: 'cloud-fast', pricing: { prompt: '0', completion: '0' } };
+  const service = await startLists({ '/v2/models': { data: [free] } });
+  try {
+    const { settings } = CLOUD;
+    const ai = linked({ ...CLOUD, choice: 'other', address: `${service.url}/v1`, settings: { ...settings, models: { fast: 'cloud-fast', deep: 'cloud-fast' }, price: null } });
+    for (const width of [0, 360, 1280]) {
+      if (width) await page.setViewportSize({ width, height: 640 });
+      await page.goto(mac.page.url.replace(/ais$/, `ais/a/${ai.id}/address`));
+      await page.getByLabel('Address').fill(`${service.url}/v2`);
+      await page.getByRole('button', { name: 'Save and test' }).click();
+      await heading(page, 'What does it cost?');
+      await expect(page.getByText('no spending limit can stop answers that cost 0')).toBeVisible();
+      await expect(page.getByLabel('Input, in dollars')).toHaveValue('0');
+      await fits(page);
+      await page.getByRole('button', { name: 'Save the price' }).click();
+      await heading(page, `Change ${ai.name}?`);
+      await fits(page);
+    }
+    expect(only().address).toBe(`${service.url}/v1`);
+    expect(new Set(service.asked.map(({ what }) => what))).toEqual(new Set(['GET /v2/models']));
+  } finally {
+    await service.close();
+  }
 });
 
 test('every page of it fits, also with large text and on a small phone', async ({ page }) => {
