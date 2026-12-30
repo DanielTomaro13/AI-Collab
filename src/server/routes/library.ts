@@ -36,14 +36,20 @@ export function registerLibraryRoutes(app: Hono<AppEnv>, authed: MiddlewareHandl
     const body = ChangeSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw unreadable(body.error.issues.find((issue) => issue.code === 'custom')?.message);
     const { basedOn, ...change } = body.data;
+    // Read as another kind, it might lack what this one needs.
+    if (change.item && change.item.kind !== kind) throw unreadable();
     return c.json({ entry: library.save(kind, id, change, basedOn) });
   });
 
-  /** The original again, or null when it was the owner's own. Also fine when another device was faster. */
+  /**
+   * The original again, or null when it was the owner's own. Also fine when another device was faster.
+   * `removed` is what stood there, which can be newer than what this device had seen of it.
+   */
   app.delete('/api/library/:kind/:id', authed, (c) => {
     const [kind, id] = read(c.req.param());
+    const removed = library.get(kind, id) ?? null;
     library.remove(kind, id);
-    return c.json({ entry: library.get(kind, id) ?? null });
+    return c.json({ entry: library.get(kind, id) ?? null, removed });
   });
 }
 

@@ -43,8 +43,8 @@ describe('the library on the devices of the owner', () => {
     expect(t.calls.at(-1)!.system).toContain('Weeks begin on Monday.');
     expect((await t.api<Listed>('/api/library')).body.entries[0]).toMatchObject({ item: { id: 'own-1' }, lastUsedAt: expect.any(Number) });
 
-    expect(await t.api('/api/library/role/own-1', 'DELETE')).toMatchObject({ status: 200, body: { entry: null } });
-    expect(await t.api('/api/library/role/own-1', 'DELETE')).toMatchObject({ status: 200, body: { entry: null } });
+    expect(await t.api('/api/library/role/own-1', 'DELETE')).toMatchObject({ status: 200, body: { entry: null, removed: { note: 'Weeks begin on Monday.' } } });
+    expect(await t.api('/api/library/role/own-1', 'DELETE')).toMatchObject({ status: 200, body: { entry: null, removed: null } });
     // The conversation keeps its copy.
     await t.finish((await t.start(id, 'parallel', { selectedAgents: ['claude'] })).id);
     expect(t.calls.at(-1)!.system).toContain('PLAN_IT step by step.');
@@ -56,8 +56,10 @@ describe('the library on the devices of the owner', () => {
     const mine = { ...editor.item, text: 'MY_WORDS' };
     const changed = await t.api<{ entry: LibraryEntry }>('/api/library/role/editor', 'PUT', { item: mine });
     expect(changed.body.entry).toMatchObject({ changed: true, item: { text: 'MY_WORDS' }, original: editor.item });
-    const back = await t.api<{ entry: LibraryEntry }>('/api/library/role/editor', 'DELETE');
+    const back = await t.api<{ entry: LibraryEntry; removed: LibraryEntry }>('/api/library/role/editor', 'DELETE');
     expect(back.body.entry).toEqual({ ...editor, lastUsedAt: null });
+    // For Undo: what stood there, whichever device wrote it last.
+    expect(back.body.removed).toEqual(changed.body.entry);
   });
 
   it('refuses in plain words what cannot be stored', async () => {
@@ -71,6 +73,8 @@ describe('the library on the devices of the owner', () => {
     expect(await put('role/own', { item: own('own', { title: '' }) })).toEqual([400, undefined, unreadable]);
     expect(await put('role/own', { item: { ...own('own'), needs: ['everything'] } })).toEqual([400, undefined, unreadable]);
     expect(await put('team/own', { item: own('own') })).toEqual([400, undefined, unreadable]);
+    const steps = [{ title: 'Look', agents: 1, who: 'any', reads: 'conversation', text: 'Look at it.' }];
+    expect(await put('role/own', { item: { ...own('own', { kind: 'workflow', text: '' }), steps } })).toEqual([400, undefined, unreadable]);
     expect(await put('role/own', null)).toEqual([400, undefined, unreadable]);
     expect(await put('role/own', { note: 'x' })).toEqual([404, 'gone', 'This is not in your library any more.']);
     expect((await put('role/own', { item: own('own', { text: 'x'.repeat(4_001) }) }))[1]).toBe('too_long');
