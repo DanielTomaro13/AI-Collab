@@ -3,8 +3,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AccessOverview } from '../src/shared/access.js';
+import type { LibraryEntry, Wish } from '../src/shared/library.js';
 import { linkedHealth, type LinkedState, type LinkedView } from '../src/shared/linked.js';
 import type { UsageOverview } from '../src/shared/usage.js';
+import type { Who } from '../src/shared/workflows.js';
 import { PROVIDER_IDS, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
 import { agentName, setLinkedNames } from '../src/shared/wording.js';
 import { viewOf } from '../src/server/linked/view.js';
@@ -55,9 +57,11 @@ import {
   withNote,
 } from '../src/web/lib/linked.js';
 import { describeAbsent } from '../src/web/lib/saved-teams.js';
-import { barredAgents, newTask, sayBarred, whoeverHasRoom } from '../src/web/lib/schedule-draft.js';
+import { barredAgents, missingNeed, newTask, sayBarred, whoeverHasRoom } from '../src/web/lib/schedule-draft.js';
+import { sayWhatWillHappen } from '../src/web/lib/schedule-words.js';
 import { agentsAtLimit } from '../src/web/lib/waiting.js';
 import { describeRows } from '../src/web/lib/work.js';
+import { castNow } from '../src/web/lib/workflows.js';
 import { tellApart } from '../src/web/lib/tell-apart.js';
 import { CLOUD, GARAGE, STUDY, linkedAi, type LinkedInput } from './linked-harness.js';
 
@@ -495,6 +499,32 @@ describe('money, files and tasks', () => {
     expect(whoeverHasRoom(providers())).toEqual([...PROVIDER_IDS]);
     expect(whoeverHasRoom(mac(views([STUDY, GARAGE, CLOUD]), NOBODY))).toEqual([STUDY_ID]);
     expect(whoeverHasRoom(mac(views([CLOUD]), NOBODY))).toEqual([]);
+  });
+
+  it('a task for linked AIs alone uses no plan, and can have neither the web nor connections', () => {
+    providers();
+    const task = { ...newTask({ question: 'Say hello' }, 'UTC'), title: 'Hello', who: [STUDY_ID] };
+    expect(sayWhatWillHappen(task, null)[0]).toMatch(/ questions a month\.$/);
+    expect(sayWhatWillHappen({ ...task, who: ['claude', STUDY_ID] }, null)[0]).toMatch(/ from your plans\.$/);
+    expect(missingNeed(task)).toBeNull();
+    expect(missingNeed({ ...task, web: true })).toBe('Study cannot search the web. Switch that off, or choose who should do it.');
+    expect(missingNeed({ ...task, connections: ['notes-1'] })).toContain('Study cannot use connections.');
+    expect(missingNeed({ ...task, who: ['claude', STUDY_ID], web: true })).toBeNull();
+    expect(missingNeed({ ...task, who: [], web: true })).toBeNull();
+  });
+
+  it('a workflow that needs the web takes only linked AIs with a step of their own', () => {
+    const workflow = (needs: Wish[], who: Who = 'any') =>
+      ({ item: { title: 'News', kind: 'workflow', needs, prefer: [], steps: [{ title: 'Look', who, agents: 1, do: 'Look.' }] } }) as unknown as LibraryEntry;
+    const now = (entry: LibraryEntry, all = providers()) => castNow(entry, all, null);
+    expect(now(workflow(['web'])).agents).toEqual([...PROVIDER_IDS]);
+    expect(now(workflow(['web'], STUDY_ID)).agents).toContain(STUDY_ID);
+    const alone = mac(views([STUDY]), NOBODY);
+    expect(now(workflow([]), alone)).toMatchObject({ agents: [STUDY_ID], problem: null });
+    expect(now(workflow(['web']), alone).problem).toBe(
+      'Study cannot search the web, open files or use connections, and this workflow needs that.',
+    );
+    expect(now(workflow(['web']), mac([], NOBODY)).problem).toBe('No agent is ready to answer.');
   });
 
   it('a saved team tells who is not linked any more, and says nothing before the first look', () => {

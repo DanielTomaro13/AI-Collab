@@ -1,11 +1,11 @@
 import type { AccessOverview, RunCeiling } from '../../shared/access.js';
 import { LIBRARY_LIMITS, withNote, type LibraryEntry } from '../../shared/library.js';
 import { needsFolder, needsWeb, nextTimes, SCHEDULE_LIMITS, type ScheduledTask, type TimeRule } from '../../shared/schedules.js';
-import { chosenByItself, costsMoney, doesTasks } from '../../shared/linked.js';
+import { chosenByItself, costsMoney, doesTasks, linkedOnes } from '../../shared/linked.js';
 import { splitMentions, type LinkedMention } from '../../shared/mentions.js';
 import { isSetUp } from '../../shared/readiness.js';
-import { inOrder, isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
-import { agentName, joinNames } from '../../shared/wording.js';
+import { PROVIDER_IDS, inOrder, isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
+import { agentName, joinNames, nameAgents } from '../../shared/wording.js';
 import { CONNECT_COMMAND } from './connections.js';
 import { wishName } from './library.js';
 import { shorten } from './saved-teams.js';
@@ -139,10 +139,17 @@ export function ceilingOf(task: ScheduledTask, access: AccessOverview): RunCeili
   );
 }
 
+/** Everybody who was chosen for it is a linked AI. */
+export const onlyLinked = ({ who, steps = [] }: Pick<ScheduledTask, 'who' | 'steps'>): boolean =>
+  who.length > 0 && linkedOnes(who).length === who.length && !steps.some((step) => PROVIDER_IDS.some((id) => id === step.who));
+
 /** What the task needs and does not have. Shown all the time, because it holds up the buttons. */
 export function missingNeed(task: ScheduledTask): string | null {
   if (needsWeb(task) && !task.web) return 'It needs web search.';
   if (needsFolder(task) && task.projectId === null) return 'It needs a project folder.';
+  if (onlyLinked(task) && (task.web || task.connections)) {
+    return `${nameAgents(task.who)} cannot ${task.web ? 'search the web' : 'use connections'}. Switch that off, or choose who should do it.`;
+  }
   const wish = task.connections ? undefined : task.needs.find((need) => need.startsWith('connection:'));
   return wish ? `It needs ${wishName(wish)}. You connect it on your Mac, with ${CONNECT_COMMAND}, and choose it here.` : null;
 }
