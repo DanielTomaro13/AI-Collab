@@ -197,7 +197,7 @@ rm -r "$HOME/~"
   ```
   Devices and keys that you removed since then stay removed. If the damaged database cannot tell, the command says so: check the devices in Settings, or run `npm run auth:revoke`.
 - **Pictures and files you added** are in `data/attachments/` and are not part of a copy. After a move of the folder or on another Mac they work again as soon as they are in `data/attachments/` there. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
-- **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text. Scheduled tasks are switched on or off as they were in the copy, so look through them in the **Library** afterwards.
+- **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text. A workflow that was at work in the copy waits until you go on with it. Scheduled tasks that you paused or deleted since then stay paused, and times that are over are not made up for. If the current database cannot tell which ones were on, the command says so: look through them in the **Library**.
 - **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
@@ -383,6 +383,7 @@ Its conversation says why, above the message box, and so does the list of tasks 
 | "no answer" | The agent did not answer, and no other one could step in. The conversation shows what happened. |
 | "no agent ready" | See [section 3](#3-the-service-cannot-find-or-use-an-agents-program). An agent that only works through a paid API does not count here. |
 | "cut off" | AI-Collab was stopped twice in the middle of it. |
+| "older backup restored" | You went back to a copy in which this time was still open. |
 
 - **It ran at another time than I chose:** times count in the place where you set the task up, also when you travel. The app then says, for example, "6:50 is the time in London, where you set this up." **Use the time here** changes it.
 - **It ran later than the time I chose:** the Mac slept, or something else was in the way. In **Change**, the choice **If your Mac sleeps then** says how late it may still run.
@@ -400,6 +401,7 @@ A task that is paused does nothing until you tap **Go on**.
 | "Paused, because it did not work three times in a row: …" | The sentence at the end is the reason of the last time. |
 | "Paused, because you have not opened the last 10 results." | It stopped using your subscription for results that nobody reads. |
 | "Paused, because you put its conversation away. Switch it on again for a new one." | You archived or deleted the conversation. The old results stay in an archived one. |
+| "An older backup was restored." | You had paused or deleted the task after that copy was made. Tap **Go on** if you want it, or delete it again. |
 | "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key), then tap **Go on** in each task. |
 
 - **"Look at what this task may do, then switch it on again."** Tap **Change** and switch it on there, where it says what the task may do.
