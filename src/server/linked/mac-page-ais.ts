@@ -526,7 +526,7 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
   const nameForm = (draft: Draft, now: NameForm['now'], note: Note | null): NameForm => {
     const view = { place: draft.permit.place, placeName: ais.placeNameOf(draft) };
     return {
-      view, now, note, action: base + at(draft, 'name'), back: backTo(at(draft, 'model'), 'Model'), isNew: true, limits: limitWords(config),
+      view, now, note, action: base + at(draft, 'name'), back: backTo(at(draft, 'model'), 'Model'), isNew: true, limits: limitWords(config), isUnlimited: config.maxDailyCostUsd === 0,
       isUnsure: view.place === 'own-network' && !isSureHome(draft.permit.address), tokens: draft.settings.context ?? 0,
       price: ais.shown({ ...linkTo(draft.known, draft.permit).ai, settings: { ...NEW_SETTINGS, ...draft.settings } }).view.price,
       isOnlyOne: view.place === 'company' && ais.isOnlyOne(),
@@ -645,7 +645,7 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
   const savedNameForm = (ai: LinkedAi, now: NameForm['now'], note: Note | null): NameForm => {
     const { view } = ais.shown(ai);
     return {
-      view, now, note, action: `${base}/ais/a/${ai.id}/name`, back: backTo(`/ais/a/${ai.id}`, ai.name), isNew: false, limits: limitWords(config),
+      view, now, note, action: `${base}/ais/a/${ai.id}/name`, back: backTo(`/ais/a/${ai.id}`, ai.name), isNew: false, limits: limitWords(config), isUnlimited: config.maxDailyCostUsd === 0,
       isUnsure: ai.place === 'own-network' && !isSureHome(ai.address ?? ''), tokens: ai.settings.context, price: view.price,
       isOnlyOne: ai.place === 'company' && ais.isOnlyOne(ai.id),
     };

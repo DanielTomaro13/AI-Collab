@@ -348,6 +348,8 @@ export interface NameForm {
   now: { name: string; byItself?: boolean; staysHome: boolean; mayLead: boolean };
   /** "up to your limits of $2 per question and $10 per day" */
   limits: string;
+  /** Nothing stops the app from spending more and more in a day. */
+  isUnlimited: boolean;
   /** Its address can belong to somebody else in another network. */
   isUnsure: boolean;
   tokens: number;
@@ -375,6 +377,7 @@ ${noteBox(note)}
   ${isUnsure ? tick('staysHome', 'This Mac never leaves my home network', now.staysHome, 'In other networks this address can belong to somebody else. Without this tick only you choose this AI, never the app. A Tailscale address is always your computer.', true) : ''}
   ${tokens >= LEAD_CONTEXT ? tick('mayLead', 'It may divide the work in a team', now.mayLead, 'Good for large models, from about 14 billion parameters.', true) : ''}
   ${isCompany ? html`<p class="quiet">${costWords({ price: o.price })}.</p>` : ''}
+  ${isCompany && o.isUnlimited ? html`<p class="note look">There is no spending limit for a day. Set MAX_DAILY_COST_USD in the file .env, for example to 10.</p>` : ''}
   ${isNew ? html`<p class="quiet">The app now asks one short question to see that it works.${isCompany ? ' This can cost a few cents at most.' : ''}</p>` : ''}
   <div class="btns"><button class="btn main">${isNew ? 'Link it' : 'Save'}</button></div>
 </form>`,

@@ -238,6 +238,18 @@ describe('a company', () => {
   }
   const priced = (prompt: string, completion: string) => ({ id: 'cloud-fast', context_length: 128_000, pricing: { prompt, completion } });
 
+  it('says it loudly when no limit for a day is set', async () => {
+    const NONE = 'There is no spending limit for a day.';
+    const v = await atCompany(await serve(others([priced('0.0000005', '0.0000015')])));
+    await v.press('Go on', { fast: 'cloud-fast' });
+    expect(v.text).not.toContain(NONE);
+    mac.config.maxDailyCostUsd = 0;
+    const cloud = linked({ ...CLOUD }, KEY);
+    expect((await openAi(cloud, '/name')).text).toContain(NONE);
+    expect(v.text).toMatch(/Each answer costs money, up to your limit of \$\d+ per question\./);
+    expect((await openAi(linked({ ...STUDY }), '/name')).text).not.toContain(NONE);
+  });
+
   it('says what an answer costs, up to which limits, and where the questions go', async () => {
     const v = await atCompany(await serve(others([priced('0.0000005', '0.0000015')])));
     await v.press('Go on', { fast: 'cloud-fast' });
