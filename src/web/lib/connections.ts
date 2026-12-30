@@ -1,6 +1,7 @@
 import type { ConnectionsOverview, ConnectionView, ToolView } from '../../shared/connections.js';
 import { sayNews } from '../../shared/connection-words.js';
 import { isToolOn, TOOL_LIMITS } from '../../shared/connections.js';
+import type { Wish } from '../../shared/library.js';
 import { linkedOnes } from '../../shared/linked.js';
 import { isBuiltIn, type ProviderId } from '../../shared/types.js';
 import { agentName, joinNames, nameAgents } from '../../shared/wording.js';
@@ -93,6 +94,12 @@ export function blockOf(agent: ProviderId, connection: ConnectionView, overview:
   if (overview.agents[agent] !== 'yes') return 'paid';
   return connection.agents.includes(agent) ? null : 'mac';
 }
+
+/** Whether an agent may use every connection that something of the library needs. */
+export const canUseNeeded = (agent: ProviderId, needs: readonly Wish[], overview: ConnectionsOverview): boolean =>
+  needs
+    .filter((need) => need.startsWith('connection:'))
+    .every((need) => overview.connections.some((one) => need === `connection:${one.service}` && isUsable(one) && blockOf(agent, one, overview) === null));
 
 /** Said from a number of tools on that makes answers worse and longer. */
 export function describeTooMany(on: readonly ConnectionView[]): string | null {

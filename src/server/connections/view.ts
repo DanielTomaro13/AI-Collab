@@ -11,8 +11,8 @@ import type { CallRow, ConnectionRecord } from './types.js';
 const SHORT_CHARS = 80;
 
 /** Without the address and everything else that only the page on the Mac shows. */
-export const viewConnection = ({ id, name, service, kind, isOn, problem, agents, tools }: ConnectionRecord): ConnectionView => ({
-  id, name, service, kind, isOn, problem, agents,
+export const viewConnection = ({ id, slug, name, service, kind, isOn, problem, agents, tools }: ConnectionRecord): ConnectionView => ({
+  id, name, service: service ?? slug, kind, isOn, problem, agents,
   tools: tools.map(({ name: tool, title, description, looks, rule, news, unusable }) => ({
     name: tool, title, description, looks, rule, ...(news ? { news } : {}), ...(unusable ? { unusable } : {}),
   })),

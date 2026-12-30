@@ -26,7 +26,7 @@ import * as yes from '../src/web/lib/yes.js';
 
 const tool = (title: string, more: Partial<ToolView> = {}): ToolView => ({ name: title, title, description: '', looks: true, rule: 'free', ...more });
 const notes: ConnectionView = {
-  id: 'notes-1', name: 'Notes', service: null, kind: 'web', isOn: true, problem: null, agents: ['claude', 'antigravity'],
+  id: 'notes-1', name: 'Notes', service: 'notes', kind: 'web', isOn: true, problem: null, agents: ['claude', 'antigravity'],
   tools: [tool('Search'), tool('Create page', { looks: false }), tool('Delete page', { looks: false, rule: 'ask' }), tool('Share', { news: 'new' })],
 };
 const linear: ConnectionView = { ...notes, id: 'linear-1', name: 'Linear', agents: ['claude', 'grok'], tools: [tool('List issues')] };

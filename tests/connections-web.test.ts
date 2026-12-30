@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnswerResult, CallReason, ConnectionsOverview, ConnectionView, ToolCallView, ToolView } from '../src/shared/connections.js';
 import type { ToolActivity } from '../src/shared/access.js';
 import type { ScheduleView } from '../src/shared/schedules.js';
-import type { MessageRecord, RunRecord, ThreadSummary } from '../src/shared/types.js';
+import type { LibraryEntry, Wish } from '../src/shared/library.js';
+import type { MessageRecord, ProviderHealth, ProviderId, RunRecord, ThreadSummary } from '../src/shared/types.js';
 import type { WorkflowViewStep } from '../src/shared/workflows.js';
 import { waitedMs } from '../src/shared/workload.js';
 import { newsInWords } from '../src/server/connections/words.js';
@@ -26,7 +27,7 @@ import { describeCall, outcomeOf, reasonOf, signsOfCalls, warningsOf, withWaitin
 import { useConnections, type ConnectionsState } from '../src/web/lib/use-connections.js';
 import { useRunNotices } from '../src/web/lib/use-run-notices.js';
 import { useToolCalls, type CallAnswer, type ToolCallsState } from '../src/web/lib/use-tool-calls.js';
-import { describeSeats } from '../src/web/lib/workflows.js';
+import { castNow, describeSeats } from '../src/web/lib/workflows.js';
 import * as yes from '../src/web/lib/yes.js';
 
 const AT = new Date(2026, 11, 30, 10, 44).getTime();
@@ -237,6 +238,25 @@ describe('words for a connection', () => {
     expect(describeChoices(NEW_CONVERSATION, null, ['Notion'])).toBe('Notion');
     expect(describeChoices(web, null, ['Notion'])).toBe('Web + Notion');
     expect(describeChoices(NEW_CONVERSATION, null, ['Notion', 'Linear', 'Files'])).toBe('3 connections');
+  });
+});
+
+describe('what the library needs of a connection', () => {
+  const entry = (needs: Wish[], prefer: ProviderId[] = []) =>
+    ({ item: { kind: 'workflow', title: 'Tidy up', needs, helps: [], prefer, steps: [{ title: 'Look', who: 'any', agents: 1 }, { title: 'Write', who: { same: 1 }, agents: 1 }] } }) as unknown as LibraryEntry;
+  const ready = (['antigravity', 'claude', 'codex'] as const).map((provider) => ({ provider, enabled: true, ready: true, authStatus: 'ok', transport: 'cli-oneshot', circuitState: 'closed' }) as ProviderHealth);
+  const steps = (one: LibraryEntry, connections: ConnectionView[]) =>
+    castNow(one, ready, null, overviewOf(connections)).cast.seats.map(({ agent }) => agent);
+
+  it('gives the steps to whoever may use it', () => {
+    expect(steps(entry([]), [connection()])).toEqual(['antigravity', 'antigravity']);
+    expect(steps(entry(['connection:notion']), [connection()])).toEqual(['claude', 'claude']);
+    expect(steps(entry(['connection:notion'], ['codex']), [connection()])).toEqual(['codex', 'codex']);
+    expect(steps(entry(['connection:notion', 'connection:linear']), [connection(), connection({ service: 'linear', agents: ['codex'] })])).toEqual(['codex', 'codex']);
+    // Nobody can, or nothing is known: as for any other workflow.
+    expect(steps(entry(['connection:notion']), [connection({ isOn: false })])).toEqual(['antigravity', 'antigravity']);
+    expect(steps(entry(['connection:notion']), [])).toEqual(['antigravity', 'antigravity']);
+    expect(castNow(entry(['connection:notion']), ready, null, null).cast.seats[0]!.agent).toBe('antigravity');
   });
 });
 
@@ -695,12 +715,24 @@ describe('what is on in a conversation', () => {
     expect(ask).toHaveBeenLastCalledWith('b');
   });
 
+  it('knows what could be switched on for the library', async () => {
+    vi.spyOn(connectionsApi, 'overview').mockResolvedValue(
+      overviewOf([connection(), connection({ id: 'l', service: 'linear', isOn: false }), connection({ id: 's', service: 'sentry', problem: { kind: 'sign_in', at: AT } })]),
+    );
+    const known = () => Promise.all(['notion', 'linear', 'sentry', 'airtable'].map((service) => state!.canBeOn(service)));
+    // Before anything about them was on screen, and after that.
+    await probe();
+    expect(await known()).toEqual([true, false, false, false]);
+    await probe({ shown: true });
+    expect(await known()).toEqual([true, false, false, false]);
+  });
+
   it('counts only what agents can use', async () => {
     vi.spyOn(connectionsApi, 'overview').mockResolvedValue(
       overviewOf([
         connection({ isOnHere: true }),
         connection({ id: 'l', name: 'Linear', service: 'linear', isOnHere: true, problem: { kind: 'sign_in', at: 0 } }),
-        connection({ id: 'f', name: 'Files', service: null, isOnHere: false }),
+        connection({ id: 'f', name: 'Files', service: 'files', isOnHere: false }),
       ]),
     );
     await probe({ shown: true });
@@ -793,7 +825,7 @@ describe('what is on in a conversation', () => {
 
 describe('the places of connections', () => {
   const state = (overview: ConnectionsOverview | null, more: Partial<ConnectionsState> = {}): ConnectionsState => ({
-    overview, failed: false, isOnHere: () => false, isOn: () => false, on: [], namesOn: [], forNewThread: [],
+    overview, failed: false, isOnHere: () => false, isOn: () => false, canBeOn: async () => false, on: [], namesOn: [], forNewThread: [],
     refresh: async () => {}, switchOn: async () => null, switchOff: async () => null, lower: async () => null, setUp: async () => null, ...more,
   });
   const pane = (value: ConnectionsState) => createElement(ConnectionsPane, { connections: value, onToast: () => {} });

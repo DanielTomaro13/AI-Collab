@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import type { ConnectionsOverview } from '../../../shared/connections.js';
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type LibraryKind } from '../../../shared/library.js';
 import { linkedOnes } from '../../../shared/linked.js';
 import type { ProviderHealth } from '../../../shared/types.js';
@@ -24,6 +25,8 @@ interface LibrarySheetProps {
   library: LibraryState;
   providers: ProviderHealth[];
   usage: UsageOverview | null;
+  /** What is connected and who may use it, once the Mac has said it. */
+  connected?: ConnectionsOverview | null;
   /** The scheduled tasks that are set up, with their switches. */
   tasks?: ReactNode;
   onUse: (entry: LibraryEntry) => void;
@@ -45,7 +48,7 @@ const isTyped = (edited: EditedItem | null) => Boolean(edited?.progress.typed);
 
 /** The one place for everything that is ready to go, for what the owner makes of it, and for connections. */
 export function LibrarySheet(props: LibrarySheetProps) {
-  const { sheet, library, providers, usage, tasks, onUse, onPutInBox, onNewSchedule, onTeams, onToast, connections } = props;
+  const { sheet, library, providers, usage, connected, tasks, onUse, onPutInBox, onNewSchedule, onTeams, onToast, connections } = props;
   const { open, tab, about, making, editing, close } = sheet;
   const { entries, notes, save, remove } = library;
   // The button in a notice, or the card that was tapped, may be gone by then.
@@ -86,7 +89,7 @@ export function LibrarySheet(props: LibrarySheetProps) {
   }, [open, level]);
 
   const ready = listByItself(providers);
-  const now = entry && castNow(entry, providers, usage);
+  const now = entry && castNow(entry, providers, usage, connected);
 
   const handleSave = async (typed: LibraryItem, use: boolean): Promise<string | null> => {
     if (!editing) return null;

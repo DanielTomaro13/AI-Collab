@@ -415,6 +415,33 @@ test.describe('with a notebook that is connected on the Mac', () => {
     await expect(waiting(page)).toHaveCount(0);
   });
 
+  test('what the library needs can be switched on beside it, with one tap to the switch', async () => {
+    const { page } = phone;
+    const steps = [{ title: 'Look', who: 'any', agents: 1, reads: 'conversation', text: 'Look it up in the notes.' }];
+    const item = { kind: 'workflow', id: 'own-from-notes', title: 'From my notes', card: 'Looks it up.', description: '', ask: 'What about?', example: '', sample: '', needs: ['connection:notes'], helps: [], prefer: [], text: '', steps };
+    const isSaved = await page.evaluate(
+      async (body) => (await fetch('/api/library/workflow/own-from-notes', { method: 'PUT', headers: { 'content-type': 'application/json' }, body })).ok,
+      JSON.stringify({ item }),
+    );
+    expect(isSaved).toBe(true);
+    await page.goto(mac.url);
+    await page.getByRole('button', { name: /^See all \d+$/ }).click();
+    await page.getByRole('button', { name: /^From my notes/ }).first().click();
+    const line = page.getByRole('region', { name: 'Chosen for your message' });
+    await expect(line).toContainText('Needs the connection Notes. It is off here.');
+    await press(page, 'Switch it on').click();
+    await notes(page).click();
+    await expect(notes(page)).toBeChecked();
+    await press(page, 'Done').click();
+    await expect(line).toContainText('From my notes');
+    await expect(line).not.toContainText('Needs');
+    // It is off again for the next one.
+    await chip(page).click();
+    await notes(page).click();
+    await expect(notes(page)).not.toBeChecked();
+    await press(page, 'Done').click();
+  });
+
   test('two devices see the same question, and the first answer counts', async ({ browser }) => {
     const { page } = phone;
     const other = await mac.pair(browser);

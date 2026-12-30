@@ -1,3 +1,4 @@
+import type { ConnectionsOverview } from '../../shared/connections.js';
 import type { LibraryEntry } from '../../shared/library.js';
 import { sayFewer, sayProblem, sayShortened, sayStuck } from '../../shared/library-words.js';
 import { describeNotReady } from '../../shared/readiness.js';
@@ -17,6 +18,7 @@ import {
   type WorkflowViewSeat,
   type WorkflowViewStep,
 } from '../../shared/workflows.js';
+import { canUseNeeded } from './connections.js';
 import { agentMeta, joinNames, listByItself, listReadyProviders, type TurnGroup } from './format.js';
 import { visibleText } from './readable.js';
 import type { MessageHere } from './tool-calls.js';
@@ -33,15 +35,18 @@ export function agentsFor({ item }: Pick<LibraryEntry, 'item'>, providers: Provi
 
 /**
  * Who would do which step if the workflow began now. `agents` goes along, so that it begins like this. `problem`: why
- * it cannot begin.
+ * it cannot begin. Whoever may use the connections that it needs comes first.
  */
 export function castNow(
   entry: LibraryEntry,
   providers: ProviderHealth[],
   usage: UsageOverview | null,
+  connected: ConnectionsOverview | null = null,
 ): { agents: ProviderId[]; cast: Cast; problem: string | null } {
   const { item } = entry;
-  const agents = orderAgents(item.prefer, agentsFor(entry, providers), usage ?? { providers: [] });
+  const inOrder = orderAgents(item.prefer, agentsFor(entry, providers), usage ?? { providers: [] });
+  const isFit = (id: ProviderId) => connected !== null && canUseNeeded(id, item.needs, connected);
+  const agents = [...inOrder.filter(isFit), ...inOrder.filter((id) => !isFit(id))];
   const problem = agents.length === 0 ? (sayNeedsMore(entry, providers) ?? tooFewAgents(item, agents)) : tooFewAgents(item, agents);
   return { agents, cast: castWorkflow(item.steps ?? [], agents), problem };
 }

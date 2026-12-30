@@ -31,7 +31,7 @@ export interface ToolView { name: string; title: string; description: string; lo
 /** Agents may use it, if only after a yes. */
 export const isToolOn = ({ rule, news, unusable }: Pick<ToolView, 'rule' | 'news' | 'unusable'>): boolean => rule !== 'off' && !news && !unusable;
 export interface ConnectionView {
-  id: string; name: string; service: string | null; kind: 'web' | 'program'; isOn: boolean;   // service answers the wish connection:<service>
+  id: string; name: string; service: string; kind: 'web' | 'program'; isOn: boolean;   // service answers the wish connection:<service>
   problem: { kind: ProblemKind; at: number } | null;
   agents: ProviderId[]; tools: ToolView[];
   isOnHere?: boolean; challenge?: string;                      // only when asked for a conversation: to switch it on there
