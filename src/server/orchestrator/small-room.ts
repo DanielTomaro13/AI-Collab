@@ -212,7 +212,8 @@ export function fitIntoRoom(matter: ReadingMatter, room: number, around: AroundQ
   for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS; attempt += 1) {
     const over = tokensOf(fitted.prompt) - room;
     if (over <= 0) return { ...fitted, fits: true };
-    target -= over;
+    // Not every part gives way when there is less room, so the others give more than what is missing.
+    target -= over * 2;
     const next = build(matter, target, around);
     if (next.prompt === fitted.prompt) break;
     fitted = next;

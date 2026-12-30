@@ -122,6 +122,15 @@ describe('what does not fit', () => {
     expect(least).toMatchObject({ fits: false, prompt: fenceQuestion(text('why', 500)) });
   });
 
+  it('is found also when not every part can give way', () => {
+    const notes = [note('owner_profile', 900), note('project_brief', 900)];
+    const { prompt, fits } = fitIntoRoom(matter({ notes, texts: Array.from({ length: 4 }, () => text('1234', 700)) }), 1000);
+    expect(fits).toBe(true);
+    expect(tokensOf(prompt)).toBeGreaterThan(900);
+    // No text gets so short that it says nothing.
+    for (const n of [0, 1, 2, 3]) expect(blockOf(prompt, `peer_${n}`).match(/1234/g)!.length).toBeGreaterThan(20);
+  });
+
   it('is cut last in the text that the turn goes on with', () => {
     const texts = [text('early', 900), text('middle', 900), text('last', 900)];
     const { prompt } = fitIntoRoom(matter({ texts, whole: 2 }), 1500);
@@ -199,6 +208,16 @@ describe('older turns', () => {
     expect(long.missed).toEqual(['older']);
     expect(tokensOf(beginningOf(long.prompt))).toBeLessThan(tokensOf(usual) / 2);
     expect(beginningOf(fitIntoRoom(matter({ turns: [...turns, turn(12, 450)] }), ROOM).prompt).startsWith(usual)).toBe(true);
+  });
+
+  it('are the newest ones when a long question leaves only a little', () => {
+    const turns = Array.from({ length: 10 }, (_, i) => turn(i + 1, 90));
+    const { prompt, fits } = fitIntoRoom(matter({ turns, question: fenceQuestion(text('long', 8000)) }), 7400);
+    expect(fits).toBe(true);
+    expect(prompt).toContain('question number xxxxxxxxxx\n');
+    expect(prompt).not.toContain('question number x\n');
+    const one = fitIntoRoom(matter({ turns: [turn(1, 1500)], question: fenceQuestion(text('long', 4000)) }), 4300).prompt;
+    expect(blockOf(one, 'recent_turns')).toMatch(MARK);
   });
 
   it('are shortened when the newest one alone is too long', () => {
