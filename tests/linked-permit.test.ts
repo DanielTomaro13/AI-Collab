@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DbClient } from '../src/server/db/client.js';
+import { openLink } from '../src/server/linked/link.js';
 import { permitsOf, readKey, scrubKey, type Permits } from '../src/server/linked/permit.js';
 import type { Permit } from '../src/server/linked/types.js';
 import type { LinkedId } from '../src/shared/types.js';
+import { CLOUD, STUDY, addLinked, removeLinked } from './linked-harness.js';
 
 const ID = 'own:study00001' as LinkedId;
 const HOME: Permit = { address: 'http://127.0.0.1:11434', place: 'this-mac' };
@@ -99,5 +102,57 @@ describe('a key', () => {
     }
     expect(scrubKey({ ...HOME, key: 'none' }, 'There is none.')).toBe('There is none.');
     expect(scrubKey(HOME, 'As it was.')).toBe('As it was.');
+  });
+});
+
+describe('the way to a linked AI', () => {
+  let db: DbClient;
+  beforeEach(() => {
+    db = new DbClient(path.join(dir, 'test.db'));
+  });
+  afterEach(() => db.close());
+  const open = (id: LinkedId = ID) => openLink({ db, dataDir: dir }, id);
+  const change = (column: string, value: unknown) => db.run(`UPDATE linked_ais SET ${column} = ? WHERE id = ?`, value as string, ID);
+
+  it('is open while row and file say the same, and shows each change at once', () => {
+    const ai = addLinked(db);
+    expect(open()).toEqual({ why: 'not_here' });
+    permits.write(ID, HOME);
+    expect(open()).toEqual({ ai, permit: HOME });
+    change('is_on', 0);
+    expect(open()).toEqual({ why: 'off' });
+    change('is_on', 1);
+    permits.remove(ID);
+    expect(open()).toEqual({ why: 'not_here' });
+    permits.write(ID, HOME);
+    removeLinked(db, ID);
+    expect(open()).toEqual({ why: 'gone' });
+    expect(open('own:nobody0001' as LinkedId)).toEqual({ why: 'gone' });
+  });
+
+  it('is closed when one of the two was changed without the other', () => {
+    addLinked(db);
+    permits.write(ID, HOME);
+    for (const [column, value, before] of [
+      ['address', 'http://127.0.0.1:11435', HOME.address],
+      ['address', 'https://api.example.com', HOME.address],
+      ['address', null, HOME.address],
+      ['place', 'company', HOME.place],
+    ] as const) {
+      change(column, value);
+      expect(open(), `${column} ${value}`).toEqual({ why: 'not_here' });
+      change(column, before);
+      expect(open()).toHaveProperty('permit');
+    }
+    permits.write(ID, { ...HOME, address: 'http://127.0.0.1:11435' });
+    expect(open()).toEqual({ why: 'not_here' });
+  });
+
+  it('never leads one AI to the address or the key of another', () => {
+    addLinked(db);
+    addLinked(db, { ...CLOUD, address: COMPANY.address });
+    permits.write(ID, COMPANY);
+    permits.write(CLOUD.id!, HOME);
+    expect([open(), open(CLOUD.id!)]).toEqual([{ why: 'not_here' }, { why: 'not_here' }]);
   });
 });
