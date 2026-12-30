@@ -1,10 +1,14 @@
-import type {
-  MessageRecord,
-  ProfileRecord,
-  RunRecord,
-  ThreadRecord,
+import {
+  CritiqueVerdictSchema,
+  type CritiqueVerdict,
+  type MessageRecord,
+  type ProfileRecord,
+  type ProviderId,
+  type RunRecord,
+  type ThreadRecord,
 } from '../../shared/types.js';
 import type { ThreadSummaryRecord } from '../db/repo.js';
+import { withFinishedWork } from './finished-work.js';
 import { fenceTaggedBlock, fenceWithNonce, sanitizeUntrustedModelOutput } from './prompts.js';
 import { withMisfits } from './turn-sources.js';
 
@@ -125,12 +129,23 @@ function makeTurn(runId: string | null, startedAt: number, items: CarryoverItem[
   };
 }
 
+function readRanking(message: MessageRecord): CritiqueVerdict | null {
+  if (message.kind !== 'critique') return null;
+  try {
+    return CritiqueVerdictSchema.safeParse(JSON.parse(message.parsedVerdictJson ?? 'null')).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Selects what a completed run contributes to later turns (Tier 2 Consensus Carryover):
- * - `council`: ONLY user prompt + Final Synthesis (+ any user interjections).
+ * - `council`: ONLY user prompt + Final Synthesis (+ any user interjections). An older one that only
+ *   talks about the drafts brings the best of them along.
  *   If synthesis is absent (e.g., degraded 2->1 downgrade), falls back to completed replies.
  * - `parallel`: user prompt + all replies, starred ones marked as preferred (+ interjections).
- * - `relay`: user prompt + final completed relay step (+ interjections).
+ * - `relay`: user prompt + final completed relay step (+ interjections). When the last step did not
+ *   finish, all completed steps, because the one before it may only be remarks about a draft.
  * - `collaborate`: ONLY user prompt + converged final answer (+ interjections).
  */
 function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): CarryoverTurn | null {
@@ -165,9 +180,17 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
   if (run.mode === 'council') {
     const latestSynthesis = completedAssistant.filter((m) => m.kind === 'synthesis').at(-1);
     if (latestSynthesis) {
+      const drafts = new Map<ProviderId, { agentId: ProviderId; content: string }>();
+      for (const { kind, agentId, content } of completedAssistant) {
+        if (kind === 'reply' && agentId) drafts.set(agentId, { agentId, content });
+      }
       add(
         latestSynthesis.agentId ? `Council Synthesis (${latestSynthesis.agentId})` : 'Council Synthesis',
-        latestSynthesis.content,
+        withFinishedWork(latestSynthesis.content, {
+          request: promptMsg?.content ?? '',
+          drafts: [...drafts.values()],
+          verdicts: completedAssistant.map(readRanking),
+        }),
       );
     } else {
       addReplies(completedAssistant.filter((m) => m.kind === 'reply'));
@@ -187,10 +210,12 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
       addReplies(completedAssistant.filter((m) => m.kind === 'reply' || m.kind === 'subtask'));
     }
   } else if (run.mode === 'relay') {
-    const finalStep = completedAssistant.filter((m) => m.kind === 'relay_step').at(-1);
-    if (finalStep) {
-      const rolePart = finalStep.stepRoleLabel ? ` [${finalStep.stepRoleLabel}]` : '';
-      add(`Relay Final (${finalStep.agentId ?? 'assistant'}${rolePart})`, finalStep.content);
+    const steps = completedAssistant.filter((m) => m.kind === 'relay_step');
+    const finalStep = steps.at(-1);
+    const wasCutShort = runMessages.filter((m) => m.kind === 'relay_step').at(-1) !== finalStep;
+    for (const step of wasCutShort ? steps : steps.slice(-1)) {
+      const rolePart = step.stepRoleLabel ? ` [${step.stepRoleLabel}]` : '';
+      add(`Relay ${step === finalStep ? 'Final' : 'Step'} (${step.agentId ?? 'assistant'}${rolePart})`, step.content);
     }
   } else {
     addReplies(completedAssistant.filter((m) => m.kind === 'reply'));

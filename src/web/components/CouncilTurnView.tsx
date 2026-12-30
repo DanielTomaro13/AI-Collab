@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types.js';
 import {
   AGENT_META,
+  CONSENSUS_WORDS,
   formatClock,
   isRunActive,
   joinNames,
@@ -166,10 +167,28 @@ export function CouncilTurnView({
   const showTier3 = active || debateExpanded || !synthesisMessage;
   const missing = describeMissing(run, messages);
 
-  /** The verdict, the answer, and only then what is left to decide. */
+  /** The finished work, how much the agents agree on it, and then what is left to decide. */
   const answerTier =
     synthesisMessage && (
       <div className="cards-stack">
+        <MessageCard
+          message={synthesisMessage}
+          providerHealth={
+            synthesisMessage.agentId ? healthMap.get(synthesisMessage.agentId) : undefined
+          }
+          isSynthesis
+          roleOverride={
+            [synthesisVerdict && CONSENSUS_WORDS[synthesisVerdict.consensus], synthesisMessage.stepRoleLabel]
+              .filter(Boolean)
+              .join(' · ') || undefined
+          }
+          citations={collectCitations(messages)}
+          onExpand={onExpand}
+          onRetry={onRetryMessage}
+          onToggleStar={onToggleStar}
+          onToast={onToast}
+        />
+
         {synthesisVerdict && (
           <VerdictBanner
             verdict={synthesisVerdict}
@@ -180,19 +199,6 @@ export function CouncilTurnView({
             onToast={onToast}
           />
         )}
-
-        <MessageCard
-          message={synthesisMessage}
-          providerHealth={
-            synthesisMessage.agentId ? healthMap.get(synthesisMessage.agentId) : undefined
-          }
-          isSynthesis
-          citations={collectCitations(messages)}
-          onExpand={onExpand}
-          onRetry={onRetryMessage}
-          onToggleStar={onToggleStar}
-          onToast={onToast}
-        />
 
         {synthesisVerdict?.decision_card && (
           <DecisionCardView

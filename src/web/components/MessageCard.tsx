@@ -1,6 +1,7 @@
 import type { MessageRecord, ProviderHealth, ProviderId } from '../../shared/types.js';
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import type { Citation } from '../../shared/access.js';
+import { splitFinalAnswer } from '../../shared/final-answer.js';
 import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
@@ -77,7 +78,9 @@ export function MessageCard({
     Boolean(providerHealth?.hasApiFallback);
 
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(text).then(() => onToast('Copied'));
+    // Whoever copies a final answer wants the work, without the remarks about the agents.
+    const copied = (isSynthesis && splitFinalAnswer(text).work) || text;
+    void navigator.clipboard?.writeText(copied).then(() => onToast('Copied'));
   };
 
   const cardClasses = [

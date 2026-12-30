@@ -88,6 +88,37 @@ test('a finished council shows the answer, then the decision, then how they got 
     'First draft text.',
     'Grok forgets the budget.',
   ]);
+
+  const answer = page.locator('.synthesis-card');
+  await expect(answer).toContainText('Split verdict');
+  const [top, verdict, decision] = await Promise.all(
+    [answer, page.locator('.verdict-banner'), page.getByText('Which market first?')].map(async (part) => (await part.boundingBox())!.y),
+  );
+  expect(top).toBeLessThan(verdict!);
+  expect(verdict).toBeLessThan(decision!);
+});
+
+test('copying or sharing a final answer hands over the finished work', async ({ page }) => {
+  await page.addInitScript(() => {
+    const keep = (text: string) => Promise.resolve(void Object.assign(window, { handed: text }));
+    Object.defineProperty(navigator.clipboard, 'writeText', { value: keep });
+    Object.defineProperty(navigator, 'share', { value: (data: ShareData) => keep(data.text!) });
+  });
+  const handed = () => page.evaluate(() => (window as unknown as { handed: string }).handed);
+  const conversation = council('completed');
+  conversation.messages.at(-1)!.content = 'The finished poster.\n\n## Agreement and open points\n\nGrok changed its mind.';
+  await openFake(page, conversation);
+
+  const card = page.locator('.synthesis-card');
+  await expect(card).toContainText('Grok changed its mind.');
+  await card.getByRole('button', { name: 'Copy' }).click();
+  await expect.poll(handed).toBe('The finished poster.');
+
+  const banner = page.locator('.verdict-banner');
+  await banner.getByRole('button', { name: 'Copy' }).click();
+  await expect.poll(handed).toMatch(/^The finished poster\.[\s\S]*Grok changed its mind\.[\s\S]*Split verdict/);
+  await banner.getByRole('button', { name: 'Share' }).click();
+  await expect.poll(handed).toBe('The finished poster.');
 });
 
 test('a run that stops and needs the owner is shown without scrolling', async ({ page }) => {

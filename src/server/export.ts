@@ -10,6 +10,7 @@ import type {
   ThreadRecord,
   WorkItemRecord,
 } from '../shared/types.js';
+import { describeDissent } from '../shared/wording.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import { collectCitations, toSafeLinks } from '../web/lib/access.js';
 import { withPeerNames } from '../web/lib/council.js';
@@ -207,8 +208,7 @@ function formatVerdict(message: MessageRecord, clock: Clock): string[] {
   const blocks = [`**${CONSENSUS_WORDS[verdict.consensus]}${sure}**`];
   if (verdict.recommended_action) blocks.push(`Recommendation: ${verdict.recommended_action}`);
   if (verdict.dissent_note) {
-    const names = joinNames((verdict.dissent_by ?? []).map(nameOf));
-    blocks.push(`${names ? `${names} sees it differently` : 'Not everyone agrees'}: ${verdict.dissent_note}`);
+    blocks.push(`${describeDissent(verdict.dissent_by)}: ${verdict.dissent_note}`);
   }
   if (verdict.open_questions?.length) {
     blocks.push('Open questions:', verdict.open_questions.map((q) => `- ${oneLine(q)}`).join('\n'));

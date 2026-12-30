@@ -1,4 +1,5 @@
 import { ERROR_CODES } from '../../shared/errors.js';
+import { AGREEMENT_HEADING } from '../../shared/final-answer.js';
 import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
 import type {
   AdapterEvent,
@@ -674,7 +675,8 @@ function buildCritiqueResponse(provider: ProviderId, req: AdapterTurnRequest): s
 }
 
 function buildSynthesisResponse(provider: ProviderId, req: AdapterTurnRequest): string {
-  const topic = extractTopicSnippet(req.prompt);
+  const question = /<current_prompt\b[^>]*>([\s\S]*?)<\/current_prompt>/.exec(req.prompt)?.[1] ?? '';
+  const topic = extractTopicSnippet(question);
   const dissenter: ProviderId = provider === 'grok' ? 'claude' : 'grok';
 
   const verdict: SynthesisVerdict = {
@@ -735,17 +737,15 @@ function buildSynthesisResponse(provider: ProviderId, req: AdapterTurnRequest): 
   };
 
   return [
-    `### Council Synthesis (${PROVIDER_DISPLAY_NAMES[provider]})`,
+    `### Plan for ${topic}`,
     ``,
-    `#### Points of Agreement`,
-    `- All participants agree on **strict boundary validation**, **idempotent retries**, and shipping a verifiable vertical slice for **${topic}**.`,
-    `- Isolating failure domains and persisting recovery checkpoints won majority backing after Round 2 critique.`,
+    `1. Build a modular core that checks its input at every boundary.`,
+    `2. Make retries safe to repeat, and save a checkpoint after each step.`,
+    `3. Ship one small slice that works from end to end, and measure it.`,
     ``,
-    `#### Key Tension`,
-    `- **${PROVIDER_DISPLAY_NAMES[dissenter]}** cautions against premature layering and prefers trimming optional seams until v2.`,
-    ``,
-    `#### Recommended Next Step`,
-    `Adopt the modular core with explicit recovery invariants, apply the updated Room Brief, and validate the critical path end-to-end.`,
+    `## ${AGREEMENT_HEADING}`,
+    `- **Agreed:** strict checks at the boundaries, safe retries, and a small first slice.`,
+    `- **Open:** ${PROVIDER_DISPLAY_NAMES[dissenter]} would leave out the optional parts until v2.`,
     ``,
     '```ai-collab-verdict',
     JSON.stringify(verdict, null, 2),

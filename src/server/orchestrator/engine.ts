@@ -77,6 +77,7 @@ import {
   truncateHeadTail,
 } from './context-budget.js';
 import type { ThreadEventBus } from './event-bus.js';
+import { scoreRankings, withFinishedWork } from './finished-work.js';
 import { firstInLine, pickLead, shareOf, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
@@ -87,6 +88,7 @@ import {
   buildAutoTitleUserPrompt,
   buildCouncilRound1SystemPrompt,
   buildCouncilRound2SystemPrompt,
+  buildCouncilSynthesisStart,
   buildCouncilSynthesisSystemPrompt,
   buildDirectSystemPrompt,
   buildRelaySystemPrompt,
@@ -459,6 +461,7 @@ interface RetryTurn extends AgentTurn {
   attachments?: AttachmentRecord[];
   verdictSchema?: z.ZodType<unknown>;
   transformVerdict?: (verdict: unknown) => unknown;
+  completeAnswer?: (text: string) => string;
   /** Called with the new message just before the agent starts on it. */
   started?: (message: MessageRecord) => void;
   /** Puts the result where the run keeps it. */
@@ -688,7 +691,6 @@ function buildCritiqueTally(
     merged: 0,
   };
   const revisions: CritiqueTally['revisions'] = [];
-  const scoreMap = new Map<string, number>();
   const confidences: number[] = [];
   const topRisks: CritiqueTally['topRisks'] = [];
 
@@ -712,17 +714,9 @@ function buildCritiqueTally(
     if (c.verdict.top_risk && c.verdict.top_risk.trim().length > 0) {
       topRisks.push({ agentId: c.agentId, risk: c.verdict.top_risk.trim() });
     }
-
-    if (c.verdict.ranking && c.verdict.ranking.length > 0) {
-      const n = c.verdict.ranking.length;
-      c.verdict.ranking.forEach((candidate, idx) => {
-        const pts = Math.max(1, n - idx);
-        scoreMap.set(candidate, (scoreMap.get(candidate) ?? 0) + pts);
-      });
-    }
   }
 
-  const rankingScores = Array.from(scoreMap.entries())
+  const rankingScores = Array.from(scoreRankings(critiques.map((c) => c.verdict)).entries())
     .map(([agentId, points]) => ({ agentId, points }))
     .sort((a, b) => b.points - a.points || a.agentId.localeCompare(b.agentId));
 
@@ -1700,6 +1694,7 @@ export class OrchestrationEngine {
             attachments: rebuilt.attachments,
             verdictSchema: rebuilt.verdictSchema,
             transformVerdict: rebuilt.transformVerdict,
+            completeAnswer: rebuilt.completeAnswer,
             signal: controller.signal,
             tracer,
             forceApiFallback: opts?.forceApiFallback,
@@ -3488,7 +3483,7 @@ export class OrchestrationEngine {
             ? fencePeerOutput(source.id, synthesisNonce, text, source.labels)
             : fenceWithNonce('previous_synthesis', synthesisNonce, text);
         }),
-      after: [formatTallyBlock(tally, talliedRound, synthesisNonce)],
+      after: [formatTallyBlock(tally, talliedRound, synthesisNonce), buildCouncilSynthesisStart()],
     });
 
     const defaultSysPrompt = this.withSteerRule(
@@ -3580,6 +3575,7 @@ export class OrchestrationEngine {
         tracer: handle.tracer,
         verdictSchema: SynthesisVerdictSchema,
         transformVerdict: withDecisionId,
+        completeAnswer: this.finishedWorkFirst(handle, r1Drafts, critiques, previousSynthesis),
         sources: links,
         adoptSources: true,
       });
@@ -5916,6 +5912,8 @@ export class OrchestrationEngine {
     retriedFromMessageId?: string;
     verdictSchema?: z.ZodType<TVerdict>;
     transformVerdict?: (verdict: TVerdict) => TVerdict;
+    /** Sees to it that a final answer holds the finished work. Gets the text without its verdict. */
+    completeAnswer?: (text: string) => string;
     /** Links that other agents found and that the prompt hands on. */
     sources?: readonly Citation[];
     /** True for a final answer, which lists the links it was given next to its own. */
@@ -6441,7 +6439,7 @@ export class OrchestrationEngine {
 
       if (opts.verdictSchema) {
         const extracted = extractVerdictTrailer(content, opts.verdictSchema);
-        cleanText = extracted.cleanText;
+        cleanText = opts.completeAnswer?.(extracted.cleanText) ?? extracted.cleanText;
         parsedVerdict =
           extracted.verdict && opts.transformVerdict
             ? opts.transformVerdict(extracted.verdict)
@@ -6906,6 +6904,22 @@ export class OrchestrationEngine {
     return notes.userSteers.length > 0 ? appendUserSteerRule(systemPrompt, nonce) : systemPrompt;
   }
 
+  /** For a final answer that only talks about the drafts, unless the user asked about them. */
+  private finishedWorkFirst(
+    notes: RunNotes,
+    drafts: readonly PeerDraftInput[],
+    critiques: readonly CouncilCritique[],
+    previous: string | null,
+  ): (text: string) => string {
+    return (text) =>
+      withFinishedWork(text, {
+        request: [notes.triggerPrompt, ...notes.userSteers.map((s) => s.content)].join('\n'),
+        drafts,
+        verdicts: critiques.map((c) => c.verdict),
+        previous,
+      });
+  }
+
   /** The `labels` attribute for a critique's block; empty when its author used real names. */
   private critiqueLabels(
     { anonymizePeers }: CouncilConfig,
@@ -7236,13 +7250,14 @@ export class OrchestrationEngine {
                 ? fencePeerOutput(block.id, synthesisNonce, text, block.labels)
                 : fenceWithNonce('previous_synthesis', synthesisNonce, text);
             }),
-          after: [formatTallyBlock(tally, talliedRound, synthesisNonce)],
+          after: [formatTallyBlock(tally, talliedRound, synthesisNonce), buildCouncilSynthesisStart()],
         }),
         sources: uniteCitations(...blocks.map((b) => b.citations)),
         adoptSources: true,
         attachments,
         verdictSchema: SynthesisVerdictSchema,
         transformVerdict: (verdict) => withDecisionId(verdict as SynthesisVerdict),
+        completeAnswer: this.finishedWorkFirst(notes, answers, critiques, previousSynthesis),
         ...(round ? { round } : {}),
         finished: async (outcome) => {
           if (!outcome.ok || !endedEarly(run.status)) return;

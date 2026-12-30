@@ -1,6 +1,8 @@
 import { briefHas } from '../../shared/brief.js';
+import { splitFinalAnswer } from '../../shared/final-answer.js';
 import type { SynthesisVerdict } from '../../shared/types.js';
-import { AGENT_META, CONSENSUS_WORDS } from '../lib/format.js';
+import { describeDissent } from '../../shared/wording.js';
+import { CONSENSUS_WORDS } from '../lib/format.js';
 import { BriefIcon, CheckIcon, CopyIcon, ShareIcon } from './Icons.js';
 
 interface VerdictBannerProps {
@@ -37,19 +39,15 @@ export function VerdictBanner({
 
   const inBrief = briefHas(briefMd, verdict.brief_patch ?? '');
 
-  const dissentAgents = (verdict.dissent_by ?? [])
-    .map((id) => AGENT_META[id]?.name ?? id)
-    .join(', ');
-
   const handleCopy = () => {
     const text = [
+      synthesisContent,
       `${heading}${confidencePct ? ` (${confidencePct} sure)` : ''}`,
       verdict.recommended_action ? `Recommendation: ${verdict.recommended_action}` : '',
-      synthesisContent,
     ]
       .filter(Boolean)
       .join('\n\n');
-    void navigator.clipboard?.writeText(text).then(() => onToast('Verdict copied'));
+    void navigator.clipboard?.writeText(text).then(() => onToast('Answer and verdict copied'));
   };
 
   const handleShare = async () => {
@@ -60,7 +58,7 @@ export function VerdictBanner({
     try {
       await navigator.share({
         title: `AI-Collab: ${heading}`,
-        text: `${heading}\n\n${verdict.recommended_action ?? synthesisContent.slice(0, 600)}`,
+        text: splitFinalAnswer(synthesisContent).work || synthesisContent,
       });
     } catch {
       // User cancelled share sheet
@@ -93,10 +91,10 @@ export function VerdictBanner({
         <span className="option-card-desc">Summed up by {moderatorLabel}</span>
       </div>
 
-      {(dissentAgents || verdict.dissent_note) && (
+      {Boolean(verdict.dissent_by?.length || verdict.dissent_note) && (
         <div className="vs-callout">
           <span className="vs-callout-head">
-            {dissentAgents ? `${dissentAgents} sees it differently` : 'Not everyone agrees'}
+            {describeDissent(verdict.dissent_by)}
           </span>
           <span>
             {verdict.dissent_note || 'There was no further explanation.'}

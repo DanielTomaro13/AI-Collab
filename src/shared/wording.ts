@@ -7,6 +7,12 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
   codex: 'ChatGPT',
 };
 
+/** `Claude and Grok see it differently` */
+export function describeDissent(ids: readonly ProviderId[] = []): string {
+  const names = joinNames([...new Set(ids)].map((id) => PROVIDER_DISPLAY_NAMES[id]));
+  return names ? `${names} ${names.includes(' ') ? 'see' : 'sees'} it differently` : 'Not everyone agrees';
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** `Claude, Grok or ChatGPT` */
