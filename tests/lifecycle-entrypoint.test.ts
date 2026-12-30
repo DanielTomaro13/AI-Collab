@@ -311,3 +311,9 @@ describe('a port that is taken', () => {
     expectAliveAndQuiet();
   });
 });
+
+it('a connection waits longer for its next request than whoever is in front of the server would keep it', async () => {
+  await startEntrypoint();
+  const { headers } = await fetch(`${running!.baseUrl}/api/health`);
+  expect(Number(/timeout=(\d+)/.exec(headers.get('keep-alive') ?? '')?.[1])).toBeGreaterThan(90);
+});
