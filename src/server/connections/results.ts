@@ -9,7 +9,7 @@ import { oneLine } from './tools.js';
 const PART_SIZE: Record<ProviderId, { most: number; in: 'bytes' | 'characters' }> = {
   antigravity: { most: 7_500, in: 'bytes' },
   grok: { most: 18_000, in: 'bytes' },
-  codex: { most: 36_000, in: 'characters' },
+  codex: { most: 36_000, in: 'bytes' },
   claude: { most: 40_000, in: 'characters' },
 };
 
@@ -25,7 +25,8 @@ const cutAt = (text: string, at: number): number => (at < text.length && isInPai
 
 /** What a service sent, as it is stored and handed on: without keys, without marks of the app, and with a mark for what nobody can see. */
 export function cleanResult(text: string, mode: SecretGuardMode): { text: string; chars: number } {
-  const shown = showHidden(text.replace(/\p{Zs}/gu, ' ').replace(/\r\n?/g, '\n'));
+  // Half of a character is no text to some programs, and then they lose the whole answer.
+  const shown = showHidden(text.replace(/\p{Zs}/gu, ' ').replace(/\r\n?/g, '\n').replace(/\p{Cs}/gu, '\ufffd'));
   const clean = sanitizeUntrustedModelOutput(mode === 'off' ? shown : redactSecrets(shown).redactedText);
   if (clean.length <= TOOL_LIMITS.resultChars) return { text: clean, chars: clean.length };
   const kept = clean.slice(0, cutAt(clean, TOOL_LIMITS.resultChars));
