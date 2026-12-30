@@ -29,7 +29,7 @@ const test: typeof tryOut = async function* (link, _deps, signal) {
 };
 async function open(more: Parameters<typeof openMac>[0] = {}): Promise<Visitor> {
   await mac?.close();
-  mac = await openMac({ ...more, ais: { isOnlyOne: () => false, tryOut: test, look: [], ...more?.ais } });
+  mac = await openMac({ ...more, ais: { isOnlyOne: () => false, isBuilt: () => true, tryOut: test, look: [], ...more?.ais } });
   return mac.visitor.press('Other AIs');
 }
 beforeEach(() => {
@@ -82,7 +82,7 @@ describe('from “I have Ollama” to the first question', () => {
     expect(v.text).toContain('It answers on this Mac. Costs nothing.');
     expect(v.text).toContain('@study What is a good name for a cat?');
     // On the way to the first answer the app asks for a code, and nobody has to guess where it is.
-    expect(v.text).toContain('The first time it asks for a code: the Terminal shows it when AI-Collab starts, and “npm run auth:pair” shows a new one.');
+    expect(v.text).toContain('The first time it asks for a code. The Terminal shows it when AI-Collab starts, and “npm run auth:pair” shows a new one.');
     expect(v.link('Open AI-Collab').href).toBe(`http://127.0.0.1:${mac.config.port}/`);
 
     expect(only()).toMatchObject({
@@ -93,6 +93,23 @@ describe('from “I have Ollama” to the first question', () => {
     expect(permits().read(only().id)).toEqual({ address: server.url, place: 'this-mac' });
     expect(tested).toHaveLength(1);
     expect(tested[0]!.ai.settings).toMatchObject({ models: { fast: 'small:8b' }, context: 16_384 });
+  });
+
+  it('says how to go on to AI-Collab, also in the middle of the set-up', async () => {
+    for (const [isRunning, isBuilt, says] of [
+      [true, true, null],
+      [false, true, 'AI-Collab is not running. Close this page, and then type “npm start”'],
+      [false, false, 'AI-Collab is not set up yet. Close this page and go on with step 2 of the README. Or, to use it only on this Mac for now, type “npm run build” and then “npm start”'],
+    ] as const) {
+      await open({ isAppRunning: async () => isRunning, ais: { isBuilt: () => isBuilt } });
+      const v = await openAi(linked(STUDY), '/linked');
+      if (says) expect(v.text).toContain(says);
+      else expect(v.text).not.toMatch(/npm start|npm run build/);
+      expect(v.text).toContain(isRunning ? '“npm run auth:pair” in the Terminal shows one.' : 'The Terminal shows it when AI-Collab starts');
+      expect(v.link('Open AI-Collab').className).toBe(isRunning ? 'btn main' : 'btn ');
+    }
+    const steps = fs.readFileSync(path.join(import.meta.dirname, '../README.md'), 'utf8').split('## Set it up on your Mac')[1]!;
+    expect(steps).toMatch(/\*\*1\. Get the app[^]*npm run ais[^]*\*\*2\. /);
   });
 
   it('asks for real, with the room that the owner chose, and needs nothing afterwards', async () => {
@@ -192,9 +209,13 @@ describe('a test that fails', () => {
     expect(only().isOn).toBe(true);
   });
 
-  it('can be stopped', async () => {
+  it('says what goes on meanwhile, and can be stopped', async () => {
+    let goOn = (): void => {};
     answers = async function* (_, signal): AsyncGenerator<TryStep> {
-      yield { step: 'loading' };
+      for (const step of ['loading', 'reading', 'writing'] as const) {
+        yield { step };
+        if (step !== 'writing') await new Promise<void>((resolve) => { goOn = resolve; });
+      }
       await new Promise((resolve) => signal.addEventListener('abort', resolve));
       yield { step: 'failed', words: 'Never seen.' };
     };
@@ -204,7 +225,10 @@ describe('a test that fails', () => {
     const headers = { origin, 'content-type': 'application/x-www-form-urlencoded' };
     const { headers: { location } } = await send(`${mac.page.url}ais/a/${ai.id}/test`, { method: 'POST', headers });
     expect(location).toContain('/ais/wait/');
-    expect((await send(origin + location!)).body).toContain('The model is being loaded. This can take some minutes.');
+    for (const words of ['The model is being loaded. This can take some minutes.', 'It reads the question. A slow computer needs some minutes for that.', 'It answers. When it has finished, it is ready to use.']) {
+      await expect.poll(async () => (await send(origin + location!)).body).toContain(words);
+      goOn();
+    }
     await send(`${origin}${location}/stop`, { method: 'POST', headers });
     await mac.visitor.open(origin + location!);
     expect(mac.visitor.note).not.toContain('Never seen.');

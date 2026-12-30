@@ -10,15 +10,26 @@ import type { UsageOverview } from '../src/shared/usage.js';
 import type { Who } from '../src/shared/workflows.js';
 import { PROVIDER_IDS, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
 import { agentName, setLinkedNames } from '../src/shared/wording.js';
+import { wordsFor, type Reason } from '../src/server/linked/problems.js';
 import { viewOf } from '../src/server/linked/view.js';
 import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
 import { BeforeSending } from '../src/web/components/BeforeSending.js';
+import { ScheduleForm } from '../src/web/components/schedules/ScheduleForm.js';
+import { ChosenLine } from '../src/web/components/library/ChosenLine.js';
+import { ReadyCards } from '../src/web/components/library/ReadyCards.js';
+import { describeCast } from '../src/web/lib/library.js';
+import { CouncilTurnView } from '../src/web/components/CouncilTurnView.js';
 import { LinkedAis } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
+import { UsageCard } from '../src/web/components/UsageCard.js';
+import { ParallelTurnView } from '../src/web/components/ParallelTurnView.js';
+import { ProviderReconnect } from '../src/web/components/ProviderReconnect.js';
+import { RoutingBadge } from '../src/web/components/RoutingBadge.js';
 import { NEW_CONVERSATION, describeAgentAccess } from '../src/web/lib/access.js';
 import {
   countTeam,
   describeFailure,
+  failureDetail,
   getProviderChipBadge,
   listAvailableAgents,
   listByItself,
@@ -206,6 +217,11 @@ describe('who can be asked', () => {
     expect(pickerWords(STUDY_ID, inState(STUDY, state))).toEqual(expect.objectContaining({ isOut: true, long }));
   });
 
+  it('one that was removed is not only switched off', () => {
+    const gone = readProviders({ providers: THE_FOUR, linked: { ais: [], gone: views([STUDY]) } });
+    expect(pickerWords(STUDY_ID, gone)).toEqual({ isOut: true, line: 'Not linked any more', long: 'Study is not linked any more.' });
+  });
+
   it('beside a name stands where it is or that it costs money, and that it cannot search the web', () => {
     const providers = mac(views([STUDY, GARAGE, CLOUD]));
     expect(pickerWords(STUDY_ID, providers)!.line).toBe('this Mac');
@@ -278,6 +294,84 @@ describe('who can be asked', () => {
   });
 });
 
+describe('above an answer', () => {
+  const HINT = 'The team needs two agents that are ready';
+  const CHOSEN = { policy: 'manual', source: 'manual', outcome: 'single', resolvedMode: 'parallel', quality: 'fast', taskClass: 'other', confidence: 1, reason: 'Chosen' };
+  const badge = (selectedAgents: ProviderId[], providers: ProviderHealth[]): string =>
+    renderToStaticMarkup(
+      createElement(RoutingBadge, {
+        run: { id: 'r', status: 'completed', mode: 'parallel', selectedAgents, configSnapshot: { routing: { ...CHOSEN, agents: selectedAgents } } } as unknown as RunRecord,
+        providers,
+        onEscalate: () => {},
+      }),
+    );
+
+  it('nobody who has linked one AI alone is told of a team', () => {
+    expect(badge([STUDY_ID], mac(views([STUDY]), NOBODY))).toBe('');
+    expect(badge([CLOUD_ID], mac(views([CLOUD]), NOBODY))).toBe('');
+  });
+
+  it('nobody is told that two are missing who could choose a second one', () => {
+    const claude = [healthOf('claude')];
+    expect(badge(['claude'], mac(views([CLOUD]), claude))).toBe('');
+    expect(badge(['claude'], mac(views([STUDY, CLOUD]), claude))).toBe('');
+    expect(badge(['claude'], mac(viewsWith(CLOUD, { state: 'no_credit' }), claude))).toContain(HINT);
+  });
+
+  it('for the four it is as before', () => {
+    expect(badge(['claude'], THE_FOUR)).toContain('Ask the whole team');
+    expect(badge(['claude'], [healthOf('claude'), ...NOBODY.slice(1)])).toContain(HINT);
+    expect(badge(['claude'], THE_FOUR)).not.toContain('Goes to');
+    expect(badge([CLOUD_ID], mac(views([CLOUD])))).toContain('Goes to Cloud Example (api.example.com) and costs money.');
+  });
+});
+
+describe('below an answer that was worked out', () => {
+  const below = (selectedAgents: ProviderId[], writer: ProviderId, providers: ProviderHealth[]): string => {
+    const said = (id: string, kind: string, agentId: ProviderId) =>
+      ({ id, runId: 'r', role: 'assistant', kind, agentId, status: 'completed', content: 'Yes.', createdAt: 1, updatedAt: 1 }) as unknown as MessageRecord;
+    const html = renderToStaticMarkup(
+      createElement(CouncilTurnView, {
+        run: { id: 'r', status: 'completed', mode: 'council', selectedAgents, startedAt: 1, completedAt: 2, configSnapshot: {} },
+        rounds: [], messages: [...selectedAgents.map((id) => said(id, 'draft', id)), said('s', 'synthesis', writer)], providers,
+        onExpand: () => {}, onProceed: () => {}, onAddRound: () => {}, onSynthesize: () => {}, onRetryMessage: () => {}, onCancelAgent: () => {}, onToast: () => {},
+      } as unknown as Parameters<typeof CouncilTurnView>[0]),
+    );
+    return html.slice(html.lastIndexOf('One more round</button>')).replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
+  };
+
+  it('stands where one more round goes, and that it costs money', () => {
+    const providers = mac(views([STUDY, CLOUD]));
+    expect(below(['claude', CLOUD_ID, STUDY_ID], 'claude', providers)).toBe(
+      'One more round|Write the final answer again|One more round: goes to Cloud Example (api.example.com) and costs money.|',
+    );
+    expect(below(['claude', CLOUD_ID], CLOUD_ID, providers)).toContain('|Goes to Cloud Example (api.example.com) and costs money.|');
+    expect(below(['claude', STUDY_ID], STUDY_ID, providers)).toBe('One more round|Write the final answer again|');
+    expect(below(['claude', 'grok'], 'grok', THE_FOUR)).toBe('One more round|Write the final answer again|');
+  });
+});
+
+describe('below answers side by side', () => {
+  it('stands where they go when they are weighed against each other', () => {
+    const below = (selectedAgents: ProviderId[], providers: ProviderHealth[]): string => {
+      const messages = selectedAgents.map((agentId) => ({ id: agentId, runId: 'r', role: 'assistant', kind: 'reply', agentId, status: 'completed', content: 'Yes.', createdAt: 1, updatedAt: 1 }));
+      const html = renderToStaticMarkup(
+        createElement(ParallelTurnView, {
+          run: { id: 'r', status: 'completed', mode: 'parallel', selectedAgents, startedAt: 1, completedAt: 2, configSnapshot: {} },
+          messages, providers, onExpand: () => {}, onRetryMessage: () => {}, onCancelAgent: () => {}, onAddAgent: () => {}, onPromoteToCouncil: () => {}, onToast: () => {},
+        } as unknown as Parameters<typeof ParallelTurnView>[0]),
+      );
+      return html.slice(html.lastIndexOf('turn-followups">')).replace(/<[^>]+>/g, '|');
+    };
+    const claude = [healthOf('claude')];
+    expect(below(['claude', CLOUD_ID], mac(views([STUDY, CLOUD]), claude))).toContain('|Work It Out: goes to Cloud Example (api.example.com) and costs money.|');
+    expect(below(['claude', STUDY_ID], mac(views([STUDY, CLOUD]), claude))).not.toContain('Work It Out: ');
+    expect(below(['claude'], mac(views([STUDY, CLOUD]), claude))).not.toContain('Work It Out');
+    expect(below(['claude', CLOUD_ID], mac(viewsWith(CLOUD, { state: 'off' }), claude))).not.toContain('goes to');
+    expect(below(['claude', 'grok'], THE_FOUR)).not.toContain('goes to');
+  });
+});
+
 describe('before a message is sent', () => {
   const all = [STUDY, GARAGE, CLOUD, SLOW, SMALL];
   const say = (intent: 'auto' | 'single' | 'parallel' | 'team' | 'council', agents: ProviderId[], ais = views(all)) =>
@@ -297,14 +391,26 @@ describe('before a message is sent', () => {
     expect(say('parallel', [CLOUD_ID, 'own:cloud00002'], two)).toBe('Goes to Cloud Example (api.example.com) and B (b.example), and costs money.');
   });
 
+  it('nothing is said to go to one that cannot be asked', () => {
+    for (const state of ['key', 'no_credit', 'rest', 'off'] as const) {
+      expect(say('single', [CLOUD_ID], viewsWith(CLOUD, { state }))).toBeNull();
+      const picker = renderToStaticMarkup(
+        createElement(AgentPickerBar, { selectedAgents: ['claude'], providers: inState(CLOUD, state), mentionOverride: [CLOUD_ID], onToggleAgent: () => {} }),
+      );
+      expect(picker).toContain('Cloud Example');
+      expect(picker).not.toMatch(/This message goes to|No web search with/);
+    }
+    expect(say('parallel', ['claude', CLOUD_ID, STUDY_ID], [...viewsWith(CLOUD, { state: 'key' }), ...views([STUDY])])).toBeNull();
+  });
+
   it('own computers that are quick and alone need no words', () => {
     expect(say('single', [STUDY_ID])).toBeNull();
     expect(say('parallel', ['claude', GARAGE_ID])).toBeNull();
   });
 
   it('a slow one says how long it needs, and longer when everybody answers twice', () => {
-    expect(say('single', ['own:slow000001'])).toBe('About 4 minutes on this Mac.');
-    expect(say('council', ['own:slow000001', 'claude'])).toBe('2 answers, one after the other, about 7 minutes.');
+    expect(say('single', ['own:slow000001'])).toBe('A long answer takes about 4 minutes on this Mac.');
+    expect(say('council', ['own:slow000001', 'claude'])).toBe('2 long answers, one after the other, take about 7 minutes.');
     // How much a team writes shows only when it has a plan.
     expect(say('team', ['own:slow000001', 'claude'])).toBeNull();
   });
@@ -491,6 +597,50 @@ describe('an answer', () => {
     const hint = hintFor({ errorCode: 'API_AUTH_INVALID', agentId: STUDY_ID } as MessageRecord);
     expect(hint).toBe('Enter a new key for Study on your Mac with `npm run ais`, then tap Retry.');
   });
+
+  it('after a new key or new credit one tap brings it back', () => {
+    const offers = (providers: ProviderHealth[]): string =>
+      renderToStaticMarkup(createElement(ProviderReconnect, { providers, onReconnect: async () => {} })).replace(/<[^>]+>/g, '');
+    expect(offers(inState(CLOUD, 'no_credit'))).toBe('Cloud Example: top up your account there.Try again');
+    expect(offers(inState(CLOUD, 'key'))).toBe('Cloud Example: enter a new key with npm run ais on your Mac.Try again');
+    for (const state of ['ready', 'rest', 'off', 'away'] as const) expect(offers(inState(CLOUD, state))).toBe('');
+    expect(offers([healthOf('claude', { ready: false, circuitState: 'open_quota' })])).toBe('');
+  });
+
+  it('nothing stands there twice', () => {
+    mac(views([CLOUD]));
+    const card = (reason: Reason, choice = 'other'): (string | null)[] => {
+      const ai = { ...linkedAi(CLOUD), choice };
+      const { code, message } = wordsFor({ reason, words: 'Try later' }, ai, { model: 'big:70b', room: 16_384, hasKey: true });
+      const failed = { agentId: CLOUD_ID, errorCode: code, errorDetail: message } as MessageRecord;
+      return [describeFailure(code, 'Cloud Example', true), failureDetail(failed), hintFor(failed)];
+    };
+    expect(card('key')).toEqual([
+      'The API key for Cloud Example is missing or was refused.',
+      null,
+      'Enter a new key for Cloud Example on your Mac with `npm run ais`, then tap Retry.',
+    ]);
+    expect(card('key', 'qwen')[1]).toBe('A key works only in its own region.');
+    expect(card('no-credit')).toEqual([
+      'Cloud Example has no credit left.',
+      'Cloud Example says: “Try later”',
+      'Top up your account with Cloud Example, or ask another agent.',
+    ]);
+    expect(card('too-long')).toEqual([
+      'This is too long for Cloud Example.',
+      'It takes in about 18 pages at once.',
+      'Shorten the message, start a new conversation, or ask another agent.',
+    ]);
+    expect(card('other')[1]).toBe('Cloud Example says: “Try later”');
+    expect(card('content')).toEqual([
+      'Cloud Example stopped without an answer.',
+      'Cloud Example refused to answer this. Cloud Example says: “Try later”',
+      'Tap Retry or reword the message.',
+    ]);
+    expect(card('form')[2]).toBe('If the message is very long, shorten it or start a new conversation.');
+    expect(card('pause')[2]).toBe('Wait a moment, then tap Retry, or ask another agent.');
+    expect(card('no-memory')[1]).toBe('There is not enough memory for this model. Choose a smaller one, or fewer pages.');
+  });
 });
 
 it('one that was switched off or removed while it wrote is not asked with "what is still there"', () => {
@@ -507,9 +657,19 @@ describe('money, files and tasks', () => {
   it('what it has cost, or that nobody knows', () => {
     const usage = { providers: [{ provider: CLOUD_ID, windows: [], canRefresh: false, last7Days: { messages: 3, inputTokens: 1, outputTokens: 1, costUsd: 0.03 } }] } as UsageOverview;
     expect(sayMoney(CLOUD_ID, providers(), usage)).toBe('About 3 cents in 7 days');
+    expect(sayMoney(CLOUD_ID, providers(), { providers: [{ provider: CLOUD_ID, last7Days: { costUsd: 0.0004 } }] } as unknown as UsageOverview)).toBe('Less than 0.1 cents in 7 days');
     expect(sayMoney(CLOUD_ID, providers(), null)).toBe('No costs in 7 days');
     expect(sayMoney(STUDY_ID, providers(), null)).toBe('Costs nothing');
     expect(sayMoney(CLOUD_ID, mac(viewsWith(CLOUD, { price: 'unknown' })), usage)).toBe('Price not known');
+  });
+
+  it('what it has cost stays there when it is switched off', () => {
+    const used = (provider: ProviderId, messages: number) => ({ provider, windows: [], canRefresh: false, last7Days: { messages, inputTokens: 1, outputTokens: 1, costUsd: messages / 100 } });
+    const card = (usage: ReturnType<typeof used>[]): string =>
+      renderToStaticMarkup(createElement(UsageCard, { usage: { providers: usage } as UsageOverview, agents: ['claude'], providers: mac(viewsWith(CLOUD, { state: 'off', isOn: false })), onRefresh: async () => {} }));
+    expect(card([used('claude', 2), used(CLOUD_ID, 3)])).toContain('About 3 cents in 7 days');
+    expect(card([used('claude', 2), used(CLOUD_ID, 0)])).not.toContain('Cloud Example');
+    expect(card([used('claude', 2), used('grok', 3)])).not.toContain('Grok');
   });
 
   it('the settings show place, state and price of each, and a switch that works only where it can help', () => {
@@ -565,6 +725,25 @@ describe('money, files and tasks', () => {
     expect(missingNeed({ ...task, who: [], web: true })).toBeNull();
   });
 
+  it('a new task for whoever has room says what a linked AI can do, when only those are there', () => {
+    const access = { agents: PROVIDER_IDS.map((provider) => ({ provider, limit: { web: true, files: true }, supported: { web: true, files: true } })), projects: [] } as unknown as AccessOverview;
+    const sheet = (health: ProviderHealth[], needs: string[] = []): string =>
+      renderToStaticMarkup(
+        createElement(ScheduleForm, {
+          entry: { item: { id: 'x', title: 'Hello', ask: 'What?', text: 'Say hello.', needs, prefer: [], card: 'Hello.' }, note: '' },
+          entries: [], access, providers: health, services: null,
+          onOpenThread: () => {}, onOpenSettings: () => {}, onSaved: () => {}, onClose: () => {}, onTyped: () => {}, onSwitchedOn: () => {}, onToast: () => {},
+        } as unknown as Parameters<typeof ScheduleForm>[0]),
+      ).replace(/<[^>]+>/g, '|');
+    const alone = sheet(mac(views([STUDY]), NOBODY));
+    expect(alone).not.toContain('from your plans');
+    expect(alone).toContain('Study cannot search the web.');
+    expect(alone).not.toContain('Allow it in Settings');
+    const four = sheet(providers());
+    expect(four).toContain('from your plans');
+    expect(four).not.toContain('cannot search the web.|');
+  });
+
   it('a workflow that needs the web takes only linked AIs with a step of their own', () => {
     const workflow = (needs: Wish[], who: Who = 'any') =>
       ({ item: { title: 'News', kind: 'workflow', needs, prefer: [], steps: [{ title: 'Look', who, agents: 1, do: 'Look.' }] } }) as unknown as LibraryEntry;
@@ -577,6 +756,40 @@ describe('money, files and tasks', () => {
       'Study cannot search the web, open files or use connections, and this workflow needs that.',
     );
     expect(now(workflow(['web']), mac([], NOBODY)).problem).toBe('No agent is ready to answer.');
+  });
+
+  it('nobody is told to switch on what a linked AI cannot use', () => {
+    const entry = (more: object) =>
+      ({ item: { kind: 'skill', id: 'x', title: 'Editor', card: 'It helps.', needs: [], helps: [], prefer: [], text: 'Help.', ...more }, note: '', lastUsedAt: null }) as unknown as LibraryEntry;
+    const above = (more: object, agents: ProviderId[]): string =>
+      renderToStaticMarkup(
+        createElement(ChosenLine, {
+          chosen: { role: null, skills: [{ id: 'x', name: 'Editor', staysOn: false }], workflow: null, isNew: false },
+          entries: [entry(more)], cast: null, ready: [], agents, has: () => false,
+          onSwitchOn: () => {}, onAbout: () => {}, onKeep: () => {}, onTakeOff: () => {},
+        } as unknown as Parameters<typeof ChosenLine>[0]),
+      ).replace(/<[^>]+>/g, '|').replace(/\|+/g, '|').split('|Take off|')[1]!;
+    providers();
+    expect(above({ helps: ['web'] }, [STUDY_ID])).toBe('');
+    expect(above({ needs: ['web'] }, [STUDY_ID])).toBe('Needs web search. Study cannot do that.|');
+    expect(above({ helps: ['folder'] }, [STUDY_ID])).toContain('Choose one');
+    for (const agents of [['claude', STUDY_ID], ['claude'], []] as ProviderId[][]) {
+      expect(above({ helps: ['web'] }, agents)).toBe('Works better with web search. It is off here.|Switch it on|');
+    }
+
+    const access = { agents: [{ provider: 'claude', limit: { web: true }, supported: { web: true } }], projects: [] } as unknown as AccessOverview;
+    const cards = (health: ProviderHealth[]) =>
+      renderToStaticMarkup(createElement(ReadyCards, { entries: [entry({ title: 'News', needs: ['web'] })], providers: health, access, onUse: () => {}, onSeeAll: () => {}, onOtherWays: () => {} }));
+    expect(cards(mac(views([STUDY]), NOBODY))).not.toContain('News');
+    for (const health of [mac(views([STUDY]), [healthOf('claude')]), THE_FOUR, []]) expect(cards(health)).toContain('News');
+  });
+
+  it('a linked AI that does every step alone is not called the only one that is ready', () => {
+    providers();
+    const steps = [{ title: 'Write' }, { title: 'Check' }] as unknown as Parameters<typeof describeCast>[0];
+    const cast = (agent: ProviderId) => ({ seats: [{ step: 1, agent }, { step: 2, agent }] }) as unknown as Parameters<typeof describeCast>[1];
+    expect(describeCast(steps, cast(STUDY_ID))).toBe('Study does every step, each time fresh');
+    expect(describeCast(steps, cast('claude'))).toBe('only Claude is ready, so it does every step, each time fresh');
   });
 
   it('a saved team tells who is not linked any more, and says nothing before the first look', () => {

@@ -260,7 +260,7 @@ A team keeps who takes part, how they work, and what each agent does. You make i
 
 The results come into one conversation of their own. **Different next time…** below the newest one takes a wish, such as "shorter", and keeps to it from then on. You can also just write below a result; the next one takes it into account.
 
-**What it needs from your Mac:** it has to be on, signed in, connected to the internet, and awake. AI-Collab cannot wake it. A MacBook sleeps when its lid is closed or when it runs on battery. If the Mac slept, the task runs when it wakes, as long as that is not too late; you choose how late. Otherwise the app says what was missed and why, and offers **Do it now**.
+**What it needs from your Mac:** it has to be on, signed in, connected to the internet, and awake. Without the internet only a [linked AI](#other-ais) on your own computer can do a task. AI-Collab cannot wake your Mac. A MacBook sleeps when its lid is closed or when it runs on battery. If the Mac slept, the task runs when it wakes, as long as that is not too late; you choose how late. Otherwise the app says what was missed and why, and offers **Do it now**.
 
 **What it may do:** search the web, if you switch that on, and read one project folder, if you choose one. It can also use what you have [connected](#in-a-scheduled-task), when you say yes to that in advance. It never changes files and never uses a paid API.
 
@@ -319,6 +319,8 @@ Tap the button above the prompt (it says **Chat only** at first) to switch on **
 | Grok | Yes | Yes | Yes |
 | ChatGPT | Yes | Only where changes are on: the app sends it files as text | Yes |
 | Antigravity | Yes | Yes | Yes |
+
+An AI that you [linked](#other-ais) cannot search the web or open a folder. Where changes are on, the app sends it files as text, as it does for ChatGPT.
 
 The same button switches on your [connections](#connections), once you have some.
 
@@ -612,6 +614,7 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 | A connection says **Needs your sign-in or key again**, in the app **Needs your sign-in on the Mac** | Run `npm run connections` on the Mac, open the connection, and sign in again. |
 | "**… is not open on your Mac**" or "**… does not answer**" below an answer | The AI that you linked runs on a computer that is off, asleep, or without its program. Open Ollama or LM Studio there, then tap **Retry**. More [reasons](docs/troubleshooting.md#17-other-ais) are in the guide. |
 | An AI that you linked **Needs a new key** | Run `npm run ais` on the Mac, open it, and enter a new key. |
+| An AI that you linked says **No credit** | Top up your account at that company, then tap **Try again** above the message box. |
 | An agent did not use a connection | Was it switched on in this conversation, and may this agent use it? Name it in your question, for example "Look in Notion for…". |
 | No notification comes | Look at **Settings → General → Notifications**. On an iPhone the app has to be opened from the Home Screen. |
 | **"Not sent. …"** above the message box | A message for later could not be sent, and the line says why. **Put it back** brings your text back into the box. |
@@ -709,7 +712,7 @@ Auto answers with one model unless the prompt clearly calls for a team, because 
 | **3 or 4** | Picks one, or a team of at most three. |
 | **2** | The same, with these two. |
 | **1** | This one answers. |
-| **0** | Refuses with `422 PROVIDER_UNAVAILABLE`. |
+| **0** | Asks an AI that you [linked](#other-ais), when you allowed that. Otherwise it refuses with `422 PROVIDER_UNAVAILABLE`. |
 
 When its rules are not sure, Auto asks a fast model. If that takes longer than `ROUTER_TIMEOUT_MS` (`8000`) or fails, one model answers. `ROUTER_LLM_ENABLED=false` switches this question off. Details are in the [architecture guide](docs/architecture.md#collaboration-modes).
 

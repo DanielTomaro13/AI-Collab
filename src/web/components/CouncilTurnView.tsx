@@ -22,6 +22,7 @@ import { collectCitations } from '../lib/access.js';
 import { readPeers } from '../lib/council.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import { useNow } from '../lib/hooks.js';
+import { sayOfButton, sayPlaceAndMoney } from '../lib/linked.js';
 import { describeMissing } from '../lib/missing.js';
 import { visibleText } from '../lib/readable.js';
 import { isGivenUp } from '../lib/team.js';
@@ -108,6 +109,12 @@ export function CouncilTurnView({
     () => parseSynthesisVerdict(synthesisMessage?.parsedVerdictJson),
     [synthesisMessage?.parsedVerdictJson]
   );
+
+  // One more round asks everybody again, and a new final answer only its writer.
+  const writer = synthesisMessage?.agentId ? [synthesisMessage.agentId] : [];
+  const asksCompanies = sayPlaceAndMoney(writer, providers)
+    ? sayPlaceAndMoney([...new Set([...run.selectedAgents, ...writer])], providers)
+    : sayOfButton('One more round', run.selectedAgents, providers);
 
   const r1CompletedCount = r1Messages.filter((m) => m.status === 'completed').length;
   const r1StreamingCount = r1Messages.filter((m) => m.status === 'streaming').length;
@@ -401,6 +408,7 @@ export function CouncilTurnView({
           >
             Write the final answer again
           </button>
+          {asksCompanies && <span className="option-card-desc asking-costs">{asksCompanies}</span>}
         </div>
       )}
     </div>

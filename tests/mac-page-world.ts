@@ -25,7 +25,8 @@ export async function startMac(o: Partial<MacPageDeps> = {}): Promise<MacWorld> 
     { envFilePath: null, baseEnv: {} },
   );
   const db = new DbClient(config.paths.dbPath);
-  const page = await openMacPage({ config, db, port: 0, ...o });
+  // The real one may run on this computer.
+  const page = await openMacPage({ config, db, port: 0, isAppRunning: async () => false, ...o });
   return {
     dir,
     config,

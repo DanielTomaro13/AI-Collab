@@ -174,7 +174,7 @@ ins { background: var(--success-soft); color: var(--success-ink); }
 .agent { display: inline-flex; flex: none; }
 .agent.antigravity { color: var(--agy-ink); } .agent.claude { color: var(--claude-ink); }
 .agent.grok { color: var(--grok-ink); } .agent.codex { color: var(--gpt-ink); }
-.agent.own { justify-content: center; align-items: center; width: 24px; height: 24px; border-radius: 7px; font-size: 0.75rem; font-weight: 700; line-height: 1; }
+.agent.own { justify-content: center; align-items: center; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 7px; font-size: 0.75rem; font-weight: 700; line-height: 1; }
 .agent.own-1 { background: var(--own1-soft); color: var(--own1-ink); }
 .agent.own-2 { background: var(--own2-soft); color: var(--own2-ink); }
 .agent.own-3 { background: var(--own3-soft); color: var(--own3-ink); }

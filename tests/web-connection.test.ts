@@ -131,6 +131,63 @@ describe('ThreadEventStream', () => {
     expect(events.map((e) => e.type)).toEqual(['workflow.updated', 'schedule.updated']);
   });
 
+  describe('without a network', () => {
+    const network = (isThere: boolean) => {
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(isThere);
+      window.dispatchEvent(new Event(isThere ? 'online' : 'offline'));
+      return vi.advanceTimersByTimeAsync(0);
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('goes on where the app runs on the same computer', async () => {
+      const source = openStream();
+      source.open();
+      await network(false);
+      expect(source.readyState).toBe(FakeEventSource.OPEN);
+      expect(states).toEqual(['connected']);
+      stream!.close();
+
+      states = [];
+      const count = FakeEventSource.all.length;
+      openStream();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(FakeEventSource.all).toHaveLength(count + 1);
+      FakeEventSource.last.open();
+      expect(states).toEqual(['connected']);
+    });
+
+    it('is offline where the Mac cannot be reached, until it can', async () => {
+      const source = openStream();
+      source.open();
+      answers['/api/health'] = noAnswer;
+      await network(false);
+      expect(source.readyState).toBe(2);
+      expect(states.at(-1)).toBe('offline');
+      const count = FakeEventSource.all.length;
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(FakeEventSource.all).toHaveLength(count);
+      expect(states.at(-1)).toBe('offline');
+
+      // Some browsers do not say that there is a network again.
+      answers['/api/health'] = json({ status: 'ok' });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(FakeEventSource.all).toHaveLength(count + 1);
+      FakeEventSource.last.open();
+      expect(states.at(-1)).toBe('connected');
+    });
+
+    it('does not say offline any more when the network is back before the Mac was asked', async () => {
+      openStream().open();
+      let answer: (response: Response) => void = () => {};
+      answers['/api/health'] = () => new Promise((resolve) => { answer = resolve; });
+      await network(false);
+      await network(true);
+      answer(new Response(null, { status: 503 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states).not.toContain('offline');
+    });
+  });
+
   it('asks for the conversation again when the server says that events are missing', () => {
     const source = openStream();
     source.open();

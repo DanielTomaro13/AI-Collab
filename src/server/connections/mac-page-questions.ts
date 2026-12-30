@@ -11,8 +11,8 @@ import { oneLine } from './tools.js';
 import type { CallRow } from './types.js';
 import { factsOfCalls, viewCall, type CallViews } from './view.js';
 
-/** Without the app nobody would carry out what the owner allows. */
-async function isRunning({ host, port }: AppConfig): Promise<boolean> {
+/** Whether AI-Collab itself answers on this Mac. Without it nobody would carry out what the owner allows. */
+export async function isRunning({ host, port }: AppConfig): Promise<boolean> {
   try {
     const response = await fetch(`http://${host.includes(':') ? `[${host}]` : host}:${port}/api/health`, { signal: AbortSignal.timeout(1_500) });
     return response.ok && ((await response.json()) as { status?: unknown }).status === 'ok';

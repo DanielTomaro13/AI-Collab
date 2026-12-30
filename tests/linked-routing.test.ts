@@ -36,7 +36,10 @@ describe('Auto', () => {
   it('takes an own computer when none of the four can, and no company beside it', async () => {
     const t = await bootEngine({ linked: [CLOUD, STUDY], onlyLinked: true });
     expect((await ask(t, { routing: 'auto', shownCompanies: [CLOUD_ID] })).agents).toEqual([STUDY_ID]);
-    expect((await ask(t, { routing: 'auto' })).agents).toEqual([STUDY_ID]);
+    const { agents, route } = await ask(t, { routing: 'auto' });
+    expect(agents).toEqual([STUDY_ID]);
+    // The company is ready as well, but only for the owner to choose.
+    expect(route!.reason).toBe('Only Study answers by itself right now');
   });
 
   it('has nobody sort the question when only linked AIs are there', async () => {

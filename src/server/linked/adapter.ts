@@ -119,7 +119,8 @@ async function readPictures(attachments: readonly AttachmentRecord[]): Promise<P
 }
 
 export interface TryStep {
-  step: 'loading' | 'reading' | 'answered' | 'failed';
+  /** `writing`: the first of its words are there. */
+  step: 'loading' | 'reading' | 'writing' | 'answered' | 'failed';
   /** For the owner, when it failed. */
   words?: string;
   /** What the page adds to the money of the day. Only the last step has it. */
@@ -189,7 +190,10 @@ export async function* tryOut(
     let failed: string | null = null;
     for await (const event of events) {
       if (event.type === 'stage') yield { step: event.stage };
-      if (event.type === 'text_delta' || event.type === 'thinking_delta') hasWritten = true;
+      if (event.type === 'text_delta' || event.type === 'thinking_delta') {
+        if (!hasWritten) yield { step: 'writing' };
+        hasWritten = true;
+      }
       // A model that thinks for long uses up the little room of this test. It answers all the same.
       if (event.type === 'error' && !(hasWritten && event.code === ERROR_CODES.MODEL_NO_ANSWER)) failed = event.message;
     }

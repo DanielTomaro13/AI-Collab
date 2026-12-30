@@ -107,6 +107,41 @@
   overflow-wrap: anywhere;
 }
 
+/* These break only where a name is longer than the line. */
+:is(.usage-provider-head, .card-heading) > .agent-mark[class*='agent-own'] + *,
+.team-agent-row-head:has(> .agent-mark[class*='agent-own']) .agent-name-tag {
+  max-width: calc(100vw - 140px);
+  overflow-wrap: break-word;
+}
+
+.usage-provider-head > .agent-mark[class*='agent-own'] + * {
+  max-width: 60%;
+}
+
+/* So do they inside of other words. */
+:is(.option-card-desc, .attachment-warning, .role-pill, .transport-tag, .work-readout) {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.schedule-who bdi,
+.work-legend li[data-agent^='own-'] {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* A button with a long name stays inside of its row. */
+:is(.turn-followups, .ask-instead) :is(.pill-btn, .btn-primary) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ask-instead .btn-primary {
+  padding-block: 4px;
+  line-height: 1.25;
+}
+
 .access-agent-list > li:has(> .agent-mark[class*='agent-own']) {
   grid-template-columns: auto minmax(84px, 2fr) minmax(0, 3fr);
   overflow-wrap: anywhere;

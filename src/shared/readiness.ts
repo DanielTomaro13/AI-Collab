@@ -98,11 +98,11 @@ export function describeLeftOut(
   return `${joinNames(leftOut.map((one) => describeNotReady(one, now)))}, so ${then}.`;
 }
 
-/** Who can answer again first, when somebody only has to wait for that. */
+/** Who can answer again first, when somebody only has to wait for that. An empty account does not fill itself. */
 export function describeFirstBack(providers: readonly ProviderHealth[], now?: number): string | null {
   const waits = providers.flatMap((health) => {
-    const untilMs = whyNotReady(health)?.untilMs;
-    return untilMs ? [{ agent: health.provider, untilMs }] : [];
+    const { why, untilMs } = whyNotReady(health) ?? {};
+    return untilMs && (why !== 'limit' || isBuiltIn(health.provider)) ? [{ agent: health.provider, untilMs }] : [];
   });
   const [first, second] = waits.sort((a, b) => a.untilMs - b.untilMs);
   if (!first) return null;

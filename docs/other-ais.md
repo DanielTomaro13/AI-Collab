@@ -25,7 +25,7 @@ This takes a few minutes and needs no key.
 4. **Which model?** Choose one, and press **Go on**. If you do not know what the rest means, leave it as it is.
 5. **What do you want to call it?** Take the name that stands there or give it your own, such as "Study". Say whether the app may choose it by itself. Press **Link it**.
 6. The page asks it one short question. When it answers, it is linked and switched on.
-7. Press **Open AI-Collab**. Write `@` and its name in front of your question, for example `@study What is a good name for a cat?`
+7. Press **Open AI-Collab**. If AI-Collab is not running, the page says so and what to type. Then write `@` and its name in front of your question, for example `@study What is a good name for a cat?`
 
 The first answer after a pause takes longer, because the model has to be loaded into memory. The app says so while you wait.
 
@@ -44,7 +44,7 @@ There are three places, and the app always says which one it is: in the choice o
 | **At a company** | That company. Its own rules say what it keeps, and whether it learns from it. Read them before you send anything private. | Each answer can cost money |
 
 - **When only an AI of your own takes part in a conversation,** nothing goes anywhere else: nobody steps in for it, and no other agent writes the title. As soon as one of the four or a company joins, it reads the conversation as well.
-- **The app never puts another AI in the place of one that you chose.** When it is switched off, removed, or cannot answer, the app says so and asks nobody.
+- **The app never puts another AI in the place of one that you chose.** When it is switched off, removed, or cannot answer, the app says so and asks nobody. In a team the others go on without it, and the app says that too.
 - **Hugging Face and OpenRouter pass your question on** to other companies that run the model. Which one that is can change. The app tells OpenRouter to take only companies that say they do not keep questions.
 - **Ollama can also show models that run at ollama.com** and not on your computer. The app does not offer these. It also tells Ollama with each question that it must not leave the computer, and Ollama refuses it otherwise.
 - **LM Studio can pass questions on to another computer of yours** ("LM Link"). AI-Collab cannot see that.
@@ -79,7 +79,7 @@ There are three places, and the app always says which one it is: in the choice o
 
 **How much it reads at once** is a number of pages, and a page is about 650 words. More needs more memory and takes longer until an answer begins. Older messages that have no room are left out, and the app says so below the answer: nothing is cut in silence. The least is about 3 pages.
 
-**Slow computers:** the test measures how fast it reads and writes. Before you send, the app says how long it will take when that is more than a minute. AIs on one computer take turns.
+**Slow computers:** the test measures how fast it reads and writes. Before you send, the app says how long a long answer takes there, when that is a minute or more. A short one is there much sooner. AIs on one computer take turns.
 
 ---
 
@@ -175,7 +175,7 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
 - **The limits can be passed by a little.** Answers that are written at the same time do not see each other's cost. When three of them begin just below the limit, each may go up to it. For a hard limit, buy only a little credit at the company, or give the key a limit there, where that is possible.
 - **`0` means "no limit".** The page then says "There is no spending limit for a day".
 - **When the price is not known,** the app counts a high one, 15 dollars for the question and 75 for the answer, so that the limits stop too early rather than too late. Enter the real price on the page under **Price**.
-- **When your credit is used up,** the app does not try again by itself.
+- **When your credit is used up,** the app does not try again by itself. Top up your account at the company, then tap **Try again** in the app.
 - The test of a company on the page asks one word and costs a few cents at most.
 
 ---
@@ -196,7 +196,11 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
   What it is writing at that moment stops.
 - **Remove** deletes the key and the address from your Mac. Its answers stay in your conversations, with its name. Teams and scheduled tasks go on without it. A task that only it did pauses.
 - `npm run doctor` has a line for each. It looks whether your own computers answer and still have the model. It asks no company anything.
-- **In the terminal** you can ask it too: `ai-collab ask -a study "What is a good name for a cat?"`
+- **In the terminal** you can ask it too. Type `npm run build && npm link` once in the AI-Collab folder, so that the command is there. Then:
+
+  ```bash
+  ai-collab ask -a study "What is a good name for a cat?"
+  ```
 
 Problems and what to do about them are in the [troubleshooting guide](troubleshooting.md#17-other-ais).
 

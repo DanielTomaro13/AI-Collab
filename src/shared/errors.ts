@@ -162,7 +162,11 @@ function linkedHint(code: string, name: string): string | null {
     case ERROR_CODES.CLI_MODEL_UNAVAILABLE:
       return `Choose another model for ${name} ${onMac}.`;
     case ERROR_CODES.MODEL_NO_ANSWER:
-      return `${name} stopped before writing an answer. Tap Retry or reword the message.`;
+      return 'Tap Retry or reword the message.';
+    case ERROR_CODES.VALIDATION_ERROR:
+      return 'If the message is very long, shorten it or start a new conversation.';
+    case ERROR_CODES.API_RATE_LIMITED:
+      return 'Wait a moment, then tap Retry, or ask another agent.';
     case ERROR_CODES.CONTEXT_BUDGET_EXCEEDED:
       return 'Shorten the message, start a new conversation, or ask another agent.';
     case ERROR_CODES.BUDGET_EXCEEDED:

@@ -239,15 +239,18 @@ export function moneyWords(dollars: number): string {
   return `${shown} ${shown === '1' ? 'cent' : 'cents'}`;
 }
 
+/** The same as a guess: `about 3 cents`, `less than 0.1 cents`. */
+export const aboutMoney = (dollars: number): string => (dollars * 100 < 0.1 ? moneyWords(dollars) : `about ${moneyWords(dollars)}`);
+
 export function costWords({ price }: Pick<LinkedView, 'price'>): string {
   if (price === null) return 'Costs nothing';
   if (price === 'unknown') return 'Price not known';
   const day = new Date(price.asOf).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  const [fast, deep] = [moneyWords(price.fast), moneyWords(price.deep)];
+  const [fast, deep] = [aboutMoney(price.fast), aboutMoney(price.deep)];
   const what =
     price.fast === 0 && price.deep === 0
       ? 'Costs nothing'
-      : `A usual answer costs about ${fast}${fast === deep ? '' : `, with Deep about ${deep}`}`;
+      : `A usual answer costs ${fast}${fast === deep ? '' : `, with Deep ${deep}`}`;
   return `${what} (prices of ${day})`;
 }
 
@@ -260,7 +263,8 @@ export function secondsFor(view: Pick<LinkedView, 'speed' | 'pages'>, tokensIn: 
 
 type Timed = Pick<LinkedView, 'id' | 'place' | 'sharesWith' | 'speed' | 'pages'>;
 /**
- * `About 4 minutes on this Mac.`, or `3 answers, one after the other, about 9 minutes.` when they hang on one computer.
+ * `A long answer takes about 4 minutes on this Mac.`, or `3 long answers, one after the other, take about 9 minutes.` when
+ * they hang on one computer. Nobody knows how long the answer will be, so it says which one it speaks of.
  * Null when it takes less than a minute or the speed is not known.
  */
 export function timeWords(views: readonly Timed[], tokensIn?: number): string | null {
@@ -275,8 +279,8 @@ export function timeWords(views: readonly Timed[], tokensIn?: number): string | 
   if (!longest || lengthOf(longest) < 60) return null;
   const minutes = Math.round(lengthOf(longest) / 60);
   const time = `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
-  if (longest.length > 1) return `${longest.length} answers, one after the other, about ${time}.`;
-  return `About ${time} on ${longest[0]!.view.place === 'this-mac' ? 'this Mac' : 'your computer'}.`;
+  if (longest.length > 1) return `${longest.length} long answers, one after the other, take about ${time}.`;
+  return `A long answer takes about ${time} on ${longest[0]!.view.place === 'this-mac' ? 'this Mac' : 'your computer'}.`;
 }
 
 /** The linked ones among these. */

@@ -52,7 +52,7 @@ describe('npm run ais', () => {
     expect(await command('off', 'Kitchen')).toEqual({ ok: false, text: 'No linked AI is called "Kitchen".\n' });
     expect((await command('off')).ok).toBe(false);
     expect(areOn()).toEqual([false, true, false]);
-    await command('off', 'all');
+    expect((await command('off', 'all')).text).toMatch(/^Nobody can ask "[^"]+", "[^"]+" and "[^"]+" any more, and answers that they are writing now stop\. /);
     expect(areOn()).toEqual([false, false, false]);
   });
 

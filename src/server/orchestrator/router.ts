@@ -1064,7 +1064,8 @@ async function routeAmong(
       mode: 'parallel',
       quality,
       source: 'single_healthy',
-      reason: `Only ${agentName(only.id)} is ready right now`,
+      // Other linked AIs can be ready too, and answer only when they are chosen.
+      reason: `Only ${agentName(only.id)} ${isBuiltIn(only.id) ? 'is ready' : 'answers by itself'} right now`,
       taskClass,
       confidence: 1,
     });

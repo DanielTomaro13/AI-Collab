@@ -17,7 +17,10 @@ interface UsageCardProps {
 
 export function UsageCard({ usage, agents, providers = [], onRefresh }: UsageCardProps) {
   const [refreshing, setRefreshing] = useState(false);
-  const shown = usage.providers.filter((entry) => agents.includes(entry.provider));
+  // What a linked AI has cost counts also after it was switched off.
+  const shown = usage.providers.filter(
+    ({ provider, last7Days }) => agents.includes(provider) || (!isBuiltIn(provider) && last7Days.messages > 0),
+  );
   if (shown.length === 0) return null;
   const title = shown.every((entry) => isBuiltIn(entry.provider)) ? 'Subscription use' : 'How much was used';
 

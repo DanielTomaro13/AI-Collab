@@ -1,5 +1,6 @@
 import {
   NO_WEB_SEARCH,
+  aboutMoney,
   calledByAll,
   chosenByItself,
   costWords,
@@ -7,7 +8,6 @@ import {
   linkedHealth,
   linkedOnes,
   mentionsOf,
-  moneyWords,
   readRunLinked,
   shortWhere,
   stateWords,
@@ -73,6 +73,10 @@ export function withLinkedView(providers: readonly ProviderHealth[], news: Linke
 export const linkedViews = (providers: readonly ProviderHealth[]): LinkedView[] =>
   providers.flatMap(({ linked }) => linked ?? []);
 
+/** Of the four nobody is set up here, only linked AIs. */
+export const hasOnlyLinked = (providers: readonly ProviderHealth[]): boolean =>
+  linkedViews(providers).length > 0 && !providers.some((health) => isBuiltIn(health.provider) && isSetUp(health));
+
 const isCompany = ({ place }: LinkedView): boolean => place === 'company';
 const isFree = ({ price }: LinkedView): boolean =>
   price === null || (price !== 'unknown' && price.fast === 0 && price.deep === 0);
@@ -123,7 +127,7 @@ export function pickerWords(id: ProviderId, providers: readonly ProviderHealth[]
   const { linked: view } = health;
   if (reason || !view) {
     const long = `${describeNotReady({ agent: id, ...(reason ?? { why: 'gone' }) })}.`;
-    return { line: getProviderChipBadge(health).badgeText ?? 'Not linked any more', long, isOut: true };
+    return { line: (view && getProviderChipBadge(health).badgeText) ?? 'Not linked any more', long, isOut: true };
   }
   const place = isCompany(view) ? (isFree(view) ? 'costs nothing' : 'costs money') : shortWhere(view);
   const isAway = view.state === 'away';
@@ -178,13 +182,17 @@ function sayCompanies(views: readonly LinkedView[], word: 'and' | 'or', hasMoney
   return `Goes to ${joinNames(places, word)}${money && (word === 'and' ? `,${money}` : money)}.${then}`;
 }
 
+/** Those that a question goes to. None goes to one without a key or credit, and a computer that sleeps may wake up. */
+const askedOf = (ids: readonly ProviderId[], providers: readonly ProviderHealth[]): LinkedView[] =>
+  viewsOf(ids, providers).filter(({ state }) => state === 'ready' || state === 'away');
+
 /** Only where a question goes, beside words about the money. */
 export const sayPlace = (agents: readonly ProviderId[], providers: readonly ProviderHealth[]): string | null =>
   sayCompanies(viewsOf(agents, providers), 'or', false);
 
 /** For a button that asks these agents at once. Only a company needs words. */
 export const sayPlaceAndMoney = (agents: readonly ProviderId[], providers: readonly ProviderHealth[]): string | null =>
-  sayCompanies(viewsOf(agents, providers), 'and');
+  sayCompanies(askedOf(agents, providers), 'and');
 
 /** Beside a name: `this Mac` or `goes to DeepSeek (api.deepseek.com) and costs money`. Null for the four. */
 export function sayWhereTo(id: ProviderId, providers: readonly ProviderHealth[]): string | null {
@@ -198,6 +206,10 @@ export function sayBesideAsk(agents: readonly ProviderId[], providers: readonly 
   const companies = viewsOf(agents, providers).filter(isCompany);
   return companies.map(({ id, name }) => `${name}: ${sayWhereTo(id, providers)}.`).join(' ') || null;
 }
+
+/** Beside one of several buttons that ask these agents again: `Work It Out: goes to DeepSeek (api.deepseek.com) and costs money.` */
+export const sayOfButton = (button: string, agents: readonly ProviderId[], providers: readonly ProviderHealth[]): string | null =>
+  sayPlaceAndMoney(agents, providers)?.replace(/^G/, `${button}: g`) ?? null;
 
 function saySharing(views: readonly LinkedView[]): string | null {
   const [first] = views.filter((view) => views.some((other) => view.sharesWith.includes(other.id)));
@@ -231,7 +243,7 @@ function sayTime(views: readonly LinkedView[], intent: NextQuestion['intent']): 
 
 /** What the owner should know before a question goes to linked AIs: where it goes, or how long it takes. */
 export function sayBefore(question: NextQuestion, providers: readonly ProviderHealth[]): string | null {
-  const views = viewsOf(question.agents, providers);
+  const views = askedOf(question.agents, providers);
   if (views.length === 0) return null;
   // Auto takes one of several, and which one is not known yet.
   const isOpen = question.intent === 'auto' && question.agents.length > 1;
@@ -335,7 +347,7 @@ export function sayMoney(
   const price = viewsOf([id], providers)[0]?.price;
   const spent = usage?.providers.find(({ provider }) => provider === id)?.last7Days.costUsd ?? 0;
   if (price === 'unknown') return 'Price not known';
-  if (spent > 0) return `About ${moneyWords(spent)} in 7 days`;
+  if (spent > 0) return `${aboutMoney(spent).replace(/^./, (first) => first.toUpperCase())} in 7 days`;
   if (price === undefined) return null;
   return price === null || (price.fast === 0 && price.deep === 0) ? 'Costs nothing' : 'No costs in 7 days';
 }

@@ -111,6 +111,8 @@ describe('a linked AI among the four', () => {
     );
     expect(describeNoneReady([missing, healthOf(cloud, 'key')])).toMatch(/Enter a new key for Cloud Example .*npm run ais/);
     expect(describeNoneReady([missing, healthOf(cloud, 'no_credit')])).toMatch(/Top up your account with Cloud Example/);
+    // An empty account does not fill itself, whenever the app tries it again.
+    expect(describeNoneReady([missing, { ...healthOf(cloud, 'no_credit'), linked: { ...healthOf(cloud, 'no_credit').linked!, untilMs: Date.now() + 900_000 } }])).toMatch(/^Top up/);
     expect(describeNoneReady([missing, healthOf(study, 'off')])).toMatch(/Switch on Study in Settings/);
   });
 
@@ -222,6 +224,8 @@ describe('words about a linked AI', () => {
     ]);
     expect(costWords(viewed(study))).toBe('Costs nothing');
     expect(costWords(viewed(cloud))).toMatch(/^A usual answer costs about 0\.4 cents, with Deep about 1\.8 cents \(prices of /);
+    expect(costWords({ price: { fast: 0.0004, deep: 0.01, asOf: 0 } })).toMatch(/^A usual answer costs less than 0\.1 cents, with Deep about 1 cent /);
+    expect(costWords({ price: { fast: 0, deep: 0.01, asOf: 0 } })).toMatch(/^A usual answer costs nothing, with Deep about 1 cent /);
     expect(costWords({ price: 'unknown' })).toBe('Price not known');
   });
 
@@ -230,9 +234,9 @@ describe('words about a linked AI', () => {
     const first = viewed(study, 'ready', { speed });
     const second = viewed(study, 'ready', { id: 'own:second0001', speed, sharesWith: [study.id] });
     const third = viewed(garage, 'ready', { speed });
-    expect(timeWords([first])).toBe('About 3 minutes on this Mac.');
-    expect(timeWords([third])).toBe('About 3 minutes on your computer.');
-    expect(timeWords([{ ...first, sharesWith: [second.id] }, second])).toBe('2 answers, one after the other, about 6 minutes.');
+    expect(timeWords([first])).toBe('A long answer takes about 3 minutes on this Mac.');
+    expect(timeWords([third])).toBe('A long answer takes about 3 minutes on your computer.');
+    expect(timeWords([{ ...first, sharesWith: [second.id] }, second])).toBe('2 long answers, one after the other, take about 6 minutes.');
     expect(timeWords([viewed(study), viewed(cloud)])).toBeNull();
     expect(timeWords([viewed(study, 'ready', { speed: { reads: 2_000, writes: 60 } })])).toBeNull();
   });

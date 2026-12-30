@@ -10,14 +10,19 @@ interface ProviderReconnectProps {
   onReconnect: (provider: ProviderId) => Promise<void>;
 }
 
-/** For each provider whose login expired: what to run on the Mac, and a way back in. */
+/** Only the owner knows that the account of a company was topped up. */
+const hasNoCredit = ({ linked }: ProviderHealth): boolean => linked?.state === 'no_credit';
+
+/** For each provider whose login expired, and each company without credit: what to do, and a way back in. */
 export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectProps) {
   const [pending, setPending] = useState<ProviderId | null>(null);
 
-  return providers.filter(isLoginExpired).map((h) => (
+  return providers.filter((one) => isLoginExpired(one) || hasNoCredit(one)).map((h) => (
     <div key={h.provider} className="settings-row provider-reconnect">
       <span className="option-card-desc">
-        {h.linked ? (
+        {hasNoCredit(h) ? (
+          <>{agentName(h.provider)}: top up your account there.</>
+        ) : h.linked ? (
           <>
             {agentName(h.provider)}: enter a new key with <code>{AIS_COMMAND}</code> on your Mac.
           </>

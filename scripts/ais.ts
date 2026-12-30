@@ -5,6 +5,7 @@ import { permitsOf } from '../src/server/linked/permit.js';
 import { LinkedStore } from '../src/server/linked/store.js';
 import type { LinkedAi } from '../src/server/linked/types.js';
 import { whereWords } from '../src/shared/linked.js';
+import { joinNames } from '../src/shared/wording.js';
 import { findNamed, showMacPage } from './show-mac-page.js';
 
 const USAGE = `Other AIs that you linked, such as Ollama, LM Studio, DeepSeek or Qwen. They can only be linked here, on this Mac.
@@ -39,8 +40,8 @@ function switchOff(store: LinkedStore, wanted: string): string {
   const byShort = ais.find(({ short }) => short === wanted.replace(/^@/, '').toLowerCase());
   const found = byShort ? [byShort] : findNamed(ais, wanted, 'No other AI is linked yet.', `No linked AI is called "${wanted}".`);
   for (const { id } of found) store.setOn(id, false);
-  const names = found.map((one) => `"${one.name}"`).join(', ');
-  return `Nobody can ask ${names} any more, and answers that ${found.length === 1 ? 'it is' : 'they are'} writing now stop. To switch it on again: npm run ais\n`;
+  const names = joinNames(found.map((one) => `"${one.name}"`));
+  return `Nobody can ask ${names} any more, and answers that ${found.length === 1 ? 'it is' : 'they are'} writing now stop. To switch ${found.length === 1 ? 'it' : 'them'} on again: npm run ais\n`;
 }
 
 async function main(): Promise<void> {

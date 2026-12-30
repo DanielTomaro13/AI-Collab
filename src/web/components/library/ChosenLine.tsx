@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import type { LibraryEntry, LibraryKind, Wish } from '../../../shared/library.js';
 import { sayProblem } from '../../../shared/library-words.js';
-import type { ProviderId } from '../../../shared/types.js';
+import { isBuiltIn, type ProviderId } from '../../../shared/types.js';
+import { nameAgents } from '../../../shared/wording.js';
 import { tooFewAgents, type Cast } from '../../../shared/workflows.js';
 import { describeAmount, describeCast, wishName } from '../../lib/library.js';
 import type { Chosen } from '../../lib/use-library.js';
@@ -14,6 +15,8 @@ interface ChosenLineProps {
   ready: ProviderId[];
   /** Why the workflow cannot begin. */
   problem?: string | null;
+  /** Who may answer the next message. */
+  agents: ProviderId[];
   /** What is switched on in this conversation. */
   has: (wish: Wish) => boolean;
   onSwitchOn: (wish: Wish) => void;
@@ -104,9 +107,12 @@ function LastTap({ label, name, onTap }: { label: string; name?: string; onTap: 
 }
 
 /** Says above the message box what is chosen, and nothing when nothing is. */
-export function ChosenLine({ entries, chosen, cast, ready, problem: whyNot, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
+export function ChosenLine({ entries, chosen, cast, ready, problem: whyNot, agents, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
   const rows = rowsOf(chosen, { entries, cast, ready, problem: whyNot });
   if (rows.length === 0) return null;
+  /** To switch it on would change nothing: linked AIs only get files, as text. */
+  const isInVain = (wish: Wish) => wish !== 'folder' && agents.length > 0 && !agents.some(isBuiltIn);
+  const missing = missingWishes(rows, entries, has).filter(({ wish, isNeed }) => isNeed || !isInVain(wish));
   return (
     <section className="chosen" aria-label="Chosen for your message">
       {rows.map(({ kind, id, name, says, problem, canStay, isKnown }) => (
@@ -131,13 +137,14 @@ export function ChosenLine({ entries, chosen, cast, ready, problem: whyNot, has,
           {problem && <span className="chosen-problem">{problem}</span>}
         </Line>
       ))}
-      {missingWishes(rows, entries, has).map(({ wish, isNeed }) => (
+      {missing.map(({ wish, isNeed }) => (
         <Line
           key={wish}
-          buttons={<LastTap label={wish === 'folder' ? 'Choose one' : 'Switch it on'} onTap={() => onSwitchOn(wish)} />}
+          buttons={!isInVain(wish) && <LastTap label={wish === 'folder' ? 'Choose one' : 'Switch it on'} onTap={() => onSwitchOn(wish)} />}
         >
           <span>
-            {isNeed ? 'Needs' : 'Works better with'} {wishName(wish)}. {wish === 'folder' ? 'None is chosen here.' : 'It is off here.'}
+            {isNeed ? 'Needs' : 'Works better with'} {wishName(wish)}.{' '}
+            {isInVain(wish) ? `${nameAgents(agents)} cannot do that.` : wish === 'folder' ? 'None is chosen here.' : 'It is off here.'}
           </span>
         </Line>
       ))}

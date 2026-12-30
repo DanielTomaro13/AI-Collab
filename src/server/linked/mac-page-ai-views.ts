@@ -76,7 +76,7 @@ export function foundSheet(base: string, found: readonly FoundHere[]): Sheet {
     title: 'On this Mac',
     body: html`${backToAis(base)}
 ${found.length > 0
-    ? html`<div class="head"><h1>Found on this Mac</h1><p>Nothing is linked yet. Choose one to go on.</p></div><ul class="rows">${found.map(row)}</ul>`
+    ? html`<div class="head"><h1>Found on this Mac</h1><p>Nothing is linked by looking. Choose one to go on.</p></div><ul class="rows">${found.map(row)}</ul>`
     : html`<div class="head"><h1>Nothing was found</h1><p>Open Ollama or LM Studio, then look again.</p></div>
 <p class="quiet">LM Studio needs one more step: open “Developer” in it and switch on “Start server”.</p>`}
 <div class="btns wide">${act(`${base}/ais/look`, 'Look again', found.length > 0 ? '' : 'main')}<a class="btn" href="${base}/ais/new">Choose from a list</a></div>`,
@@ -396,6 +396,8 @@ export const testSheet = (base: string, job: { id: string; title: string }, word
 export interface LinkedFacts extends Shown {
   /** Where AI-Collab itself opens. */
   appAt: string;
+  /** Whoever links an AI in the middle of the set-up has nothing to open yet. */
+  app: 'runs' | 'stands_still' | 'not_set_up';
   /** Minutes until it has read as much as it can take in at once. */
   minutes: number | null;
   /** With less it reads in three minutes at most. */
@@ -405,9 +407,10 @@ export interface LinkedFacts extends Shown {
   isOnlyLinked: boolean;
 }
 
-export function linkedSheet(base: string, { view, stand, appAt, minutes, less, another, isOnlyLinked }: LinkedFacts): Sheet {
+export function linkedSheet(base: string, { view, stand, appAt, app, minutes, less, another, isOnlyLinked }: LinkedFacts): Sheet {
   const { id, name, short, place, pages: n, worksInTeams } = view;
   const isOn = stand === 'on';
+  const isRunning = app === 'runs';
   const where = place === 'this-mac' ? 'on this Mac' : place === 'own-network' ? `on your computer ${view.placeName}` : `at ${view.placeName}`;
   return {
     title: `${name} is linked`,
@@ -417,8 +420,11 @@ ${isOn ? '' : html`<div class="btns wide">${act(`${base}/ais/a/${id}/on`, 'Switc
 <div class="card"><h2>Ask it something</h2>
 <ol><li>Open AI-Collab, here or on your phone.</li><li>Write <strong>@${short}</strong> and your question behind it, for example:</li></ol>
 <pre class="words" tabindex="0">@${short} What is a good name for a cat?</pre>
-<div class="btns">${html`<a class="btn ${isOn ? 'main' : ''}" href="${appAt}" target="_blank" rel="noreferrer noopener">Open AI-Collab</a>`}</div>
-<p class="small">If nothing opens there, AI-Collab is not running. Close this page, and then type “npm start” in the same window of the Terminal. The first time it asks for a code: the Terminal shows it when AI-Collab starts, and “npm run auth:pair” shows a new one.</p></div>
+${isRunning ? '' : html`<p class="note look">${app === 'stands_still'
+    ? 'AI-Collab is not running. Close this page, and then type “npm start” in the same window of the Terminal.'
+    : 'AI-Collab is not set up yet. Close this page and go on with step 2 of the README. Or, to use it only on this Mac for now, type “npm run build” and then “npm start” in the same window of the Terminal.'}</p>`}
+<div class="btns"><a class="btn ${isOn && isRunning ? 'main' : ''}" href="${appAt}" target="_blank" rel="noreferrer noopener">Open AI-Collab</a></div>
+<p class="small">The first time it asks for a code. ${isRunning ? '“npm run auth:pair” in the Terminal shows one.' : 'The Terminal shows it when AI-Collab starts, and “npm run auth:pair” shows a new one.'}</p></div>
 ${minutes && minutes >= 1 ? html`<div class="card"><h2>${name} takes its time</h2><p>For a short question that does not matter. When a conversation is long, it reads for about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} before it answers.</p>
 ${less ? html`<div class="btns">${act(`${base}/ais/a/${id}/less`, `Let it read only ${pages(less.pages)} at once`, '', { tokens: String(less.tokens) })}</div>` : ''}</div>` : ''}
 ${worksInTeams ? '' : html`<p class="quiet">It reads ${pages(n)} at once. That is too little for a team, so it answers alone.</p>`}

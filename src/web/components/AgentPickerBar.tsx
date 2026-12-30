@@ -27,6 +27,9 @@ export function AgentPickerBar({
   const healthMap = new Map(providers.map((p) => [p.provider, p]));
   const chosen = mentionOverride ?? selectedAgents;
   const shown = inPicker(chosen, providers);
+  /** Linked ones that can be asked: above the box stands why the others cannot. */
+  const linkedNow = linkedOnes(chosen).filter((id) => !pickerWords(id, providers)?.isOut);
+  const goesNowhere = linkedNow.length === 0 && chosen.length > 0 && chosen.length === linkedOnes(chosen).length;
   const isFull = !singleSelect && !mentionOverride && chosen.length >= MAX_AGENTS_PER_RUN;
 
   return (
@@ -101,12 +104,12 @@ export function AgentPickerBar({
           {MAX_AGENTS_PER_RUN} agents at most. Take one out to choose another.
         </div>
       )}
-      {linkedOnes(chosen).length > 0 && (
+      {linkedNow.length > 0 && (
         <div className="picker-hint" role="status">
-          {NO_WEB_SEARCH} with {linkedOnes(chosen).length === 1 ? nameAgents(linkedOnes(chosen)) : 'the AIs you linked'}.
+          {NO_WEB_SEARCH} with {linkedNow.length === 1 ? nameAgents(linkedNow) : 'the AIs you linked'}.
         </div>
       )}
-      {mentionOverride && mentionOverride.length > 0 && (
+      {mentionOverride && mentionOverride.length > 0 && !goesNowhere && (
         <div className="mention-hint" role="status">
           This message goes to{' '}
           {mentionOverride.map((id) => agentName(id)).join(', ')}
