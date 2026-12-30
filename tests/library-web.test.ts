@@ -684,6 +684,7 @@ describe('the line above the message box', () => {
         chosen: { role: null, skills: [], workflow: null, isNew: false, ...chosen },
         entries,
         ready,
+        agents: ready,
         cast: chosen.workflow ? castWorkflow(chosen.workflow.item.steps!, ready) : null,
         has: () => true, onSwitchOn: nothing, onAbout: nothing, onKeep: nothing, onTakeOff: nothing,
       }),

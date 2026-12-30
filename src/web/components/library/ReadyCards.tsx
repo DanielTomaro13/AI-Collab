@@ -3,6 +3,7 @@ import type { LibraryEntry } from '../../../shared/library.js';
 import type { ProviderHealth } from '../../../shared/types.js';
 import { listByItself } from '../../lib/format.js';
 import { canHave } from '../../lib/library.js';
+import { hasOnlyLinked } from '../../lib/linked.js';
 import { suggest } from '../../lib/suggest.js';
 
 interface ReadyCardsProps {
@@ -19,7 +20,7 @@ export function ReadyCards({ entries, providers, access, onUse, onSeeAll, onOthe
   const cards = suggest(entries, {
     time: new Date(),
     ready: listByItself(providers).length,
-    can: (wish) => canHave(wish, access),
+    can: (wish) => canHave(wish, access) && !hasOnlyLinked(providers),
   });
   return (
     <section className="ready-cards" aria-label="Ready to go">

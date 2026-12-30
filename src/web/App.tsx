@@ -3584,6 +3584,7 @@ export function App() {
               cast={nextWorkflow ? nextWorkflow.cast : null}
               ready={nextWorkflow ? nextWorkflow.agents : []}
               problem={nextWorkflow?.problem}
+              agents={nextAgents}
               has={isOn}
               onSwitchOn={switchOn}
               onAbout={librarySheet.showAbout}

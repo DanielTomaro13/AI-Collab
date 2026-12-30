@@ -1,7 +1,7 @@
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type LibraryKind, type Wish } from '../../shared/library.js';
 import type { AccessOverview } from '../../shared/access.js';
 import { sayProblem } from '../../shared/library-words.js';
-import type { ProviderId } from '../../shared/types.js';
+import { isBuiltIn, type ProviderId } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import { tooFewAgents, workflowProblem, type Cast, type Who, type WorkflowStep } from '../../shared/workflows.js';
 import { joinNames } from './format.js';
@@ -127,7 +127,9 @@ export function describeCast(steps: readonly WorkflowStep[], cast: Cast): string
   const [first, ...others] = agentsOf(cast);
   if (!first) return '';
   if (others.length === 0 && cast.seats.length > 1) {
-    return `only ${agentName(first)} is ready, so it does every step, each time fresh`;
+    const all = 'does every step, each time fresh';
+    // Others that were linked may be ready too, and only for the owner to choose.
+    return isBuiltIn(first) ? `only ${agentName(first)} is ready, so it ${all}` : `${agentName(first)} ${all}`;
   }
   return steps.map(({ title }, i) => `${title}: ${namesFor(i + 1, cast)}`).join(' · ');
 }

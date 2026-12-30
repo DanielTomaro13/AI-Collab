@@ -15,6 +15,9 @@ import { viewOf } from '../src/server/linked/view.js';
 import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
 import { BeforeSending } from '../src/web/components/BeforeSending.js';
 import { ScheduleForm } from '../src/web/components/schedules/ScheduleForm.js';
+import { ChosenLine } from '../src/web/components/library/ChosenLine.js';
+import { ReadyCards } from '../src/web/components/library/ReadyCards.js';
+import { describeCast } from '../src/web/lib/library.js';
 import { CouncilTurnView } from '../src/web/components/CouncilTurnView.js';
 import { LinkedAis } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
@@ -734,6 +737,40 @@ describe('money, files and tasks', () => {
       'Study cannot search the web, open files or use connections, and this workflow needs that.',
     );
     expect(now(workflow(['web']), mac([], NOBODY)).problem).toBe('No agent is ready to answer.');
+  });
+
+  it('nobody is told to switch on what a linked AI cannot use', () => {
+    const entry = (more: object) =>
+      ({ item: { kind: 'skill', id: 'x', title: 'Editor', card: 'It helps.', needs: [], helps: [], prefer: [], text: 'Help.', ...more }, note: '', lastUsedAt: null }) as unknown as LibraryEntry;
+    const above = (more: object, agents: ProviderId[]): string =>
+      renderToStaticMarkup(
+        createElement(ChosenLine, {
+          chosen: { role: null, skills: [{ id: 'x', name: 'Editor', staysOn: false }], workflow: null, isNew: false },
+          entries: [entry(more)], cast: null, ready: [], agents, has: () => false,
+          onSwitchOn: () => {}, onAbout: () => {}, onKeep: () => {}, onTakeOff: () => {},
+        } as unknown as Parameters<typeof ChosenLine>[0]),
+      ).replace(/<[^>]+>/g, '|').replace(/\|+/g, '|').split('|Take off|')[1]!;
+    providers();
+    expect(above({ helps: ['web'] }, [STUDY_ID])).toBe('');
+    expect(above({ needs: ['web'] }, [STUDY_ID])).toBe('Needs web search. Study cannot do that.|');
+    expect(above({ helps: ['folder'] }, [STUDY_ID])).toContain('Choose one');
+    for (const agents of [['claude', STUDY_ID], ['claude'], []] as ProviderId[][]) {
+      expect(above({ helps: ['web'] }, agents)).toBe('Works better with web search. It is off here.|Switch it on|');
+    }
+
+    const access = { agents: [{ provider: 'claude', limit: { web: true }, supported: { web: true } }], projects: [] } as unknown as AccessOverview;
+    const cards = (health: ProviderHealth[]) =>
+      renderToStaticMarkup(createElement(ReadyCards, { entries: [entry({ title: 'News', needs: ['web'] })], providers: health, access, onUse: () => {}, onSeeAll: () => {}, onOtherWays: () => {} }));
+    expect(cards(mac(views([STUDY]), NOBODY))).not.toContain('News');
+    for (const health of [mac(views([STUDY]), [healthOf('claude')]), THE_FOUR, []]) expect(cards(health)).toContain('News');
+  });
+
+  it('a linked AI that does every step alone is not called the only one that is ready', () => {
+    providers();
+    const steps = [{ title: 'Write' }, { title: 'Check' }] as unknown as Parameters<typeof describeCast>[0];
+    const cast = (agent: ProviderId) => ({ seats: [{ step: 1, agent }, { step: 2, agent }] }) as unknown as Parameters<typeof describeCast>[1];
+    expect(describeCast(steps, cast(STUDY_ID))).toBe('Study does every step, each time fresh');
+    expect(describeCast(steps, cast('claude'))).toBe('only Claude is ready, so it does every step, each time fresh');
   });
 
   it('a saved team tells who is not linked any more, and says nothing before the first look', () => {

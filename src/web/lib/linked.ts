@@ -73,6 +73,10 @@ export function withLinkedView(providers: readonly ProviderHealth[], news: Linke
 export const linkedViews = (providers: readonly ProviderHealth[]): LinkedView[] =>
   providers.flatMap(({ linked }) => linked ?? []);
 
+/** Of the four nobody is set up here, only linked AIs. */
+export const hasOnlyLinked = (providers: readonly ProviderHealth[]): boolean =>
+  linkedViews(providers).length > 0 && !providers.some((health) => isBuiltIn(health.provider) && isSetUp(health));
+
 const isCompany = ({ place }: LinkedView): boolean => place === 'company';
 const isFree = ({ price }: LinkedView): boolean =>
   price === null || (price !== 'unknown' && price.fast === 0 && price.deep === 0);
