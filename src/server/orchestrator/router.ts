@@ -219,6 +219,16 @@ export async function listTeam(adapters: AdapterRegistryLike, author: ProviderId
   return ready.filter((id) => team.includes(id));
 }
 
+/**
+ * Whom a new conversation asks when nobody was chosen and none of the four is set up: own computers that the app may take
+ * by itself. Undefined: the usual ones.
+ */
+export async function agentsWithoutTheFour(adapters: AdapterRegistryLike): Promise<ProviderId[] | undefined> {
+  if (linkedOnes(adapters.ids()).length === 0 || (await adapters.getAllHealth()).some(isSetUp)) return undefined;
+  const own = chosenByItself(await adapters.getLinkedHealth(), 'stand-in').map(({ provider }) => provider);
+  return own.length > 0 ? own.slice(0, AUTO_TEAM_SIZE) : undefined;
+}
+
 /** The provider the user sent this prompt to, when it is exactly one and not a team run. */
 function addressedProvider(
   policy: RoutingPolicy,

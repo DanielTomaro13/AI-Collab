@@ -189,6 +189,9 @@ function groupByAgent(steps: readonly MeasuredStep[]): Map<ProviderId, MeasuredS
   return groups;
 }
 
+/** Linked AIs bring along how much they should do. `shares` stays a list of the four, as older apps know it. */
+export type LinkedWork = AgentWork & { share: WorkShare };
+
 export type WorkloadScope = { days: WorkloadDays } | { threadId: string; since: number };
 
 /** Who did what and how much, and who is at work now. */
@@ -203,7 +206,7 @@ export class WorkloadService {
     private readonly there: () => readonly ProviderId[] = () => PROVIDER_IDS,
   ) {}
 
-  getOverview(scope: WorkloadScope): WorkloadOverview {
+  getOverview(scope: WorkloadScope): WorkloadOverview & { linked?: LinkedWork[] } {
     const now = this.now();
     const starts = 'days' in scope ? dayStarts(scope.days, now) : [];
     const since = 'days' in scope ? starts[0]! : scope.since;
@@ -222,7 +225,7 @@ export class WorkloadService {
       since,
       now: this.listActiveRuns(asked, now),
       agents: PROVIDER_IDS.map(workOf),
-      ...(linked.length > 0 ? { linked: linked.map(workOf) } : {}),
+      ...(linked.length > 0 ? { linked: linked.map((id) => ({ ...workOf(id), share: this.repo.getWorkShare(id) })) } : {}),
       days: starts.slice(0, -1).map((start, i) => ({
         day: dayName(start),
         workingMs: Object.fromEntries(
@@ -244,7 +247,7 @@ export class WorkloadService {
 
   setShare(provider: ProviderId, share: WorkShare): AgentMap<WorkShare> {
     this.repo.setWorkShare(provider, share);
-    return this.getShares();
+    return { ...this.getShares(), [provider]: share };
   }
 
   private listActiveRuns(asked: Asked, now: number): ActiveRun[] {
