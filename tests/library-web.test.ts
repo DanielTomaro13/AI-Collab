@@ -304,6 +304,10 @@ describe('the library on a device', () => {
     device.mac.entries = [EDITOR];
     await device.rest(15_000);
     expect(device.now.entries).toEqual([EDITOR]);
+    // An answer that holds no list changes nothing.
+    vi.mocked(libraryApi.list).mockResolvedValueOnce({} as never);
+    await device.rest(15_000);
+    expect(device.now.entries).toEqual([EDITOR]);
   });
 
   it('turns on a role at once, and tells the Mac', async () => {
