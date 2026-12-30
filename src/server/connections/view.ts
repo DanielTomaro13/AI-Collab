@@ -1,0 +1,67 @@
+import { TOOL_LIMITS, type ConnectionView, type ToolCallDetail, type ToolCallView } from '../../shared/connections.js';
+import { shownArgs } from './shown.js';
+import { oneLine } from './tools.js';
+import type { CallRow, ConnectionRecord } from './types.js';
+
+const SHORT_CHARS = 80;
+
+/** Without the address and everything else that only the page on the Mac shows. */
+export const viewConnection = ({ id, name, service, kind, isOn, problem, agents, tools }: ConnectionRecord): ConnectionView => ({
+  id, name, service, kind, isOn, problem, agents,
+  tools: tools.map(({ name: tool, title, description, looks, rule, news, unusable }) => ({
+    name: tool, title, description, looks, rule, ...(news ? { news } : {}), ...(unusable ? { unusable } : {}),
+  })),
+});
+
+function shortOf(argsJson: string): string {
+  const text = Object.values(JSON.parse(argsJson) as object).find((value) => typeof value === 'string' && value.trim() !== '');
+  return oneLine((text as string | undefined) ?? '', SHORT_CHARS);
+}
+
+export interface CallViews {
+  /** All steps of the conversation. */
+  among: readonly CallRow[];
+  /** How often the agent searched the web in this answer. */
+  webIn(messageId: string): number;
+  /** What this device signs to say yes, or null when it cannot. */
+  challengesOf(call: CallRow): { once: string; always: string } | null;
+}
+
+/** When exactly this change was made before, or may have been. */
+function doneBefore(call: CallRow, among: readonly CallRow[]): number | undefined {
+  if (call.askedBecause !== 'again') return undefined;
+  const same = among.filter((other) => other.id !== call.id && other.digest === call.digest && other.sentAt !== null && ['done', 'running', 'unknown'].includes(other.state));
+  return same.map((other) => other.sentAt!).filter((at) => call.sentAt === null || at <= call.sentAt).at(-1);
+}
+
+/** Leaves out what is not there. */
+const present = <T extends object>(fields: T): { [K in keyof T]?: NonNullable<T[K]> } =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined)) as { [K in keyof T]?: NonNullable<T[K]> };
+
+export function viewCall(call: CallRow, { among, webIn, challengesOf }: CallViews): ToolCallView {
+  const { id, runId, messageId, agentId, connectionName, tool, title, looks, argsJson, digest, state, askedAt } = call;
+  return {
+    id, runId, messageId, agent: agentId, connection: connectionName, tool, title, looks, short: shortOf(argsJson), state, askedAt,
+    ...present({
+      because: call.askedBecause, reason: call.reason, words: call.words, decidedBy: call.decidedBy, decidedOn: call.decidedOn,
+      doneBeforeAt: doneBefore(call, among), untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
+      question: state === 'waiting' ? { args: shownArgs(argsJson), webInTurn: webIn(messageId), digest, challenges: challengesOf(call) } : null,
+    }),
+  };
+}
+
+export const viewCallWhole = (call: CallRow, views: CallViews): ToolCallDetail => ({
+  ...viewCall(call, views),
+  args: shownArgs(call.argsJson),
+  result: call.resultText,
+  resultChars: call.resultChars,
+});
+
+/** The most tools that one agent would have with these connections. */
+export function mostTools(connections: readonly ConnectionRecord[], isOpen: (tool: ConnectionRecord['tools'][number]) => boolean): number {
+  const agents = new Set(connections.flatMap((connection) => connection.agents));
+  return Math.max(0, ...[...agents].map((agent) =>
+    connections.filter((connection) => connection.agents.includes(agent)).reduce((sum, { tools }) => sum + tools.filter(isOpen).length, 0)));
+}
+
+export const isTooMany = (tools: number): boolean => tools > TOOL_LIMITS.toolsInTurn;

@@ -9,7 +9,6 @@ import { MAC_PAGE_PORT, OWN_PORTS } from '../src/server/connections/safe-fetch.j
 import { ConnectionStore } from '../src/server/connections/store.js';
 import { Widen } from '../src/server/connections/store-widen.js';
 import { NO_CONNECTIONS } from '../src/server/connections/types.js';
-import { checkProof } from '../src/server/security/owner-yes.js';
 import type { WaitingMessage } from '../src/shared/waiting.js';
 import { connect } from './connections-harness.js';
 import { bootEngine, closeAll } from './engine-harness.js';
@@ -19,33 +18,7 @@ import { STAND_IN_KEY, startStandInService } from './stand-in-service.js';
 
 afterEach(closeAll);
 
-/** Each of them moves to the tests of its part when that part is built. */
-const NOT_BUILT: Array<[method: string, route: string]> = [
-  ['GET', '/api/connections'],
-  ['PATCH', '/api/connections/c1'],
-  ['POST', '/api/connections/use'],
-  ['DELETE', '/api/threads/THREAD/connections/c1'],
-  ['GET', '/api/threads/THREAD/tool-calls'],
-  ['GET', '/api/tool-calls/t1'],
-  ['POST', '/api/tool-calls/t1/answer'],
-  ['POST', '/api/yes-key'],
-];
-
-describe('what is not built yet', () => {
-  it.each(NOT_BUILT)('%s %s is not there', async (method, route) => {
-    const t = await bootEngine();
-    const res = await t.api<{ error: { code: string } }>(route.replace('THREAD', t.thread().id), method, method === 'GET' ? undefined : {});
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('NOT_FOUND');
-  });
-
-  it('lets nobody say yes from a device', () => {
-    const proof = { clientData: '', authData: '', signature: '' };
-    const key = { credentialId: 'a', spki: '', alg: -7 as const, rpId: 'localhost', at: 0 };
-    const act = { do: 'answer' as const, call: 'c', digest: 'd', answer: 'once' as const };
-    expect(checkProof(key, act, proof, { sessionId: 's', origins: ['http://localhost'], now: 0 })).toBe('proof_wrong');
-  });
-
+describe('the app and its connections', () => {
   it('starts no conversation with a connection that this device was not allowed', async () => {
     const t = await bootEngine();
     const { id } = connect(t.server.db);
@@ -56,9 +29,7 @@ describe('what is not built yet', () => {
     expect(plain.status).toBe(201);
     expect(plain.body.thread).not.toHaveProperty('connections');
   });
-});
 
-describe('the app and its connections', () => {
   it('opens nothing by itself', async () => {
     const t = await bootEngine();
     expect([...OWN_PORTS].filter((port) => port !== MAC_PAGE_PORT && port !== t.server.config.port)).toEqual([]);

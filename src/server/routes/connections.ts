@@ -1,7 +1,58 @@
-import type { Hono, MiddlewareHandler } from 'hono';
-import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import type { Context, Hono, MiddlewareHandler } from 'hono';
+import { z } from 'zod';
+import {
+  TOOL_LIMITS, type AnswerResult, type ConnectionCode, type ConnectionsOverview, type OwnerAct, type OwnerProof, type ToolRule,
+} from '../../shared/connections.js';
+import { AppError, ERROR_CODES, type ErrorCode } from '../../shared/errors.js';
+import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { ConnectionStore, isOpen } from '../connections/store.js';
+import { Widen } from '../connections/store-widen.js';
+import { oneLine } from '../connections/tools.js';
+import type { CallRow, YesKey } from '../connections/types.js';
+import { isTooMany, mostTools, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
+import { redactSecrets } from '../hooks/secret-guard.js';
 import type { AuthContext } from '../security/auth.js';
+import { challengeFor, checkProof, isUsableKey, originsOf, takeDeviceCode } from '../security/owner-yes.js';
 import type { AppEnv, PartDeps } from './parts.js';
+
+/** How long a device may take from "Switch on" to the first message of a new conversation. */
+const PERMISSION_MS = 60 * 60_000;
+const NEW_THREAD = 'new';
+
+const Id = z.string().min(1).max(64);
+const Signed = z.string().regex(/^[A-Za-z0-9_-]{1,4000}$/);
+const ProofSchema = z.strictObject({ clientData: Signed, authData: Signed, signature: Signed });
+const LowerSchema = z.strictObject({
+  isOn: z.literal(false).optional(),
+  withoutAgents: z.array(z.enum(PROVIDER_IDS)).optional(),
+  tools: z.record(z.string(), z.enum(['off', 'ask'])).optional(),
+});
+const UseSchema = z.strictObject({ thread: Id.nullable(), connection: Id, proof: ProofSchema });
+const AnswerSchema = z.discriminatedUnion('answer', [
+  z.strictObject({ answer: z.literal('no'), why: z.string().max(4_000).optional() }),
+  z.strictObject({ answer: z.enum(['once', 'always']), digest: z.string().max(200), proof: ProofSchema }),
+]);
+const YesKeySchema = z.strictObject({
+  code: z.string().regex(/^\d{6}$/, 'Enter the six digits that your Mac shows.'),
+  credentialId: Signed,
+  spki: Signed,
+  alg: z.union([z.literal(-7), z.literal(-257)]),
+});
+
+const RULES: ToolRule[] = ['off', 'ask', 'free'];
+const STATUS: Record<AnswerResult, 200 | 403 | 409> = { taken: 200, already: 409, over: 409, other: 409, proof_old: 409, proof_wrong: 403, no_key: 403 };
+
+const problem = (status: number, message: string, o: { code?: ErrorCode; problem?: ConnectionCode } = {}): AppError =>
+  new AppError({ code: o.code ?? ERROR_CODES.VALIDATION_ERROR, message, status, problem: o.problem });
+const notThere = (what: string): AppError => problem(404, `This ${what} is not there any more.`, { code: ERROR_CODES.NOT_FOUND });
+const needsMac = (): AppError => problem(403, 'To allow more, use your Mac.', { problem: 'needs_mac' });
+const switchOnAgain = (): AppError => problem(403, 'Switch the connection on once more.', { problem: 'switch_on_again' });
+
+async function read<T>(c: Context<AppEnv>, schema: z.ZodType<T>): Promise<T> {
+  const body = schema.safeParse(await c.req.json().catch(() => null));
+  if (body.success) return body.data;
+  throw problem(400, body.error.issues.find(({ code }) => code === 'invalid_format')?.message ?? 'This could not be read. Load the page again.');
+}
 
 /** What the rest of the routes needs from those of the connections. */
 export interface ConnectionDoor {
@@ -12,17 +63,194 @@ export interface ConnectionDoor {
   forNewThread(ids: readonly string[], auth: AuthContext): (threadId: string) => void;
 }
 
-/** None yet, so each of them answers 404. */
-export function registerConnectionRoutes(_app: Hono<AppEnv>, _authed: MiddlewareHandler<AppEnv>, _deps: PartDeps): ConnectionDoor {
+/** Connections that devices may switch on in the next conversation that they begin. Kept in memory only. */
+class Permissions {
+  private readonly until = new Map<string, number>();
+
+  private static key = (sessionId: string, id: string): string => `${sessionId} ${id}`;
+
+  add(sessionId: string, id: string): void {
+    for (const [key, until] of this.until) if (until <= Date.now()) this.until.delete(key);
+    this.until.set(Permissions.key(sessionId, id), Date.now() + PERMISSION_MS);
+  }
+
+  has = (sessionId: string | null, id: string): boolean => (this.until.get(Permissions.key(sessionId ?? '', id)) ?? 0) > Date.now();
+
+  take(sessionId: string, id: string): void {
+    this.until.delete(Permissions.key(sessionId, id));
+  }
+}
+
+/** `/api/connections` and `/api/tool-calls`: everybody may take away here, and only a proof of the owner gives more. */
+export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHandler<AppEnv>, deps: PartDeps): ConnectionDoor {
+  const { config, repo, adapters, getBoundPort, publish } = deps;
+  const store = new ConnectionStore(repo.db);
+  const widen = new Widen(repo.db);
+  const permissions = new Permissions();
+
+  /** The key of the device that asks, as long as the app is still open at the address for which it was made. */
+  function keyOf(auth: AuthContext): { sessionId: string; key: YesKey; origins: string[] } | null {
+    const key = auth.kind === 'session' && auth.sessionId ? repo.yesKeyOf(auth.sessionId) : null;
+    const origins = originsOf(config, getBoundPort());
+    return key && origins.some((origin) => new URL(origin).hostname === key.rpId) ? { sessionId: auth.sessionId!, key, origins } : null;
+  }
+
+  function prove(auth: AuthContext, act: OwnerAct, proof: OwnerProof): 'ok' | 'proof_old' | 'proof_wrong' | 'no_key' {
+    const device = keyOf(auth);
+    if (!device) return 'no_key';
+    return checkProof(device.key, act, proof, { ...device, now: Date.now() });
+  }
+
+  const challengeOf = (auth: AuthContext, act: OwnerAct): string | null => {
+    const device = keyOf(auth);
+    return device && challengeFor(act, device.sessionId, Date.now());
+  };
+
+  function threadOf(id: string): string {
+    if (!repo.getThread(id)) throw notThere('conversation');
+    return id;
+  }
+
+  const tellThread = (id: string): void => void publish({ threadId: id, type: 'thread.updated', payload: { thread: repo.getThread(id) } });
+
+  function agentsNow(): ConnectionsOverview['agents'] {
+    const stateOf = (agent: ProviderId) => adapters.getCapabilities(agent).connections ?? 'not_here';
+    return Object.fromEntries(PROVIDER_IDS.map((agent) => [agent, stateOf(agent)])) as ConnectionsOverview['agents'];
+  }
+
+  app.get('/api/connections', authed, (c) => {
+    const auth = c.get('auth');
+    const asked = c.req.query('thread');
+    const thread = asked === undefined || asked === NEW_THREAD ? null : threadOf(asked);
+    const isOnHere = (id: string): boolean => (thread === null ? permissions.has(auth.sessionId, id) : Object.hasOwn(store.onIn(thread), id));
+    const usable = new Set(store.usable().map(({ id }) => id));
+    const here = (id: string) => {
+      const challenge = usable.has(id) && !isOnHere(id) ? challengeOf(auth, { do: 'use', thread, connection: id }) : null;
+      return { isOnHere: isOnHere(id), ...(challenge ? { challenge } : {}) };
+    };
+    const key = keyOf(auth)?.key;
+    const overview: ConnectionsOverview = {
+      connections: store.list().map((connection) => ({ ...viewConnection(connection), ...(asked === undefined ? {} : here(connection.id)) })),
+      agents: agentsNow(),
+      yesKey: key ? { credentialId: key.credentialId } : null,
+      waiting: store.waiting(),
+    };
+    return c.json(overview);
+  });
+
+  app.patch('/api/connections/:id', authed, async (c) => {
+    const connection = store.get(c.req.param('id'));
+    if (!connection) throw notThere('connection');
+    const body = LowerSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw needsMac();
+    const ruleOf = new Map(connection.tools.map(({ name, rule }) => [name, rule]));
+    const isWider = Object.entries(body.data.tools ?? {}).some(([name, rule]) => RULES.indexOf(rule) > RULES.indexOf(ruleOf.get(name) ?? 'off'));
+    if (isWider) throw needsMac();
+    return c.json({ connection: viewConnection(store.lower(connection.id, body.data)) });
+  });
+
+  /** Beside those that are on there already. An agent cannot take in more of them. */
+  function checkRoom(id: string, isOn: (id: string) => boolean): void {
+    const tools = mostTools(store.list().filter((connection) => connection.id === id || isOn(connection.id)), isOpen);
+    if (!isTooMany(tools)) return;
+    throw problem(409, `That would be ${tools} tools, ${TOOL_LIMITS.toolsInTurn} is the most. Switch some off on your Mac.`, { problem: 'too_many_tools' });
+  }
+
+  app.post('/api/connections/use', authed, async (c) => {
+    const { thread, connection, proof } = await read(c, UseSchema);
+    const auth = c.get('auth');
+    const answer = (result: AnswerResult) => c.json({ result }, STATUS[result]);
+    if (!keyOf(auth)) return answer('no_key');
+    if (thread !== null) threadOf(thread);
+    if (!store.usable().some(({ id }) => id === connection)) throw notThere('connection');
+    const isOnHere = thread === null ? null : store.onIn(thread);
+    checkRoom(connection, (id) => (isOnHere ? Object.hasOwn(isOnHere, id) : permissions.has(auth.sessionId, id)));
+    const proved = prove(auth, { do: 'use', thread, connection }, proof);
+    if (proved !== 'ok') return answer(proved);
+    if (thread === null) permissions.add(auth.sessionId!, connection);
+    else if (!widen.switchOn(thread, connection)) return answer('over');
+    else tellThread(thread);
+    return answer('taken');
+  });
+
+  app.delete('/api/threads/:id/connections/:connection', authed, (c) => {
+    const { id, connection } = c.req.param();
+    if (id === NEW_THREAD) {
+      permissions.take(c.get('auth').sessionId ?? '', connection);
+      return c.json({ ok: true });
+    }
+    store.switchOff(threadOf(id), connection);
+    tellThread(id);
+    return c.json({ ok: true });
+  });
+
+  const viewsFor = (auth: AuthContext, threadId: string): CallViews => ({
+    among: store.callsOf(threadId),
+    webIn: (messageId) => (repo.getMessage(messageId)?.activity ?? []).filter(({ kind, outcome }) => kind === 'web_search' && outcome === 'used').length,
+    challengesOf({ id, digest }: CallRow) {
+      const challenge = (answer: 'once' | 'always') => challengeOf(auth, { do: 'answer', call: id, digest, answer });
+      const [once, always] = [challenge('once'), challenge('always')];
+      return once && always ? { once, always } : null;
+    },
+  });
+
+  app.get('/api/threads/:id/tool-calls', authed, (c) => {
+    const views = viewsFor(c.get('auth'), threadOf(c.req.param('id')));
+    return c.json({ calls: views.among.map((call) => viewCall(call, views)) });
+  });
+
+  app.get('/api/tool-calls/:id', authed, (c) => {
+    const call = store.call(c.req.param('id'));
+    if (!call) throw notThere('step');
+    return c.json({ call: viewCallWhole(call, viewsFor(c.get('auth'), call.threadId)) });
+  });
+
+  /** "No" needs no proof. The step itself tells all screens when it goes on. */
+  function refuse(call: CallRow, why: string | undefined, auth: AuthContext): AnswerResult {
+    const words = why && oneLine(config.secretGuardMode === 'off' ? why : redactSecrets(why).redactedText, TOOL_LIMITS.wordsChars);
+    const isTaken = store.move(call.id, ['waiting'], 'refused', {
+      reason: 'said_no', words: words || null, decidedBy: 'owner', decidedOn: auth.deviceLabel, decidedAt: Date.now(),
+    });
+    if (isTaken) return 'taken';
+    const now = store.call(call.id);
+    return now && (now.decidedBy === 'owner' || !['refused', 'stopped'].includes(now.state)) ? 'already' : 'over';
+  }
+
+  app.post('/api/tool-calls/:id/answer', authed, async (c) => {
+    const body = await read(c, AnswerSchema);
+    const auth = c.get('auth');
+    const answer = (result: AnswerResult) => c.json({ result }, STATUS[result]);
+    const call = store.call(c.req.param('id'));
+    if (!call) throw notThere('step');
+    if (body.answer === 'no') return answer(refuse(call, body.why, auth));
+    const proved = prove(auth, { do: 'answer', call: call.id, digest: body.digest, answer: body.answer }, body.proof);
+    return answer(proved === 'ok' ? widen.allow(call.id, body.digest, body.answer, auth.deviceLabel ?? 'A device') : proved);
+  });
+
+  app.post('/api/yes-key', authed, async (c) => {
+    const { code, ...key } = await read(c, YesKeySchema);
+    const auth = c.get('auth');
+    const origin = c.req.header('origin') ?? '';
+    if (auth.kind !== 'session' || !auth.sessionId) throw problem(403, 'Only a device that is signed in can be set up to say yes.');
+    if (!originsOf(config, getBoundPort()).includes(origin)) throw problem(409, 'Saying yes does not work at this address. Open the app at its https address, or at http://localhost.');
+    if (!isUsableKey(key)) throw problem(422, 'The app cannot use the key of this device.');
+    const taken = takeDeviceCode(config.dataDir, code);
+    if (taken === 'over') throw problem(409, 'This number does not work any more. Get a new one on your Mac.');
+    if (taken === 'wrong') throw problem(403, 'Your Mac shows another number.');
+    repo.setYesKey(auth.sessionId, { ...key, rpId: new URL(origin).hostname, at: Date.now() });
+    return c.json({ ok: true });
+  });
+
   return {
-    forNewThread(ids) {
+    forNewThread(ids, auth) {
       if (ids.length === 0) return () => {};
-      throw new AppError({
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Switch the connection on once more.',
-        status: 403,
-        problem: 'switch_on_again',
-      });
+      if (auth.kind !== 'session' || !ids.every((id) => permissions.has(auth.sessionId, id))) throw switchOnAgain();
+      return (threadId) => {
+        for (const id of ids) {
+          permissions.take(auth.sessionId!, id);
+          widen.switchOn(threadId, id);
+        }
+      };
     },
   };
 }
