@@ -106,7 +106,7 @@ const quote = (text: string): string => text.trim().split('\n').map((line) => `>
 function sayWhatElse({ task, files }: CaseResult): string[] {
   const earlier = (task?.earlier ?? []).map(({ title, text, from }) => ({
     title,
-    text: text ?? `The answer to ${from}, each time from the same side.`,
+    text: text ?? `Each of them went on from its own answer to ${from}.`,
   }));
   return [
     ...(task ? [task.now] : []),

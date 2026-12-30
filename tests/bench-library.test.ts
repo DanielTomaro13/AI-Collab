@@ -287,7 +287,7 @@ describe('the pair of a case', () => {
     };
     const page = buildPairs([{ ...base!, task, plainLine: 'Plan our dinners.', files: ['src/list.js', 'README.md'] }]);
     for (const text of [
-      '> Hello\n\nThis is for Monday.\n\n**Your result of Sunday**\n\n> The answer to first-week',
+      '> Hello\n\nThis is for Monday.\n\n**Your result of Sunday**\n\n> Each of them went on from its own answer to first-week',
       '**Your result of Saturday**\n\n> Soup\n\n**What the user wrote**\n\n> No peanuts',
       '**Files:** `src/list.js`, `README.md`',
       '### With a plain line\n\nThe line: Plan our dinners.',
