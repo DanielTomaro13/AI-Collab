@@ -21,6 +21,7 @@ import { describeCast } from '../src/web/lib/library.js';
 import { CouncilTurnView } from '../src/web/components/CouncilTurnView.js';
 import { LinkedAis } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
+import { UsageCard } from '../src/web/components/UsageCard.js';
 import { ParallelTurnView } from '../src/web/components/ParallelTurnView.js';
 import { ProviderReconnect } from '../src/web/components/ProviderReconnect.js';
 import { RoutingBadge } from '../src/web/components/RoutingBadge.js';
@@ -651,6 +652,15 @@ describe('money, files and tasks', () => {
     expect(sayMoney(CLOUD_ID, providers(), null)).toBe('No costs in 7 days');
     expect(sayMoney(STUDY_ID, providers(), null)).toBe('Costs nothing');
     expect(sayMoney(CLOUD_ID, mac(viewsWith(CLOUD, { price: 'unknown' })), usage)).toBe('Price not known');
+  });
+
+  it('what it has cost stays there when it is switched off', () => {
+    const used = (provider: ProviderId, messages: number) => ({ provider, windows: [], canRefresh: false, last7Days: { messages, inputTokens: 1, outputTokens: 1, costUsd: messages / 100 } });
+    const card = (usage: ReturnType<typeof used>[]): string =>
+      renderToStaticMarkup(createElement(UsageCard, { usage: { providers: usage } as UsageOverview, agents: ['claude'], providers: mac(viewsWith(CLOUD, { state: 'off', isOn: false })), onRefresh: async () => {} }));
+    expect(card([used('claude', 2), used(CLOUD_ID, 3)])).toContain('About 3 cents in 7 days');
+    expect(card([used('claude', 2), used(CLOUD_ID, 0)])).not.toContain('Cloud Example');
+    expect(card([used('claude', 2), used('grok', 3)])).not.toContain('Grok');
   });
 
   it('the settings show place, state and price of each, and a switch that works only where it can help', () => {
