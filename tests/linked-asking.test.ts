@@ -278,18 +278,29 @@ describe('every habit of a server', () => {
     await never.close();
   });
 
+  it('never asks again once something was said, whatever the reason', async () => {
+    server.habit = 'error-inside';
+    server.errorInside = 'Context size has been exceeded.';
+    const ai = link('ollama');
+    const told = await ask(ai, { shorter: () => ({ systemPrompt: '', prompt: 'Less.' }) });
+    expect(told.error).toMatchObject({ code: 'API_UPSTREAM_ERROR', message: expect.stringContaining('broke off') });
+    expect(told.text).not.toBe('');
+    expect(server.questions()).toHaveLength(1);
+  });
+
   it('that nobody answers is told in words for each place', async () => {
-    const ais = [link('ollama'), link('company')];
+    const ais = [link('ollama'), link('company'), link('program')];
     await server.close();
     const seen: boolean[] = [];
-    const [home, company] = await Promise.all(
+    const [home, company, program] = await Promise.all(
       ais.map((ai) => listenTo(desk.adapterOf(ai, { onSeen: (isThere) => seen.push(isThere) }).streamTurn(requestTo(ai)))),
     );
     expect(home!.error).toMatchObject({ code: 'AI_AWAY', message: 'Ollama is not open on your Mac. Open it, then try again.', retryable: false });
     expect(company!.error).toMatchObject({ code: 'AI_AWAY', message: 'Cloud Example could not be reached.', retryable: true });
     expect(company!.costUsd ?? 0).toBe(0);
-    // Once at home, and with two pauses at the company.
-    expect(seen).toEqual([false, false, false, false]);
+    expect(program!.error).toMatchObject({ code: 'AI_AWAY', message: 'llama.cpp is not open on your Mac. Open it, then try again.', retryable: false });
+    // Once each at home, and with two pauses at the company.
+    expect(seen).toEqual([false, false, false, false, false]);
   });
 });
 
@@ -444,8 +455,12 @@ describe('a question that is too long', () => {
     const { error } = await ask(link('ollama'), request);
     expect(error).toMatchObject({ code: 'CONTEXT_BUDGET_EXCEEDED', message: 'This is too long for Study. It takes in about 12 pages at once.' });
     expect(server.questions()).toHaveLength(5);
-    await ask(link('company'), { shorter: () => null });
+    const company = link('company');
+    await ask(company, { shorter: () => null });
     expect(server.questions()).toHaveLength(6);
+    // The refusal says enough to count higher from now on.
+    await ask(company, { prompt: 'sea '.repeat(8_000), shorter: () => null });
+    expect(new LinkedStore(desk.db).get(company.id)!.settings.countFactor).toBeGreaterThan(1);
   });
 
   it('is tried all the same at Ollama, which says itself whether it fits', async () => {
