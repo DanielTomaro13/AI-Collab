@@ -75,6 +75,11 @@ describe('a request to a linked AI', () => {
       await expect(askServer(wrong, '/api/version', { signal })).rejects.toMatchObject({ kind: 'refused' });
     }
     await expect(askServer(link, '@mini.local/', { signal })).rejects.toMatchObject({ kind: 'refused' });
+    // Without a slash the rest of a path would belong to the name of the server.
+    const company = linkTo('https://api.example.invalid', { key: KEY });
+    for (const o of [{ signal }, { signal, fromTop: true as const }]) {
+      await expect(askServer(company, '.other.invalid/v1', o)).rejects.toMatchObject({ kind: 'refused' });
+    }
     expect(server.asked).toEqual([]);
   });
 

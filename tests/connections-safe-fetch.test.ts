@@ -200,6 +200,8 @@ describe('whoever brings rules of his own', () => {
     }) as unknown as typeof https.request);
     const wrong = await safeFetch('https://127.0.0.1:1/', { signal, refuses }).catch((error: unknown) => error);
     expect(isUnproven(wrong)).toBe(true);
+    expect(wrong).toMatchObject({ message: 'The service could not prove that the address is its own.' });
+    expect(late).toMatchObject({ message: 'The service could not be reached.' });
   });
 });
 
