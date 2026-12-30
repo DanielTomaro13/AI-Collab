@@ -14,6 +14,7 @@ interface Schema {
   items?: Schema;
   minItems?: number | string;
   properties?: Record<string, Schema>;
+  required?: string[];
 }
 
 interface Part {
@@ -108,10 +109,15 @@ export async function startStandInGemini(marker: string) {
 
 /** Arguments that a tool accepts and that point at this file wherever something can. */
 export function argumentsFor(tool: DeclaredTool, file: string): unknown {
+  const typeOf = (schema: Schema) => String(schema.type ?? 'string').toLowerCase();
   const value = (key: string, schema: Schema): unknown => {
-    const type = String(schema.type ?? 'string').toLowerCase();
+    const type = typeOf(schema);
     if (type === 'object') {
-      return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([name, inner]) => [name, value(name, inner)]));
+      // Numbers and groups of options that may be left out would choose a part of the file, or not fit together.
+      const wanted = Object.entries(schema.properties ?? {}).filter(
+        ([name, inner]) => schema.required?.includes(name) || !['object', 'integer', 'number'].includes(typeOf(inner)),
+      );
+      return Object.fromEntries(wanted.map(([name, inner]) => [name, value(name, inner)]));
     }
     if (type === 'array') return Array.from({ length: Math.max(1, Number(schema.minItems ?? 1)) }, () => value(key, schema.items ?? {}));
     if (type === 'boolean') return false;
