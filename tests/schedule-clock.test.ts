@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ScheduleStore } from '../src/server/schedules/store.js';
 import { DAY, FakeMac, HOUR, LESSON, MINUTE } from './schedule-harness.js';
 
 /** When a task runs, and what happens to the times at which the Mac was not there. */
@@ -49,6 +50,33 @@ describe('a task that is on', () => {
     const at = mac.view(id).history.toReversed().map(({ dueAt }) => new Date(dueAt).toISOString().slice(0, 16));
     // On 14 March 2:30 does not exist there, so it comes at 3:00.
     expect(at).toEqual(['2027-03-13T07:30', '2027-03-14T07:00', '2027-03-15T06:30']);
+  });
+});
+
+describe('an end that cannot be written down', () => {
+  it('is tried again with the next look, and the app goes on meanwhile', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    await mac.until('2027-01-04 06:50');
+    // Of a look that never comes to its end nobody would hear, so this one gives up after many.
+    const latest = mac.repo.getLatestSeq.bind(mac.repo);
+    const broken = vi.spyOn(mac.repo, 'getLatestSeq').mockImplementation((thread) => {
+      if (broken.mock.calls.length > 50) return latest(thread);
+      throw new Error('The disk is full');
+    });
+    await mac.pass(2 * MINUTE);
+    expect(broken.mock.calls.length).toBeGreaterThan(1);
+    expect(broken.mock.calls.length).toBeLessThan(10);
+    const store = vi.spyOn(ScheduleStore.prototype, 'putLine').mockImplementation(() => {
+      throw new Error('The disk is full');
+    });
+    await mac.pass(MINUTE);
+    expect(mac.view(id).history).toMatchObject([{ state: 'running' }]);
+    store.mockRestore();
+    broken.mockRestore();
+    await mac.pass(MINUTE);
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 ready']);
+    expect(mac.warnings.length).toBeGreaterThan(1);
   });
 });
 

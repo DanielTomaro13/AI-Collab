@@ -199,8 +199,8 @@ export class TurnCalls {
     if (tool.rule !== 'free') return 'rule';
     // The owner said yes to this tool together with everything that the scheduled task reads.
     if (unattended && ceiling?.includes(`${row.connectionId}:${toolKey(tool)}`)) return null;
-    const isFromElsewhere = store.callsIn(row.runId).some((call) => call.connectionId !== row.connectionId && mayHaveAnswered(call));
-    return isFromElsewhere || runs.hasProjectText(row.runId) ? 'mixed' : null;
+    const isFromElsewhere = (call: CallRow): boolean => call.connectionId !== row.connectionId && mayHaveAnswered(call);
+    return runs.ofQuestion(row.runId).some((run) => store.callsIn(run).some(isFromElsewhere) || runs.hasProjectText(run)) ? 'mixed' : null;
   }
 
   /** Whether asking makes sense: nobody is there, does not answer, or has a pile of questions already. */

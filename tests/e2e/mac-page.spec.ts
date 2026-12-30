@@ -85,14 +85,16 @@ test.describe('with a service that asks for a sign-in', () => {
   }
 });
 
-test('what is reached with the Tab key is never below the bar with the buttons', async ({ page }) => {
+test('what is reached with the Tab key is never below the bar with the buttons', async ({ page, browserName }) => {
+  // Safari goes to links and buttons only with Option held.
+  const next = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
   const notes = connect(mac.db, { name: 'Notes', agents: ['claude'] });
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
     await page.goto(`${mac.page.url}c/${notes.id}/tools`);
     const reached: string[] = [];
     while (!reached.includes('Save')) {
-      await page.keyboard.press('Tab');
+      await page.keyboard.press(next);
       const { name, isBelow } = await page.evaluate(() => {
         const one = document.activeElement!.closest('label') ?? document.activeElement!;
         const bar = document.querySelector('.stick')!;

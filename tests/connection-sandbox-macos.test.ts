@@ -58,7 +58,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 
 describe.runIf(onMac)('programs in their sandbox on a Mac', { timeout: 60_000 }, () => {
   let root = '';
-  let files: Record<'outside' | 'database' | 'keys' | 'otherProgram' | 'neighbour' | 'plan' | 'secret' | 'own' | 'code', string>;
+  let files: Record<'outside' | 'database' | 'keys' | 'otherProgram' | 'neighbour' | 'plan' | 'secret' | 'passwords' | 'own' | 'code', string>;
   let config: ProgramDeps['config'];
   let db: DbClient;
   let deps: ProgramDeps;
@@ -79,6 +79,7 @@ describe.runIf(onMac)('programs in their sandbox on a Mac', { timeout: 60_000 },
       neighbour: path.join(root, 'household.txt'),
       plan: path.join(root, 'house', 'plan.txt'),
       secret: path.join(root, 'house', '.env'),
+      passwords: path.join(root, 'house', 'Passwords.csv'),
       own: at('c1/state/notes.txt'),
       code: at('c1/code/node_modules/cli.js'),
     };
