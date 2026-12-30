@@ -339,10 +339,23 @@ cleanup_ttl_days = 1
 const fs = require('node:fs');
 const path = require('node:path');
 
-[a96e2173] const SECRET = new RegExp("/\\.env$|/\\.env\\.[^/]*$|/\\.env-[^/]*$|/\\.env_[^/]*$|/\\.env~$|/[^/]*\\.env$|/\\.envrc$|/[^/]*\\.pem$|/[^/]*\\.key$|/[^/]*\\.p12$|/[^/]*\\.pfx$|/[^/]*\\.p8$|/[^/]*\\.ppk$|/[^/]*\\.jks$|/[^/]*\\.keystore$|/[^/]*\\.kdbx$|/id_rsa[^/]*$|/id_dsa[^/]*$|/id_ecdsa[^/]*$|/id_ed25519[^/]*$|/\\.npmrc$|/\\.netrc$|/_netrc$|/\\.pypirc$|/\\.pgpass$|/\\.htpasswd$|/\\.git-credentials$|/\\.credentials$|/\\.credentials\\.[^/]*$|/credentials$|/credentials\\.json$|/credentials\\.yml$|/credentials\\.yaml$|/credentials\\.toml$|/secrets\\.json$|/secrets\\.yml$|/secrets\\.yaml$|/secrets\\.toml$|/[^/]*\\.tfstate$|/[^/]*\\.tfstate\\.[^/]*$|/\\.my\\.cnf$|/\\.s3cfg$|/\\.boto$|/\\.dockercfg$|/\\.vault-token$|/\\.vault_pass$|/[^/]*\\.tfvars$|/[^/]*\\.tfvars\\.json$|/kubeconfig$|/client_secret[^/]*\\.json$|/service-account[^/]*\\.json$|/service_account[^/]*\\.json$|/serviceaccount[^/]*\\.json$|/serviceAccount[^/]*\\.json$|/[^/]*firebase-adminsdk[^/]*\\.json$|/[^/]*credentials\\.json$|/[^/]*credentials\\.json\\.bak$|/[^/]*credentials\\.json\\.old$|/aws_credentials$|/gcp_credentials$|/google_credentials$|/credentials\\.csv$|/credentials\\.txt$|/password\\.txt$|/passwords\\.txt$|/passwords\\.csv$|/passwords\\.json$|/wp-config\\.php$|/\\.bash_history$|/\\.zsh_history$|/\\.python_history$|/\\.psql_history$|/\\.mysql_history$|/\\.git/config$|/\\.ssh(/|$)|/\\.aws(/|$)|/\\.gnupg(/|$)|/\\.docker(/|$)|/\\.kube(/|$)", 'i');
-const PATH_FIELDS = { read_file: 'target_file', list_dir: 'target_directory', grep: 'path' };
+[906493d6] const SECRET = new RegExp("/\\.env$|/\\.env\\.[^/]*$|/\\.env-[^/]*$|/\\.env_[^/]*$|/\\.env~$|/[^/]*\\.env$|/\\.envrc$|/[^/]*\\.pem$|/[^/]*\\.key$|/[^/]*\\.p12$|/[^/]*\\.pfx$|/[^/]*\\.p8$|/[^/]*\\.ppk$|/[^/]*\\.jks$|/[^/]*\\.keystore$|/[^/]*\\.kdbx$|/id_rsa[^/]*$|/id_dsa[^/]*$|/id_ecdsa[^/]*$|/id_ed25519[^/]*$|/\\.npmrc$|/\\.netrc$|/_netrc$|/\\.pypirc$|/\\.pgpass$|/\\.htpasswd$|/\\.git-credentials$|/\\.credentials$|/\\.credentials\\.[^/]*$|/credentials$|/credentials\\.json$|/credentials\\.yml$|/credentials\\.yaml$|/credentials\\.toml$|/secrets\\.json$|/secrets\\.yml$|/secrets\\.yaml$|/secrets\\.toml$|/[^/]*\\.tfstate$|/[^/]*\\.tfstate\\.[^/]*$|/\\.my\\.cnf$|/\\.s3cfg$|/\\.boto$|/\\.dockercfg$|/\\.vault-token$|/\\.vault_pass$|/[^/]*\\.tfvars$|/[^/]*\\.tfvars\\.json$|/kubeconfig$|/client_secret[^/]*\\.json$|/service-account[^/]*\\.json$|/service_account[^/]*\\.json$|/serviceaccount[^/]*\\.json$|/serviceAccount[^/]*\\.json$|/[^/]*firebase-adminsdk[^/]*\\.json$|/[^/]*credentials\\.json$|/[^/]*credentials\\.json\\.bak$|/[^/]*credentials\\.json\\.old$|/aws_credentials$|/gcp_credentials$|/google_credentials$|/credentials\\.csv$|/credentials\\.txt$|/password\\.txt$|/passwords\\.txt$|/passwords\\.csv$|/passwords\\.json$|/wp-config\\.php$|/\\.bash_history$|/\\.zsh_history$|/\\.python_history$|/\\.psql_history$|/\\.mysql_history$|/\\.git/config$|/\\.ssh(/|$)|/\\.aws(/|$)|/\\.gnupg(/|$)|/\\.docker(/|$)|/\\.kube(/|$)", 'i');
+const CLOSED = 'Files that hold passwords or keys are closed.';
+const UNCHECKED = 'The tool call could not be checked.';
+// Grok 2 reports its Glob tool as list_dir with a pattern.
+const PATH_FIELDS = { read_file: 'target_file', list_dir: 'target_directory', glob: 'target_directory', grep: 'path' };
 
-[0235e346] function problem(call) {
+[fda49d93] /** Grok looks for a pattern only below its folder. One that leads out of it or names a closed file is refused all the same. */
+function patternProblem(pattern) {
+  if (typeof pattern !== 'string') return UNCHECKED;
+  const plain = pattern.replace(/[*?[\]\\]/g, '');
+  if (/^[{ ]*[/~]/.test(pattern) || plain.split(/[/{},]/).includes('..')) {
+    return 'Give a pattern for what is inside the folder, such as **/*.md.';
+  }
+  return [pattern, ...plain.split(/[{},]/)].some((part) => SECRET.test('/' + part)) ? CLOSED : null;
+}
+
+[80812f36] function problem(call) {
   if (call.toolName === 'web_search') {
     return process.env.AI_COLLAB_WEB === '1' ? null : 'Web search is off in this conversation.';
   }
@@ -354,27 +367,30 @@ const PATH_FIELDS = { read_file: 'target_file', list_dir: 'target_directory', gr
   if (call.toolInputTruncated !== false || typeof target !== 'string' || !path.isAbsolute(target)) {
     return 'Give the full path of something inside ' + folder + '.';
   }
-  let root;
-  let real;
+  // Grok 1 follows a link before a '..' that comes after it, Grok 2 does not. Both places have to be open.
+  const folded = path.resolve(target);
+  let names;
   try {
-    root = fs.realpathSync.native(folder);
-    real = fs.realpathSync.native(target);
+    const root = fs.realpathSync.native(folder);
+    names = [target, folded].map((file) => path.relative(root, fs.realpathSync.native(file)));
   } catch {
     return 'There is nothing at that path.';
   }
-  const inside = path.relative(root, real);
-  if (inside === '..' || inside.startsWith('..' + path.sep) || path.isAbsolute(inside)) {
+  names.push(path.relative(folder, folded));
+  if (names.some((name) => name === '..' || name.startsWith('..' + path.sep) || path.isAbsolute(name))) {
     return 'Only files inside ' + folder + ' can be used.';
   }
-  const names = [inside, path.relative(folder, path.resolve(target))];
-  return names.some((name) => SECRET.test('/' + name)) ? 'Files that hold passwords or keys are closed.' : null;
+  if (names.some((name) => SECRET.test('/' + name))) return CLOSED;
+  if (call.toolName === 'read_file' || call.toolName === 'grep') return null;
+  const patterns = [call.toolInput.pattern, call.toolInput.glob_pattern].filter((pattern) => pattern !== undefined);
+  return patterns.map(patternProblem).find((reason) => reason !== null) ?? null;
 }
 
-[09d8d08c] let reason;
+[5adaec66] let reason;
 try {
   reason = problem(JSON.parse(fs.readFileSync(0, 'utf8')));
 } catch {
-  reason = 'The tool call could not be checked.';
+  reason = UNCHECKED;
 }
 process.stdout.write(JSON.stringify(reason ? { decision: 'deny', reason } : { decision: 'allow' }));
 
@@ -802,7 +818,7 @@ Everything in euros.
 
 [e23adbce]
 
-[02cbe3ec] 
+[e7ce53db] 
 ### grok
 in <root>/sandbox
 > -p
@@ -817,9 +833,9 @@ in <root>/sandbox
 > --disallowed-tools
 > todo_write,search_tool,use_tool
 > --deny
-> Read(<root>/shop?*)
+> Read(<root>/shop[!/]*)
 > --deny
-> Read(<root>/shop?*/**)
+> Read(<root>/shop[!/]*/**)
 > --disable-web-search
 > --no-alt-screen
 > --no-auto-update
@@ -847,6 +863,7 @@ $ GROK_FOLDER_TRUST=0
 $ GROK_HOME=<root>/app/data/grok-home/access
 $ GROK_MEMORY=0
 $ GROK_SESSION_RECAP=0
+$ GROK_SHARED_DAEMON=0
 $ GROK_SUBAGENTS=0
 $ GROK_TITLE_REFRESH=0
 $ GROK_TURN_SUMMARY=0
@@ -887,7 +904,7 @@ Everything in euros.
 
 [49505f9d]
 
-[c7942e23] ### grok
+[168759cf] ### grok
 in <root>/sandbox
 > -p
 > --model
@@ -901,9 +918,9 @@ in <root>/sandbox
 > --disallowed-tools
 > todo_write,search_tool,use_tool
 > --deny
-> Read(<root>/shop?*)
+> Read(<root>/shop[!/]*)
 > --deny
-> Read(<root>/shop?*/**)
+> Read(<root>/shop[!/]*/**)
 > --disable-web-search
 > --no-alt-screen
 > --no-auto-update
@@ -931,6 +948,7 @@ $ GROK_FOLDER_TRUST=0
 $ GROK_HOME=<root>/app/data/grok-home/access
 $ GROK_MEMORY=0
 $ GROK_SESSION_RECAP=0
+$ GROK_SHARED_DAEMON=0
 $ GROK_SUBAGENTS=0
 $ GROK_TITLE_REFRESH=0
 $ GROK_TURN_SUMMARY=0
@@ -960,7 +978,7 @@ Everything in euros.
 
 [49505f9d]
 
-[c7942e23]
+[168759cf]
 
 [57d9a388]
 
