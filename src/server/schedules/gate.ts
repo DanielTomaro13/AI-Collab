@@ -139,8 +139,7 @@ export class StartGate {
 
   /** Whether a run that nobody answered ended because of the connection. */
   async lostConnection(agent: ProviderId): Promise<boolean> {
-    // Of the linked ones only own computers do tasks, and they are reached without the internet.
-    if (!isBuiltIn(agent) || !this.usesInternet(agent)) return false;
+    if (!this.usesInternet(agent)) return false;
     return this.world.isOffline() || !(await this.world.canFind(HOST_OF[agent]));
   }
 
@@ -166,8 +165,9 @@ export class StartGate {
     return !project || projectPathProblem(project.path, config) !== null;
   }
 
-  private usesInternet(agent: ProviderId): boolean {
-    return this.deps.adapters.getConfiguredTransport(agent) !== 'mock';
+  /** Of the linked AIs only own computers do tasks, and they are reached without it. */
+  private usesInternet(agent: ProviderId): agent is BuiltInId {
+    return isBuiltIn(agent) && this.deps.adapters.getConfiguredTransport(agent) !== 'mock';
   }
 
   /** Whoever waits for the connection goes on when somebody can really be reached. */
