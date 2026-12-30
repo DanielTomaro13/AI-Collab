@@ -284,6 +284,7 @@ function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions, c
     desk.jobs.get(c.req.param('job'))?.stop();
     return desk.go(c, `/wait/${c.req.param('job')}`);
   });
+  app.get('/shown/:id', (c) => desk.showAgain(c, c.req.param('id')));
   app.post('/close', (c) => close(c, 'What you chose counts from now on.'));
   return app;
 }
@@ -295,7 +296,7 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
   const close: Close = (c, why) => {
     // After the answer has left.
     setTimeout(o.end, 200);
-    return desk.show(c, saySheet('This page is closed', `${why} To open the page again, run “npm run connections” in the Terminal.`));
+    return c.html(sheet(saySheet('This page is closed', `${why} To open the page again, run “npm run connections” in the Terminal.`)));
   };
 
   app.use(async (c, next) => {

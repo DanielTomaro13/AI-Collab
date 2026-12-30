@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { keysOf } from '../src/server/connections/keys.js';
 import { openMacPage } from '../src/server/connections/mac-page.js';
+import { TOOL_LIMITS } from '../src/shared/connections.js';
 import { Widen } from '../src/server/connections/store-widen.js';
 import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
 import { openMac, send, Visitor, type MacWorld } from './mac-page-visitor.js';
@@ -112,6 +113,24 @@ describe('the address of the page', () => {
     expect((await send(mac.page.once)).status).toBe(404);
   });
 
+  it('can be gone back to everywhere, because no page is only the answer to a form', async () => {
+    const at = await connectTo();
+    const create = only().tools[2]!;
+    for (const [button, typed, title] of [
+      ['Go on', { [`rule.${create.digest}`]: 'free' }, 'Let “Create page” run without asking?'],
+      ['It asks first', {}, 'Who may use Notes?'],
+    ] as [string, Record<string, string>, string][]) {
+      await at.press(button, typed);
+      expect(at.title).toBe(title);
+      expect((await at.open(at.at)).title).toBe(title);
+    }
+    await at.open(`${mac.page.url}new/address`);
+    await at.press('Connect', { address: 'http://notes.example.com/mcp' });
+    await at.open(at.at);
+    expect([at.title, at.note]).toEqual(['Another address', 'The address has to begin with https://.']);
+    expect((await at.open(`${mac.page.url}shown/none`)).title).toBe('Connections');
+  });
+
   it('says so when the port is taken', async () => {
     await expect(openMacPage({ config: mac.config, db: mac.db, port: Number(new URL(mac.page.url).port) })).rejects.toThrow(/Another program uses port \d+/);
   });
@@ -132,6 +151,7 @@ describe('connecting an address', () => {
     const at = await connectTo({ tools: notebook() });
     expect(at.title).toBe('Notes has 3 tools');
     expect(at.text).toContain('Every tool asks you first, until you say otherwise here.');
+    expect(at.text).not.toContain('are kept');
     expect(only()).toMatchObject({ isOn: false, agents: [], problem: { kind: 'not_finished' }, target: { url: service!.url, atHome: true } });
     expect(only().tools.map(({ rule }) => rule)).toEqual(['off', 'off', 'off']);
 
@@ -177,6 +197,12 @@ describe('connecting an address', () => {
     // It is as the owner wanted it, so nobody asks a second time.
     await at.open(`${mac.page.url}c/${only().id}/tools`);
     expect((await at.press('Go on')).title).toBe('Who may use Notes?');
+  });
+
+  it('says so where a service has more tools than the app keeps', async () => {
+    const at = await connectTo({ tools: Array.from({ length: TOOL_LIMITS.tools + 1 }, (_, i) => ({ name: `tool_${i}` })) });
+    expect(at.title).toBe('Notes has 300 tools');
+    expect(at.text).toContain('No more than 300 tools are kept. If Notes has others, they are not here.');
   });
 
   it('takes the word of the owner for what a tool does', async () => {

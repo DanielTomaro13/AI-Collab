@@ -263,6 +263,7 @@ export function toolsSheet(base: string, connection: Connection, { isFirst, star
 <div class="head">${isFirst ? step(2) : ''}<h1>${name} has ${count(there.length, 'tool')}</h1>
 <p>${isFirst ? 'Every tool asks you first, until you say otherwise here.' : 'What agents may do with it, and what always asks you first.'}</p></div>
 ${noteBox(note)}
+${tools.length >= TOOL_LIMITS.tools ? html`<p class="note">No more than ${TOOL_LIMITS.tools} tools are kept. If ${name} has others, they are not here.</p>` : ''}
 ${there.length === 0 ? html`<p class="note">There is nothing here that agents could use.</p>` : ''}
 ${isFirst && usable.length > TOOL_LIMITS.hintAt ? html`<div class="note"><p>These are many. Agents choose better with fewer, and every answer uses less of your plan.</p>
 <p class="btns"><a class="btn" href="${base}/c/${id}/tools?all=off">Begin with all off</a><a class="btn" href="${base}/c/${id}/tools">All ask first</a></p></div>` : ''}

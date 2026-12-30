@@ -10,6 +10,8 @@ import { ConnectionStore } from './store.js';
 import { ServiceError, type ConnectionKeys, type ConnectionRecord, type NewConnection } from './types.js';
 
 const KEPT_NOTES = 100;
+const KEPT_SHEETS = 50;
+type ShowStatus = 200 | 400 | 404 | 422;
 
 export const STOPPED = 'It was stopped.';
 
@@ -53,6 +55,7 @@ export class Desk {
   readonly keys: ConnectionKeyFiles;
   readonly jobs = new Jobs((error) => ({ to: this.pathWith('/', { words: wordsOf(error) }) }));
   private readonly notes = new Map<string, Note>();
+  private readonly sheets = new Map<string, { page: Sheet; status: ShowStatus }>();
   private counted = 0;
 
   constructor(
@@ -65,16 +68,28 @@ export class Desk {
     this.keys = keysOf(config.dataDir);
   }
 
-  show(c: Context, page: Sheet, status: 200 | 400 | 404 | 422 = 200): Response | Promise<Response> {
-    return c.html(sheet(page), status);
+  show(c: Context, page: Sheet, status: ShowStatus = 200): Response | Promise<Response> {
+    if (c.req.method === 'GET') return c.html(sheet(page), status);
+    // A browser cannot go back to the answer of a form, so what is shown there has an address of its own.
+    const id = this.keep(this.sheets, { page, status }, KEPT_SHEETS);
+    return this.go(c, `/shown/${id}`);
+  }
+
+  showAgain(c: Context, id: string): Response | Promise<Response> {
+    const kept = this.sheets.get(id);
+    return kept ? this.show(c, kept.page, kept.status) : this.go(c, '/');
+  }
+
+  private keep<T>(all: Map<string, T>, one: T, most: number): string {
+    const id = String((this.counted += 1));
+    all.set(id, one);
+    if (all.size > most) all.delete(all.keys().next().value!);
+    return id;
   }
 
   /** The address holds only the number of the note, so nobody can write words for the page into a link. */
   pathWith(to: string, note: Note): string {
-    const id = String((this.counted += 1));
-    this.notes.set(id, note);
-    if (this.notes.size > KEPT_NOTES) this.notes.delete(this.notes.keys().next().value!);
-    return `${to}?note=${id}`;
+    return `${to}?note=${this.keep(this.notes, note, KEPT_NOTES)}`;
   }
 
   noteOf(c: Context): Note | null {
