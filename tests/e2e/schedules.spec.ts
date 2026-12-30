@@ -33,7 +33,11 @@ async function setUp(page: Page, name = 'Morning briefing'): Promise<void> {
 }
 
 const setPermission = (page: Page, permission: NotificationPermission) =>
-  page.addInitScript((value) => Object.defineProperty(Notification, 'permission', { get: () => value }), permission);
+  page.addInitScript((value) => {
+    // Safari's engine has no part of its own for messages in these tests. Whoever was not asked yet has to have one.
+    if (value === 'default' && !('PushManager' in window)) Object.assign(window, { PushManager: class {} });
+    Object.defineProperty(Notification, 'permission', { get: () => value });
+  }, permission);
 
 /** Everything that can be tapped is large enough, and nothing goes past the side. */
 async function expectFits(page: Page, part: Locator): Promise<void> {
