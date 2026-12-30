@@ -78,6 +78,7 @@ import { plainName } from '../connections/results.js';
 import { NO_CONNECTIONS, type Connections, type TurnGateway } from '../connections/types.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
+import { withoutZero } from '../adapters/reply-checks.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import { withoutAutoApi } from '../adapters/without-auto-api.js';
 import { attachmentInfo, picturesAmong } from '../attachments.js';
@@ -6440,7 +6441,7 @@ export class OrchestrationEngine {
             const request: AdapterTurnRequest = { ...hookRes.context.request, ...(tools ? { gateway: tools } : {}) };
             // What a hook has written cannot be built again.
             if (request.prompt !== baseRequest.prompt || request.systemPrompt !== systemPrompt) delete request.shorter;
-            for await (const ev of this.adapters.streamTurn({
+            for await (const told of this.adapters.streamTurn({
               request,
               messageId: opts.message.id,
               forceApiFallback: overApi,
@@ -6457,6 +6458,7 @@ export class OrchestrationEngine {
                 return !outOfDate;
               },
             })) {
+              const ev = withoutZero(told);
               bill.add(ev);
               if (ev.type === 'usage') spendSoFar?.add(bill.paidUsd);
               if (ev.type === 'init') {
@@ -8700,7 +8702,8 @@ export class OrchestrationEngine {
     let overApi = false;
     let outputTokens = 0;
     const neverPaid = Boolean(routeDecision?.insteadOf || readExtras(this.repo.getRun(request.runId))?.neverPaid);
-    for await (const ev of this.adapters.streamTurn({ request, neverPaid, noAutoApi })) {
+    for await (const told of this.adapters.streamTurn({ request, neverPaid, noAutoApi })) {
+      const ev = withoutZero(told);
       bill.add(ev);
       if (ev.type === 'init') {
         overApi = ev.transport === 'api';
