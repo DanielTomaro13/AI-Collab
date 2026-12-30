@@ -1026,6 +1026,14 @@ export function selectDefaultAgentsFromHealth(providers: ProviderHealth[]): Prov
 const saysNotReady = (agent: ProviderId, message: string): boolean =>
   NOT_READY_REASONS.some((why) => message.startsWith(describeNotReady({ agent, why })));
 
+/** What the app says of a linked AI itself, where the headline and the hint say the same. */
+const SAID_ALREADY = /^(?:.+ (?:did not accept the key\. Enter a new one|wants a key\. Enter it) on your Mac: npm run ais\.?|There is no credit left at .+?\. Top it up there\.)\s*/;
+
+function onlyNew(detail: string, headline: string): string | null {
+  const rest = detail.startsWith(headline) ? detail.slice(headline.length) : detail.replace(SAID_ALREADY, '');
+  return rest.trim() || null;
+}
+
 /** What an agent's program said about a failure. The app's own words are in the headline and the hint already. */
 export function failureDetail(
   message: Pick<MessageRecord, 'agentId' | 'errorCode' | 'errorDetail'>,
@@ -1033,7 +1041,9 @@ export function failureDetail(
   const detail = plainDetail(message.errorDetail);
   if (!detail || message.errorCode === 'CIRCUIT_OPEN') return null;
   if (message.errorCode === 'ACCESS_LOWERED' && detail.includes(' was stopped, because ')) return null;
-  return message.agentId && saysNotReady(message.agentId, detail) ? null : detail;
+  if (!message.agentId) return detail;
+  if (saysNotReady(message.agentId, detail)) return null;
+  return isBuiltIn(message.agentId) ? detail : onlyNew(detail, describeFailure(message.errorCode, agentName(message.agentId), true));
 }
 
 /** What went wrong, in a sentence for people. The details follow it. */

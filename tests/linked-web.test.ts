@@ -10,6 +10,7 @@ import type { UsageOverview } from '../src/shared/usage.js';
 import type { Who } from '../src/shared/workflows.js';
 import { PROVIDER_IDS, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
 import { agentName, setLinkedNames } from '../src/shared/wording.js';
+import { wordsFor, type Reason } from '../src/server/linked/problems.js';
 import { viewOf } from '../src/server/linked/view.js';
 import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
 import { BeforeSending } from '../src/web/components/BeforeSending.js';
@@ -20,6 +21,7 @@ import { NEW_CONVERSATION, describeAgentAccess } from '../src/web/lib/access.js'
 import {
   countTeam,
   describeFailure,
+  failureDetail,
   getProviderChipBadge,
   listAvailableAgents,
   listByItself,
@@ -523,6 +525,41 @@ describe('an answer', () => {
     expect(describeFailure('CONTEXT_BUDGET_EXCEEDED', 'Study', true)).toBe('This is too long for Study.');
     const hint = hintFor({ errorCode: 'API_AUTH_INVALID', agentId: STUDY_ID } as MessageRecord);
     expect(hint).toBe('Enter a new key for Study on your Mac with `npm run ais`, then tap Retry.');
+  });
+
+  it('nothing stands there twice', () => {
+    mac(views([CLOUD]));
+    const card = (reason: Reason, choice = 'other'): (string | null)[] => {
+      const ai = { ...linkedAi(CLOUD), choice };
+      const { code, message } = wordsFor({ reason, words: 'Try later' }, ai, { model: 'big:70b', room: 16_384, hasKey: true });
+      const failed = { agentId: CLOUD_ID, errorCode: code, errorDetail: message } as MessageRecord;
+      return [describeFailure(code, 'Cloud Example', true), failureDetail(failed), hintFor(failed)];
+    };
+    expect(card('key')).toEqual([
+      'The API key for Cloud Example is missing or was refused.',
+      null,
+      'Enter a new key for Cloud Example on your Mac with `npm run ais`, then tap Retry.',
+    ]);
+    expect(card('key', 'qwen')[1]).toBe('A key works only in its own region.');
+    expect(card('no-credit')).toEqual([
+      'Cloud Example has no credit left.',
+      'Cloud Example says: “Try later”',
+      'Top up your account with Cloud Example, or ask another agent.',
+    ]);
+    expect(card('too-long')).toEqual([
+      'This is too long for Cloud Example.',
+      'It takes in about 18 pages at once.',
+      'Shorten the message, start a new conversation, or ask another agent.',
+    ]);
+    expect(card('other')[1]).toBe('Cloud Example says: “Try later”');
+    expect(card('content')).toEqual([
+      'Cloud Example stopped without an answer.',
+      'Cloud Example refused to answer this. Cloud Example says: “Try later”',
+      'Tap Retry or reword the message.',
+    ]);
+    expect(card('form')[2]).toBe('If the message is very long, shorten it or start a new conversation.');
+    expect(card('pause')[2]).toBe('Wait a moment, then tap Retry, or ask another agent.');
+    expect(card('no-memory')[1]).toBe('There is not enough memory for this model. Choose a smaller one, or fewer pages.');
   });
 });
 
