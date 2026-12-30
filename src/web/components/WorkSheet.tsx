@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeSet } from '../../shared/changes.js';
-import { isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
+import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName } from '../../shared/wording.js';
 import type {
@@ -145,7 +145,7 @@ function WorkScreen({
     const before = data.shares;
     patch({ shares: { ...before, [provider]: share } });
     try {
-      patch({ shares: await api.setWorkShare(provider, share) });
+      patch({ shares: { ...before, ...(await api.setWorkShare(provider, share)) } });
     } catch {
       patch({ shares: before });
       onToast('Could not save that. Try again.');
@@ -182,8 +182,7 @@ function WorkScreen({
         onChangePeriod={onChangePeriod}
       />
       <ShareTheWork
-        // For linked AIs only once the Mac keeps a wish for them.
-        agents={available.filter((id) => isBuiltIn(id) || data.shares[id] !== undefined)}
+        agents={available}
         shares={data.shares}
         usage={usage}
         money={moneyOf}

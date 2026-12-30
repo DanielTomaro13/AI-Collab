@@ -33,7 +33,7 @@ import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-tea
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
-import type { ActiveStep, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
+import type { ActiveStep, AgentWork, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 import type { ConversationExtras } from './conversation-extras.js';
 import { readProviders } from './linked.js';
 
@@ -321,12 +321,16 @@ const toUsageOverview = ({ providers = [], linked = [] }: Partial<UsageOverview>
 
 const STEP_STATES: ActiveStep['state'][] = ['working', 'queued', 'waiting'];
 
-function toWorkloadOverview({ linked = [], ...overview }: WorkloadOverview): WorkloadOverview {
+/** Linked AIs bring along how much they should do. */
+type WorkloadAnswer = Omit<WorkloadOverview, 'linked'> & { linked?: Array<AgentWork & { share?: WorkShare }> };
+
+function toWorkloadOverview({ linked = [], ...overview }: WorkloadAnswer): WorkloadOverview {
   const inTurn = (steps: ActiveStep[]) =>
     steps.sort((a, b) => STEP_STATES.indexOf(a.state) - STEP_STATES.indexOf(b.state));
   return {
     ...overview,
     agents: [...overview.agents, ...linked],
+    shares: { ...overview.shares, ...Object.fromEntries(linked.map(({ agentId, share = 'normal' }) => [agentId, share])) },
     now: overview.now.map(({ linkedSteps, ...run }) =>
       linkedSteps ? { ...run, steps: inTurn([...run.steps, ...linkedSteps]) } : run
     ),
@@ -394,7 +398,7 @@ export const api = {
   async getWorkload(scope: { days: WorkloadDays } | { threadId: string }): Promise<WorkloadOverview> {
     const query =
       'days' in scope ? `days=${scope.days}` : `threadId=${encodeURIComponent(scope.threadId)}`;
-    return toWorkloadOverview(await apiFetch<WorkloadOverview>(`/api/workload?${query}`));
+    return toWorkloadOverview(await apiFetch<WorkloadAnswer>(`/api/workload?${query}`));
   },
 
   async setWorkShare(provider: ProviderId, share: WorkShare): Promise<WorkloadOverview['shares']> {

@@ -35,6 +35,7 @@ import {
   joinNames,
   type TeamAgentLiveStatus,
 } from './format.js';
+import { STAGE_WORDS, type AnswerNotes } from './linked.js';
 import { countWords, visibleText } from './readable.js';
 import { describeJob } from './saved-teams.js';
 import { buildTeamSections } from './team.js';
@@ -504,7 +505,7 @@ const STATUS_OF_STEP: Record<WorkStep['state'], TeamAgentLiveStatus> = {
 export function describeRows(
   run: RunRecord,
   steps: readonly WorkStep[],
-  opts: { live: boolean; now: number },
+  opts: { live: boolean; now: number; notes?: AnswerNotes },
 ): WorkRow[] {
   const through = steps.filter((s) => s.state === 'done' || goesOn(s)).length;
   const planned =
@@ -522,11 +523,12 @@ export function describeRows(
     if (ongoing) {
       const row = { ...base, status: STATUS_OF_STEP[ongoing.state], text: describeDoing(ongoing, run.mode) };
       if (ongoing.state === 'queued') return row;
+      const stage = opts.notes?.[ongoing.id]?.stage;
       return {
         ...row,
         detail:
           describeLatestActivity(ongoing.message) ??
-          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : 'Thinking'),
+          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : stage ? STAGE_WORDS[stage] : 'Thinking'),
         time: formatClock(endOf(ongoing, opts.now) - ongoing.start),
       };
     }
