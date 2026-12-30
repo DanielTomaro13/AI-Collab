@@ -10,7 +10,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
-import { callDigest } from './digest.js';
+import { callDigest, canonicalJson } from './digest.js';
 import { compareTools } from './tools.js';
 import type {
   CallPatch,
@@ -369,17 +369,20 @@ export class ConnectionStore {
   /**
    * The same change, as far as it stands in the way of this step. A scheduled task makes it anew each time it comes, so
    * for its steps only that one time counts, with every try of it. Where nobody knows whether it was made, it counts at
-   * each time, until the owner has looked.
+   * each time, until the owner has looked, also when the service describes the tool in other words by then.
    */
-  sameChangeBefore({ threadId, runId, digest }: Pick<CallRow, 'threadId' | 'runId' | 'digest'>): CallRow | undefined {
+  sameChangeBefore(step: Pick<CallRow, 'threadId' | 'runId' | 'connectionId' | 'tool' | 'argsJson' | 'digest'>): CallRow | undefined {
+    const { threadId, runId, connectionId, tool, digest } = step;
     const time = this.timeOf(runId);
     if (!time) return this.sameChange(threadId, digest);
+    const valuesOf = ({ argsJson }: Pick<CallRow, 'argsJson'>): string => canonicalJson(parse(argsJson));
+    const values = valuesOf(step);
     return this.calls(
-      `digest = ? AND ${CHANGED} AND CASE state
-         WHEN 'done' THEN ${ofRun(`${TASK} = ? AND ${DUE} = ?`)}
+      `connection_id = ? AND tool = ? AND ${CHANGED} AND CASE state
+         WHEN 'done' THEN digest = ? AND ${ofRun(`${TASK} = ? AND ${DUE} = ?`)}
          ELSE cleared_at IS NULL AND (thread_id = ? OR ${ofRun(`${TASK} = ?`)}) END`,
-      digest, time.id, time.dueAt, threadId, time.id,
-    ).at(-1);
+      connectionId, tool, digest, time.id, time.dueAt, threadId, time.id,
+    ).findLast((call) => call.digest === digest || valuesOf(call) === values);
   }
 
   /** Which time of a scheduled task a run is for. */

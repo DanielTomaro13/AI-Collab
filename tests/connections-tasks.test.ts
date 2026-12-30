@@ -383,6 +383,23 @@ describe('a task that runs while nobody is there', () => {
     expect(t.service.calls).toHaveLength(length + 1);
   });
 
+  it('does not make it again either after the service has described the tool in other words, and the owner agreed to that', async () => {
+    const w = await taskThat(WRITE, ALL_FREE);
+    t.service.habit = 'drops';
+    await w.runs('ready');
+    t.service.habit = null;
+    const { length } = t.service.calls;
+    const description = 'Does the same as before.';
+    for (const tool of t.service.tools) tool.description = description;
+    t.store.takeNews(w.id, { tools: RAW.map((tool) => ({ ...tool, description })), unusable: [] });
+    const { tools, updatedAt } = t.store.get(w.id)!;
+    t.widen.saveTools(w.id, tools.map(({ name, digest }) => ({ name, digest, rule: 'free' as const })), updatedAt);
+    const switchedOn = await w.switchOn({ ...w.save([w.id], { question: `${WRITE} [[tool notes_create_page {"title":"Other"}]]` }), basedOn: (await w.view()).updatedAt });
+    expect(switchedOn.status).toBe(200);
+    expect((await w.runs('ready')).history[0]).toMatchObject({ leftOut: 1 });
+    expect(t.service.calls.slice(length)).toMatchObject([{ args: { title: 'Other' } }]);
+  });
+
   it('is not told of what another time has done, and of what another try of this time has', async () => {
     const w = await taskThat('Write it down', ALL_FREE);
     t.h.fail = () => t.calls.length === 2;
