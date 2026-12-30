@@ -8,6 +8,7 @@ import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
 import { LibraryChoiceSchema, MessageSkillsSchema, viewChosen } from '../../shared/library.js';
+import { runForDevices } from '../../shared/run-extras.js';
 import { ThreadTeamSchema } from '../../shared/saved-teams.js';
 import { isTextFile, MessageAttachmentsSchema, TEXT_FILE_MIME } from '../../shared/text-files.js';
 import {
@@ -51,6 +52,7 @@ import {
   evaluateRequestAuth,
   generateOpaqueToken,
   getRemoteAddress,
+  readSessionCookie,
   requireAuth,
   requireAutomationToken,
   resolvePublicBaseUrl,
@@ -660,6 +662,12 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       expiresAt,
     });
 
+    // A device whose time was up still has its old cookie. One that was signed out is never taken for the same.
+    const oldCookie = readSessionCookie(c, config);
+    const before = oldCookie ? repo.getSessionByTokenHash(sha256Hex(oldCookie)) : undefined;
+    if (before && before.revokedAt === null && before.tailscaleLogin === session.tailscaleLogin) {
+      schedules.signedInAgain(before.id, { sessionId: session.id, label: session.deviceLabel });
+    }
     setSessionCookie(c, rawSessionToken, config);
 
     logger.info('device_paired', {
@@ -1030,7 +1038,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     }
 
     // All of them: a message whose run is missing loses its place in the conversation.
-    const runs = repo.listRuns(id, -1);
+    const runs = repo.listRuns(id, -1).map(runForDevices);
     const rounds = repo.listRoundsByThread(id);
     const messages = repo.listMessages(id);
     const workItems = repo.listWorkItemsByThread(id);
@@ -1330,7 +1338,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     return c.json(
       {
-        run: result.run,
+        run: runForDevices(result.run),
         promptMessage: result.userMessage,
         userMessage: result.userMessage,
         deduplicated: result.deduplicated,

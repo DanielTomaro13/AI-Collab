@@ -22,6 +22,8 @@ export interface LibrarySection {
   title: string;
   /** When all of them are of one kind. */
   kind?: LibraryKind;
+  /** What the hint says that all of them wish for. */
+  wish?: Wish;
   hint?: string;
   entries: LibraryEntry[];
 }
@@ -45,6 +47,7 @@ export function sectionsOf(entries: readonly LibraryEntry[]): LibrarySection[] {
     { title: 'Scheduled tasks: they come by themselves', kind: 'schedule' as const, entries: ofKind('schedule') },
     {
       title: 'For code projects',
+      wish: 'folder' as const,
       hint: 'They work best with a project folder.',
       entries: ours
         .filter(({ item }) => item.group === 'code')
@@ -134,14 +137,18 @@ export function describeWay(steps: readonly WorkflowStep[], cast: Cast): string 
   return [way, describeAmount(steps, cast)].filter(Boolean).join(' · ');
 }
 
-/** The small line of a row: what it is, how much it uses, and what it wishes for. */
-export function describeRow({ item }: LibraryEntry, ready: readonly ProviderId[]): string {
-  const { kind, steps, minAgents = 1 } = item;
+/** The small line of a row: what it is, how much it uses, and what it wishes for, unless it stands above the list. */
+export function describeRow(
+  { item }: LibraryEntry,
+  ready: readonly ProviderId[],
+  above: Pick<LibrarySection, 'kind' | 'wish'> = {},
+): string {
+  const { kind, steps, needs, helps, minAgents = 1 } = item;
   return [
-    KIND_NAMES[kind],
+    kind === above.kind ? '' : KIND_NAMES[kind],
     steps ? likeQuestions(countQuestions(steps, ready.length)) : '',
     minAgents > Math.max(ready.length, 1) ? `Needs ${minAgents} agents` : '',
-    describeWishes(item),
+    describeWishes({ needs, helps: helps.filter((wish) => wish !== above.wish) }),
   ]
     .filter(Boolean)
     .join(' · ');

@@ -56,3 +56,15 @@ export interface RunExtras {
 
 export const readExtras = (run: Pick<RunRecord, 'configSnapshot'> | null | undefined): RunExtras | undefined =>
   run?.configSnapshot?.extras as RunExtras | undefined;
+
+/**
+ * A run as the devices get it. They show names only: the words themselves, which can be long and are
+ * the same in every run, and the list of what was read stay on the Mac.
+ */
+export function runForDevices(run: RunRecord): RunRecord {
+  const extras = readExtras(run);
+  if (!extras?.texts && !extras?.reads) return run;
+  const { reads: _reads, texts, ...rest } = extras;
+  const names = texts?.map((text) => ({ ...text, text: '' }));
+  return { ...run, configSnapshot: { ...run.configSnapshot, extras: { ...rest, ...(names ? { texts: names } : {}) } } };
+}

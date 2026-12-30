@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduledTask } from '../src/shared/schedules.js';
+import type { WorkflowStep } from '../src/shared/workflows.js';
 import { ScheduleStore } from '../src/server/schedules/store.js';
 import { BRIEFING, DAY, FakeMac, LESSON, MINUTE, PHONE } from './schedule-harness.js';
 
@@ -80,12 +81,31 @@ describe('a task that the owner sets up', () => {
     expect(mac.plans[0]!.plan.ceiling.claude).toEqual({ web: true, files: false, changes: false });
   });
 
+  it('can be called off while it waits, also when it is meant for once', async () => {
+    const mac = new FakeMac();
+    const id = mac.add({ ...LESSON, rule: { every: 'once', date: '2027-01-04', at: '08:00' } });
+    mac.isOffline = true;
+    await mac.until('2027-01-04 08:10');
+    const { task, state, updatedAt } = mac.view(id);
+    expect(state).toBe('on');
+    mac.scheduler.save(id, { task, on: false, basedOn: updatedAt }, PHONE);
+    mac.isOffline = false;
+    await mac.pass(5 * MINUTE);
+    expect(mac.plans).toEqual([]);
+    expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'paused_by_you' });
+    expect(mac.timers).toBe(0);
+  });
+
   it('says in words what it cannot do', () => {
     const mac = new FakeMac();
     const save = (task: Partial<ScheduledTask>, id = 'task-new') => () =>
       mac.scheduler.save(id, { task: { ...LESSON, ...task }, on: true, ceiling: WEB }, PHONE);
     expect(save({ rule: { every: 'once', date: '2027-01-01', at: '08:00' } })).toThrow('This time is over. Choose another one.');
     expect(save({ question: 'x'.repeat(4_001) })).toThrow('This text is too long. 4,000 characters are possible.');
+    const step: WorkflowStep = { title: 'Write', agents: 1, who: 'any', reads: 'conversation', text: 'Write it.' };
+    expect(save({ steps: [step, { ...step, who: { same: 2 } }] })).toThrow('A step can only read steps before it.');
+    expect(save({ steps: Array.from({ length: 6 }, () => ({ ...step, agents: 4 })) })).toThrow(/A workflow can ask for 12 answers/);
+    expect(save({ steps: [step, { ...step, text: 'x'.repeat(5_001) }] })).toThrow('This text is too long. 5,000 characters are possible.');
     expect(save({ projectId: 'none' })).toThrow('This folder is not there any more. Choose another one.');
     expect(save({ needs: ['connection:calendar'] })).toThrow('This task needs a connection, and it is switched off now.');
     expect(save({ question: `My key is sk-ant-api03-${'a1B2'.repeat(20)}` })).toThrow();
@@ -115,6 +135,27 @@ describe('a task whose device or conversation is gone', () => {
     expect(mac.told).toEqual(['A scheduled task was paused. Tap to see why.']);
   });
 
+  it('does not go on in the middle either', async () => {
+    const mac = new FakeMac();
+    session(mac, 'tablet');
+    session(mac, 'phone');
+    mac.reply = () => ({ takes: 30 * MINUTE });
+    mac.scheduler.save('task-tablet', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'tablet', label: 'Tablet' });
+    await mac.scheduler.doNow('task-tablet', { id: 'tap-phone' }, { sessionId: 'phone', label: 'Phone' });
+    // This time belongs to the phone, so it stays when only the task is paused.
+    mac.repo.revokeSession('tablet');
+    await mac.pass(MINUTE);
+    expect(mac.view('task-tablet')).toMatchObject({ state: 'paused', history: [{ state: 'running' }] });
+    mac.repo.revokeSession('phone');
+    await mac.pass(MINUTE);
+    expect(mac.workflows).toMatchObject([{ state: 'stopped' }]);
+    expect(mac.view('task-tablet')).toMatchObject({
+      state: 'paused',
+      why: 'device_signed_out',
+      history: [{ state: 'failed', why: 'device_signed_out' }],
+    });
+  });
+
   it('goes with the device that said last what should be different', async () => {
     const mac = new FakeMac();
     session(mac, 'tablet');
@@ -124,6 +165,57 @@ describe('a task whose device or conversation is gone', () => {
     mac.repo.revokeSession('tablet');
     await mac.pass(MINUTE);
     expect(mac.view('task-tablet')).toMatchObject({ state: 'on', onDevice: 'Phone' });
+  });
+
+  it('goes on when that device is connected again after its time was up, and only what paused because of that', async () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    const phone = { sessionId: 'phone', label: 'Phone' };
+    for (const id of ['stays-on', 'by-owner', 'put-away']) mac.scheduler.save(id, { task: LESSON, on: true, ceiling: WEB }, phone);
+    mac.scheduler.save('by-owner', { task: LESSON, on: false, basedOn: mac.view('by-owner').updatedAt }, phone);
+    mac.repo.updateThread(mac.view('put-away').threadId!, { archived: true });
+    await mac.sleep(30 * DAY);
+    const whys = () => ['stays-on', 'by-owner', 'put-away'].map((id) => mac.view(id).why);
+    expect(whys()).toEqual(['device_signed_out', 'paused_by_you', 'conversation_gone']);
+    expect(mac.told).toEqual(['2 of your tasks were paused. Tap to see why.']);
+
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(whys()).toEqual([null, 'paused_by_you', 'conversation_gone']);
+    expect(mac.view('stays-on')).toMatchObject({ state: 'on', nextDueAt: expect.any(Number) });
+    await mac.pass(DAY);
+    expect(mac.plans.at(-1)?.plan.task?.id).toBe('stays-on');
+    mac.repo.revokeSession('phone-again');
+    await mac.pass(MINUTE);
+    expect(whys()[0]).toBe('device_signed_out');
+  });
+
+  it('does not switch on what the owner switched off in its conversation when its device is connected again', async () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    mac.scheduler.save('task-phone', { task: BRIEFING, on: true, ceiling: WEB }, { sessionId: 'phone', label: 'Phone' });
+    const threadId = mac.view('task-phone').threadId!;
+    expect(mac.repo.getThread(threadId)?.webAccess).toBe(true);
+    mac.repo.updateThread(threadId, { webAccess: false });
+    await mac.sleep(30 * DAY);
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(mac.view('task-phone')).toMatchObject({ state: 'on', why: null });
+    expect(mac.repo.getThread(threadId)?.webAccess).toBe(false);
+  });
+
+  it('stays paused with all others when its device is connected again', async () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    mac.scheduler.save('task-phone', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'phone', label: 'Phone' });
+    await mac.sleep(31 * DAY);
+    mac.scheduler.pauseAll();
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(mac.scheduler.overview()).toMatchObject({ allPaused: true, tasks: [{ state: 'paused', why: 'paused_by_you', nextDueAt: null }] });
+    mac.scheduler.goOnWithAll();
+    await mac.pass(MINUTE);
+    expect(mac.view('task-phone')).toMatchObject({ state: 'on', nextDueAt: expect.any(Number) });
   });
 
   it('stays on when only the device that asked for one time is signed out', async () => {
@@ -197,6 +289,20 @@ describe('a task whose device or conversation is gone', () => {
     expect(mac.view(id)).toMatchObject({ state: 'off', history: [{ state: 'missed' }] });
   });
 
+  it('that was meant for once does not come to a conversation that was put away meanwhile', async () => {
+    const mac = new FakeMac();
+    const id = mac.add({ ...LESSON, rule: { every: 'once', date: '2027-01-04', at: '08:00' } });
+    mac.isOffline = true;
+    await mac.until('2027-01-04 08:10');
+    expect(mac.history(id)).toEqual(['2027-01-04 08:00 waiting offline']);
+    mac.repo.archiveThread(mac.view(id).threadId!, true);
+    mac.isOffline = false;
+    await mac.pass(5 * MINUTE);
+    expect(mac.plans).toEqual([]);
+    expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'conversation_gone' });
+    expect(mac.history(id)).toEqual(['2027-01-04 08:00 missed offline']);
+  });
+
   it.each(['archived', 'deleted'])('pauses when its conversation is %s, and gets a new one when it goes on', async (how) => {
     const mac = new FakeMac();
     const id = mac.add();
@@ -263,6 +369,8 @@ describe('what a task knows when it begins', () => {
     await mac.pass(MINUTE);
     say('Is the race on Sunday?');
     await mac.pass(MINUTE);
+    // Another agent was asked for the same.
+    say(BRIEFING.question);
     say('No football, please.');
     mac.reply = () => ({ text: 'NOTHING NEW' });
     await mac.runNext(id);
@@ -286,7 +394,11 @@ describe('what a task knows when it begins', () => {
     expect(wish({ add: 'no football' })).toEqual(['no football']);
     expect(wish({ add: 'the weather for Friday as well' })).toHaveLength(2);
     await mac.runNext(id);
-    expect(mac.plans[0]!.plan.steps[0]!.text).toContain('it counts:\n- no football\n- the weather for Friday as well');
+    const { text } = mac.plans[0]!.plan.steps[0]!;
+    expect(text).toContain('it counts:\n- no football\n- the weather for Friday as well');
+    // Every step ends with the sentence that the request counts, so the wishes have to be part of it.
+    expect(text).toContain('These wishes are the newest part of the request.');
+    expect(text).toContain('than the text above or than the request itself');
     expect(wish({ remove: 'no football' })).toEqual(['the weather for Friday as well']);
     // Another device may have taken it back already. Then no other one goes in its place.
     expect(wish({ remove: 'no football' })).toEqual(['the weather for Friday as well']);

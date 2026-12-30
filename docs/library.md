@@ -11,7 +11,7 @@ The library holds texts that tell an agent how to work, so that you do not have 
 
 None of them lets an agent use more than you have allowed in Settings.
 
-**In the app:** open **Library**, tap **Make your own**, and choose a kind. A name and two lines are enough. You can also open one that comes with the app and add two lines of your own, change every word, or make a copy.
+**In the app:** open **Library** (beside **New conversation**), tap **Make your own**, and choose a kind. A name and two lines are enough. You can also open one that comes with the app and add two lines of your own, change every word, or make a copy.
 
 **As a file:** what comes with the app lies in [`library/`](../library). Add a file there when you want to change what everybody gets. `npm run build` copies the folder, and the app reads it when it starts. The rest of this page describes these files. A skill has the open `SKILL.md` form, so skills written for other programs look the same.
 
@@ -109,7 +109,7 @@ Each step begins with `## ` and its name. Below it stand up to four lines, then 
 | --- | --- |
 | `agents` | How many do it, each alone: 1 to 4, or `all` (at least three answers). Without it: 1 |
 | `who` | `any`, an agent, `not Read` (somebody else than in that step), `same as Read`. Without it: `any` |
-| `sees` | Names of earlier steps whose results it reads. Without it: the conversation. Your message always comes along |
+| `sees` | Names of earlier steps whose results it reads. Your message, and what stood before it in the conversation, always come along |
 | `role` | Name of a role. Its text is put in front of this step |
 
 You read the result of the last step, so it has to say that it writes the finished thing. A workflow has at most 6 steps and 12 answers, and each answer costs one question. `min-agents` is the number of agents without which it is not worth it.
@@ -156,7 +156,7 @@ If the user wrote something below your last result, follow it. Nobody can answer
 - **Keep it short.** The app takes 4,000 characters, 3,000 for a step. What comes with it stays below 2,500.
 - **Try it against a plain question.** Many ideas do no better than one typed line, see [what was measured](library-results.md).
 
-For a file in `library/`, end it with `# Example` and a good answer, add three cases to `bench/library/` (look at a neighbour), then run:
+For a file in `library/`, give it a name that is not on this page, and end it with `# Example` and a good answer. Add three cases to `bench/library/`: an ordinary one, one where something is missing (`missing`), and one with a trap (`trap`). Look at a neighbour for the form. Then run, with the name of yours:
 
 ```bash
 npx vitest run tests/library-files.test.ts tests/bench-library.test.ts

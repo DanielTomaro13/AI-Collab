@@ -33,7 +33,11 @@ async function setUp(page: Page, name = 'Morning briefing'): Promise<void> {
 }
 
 const setPermission = (page: Page, permission: NotificationPermission) =>
-  page.addInitScript((value) => Object.defineProperty(Notification, 'permission', { get: () => value }), permission);
+  page.addInitScript((value) => {
+    // Safari's engine has no part of its own for messages in these tests. Whoever was not asked yet has to have one.
+    if (value === 'default' && !('PushManager' in window)) Object.assign(window, { PushManager: class {} });
+    Object.defineProperty(Notification, 'permission', { get: () => value });
+  }, permission);
 
 /** Everything that can be tapped is large enough, and nothing goes past the side. */
 async function expectFits(page: Page, part: Locator): Promise<void> {
@@ -98,6 +102,16 @@ test.describe('setting a task up', () => {
     await expect(toast(page, 'was not saved')).toHaveCount(0);
   });
 
+  test('asks the same after a try that was switched on with one tap', async ({ page }) => {
+    await setPermission(page, 'default');
+    await setUp(page, 'Learn a little');
+    await sheet(page).getByRole('textbox', { name: 'What do you want to learn, and what for?' }).fill('Spanish');
+    await button(sheet(page), 'Try it once').click();
+    await button(taskLine(page), 'Switch it on').click();
+    const said = toast(page, /On\. The first one comes (today|tomorrow) at 6:30.*\. Shall this device tell you\?/);
+    await expect(button(said, 'Allow notifications')).toBeVisible();
+  });
+
   test('takes any time, down to a single day', async ({ page }) => {
     await setUp(page, 'Learn a little');
     await sheet(page).getByRole('radio', { name: 'Other' }).click();
@@ -137,6 +151,17 @@ test.describe('setting a task up', () => {
   });
 });
 
+test('says that what was chosen for a message does not come along into a task', async ({ page }) => {
+  await page.goto('/');
+  await openLibrary(page);
+  await library(page).getByRole('button', { name: /^Critic/ }).click();
+  await page.getByRole('textbox', { name: 'Message prompt' }).fill('A stall at the fair every week');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await page.getByRole('button', { name: 'More for this message' }).click();
+  await page.getByRole('button', { name: 'Do this regularly…' }).click();
+  await expect(sheet(page)).toContainText('“Critic” does not come along. Write here what counts each time.');
+});
+
 test.describe('a task that is set up', () => {
   test('is tried once, switched on, told what should be different, and deleted', async ({ page }) => {
     await setPermission(page, 'granted');
@@ -149,6 +174,8 @@ test.describe('a task that is set up', () => {
     await expect(taskLine(page)).toContainText('This was a try. It is not switched on yet.');
     await button(taskLine(page), 'Switch it on').click();
     await expect(taskLine(page)).toContainText(/Every day, 6:30.* · next (today|tomorrow)/);
+    await expect(toast(page, /^On\. The first one comes (today|tomorrow) at 6:30/)).toBeVisible();
+    await expect(toast(page, 'Shall this device tell you?')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Different next time…' }).click();
     const wish = page.getByRole('textbox', { name: 'What should be different from now on?' });
@@ -255,6 +282,19 @@ test.describe('what came, and what did not', () => {
     await expect(sheet(page).getByText('Paused, because the device that switched it on was signed out.')).toBeVisible();
     await button(sheet(page), 'Close').click();
     await expect(news(page)).toBeHidden();
+  });
+
+  test('comes by itself to an empty conversation that stays open', async ({ page }) => {
+    await page.clock.install();
+    const { overview } = await fakeSchedules(page, [fakeTask({ history: [line(0)] })]);
+    await page.goto('/');
+    await button(page.locator('body'), 'Open conversations').click();
+    await button(page.locator('body'), 'New conversation').click();
+    await expect(page).toHaveURL(/\/t\//);
+    await expect(page.locator('.empty-state-logo')).toBeVisible();
+    overview.news = [fakeNews()];
+    await page.clock.runFor(20_000);
+    await expect(news(page)).toContainText(/Morning briefing · ready since .*6:53/);
   });
 
   test('can be put away', async ({ page }) => {

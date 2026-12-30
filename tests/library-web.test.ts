@@ -77,6 +77,16 @@ describe('the list', () => {
     expect(say('critic', [])).toBe('Role');
   });
 
+  it('does not say again in a row what stands above the list', () => {
+    const rows = sectionsOf(entries).map((section) => section.entries.map((one) => describeRow(one, ['claude', 'grok'], section)));
+    const [mine, forOneMessage, roles, tasks, code] = rows;
+    expect(mine).toEqual(['Role', 'Role', 'Role']);
+    expect(forOneMessage).toEqual(['Skill', 'Workflow · like 4 questions']);
+    expect(roles).toEqual(['']);
+    expect(tasks).toEqual(['Needs web search']);
+    expect(code).toEqual(['Role', 'Scheduled task']);
+  });
+
   it('says on the page of a thing what has to be there for it', () => {
     const needs = (more: Partial<LibraryItem>, kind: LibraryKind = 'role') => describeNeeds(item(kind, 'x', more));
     expect(needs({ needs: ['web', 'folder'] })).toBe('Web search and a project folder.');

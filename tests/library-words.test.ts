@@ -25,6 +25,7 @@ const SENTENCES: Record<LibraryCode, [facts: WordFacts, sentence: string]> = {
   daily_limit: [{}, 'Your scheduled tasks have used their 30 questions for one day.'],
   agent_failed: [{ agent: 'Claude' }, 'Claude did not answer, and no other agent could step in.'],
   cut_off: [{}, 'AI-Collab was stopped twice in the middle of it.'],
+  restored: [{}, 'An older backup was restored.'],
   stopped: [{}, 'You stopped it.'],
   paused_by_you: [{}, 'You paused it.'],
   not_allowed: [{ need: 'web search' }, 'This task needs web search, and it is switched off now.'],
@@ -108,6 +109,7 @@ describe('what a lock screen says', () => {
       LOCK_SCREEN.tasksReady(5),
       LOCK_SCREEN.alwaysAsleep('6:50'),
       LOCK_SCREEN.taskPaused,
+      LOCK_SCREEN.tasksPaused(4),
       LOCK_SCREEN.workflowReady,
       LOCK_SCREEN.workflowStuck,
     ]).toEqual([
@@ -118,6 +120,7 @@ describe('what a lock screen says', () => {
       'Your Mac is awake again. 5 tasks are ready.',
       'Your Mac is always asleep at 6:50. Tap to choose another time.',
       'A scheduled task was paused. Tap to see why.',
+      '4 of your tasks were paused. Tap to see why.',
       'Your workflow is ready.',
       'Your workflow stopped. Tap to go on.',
     ]);

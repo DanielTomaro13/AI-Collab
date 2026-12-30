@@ -91,7 +91,11 @@ describe('what will happen', () => {
 
   it('names what it may use, and counts every question', () => {
     const says = (more: Partial<ScheduledTask>) => sayWhatWillHappen({ ...task, ...more }, access, SUNDAY);
-    expect(says({ web: true, projectId: 'shop' })[2]).toMatch(/^It may search the web and read the files in Recipe box\. /);
+    expect(says({ web: true, projectId: 'shop' })[2]).toBe(
+      'It may search the web and read the files in Recipe box. It cannot change files, send anything or use a paid API. ' +
+        'With web search and files both on, text from files could end up in searches.',
+    );
+    expect(says({ web: false, projectId: 'shop' })[2]).toBe('It may read the files in Recipe box. It cannot change files, send anything or use a paid API.');
     expect(says({ web: false })[2]).toBe('It cannot search the web, change files, send anything or use a paid API.');
     expect(says({ web: true, connections: ['notes'] })[2]).toBe(
       'It may search the web and do in your connections what needs no yes from you. It cannot change files or use a paid API.',
@@ -258,6 +262,17 @@ describe('setting a task up', () => {
   it('takes a question of the owner as it is', () => {
     const question = 'Which of my plants need water today, and which ones can wait until the weekend?';
     expect(newTask({ question }, ZONE)).toMatchObject({ question, title: 'Which of my plants need water today…', text: '', needs: [] });
+  });
+
+  it('takes whom a question begins with as whoever does the task', () => {
+    const made = (question: string) => {
+      const { title, question: words, who } = newTask({ question }, ZONE);
+      return { title, words, who };
+    };
+    expect(made('@claude water the plants?')).toEqual({ title: 'water the plants?', words: 'water the plants?', who: ['claude'] });
+    expect(made('@ChatGPT, @grok: water them?')).toMatchObject({ words: 'water them?', who: ['codex', 'grok'] });
+    expect(made('@all water them?')).toMatchObject({ words: 'water them?', who: [] });
+    expect(made('What does @claude say?')).toMatchObject({ words: 'What does @claude say?', who: [] });
   });
 
   it('says what is still missing, and where', () => {

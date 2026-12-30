@@ -4,7 +4,7 @@ import type { LibraryEntry } from '../../../shared/library.js';
 import type { ScheduledTask, ScheduleView } from '../../../shared/schedules.js';
 import type { ProviderHealth } from '../../../shared/types.js';
 import { useSheet } from '../../lib/hooks.js';
-import { pushSupported, turnOnPush } from '../../lib/push.js';
+import { allowPush, mayAskForPush } from '../../lib/push-offer.js';
 import type { Toast } from '../../lib/use-library-entries.js';
 import { CloseIcon } from '../Icons.js';
 import { ScheduleForm } from './ScheduleForm.js';
@@ -16,6 +16,8 @@ export interface EditedSchedule {
   question?: string;
   /** The question came with pictures or files, and they do not come along. */
   hasFiles?: boolean;
+  /** What was chosen from the library for the question. It does not come along either. */
+  chosen?: string[];
   /** What was typed before the sheet was closed. */
   typed?: ScheduledTask;
 }
@@ -36,11 +38,9 @@ interface ScheduleSheetProps extends EditedSchedule {
   onToast: Toast;
 }
 
-const mayAskForPush = () => pushSupported() && Notification.permission === 'default';
-
 /** Setting up a scheduled task, and changing it. */
 export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
-  const { entry, task, question, hasFiles, onClose, onEdit, onToast } = props;
+  const { entry, task, question, hasFiles, chosen, onClose, onEdit, onToast } = props;
   const dialogRef = useSheet(open, () => document.querySelector<HTMLElement>('.mode-pill-btn'));
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   /** What was typed and not saved yet. */
@@ -59,17 +59,11 @@ export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
       onToast(`${typed.title.trim() ? `“${typed.title.trim()}”` : 'What you typed'} was not saved.`, {
         actionLabel: 'Put it back',
         durationMs: 8000,
-        onAction: () => onEdit({ entry, task, question, hasFiles, typed }),
+        onAction: () => onEdit({ entry, task, question, hasFiles, chosen, typed }),
       });
     };
     // What it was opened with stays the same until it is closed.
   }, [open]);
-
-  const allowPush = () =>
-    void turnOnPush()
-      .then((problem) => onToast(problem ?? 'Notifications are on'))
-      .catch(() => onToast('Could not turn them on. Try again in Settings.'))
-      .finally(onClose);
 
   const title = task?.task.title ?? entry?.item.title ?? 'New scheduled task';
   return (
@@ -106,7 +100,7 @@ export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
             <button type="button" className="btn-secondary" onClick={onClose}>
               Not now
             </button>
-            <button type="button" className="btn-primary" onClick={allowPush}>
+            <button type="button" className="btn-primary" onClick={() => void allowPush(onToast).finally(onClose)}>
               Allow notifications
             </button>
           </div>

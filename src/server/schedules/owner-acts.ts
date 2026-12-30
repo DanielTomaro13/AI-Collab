@@ -3,6 +3,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
 import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
 import type { ProviderId, ThreadRecord } from '../../shared/types.js';
+import { workflowProblem } from '../../shared/workflows.js';
 import { ConnectionStore } from '../connections/store.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
@@ -71,7 +72,17 @@ export class OwnerActs {
     const saved = this.store.putTask(this.touched(next, device, now));
     if (before) this.renameConversation(before, task.title);
     this.takeAway(before, task);
-    return change.on ? this.switchOn(saved, before, now, change.permit) : this.switchOff(saved, before);
+    return change.on ? this.switchOn(saved, before, now, change) : this.switchOff(saved, before);
+  }
+
+  /** The device that switched it on is there again under another session. */
+  goOnFor(id: string, device: AskingDevice): StoredTask {
+    const now = this.deps.clock.now();
+    const before = this.get(id);
+    const next = this.touched({ ...before, ...this.stateAfter(true) }, device, now);
+    if (before.state === 'on' || this.store.state().all_paused) return this.store.putTask(next);
+    this.assertRoom(before, true);
+    return this.switchOn(next, before, now, { keepsSettings: true });
   }
 
   doNow(id: string, { id: tapId, dueAt, anyway = false }: DoNow, device: AskingDevice): StoredTask {
@@ -196,11 +207,12 @@ export class OwnerActs {
     return same ? before.ceiling : null;
   }
 
+  /** `keepsSettings` leaves the switches of the conversation as they are, because no sheet was open that shows them. */
   private switchOn(
     stored: StoredTask,
     before: StoredTask | undefined,
     now: number,
-    permit: SaveSchedule['permit'],
+    { permit, keepsSettings = false }: Pick<SaveSchedule, 'permit'> & { keepsSettings?: boolean },
   ): StoredTask {
     const { task } = stored;
     const [nextDueAt] = nextTimes(task.rule, task.zone, now, 1);
@@ -211,10 +223,10 @@ export class OwnerActs {
     const isAgreed = !task.connections || (wasOn && isSame(lowerOf(stored.ceiling!, before.ceiling!), stored.ceiling));
     const connect = isAgreed ? undefined : this.permitted(stored, permit);
     if (this.store.state().all_paused) this.pauseOthers(stored.id);
-    const there = this.withConversation(stored);
-    connect?.(there.threadId!);
+    const placed = this.withConversation(stored);
+    connect?.(placed.threadId!);
     return this.store.putTask({
-      ...there,
+      ...(keepsSettings ? placed : this.withSettings(placed)),
       nextDueAt,
       onAt: wasOn ? before.onAt : now,
       ...(wasOn ? {} : { failures: 0 }),
@@ -259,7 +271,7 @@ export class OwnerActs {
   /** The conversation the results come to. One that was put away is not taken again. */
   private withConversation(stored: StoredTask): StoredTask {
     const thread = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
-    if (thread && !thread.archived) return this.withSettings(stored);
+    if (thread && !thread.archived) return stored;
     const { title, web: webAccess, projectId: workspaceId } = stored.task;
     const { id } = this.createConversation({ title, webAccess, workspaceId }, stored.task, thread);
     return this.store.putTask({ ...stored, threadId: id });
@@ -321,7 +333,9 @@ export class OwnerActs {
   private guard(task: ScheduledTask): ScheduledTask {
     const { question, text } = SCHEDULE_LIMITS;
     if (task.question.length > question) throw refusal('too_long', 422, { max: question });
-    if (task.text.length > text) throw refusal('too_long', 422, { max: text });
+    if ([task, ...(task.steps ?? [])].some((one) => one.text.length > text)) throw refusal('too_long', 422, { max: text });
+    const problem = task.steps && workflowProblem(task.steps);
+    if (problem) throw refuse(problem);
     return {
       ...task,
       title: this.guardText(task.title),

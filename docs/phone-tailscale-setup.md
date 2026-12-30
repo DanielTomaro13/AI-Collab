@@ -137,7 +137,7 @@ AI-Collab can tell you when an answer is ready or when it needs you.
 2. Open **Settings → General → Notifications**, tap **Turn on**, and allow them.
 3. Tap **Send a test**.
 
-The lock screen never shows your question, the name of the conversation or of a file, or an answer, only a short line such as:
+The lock screen never shows your question, the name of the conversation, of a file, or of a scheduled task, or an answer, only a short line such as:
 
 - *Claude has answered*
 - *The team is done. A decision waits for you.*
@@ -145,6 +145,9 @@ The lock screen never shows your question, the name of the conversation or of a 
 - *Your team's plan is ready to check*
 - *The team has questions for you*
 - *Your message was not sent. Tap to see why.*
+- *Your workflow is ready.*
+- *Your 6:50 task is ready.*
+- *Your 6:50 task did not run, because your Mac was asleep.*
 
 A tap opens the conversation. A phone that was off gets the message up to a day later, and the one about a plan only as long as the plan waits. The keys for sending are created by themselves in `data/vapid.json`. `VAPID_SUBJECT` in `.env` can hold a contact address for the notification services.
 
@@ -179,7 +182,7 @@ The service `com.ai-collab.server` starts by itself when you log in to the Mac. 
 The server keeps the Mac awake with `caffeinate`. `CAFFEINATE_MODE` in `.env` decides when: `ac` (on power, the default), `always`, or `off`.
 
 > [!WARNING]
-> **A closed MacBook sleeps**, even on power, unless a display is connected. While it sleeps, the phone cannot reach it. Keep the lid open, connect a display and power, or use a Mac mini or Mac Studio.
+> **A closed MacBook sleeps**, even on power, unless a display is connected. While it sleeps, the phone cannot reach it. Keep the lid open, connect a display and power, or use a Mac mini or Mac Studio. [Scheduled tasks](../README.md#scheduled-tasks) do not run while it sleeps either, and AI-Collab cannot wake it.
 
 To remove the service and keep your data:
 

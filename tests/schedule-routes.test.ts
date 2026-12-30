@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ScheduledTask, SchedulesOverview, ScheduleView } from '../src/shared/schedules.js';
 import { startServer } from '../src/server/index.js';
-import { sha256Hex } from '../src/server/security/auth.js';
+import { createPairingOffer, sha256Hex } from '../src/server/security/auth.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 import { BRIEFING, LESSON } from './schedule-harness.js';
 
@@ -264,5 +264,32 @@ describe('without a signed-in device', () => {
       await phone!('/api/schedules/lesson-2', 'PUT', { task: LESSON, on: false, ceiling: CEILING });
       const { tasks } = (await (await phone!('/api/schedules')).json()) as SchedulesOverview;
       expect(tasks.find(({ id }) => id === 'lesson-1')).toMatchObject({ state: 'paused', why: 'device_signed_out' });
+    }));
+
+  it('its tasks go on when it is connected again after 30 days, and not after it was signed out', () =>
+    withServer(async (server) => {
+      const connect = async (cookie = '') => {
+        const { pin } = createPairingOffer(server.repo, server.config);
+        const headers = { 'Content-Type': 'application/json', Origin: server.baseUrl, Cookie: cookie };
+        const res = await fetch(`${server.baseUrl}/api/auth/pair`, { method: 'POST', headers, body: JSON.stringify({ pin, deviceLabel: 'Phone' }) });
+        const { sessionId } = (await res.json()) as { sessionId: string };
+        return { sessionId, cookie: res.headers.get('set-cookie')!.split(';')[0]! };
+      };
+      const states = async (cookie: string) => {
+        const res = await fetch(`${server.baseUrl}/api/schedules`, { headers: { Cookie: cookie } });
+        return ((await res.json()) as SchedulesOverview).tasks.map(({ state, why }) => why ?? state);
+      };
+      const phone = await connect();
+      const headers = { 'Content-Type': 'application/json', Origin: server.baseUrl, Cookie: phone.cookie };
+      const body = JSON.stringify({ task: LESSON, on: true, ceiling: CEILING });
+      expect((await fetch(`${server.baseUrl}/api/schedules/lesson-1`, { method: 'PUT', headers, body })).status).toBe(200);
+
+      server.db.run('UPDATE sessions SET expires_at = 1 WHERE id = ?', phone.sessionId);
+      server.schedules.check();
+      const again = await connect(phone.cookie);
+      expect(await states(again.cookie)).toEqual(['on']);
+      server.repo.revokeSession(again.sessionId);
+      server.schedules.check();
+      expect(await states((await connect(again.cookie)).cookie)).toEqual(['device_signed_out']);
     }));
 });

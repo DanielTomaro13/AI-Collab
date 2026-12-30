@@ -46,6 +46,7 @@ export async function planWorkflow(
     note,
     ...(item.speed ? { speed: item.speed } : {}),
     ceiling: ceilingOf(deps, thread),
+    projectId: thread.workspaceId,
     ...castWorkflow(steps, ready),
   };
 }

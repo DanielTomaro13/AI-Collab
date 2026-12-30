@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { SchedulesOverview, ScheduleView } from '../../../shared/schedules.js';
 import { schedulesApi } from '../../lib/api-schedules.js';
-import { sayFirst, sayState } from '../../lib/schedule-words.js';
+import { sayItIsOn } from '../../lib/push-offer.js';
+import { sayState } from '../../lib/schedule-words.js';
+import type { Toast } from '../../lib/use-library-entries.js';
 import { useTaskActs, wordsOf } from '../../lib/use-task-acts.js';
 
 interface TaskListProps {
@@ -11,7 +13,7 @@ interface TaskListProps {
   /** Asks the Mac how it is now. */
   onRefresh: () => void;
   onOpen: (task: ScheduleView) => void;
-  onToast: (msg: string) => void;
+  onToast: Toast;
 }
 
 /** The tasks of the owner, each with its switch. It is only drawn when there are any. */
@@ -34,7 +36,7 @@ export function TaskList({ overview, onAnswer, onRefresh, onOpen, onToast }: Tas
   const toggle = async (view: ScheduleView) => {
     // A task that only failed to run is already on. Its row stays as it is while the Mac answers.
     const now = await switchTo(view, view.state !== 'on');
-    if (now?.state === 'on') onToast(sayFirst(now));
+    if (now?.state === 'on') sayItIsOn(now, onToast);
   };
 
   return (

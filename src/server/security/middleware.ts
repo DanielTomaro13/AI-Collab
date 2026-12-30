@@ -334,12 +334,13 @@ export function csrfAndOriginMiddleware(
   };
 }
 
-const ATTACHMENT_UPLOAD_ROUTE_RE = /^\/api\/threads\/[^/]+\/(?:runs|waiting)$/;
+const ATTACHMENT_UPLOAD_ROUTE_RE = /^\/api\/threads\/[^/]+\/(?:runs|waiting|workflows)$/;
 
 /**
  * Enforces Hono `bodyLimit` across `/api/*`:
  * - 256 KB default for all standard API endpoints
- * - 8 MB strictly where a message is sent or left for later (`POST /api/threads/:id/runs`, `.../waiting`)
+ * - 8 MB strictly where a message goes along with its pictures and files: sent, left for later or given to
+ *   a workflow (`POST /api/threads/:id/runs`, `.../waiting`, `.../workflows`)
  */
 export function apiBodyLimitMiddleware(): MiddlewareHandler {
   const onBodyLimitError = (c: Context) => {

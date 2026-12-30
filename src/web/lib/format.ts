@@ -113,7 +113,7 @@ export const MODE_LABELS: Record<RunMode, { label: string; desc: string }> = {
   },
   relay: {
     label: 'Relay',
-    desc: 'One agent after another, each with its own role',
+    desc: 'One agent after another, each with its own job',
   },
   collaborate: {
     label: 'Team',
