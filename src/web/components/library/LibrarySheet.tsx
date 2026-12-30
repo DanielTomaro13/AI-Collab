@@ -73,13 +73,18 @@ export function LibrarySheet(props: LibrarySheetProps) {
     if (left.progress.typed && !left.progress.saving) offerBack(left, left.progress.typed);
   }, [open, editing]);
 
+  // Another device deleted it. Without this, going back would first lead from nothing to the list.
+  const isGone = about !== null && entries.length > 0 && !entry;
+  useEffect(() => {
+    if (open && isGone) latest.current.sheet.closeAbout();
+  }, [open, isGone]);
+
   useEffect(() => {
     // Not a text field, which would bring up the keyboard of a phone.
     if (open) titleRef.current?.focus({ preventScroll: true });
   }, [open, level]);
 
   const ready = listReadyProviders(providers);
-  const castOf = (one: LibraryEntry) => castNow(one, providers, usage);
 
   const handleSave = async (typed: LibraryItem, use: boolean): Promise<string | null> => {
     if (!editing) return null;
@@ -170,7 +175,8 @@ export function LibrarySheet(props: LibrarySheetProps) {
           key={entry.item.id}
           entry={entry}
           notes={notes}
-          cast={castOf(entry).cast}
+          cast={castNow(entry, providers, usage).cast}
+          ready={ready}
           onUse={() => onUse(entry)}
           onExample={() => useExample(entry)}
           onEdit={() => sheet.edit(openItem({ item: entry.item, isNew: false, basedOn: entry.updatedAt ?? undefined }))}

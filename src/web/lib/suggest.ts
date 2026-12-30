@@ -23,7 +23,9 @@ interface Now {
 /** The one used last, one that fits the hour, and one that was never used. */
 export function suggest(entries: readonly LibraryEntry[], { time, ready, can }: Now): LibraryEntry[] {
   const fits = entries.filter(
-    ({ item }) => item.needs.every(can) && (item.minAgents ?? 1) <= ready && (item.group !== 'code' || can('folder')),
+    ({ item: { needs, minAgents = 1, group } }) =>
+      // While nobody can answer at all, there is still something to look at.
+      needs.every(can) && minAgents <= Math.max(ready, 1) && (group !== 'code' || can('folder')),
   );
   const [last] = fits.filter((entry) => entry.lastUsedAt !== null).sort((a, b) => b.lastUsedAt! - a.lastUsedAt!);
   const forHour = idsForHour(time.getHours())

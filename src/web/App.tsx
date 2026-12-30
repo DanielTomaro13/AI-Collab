@@ -30,6 +30,7 @@ import { mentionInstead, parseMentions } from '../shared/mentions.js';
 import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
 import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import { tooFewAgents } from '../shared/workflows.js';
 import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
@@ -2417,6 +2418,7 @@ export function App() {
       pushToast(err instanceof Error ? err.message : 'Could not keep your message for later. Try again.', {
         durationMs: 6000,
       });
+      if (err instanceof ApiClientError && err.problem === 'gone') void library.refresh();
       return false;
     }
   };
@@ -2487,6 +2489,14 @@ export function App() {
       pushToast('You are offline. You can read, but not send.');
       return false;
     }
+    const { workflow } = library.chosen;
+    const tooFew = workflow && tooFewAgents(workflow.item, listReadyProviders(providers));
+    if (tooFew) {
+      pushToast(tooFew);
+      // Somebody may have signed in meanwhile.
+      void refreshHealth();
+      return false;
+    }
     setSending(true);
     setFound(null);
     // Set right away: opening the new conversation already asks whether this text is on its way.
@@ -2540,7 +2550,6 @@ export function App() {
         return false;
       }
       const startInput = { ...startInputFor(prompt, attachments), ...library.forMessage };
-      const workflow = library.chosen.workflow;
 
       // The same message tried again keeps its key, so the Mac never answers it twice.
       const signature = JSON.stringify([targetThreadId, startInput, workflow?.item.id]);
@@ -2598,6 +2607,8 @@ export function App() {
       keepUnsentText(targetThreadId, text);
       if (err instanceof ApiClientError && err.problem) {
         pushToast(err.message, { durationMs: 6000 });
+        // The line above the box says what of it is not there any more.
+        if (err.problem === 'gone') void library.refresh();
       } else if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
         handleThreadGone(targetThreadId);
       } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {

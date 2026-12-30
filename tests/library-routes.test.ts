@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LibraryEntry, LibraryItem } from '../src/shared/library.js';
 import { startServer } from '../src/server/index.js';
+import { createPairingOffer } from '../src/server/security/auth.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -105,14 +106,29 @@ describe('without a signed-in device', () => {
       skipPidLock: true, skipCaffeinate: true, skipStartupQr: true, skipSignalHandlers: true,
     });
     try {
-      const asked = [['GET', ''], ['PUT', '/role/editor'], ['DELETE', '/role/editor']] as const;
-      for (const [method, place] of asked) {
-        const init = { method, headers: { 'Content-Type': 'application/json' }, body: method === 'PUT' ? '{"note":"x"}' : undefined };
-        expect((await fetch(`${server.baseUrl}/api/library${place}`, init)).status, method).toBe(401);
-        const headers = { ...init.headers, Authorization: `Bearer ${'a'.repeat(64)}` };
-        expect((await fetch(`${server.baseUrl}/api/library${place}`, { ...init, headers })).status, method).toBe(401);
-      }
+      const send = (method: string, path: string, headers: Record<string, string> = {}, body?: object) =>
+        fetch(`${server.baseUrl}${path}`, {
+          method, headers: { 'Content-Type': 'application/json', ...headers }, body: body && JSON.stringify(body),
+        });
+      const statuses = async (headers?: Record<string, string>) => [
+        (await send('GET', '/api/library', headers)).status,
+        (await send('PUT', '/api/library/role/editor', headers, { note: 'x' })).status,
+        (await send('DELETE', '/api/library/role/editor', headers)).status,
+      ];
+      expect(await statuses()).toEqual([401, 401, 401]);
+      expect(await statuses({ Authorization: `Bearer ${'a'.repeat(64)}` })).toEqual([401, 401, 401]);
+
+      const { pin } = createPairingOffer(server.repo, server.config);
+      const paired = await send('POST', '/api/auth/pair', {}, { pin });
+      const device = { Cookie: paired.headers.get('set-cookie')!.split(';')[0]! };
+      const made = await send('POST', '/api/tokens', device, { label: 'Shortcuts', scopes: ['shortcuts:ask'] });
+      const { token } = (await made.json()) as { token: string };
+      expect(await statuses({ Authorization: `Bearer ${token}` })).toEqual([401, 401, 401]);
       expect(server.library.get('role', 'editor')?.note).toBe('');
+
+      expect(await statuses(device)).toEqual([200, 200, 200]);
+      expect((await send('POST', '/api/auth/logout', device)).status).toBe(200);
+      expect(await statuses(device)).toEqual([401, 401, 401]);
     } finally {
       await server.shutdown();
       fs.rmSync(root, { recursive: true, force: true });
