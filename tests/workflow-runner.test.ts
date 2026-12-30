@@ -387,6 +387,30 @@ describe('what the user does meanwhile', () => {
     expect(t.questions(id)).toBe(1);
   });
 
+  it('again, and stopped on the way: the finished text from before is still there, and later questions read it', async () => {
+    const t = await bootWorkflows();
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOf(WRITE));
+    const { resultRunId, ...first } = await t.until(id, 'done');
+    expect(first).not.toHaveProperty('earlier');
+
+    const finish = t.hold('FINISH');
+    expect(t.workflows.act('w', { do: 'from', part: 2 }).earlier).toEqual([{ agent: 'claude', runId: resultRunId }]);
+    await t.waitFor(() => finish.isHeld, 'the last step');
+    expect(t.workflows.act('w', { do: 'stop' })).toMatchObject({ resultRunId: null, earlier: [{ runId: resultRunId }] });
+    await t.waitFor(() => !t.server.repo.getActiveRun(id), 'the end of the answer');
+    await askOne(t, id, 'ASIDE');
+    expect(t.asked().at(-1)!.reads).toEqual(['ASIDE', 'OUT_FINISH_claude']);
+    const text = await (await fetch(`${t.server.baseUrl}/api/threads/${id}/export`)).text();
+    expect(text).toMatch(/### Answer · Claude[^#]*OUT_FINISH_claude/);
+
+    finish.go();
+    t.workflows.act('w', { do: 'from', part: 3 });
+    const again = await t.until(id, 'done');
+    expect(again.resultRunId).not.toBe(resultRunId);
+    expect(again.earlier).toEqual([{ agent: 'claude', runId: resultRunId }]);
+  });
+
   it('a question in between is waited for and not read', async () => {
     const t = await bootWorkflows();
     const { id } = t.thread();

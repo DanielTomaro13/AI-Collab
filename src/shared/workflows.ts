@@ -94,6 +94,8 @@ export interface WorkflowView {
   runIds: string[];
   /** The run with the finished text. */
   resultRunId: string | null;
+  /** Finished texts from before the user had it done again, the newest first. */
+  earlier?: Array<{ agent: ProviderId; runId: string }>;
   /** Who else could go on where it is stuck. */
   nextAgent: ProviderId | null;
   /** What the user asked, while no run holds it yet. */

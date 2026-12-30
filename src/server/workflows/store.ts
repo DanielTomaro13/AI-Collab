@@ -23,7 +23,7 @@ export interface Try {
   try: number;
   part: number;
   seats: Seat[];
-  state: 'starting' | 'running' | 'done' | 'failed';
+  state: 'starting' | 'running' | 'done' | 'failed' | 'old';
   why: LibraryCode | null;
   runId: string | null;
   /** The user said to go on here, so what failed before it does not count against the part. */
@@ -143,6 +143,13 @@ export class WorkflowStore {
   tries(id: string): Try[] {
     return this.db
       .all<TryRow>(`SELECT * FROM workflow_tries WHERE workflow_run_id = ? AND state <> 'old' ORDER BY try`, id)
+      .map(toTry);
+  }
+
+  /** Those from before the user had it done again, the oldest first. */
+  oldTries(id: string): Try[] {
+    return this.db
+      .all<TryRow>(`SELECT * FROM workflow_tries WHERE workflow_run_id = ? AND state = 'old' ORDER BY try`, id)
       .map(toTry);
   }
 

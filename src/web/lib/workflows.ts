@@ -52,12 +52,16 @@ export function stepNow({ steps, part }: WorkflowView): number {
 
 const hasText = (message: MessageRecord): boolean => message.status === 'streaming' || visibleText(message).trim() !== '';
 
-const messageOf = ({ agent, runId }: WorkflowViewSeat, messages: readonly MessageRecord[]): MessageRecord | undefined =>
+const messageOf = ({ agent, runId }: Pick<WorkflowViewSeat, 'agent' | 'runId'>, messages: readonly MessageRecord[]): MessageRecord | undefined =>
   messages.findLast((message) => message.runId === runId && message.agentId === agent);
 
 /** What was written for this step, or is being written now. */
 export const textsOf = ({ seats }: WorkflowViewStep, messages: readonly MessageRecord[]): MessageRecord[] =>
   seats.flatMap((seat) => messageOf(seat, messages) ?? []).filter(hasText);
+
+/** The finished texts from before it was done again, the newest first. */
+export const earlierTexts = ({ earlier = [] }: WorkflowView, messages: readonly MessageRecord[]): MessageRecord[] =>
+  earlier.flatMap((seat) => messageOf(seat, messages) ?? []).filter(hasText);
 
 // ---------------------------------------------------------------------------
 // Words

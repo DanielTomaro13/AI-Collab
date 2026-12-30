@@ -108,11 +108,16 @@ function formatWhoOfAll(runs: readonly RunRecord[]): string[] {
 /** A heading with the label, the agent and the time, and the text under it. */
 type FormatPart = (level: 3 | 4, label: string, message: MessageRecord) => string[];
 
-/** The parts of a workflow: what the last one wrote, and under it the steps that led there. */
+/** The parts of a workflow: its newest result, and under it the steps that led there. */
 function formatWorkflowTurn(runs: readonly RunRecord[], messages: MessageRecord[], part: FormatPart): string[] {
-  const { part: number, of } = readExtras(runs.at(-1))!.partOf!;
-  const last = messages.filter((m) => m.runId === runs.at(-1)!.id && m.status === 'completed').at(-1);
-  const answer = number === of ? last : undefined;
+  const isLastPart = (run: RunRecord) => {
+    const { part: number, of } = readExtras(run)!.partOf!;
+    return number === of;
+  };
+  const answer = runs
+    .filter(isLastPart)
+    .flatMap((run) => messages.filter((m) => m.runId === run.id && m.status === 'completed'))
+    .at(-1);
   const steps = runs.flatMap((run) => {
     const nameOfStep = (id: ProviderId | null) =>
       readExtras(run)?.texts?.find(({ kind, only }) => kind === 'step' && (!only || only === id))?.name;

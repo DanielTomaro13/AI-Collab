@@ -458,7 +458,8 @@ export class Runner implements WorkflowRunner {
 
   private viewOf(work: Work): WorkflowView {
     const { store } = this;
-    return viewWorkflow({ repo: this.deps.repo, work, tries: store.tries(work.id), runIds: store.runIds(work.id) });
+    const [tries, oldTries, runIds] = [store.tries(work.id), store.oldTries(work.id), store.runIds(work.id)];
+    return viewWorkflow({ repo: this.deps.repo, work, tries, oldTries, runIds });
   }
 
   private shortenedResults(runId: string): string[] {

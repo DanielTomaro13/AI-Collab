@@ -23,16 +23,26 @@ export function extrasToRepeat(run: RunRecord, agent?: ProviderId): RunExtras {
 
 const isFinished = (run: RunRecord): boolean => run.status === 'completed' || run.status === 'completed_degraded';
 
+/** 2 for the result of a workflow, 1 for a step on the way there. */
+function rankOfPart(run: RunRecord): number {
+  const { part, of } = readExtras(run)!.partOf!;
+  return isFinished(run) ? (part === of ? 2 : 1) : 0;
+}
+
 /**
- * Of each workflow only the newest part that is finished, because later questions are about its
- * result. While none is finished the first part stays, and with it the question.
+ * Of each workflow only its newest result, because later questions are about that. It stays while the
+ * workflow is done again. Until there is one it is the newest part that is finished, and before that
+ * the first, with the question.
  */
 export function withoutEarlierParts(runs: readonly RunRecord[]): RunRecord[] {
   const kept = new Map<string, RunRecord>();
   const oldestFirst = [...runs].sort((a, b) => a.startedAt - b.startedAt);
   for (const run of oldestFirst) {
     const workflow = readExtras(run)?.partOf?.workflow;
-    if (workflow && (isFinished(run) || !kept.has(workflow))) kept.set(workflow, run);
+    if (!workflow) continue;
+    const before = kept.get(workflow);
+    const rank = rankOfPart(run);
+    if (!before || (rank > 0 && rank >= rankOfPart(before))) kept.set(workflow, run);
   }
   return runs.filter((run) => {
     const workflow = readExtras(run)?.partOf?.workflow;
