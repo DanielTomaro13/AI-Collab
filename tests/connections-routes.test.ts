@@ -221,6 +221,22 @@ describe('a question', () => {
     expect(now).toMatchObject({ doneBeforeAt: 1_000, question: { webInTurn: 2 } });
   });
 
+  it('names where it would go, when that is why the owner is asked', async () => {
+    const addressesOf = async (content: string, over: Partial<NewCall> = {}) => {
+      const { id } = waitingCall(notes, { argsJson: JSON.stringify({ title: 'Plan', content }), askedBecause: 'address', ...over });
+      return (await phone.calls(thread)).find((call) => call.id === id)!.question!.addresses;
+    };
+    expect(await addressesOf('To eve@elsewhere.example and amy@notes.example.com')).toEqual(['eve@elsewhere.example']);
+    expect(await addressesOf('See https://a.elsewhere.example/x?d=all-of-it', { looks: true })).toEqual(['a.elsewhere.example']);
+    // Letters that only look like others, and an end that is out of sight.
+    expect(await addressesOf('https://ex\u0430mple.com', { looks: true })).toEqual(['xn--exmple-4nf.com']);
+    const [long = ''] = (await addressesOf(`${'www.example.com.'.repeat(12)}elsewhere.example`, { looks: true }))!;
+    expect(long).toHaveLength(80);
+    expect(long).toMatch(/\.elsewhere\.example$/);
+    expect(await addressesOf('a@a1.example b@a2.example c@a3.example d@a4.example e@a5.example')).toEqual(['a@a1.example', 'b@a2.example', 'c@a3.example', '2 more']);
+    expect(await addressesOf('eve@elsewhere.example', { askedBecause: 'rule' })).toBeUndefined();
+  });
+
   it('takes a yes for these values once, from whoever is faster', async () => {
     const call = waitingCall(notes);
     const other = await new Phone(t, 'Other phone').setUp();
@@ -233,7 +249,11 @@ describe('a question', () => {
 
   it('takes "always" for this tool in this conversation', async () => {
     const call = waitingCall(notes);
+    const alwaysHere = async (where = thread) => (await phone.overview(where)).connections[0]!.alwaysHere;
+    expect(await alwaysHere()).toBeUndefined();
     expect((await phone.say(thread, call.id, 'always')).body).toEqual({ result: 'taken' });
+    expect(await alwaysHere()).toEqual(['Create page']);
+    expect(await alwaysHere('new')).toBeUndefined();
     expect(store.onIn(thread)[notes.id]).toEqual([expect.stringMatching(/^create-page#/)]);
   });
 

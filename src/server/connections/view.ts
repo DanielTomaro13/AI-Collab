@@ -25,6 +25,8 @@ export interface CallViews {
   webIn(messageId: string): number;
   /** What this device signs to say yes, or null when it cannot. */
   challengesOf(call: CallRow): { once: string; always: string } | null;
+  /** Where it would go, when the owner is asked because of an address. */
+  addressesIn(call: CallRow): string[];
 }
 
 /** When exactly this change was made before, or may have been. */
@@ -38,14 +40,17 @@ function doneBefore(call: CallRow, among: readonly CallRow[]): number | undefine
 const present = <T extends object>(fields: T): { [K in keyof T]?: NonNullable<T[K]> } =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined)) as { [K in keyof T]?: NonNullable<T[K]> };
 
-export function viewCall(call: CallRow, { among, webIn, challengesOf }: CallViews): ToolCallView {
+export function viewCall(call: CallRow, { among, webIn, challengesOf, addressesIn }: CallViews): ToolCallView {
   const { id, runId, messageId, agentId, connectionName, tool, title, looks, argsJson, digest, state, askedAt } = call;
   return {
     id, runId, messageId, agent: agentId, connection: connectionName, tool, title, looks, short: shortOf(argsJson), state, askedAt,
     ...present({
       because: call.askedBecause, reason: call.reason, words: call.words, decidedBy: call.decidedBy, decidedOn: call.decidedOn,
       doneBeforeAt: doneBefore(call, among), untilAt: call.untilAt, decidedAt: call.decidedAt, endedAt: call.endedAt,
-      question: state === 'waiting' ? { args: shownArgs(argsJson), webInTurn: webIn(messageId), digest, challenges: challengesOf(call) } : null,
+      question: state !== 'waiting' ? null : {
+        args: shownArgs(argsJson), webInTurn: webIn(messageId), digest, challenges: challengesOf(call),
+        ...(call.askedBecause === 'address' ? { addresses: addressesIn(call) } : {}),
+      },
     }),
   };
 }

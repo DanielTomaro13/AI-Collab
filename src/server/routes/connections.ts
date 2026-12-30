@@ -6,12 +6,14 @@ import {
 } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ErrorCode } from '../../shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { addressesElsewhere, shownAddresses } from '../connections/addresses.js';
 import { ceilingDigest } from '../connections/digest.js';
 import { plainName } from '../connections/results.js';
+import { runFactsOf } from '../connections/run-facts.js';
 import { ConnectionStore, isOpen, toolKey } from '../connections/store.js';
 import { Widen } from '../connections/store-widen.js';
 import { oneLine } from '../connections/tools.js';
-import type { CallRow, YesKey } from '../connections/types.js';
+import type { CallRow, ConnectionRecord, YesKey } from '../connections/types.js';
 import { isTooMany, mostTools, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
 import type { AuthContext } from '../security/auth.js';
@@ -110,6 +112,7 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
   const store = new ConnectionStore(repo.db);
   const widen = new Widen(repo.db);
   const permissions = new Permissions();
+  const runs = runFactsOf(repo.db);
 
   /** The key of the device that asks, as long as the app is still open at the address for which it was made. */
   function keyOf(auth: AuthContext): { sessionId: string; key: YesKey; origins: string[] } | null {
@@ -147,13 +150,15 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     const thread = asked === undefined || asked === NEW_THREAD ? null : threadOf(asked);
     const isOnHere = (id: string): boolean => (thread === null ? permissions.has(auth.sessionId, id) : Object.hasOwn(store.onIn(thread), id));
     const usable = new Set(store.usable().map(({ id }) => id));
-    const here = (id: string) => {
+    const always = new Set(thread === null ? [] : Object.entries(store.onIn(thread)).flatMap(([id, keys]) => keys.map((key) => `${id}:${key}`)));
+    const here = ({ id, tools }: ConnectionRecord) => {
       const challenge = usable.has(id) && !isOnHere(id) ? challengeOf(auth, { do: 'use', thread, connection: id }) : null;
-      return { isOnHere: isOnHere(id), ...(challenge ? { challenge } : {}) };
+      const alwaysHere = tools.filter((tool) => isOpen(tool) && tool.rule === 'ask' && always.has(`${id}:${toolKey(tool)}`)).map(({ title }) => title);
+      return { isOnHere: isOnHere(id), ...(challenge ? { challenge } : {}), ...(alwaysHere.length > 0 ? { alwaysHere } : {}) };
     };
     const key = keyOf(auth)?.key;
     const overview: ConnectionsOverview = {
-      connections: store.list().map((connection) => ({ ...viewConnection(connection), ...(asked === undefined ? {} : here(connection.id)) })),
+      connections: store.list().map((connection) => ({ ...viewConnection(connection), ...(asked === undefined ? {} : here(connection)) })),
       agents: agentsNow(),
       yesKey: key ? { credentialId: key.credentialId } : null,
       waiting: store.waiting(),
@@ -214,6 +219,10 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
       const challenge = (answer: 'once' | 'always') => challengeOf(auth, { do: 'answer', call: id, digest, answer });
       const [once, always] = [challenge('once'), challenge('always')];
       return once && always ? { once, always } : null;
+    },
+    addressesIn({ connectionId, argsJson, looks, runId }: CallRow) {
+      const connection = store.get(connectionId);
+      return connection ? shownAddresses(addressesElsewhere(JSON.parse(argsJson), { looks, connection, ownWords: runs.ownWords(runId) })) : [];
     },
   });
 
