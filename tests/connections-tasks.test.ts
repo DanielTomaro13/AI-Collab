@@ -209,6 +209,16 @@ describe('a task that runs while nobody is there', () => {
     expect(t.store.callsOf(w.threadId).map(({ state, reason }) => [state, reason])).toEqual([['done', null], ['refused', 'unattended'], ['refused', 'unattended']]);
   });
 
+  it('does not make a change again when another try follows one that broke off', async () => {
+    const w = await taskThat('Write it down', { ...FREE_LOOK, create_page: 'free' });
+    const answers: string[] = [];
+    t.h.fail = () => t.calls.length === 1;
+    t.h.before = async ({ req }) => void answers.push(await useTool(req, 'notes_create_page', { title: 'Plan' }));
+    expect((await w.runs('ready')).history[0]).toMatchObject({ leftOut: 1 });
+    expect(answers).toEqual([expect.stringContaining('Created'), 'Nobody is there to say yes. Go on without it.']);
+    expect(t.service.calls).toHaveLength(1);
+  });
+
   it('gets no tool that was freed or changed after the yes', async () => {
     const w = await taskThat('Look');
     ruleFor(w.id, 'create_page', 'free');
