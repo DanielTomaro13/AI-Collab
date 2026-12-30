@@ -208,7 +208,7 @@ Inspection of the stored synthesis replies and the orchestrator/benchmark code s
 1. **Missing deliverables on all 3 drawings and `teamwork-1-recall-2` (prompt design issue).** In Round 1 all three agents produced full SVGs (for the drawings) and valid 60-line registers (for `teamwork-1-recall-2`), and cross-critiqued them in Round 2. In the final synthesis step (`src/server/orchestrator/engine.ts:3480-3504`), `BASE_COUNCIL_SYNTHESIS_PROMPT` (`src/server/orchestrator/prompts.ts:88-92`) instructs the Moderator only to write a Markdown synthesis with *(1) Consensus*, *(2) Key Disagreements*, and *(3) Recommended Action* — unlike Work Together's convergence prompt (`prompts.ts:193`), it never asks the Moderator to emit the finished deliverable itself. The benchmark's `readTurn()` (`bench/conversation.ts:114-116`) grades the final `synthesis` message, which recommended a peer's draft without including the `<svg>` block or the 60-line register.
 2. **False failures on `teamwork-1-handoff-1` and `teamwork-1-handoff-2` (prompt + grader interaction).** In both handoff tasks, the Moderator did include a single, internally consistent Part 1, Part 2, and `ANSWER:` line (`Velmendra / VR1847` and `LUMIVORA / LX4827`) under Recommended Action. However, its Consensus section also included a comparison table listing all three agents' candidate codes (`VR1847, KT4827, FX4829` and `ML4829, NM4827, LX4827`). Because `gradeHandoff()` (`bench/teamwork.ts:174`) scans the entire reply body for `/[A-Z]{2}\d{4}/g`, the comparison table tripped the multi-code failure check.
 
-Fixing this requires updating `BASE_COUNCIL_SYNTHESIS_PROMPT` to require including the complete deliverable when the user asks for an artifact, and scoping `gradeHandoff()`'s code scan to the Part 1 and Part 2 sections. The original scores are kept as-is until those code changes are made.
+Both were changed after this run: `BASE_COUNCIL_SYNTHESIS_PROMPT` now asks for the finished work first, whole and in the form the user asked for, and `gradeHandoff()` looks only at the two parts of the answer. The run has not been repeated, so the scores on this page are the original ones.
 
 ## Errors (not counted)
 
@@ -224,7 +224,7 @@ Fixing this requires updating `BASE_COUNCIL_SYNTHESIS_PROMPT` to require includi
 | Side by side: Grok | 1 | `CLI_EXIT_NONZERO`: same looping stop (exam-1-30-code-l3) |
 | Work Together | 1 | `BENCH_TIMEOUT`: no result within 900 seconds (drawing-1-octopus-piano); passed in 1,058.6 s (266 shapes) on 1,800 s rerun |
 
-Seven of the ten are on two hard level 3 code questions, exam-1-14 and exam-1-30. Because those questions dropped out for Antigravity, its exam score of 30/30 is over the 30 questions it answered, not all 32.
+Seven of the ten are on two hard level 3 code questions, exam-1-14 and exam-1-30. Because those questions dropped out for Antigravity, its exam score of 30/30 is over the 30 questions it answered, not all 32. Since this run Antigravity may be silent for 6 minutes instead of 2 before it is stopped.
 
 ## Run it yourself
 

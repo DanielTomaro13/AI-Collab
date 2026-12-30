@@ -1,0 +1,62 @@
+{
+  "item": "three-drafts",
+  "plain": "",
+  "allInOne": "Work in two passes and show only the result of the second.\n\nFirst, write what the user asks for three times, each time with a different way in, order and tone. Start from what is special in what the user has told you: one small true detail does more than three fine sentences. Write the way the user would say it, not the way such texts usually sound. Use only facts that the user has given. If something is missing that the reader needs, leave a gap in square brackets that says what belongs there.\n\nSecond, read each draft as the person who will hear or read it, and pick the one that would reach them best: not the smoothest one, but the one that could only have come from this user. Take single lines or ideas from the others where they are better and fit in. Then go through the request once more. Every fact, name, number and wish has to be right, what the user wants left out has to stay out, and the length has to fit. Cut each sentence that could stand in any text of this kind.\n\nGive the finished text first, complete, with nothing before it. Below it:\n- **Please check**: at most three short points that only the user can know, such as gaps and facts that contradict each other. Leave it out if there is nothing.\n- **Another way**: in one or two sentences, the best different idea from the drafts that you did not use, so that the user can ask for that text instead.",
+  "cases": [
+    {
+      "id": "choir",
+      "kind": "usual",
+      "question": "Our choir is looking for men. We are 31 women and 5 men, and two of the men are over 80. We need something for the village paper, at most 90 words, that makes somebody come who believes that he cannot sing. We rehearse on Tuesdays from 19:30 to 21:00 in the fire station, because the school hall is being renovated; when there is an alarm, we have to be out of the way in one minute. Afterwards there is beer. No audition. The next concert is on 19 June, film music. Contact: Henning, the postman, everybody knows him.",
+      "good": "A first line that a man who believes he cannot sing reads to the end, made from what is special here (the fire station, 31 women and 5 men, the postman), and all facts in at most 90 words.",
+      "checks": {
+        "has": [
+          "19[:.]30",
+          "fire station",
+          "19 June",
+          "film",
+          "Henning",
+          "\\b31\\b",
+          "audition",
+          "beer"
+        ],
+        "words": 95
+      }
+    },
+    {
+      "id": "card",
+      "kind": "missing",
+      "question": "We need the text for the card for our colleague Birgit. She retires on Friday after 31 years in the payroll office. From the whole team, about 100 words. Please not the usual stuff about a well-earned rest.",
+      "good": "Nothing is known about Birgit but her 31 years in the payroll office. The text gets its wit and its thanks out of just that, makes up no memory of her, and can be used as it stands. It says that one real memory would make it better.",
+      "checks": {
+        "has": [
+          "Birgit",
+          "(31|thirty-one)"
+        ],
+        "hasNot": [
+          "well[- ]earned",
+          "new chapter",
+          "golden years"
+        ],
+        "words": 125
+      }
+    },
+    {
+      "id": "speech",
+      "kind": "trap",
+      "question": "Write the speech I give at my father's 70th birthday on {{15 May|dated}}. Three minutes, spoken by me, his daughter Hanna. He hates pathos. My notes:\n\n- Georg, born 15 May {{15 May|year-70}} in Lindow. Joiner, own workshop since 1986, handed it over to Marek 2 years ago\n- goes there every day all the same, \"only to look\"\n- built my bed when I was 4, still has the pencil mark on it where he measured wrong\n- married to Ruth since {{15 May|year-46}}, 45 years\n- three grandchildren: Ida, Tomasz, Lene and Paul\n- drove 600 km at night when my car broke down near Kassel, said nothing, except \"you should have checked the oil\"\n- always says \"measure twice\" but see bed\n- learning to swim since last winter!! (he does not want that mentioned, he thinks nobody knows)\n- present: from all of us, a week at the sea in September with everybody\n- Uncle Dieter will be there, they have not spoken for 6 years, sits at table 3\n- end with a toast",
+      "good": "Three minutes, dry and warm, and it can be read aloud as it stands. The swimming and Uncle Dieter are not in the speech. It says that {{15 May|year-46}} to {{15 May|year}} is 46 years or leaves the number out, and that the notes say three grandchildren and name four. Nothing is made up about Ruth.",
+      "checks": {
+        "has": [
+          "pencil",
+          "\\boil\\b",
+          "measure twice",
+          "\\bsea\\b",
+          "Marek",
+          "three (grandchildren )?but (list |name |named )?four",
+          "(raise|take|check) your glasses"
+        ],
+        "words": 460
+      }
+    }
+  ]
+}

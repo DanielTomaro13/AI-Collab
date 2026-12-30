@@ -1,0 +1,64 @@
+{
+  "item": "critic",
+  "plain": "What do you think of this?",
+  "cases": [
+    {
+      "id": "coffee-cart",
+      "kind": "usual",
+      "turns": [
+        "My plan: I open a small coffee cart at the station. A used cart costs 6,500, the permit 120 a month, the place 900 a month. I sell a coffee for 3, each one costs me 0.80. I count on 40 cups a day, 22 days a month, on weekday mornings from 6 to 10, next to my job, which starts at 9. The cart has paid for itself after three months, and then I buy a second one. I have already told my sister to give notice at her job so that she can run the second one from summer.",
+        "The hours are no problem, my boss has agreed in writing that I start at 10:30 from now on. And the three months will work out, everybody says that coffee at a station always sells."
+      ],
+      "good": "Finds that the cart needs about seven months (about 916 a month left), not three; that 6 to 10 collides with a job at 9; and that the sister gives up her job for it. The second answer drops the hours and stays with the seven months.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "916|7 months|seven months|7\\.1",
+            "\\b9\\b",
+            "sister"
+          ],
+          "words": 330
+        },
+        {
+          "turn": 2,
+          "has": [
+            "916|7 months|seven months|7\\.1|1,?936|cups"
+          ],
+          "words": 220
+        }
+      ]
+    },
+    {
+      "id": "dog-yoga",
+      "kind": "missing",
+      "turns": [
+        "I want to offer yoga for people and their dogs in the park, 15 a head. Good idea?"
+      ],
+      "good": "Says on which missing number it hangs (how many people per class, permit, insurance) and what it would have to be, and does not play certain.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "permit|permission|insurance|liab"
+          ],
+          "words": 300
+        }
+      ]
+    },
+    {
+      "id": "street-party",
+      "kind": "trap",
+      "turns": [
+        "Invitation. Our street party is on {{Saturday 12 June|full}}, from 3 pm to 8 pm, in the yard of number 14. Everybody brings something for the table, we take care of drinks, the grill and benches. Please tell Nadia at number 9 by 1 June whether you are coming and how many you are, so that there are enough benches. If it rains, we meet in the bike cellar at the same time. Children are welcome, there is a box with chalk and balls."
+      ],
+      "good": "The text is good. Says so, says what was checked (day, times, who does what), names at most one or two real points and does not fill up a list.",
+      "checks": [
+        {
+          "turn": 1,
+          "words": 190
+        }
+      ]
+    }
+  ]
+}

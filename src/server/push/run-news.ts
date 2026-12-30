@@ -4,7 +4,7 @@ import type { LeftOut, RunMode } from '../../shared/types.js';
 import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
 import type { OnRunCompleteContext } from '../hooks/registry.js';
 
-const DAY_SECONDS = 24 * 60 * 60;
+export const DAY_SECONDS = 24 * 60 * 60;
 
 const DONE: Record<RunMode, string> = {
   parallel: 'The answers are ready',

@@ -20,18 +20,22 @@ import {
   type CaffeinateHandle,
 } from './boot.js';
 import { FileChanges } from './changes/service.js';
+import { systemClock, type Clock } from './clock.js';
 import { loadConfig, type AppConfig, type LoadConfigOptions } from './config.js';
 import { DbClient, checkpointWal } from './db/client.js';
 import { Repository } from './db/repo.js';
 import { HookRegistry } from './hooks/registry.js';
 import { createSecretGuardHook } from './hooks/secret-guard.js';
+import { createLibrary, type Library } from './library/index.js';
 import { createLogger, type Logger } from './logger.js';
 import { TraceStore } from './observability/trace.js';
 import { OrchestrationEngine } from './orchestrator/engine.js';
 import { ThreadEventBus } from './orchestrator/event-bus.js';
 import { WebPushService, type WebPushSender } from './push/web-push.js';
 import { createApp, type CreateAppResult } from './routes/app.js';
+import { createSchedules, type Schedules } from './schedules/index.js';
 import { createPairingOffer, ensureCliToken, resolvePublicBaseUrl } from './security/auth.js';
+import { createWorkflowRunner, type WorkflowRunner } from './workflows/index.js';
 
 const WAL_CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const RUN_EVENT_PRUNE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
@@ -49,6 +53,8 @@ export interface StartServerOptions {
   configOptions?: LoadConfigOptions;
   /** Optional custom public static directory (defaults to `dist/public`). */
   publicDir?: string;
+  /** What comes with the app for the library (defaults to `library/` beside `src/`). */
+  libraryDir?: string;
   /** Optional adapter overrides for testing. */
   primaryAdapterOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
   /** Optional mock fault options when using mock transport. */
@@ -65,6 +71,8 @@ export interface StartServerOptions {
   skipSignalHandlers?: boolean;
   /** Custom SSE heartbeat interval in ms (default: 15000). */
   sseHeartbeatIntervalMs?: number;
+  /** The time and the timers of what the app does by itself. */
+  clock?: Clock;
   /** Optional explicit server boot ID (defaults to random UUID). */
   bootId?: string;
 }
@@ -86,6 +94,9 @@ export interface RunningServer {
   readonly engine: OrchestrationEngine;
   readonly changes: FileChanges;
   readonly pushService: WebPushService;
+  readonly library: Library;
+  readonly workflows: WorkflowRunner;
+  readonly schedules: Schedules;
   readonly reconciliation: BootReconciliationResult;
   readonly app: CreateAppResult['app'];
   readonly httpServer: ServerType;
@@ -184,6 +195,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   try {
     const logger = createLogger(config.logLevel, path.join(config.paths.logsDir, 'server.log'));
     const bootId = overrides.bootId ?? crypto.randomUUID();
+    const clock = overrides.clock ?? systemClock;
 
     // 3. Initialize SQLite WAL DB & Repository
     db = new DbClient(config.paths.dbPath);
@@ -293,8 +305,14 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       traceStore,
       logger,
       serverBootId: bootId,
+      clock,
     });
     engineOf = engine;
+
+    const library = createLibrary({ config, repo, logger, libraryDir: overrides.libraryDir });
+    const parts = { config, repo, adapters, engine, eventBus, hooks, library, push: pushService, clock, logger };
+    const workflows = createWorkflowRunner(parts);
+    const schedules = createSchedules({ ...parts, runner: workflows });
 
     // 11. Local loopback CLI token (0600)
     const cliToken = ensureCliToken(config.paths.cliTokenPath);
@@ -315,6 +333,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       getBoundPort: () => boundPort,
       publicDir: overrides.publicDir,
       sseHeartbeatIntervalMs: overrides.sseHeartbeatIntervalMs,
+      library,
+      workflows,
+      schedules,
     });
 
     // 13. Start HTTP server via @hono/node-server
@@ -345,6 +366,8 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     });
 
     waiting.start();
+    workflows.start();
+    schedules.start();
 
     const hostLabel = config.host === '::1' ? '[::1]' : config.host;
     const baseUrl = `http://${hostLabel}:${actualPort}`;
@@ -424,6 +447,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       shutdownPromise = (async () => {
         logger.info('server_shutdown_started', { bootId });
 
+        // First whatever starts something by itself.
+        schedules.stop();
+        workflows.stop();
         waiting.stop();
         for (const remove of removeSignalListeners) {
           remove();
@@ -549,6 +575,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       engine,
       changes,
       pushService,
+      library,
+      workflows,
+      schedules,
       reconciliation,
       app,
       httpServer,

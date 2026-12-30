@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, parseEnvFile } from '../src/server/config.js';
 import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
+import { ApiFailure } from './client.js';
+import type { LauncherQuestion, LauncherReply, LauncherRequests } from './launcher.js';
 
 const BENCH_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_DIR = path.resolve(BENCH_DIR, '..');
@@ -81,7 +83,37 @@ export interface BenchServer {
   cliToken: string;
   /** Temporary folder holding this server's data and CLI sandbox. */
   rootDir: string;
+  /** Asks the server for something that the app has no route for. */
+  request: LauncherRequest;
   stop(): Promise<void>;
+}
+
+export type LauncherRequest = <What extends keyof LauncherRequests>(
+  what: What,
+  about: LauncherRequests[What][0],
+) => Promise<LauncherRequests[What][1]>;
+
+/** Several questions can be on their way at once. A server that is gone answers none of them. */
+function requestsTo(child: ChildProcess, exited: Promise<void>): LauncherRequest {
+  const waiting = new Map<number, { resolve: (reply: never) => void; reject: (err: Error) => void }>();
+  let lastId = 0;
+  child.on('message', ({ id, reply, error }: LauncherReply) => {
+    const question = waiting.get(id);
+    waiting.delete(id);
+    if (error) question?.reject(new ApiFailure(error.status, error.code, error.message));
+    else question?.resolve(reply as never);
+  });
+  const giveUp = (): void => {
+    for (const { reject } of waiting.values()) reject(new TypeError('The benchmark server is not there any more.'));
+    waiting.clear();
+  };
+  void exited.then(giveUp);
+  return (what, about) =>
+    new Promise((resolve, reject) => {
+      const id = ++lastId;
+      waiting.set(id, { resolve, reject });
+      child.send({ id, what, about } satisfies LauncherQuestion, (err) => err && giveUp());
+    });
 }
 
 export interface StartBenchServerOptions {
@@ -97,12 +129,13 @@ export interface StartBenchServerOptions {
   onStarted?: (destroy: () => void) => void;
 }
 
-export function describeCheckout(serverDir: string): { commit: string | null; modified: boolean } {
+/** `measured`: the folders whose content decides what a run measures. */
+export function describeCheckout(serverDir: string, measured = ['src']): { commit: string | null; modified: boolean } {
   const git = (...args: string[]): string | null => {
     const result = spawnSync('git', ['-C', serverDir, ...args], { encoding: 'utf8' });
     return result.status === 0 ? result.stdout.trim() : null;
   };
-  return { commit: git('rev-parse', '--short', 'HEAD'), modified: Boolean(git('status', '--porcelain', '--', 'src')) };
+  return { commit: git('rev-parse', '--short', 'HEAD'), modified: Boolean(git('status', '--porcelain', '--', ...measured)) };
 }
 
 export function assertUsableCheckout(serverDir: string): void {
@@ -185,7 +218,7 @@ export async function startBenchServer(opts: StartBenchServerOptions): Promise<B
         reject(new Error(`The benchmark server stopped during start-up. ${stderrTail.trim()}`));
       });
     });
-    return { ...ready, rootDir, stop };
+    return { ...ready, rootDir, request: requestsTo(child, exited), stop };
   } catch (err) {
     await stop();
     throw err;

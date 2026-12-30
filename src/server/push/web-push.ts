@@ -4,11 +4,12 @@ import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import * as webpush from 'web-push';
+import { readExtras } from '../../shared/run-extras.js';
 import type { AppConfig } from '../config.js';
 import type { PushSubscriptionRecord, Repository } from '../db/repo.js';
 import type { OnRunCompleteContext } from '../hooks/registry.js';
 import type { Logger } from '../logger.js';
-import { describeRunNews, newsLifetimeSeconds } from './run-news.js';
+import { DAY_SECONDS, describeRunNews, newsLifetimeSeconds } from './run-news.js';
 
 export interface VapidKeyPair {
   publicKey: string;
@@ -535,7 +536,8 @@ export class WebPushService {
    * Sends a strictly lock-screen-safe push notification when an orchestration run finishes.
    */
   async notifyRunComplete(ctx: OnRunCompleteContext, waitingFiles = 0): Promise<{ sent: number; removed: number }> {
-    if (ctx.status === 'aborted') {
+    // Whoever runs a workflow or a scheduled task tells once how all of it ended.
+    if (ctx.status === 'aborted' || readExtras(this.repo.getRun(ctx.runId))?.partOf) {
       return { sent: 0, removed: 0 };
     }
     const unreadCount = Math.max(1, this.computeTotalUnreadCount());
@@ -543,18 +545,22 @@ export class WebPushService {
     return this.sendToAll(payload, newsLifetimeSeconds(ctx));
   }
 
-  /** A message that was left for later could not be sent. */
-  async notifyNotSent(threadId: string): Promise<{ sent: number; removed: number }> {
+  /**
+   * Tells the devices one sentence about a conversation, or about one that is gone. It must hold no
+   * name and no text of the owner. A phone that is off still hears of it for a day.
+   */
+  async tell(threadId: string | null, body: string): Promise<{ sent: number; removed: number }> {
     const unreadCount = Math.max(1, this.computeTotalUnreadCount());
-    return this.sendToAll({
+    const payload: LockScreenSafePushPayload = {
       title: 'AI-Collab',
-      body: 'Your message was not sent. Tap to see why.',
-      url: `/t/${encodeURIComponent(threadId)}`,
+      body,
+      url: threadId ? `/t/${encodeURIComponent(threadId)}` : '/',
       threadId,
       badge: unreadCount,
       unreadCount,
-      tag: `ai-collab-thread-${threadId}`,
-    });
+      tag: threadId ? `ai-collab-thread-${threadId}` : 'ai-collab',
+    };
+    return this.sendToAll(payload, DAY_SECONDS);
   }
 
   /**

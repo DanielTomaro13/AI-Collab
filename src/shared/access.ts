@@ -63,6 +63,22 @@ export interface RunAccessSnapshot {
   /** Changes were on in the conversation, for a folder that is open for them. Missing in older runs: no. */
   changes?: boolean;
   agents: Partial<Record<ProviderId, RunAgentAccess>>;
+  /** The most the agents may use in this run, whatever is allowed meanwhile. Missing: no such limit. */
+  ceiling?: RunCeiling;
+}
+
+/** The most each agent may use in a run. An agent that is not named here may use nothing. */
+export type RunCeiling = Partial<Record<ProviderId, RunAgentAccess>>;
+
+/** The lower of the two in every point. A point that `most` lacks counts as not allowed. */
+export function underCeiling(access: RunAgentAccess, most: RunAgentAccess | undefined): RunAgentAccess {
+  if (!most) return access;
+  return {
+    web: access.web && most.web,
+    files: access.files && most.files,
+    changes: access.changes && most.changes,
+    ...(access.text && most.text ? { text: true } : {}),
+  };
 }
 
 export function effectiveAccess(

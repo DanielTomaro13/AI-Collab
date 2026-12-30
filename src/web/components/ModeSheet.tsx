@@ -51,6 +51,8 @@ interface ModeSheetProps {
   usage?: UsageOverview | null;
   /** The owner's saved teams, shown first. */
   teams?: ReactNode;
+  /** The way into the library. */
+  library?: ReactNode;
   /** Saves what is chosen here as a team. */
   saveTeam?: ReactNode;
   onClose: () => void;
@@ -73,6 +75,7 @@ export function ModeSheet({
   planCheck = 'deep',
   usage = null,
   teams,
+  library,
   saveTeam,
   onClose,
   onChangeIntent,
@@ -116,6 +119,7 @@ export function ModeSheet({
 
       <div className="sheet-body">
         {teams}
+        {library}
 
         <div className="field-group">
           <span className="field-label">Who answers</span>

@@ -10,6 +10,7 @@ import {
 import type { ThreadSummaryRecord } from '../db/repo.js';
 import { withFinishedWork } from './finished-work.js';
 import { fenceTaggedBlock, fenceWithNonce, sanitizeUntrustedModelOutput } from './prompts.js';
+import { withoutEarlierParts } from './run-extras.js';
 import { withMisfits } from './turn-sources.js';
 
 export const USER_PROFILE_MAX_CHARS = 2000;
@@ -272,6 +273,15 @@ export function buildCarryoverTurns(opts: {
     }
   }
 
+  const counted = new Set(withoutEarlierParts(orderedRuns.filter((r) => r.id !== excludeRunId)).map((r) => r.id));
+  const leftOut = new Set(orderedRuns.map((r) => r.id).filter((id) => id !== excludeRunId && !counted.has(id)));
+  /** The question of a workflow is stored with its first part. It comes along with the part that counts. */
+  const takeLeftOutQuestion = (run: RunRecord): MessageRecord[] => {
+    const question = messages.find((m) => m.id === run.triggerMsgId);
+    // Once for all runs that answer it.
+    return question?.runId && leftOut.delete(question.runId) ? [question] : [];
+  };
+
   const turns: CarryoverTurn[] = [];
   const coveredUntilTimestamp =
     startIdx > 0 && orderedRuns[startIdx - 1]
@@ -280,8 +290,7 @@ export function buildCarryoverTurns(opts: {
 
   for (let i = startIdx; i < orderedRuns.length; i++) {
     const run = orderedRuns[i];
-    if (!run) continue;
-    if (excludeRunId && run.id === excludeRunId) continue;
+    if (!run || !counted.has(run.id)) continue;
     if (
       run.status !== 'completed' &&
       run.status !== 'completed_degraded' &&
@@ -292,7 +301,7 @@ export function buildCarryoverTurns(opts: {
       continue;
     }
 
-    const turn = buildRunTurn(run, msgsByRun.get(run.id) ?? []);
+    const turn = buildRunTurn(run, [...takeLeftOutQuestion(run), ...(msgsByRun.get(run.id) ?? [])]);
     // A failed run counts once a retry has brought an answer.
     const isAnswered = turn?.items.some((item) => !item.label.startsWith('User'));
     if (turn && (isAnswered || run.status !== 'failed')) turns.push(turn);

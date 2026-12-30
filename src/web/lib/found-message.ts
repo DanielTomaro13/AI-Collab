@@ -38,7 +38,8 @@ export function useFoundMessage({ feedRef, found, messages, onOpenText }: FoundM
     const { message, onOpenText } = latest.current;
     if (!feed || !found || !message) return;
     const card = feed.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
-    const element = card ?? feed.querySelector(`[data-turn-id="${CSS.escape(message.runId ?? '')}"]`);
+    const run = CSS.escape(message.runId ?? '');
+    const element = card ?? feed.querySelector(`[data-turn-id="${run}"], [data-part-ids~="${run}"]`);
     if (!element) return;
     heldRef.current = { element, word: card && markWords(card, found.terms) };
     if (card) {

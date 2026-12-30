@@ -123,6 +123,14 @@ describe('ThreadEventStream', () => {
     expect(events).toHaveLength(1);
   });
 
+  it('brings news of workflows and of scheduled tasks', () => {
+    const source = openStream();
+    source.open();
+    source.send({ type: 'workflow.updated', seq: 11, payload: { id: 'w', state: 'working' } });
+    source.send({ type: 'schedule.updated', seq: 12, payload: { id: 's' } });
+    expect(events.map((e) => e.type)).toEqual(['workflow.updated', 'schedule.updated']);
+  });
+
   it('asks for the conversation again when the server says that events are missing', () => {
     const source = openStream();
     source.open();

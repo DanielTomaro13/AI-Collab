@@ -48,15 +48,18 @@ import { readThreadTeam } from './saved-teams.js';
 export class RunConflictError extends AppError {
   readonly activeRunId: string;
 
-  constructor(activeRunId: string, message = 'The agents are still working in this conversation.') {
+  constructor(active: { id: string; status: string }) {
     super({
       code: ERROR_CODES.RUN_CONFLICT,
-      message,
+      message:
+        active.status === 'paused_on_error'
+          ? 'A relay waits for you in this conversation. Retry its step, leave the step out, or stop it.'
+          : 'The agents are still working in this conversation.',
       status: 409,
       retryable: false,
     });
     this.name = 'RunConflictError';
-    this.activeRunId = activeRunId;
+    this.activeRunId = active.id;
   }
 }
 
@@ -812,7 +815,7 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 
 /** Events that do not make a conversation unread. */
 const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place',
-  'thread.updated', 'waiting.updated', 'changes.updated'`;
+  'thread.updated', 'waiting.updated', 'changes.updated', 'workflow.updated', 'schedule.updated'`;
 
 // =============================================================================
 // Repository Implementation
@@ -1229,7 +1232,7 @@ export class Repository {
           input.threadId,
         );
         if (active) {
-          throw new RunConflictError(active.id);
+          throw new RunConflictError(active);
         }
       }
 

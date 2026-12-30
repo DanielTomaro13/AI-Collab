@@ -52,6 +52,17 @@ export function parseMentions(input: string): ParsedMentions {
   };
 }
 
+/** “@claude and @grok: ”, but not the “@claude” of “@claude's list”, which belongs to the sentence. */
+const NAMED = String.raw`@(?:antigravity|claude|grok|codex|chatgpt|all)\b(?!['’])`;
+const NAMED_FIRST = new RegExp(String.raw`^\s*(?:${NAMED}[\s,:]*(?:(?:and|&)\s+(?=${NAMED}))?)*`, 'i');
+
+/** Whom a question begins with, and the question without that. “@all” means nobody in particular. */
+export function splitMentions(input: string): { agents: ProviderId[]; words: string } {
+  const [start] = NAMED_FIRST.exec(input)!;
+  const { mentionedAgents, hadAll } = parseMentions(start);
+  return { agents: hadAll ? [] : (mentionedAgents ?? []), words: input.slice(start.length) };
+}
+
 /** The same text for another agent: the first mention becomes `name`, the others go away. */
 export function mentionInstead(input: string, name: string): string {
   const [first, ...others] = [...blankOutCode(input).matchAll(MENTION_REGEX)];

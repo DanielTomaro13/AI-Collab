@@ -21,6 +21,7 @@ import {
 } from '../../shared/types.js';
 import { describeLeftOut, describeNotReady, isSetUp } from '../../shared/readiness.js';
 import { TASK_CLASS_LABELS } from '../../shared/routing.js';
+import { readExtras } from '../../shared/run-extras.js';
 import { formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
@@ -112,7 +113,7 @@ export const MODE_LABELS: Record<RunMode, { label: string; desc: string }> = {
   },
   relay: {
     label: 'Relay',
-    desc: 'One agent after another, each with its own role',
+    desc: 'One agent after another, each with its own job',
   },
   collaborate: {
     label: 'Team',
@@ -808,6 +809,44 @@ export interface TurnGroup {
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
   createdAt: number;
+  /** All runs of a workflow share one turn. `run` is the newest of them. */
+  workflow?: { id: string; runs: RunRecord[] };
+}
+
+const workflowOf = (run: RunRecord | null | undefined) => readExtras(run)?.partOf?.workflow;
+
+/** The turn a run is shown in. */
+export function turnKeyOf(run: RunRecord): string {
+  const workflow = workflowOf(run);
+  return workflow ? `workflow-${workflow}` : run.id;
+}
+
+/** Makes one turn of all parts of a workflow, where the first of them stands. */
+function joinWorkflows(turns: TurnGroup[]): TurnGroup[] {
+  const partsOf = new Map<string, TurnGroup[]>();
+  for (const turn of turns) {
+    const id = workflowOf(turn.run);
+    if (id) partsOf.set(id, [...(partsOf.get(id) ?? []), turn]);
+  }
+  if (partsOf.size === 0) return turns;
+  return turns.flatMap((turn) => {
+    const id = workflowOf(turn.run);
+    if (!id) return [turn];
+    const parts = partsOf.get(id) ?? [];
+    if (parts[0] !== turn) return [];
+    const inOrder = [...parts].sort((a, b) => a.run!.startedAt - b.run!.startedAt);
+    return [
+      {
+        ...inOrder[0]!,
+        key: turnKeyOf(turn.run!),
+        run: inOrder.at(-1)!.run,
+        interjections: inOrder.flatMap((part) => part.interjections),
+        rounds: inOrder.flatMap((part) => part.rounds),
+        messages: inOrder.flatMap((part) => part.messages),
+        workflow: { id, runs: inOrder.map((part) => part.run!) },
+      },
+    ];
+  });
 }
 
 /**
@@ -899,7 +938,7 @@ export function groupThreadTurns(
   }
 
   groups.sort((a, b) => a.createdAt - b.createdAt);
-  return groups;
+  return joinWorkflows(groups);
 }
 
 export function isRunActive(status: RunRecord['status'] | null | undefined): boolean {

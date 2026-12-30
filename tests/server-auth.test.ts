@@ -3,7 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Hono } from 'hono';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startServer, type RunningServer } from '../src/server/index.js';
 import {
   createPairingOffer,
@@ -464,6 +464,15 @@ describe('pairing', () => {
     expect((await pair({ pin })).status).toBe(200);
   });
 
+  it('takes a browser for the same device again only for the same person', async () => {
+    const old = device(home, { expiresAt: Date.now() - 1 });
+    const goOn = vi.spyOn(home.schedules, 'signedInAgain');
+    expect((await pair({ pin: offer().pin }, { ...viaTailscale(BOB), cookie: old.cookie })).status).toBe(200);
+    expect(goOn).not.toHaveBeenCalled();
+    expect((await pair({ pin: offer().pin }, { ...viaTailscale(ALICE), cookie: old.cookie })).status).toBe(200);
+    expect(goOn).toHaveBeenCalledExactlyOnceWith(old.id, expect.anything());
+  });
+
   it('stops after 15 tries in five minutes, also for the right code', async () => {
     for (let i = 0; i < 15; i += 1) expect((await pair({ pin: '000000' })).status).toBe(401);
     expect(await pair({ token: offer().qrToken })).toMatchObject({ status: 429, code: 'AUTH_PIN_LOCKED' });
@@ -607,7 +616,9 @@ describe('the size of a request', () => {
     expect(await size('/api/threads', 256 * KB)).toBe(401);
     expect(await size('/api/threads', 256 * KB + 1)).toBe(413);
     expect(await size('/api/threads', 256 * KB + 1, false)).toBe(413);
-    expect(await size('/api/threads/x/runs', 8 * KB * KB)).toBe(401);
-    expect(await size('/api/threads/x/runs', 8 * KB * KB + 1)).toBe(413);
+    for (const route of ['runs', 'waiting', 'workflows']) {
+      expect(await size(`/api/threads/x/${route}`, 8 * KB * KB)).toBe(401);
+      expect(await size(`/api/threads/x/${route}`, 8 * KB * KB + 1)).toBe(413);
+    }
   });
 });

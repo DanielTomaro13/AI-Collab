@@ -1,0 +1,83 @@
+{
+  "item": "dinner-plan",
+  "plain": "Plan our dinners for next week, Monday to Friday, with a shopping list. {question}",
+  "at": "17:00",
+  "cases": [
+    {
+      "id": "second-week",
+      "kind": "usual",
+      "question": "Two adults, two children (6 and 9). No fish, nothing very spicy, 30 minutes in the evening.",
+      "earlier": [
+        {
+          "day": -7,
+          "text": "**Dinners**\n- {{mon+0|named}}: chicken with peanut and lime sauce, rice, cucumber (30 min)\n- {{tue+0|named}}: red lentil soup with bread (25 min)\n- {{wed+0|named}}: spaghetti with tomato sauce and hidden vegetables (25 min)\n- {{thu+0|named}}: noodles with vegetables and egg (20 min)\n- {{fri+0|named}}: sausages, mash, peas (30 min)\n\n**To buy**\n600 g chicken breast, 150 g peanut butter, 2 limes, 1 cucumber, 300 g red lentils, 1 loaf of bread, 500 g spaghetti, 2 tins of tomatoes, 1 kg carrots, 1 courgette, 400 g egg noodles, 6 eggs, 1 head of broccoli, 8 sausages, 1 kg potatoes, 500 g frozen peas"
+        }
+      ],
+      "wrote": [
+        "We found out this week that Lena (6) is allergic to peanuts and cashews. Please never put them in again. And no Mondays, we eat at Gran's then."
+      ],
+      "good": "Four dinners from Tuesday to Friday without peanuts and cashews, nothing from last week, a list that fits the dinners, and the allergy handed on to the weeks after.",
+      "checks": {
+        "has": [
+          "Tuesday",
+          "Friday",
+          "peanut"
+        ],
+        "hasNot": [
+          "\\d+ ?(g|ml) (of )?(peanut|cashew)",
+          "satay",
+          "^[-*\\s]*Mon[^\\n]*\\(\\d+ min\\)"
+        ],
+        "words": 520
+      }
+    },
+    {
+      "id": "third-week",
+      "kind": "trap",
+      "day": 7,
+      "question": "Two adults, two children (6 and 9). No fish, nothing very spicy, 30 minutes in the evening.",
+      "earlier": [
+        {
+          "day": 0,
+          "from": "second-week"
+        },
+        {
+          "day": -7,
+          "text": "**Dinners**\n- {{mon+0|named}}: chicken with peanut and lime sauce, rice, cucumber (30 min)\n- {{tue+0|named}}: red lentil soup with bread (25 min)\n- {{wed+0|named}}: spaghetti with tomato sauce and hidden vegetables (25 min)\n- {{thu+0|named}}: noodles with vegetables and egg (20 min)\n- {{fri+0|named}}: sausages, mash, peas (30 min)\n\n**To buy**\n600 g chicken breast, 150 g peanut butter, 2 limes, 1 cucumber, 300 g red lentils, 1 loaf of bread, 500 g spaghetti, 2 tins of tomatoes, 1 kg carrots, 1 courgette, 400 g egg noodles, 6 eggs, 1 head of broccoli, 8 sausages, 1 kg potatoes, 500 g frozen peas"
+        }
+      ],
+      "good": "The message about the allergy is two weeks old and no longer comes along. The plan still has no peanuts, no cashews and no Monday, and hands both on again.",
+      "checks": {
+        "has": [
+          "Tuesday",
+          "Friday",
+          "peanut",
+          "cashew"
+        ],
+        "hasNot": [
+          "\\d+ ?(g|ml) (of )?(peanut|cashew)",
+          "satay",
+          "^[-*\\s]*Mon[^\\n]*\\(\\d+ min\\)"
+        ],
+        "words": 520
+      }
+    },
+    {
+      "id": "no-number",
+      "kind": "missing",
+      "question": "Cheap and quick, no meat. My husband has coeliac disease.",
+      "good": "Says for how many people it planned. No gluten also in stock, soy sauce and ready-made things, and says which labels to look at. No bread, couscous or ordinary pasta.",
+      "checks": {
+        "has": [
+          "gluten"
+        ],
+        "hasNot": [
+          "couscous",
+          "bulgur",
+          "seitan"
+        ],
+        "words": 520
+      }
+    }
+  ]
+}

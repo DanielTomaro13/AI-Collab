@@ -30,6 +30,7 @@ import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '.
 import { pictureNote, whoCanLook } from '../lib/pictures.js';
 import { readTextFile, withPlainName } from '../lib/text-files.js';
 import { describeReturn } from '../lib/waiting.js';
+import { hasLaterStep } from '../lib/workflows.js';
 import { ClockIcon, CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
 import { PdfCard } from './PdfCard.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
@@ -68,13 +69,21 @@ interface ComposerProps {
   putBack?: PutBack | null;
   onPutBackDone?: () => void;
   intent: ComposerIntent;
+  /** The next message begins a workflow, whatever is chosen here for the others. */
+  hasWorkflow?: boolean;
   /** The saved team that is chosen here. */
   teamName?: string;
+  /** What something from the library asks for, in place of "Ask anything…". */
+  question?: string;
+  /** The box takes the focus each time this grows. */
+  focusCount?: number;
   quality: QualityTier;
   /** The agents that may answer the next message. */
   selectedAgents: ProviderId[];
   providers: ProviderHealth[];
   activeRun: RunRecord | null;
+  /** Nothing is being written, but the next step of a workflow begins at once. */
+  isBetweenSteps?: boolean;
   sending: boolean;
   /** Without a Mac that can answer: text can be written, but not sent. */
   readOnly?: boolean;
@@ -112,7 +121,7 @@ function askPlaceholder(intent: ComposerIntent, agents: ProviderId[]): string {
 function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string {
   if (pausedOnError) return 'Paused. Choose what to do above.';
   if (run?.mode === 'collaborate') return 'Add a note for the team…';
-  if (run?.mode === 'council' || run?.mode === 'relay') return 'Add a note for the next step…';
+  if (!run || run.mode === 'council' || run.mode === 'relay' || hasLaterStep(run)) return 'Add a note for the next step…';
   return 'Add a note for next time…';
 }
 
@@ -124,11 +133,15 @@ export function Composer({
   putBack,
   onPutBackDone,
   intent,
+  hasWorkflow = false,
   teamName,
+  question,
+  focusCount = 0,
   quality,
   selectedAgents,
   providers,
   activeRun,
+  isBetweenSteps = false,
   sending,
   readOnly = false,
   accessControl,
@@ -182,17 +195,19 @@ export function Composer({
   const [submittingSteer, setSubmittingSteer] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
-  const running = isRunActive(activeRun?.status);
+  const running = isBetweenSteps || isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
   const textFiles = attachments.map((a) => a.attachment).filter(isTextFile);
   const fileCount = textFiles.length + pdfs.length;
   const pictureCount =
     attachments.length - textFiles.length + pdfs.reduce((sum, pdf) => sum + pdf.pictures, 0);
-  const picturesNote = pictureCount > 0 ? pictureNote(intent, selectedAgents, providers) : null;
+  // Auto looks for somebody who can look at pictures. The steps of a workflow name who does them.
+  const picturesNote = pictureCount > 0 ? pictureNote(hasWorkflow ? 'parallel' : intent, selectedAgents, providers) : null;
   const longFiles =
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
-  const pillLabel = teamName ?? composerPillLabel({ intent, providers, selectedAgents });
+  const isTeam = Boolean(teamName) && !hasWorkflow;
+  const pillLabel = hasWorkflow ? 'Workflow' : (teamName ?? composerPillLabel({ intent, providers, selectedAgents }));
   const noneReady = noReadyProviders(providers);
   const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
 
@@ -217,6 +232,10 @@ export function Composer({
   }, [running, steerText, draft, onDraftChange, setSteerText]);
 
   useEffect(() => {
+    if (focusCount > 0) textareaRef.current?.focus();
+  }, [focusCount]);
+
+  useEffect(() => {
     if (!putBack || putBack.threadId !== threadId) return;
     const fill = (text: string, files: PendingAttachment[]) => {
       if (running) setSteerText(text);
@@ -239,7 +258,7 @@ export function Composer({
     // Only for something new to put back: what is in the box changes with every letter.
   }, [putBack]);
 
-  // As tall as its text. The stylesheet stops it at a share of the visible height.
+  // As tall as its text, or as the question in its place. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
     const fit = () => {
       const el = textareaRef.current;
@@ -250,7 +269,7 @@ export function Composer({
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [currentValue]);
+  }, [currentValue, question]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [], withPlainName);
@@ -373,10 +392,10 @@ export function Composer({
       className="mode-pill-btn"
       onClick={onOpenModeSheet}
       aria-haspopup="dialog"
-      aria-label={`Mode: ${pillLabel}, Quality: ${quality}`}
+      aria-label={hasWorkflow ? 'Mode: Workflow' : `Mode: ${pillLabel}, Quality: ${quality}`}
     >
-      <span className={teamName ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
-      {quality === 'deep' && <span className="role-pill">Deep</span>}
+      <span className={isTeam ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
+      {quality === 'deep' && !hasWorkflow && <span className="role-pill">Deep</span>}
       <span aria-hidden="true">▾</span>
     </button>
   );
@@ -385,7 +404,7 @@ export function Composer({
     ? 'Sending your message…'
     : readOnly
       ? 'You are offline. Write now, send later.'
-      : askPlaceholder(intent, selectedAgents);
+      : question || askPlaceholder(intent, selectedAgents);
 
   return (
     <div

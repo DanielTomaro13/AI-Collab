@@ -1,0 +1,303 @@
+/* Library: roles, skills, workflows and scheduled tasks */
+.ready-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 440px;
+  text-align: left;
+}
+
+.ready-cards .option-card {
+  background: var(--bg-surface);
+}
+
+.empty-state p {
+  text-wrap: balance;
+}
+
+/* What is chosen, above the message box */
+.chosen {
+  display: flex;
+  flex-direction: column;
+  max-height: min(34dvh, 220px);
+  overflow-y: auto;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.chosen-row {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  column-gap: 4px;
+}
+
+.chosen-row + .chosen-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chosen-text {
+  flex: 1 1 9.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+  font-size: calc(13 * var(--px));
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.chosen-text strong {
+  font-size: calc(14 * var(--px));
+  color: var(--text-primary);
+}
+
+.chosen-problem {
+  display: block;
+  color: var(--warning-ink);
+}
+
+.chosen-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.chosen-buttons .btn-ghost {
+  padding: 0 8px;
+  color: var(--accent-ink);
+}
+
+/* A question can be longer than one line */
+.composer-textarea {
+  field-sizing: content;
+}
+
+/* The sheet */
+dialog.library-sheet[open] {
+  height: 92dvh;
+}
+
+.library-sheet .sheet-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.library-back {
+  margin-left: -8px;
+}
+
+.library-back svg {
+  transform: rotate(90deg);
+}
+
+.library-tabs {
+  flex-shrink: 0;
+  padding: 10px 16px 0;
+}
+
+.library-list {
+  display: contents;
+}
+
+.library-list.is-behind {
+  display: none;
+}
+
+.library-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.library-section h3,
+.library-section p,
+.library-honest,
+.about-part > h3,
+.about-part > p,
+.about-line,
+.library-notice > p,
+.library-state,
+.step-card h3,
+.step-way {
+  margin: 0;
+}
+
+.library-section ul,
+.step-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.library-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.library-row .option-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* A name of the owner's can be one long word. */
+.library-row .option-card,
+.ready-cards .option-card {
+  overflow-wrap: anywhere;
+}
+
+.library-row .icon-btn {
+  color: var(--text-secondary);
+}
+
+.library-row-small {
+  margin-top: 2px;
+  font-size: calc(12 * var(--px));
+  color: var(--text-muted);
+}
+
+.library-honest {
+  font-size: calc(14 * var(--px));
+  color: var(--text-secondary);
+}
+
+.library-teams {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.library-teams svg {
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+}
+
+/* About one thing */
+.about-line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: calc(15 * var(--px));
+}
+
+.about-part {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: calc(14.5 * var(--px));
+}
+
+.about-sample {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  font-size: calc(14 * var(--px));
+}
+
+.about-sample.is-folded {
+  max-height: 9.5em;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 60%, transparent);
+}
+
+.about-more {
+  align-self: center;
+}
+
+.about-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.library-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  font-size: calc(14 * var(--px));
+}
+
+.library-words {
+  width: 100%;
+  padding: 10px 12px;
+  resize: vertical;
+  font-size: calc(16 * var(--px));
+  line-height: 1.45;
+}
+
+.library-state {
+  min-height: 1.4em;
+}
+
+/* Steps of a workflow */
+.step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+}
+
+.step-card h3 {
+  font-size: calc(15 * var(--px));
+}
+
+.step-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+}
+
+.step-reads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.step-reads .pill-btn {
+  overflow-wrap: anywhere;
+}
+
+.step-way {
+  font-size: calc(14 * var(--px));
+  font-weight: 600;
+}
+
+@media (min-width: 900px) {
+  dialog.library-sheet {
+    width: min(720px, 92vw);
+  }
+
+  /* Two in a row, and an odd one keeps its half */
+  .library-section ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .library-row {
+    align-items: stretch;
+  }
+
+  .library-row .icon-btn {
+    align-self: center;
+  }
+}

@@ -24,11 +24,14 @@ import type {
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
+import type { LibraryChoice } from '../../shared/library.js';
+import type { LibraryCode } from '../../shared/library-words.js';
 import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-teams.js';
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
 import type { TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
+import type { ConversationExtras } from './conversation-extras.js';
 
 export class ApiClientError extends Error {
   readonly code: string;
@@ -40,6 +43,8 @@ export class ApiClientError extends Error {
   /** Files of a set of changes that are in the way, each with the reason. */
   readonly files?: FileProblem[];
   readonly reason?: AccountProblem;
+  /** What is wrong with something from the library. */
+  readonly problem?: LibraryCode;
 
   constructor(opts: {
     code: string;
@@ -51,6 +56,7 @@ export class ApiClientError extends Error {
     activeRunId?: string;
     files?: FileProblem[];
     reason?: AccountProblem;
+    problem?: LibraryCode;
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -62,6 +68,7 @@ export class ApiClientError extends Error {
     this.activeRunId = opts.activeRunId;
     this.files = opts.files;
     this.reason = opts.reason;
+    this.problem = opts.problem;
   }
 }
 
@@ -97,7 +104,7 @@ function unreachable(): ApiClientError {
   });
 }
 
-async function apiFetch<T>(
+export async function apiFetch<T>(
   path: string,
   { timeoutMs, ...init }: RequestInit & { timeoutMs?: number } = {}
 ): Promise<T> {
@@ -154,6 +161,7 @@ async function apiFetch<T>(
       resetsAtMs: errObj?.resetsAtMs,
       files: errObj?.files,
       reason: errObj?.reason,
+      problem: errObj?.problem,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj
@@ -210,6 +218,8 @@ export interface SessionItem {
   lastSeenAt: number;
   expiresAt: number;
   current?: boolean;
+  /** Scheduled tasks that were switched on there. They pause when it is signed out. */
+  tasks?: number;
 }
 
 export interface AutomationTokenItem {
@@ -221,7 +231,7 @@ export interface AutomationTokenItem {
   revokedAt: number | null;
 }
 
-export interface ThreadDetailResponse {
+export interface ThreadDetailResponse extends Partial<ConversationExtras> {
   thread: ThreadRecord;
   runs: RunRecord[];
   rounds: RunRoundRecord[];
@@ -248,6 +258,8 @@ export interface StartRunInput {
   councilConfig?: Partial<CouncilConfig>;
   relayConfig?: RelayStepConfig[];
   attachments?: AttachmentInput[];
+  /** Ids of skills for this message only. */
+  skills?: string[];
 }
 
 export interface StartRunResponse {
@@ -413,7 +425,7 @@ export const api = {
     relayConfig?: RelayStepConfig[];
     profileId?: string | null;
     useUserProfile?: boolean;
-  } & ThreadChoiceInput): Promise<ThreadRecord> {
+  } & ThreadChoiceInput & LibraryChoice): Promise<ThreadRecord> {
     const res = await apiFetch<{ thread: ThreadRecord } | ThreadRecord>('/api/threads', {
       method: 'POST',
       body: JSON.stringify(input),
@@ -591,6 +603,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ agentId }),
     });
+  },
+
+  /** Asked again after `workflow.updated` and `schedule.updated`. */
+  getExtras(threadId: string): Promise<ConversationExtras> {
+    return apiFetch(`/api/threads/${encodeURIComponent(threadId)}/extras`);
   },
 
   getWaiting(threadId: string): Promise<{ waiting: WaitingMessage | null }> {
@@ -996,6 +1013,8 @@ export class ThreadEventStream {
       'usage.updated',
       'waiting.updated',
       'changes.updated',
+      'workflow.updated',
+      'schedule.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',

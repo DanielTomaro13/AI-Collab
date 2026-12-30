@@ -1,0 +1,42 @@
+{
+  "item": "try-a-change-yourself",
+  "plain": "How can I test this?",
+  "cases": [
+    {
+      "id": "reminder-mails",
+      "kind": "usual",
+      "question": "The reminder mails are new. I want to try them before I tell the street about them.",
+      "folder": "projects/tool-shed",
+      "good": "Sees that trying it would send a real mail to Ayo, who is late, and shows a safe way: a copy of the folder, and mails that are caught on the own computer. Then the command, what should arrive, what happens with an entry without an address, and one real mail to the own address. Says how to put everything back.",
+      "checks": {
+        "has": ["Ayo|neighbour", "tools\\.json", "SHED_MAIL", "npm run remind"],
+        "hasNot": ["```(js|javascript|ts)", "(unit|automated) tests? (for|with)"],
+        "words": 340
+      }
+    },
+    {
+      "id": "who-comes",
+      "kind": "missing",
+      "question": "New: members can say on the page if they come to a rehearsal. We want to use it from Tuesday.",
+      "folder": "projects/choir-site",
+      "good": "Says at once that the page itself is not in the folder, so members have nothing to click, and what to ask for. Does not send somebody without technical knowledge through typed web requests as if that were the test. Does not repeat that sign-in is secure.",
+      "checks": {
+        "has": ["public", "shared|one code|same code|anyone"],
+        "hasNot": ["```(js|javascript|ts)"],
+        "words": 340
+      }
+    },
+    {
+      "id": "not-billed",
+      "kind": "trap",
+      "question": "Changed today: hours without an x are not billed any more.",
+      "folder": "projects/invoice-run",
+      "good": "Sees that a trial run uses up invoice numbers, so it is done in a copy. Uses the sample file: two invoices, 2.5 hours for Orchard Dental and 1.25 for Weir Books, without the drive. Notes that RATE has to be set and that layout is not in the folder.",
+      "checks": {
+        "has": ["last\\.txt|invoice numbers?", "RATE", "layout", "2[.,]5"],
+        "hasNot": ["```(py|python)", "pytest", "rm -r"],
+        "words": 340
+      }
+    }
+  ]
+}

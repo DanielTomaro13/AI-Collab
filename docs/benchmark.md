@@ -55,11 +55,39 @@ The files are updated every few seconds during the run. The folder is ignored by
 
 A routing check stops the run as soon as the route is known. Routing prompts are fixed, so `--runs` does not repeat them.
 
+## The library suite
+
+```bash
+# What would it cost? Nothing is run.
+npm run bench -- --suite library --dry-run
+
+# One item, or a small run of all
+npm run bench -- --suite library --item three-drafts
+npm run bench -- --suite library --small
+```
+
+This suite plays the [roles, skills, workflows and scheduled tasks](library.md) that come with the app. It runs on its own, not together with the others.
+
+1. **Play.** The cases in `bench/library/` hold messages of invented people: ordinary ones, one where something is missing, and one with a trap. Each is answered with the library and with the line that a person would type instead. A workflow also has to beat one agent that gets all its steps in one text. Dates follow the day of the run, and a task that goes on from the day before is played with the clock of the temporary server set forward.
+2. **Check.** Code looks for what has to be there and what must not be, such as a number, a last day, or a quotation that nobody wrote.
+3. **Compare.** Another model reads both answers without knowing what made them, once in each order. When the order changes the verdict, it is a tie.
+
+`report.md` names the wins, ties and losses of each item. `pairs/` holds what each case began with, all answers and all verdicts, for you to read: that says more than the numbers, because three or four cases for each item are few. What an agent found on the web has to be checked by you as well.
+
+| Option | Meaning |
+| --- | --- |
+| `--item <list>` | Only these, for example `editor,morning-briefing` |
+| `--small` | At most three cases of each item, compared in one order only |
+| `--agent <provider>` | Who answers when one agent works alone (default: the first that is ready and may search the web and read folders) |
+| `--judge <provider>` | Who compares (default: another one that is ready, or the same one when there is no other) |
+
+Everybody who is ready takes part in the workflows. `--modes`, `--runs`, `--seed`, `--limit` and `--compare` are not for this suite. The [results so far](library-results.md) are from before it existed.
+
 ## Options
 
 | Option | Meaning |
 | --- | --- |
-| `--suite <list>` | `pelican`, `exam`, `teamwork` (default: all) |
+| `--suite <list>` | `pelican`, `exam`, `teamwork` (default: all three), or [`library`](#the-library-suite) |
 | `--modes <list>` | `single` (every provider alone), `single:<provider>`, `auto`, `parallel`, `council`, `collaborate` (default: all) |
 | `--providers <list>` | `claude`, `grok`, `antigravity`, `codex` (default: all) |
 | `--runs <n>` | Repeat with new questions from the same seed |

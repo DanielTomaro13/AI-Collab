@@ -2,7 +2,7 @@
 
 AI-Collab is one local server that runs several agent CLIs and an app for phone and Mac. It is built on Node.js (`>=22.16.0`, with its own `node:sqlite`), Hono, and a React/Vite PWA. For what the app does, start with the [README](../README.md).
 
-**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
+**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Library](#library) · [Workflows](#workflows) · [Scheduled tasks](#scheduled-tasks) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
 
 ---
 
@@ -54,7 +54,8 @@ flowchart TB
 4. **ThreadEventBus (`src/server/orchestrator/event-bus.ts`):** Buffers streaming token deltas (`message.delta`, `message.thinking`) into 60ms `BEGIN IMMEDIATE` transactions (one per thread, so a failed write stays within its thread), flushes synchronously before any structural lifecycle event, drops events for deleted threads, and guarantees zero-gap `Last-Event-ID` SSE replay.
 5. **Adapter & Sandbox Layer (`src/server/adapters/`, `src/server/sandbox/`):** Enforces global (`MAX_CONCURRENT_CHILDREN`, default `6`) and per-provider (`MAX_CONCURRENT_PER_PROVIDER`, default `2`) semaphores, consults SQLite-backed circuit breakers, wraps CLIs in macOS Seatbelt, and manages detached `-pgid` process lifecycles.
 6. **File changes (`src/server/changes/`):** The only code that copies a project folder or writes to one. The engine opens a copy for a run and hands it the answers; the routes look, apply, undo, and throw away. See [Suggested File Changes](#suggested-file-changes).
-7. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`). Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
+7. **Library, workflows, and scheduled tasks (`src/server/library/`, `workflows/`, `schedules/`):** Texts that the owner chooses, and what starts runs of the engine one after the other or at a time. They add nothing to a run that they do not start or that nothing was chosen for. See [Library](#library), [Workflows](#workflows), and [Scheduled Tasks](#scheduled-tasks).
+8. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the owner's part of the library, workflows, scheduled tasks, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`). Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
 
 ---
 
@@ -172,6 +173,41 @@ flowchart LR
 - **Jobs** are added to the prompts by `orchestrator/job-prompts.ts` as an assignment from the user. They pass the secret guard when the team is saved, and they never change what an agent may use. A team does not hold **Suggest file changes**.
 - **Somebody is missing:** a team works without them. In a Relay `coverMissingSteps` gives their steps to others of the team, and the run says who does them.
 - **Two devices:** a save names the version that it builds on (`basedOn`), so a change made elsewhere is not overwritten without notice.
+
+### Library
+
+`src/server/library/` holds roles, skills, workflows, and scheduled tasks.
+
+- **What comes with the app** are the Markdown files in `library/`, read once at the start (`read-item.ts`, `shipped.ts`). A file that is wrong is left out and logged.
+- **What the owner makes, changes, or adds as a note** is a row in `library_items` (`store.ts`). While the words are ours, an update makes them better and the note stays. Words that the owner changed are never written over; the page then says that there is a newer original. The table is read at every call, so what another program on the Mac writes is there at once.
+- **A conversation keeps copies** of its role and its kept skills (`threads.library_json`). New words count there when the thing is chosen again, which the app does by itself where the owner changes them.
+- **A run gets its texts as they are when it starts** (`configSnapshot.extras.texts`), so **Try again** after a restart works with the same words. `orchestrator/turn-instructions.ts` is the one place where they join a system prompt: after the jobs of a saved team, before the instructions for the way of working. Each stands in a fence that no text can close, followed by the sentence that they never change what an agent may use. Whoever writes or plans the answer gets them whole. Whoever checks or prepares only gets the name and the line about it, because a critic with the words of an editor starts to edit.
+- **What an agent may use** comes from the switches alone. If a role or a skill wants web search or a folder, the app shows a button for it.
+- **Nothing chosen, nothing changed:** `tests/unchanged-without-extras.test.ts` compares the prompts, events, and stored runs of every way of working with a recording from before the library existed.
+
+### Workflows
+
+`src/server/workflows/` does up to six steps one after the other. Every part is an ordinary Parallel run of the engine, so what holds for a run holds for it: retries, limits, the trace.
+
+- **The plan is a copy** (`plan.ts`). When a workflow begins, the texts of its steps and roles, who does which step, and the most each agent may use are stored in `workflow_runs`. A later change in the library does not reach it, and file changes are never part of it. At most 4 agents work on a step, and at most 12 answers belong to one workflow.
+- **Who does what** is worked out by the same function in the app and on the server (`castWorkflow` in `src/shared/workflows.ts`), so the names under the box are the ones that are asked. An agent that works over a paid API takes part only when its name was shown.
+- **What a step reads** is set by the step: the conversation before the question, or results of earlier steps (`configSnapshot.extras.reads`), always with the question itself. Later messages in the conversation see the question and the newest result, not the texts on the way.
+- **The runner** (`runner.ts`) looks every two seconds and at every start of the server. Before a run starts it is written down as a try in `workflow_tries`, so a stop of the Mac in between neither loses nor doubles a step.
+- **When an agent fails,** another one that is ready steps in for it. If nobody can, the workflow waits (`stuck`) until the owner taps, or begins another workflow.
+
+### Scheduled Tasks
+
+`src/server/schedules/` does what is due. Everything it knows is in `scheduled_tasks`, `scheduled_runs`, and `schedule_state`, so it can be stopped at any moment. A task is done by the runner of the workflows; one without steps is a workflow of one step.
+
+- **The time** (`watch.ts`): while a task is on, it looks every 20 seconds. Times count in the zone in which the task was set up, over changes to summer and winter time as well (`nextTimes` in `src/shared/schedules.ts`). A gap of more than 90 seconds means that the Mac was asleep; a gap between two starts of the server means that it was off, updated, or that AI-Collab was not running. A clock that is set back does nothing twice.
+- **Too late:** the newest time that was missed still runs while it is useful (`usefulMinutes`) and at least 30 minutes before the next one. Older ones are kept as missed. After waking up the Mac gets three minutes to find its network, or less when the owner opens the app.
+- **Whether it may start** (`gate.ts`): one task at a time, and never beside another answer in its conversation. It waits while there is no internet, and while each agent that it may ask is at its limit, signed out, or on a plan that is more than 85% used, which leaves the rest to the owner. Otherwise it takes one that is ready: one of the agents the owner picked for it, or any agent if none was picked. All tasks together ask at most 30 questions in 24 hours.
+- **What it may use** is the lower of two things: what the screen showed when the owner switched it on, and what is allowed now. Raising a limit later does not reach a task that is on. It never gets the paid API, file changes, or a question back to the owner. If something it needs is switched off or gone, it pauses and says why.
+- **What it knows** (`briefing.ts`): its question, the date, the wishes of the owner, its last results, the first words of up to 60 older ones, and what the owner wrote below the last result. The rest of the conversation is not sent.
+- **When it stops by itself:** after three failures in a row, after ten results that nobody opened, when its conversation is put away, and when the device that switched it on is signed out. A device stays signed in for 30 days. When the same browser is connected again after that, with the same account, its tasks go on (`goOnFor`), and the switches of their conversations stay as they are.
+- **Long rows:** after 90 results a task goes on in a new conversation, and the old one is archived. 100 times are kept for each task.
+- **Notifications** (`notices.ts`) name the time, never the task. Several times that were missed make one notification, and a task that is missed again and again stops telling.
+- **Tests** give the server a clock of their own (`clock` in `StartServerOptions`), so days pass in milliseconds.
 
 ### Messages for Later
 

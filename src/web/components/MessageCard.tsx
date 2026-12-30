@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import type { MessageRecord, ProviderHealth, ProviderId } from '../../shared/types.js';
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import type { Citation } from '../../shared/access.js';
@@ -21,6 +22,9 @@ import { AgentMark } from './AgentMark.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
+
+/** The role from the library that the answers of this run were written in. */
+export const RoleOfRun = createContext<string | null>(null);
 
 interface MessageCardProps {
   message: MessageRecord;
@@ -60,6 +64,7 @@ export function MessageCard({
   onToggleStar,
   onToast,
 }: MessageCardProps) {
+  const role = useContext(RoleOfRun);
   const agentMeta = message.agentId ? AGENT_META[message.agentId] : null;
   const critique = message.kind === 'critique' ? parseCritiqueVerdict(message.parsedVerdictJson) : null;
   const text = visibleText(message);
@@ -101,6 +106,7 @@ export function MessageCard({
               (isSynthesis
                 ? 'Final answer'
                 : agentMeta?.name ?? 'Assistant')}
+            {role && message.kind === 'reply' && !title && !isSynthesis && ` as ${role}`}
           </span>
           {(roleOverride || message.stepRoleLabel) && (
             <span className="role-pill">{roleOverride || message.stepRoleLabel}</span>

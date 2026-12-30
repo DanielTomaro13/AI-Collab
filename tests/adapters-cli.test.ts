@@ -266,6 +266,14 @@ describe('A CLI that fails', () => {
       expect(registry.peekCircuit(provider).state).toBe(failure.circuit);
     });
 
+    it(`${provider}: may think in silence for as long as its program needs`, async () => {
+      const isLong = provider === 'antigravity' || provider === 'codex';
+      const quiet = setupCli(provider, 'setTimeout(() => {}, 60000);');
+      const startedAt = Date.now();
+      expect(only(await quiet.turn({ stallTimeoutMs: 700 }), 'error')).toMatchObject([{ code: ERROR_CODES.CLI_TIMEOUT_STALL }]);
+      expect(Date.now() - startedAt).toBeGreaterThan(isLong ? 2_000 : 650);
+    });
+
     it(`${provider}: silence and the limit for a whole answer`, async () => {
       const stuck = setupCli(provider, 'setTimeout(() => {}, 60000);');
       expect(only(await stuck.turn({ stallTimeoutMs: 100 }), 'error')).toMatchObject([

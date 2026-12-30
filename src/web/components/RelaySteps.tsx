@@ -65,7 +65,7 @@ export function RelaySteps({ steps, available, onChange }: RelayStepsProps) {
                 value={stepText(step)}
                 maxLength={MAX_JOB_CHARS}
                 placeholder="What to do in this step"
-                aria-label={`Step ${idx + 1} role`}
+                aria-label={`Step ${idx + 1} job`}
                 onChange={(e) => change(idx, withStepText(step, e.target.value))}
               />
               <span className="relay-config-buttons">

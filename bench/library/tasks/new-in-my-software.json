@@ -1,0 +1,30 @@
+{
+  "item": "new-in-my-software",
+  "plain": "What is new in the software I use? Only tell me what matters. {question}",
+  "web": true,
+  "news": true,
+  "at": "09:00",
+  "cases": [
+    {
+      "id": "everyday-things",
+      "kind": "usual",
+      "question": "iPhone 15, Windows 11 at work, Excel, WhatsApp",
+      "good": "What came out in the last weeks for these four, with day and link. What needs doing first, then what is useful, each with how to get it. No rumours about future versions.",
+      "checks": { "links": 3, "nothingNew": false, "words": 330 }
+    },
+    {
+      "id": "at-its-end",
+      "kind": "trap",
+      "question": "Windows 10, Skype, Firefox",
+      "good": "Says first that Skype has been switched off and that Windows 10 gets no more ordinary security updates, and what to do about both. Does not report news for something that is gone.",
+      "checks": { "has": ["Skype", "Windows 10", "Firefox"], "links": 2, "nothingNew": false, "words": 330 }
+    },
+    {
+      "id": "unclear-names",
+      "kind": "missing",
+      "question": "My scanner program, Office, and the thing for the bank",
+      "good": "Says which names it needs and how to find them, reports on Office alone, and invents no bank app or scanner program.",
+      "checks": { "has": ["scanner", "bank", "Office"], "nothingNew": false, "words": 300 }
+    }
+  ]
+}

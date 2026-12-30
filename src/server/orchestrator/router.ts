@@ -111,6 +111,8 @@ export interface RouterDeps {
   config: AppConfig;
   repo: Repository;
   adapters: AdapterRegistryLike;
+  /** Nobody is asked who would cost money, and nothing is sent to a paid API. */
+  neverPaid?: boolean;
 }
 
 export function resolveRoutingPolicy(opts: {
@@ -409,7 +411,7 @@ function decisionFromAgents(opts: {
 }
 
 async function collectAdapterText(
-  { adapters, repo }: RouterDeps,
+  { adapters, repo, neverPaid }: RouterDeps,
   req: {
     runId: string;
     threadId: string;
@@ -426,6 +428,7 @@ async function collectAdapterText(
   const read = async () => {
     let text = '';
     for await (const ev of adapters.streamTurn({
+      ...(neverPaid ? { neverPaid } : {}),
       request: {
         runId: req.runId,
         threadId: req.threadId,
@@ -476,16 +479,17 @@ async function collectAdapterText(
 export function providerCanReceiveImages(
   health: ProviderHealth,
   adapters: AdapterRegistryLike,
+  neverPaid = false,
 ): boolean {
   if (health.capabilities.supportsImages) return true;
-  return adapters.hasApiFallback(health.provider);
+  return !neverPaid && adapters.hasApiFallback(health.provider);
 }
 
 function filterImageCapable(
   providers: readonly RoutableProvider[],
-  adapters: AdapterRegistryLike,
+  { adapters, neverPaid }: RouterDeps,
 ): RoutableProvider[] {
-  return providers.filter((provider) => providerCanReceiveImages(provider.health, adapters));
+  return providers.filter((provider) => providerCanReceiveImages(provider.health, adapters, neverPaid));
 }
 
 const ROUTER_JSON_SCHEMA: Record<string, unknown> = {
@@ -687,28 +691,33 @@ export async function pickStandIn(
   return pickSpecialistForPrompt(opts.prompt, route.taskClass, candidates, healthById);
 }
 
-/** Why agents that were asked for do not take part. One that could answer cannot look at the pictures. */
+const answersOverApi = ({ adapters }: RouterDeps, id: ProviderId): boolean =>
+  adapters.getConfiguredTransport(id) === 'api';
+
+/** Why agents that were asked for do not take part. One that could answer costs money or cannot look at the pictures. */
 async function whyLeftOut(
-  adapters: AdapterRegistryLike,
+  deps: RouterDeps,
   agents: readonly ProviderId[],
   input: Pick<RoutePromptInput, 'hasAttachments'>,
 ): Promise<LeftOut[]> {
   return Promise.all(
-    agents.map(async (agent) => ({
-      agent,
-      ...(whyNotReady(await adapters.getHealth(agent)) ?? { why: input.hasAttachments ? 'pictures' : 'rest' }),
-    })),
+    agents.map(async (agent): Promise<LeftOut> => {
+      const reason = whyNotReady(await deps.adapters.getHealth(agent));
+      if (reason) return { agent, ...reason };
+      if (deps.neverPaid && answersOverApi(deps, agent)) return { agent, why: 'paid' };
+      return { agent, why: input.hasAttachments ? 'pictures' : 'rest' };
+    }),
   );
 }
 
 /** Says why none of the agents that were asked for can answer, and who could do it instead. */
 async function noneAvailableError(
-  adapters: AdapterRegistryLike,
+  deps: RouterDeps,
   requested: readonly ProviderId[],
   ready: readonly ProviderId[],
   input: RoutePromptInput,
 ): Promise<AppError> {
-  const leftOut = await whyLeftOut(adapters, requested, input);
+  const leftOut = await whyLeftOut(deps, requested, input);
   const instead = ready.length > 0 ? `Ask ${nameAgents(ready, 'or')} instead.` : '';
   const only = leftOut.length === 1 ? leftOut[0]! : null;
   const nobodySees = !only && leftOut.every(({ why }) => why === 'pictures');
@@ -737,6 +746,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     deps.adapters,
     addressedProvider(policy, mentions, input),
   );
+  if (deps.neverPaid) healthy = healthy.filter(({ id }) => !answersOverApi(deps, id));
   const taskClass = classifyTaskClass(input.prompt, input.hasAttachments);
 
   if (healthy.length === 0) {
@@ -750,7 +760,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
   }
 
   if (input.hasAttachments) {
-    healthy = filterImageCapable(healthy, deps.adapters);
+    healthy = filterImageCapable(healthy, deps);
     if (healthy.length === 0) {
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
@@ -781,7 +791,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       : mentions.mentionedAgents;
     const mentioned = filterHealthy(called, healthyIds);
     if (mentioned.length === 0) {
-      throw await noneAvailableError(deps.adapters, called, healthyIds, input);
+      throw await noneAvailableError(deps, called, healthyIds, input);
     }
     const outcomeTeam = mentions.hadAll || mentioned.length >= 2;
     // Naming agents says who takes part, not that a way of working chosen for several is off.
@@ -796,7 +806,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       reason: mentions.hadAll ? 'You asked everybody' : `You asked for ${nameAgents(mentioned)}`,
       taskClass,
       confidence: 1,
-      leftOut: await whyLeftOut(deps.adapters, called.filter((id) => !mentioned.includes(id)), input),
+      leftOut: await whyLeftOut(deps, called.filter((id) => !mentioned.includes(id)), input),
     }));
   }
 
@@ -807,7 +817,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
         : healthyIds;
     const filtered = filterHealthy(requested, healthyIds);
     if (filtered.length === 0) {
-      throw await noneAvailableError(deps.adapters, requested, healthyIds, input);
+      throw await noneAvailableError(deps, requested, healthyIds, input);
     }
     const agents = filtered;
     const mode = input.mode ?? 'parallel';
@@ -820,7 +830,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
       reason: `You chose ${nameAgents(agents)}`,
       taskClass,
       confidence: 1,
-      leftOut: await whyLeftOut(deps.adapters, requested.filter((id) => !agents.includes(id)), input),
+      leftOut: await whyLeftOut(deps, requested.filter((id) => !agents.includes(id)), input),
     }));
   }
 

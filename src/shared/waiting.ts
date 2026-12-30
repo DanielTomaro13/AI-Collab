@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MessageSkillsSchema } from './library.js';
 import { parseMentions } from './mentions.js';
 import type { ThreadTeam } from './saved-teams.js';
 import {
@@ -22,6 +23,7 @@ export const MessageForLaterSchema = z.object({
   councilConfig: CouncilConfigSchema.partial().optional(),
   relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
   attachments: MessageAttachmentsSchema.optional(),
+  skills: MessageSkillsSchema.optional(),
 });
 export type MessageForLater = z.infer<typeof MessageForLaterSchema> & {
   /** The team it was left with. The Mac adds it from the conversation. */

@@ -1,6 +1,12 @@
-import type { ProviderId, ThreadSSEEvent } from '../../shared/types.js';
+import { runForDevices } from '../../shared/run-extras.js';
+import type { ProviderId, RunRecord, ThreadSSEEvent } from '../../shared/types.js';
 import type { AppendEventInput, MessageDeltaUpdate, Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
+
+const forDevices = ({ payload, ...input }: AppendEventInput): AppendEventInput => ({
+  ...input,
+  payload: payload.run ? { ...payload, run: runForDevices(payload.run as RunRecord) } : payload,
+});
 
 export type ThreadEventListener = (event: ThreadSSEEvent) => void | Promise<void>;
 
@@ -252,7 +258,7 @@ export class ThreadEventBus {
       };
     }
 
-    const event = this.repo.appendEvent(input);
+    const event = this.repo.appendEvent(forDevices(input));
     this.dispatchLive(event);
     return event;
   }

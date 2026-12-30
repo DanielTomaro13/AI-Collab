@@ -7,9 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**When you update:** run `npm run db:backup`, `git checkout -- package-lock.json`, `git pull`, `npm run deploy:mac`, and `npm run doctor`; see [Update](README.md#update). The packages changed, `npm run deploy:mac` gets them, and Node.js must be 22.16 or newer. The first start upgrades the database and prepares the search: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
+**When you update:** run `npm run db:backup`, `git checkout -- package-lock.json`, `git pull`, `npm run deploy:mac`, and `npm run doctor`; see [Update](README.md#update). The packages changed, `npm run deploy:mac` gets them, and Node.js must be 22.16 or newer. The first start upgrades the database, after making a copy of it. If your version has no search yet, it prepares that too: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
+
+**New on 30 December 2026: a library and scheduled tasks**
+- **What you notice first:** a new conversation begins with three suggestions and **See all 22**. The four ways of asking that stood there are now behind **Other ways to ask**, and as before behind **Auto**. A button **Library** stands beside **New conversation**.
+- **Off until you switch it on:** every scheduled task. Nothing runs by itself after the update.
+- **The same as before:** what an agent may use, your teams, and every message for which you choose nothing from the library.
+- **Good to know:** a scheduled task needs a Mac that is on and awake, and it pauses when the device that switched it on is signed out. Every device has to be connected again after 30 days. In the same browser its tasks then go on. See [the library](README.md#the-library) and [scheduled tasks](README.md#scheduled-tasks).
 
 ### Added
+
+The library
+- **22 ready-made things:** 8 roles, 5 skills, 3 workflows, and 6 scheduled tasks. Each shows an example of what you give and what you get, who does it, and what it needs.
+- **A role** stays on in a conversation, **a skill** counts for your next message or stays on with **Keep it on**, and **a workflow** has several steps, each done by its own agent. What you chose stands above the message box, and a tap never sends anything.
+- **Your own words:** add two lines to anything that comes with the app, change every word of it, or make your own. **Back to the original** undoes your changes. You can keep 100 of each kind.
+- When something works better with web search or needs a project folder, the app says so and lets you switch it on. It switches nothing on by itself.
+- A workflow is one block in the conversation, with its steps. It goes on when you close the app and after a restart. A step that fails can be tried again or given to another agent, and what is done stays.
+- [What was measured](docs/library-results.md) says how often each one was better than a plain question, and what was left out because it was not. Only Claude models were tried.
+- [How to write your own](docs/library.md), in the app or as a file. `npm run bench -- --suite library` plays the test cases with your own accounts.
+
+Scheduled tasks
+- **Your Mac asks a question by itself**, every day, on weekdays, on some days, once a month, or once. **Do this regularly…** in the menu of a message makes a task of a question you have asked already.
+- Before you switch it on, **What will happen** says when it comes, how many questions a month it takes, and what it may do. **Try it once** shows a result at once.
+- It may search the web and read one project folder when you allow that. It never changes files, never sends anything, and never uses a paid API. Lowering a limit in Settings also counts for tasks; raising one does not.
+- All tasks together ask at most 30 questions in 24 hours, and an agent whose subscription is more than 85% used is left for you.
+- When the Mac was asleep, a task runs once it is awake again, as long as that is not too late. You choose how late. What was missed says why, with **Do it now**.
+- **Different next time…** keeps a wish for all later results.
+- A task pauses when it failed three times in a row, when its last 10 results were not opened, when its conversation is archived or deleted, or when the device that switched it on is signed out. Settings says so before you sign a device out.
+- A notification tells you that a result is ready, that a task did not run, or that it was paused. It never says what the task is about.
 
 File changes
 - **Agents can suggest changes to the files of a project folder.** They work on a copy. You look at each file, before and after, and nothing in your folder changes until you say yes. See [how to switch it on](README.md#let-agents-suggest-file-changes).
@@ -94,6 +119,7 @@ On the Mac
 - A [live benchmark run](docs/benchmark-live-results.md) on 30 December 2026 used the real Claude, Antigravity, and Grok programs. The [earlier stand-in results](docs/benchmark-results.md) stay on their own page.
 
 For programs that use the API
+- The routes for the library, workflows, and scheduled tasks: `/api/library`, `/api/threads/:id/extras`, `/api/threads/:id/workflows`, `/api/workflows/:id`, and `/api/schedules`; the events `workflow.updated` and `schedule.updated`; `skills` when asking, and `role`, `keepSkill`, and `dropSkill` for a conversation; `problem` in some errors, with a short code for what is wrong.
 - `GET /api/workload`, `PUT /api/workload/share/:provider`, `POST /api/runs/:id/work-items/:itemId/assign`, `GET /api/usage`, and `GET /api/attachments/:id`; the routes for file changes, saved teams, messages for later, and the search; `POST /api/runs/:id/again` and `/plan/hold`; `accessEnded` in `/api/auth/status`; the error codes `MODEL_NO_ANSWER`, `CLI_MODEL_UNAVAILABLE`, `CHANGES_OUTDATED`, `CHANGES_CLOSED`, and `CHANGES_WAITING`. `deadlineMs` of a waiting plan can be `null`. See the [reference](docs/api-reference.md).
 
 ### Changed
@@ -138,6 +164,7 @@ For programs that use the API
 
 Agents
 - **The final answer of Work It Out starts with the finished work.** The drawing, text, code, or choice you asked for comes first and complete, and what the agents agreed and disagreed about follows in a few lines. Before, it could be only a review of the drafts. With long texts the draft it builds on reaches the writer uncut. **Copy** at the answer and **Share** hand over the work.
+- **Antigravity may think longer.** Its program prints nothing while it thinks, so it is stopped only after 6 minutes of silence, as ChatGPT is. Before, it was stopped after 2 minutes and hard questions failed.
 - **On headless Linux, Antigravity can use a login saved with `agy login --no-browser`.** When `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (or the older token file) exists, AI-Collab starts `agy` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so the doctor, the sign-in check and runs see the same login as an SSH shell. The token file is never read. macOS still uses the keychain. SSH variables stay out of the scrubbed environment.
 - **Claude Fast no longer fails because the fallback model matched the main model.** The default `CLAUDE_FALLBACK_MODEL` is `haiku`, and the Claude adapter leaves `--fallback-model` off when it would be the same as the model of the turn.
 - **On a Mac, Antigravity and Claude answer again, and project folders open.** The programs of all four agents now run on a Mac in the automatic tests whenever the code that starts them changes, without accounts.

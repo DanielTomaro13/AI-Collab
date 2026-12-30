@@ -236,8 +236,14 @@ test('a relay keeps its steps and what each of them is for', async ({ page }) =>
   await page.goto('/');
   await onStart(page).getByRole('button', { name: /Make your own team/ }).click();
   const sheet = teamsSheet(page);
-  await sheet.getByRole('button', { name: /Write and check/ }).click();
-  await sheet.getByRole('textbox', { name: 'Step 1 role' }).fill('Write a letter to our members, warm and short');
+  await sheet.getByRole('button', { name: 'New team' }).click();
+  await sheet.getByRole('textbox', { name: 'Name' }).fill('Write and check');
+  await sheet.getByRole('combobox', { name: 'How they work' }).selectOption('relay');
+  await sheet.getByRole('button', { name: /^Remove step 3/ }).click();
+  await sheet.getByRole('combobox', { name: 'Step 1 agent' }).selectOption('codex');
+  await sheet.getByRole('textbox', { name: 'Step 1 job' }).fill('Write a letter to our members, warm and short');
+  await sheet.getByRole('combobox', { name: 'Step 2 agent' }).selectOption('claude');
+  await sheet.getByRole('textbox', { name: 'Step 2 job' }).fill('Check facts and wording, then write the final text');
   await expectNoSidewaysScroll(page, sheet.locator('.sheet-body'));
   await sheet.getByRole('button', { name: 'Save', exact: true }).click();
   await sheet.getByRole('button', { name: /^Write and check/ }).click();

@@ -94,13 +94,13 @@ export function compareScores(scores: readonly Score[]): string[] {
   return judged.length > 2 ? [...clear, 'Every pair not named here overlaps, so it shows no clear difference.'] : clear;
 }
 
-function cellText(text: string, max = 160): string {
+export function cellText(text: string, max = 160): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   const short = flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
   return short.replace(/[\\|<>`*_[\]]/g, '\\$&');
 }
 
-function table(header: readonly string[], rows: readonly (readonly string[])[]): string {
+export function table(header: readonly string[], rows: readonly (readonly string[])[]): string {
   const line = (cells: readonly string[]): string => `| ${cells.join(' | ')} |`;
   return [line(header), line(header.map(() => '---')), ...rows.map(line)].join('\n');
 }

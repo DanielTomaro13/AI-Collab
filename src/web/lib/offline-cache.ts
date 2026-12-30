@@ -8,8 +8,10 @@ import type {
   WorkItemRecord,
 } from '../../shared/types.js';
 import type { ChangeSet } from '../../shared/changes.js';
+import type { LibraryEntry } from '../../shared/library.js';
 import type { SavedTeam } from '../../shared/saved-teams.js';
 import type { TeamQuestion } from '../../shared/workload.js';
+import type { ConversationExtras } from './conversation-extras.js';
 
 const CACHE_DB_NAME = 'ai-collab-cache';
 const CACHE_DB_VERSION = 1;
@@ -34,6 +36,7 @@ export interface CachedThreadSnapshot {
   teamQuestions?: TeamQuestion[];
   /** Only what their cards show, see `forDevice`. */
   changeSets?: ChangeSet[];
+  extras?: ConversationExtras;
   latestSeq: number;
   cachedAt: number;
 }
@@ -116,13 +119,13 @@ export async function loadCachedThreadsList(): Promise<ThreadSummary[] | null> {
   }
 }
 
-export async function saveCachedTeams(teams: SavedTeam[]): Promise<void> {
+async function saveMeta(record: { key: string } & Record<string, unknown>): Promise<void> {
   if (!hasIndexedDb()) return;
   try {
     const db = await openCacheDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_META, 'readwrite');
-      tx.objectStore(STORE_META).put({ key: 'savedTeams', teams });
+      tx.objectStore(STORE_META).put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -132,21 +135,36 @@ export async function saveCachedTeams(teams: SavedTeam[]): Promise<void> {
   }
 }
 
-/** They go together with the saved conversations, so they need no time limit of their own. */
-export async function loadCachedTeams(): Promise<SavedTeam[]> {
-  if (!hasIndexedDb()) return [];
+async function loadMeta<T>(key: string): Promise<T | undefined> {
+  if (!hasIndexedDb()) return undefined;
   try {
     const db = await openCacheDb();
-    const record = await new Promise<{ teams?: SavedTeam[] } | undefined>((resolve, reject) => {
-      const req = db.transaction(STORE_META, 'readonly').objectStore(STORE_META).get('savedTeams');
-      req.onsuccess = () => resolve(req.result as { teams?: SavedTeam[] } | undefined);
+    const record = await new Promise<T | undefined>((resolve, reject) => {
+      const req = db.transaction(STORE_META, 'readonly').objectStore(STORE_META).get(key);
+      req.onsuccess = () => resolve(req.result as T | undefined);
       req.onerror = () => reject(req.error);
     });
     db.close();
-    return Array.isArray(record?.teams) ? record.teams : [];
+    return record;
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+// Teams and the library go together with the saved conversations, so they need no time limit of their own.
+
+export const saveCachedTeams = (teams: SavedTeam[]): Promise<void> => saveMeta({ key: 'savedTeams', teams });
+
+export async function loadCachedTeams(): Promise<SavedTeam[]> {
+  const teams = (await loadMeta<{ teams?: SavedTeam[] }>('savedTeams'))?.teams;
+  return Array.isArray(teams) ? teams : [];
+}
+
+export const saveCachedLibrary = (entries: LibraryEntry[]): Promise<void> => saveMeta({ key: 'library', entries });
+
+export async function loadCachedLibrary(): Promise<LibraryEntry[]> {
+  const entries = (await loadMeta<{ entries?: LibraryEntry[] }>('library'))?.entries;
+  return Array.isArray(entries) ? entries : [];
 }
 
 export async function saveCachedThreadSnapshot(

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
+import type { Clock } from '../src/server/clock.js';
 import { startServer } from '../src/server/index.js';
 import type { LockScreenSafePushPayload } from '../src/server/push/web-push.js';
 import type {
@@ -148,7 +149,7 @@ export async function closeAll(): Promise<void> {
 
 /** Starts the real server on mock agents. `root` reuses the data of an earlier one. */
 export async function bootEngine(
-  opts: { planTimeoutMs?: number; env?: Record<string, string>; root?: string } = {},
+  opts: { planTimeoutMs?: number; env?: Record<string, string>; root?: string; clock?: Clock; libraryDir?: string } = {},
 ) {
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-engine-')));
   const projectDir = path.join(root, 'shop');
@@ -173,6 +174,8 @@ export async function bootEngine(
     skipCaffeinate: true,
     skipStartupQr: true,
     skipSignalHandlers: true,
+    clock: opts.clock,
+    libraryDir: opts.libraryDir,
     pushSender: async (_subscription, payload, { TTL }) => {
       pushLifetimes.push(TTL);
       pushes.push(JSON.parse(payload) as LockScreenSafePushPayload);
