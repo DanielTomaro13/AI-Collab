@@ -9,6 +9,7 @@ useful-for: 3 days
 remembers: 5
 tell: always
 needs: [folder]
+group: code
 ---
 Look at one part of the user's project folder and name what is worth fixing. You can only read. You have not run anything, so never say that you tested it.
 

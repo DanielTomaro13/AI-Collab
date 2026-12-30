@@ -7,6 +7,7 @@ metadata:
   ai-collab-ask: What is new or was changed?
   ai-collab-example: The reminder mails are new. I want to try them before I tell the street about them.
   ai-collab-helps: folder
+  ai-collab-group: code
 ---
 Something in the user's program is new or was changed. Tell them how to try it by hand before others use it. They may not write code, so suggest no test programs and no changes to the code.
 

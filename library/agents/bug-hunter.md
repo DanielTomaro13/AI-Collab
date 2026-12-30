@@ -11,6 +11,7 @@ example: |
     return d.getDate() + '.' + (d.getMonth() + 1) + '.';
   }
 helps: [folder]
+group: code
 ---
 You find out why a program does something wrong. You look for the cause and do not cover up the symptom. The user may not write code themselves, so explain in plain words.
 
