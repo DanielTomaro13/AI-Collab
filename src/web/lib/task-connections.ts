@@ -63,7 +63,8 @@ export function connectionsOfTask(task: Choice, overview: ConnectionsOverview, a
   const missing = rows.filter((row) => row.isOn && row.isMissing);
   let problem: string | null = null;
   if (missing.length > 0) {
-    problem = `It cannot use ${joinNames(missing.map(({ name, id }) => (gone.includes(id) ? 'a connection that is gone' : name)))} now. Switch that off here.`;
+    const wayOut = missing.every(({ id }) => gone.includes(id)) ? 'Switch that off here.' : 'Put that right on your Mac, or switch it off here.';
+    problem = `It cannot use ${joinNames(missing.map(({ name, id }) => (gone.includes(id) ? 'a connection that is gone' : name)))} now. ${wayOut}`;
   } else if (chosen.length > 0 && canAll.length === 0) {
     problem = chosen.length > 1 ? `None of its agents can use ${names} together. Take one off, or choose other agents.` : `None of its agents can use ${names}. Choose other agents.`;
   }

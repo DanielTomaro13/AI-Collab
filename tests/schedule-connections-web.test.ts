@@ -114,7 +114,7 @@ describe('the words', () => {
   });
 
   it('keep one that is off or gone in sight, so that it can be taken off', () => {
-    expect(of(['off-1'], overviewOf(off))).toMatchObject({ rows: [{ hint: 'Switched off', isOn: true, isMissing: true }], problem: 'It cannot use Off now. Switch that off here.' });
+    expect(of(['off-1'], overviewOf(off))).toMatchObject({ rows: [{ hint: 'Switched off', isOn: true, isMissing: true }], problem: 'It cannot use Off now. Put that right on your Mac, or switch it off here.' });
     expect(of(['old-1'], overviewOf(notes))).toMatchObject({
       rows: [{ name: 'Notes' }, { hint: 'It is not there any more.', isOn: true }],
       problem: 'It cannot use a connection that is gone now. Switch that off here.',
