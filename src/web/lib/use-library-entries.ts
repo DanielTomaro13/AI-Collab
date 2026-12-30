@@ -58,7 +58,8 @@ export function useLibraryEntries(opts: { live: boolean; allowed: boolean; shown
     const change = changesRef.current;
     try {
       const news = await libraryApi.list(versionRef.current);
-      if (news && change === changesRef.current) show(news.entries, news.version);
+      // An answer without a list says nothing about the library.
+      if (news && Array.isArray(news.entries) && change === changesRef.current) show(news.entries, news.version);
     } catch {
       // What this device has saved stays on screen
     }
