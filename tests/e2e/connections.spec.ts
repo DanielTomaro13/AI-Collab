@@ -87,26 +87,41 @@ test.describe('the question of an agent', () => {
     await expect(press(page, 'Allow once')).toBeEnabled();
   });
 
-  test('stays where it is while others go on writing, and after it ended', async ({ page }) => {
-    const fake = new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] });
-    await open(page, fake);
-    // Not every browser keeps what is on screen in its place by itself.
-    await page.locator('.feed-container').evaluate((feed) => (feed.style.overflowAnchor = 'none'));
-    await isInSight(press(page, 'No'));
-    const before = (await press(page, 'No').boundingBox())!;
-    for (let i = 0; i < 12; i += 1) {
-      await emit(page, 'message.delta', { messageId: 'm-claude', delta: `\n\nParagraph ${i} of a text that others can still write.` });
-    }
-    await expect(page.getByText('Paragraph 11')).toBeAttached();
-    expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y)).toBeLessThan(2);
+  for (const height of [640, 900]) {
+    test(`stays where it is while others go on writing, and after it ended, on a screen ${height} high`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height });
+      const fake = new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] });
+      await open(page, fake);
+      // Not every browser keeps what is on screen in its place by itself.
+      await page.locator('.feed-container').evaluate((feed) => (feed.style.overflowAnchor = 'none'));
+      await isInSight(press(page, 'No'));
+      const before = (await press(page, 'No').boundingBox())!;
+      const write = async (from: number, to: number) => {
+        for (let i = from; i < to; i += 1) {
+          await emit(page, 'message.delta', { messageId: 'm-claude', delta: `\n\nParagraph ${i} of a text that others can still write.` });
+        }
+        await expect(page.getByText(`Paragraph ${to - 1}`)).toBeAttached();
+      };
+      await write(0, 12);
+      expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y)).toBeLessThan(2);
 
-    const height = (await card(page).boundingBox())!.height;
-    fake.change('q-1', { state: 'refused', reason: 'nobody', endedAt: Date.now() });
-    await fake.tell(page);
-    await expect(card(page).locator('.question-outcome')).toHaveText('Nobody answered in time, so this was not done.');
-    await expect(press(page, 'No')).toBeHidden();
-    expect(Math.abs((await card(page).boundingBox())!.height - height)).toBeLessThan(2);
-  });
+      const cardHeight = (await card(page).boundingBox())!.height;
+      fake.change('q-1', { state: 'refused', reason: 'nobody', endedAt: Date.now() });
+      await fake.tell(page);
+      await expect(card(page).locator('.question-outcome')).toHaveText('Nobody answered in time, so this was not done.');
+      await expect(press(page, 'No')).toBeHidden();
+      expect(Math.abs((await card(page).boundingBox())!.height - cardHeight)).toBeLessThan(2);
+
+      // What was kept free for it below is filled again.
+      await write(12, 40);
+      const emptyBelow = () =>
+        page.locator('.feed-container').evaluate((feed) => {
+          const end = feed.querySelector('.feed-inner > :last-child')!.getBoundingClientRect().bottom;
+          return feed.scrollHeight - feed.scrollTop + feed.getBoundingClientRect().top - end;
+        });
+      await expect.poll(emptyBelow).toBeLessThan(40);
+    });
+  }
 
   test('is found again from further up and from another conversation', async ({ page }) => {
     const long = connectedConversation({ content: 'A long text.\n\n'.repeat(60) });

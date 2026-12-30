@@ -557,8 +557,9 @@ const FeedView = memo(function FeedView({
 
   const turns = useTurns(runs, rounds, messages, workflows);
   const newestTurn = turns.at(-1);
-  const { asksOwner, holdQuestion, keepQuestion } = useQuestionPlace(
+  const { asksOwner, holdQuestion, keepQuestion, clearRoom } = useQuestionPlace(
     scrollRef,
+    contentRef,
     pinnedRef,
     lastTopRef,
     toolCalls ?? NO_CALLS,
@@ -784,6 +785,7 @@ const FeedView = memo(function FeedView({
       toTheEndRef.current = false;
       shownPlanRef.current = null;
       setHasUnseenBelow(false);
+      clearRoom();
       el.scrollTop = 0;
       lastTopRef.current = 0;
     }
@@ -798,7 +800,7 @@ const FeedView = memo(function FeedView({
       ? shownPlanRef.current !== latestRunId
       : working || (!pinnedRef.current && !placed);
     if (news && below > NEAR_END_PX) setHasUnseenBelow(true);
-  }, [contentSignature, empty, lastTurnKey, latestRunId, working, planWaits, follow, keepFound, found]);
+  }, [contentSignature, empty, lastTurnKey, latestRunId, working, planWaits, follow, keepFound, found, clearRoom]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {

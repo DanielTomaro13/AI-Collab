@@ -13,6 +13,8 @@ export const cardOf = (callId: string): HTMLElement | null => document.getElemen
  */
 export function useQuestionPlace(
   feedRef: RefObject<HTMLElement | null>,
+  /** Everything in it. */
+  contentRef: RefObject<HTMLElement | null>,
   /** False while the owner reads further up. */
   pinnedRef: RefObject<boolean>,
   /** Where the page was last, so that this is not taken for a move of the owner. */
@@ -24,6 +26,17 @@ export function useQuestionPlace(
   const before = useRef<string[]>([]);
   const held = useRef<{ id: string; top: number } | null>(null);
   waitingRef.current = waiting;
+  /** Empty space at the end, in px: a short conversation has nothing to scroll that could make up for new text. */
+  const room = useRef(0);
+  const height = useRef(0);
+
+  const setRoom = useCallback(
+    (px: number) => {
+      room.current = px;
+      if (contentRef.current) contentRef.current.style.paddingBottom = px > 0 ? `${px}px` : '';
+    },
+    [contentRef],
+  );
 
   const topOf = useCallback(
     (id: string): number | null => {
@@ -49,12 +62,23 @@ export function useQuestionPlace(
   /** After the page became longer or shorter. */
   const keepQuestion = useCallback(() => {
     const feed = feedRef.current;
-    if (!feed || !held.current) return;
-    const top = topOf(held.current.id);
-    if (top === null || Math.abs(top - held.current.top) < 1) return;
-    feed.scrollTop += top - held.current.top;
+    if (!feed || !contentRef.current) return;
+    const grown = contentRef.current.offsetHeight - room.current - height.current;
+    height.current += grown;
+    // Nobody is asked any more: new text takes the empty space, so that this does not move the page either.
+    if (room.current > 0 && grown > 0 && waitingRef.current.length === 0) setRoom(Math.max(0, room.current - grown));
+    if (!held.current) return;
+    const { id, top } = held.current;
+    const moved = () => (topOf(id) ?? top) - top;
+    if (Math.abs(moved()) < 1) return;
+    feed.scrollTop += moved();
+    const missing = moved();
+    if (missing >= 1) {
+      setRoom(room.current + missing);
+      feed.scrollTop += missing;
+    }
     lastTopRef.current = feed.scrollTop;
-  }, [feedRef, lastTopRef, topOf]);
+  }, [feedRef, contentRef, lastTopRef, topOf, setRoom]);
 
   const ids = waiting.join();
   useLayoutEffect(() => {
@@ -73,5 +97,7 @@ export function useQuestionPlace(
     holdQuestion();
   }, [ids, feedRef, pinnedRef, lastTopRef, topOf, holdQuestion]);
 
-  return { asksOwner: waiting.length > 0, holdQuestion, keepQuestion };
+  /** For another question or conversation. */
+  const clearRoom = useCallback(() => setRoom(0), [setRoom]);
+  return { asksOwner: waiting.length > 0, holdQuestion, keepQuestion, clearRoom };
 }
