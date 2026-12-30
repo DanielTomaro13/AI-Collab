@@ -2,10 +2,13 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { asRead } from './as-read.js';
 import { ServiceError, type ConnectionKeys } from './types.js';
 
 /** A key that is shorter would also be found in ordinary words. */
 const SHORTEST_KEY = 8;
+/** Stands in the place of a key. */
+export const TAKEN = '[REDACTED]';
 /** Whoever holds a lock longer than this has crashed: renewing a sign-in has a shorter limit. */
 const LOCK_OVER_AFTER_MS = 30_000;
 const LOCK_LOOK_MS = 50;
@@ -81,7 +84,17 @@ export function takeOut(secrets: readonly string[], text: string): string {
   const forms = [...new Set(whole.flatMap(formsOf))].filter((form) => form.length >= SHORTEST_KEY);
   if (forms.length === 0) return text;
   forms.sort((a, b) => b.length - a.length);
-  return text.replace(new RegExp(forms.map(forRegExp).join('|'), 'gi'), '[REDACTED]');
+  const any = new RegExp(forms.map(forRegExp).join('|'), 'gi');
+  const seen = text.replace(any, TAKEN);
+  // Once more as somebody reads it: other signs can stand between the letters or in their place.
+  const { plain, from } = asRead(seen);
+  let left = '';
+  let behind = 0;
+  for (const { 0: form, index } of plain === seen ? [] : plain.matchAll(any)) {
+    left += seen.slice(behind, from(index)) + TAKEN;
+    behind = from(index + form.length);
+  }
+  return left + seen.slice(behind);
 }
 
 function fileOf(folder: string, id: string, ending: string): string {

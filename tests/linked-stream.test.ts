@@ -196,6 +196,42 @@ describe('a key that a server repeats', () => {
     expect(seen('This is an example')).toBe('This is an example');
   });
 
+  it('is found also with signs between its letters that nobody sees, and written as in HTML', () => {
+    const NAMES: Record<string, string> = { '-': '&#45;', '/': '&sol;', '+': '&plus;', _: '&lowbar;', '.': '&period;' };
+    const key = 'sk-example_01234/56+789.abc';
+    const letters = [...key];
+    const forms = {
+      unseen: letters.join('\u200b'),
+      several: letters.map((letter, n) => letter + ['\u200d', '\ufeff\u2060', '\u00ad', '\u{e0041}'][n % 4]!).join(''),
+      decimal: letters.map((letter) => `&#${letter.codePointAt(0)};`).join(''),
+      long: letters.map((letter) => `&#00${letter.codePointAt(0)};`).join(''),
+      hex: letters.map((letter) => `&#x${letter.codePointAt(0)!.toString(16)};`).join(''),
+      withoutEnds: letters.map((letter) => `&#${letter.codePointAt(0)}`).join(''),
+      named: letters.map((letter) => NAMES[letter] ?? letter).join(''),
+      unseenInHtml: letters.slice(0, 5).join('&ZeroWidthSpace;') + letters.slice(5).join('&#8203;'),
+      inAnAddress: [...encodeURIComponent(key)].join('\u200b'),
+      base64: [...Buffer.from(key).toString('base64')].join('\u200b'),
+    };
+    for (const [name, form] of Object.entries(forms)) {
+      for (const size of [1, 7, 5_000]) {
+        const pieces = `It is ${form}, or (${form}). Bye.`.match(new RegExp(`.{1,${size}}`, 'gsu'))!;
+        const { text, shown } = read(pieces.map((piece) => delta({ content: piece })).join('') + END, { key });
+        // What stands behind the last letter may stay.
+        expect(text.replace(/[=\u00ad]/g, ''), `${name} in pieces of ${size}`).toBe('It is [REDACTED], or ([REDACTED]). Bye.');
+        expect(shown.text).toBe(text);
+      }
+      // The end is missing, and with it the last sign or a part of it.
+      const { text } = read(delta({ content: `It is ${form.slice(0, -3)}` }), { key });
+      expect(text, `${name} without its end`).toBe('It is [REDACTED]');
+    }
+  });
+
+  it('changes nothing else that is written like this', () => {
+    const words = 'Write &lt;b&gt; or &#97;, &constructor; and &nothing;. 👩\u200d👩\u200d👧 AT&T \u200fשלום\u200f &#x1F30A &#9999999; &#';
+    for (const cut of [1, 5_000]) expect(read(delta({ content: words }) + END, { key: KEY, cut }).text).toBe(words);
+    expect(read(delta({ content: 'a\u200b'.repeat(5_000) }) + END, { key: KEY }).text).toHaveLength(10_000);
+  });
+
   it('does not hold back a long text without spaces', () => {
     const reader = new AnswerReader({ key: KEY });
     reader.push(Buffer.from(delta({ content: '海'.repeat(1_000) })));
