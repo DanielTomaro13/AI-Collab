@@ -1,8 +1,11 @@
-import type { Wish } from '../../../shared/library.js';
+import type { ReactNode } from 'react';
+import type { LibraryEntry, LibraryKind, Wish } from '../../../shared/library.js';
 import type { Cast } from '../../../shared/workflows.js';
+import { describeAmount, describeCast, needsMoreAgents, wishName } from '../../lib/library.js';
 import type { Chosen } from '../../lib/use-library.js';
 
 interface ChosenLineProps {
+  entries: LibraryEntry[];
   chosen: Chosen;
   /** Who does which step, when a workflow is chosen. */
   cast: Cast | null;
@@ -14,7 +17,96 @@ interface ChosenLineProps {
   onTakeOff: (id: string) => void;
 }
 
+interface Row {
+  kind: LibraryKind;
+  id: string;
+  name: string;
+  /** How long it counts, or who does what. */
+  says: string;
+  canStay?: boolean;
+}
+
+function rowsOf({ role, skills, workflow }: Chosen, cast: Cast | null): Row[] {
+  const saysOf = (staysOn: boolean) =>
+    workflow ? 'rests for this message' : staysOn ? 'stays on in this conversation' : 'for your next message';
+  const rows: Row[] = role ? [{ kind: 'role', ...role, says: saysOf(true) }] : [];
+  for (const { id, name, staysOn } of skills) {
+    rows.push({ kind: 'skill', id, name, says: saysOf(staysOn), canStay: !staysOn });
+  }
+  if (!workflow || !cast) return rows;
+  const { id, title, steps = [] } = workflow.item;
+  const says = [describeCast(steps, cast), describeAmount(steps, cast)].filter(Boolean).join(' · ');
+  return [{ kind: 'workflow', id, name: title, says }, ...rows];
+}
+
+/** What the chosen things wish for and do not have here. A need comes before what only helps. */
+function missingWishes(rows: Row[], entries: LibraryEntry[], has: (wish: Wish) => boolean): { wish: Wish; isNeed: boolean }[] {
+  const items = rows
+    .filter(({ says }) => says !== 'rests for this message')
+    .flatMap(({ kind, id }) => entries.filter(({ item }) => item.kind === kind && item.id === id).map(({ item }) => item));
+  const needs = new Set(items.flatMap((item) => item.needs));
+  const helps = new Set(items.flatMap((item) => item.helps).filter((wish) => !needs.has(wish)));
+  return [...[...needs].map((wish) => ({ wish, isNeed: true })), ...[...helps].map((wish) => ({ wish, isNeed: false }))].filter(
+    ({ wish }) => !has(wish),
+  );
+}
+
+function Line({ children, buttons }: { children: ReactNode; buttons: ReactNode }) {
+  return (
+    <div className="chosen-row">
+      <p className="chosen-text" role="status">
+        {children}
+      </p>
+      <div className="chosen-buttons">{buttons}</div>
+    </div>
+  );
+}
+
 /** Says above the message box what is chosen, and nothing when nothing is. */
-export function ChosenLine(_props: ChosenLineProps) {
-  return null;
+export function ChosenLine({ entries, chosen, cast, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
+  const rows = rowsOf(chosen, cast);
+  if (rows.length === 0) return null;
+  const tooFew = chosen.workflow && cast && needsMoreAgents(chosen.workflow.item, cast);
+  return (
+    <section className="chosen" aria-label="Chosen for your message">
+      {rows.map(({ kind, id, name, says, canStay }) => (
+        <Line
+          key={`${kind}/${id}`}
+          buttons={
+            <>
+              <button type="button" className="btn-ghost" aria-label={`About ${name}`} onClick={() => onAbout(id)}>
+                About
+              </button>
+              {canStay && !chosen.workflow && (
+                <button type="button" className="btn-ghost" aria-label={`Keep ${name} on`} onClick={() => onKeep(id)}>
+                  Keep it on
+                </button>
+              )}
+              <button type="button" className="btn-ghost" aria-label={`Take ${name} off`} onClick={() => onTakeOff(id)}>
+                Take off
+              </button>
+            </>
+          }
+        >
+          <strong>{name}</strong>
+          {says && ` · ${says}`}
+          {kind === 'workflow' && tooFew && <span className="chosen-problem">{tooFew}</span>}
+        </Line>
+      ))}
+      {missingWishes(rows, entries, has).map(({ wish, isNeed }) => (
+        <Line
+          key={wish}
+          buttons={
+            <button type="button" className="btn-ghost" onClick={() => onSwitchOn(wish)}>
+              {wish === 'folder' ? 'Choose one' : 'Switch it on'}
+            </button>
+          }
+        >
+          <span>
+            {isNeed ? 'Needs' : 'Works better with'} {wishName(wish)}. {wish === 'folder' ? 'None is chosen here.' : 'It is off here.'}
+          </span>
+        </Line>
+      ))}
+    </section>
+  );
 }
