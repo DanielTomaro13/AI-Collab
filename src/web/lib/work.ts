@@ -10,6 +10,7 @@ import {
   type ThreadSummary,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { readExtras } from '../../shared/run-extras.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName, nameAgents } from '../../shared/wording.js';
 import {
@@ -35,7 +36,7 @@ import {
   joinNames,
   type TeamAgentLiveStatus,
 } from './format.js';
-import { STAGE_WORDS, type AnswerNotes } from './linked.js';
+import { stageWords, type AnswerNotes } from './linked.js';
 import { countWords, visibleText } from './readable.js';
 import { describeJob } from './saved-teams.js';
 import { buildTeamSections } from './team.js';
@@ -510,6 +511,7 @@ export function describeRows(
   const through = steps.filter((s) => s.state === 'done' || goesOn(s)).length;
   const planned =
     run.mode === 'relay' && isRunActive(run.status) ? readRelay(run).slice(through) : [];
+  const isStep = (readExtras(run)?.partOf?.of ?? 1) > 1;
   return agentsOfRun(run, steps).map((agentId) => {
     const own = steps.filter((s) => s.agentId === agentId);
     const base = { agentId, role: describeJob(run, agentId), detail: null, time: null };
@@ -528,7 +530,7 @@ export function describeRows(
         ...row,
         detail:
           describeLatestActivity(ongoing.message) ??
-          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : stage ? STAGE_WORDS[stage] : 'Thinking'),
+          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : stage ? stageWords(stage, ongoing.message.kind, isStep) : 'Thinking'),
         time: formatClock(endOf(ongoing, opts.now) - ongoing.start),
       };
     }

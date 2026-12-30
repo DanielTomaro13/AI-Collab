@@ -13,7 +13,7 @@ import {
   type TeamAgentRowModel,
 } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
-import { STAGE_WORDS, type AnswerNotes } from '../lib/linked.js';
+import { stageWords, type AnswerNotes } from '../lib/linked.js';
 import { describeJob } from '../lib/saved-teams.js';
 import { describeTeamStep } from '../lib/team.js';
 import { describeLater, describeProgress, findOngoing, formatSpan, type WorkRow } from '../lib/work.js';
@@ -92,7 +92,7 @@ function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, { steps,
     status: row.status,
     text: row.step,
     detail:
-      [stage ? STAGE_WORDS[stage] : row.activity ?? (working ? describeProgress(row.wordCount) : null), describeLater(row.later)]
+      [step && stage ? stageWords(stage, step.message.kind) : row.activity ?? (working ? describeProgress(row.wordCount) : null), describeLater(row.later)]
         .filter(Boolean)
         .join(' · ') || null,
     time:

@@ -18,7 +18,7 @@ import {
   getTransportLabel,
   parseCritiqueVerdict,
 } from '../lib/format.js';
-import { STAGE_WORDS, hasNoPrice, hintFor, sayMissed, whereItWas, type AnswerNotes } from '../lib/linked.js';
+import { hasNoPrice, hintFor, sayMissed, stageWords, whereItWas, type AnswerNotes } from '../lib/linked.js';
 import { visibleText } from '../lib/readable.js';
 import { AgentMark } from './AgentMark.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
@@ -38,6 +38,8 @@ interface MessageCardProps {
   message: MessageRecord;
   providerHealth?: ProviderHealth;
   roleOverride?: string;
+  /** Written for one of several steps of a workflow. */
+  isStep?: boolean;
   isSynthesis?: boolean;
   /** Replaces the agent's name in the header. */
   title?: string;
@@ -54,6 +56,7 @@ export function MessageCard({
   message,
   providerHealth,
   roleOverride,
+  isStep,
   isSynthesis,
   title,
   citations,
@@ -228,7 +231,7 @@ export function MessageCard({
             {stage && !text && !message.thinking && !activityNow ? (
               <>
                 <span className="streaming-dot" />
-                <span>{STAGE_WORDS[stage]}</span>
+                <span>{stageWords(stage, message.kind, isStep)}</span>
               </>
             ) : gotPlace(message) ? (
               <>

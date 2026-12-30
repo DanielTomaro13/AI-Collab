@@ -25,7 +25,7 @@ import {
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import { parseMentions, type LinkedMention } from '../../shared/mentions.js';
 import { describeNoneReady, describeNotReady, isSetUp, whyNotReady } from '../../shared/readiness.js';
-import { MAX_AGENTS_PER_RUN, inOrder, isBuiltIn, type LeftOut, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
+import { MAX_AGENTS_PER_RUN, inOrder, isBuiltIn, type LeftOut, type LinkedId, type MessageKind, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName, hasName, joinNames, nameAgents, setLinkedNames, type LinkedName } from '../../shared/wording.js';
 import { tellApart } from './tell-apart.js';
@@ -323,10 +323,11 @@ export function whyNobodyByItself(providers: readonly ProviderHealth[]): Obstacl
 /** What is known of answers that are being written, by message. */
 export type AnswerNotes = Record<string, Omit<MessageStage, 'messageId'>>;
 
-export const STAGE_WORDS: Record<AnswerStage, string> = {
-  loading: 'Loading the model. This can take some minutes.',
-  reading: 'Reading your question.',
-};
+/** `isStep`: of a workflow. Only a first answer and the plan of a team read just what the owner wrote. */
+export function stageWords(stage: AnswerStage, kind: MessageKind, isStep = false): string {
+  if (stage === 'loading') return 'Loading the model. This can take some minutes.';
+  return !isStep && (kind === 'reply' || kind === 'team_plan') ? 'Reading your question.' : 'Reading.';
+}
 
 export const notesOf = (stages: Record<string, AnswerStage> = {}): AnswerNotes =>
   Object.fromEntries(Object.entries(stages).map(([id, stage]) => [id, { stage }]));

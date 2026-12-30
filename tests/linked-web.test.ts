@@ -284,8 +284,6 @@ describe('who can be asked', () => {
     expect(whyNobodyByItself(mac(viewsWith(CLOUD, { byItself: false })))).toBeNull();
   });
 
-  it('a linked AI with an empty account is at no limit that ends by itself', () => {
-    expect(agentsAtLimit({ content: 'Hello', mode: 'parallel', selectedAgents: [CLOUD_ID] }, inState(CLOUD, 'no_credit'))).toEqual([]);
   it('one whose price is 0 may not cost money, and is still not asked without a yes', () => {
     const free = mac([...viewsWith(FREE, { byItself: false }), ...views([GARAGE])], NOBODY);
     expect(whyNobodyByItself(free)!.words).toBe(
@@ -299,6 +297,8 @@ describe('who can be asked', () => {
     }
   });
 
+  it('a linked AI with an empty account is at no limit that ends by itself', () => {
+    expect(agentsAtLimit({ content: 'Hello', mode: 'parallel', selectedAgents: [CLOUD_ID] }, inState(CLOUD, 'no_credit'))).toEqual([]);
     expect(describeFailure('API_QUOTA_EXCEEDED', 'Cloud Example', true)).toBe('Cloud Example has no credit left.');
   });
 
@@ -558,6 +558,17 @@ describe('an answer', () => {
     expect(card(writing, notesOf({ m: 'loading' }))).toContain('Loading the model. This can take some minutes.');
     expect(card(writing, notesOf({ m: 'reading' }))).toContain('Reading your question.');
     expect(card({ ...writing, content: 'Now' }, notesOf({ m: 'reading' }))).not.toContain('Reading your question.');
+    // Whoever reads the work of others, or an earlier step, does not only read the question.
+    const reads = (kind: MessageRecord['kind'], isStep = false) => {
+      const message = { ...writing, kind } as MessageRecord;
+      const turn = createElement(MessageCard, { message, isStep, onToast: () => {} } as never);
+      return /Reading[^<]*/.exec(renderToStaticMarkup(createElement(NotesOfAnswers.Provider, { value: notesOf({ m: 'reading' }) }, turn)))?.[0];
+    };
+    expect(reads('team_plan')).toBe('Reading your question.');
+    for (const kind of ['critique', 'synthesis', 'relay_step', 'subtask', 'team_answer', 'team_review', 'team_revision'] as const) {
+      expect(reads(kind), kind).toBe('Reading.');
+    }
+    expect(reads('reply', true)).toBe('Reading.');
     expect(waitsFor(STUDY_ID)).toBe('Waits for its turn');
     expect(waitsFor('claude')).not.toBe('Waits for its turn');
   });
@@ -565,8 +576,11 @@ describe('an answer', () => {
   it('says so in the picture of who does what as well', () => {
     const run = { id: 'r', mode: 'parallel', status: 'running', selectedAgents: [CLOUD_ID], configSnapshot: {}, startedAt: 0 } as unknown as RunRecord;
     const step = { id: 'm', agentId: CLOUD_ID, kind: 'answer', state: 'working', words: 0, start: 0, end: null, asked: [], message: answer({ status: 'streaming', content: '' }) } as never;
-    const detail = (notes = {}) => describeRows(run, [step], { live: true, now: 1000, notes })[0]!.detail;
+    const detail = (notes = {}, of = run) => describeRows(of, [step], { live: true, now: 1000, notes })[0]!.detail;
     expect(detail(notesOf({ m: 'loading' }))).toBe('Loading the model. This can take some minutes.');
+    expect(detail(notesOf({ m: 'reading' }))).toBe('Reading your question.');
+    const part = { ...run, configSnapshot: { extras: { partOf: { workflow: 'w', step: 's', part: 2, of: 3, title: 'Check' } } } } as unknown as RunRecord;
+    expect(detail(notesOf({ m: 'reading' }), part)).toBe('Reading.');
     expect(detail()).toBe('Thinking');
   });
 
@@ -622,20 +636,6 @@ describe('an answer', () => {
     expect(offers([healthOf('claude', { ready: false, circuitState: 'open_quota' })])).toBe('');
   });
 
-  it('nothing stands there twice', () => {
-    mac(views([CLOUD]));
-    const card = (reason: Reason, choice = 'other'): (string | null)[] => {
-      const ai = { ...linkedAi(CLOUD), choice };
-      const { code, message } = wordsFor({ reason, words: 'Try later' }, ai, { model: 'big:70b', room: 16_384, hasKey: true });
-      const failed = { agentId: CLOUD_ID, errorCode: code, errorDetail: message } as MessageRecord;
-      return [describeFailure(code, 'Cloud Example', true), failureDetail(failed), hintFor(failed)];
-    };
-    expect(card('key')).toEqual([
-      'The API key for Cloud Example is missing or was refused.',
-      null,
-      'Enter a new key for Cloud Example on your Mac with `npm run ais`, then tap Retry.',
-    ]);
-    expect(card('key', 'qwen')[1]).toBe('A key works only in its own region.');
   it('above that line the box does not give the same advice once more', () => {
     const offline = (providers: ProviderHealth[]) => {
       const lines = renderToStaticMarkup(createElement(ProviderReconnect, { providers, onReconnect: async () => {} }));
@@ -651,6 +651,20 @@ describe('an answer', () => {
     expect(sayNobodyReady(NOBODY)).toBe(`No agent is ready. ${describeNoneReady(NOBODY)}`);
   });
 
+  it('nothing stands there twice', () => {
+    mac(views([CLOUD]));
+    const card = (reason: Reason, choice = 'other'): (string | null)[] => {
+      const ai = { ...linkedAi(CLOUD), choice };
+      const { code, message } = wordsFor({ reason, words: 'Try later' }, ai, { model: 'big:70b', room: 16_384, hasKey: true });
+      const failed = { agentId: CLOUD_ID, errorCode: code, errorDetail: message } as MessageRecord;
+      return [describeFailure(code, 'Cloud Example', true), failureDetail(failed), hintFor(failed)];
+    };
+    expect(card('key')).toEqual([
+      'The API key for Cloud Example is missing or was refused.',
+      null,
+      'Enter a new key for Cloud Example on your Mac with `npm run ais`, then tap Retry.',
+    ]);
+    expect(card('key', 'qwen')[1]).toBe('A key works only in its own region.');
     expect(card('no-credit')).toEqual([
       'Cloud Example has no credit left.',
       'Cloud Example says: “Try later”',
@@ -738,6 +752,7 @@ describe('money, files and tasks', () => {
       'Cloud Example may cost money, so it cannot do scheduled tasks.',
       'Garage answers only when you choose it yourself, so it cannot do scheduled tasks.',
     ]);
+    expect(sayBarred(mac(views([FREE])))).toEqual(['Cloud Example answers at a company, so it cannot do scheduled tasks.']);
     expect(whoeverHasRoom(providers())).toEqual([...PROVIDER_IDS]);
     expect(whoeverHasRoom(mac(views([STUDY, GARAGE, CLOUD]), NOBODY))).toEqual([STUDY_ID]);
     expect(whoeverHasRoom(mac(views([CLOUD]), NOBODY))).toEqual([]);
@@ -769,7 +784,6 @@ describe('money, files and tasks', () => {
     expect(alone).not.toContain('from your plans');
     expect(alone).toContain('Study cannot search the web.');
     expect(alone).not.toContain('Allow it in Settings');
-    expect(sayBarred(mac(views([FREE])))).toEqual(['Cloud Example answers at a company, so it cannot do scheduled tasks.']);
     const four = sheet(providers());
     expect(four).toContain('from your plans');
     expect(four).not.toContain('cannot search the web.|');
