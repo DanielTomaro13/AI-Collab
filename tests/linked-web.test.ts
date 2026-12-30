@@ -9,6 +9,7 @@ import type { ToolCallView } from '../src/shared/connections.js';
 import type { UsageOverview } from '../src/shared/usage.js';
 import type { Who } from '../src/shared/workflows.js';
 import { PROVIDER_IDS, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
+import { describeNoneReady } from '../src/shared/readiness.js';
 import { agentName, setLinkedNames } from '../src/shared/wording.js';
 import { wordsFor, type Reason } from '../src/server/linked/problems.js';
 import { viewOf } from '../src/server/linked/view.js';
@@ -58,6 +59,7 @@ import {
   sayFilesAsText,
   sayMissed,
   sayMoney,
+  sayNobodyReady,
   sayNotLinked,
   sayPlace,
   sayPlaceAndMoney,
@@ -634,6 +636,21 @@ describe('an answer', () => {
       'Enter a new key for Cloud Example on your Mac with `npm run ais`, then tap Retry.',
     ]);
     expect(card('key', 'qwen')[1]).toBe('A key works only in its own region.');
+  it('above that line the box does not give the same advice once more', () => {
+    const offline = (providers: ProviderHealth[]) => {
+      const lines = renderToStaticMarkup(createElement(ProviderReconnect, { providers, onReconnect: async () => {} }));
+      return `${sayNobodyReady(providers)} ${lines.replace(/<[^>]+>/g, '')}`;
+    };
+    const alone = (state: LinkedState, input = CLOUD) => mac(viewsWith(input, { state }), NOBODY);
+    expect(offline(alone('no_credit'))).toBe('No agent is ready. Cloud Example: top up your account there.Try again');
+    expect(offline(alone('key'))).toBe('No agent is ready. Cloud Example: enter a new key with npm run ais on your Mac.Try again');
+    // Whatever has no line of its own is said as before.
+    expect(offline(alone('off'))).toBe('No agent is ready. Switch on Cloud Example in Settings, then try again. ');
+    const both = mac([...viewsWith(CLOUD, { state: 'no_credit' }), ...viewsWith(STUDY, { state: 'off' })], NOBODY);
+    expect(sayNobodyReady(both)).toBe('No agent is ready.');
+    expect(sayNobodyReady(NOBODY)).toBe(`No agent is ready. ${describeNoneReady(NOBODY)}`);
+  });
+
     expect(card('no-credit')).toEqual([
       'Cloud Example has no credit left.',
       'Cloud Example says: “Try later”',

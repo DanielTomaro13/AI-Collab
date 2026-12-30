@@ -118,6 +118,7 @@ import { useConnections } from './lib/use-connections.js';
 import {
   calledName,
   companiesAmong,
+  hasNoCredit,
   keepNames,
   keepRunNames,
   linkedViews,
@@ -975,6 +976,13 @@ export function App() {
       return false;
     }
   }, []);
+
+  /** The button in Settings. An account that was topped up and a computer that was switched on count at once. */
+  const handleCheckAgain = useCallback(async (): Promise<boolean> => {
+    const mayBeBack = providers.filter((one) => hasNoCredit(one) || one.linked?.state === 'away');
+    await Promise.allSettled(mayBeBack.map(({ provider }) => api.resetProvider(provider)));
+    return refreshHealth();
+  }, [providers, refreshHealth]);
 
   const refreshAccess = useCallback(async () => {
     try {
@@ -3950,7 +3958,7 @@ export function App() {
         connections={services?.overview}
         themePref={themePref}
         onChangeTheme={setThemePref}
-        onRefreshHealth={refreshHealth}
+        onRefreshHealth={handleCheckAgain}
         onReconnectProvider={handleReconnectProvider}
         onSwitchLinked={handleSwitchLinked}
         onSignOut={handleSignOut}

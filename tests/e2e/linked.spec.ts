@@ -3,6 +3,7 @@ import { emit, fakeMessage, fakeRun, fakeThread, openFake, teamConversation } fr
 import { LONG, LOOKALIKE, linkedAre, startLinkedMac, test } from './linked-mac.js';
 import { onlyHere } from './list.js';
 import { expectSavedOnDevice } from './saved.js';
+import type { LinkedView } from '../../src/shared/linked.js';
 import { startProxy } from './servers.js';
 
 const SIZES = [
@@ -317,6 +318,30 @@ test('one that needs a new key cannot be chosen, one that sleeps can', async ({ 
   await expect(card('Cloud Example')).toContainText('needs a new key');
   await expect(card('Study')).toBeEnabled();
   await expect(card('Study')).toContainText('Does not answer right now');
+});
+
+test('without credit it says once what to do, and "Check again" brings it back like "Try again"', async ({ page }) => {
+  const now: Record<string, Partial<LinkedView>> = { 'cloud-example': { state: 'no_credit' }, garage: { state: 'off' } };
+  const asked: string[] = [];
+  await page.route('**/api/providers/*/reset', async (route) => {
+    asked.push(decodeURIComponent(new URL(route.request().url()).pathname));
+    now['cloud-example'] = {};
+    await route.fallback();
+  });
+  await linkedAre(page, now, false);
+  await page.goto('/');
+  const warning = page.locator('.composer-provider-warning');
+  await expect(warning).toContainText('No agent is ready.');
+  await expect(warning).toContainText('Cloud Example: top up your account there.');
+  expect((await warning.innerText()).match(/top up/gi)).toHaveLength(1);
+  const settings = await openSettings(page);
+  const row = settings.getByRole('region', { name: 'AIs you linked' });
+  await expect(row).toContainText('Has no credit left');
+  await settings.getByRole('button', { name: 'Check again' }).click();
+  await expect(row).not.toContainText('Has no credit left');
+  expect(asked).toEqual(['/api/providers/own:cloud00001/reset']);
+  await settings.getByRole('button', { name: 'Close' }).first().click();
+  await expect(warning).toHaveCount(0);
 });
 
 test('scheduled tasks are not given to a company', async ({ page }) => {

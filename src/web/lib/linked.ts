@@ -24,12 +24,12 @@ import {
 } from '../../shared/linked.js';
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import { parseMentions, type LinkedMention } from '../../shared/mentions.js';
-import { describeNotReady, isSetUp, whyNotReady } from '../../shared/readiness.js';
+import { describeNoneReady, describeNotReady, isSetUp, whyNotReady } from '../../shared/readiness.js';
 import { MAX_AGENTS_PER_RUN, inOrder, isBuiltIn, type LeftOut, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName, hasName, joinNames, nameAgents, setLinkedNames, type LinkedName } from '../../shared/wording.js';
 import { tellApart } from './tell-apart.js';
-import { getProviderChipBadge, listAvailableAgents, listByItself, type ComposerIntent } from './format.js';
+import { getProviderChipBadge, isLoginExpired, listAvailableAgents, listByItself, type ComposerIntent } from './format.js';
 
 /** Links another AI, or changes one that is linked. Only the Mac can do that. */
 export const AIS_COMMAND = 'npm run ais';
@@ -135,6 +135,19 @@ export function pickerWords(id: ProviderId, providers: readonly ProviderHealth[]
     long: [whereWords(view), ...(isAway ? [stateWords(view)] : []), costWords(view), NO_WEB_SEARCH].join(' · '),
     isOut: false,
   };
+}
+
+/** Only the owner knows that the account of a company was topped up. */
+export const hasNoCredit = ({ linked }: ProviderHealth): boolean => linked?.state === 'no_credit';
+
+/** Each of them has a line of its own that says what to do, with a button (`ProviderReconnect`). */
+export const needsOwner = (health: ProviderHealth): boolean => isLoginExpired(health) || hasNoCredit(health);
+
+/** Above those lines, when nobody can answer. What the line of a linked AI says does not stand there as well. */
+export function sayNobodyReady(providers: readonly ProviderHealth[]): string {
+  const inLines = providers.filter((health) => health.linked && needsOwner(health));
+  const advice = describeNoneReady(providers);
+  return inLines.length > 0 && describeNoneReady(inLines) === advice ? 'No agent is ready.' : `No agent is ready. ${advice}`;
 }
 
 /** Who can be asked at once with one tap: linked AIs only while nothing keeps them from answering. */
