@@ -731,6 +731,19 @@ describe('the places of connections', () => {
     expect(host.textContent).toContain('To allow more, use your Mac.');
   });
 
+  it('begins with setting this device up as long as it cannot say yes, and says what for', async () => {
+    const here = (yesKey: ConnectionsOverview['yesKey']) => show(pane(state(overviewOf([connection()], { yesKey }))));
+    const isFirst = () => host.querySelector('.connections-pane')!.firstElementChild!.textContent!.startsWith('Saying yes on this device');
+    await here(null);
+    expect(isFirst()).toBe(true);
+    expect(host.textContent).toMatch(/Not set up\. You need .+ to switch a connection on, and to say yes before an agent changes something\. Without it you can still say no here\./);
+    expect(host.textContent).toContain('Get a number on your Mac with npm run connections, under “Let a phone say yes”. Then enter it here.');
+    // That it worked is said in the same place.
+    await here({ credentialId: 'a2V5' });
+    expect(isFirst()).toBe(true);
+    expect(host.textContent).toContain('This device can say yes with');
+  });
+
   it('takes a number only as a whole', async () => {
     const setUp = vi.fn(async () => 'That number is not right.');
     await show(pane(state(overviewOf([connection()], { yesKey: null }), { setUp })));
