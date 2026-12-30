@@ -31,7 +31,8 @@ const APART_MS = 30 * MINUTE;
 /** After the clock was set back, a line that is done stays only when it lies no further ahead. */
 const DONE_AHEAD_MS = 120 * MINUTE;
 const MAX_STARTS = 2;
-const MAX_STARTS_ASLEEP = 3;
+/** Falling asleep in the middle is nobody's fault, and whoever is at a limit may only find out when asked. */
+const MORE_STARTS: Partial<Record<LibraryCode, number>> = { asleep: 3, limit: 4, signed_out: 4 };
 
 /** An answer that ended for one of these can still come when that is over. */
 const COMES_LATER: readonly string[] = [
@@ -455,8 +456,7 @@ export class Scheduler implements Schedules {
 
   /** It may start once more while it is of use. */
   private again(line: Line, why: LibraryCode): void {
-    const starts = why === 'asleep' ? MAX_STARTS_ASLEEP : MAX_STARTS;
-    if (line.starts < starts && line.lateUntil !== null && this.deps.clock.now() < line.lateUntil) {
+    if (line.starts < (MORE_STARTS[why] ?? MAX_STARTS) && line.lateUntil !== null && this.deps.clock.now() < line.lateUntil) {
       this.store.putLine({ ...line, state: 'waiting', why, about: null });
       this.tellDevices(line.threadId);
     } else if (why === 'cut_off') this.fail(line, why);
