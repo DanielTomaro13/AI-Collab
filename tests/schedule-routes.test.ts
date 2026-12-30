@@ -137,7 +137,7 @@ describe('a scheduled task in the app', () => {
     await put('lesson-1', { task: LESSON, on: true, ceiling: CEILING });
     const wish = (body: unknown) => t.api<{ task: ScheduleView } & Failure>('/api/schedules/lesson-1/wishes', 'POST', body);
     expect((await wish({ add: 'Only verbs' })).body.task.wishes).toEqual(['Only verbs']);
-    expect((await wish({ remove: 0 })).body.task.wishes).toEqual([]);
+    expect((await wish({ remove: 'Only verbs' })).body.task.wishes).toEqual([]);
     for (const wrong of [{}, { add: ' ' }, { remove: -1 }, { add: 'x', remove: 0 }, null]) expect((await wish(wrong)).status).toBe(400);
   });
 });
@@ -208,7 +208,9 @@ describe('without a signed-in device', () => {
     ['POST', '/lesson-1/now'], ['POST', '/lesson-1/wishes'], ['POST', '/lesson-1/seen'],
   ] as const;
 
-  it('no task can be read, set up or changed, not even with the token of a shortcut', async () => {
+  type Server = Awaited<ReturnType<typeof startServer>>;
+
+  async function withServer(look: (server: Server) => Promise<void>): Promise<void> {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-schedules-')));
     const server = await startServer({
       envOverrides: {
@@ -219,6 +221,15 @@ describe('without a signed-in device', () => {
       skipPidLock: true, skipCaffeinate: true, skipStartupQr: true, skipSignalHandlers: true,
     });
     try {
+      await look(server);
+    } finally {
+      await server.shutdown();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it('no task can be read, set up or changed, not even with the token of a shortcut', () =>
+    withServer(async (server) => {
       const shortcut = 'b'.repeat(64);
       server.repo.createAutomationToken({ id: 'shortcut', label: 'Shortcut', tokenHash: sha256Hex(shortcut), scopes: ['shortcuts:ask'] });
       const gone = 'c'.repeat(64);
@@ -234,9 +245,24 @@ describe('without a signed-in device', () => {
         }
       }
       expect(server.db.get('SELECT count(*) AS n FROM scheduled_tasks')).toEqual({ n: 0 });
-    } finally {
-      await server.shutdown();
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
+    }));
+
+  it('its tasks do not go on, and the list of devices says so before', () =>
+    withServer(async (server) => {
+      const [tablet, phone] = ['tablet', 'phone'].map((id) => {
+        const token = id.padEnd(64, 'x');
+        server.repo.createSession({ id, tokenHash: sha256Hex(token), deviceLabel: id, expiresAt: Date.now() + HOUR });
+        const headers = { 'Content-Type': 'application/json', Origin: server.baseUrl, Cookie: `ai_collab_session=${token}` };
+        return (route: string, method = 'GET', body?: object) =>
+          fetch(`${server.baseUrl}${route}`, { method, headers, body: body && JSON.stringify(body) });
+      });
+      expect((await tablet!('/api/schedules/lesson-1', 'PUT', { task: LESSON, on: true, ceiling: CEILING })).status).toBe(200);
+      const { sessions } = (await (await phone!('/api/auth/sessions')).json()) as { sessions: Array<{ id: string; tasks?: number }> };
+      expect(Object.fromEntries(sessions.map(({ id, tasks }) => [id, tasks]))).toEqual({ tablet: 1, phone: undefined });
+      await phone!('/api/auth/sessions/tablet', 'DELETE');
+      // Each change looks at the clock first, and at who is still signed in.
+      await phone!('/api/schedules/lesson-2', 'PUT', { task: LESSON, on: false, ceiling: CEILING });
+      const { tasks } = (await (await phone!('/api/schedules')).json()) as SchedulesOverview;
+      expect(tasks.find(({ id }) => id === 'lesson-1')).toMatchObject({ state: 'paused', why: 'device_signed_out' });
+    }));
 });

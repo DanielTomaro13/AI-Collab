@@ -768,6 +768,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       lastSeenAt: s.lastSeenAt,
       expiresAt: s.expiresAt,
       current: auth.sessionId === s.id,
+      // Scheduled tasks that pause when it is signed out
+      tasks: schedules.countOf(s.id) || undefined,
     }));
     return c.json({ sessions });
   });
@@ -896,8 +898,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   const parts = { config, repo, adapters, library, workflows, schedules, getBoundPort: () => getBoundPort?.(), publish: eventBus.publish.bind(eventBus) };
   registerLibraryRoutes(app, authed, parts);
   registerWorkflowRoutes(app, authed, parts);
-  registerScheduleRoutes(app, authed, parts);
   const connections = registerConnectionRoutes(app, authed, parts);
+  registerScheduleRoutes(app, authed, parts, connections);
   registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------

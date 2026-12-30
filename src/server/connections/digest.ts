@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { RunCeiling } from '../../shared/access.js';
 import type { ConnectionTool, JsonObject, RawTool } from './types.js';
 
 /** What is nested deeper breaks whoever walks through it. */
@@ -22,6 +23,9 @@ export const toolDigest = (tool: RawTool): string =>
 /** What a yes is for: this connection, this tool as it was approved, and exactly these values. */
 export const callDigest = (connectionId: string, tool: Pick<ConnectionTool, 'name' | 'digest'>, args: JsonObject): string =>
   digestOf([connectionId, tool.name, tool.digest, args]);
+
+/** What a yes to a scheduled task is for: exactly what it may use while nobody is there. */
+export const ceilingDigest = (ceiling: RunCeiling): string => digestOf(ceiling);
 
 /** Digits and the place of the point: the same for `10`, `10.0` and `1e1`. */
 function exactly(number: string): string {

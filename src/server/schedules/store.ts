@@ -17,6 +17,8 @@ export interface StoredTask {
   state: ScheduleState;
   why: string | null;
   about: ProblemFacts | null;
+  /** Since when it is news that it is paused. */
+  newsAt: number | null;
   failures: number;
   nextDueAt: number | null;
   threadId: string | null;
@@ -67,6 +69,7 @@ const toTask = (row: Row): StoredTask => ({
   state: row.state as ScheduleState,
   why: row.why as string | null,
   about: parse<ProblemFacts>(row.about_json),
+  newsAt: row.news_at as number | null,
   failures: row.failures as number,
   nextDueAt: row.next_due_at as number | null,
   threadId: row.thread_id as string | null,
@@ -158,6 +161,7 @@ export class ScheduleStore {
       state: task.state,
       why: task.why,
       about_json: store(task.about),
+      news_at: task.newsAt,
       failures: task.failures,
       next_due_at: task.nextDueAt,
       thread_id: task.threadId,
@@ -187,6 +191,18 @@ export class ScheduleStore {
   lineOfTap(tapId: string): Line | undefined {
     const row = this.db.get<Row>('SELECT * FROM scheduled_runs WHERE tap_id = ?', tapId);
     return row && toLine(row);
+  }
+
+  /** How many steps in connections were not done, because they needed the owner's yes. */
+  leftOut({ threadId, workflowRunId }: Line): number {
+    if (!threadId || !workflowRunId) return 0;
+    const row = this.db.get<{ calls: number }>(
+      `SELECT COUNT(*) AS calls FROM tool_calls c JOIN runs r ON r.id = c.run_id
+        WHERE c.thread_id = ? AND c.reason = 'unattended' AND json_extract(r.config_snapshot, '$.extras.partOf.workflow') = ?`,
+      threadId,
+      workflowRunId,
+    );
+    return row?.calls ?? 0;
   }
 
   running(): Line[] {
@@ -257,6 +273,7 @@ export class ScheduleStore {
   }
 
   markSeen(taskId: string, now: number): void {
+    this.db.run('UPDATE scheduled_tasks SET news_at = NULL WHERE id = ?', taskId);
     this.db.run(
       `UPDATE scheduled_runs SET seen_at = ? WHERE task_id = ? AND seen_at IS NULL AND NOT ${OPEN}`,
       now,

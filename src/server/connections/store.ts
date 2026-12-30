@@ -184,6 +184,20 @@ export class ConnectionStore {
     });
   }
 
+  /**
+   * For a conversation that goes on in another one: of these connections, those that are on in the old one are on in the
+   * new one instead. The answers "always" are not taken along.
+   */
+  moveOn(from: string, to: string, ids: readonly string[] = []): void {
+    this.db.transaction(() => {
+      const moved = ids.filter((id) => Object.hasOwn(this.onIn(from), id));
+      if (moved.length === 0) return;
+      const on = { ...Object.fromEntries(moved.map((id) => [id, []])), ...this.onIn(to) };
+      this.db.run('UPDATE threads SET connections_json = ? WHERE id = ?', JSON.stringify(on), to);
+      for (const id of moved) this.switchOff(from, id);
+    });
+  }
+
   switchOffEverywhere(id: string): void {
     this.db.transaction(() => {
       for (const { threadId } of this.placesOf(id)) this.switchOff(threadId, id);

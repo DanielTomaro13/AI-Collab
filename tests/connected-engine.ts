@@ -4,11 +4,11 @@ import type { CallRow, ConnectionRecord, RawTool } from '../src/server/connectio
 import type { AdapterTurnRequest } from '../src/shared/types.js';
 import { connect, type ConnectOptions } from './connections-harness.js';
 import { bootEngine } from './engine-harness.js';
-import { notebook, startStandInService, type StandInService } from './stand-in-service.js';
+import { notebook, startStandInService, type StandInOptions, type StandInService } from './stand-in-service.js';
 
 /** The real server with mock agents and with a service that they can use. */
 
-const RAW: RawTool[] = notebook().map(({ answer: _answer, ...tool }) => tool as RawTool);
+export const RAW: RawTool[] = notebook().map(({ answer: _answer, ...tool }) => tool as RawTool);
 
 /** Calls a tool as the program of an agent does, and gives back what the agent reads. */
 export async function useTool({ gateway, signal }: Pick<AdapterTurnRequest, 'gateway' | 'signal'>, name: string, args: object = {}): Promise<string> {
@@ -24,8 +24,8 @@ export async function useTool({ gateway, signal }: Pick<AdapterTurnRequest, 'gat
 
 export type ConnectedEngine = Awaited<ReturnType<typeof bootConnected>>;
 
-export async function bootConnected(opts: Parameters<typeof bootEngine>[0] = {}) {
-  const service: StandInService = await startStandInService();
+export async function bootConnected(opts: Parameters<typeof bootEngine>[0] = {}, how: StandInOptions = {}) {
+  const service: StandInService = await startStandInService(how);
   const t = await bootEngine(opts);
   const { db } = t.server.repo;
   const store = new ConnectionStore(db);

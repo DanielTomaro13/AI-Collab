@@ -27,6 +27,8 @@ export interface ScheduledTask {
   speed?: QualityTier;
   web: boolean;
   projectId: string | null;
+  /** Ids of the connections it uses, sorted. Missing: none. */
+  connections?: string[];
 }
 
 export type ScheduleState = 'off' | 'on' | 'paused';
@@ -64,6 +66,8 @@ export interface ScheduledRun {
   startedAt: number | null;
   finishedAt: number | null;
   seenAt: number | null;
+  /** Steps in connections that needed the owner's yes, so they were not done. Missing: none. */
+  leftOut?: number;
 }
 
 /** What the screens show of one task. */
@@ -91,7 +95,8 @@ export interface ScheduleNews {
   title: string;
   threadId: string | null;
   dueAt: number;
-  state: ScheduledRunState;
+  /** `paused`: the task itself, and not by the owner. */
+  state: ScheduledRunState | 'paused';
   why: string | null;
   /** One line can stand for several times that were missed. */
   times: number;

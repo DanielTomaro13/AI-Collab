@@ -92,6 +92,8 @@ export class FakeMac {
   readonly limits: AccessOverview['agents'] = [];
   reply: (plan: WorkflowPlan) => Reply = () => ({ text: 'Rain until noon.' });
   isOffline = false;
+  /** What happens after everything was looked at, and before the runner begins. */
+  justBefore = () => {};
   /** Whether a host is found, asked after an answer that failed. */
   finds = true;
   build = 'one';
@@ -268,6 +270,7 @@ export class FakeMac {
     });
     return {
       begin: (id, threadId, plan) => {
+        this.justBefore();
         this.plans.push({ at: this.now, plan });
         const agent = plan.task!.who[0]!;
         const { run } = this.repo.createRun({

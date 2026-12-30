@@ -2,7 +2,8 @@ import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { ChangeWishSchema, DoNowSchema, SaveScheduleSchema, ScheduleIdSchema } from '../schedules/task-schema.js';
-import type { AskingDevice } from '../schedules/types.js';
+import type { AskingDevice, SaveSchedule } from '../schedules/types.js';
+import { NeedsYes, type ConnectionDoor } from './connections.js';
 import type { AppEnv, PartDeps } from './parts.js';
 
 const unreadable = (message = 'This task could not be read. Check it and save it again.') =>
@@ -26,7 +27,12 @@ function deviceOf(c: Context<AppEnv>): AskingDevice {
 }
 
 /** `/api/schedules`: scheduled tasks, for devices that are signed in and for nobody else. */
-export function registerScheduleRoutes(app: Hono<AppEnv>, authed: MiddlewareHandler<AppEnv>, { schedules }: PartDeps): void {
+export function registerScheduleRoutes(
+  app: Hono<AppEnv>,
+  authed: MiddlewareHandler<AppEnv>,
+  { schedules }: PartDeps,
+  connections: ConnectionDoor,
+): void {
   app.get('/api/schedules', authed, (c) => c.json(schedules.overview()));
 
   app.post('/api/schedules/pause', authed, (c) => {
@@ -40,8 +46,15 @@ export function registerScheduleRoutes(app: Hono<AppEnv>, authed: MiddlewareHand
   });
 
   app.put('/api/schedules/:id', authed, async (c) => {
-    const change = await read(c, SaveScheduleSchema);
-    return c.json({ task: schedules.save(idOf(c), change, deviceOf(c)) });
+    const { proof, ...change } = await read(c, SaveScheduleSchema);
+    const id = idOf(c);
+    try {
+      const permit: SaveSchedule['permit'] = (ceiling) => connections.forTask(id, ceiling, proof, c.get('auth'));
+      return c.json({ task: schedules.save(id, { ...change, permit }, deviceOf(c)) });
+    } catch (error) {
+      if (error instanceof NeedsYes) return c.json({ ...error.toEnvelope(), needsYes: error.what }, 403);
+      throw error;
+    }
   });
 
   app.post('/api/schedules/:id/now', authed, async (c) => {
