@@ -202,7 +202,8 @@ export function Composer({
   const fileCount = textFiles.length + pdfs.length;
   const pictureCount =
     attachments.length - textFiles.length + pdfs.reduce((sum, pdf) => sum + pdf.pictures, 0);
-  const picturesNote = pictureCount > 0 ? pictureNote(intent, selectedAgents, providers) : null;
+  // Auto looks for somebody who can look at pictures. The steps of a workflow name who does them.
+  const picturesNote = pictureCount > 0 ? pictureNote(hasWorkflow ? 'parallel' : intent, selectedAgents, providers) : null;
   const longFiles =
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
   const isTeam = Boolean(teamName) && !hasWorkflow;
