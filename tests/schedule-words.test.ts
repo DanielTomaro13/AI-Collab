@@ -91,7 +91,11 @@ describe('what will happen', () => {
 
   it('names what it may use, and counts every question', () => {
     const says = (more: Partial<ScheduledTask>) => sayWhatWillHappen({ ...task, ...more }, access, SUNDAY);
-    expect(says({ web: true, projectId: 'shop' })[2]).toMatch(/^It may search the web and read the files in Recipe box\. /);
+    expect(says({ web: true, projectId: 'shop' })[2]).toBe(
+      'It may search the web and read the files in Recipe box. It cannot change files, send anything or use a paid API. ' +
+        'With web search and files both on, text from files could end up in searches.',
+    );
+    expect(says({ web: false, projectId: 'shop' })[2]).toBe('It may read the files in Recipe box. It cannot change files, send anything or use a paid API.');
     expect(says({ web: false })[2]).toBe('It cannot search the web, change files, send anything or use a paid API.');
     expect(says({ remembers: 0 })[4]).toBe('Each time starts fresh. It knows your question, your wishes and what you wrote below the last result.');
     const step = { title: 'Look', agents: 2, who: 'any' as const, reads: 'conversation' as const, text: 'Look.' };

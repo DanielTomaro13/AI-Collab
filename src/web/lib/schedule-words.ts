@@ -158,7 +158,8 @@ function sayMay({ web, projectId }: ScheduledTask, access: AccessOverview | null
   const may = [web ? 'search the web' : '', projectId ? `read the files in ${folder}` : ''].filter(Boolean);
   const never = 'change files, send anything or use a paid API';
   if (may.length === 0) return `It cannot search the web, ${never}.`;
-  return `It may ${joinNames(may)}. It cannot ${never}.`;
+  const both = web && projectId ? ' With web search and files both on, text from files could end up in searches.' : '';
+  return `It may ${joinNames(may)}. It cannot ${never}.${both}`;
 }
 
 /** "What will happen", in full sentences. */
