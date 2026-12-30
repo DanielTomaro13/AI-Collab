@@ -77,7 +77,7 @@ import {
   truncateHeadTail,
 } from './context-budget.js';
 import type { ThreadEventBus } from './event-bus.js';
-import { scoreRankings, withFinishedWork } from './finished-work.js';
+import { pickStartingPoint, scoreRankings, withFinishedWork, type AnswerMaterial } from './finished-work.js';
 import { firstInLine, pickLead, shareOf, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
@@ -88,6 +88,7 @@ import {
   buildAutoTitleUserPrompt,
   buildCouncilRound1SystemPrompt,
   buildCouncilRound2SystemPrompt,
+  buildCouncilShortenedNote,
   buildCouncilSynthesisStart,
   buildCouncilSynthesisSystemPrompt,
   buildDirectSystemPrompt,
@@ -3472,17 +3473,11 @@ export class OrchestrationEngine {
     ];
     const links = uniteCitations(...[...r1Drafts, ...critiques].map((d) => d.citations));
     const initialModerator = this.resolveInitialModerator(handle.councilConfig, participants);
+    const material = this.materialFor(handle, r1Drafts, critiques, previousSynthesis);
     const synthesisPrompt = this.buildSharedPrompt(handle, thread, synthesisNonce, {
       // Any participant may have to take over from the first moderator.
       readers: [initialModerator, ...participants],
-      texts: [...sources.map((s) => s.text), ...(previousSynthesis ? [previousSynthesis] : [])],
-      fence: (texts) =>
-        texts.map((text, i) => {
-          const source = sources[i];
-          return source
-            ? fencePeerOutput(source.id, synthesisNonce, text, source.labels)
-            : fenceWithNonce('previous_synthesis', synthesisNonce, text);
-        }),
+      ...this.finalAnswerTexts(material, sources, synthesisNonce),
       after: [formatTallyBlock(tally, talliedRound, synthesisNonce), buildCouncilSynthesisStart()],
     });
 
@@ -3575,7 +3570,7 @@ export class OrchestrationEngine {
         tracer: handle.tracer,
         verdictSchema: SynthesisVerdictSchema,
         transformVerdict: withDecisionId,
-        completeAnswer: this.finishedWorkFirst(handle, r1Drafts, critiques, previousSynthesis),
+        completeAnswer: (text) => withFinishedWork(text, material),
         sources: links,
         adoptSources: true,
       });
@@ -6904,20 +6899,44 @@ export class OrchestrationEngine {
     return notes.userSteers.length > 0 ? appendUserSteerRule(systemPrompt, nonce) : systemPrompt;
   }
 
-  /** For a final answer that only talks about the drafts, unless the user asked about them. */
-  private finishedWorkFirst(
+  private materialFor(
     notes: RunNotes,
     drafts: readonly PeerDraftInput[],
     critiques: readonly CouncilCritique[],
     previous: string | null,
-  ): (text: string) => string {
-    return (text) =>
-      withFinishedWork(text, {
-        request: [notes.triggerPrompt, ...notes.userSteers.map((s) => s.content)].join('\n'),
-        drafts,
-        verdicts: critiques.map((c) => c.verdict),
-        previous,
-      });
+  ): AnswerMaterial {
+    return {
+      request: [notes.triggerPrompt, ...notes.userSteers.map((s) => s.content)].join('\n'),
+      drafts,
+      verdicts: critiques.map((c) => c.verdict),
+      previous,
+    };
+  }
+
+  /**
+   * The drafts, the critiques and the final answer before this one, in this order. The text that
+   * the finished work is built on comes whole, because the writer cannot write out what it lacks.
+   */
+  private finalAnswerTexts(
+    material: AnswerMaterial,
+    blocks: ReadonlyArray<{ id: string; labels: string; text: string }>,
+    nonce: string,
+  ): { texts: string[]; whole: number; fence: (texts: string[]) => string[] } {
+    const whole = [...blocks.map((b) => b.text), ...(material.previous ? [material.previous] : [])];
+    const start = pickStartingPoint(material);
+    return {
+      texts: whole,
+      whole: start === 'previous' ? blocks.length : start ? material.drafts.indexOf(start) : -1,
+      fence: (texts) => [
+        ...texts.map((text, i) => {
+          const block = blocks[i];
+          return block
+            ? fencePeerOutput(block.id, nonce, text, block.labels)
+            : fenceWithNonce('previous_synthesis', nonce, text);
+        }),
+        ...(texts.some((text, i) => text !== whole[i]) ? [buildCouncilShortenedNote()] : []),
+      ],
+    };
   }
 
   /** The `labels` attribute for a critique's block; empty when its author used real names. */
@@ -6943,6 +6962,8 @@ export class OrchestrationEngine {
       readers: readonly ProviderId[];
       /** What other agents wrote; trimmed together when it does not fit. */
       texts: readonly string[];
+      /** The index of the text that is trimmed last. */
+      whole?: number;
       /** Fences the texts, which arrive in the same order. */
       fence: (texts: string[]) => string[];
       before?: readonly string[];
@@ -6975,6 +6996,7 @@ export class OrchestrationEngine {
       const texts = fitTexts(
         opts.texts,
         free * 4 - (opts.texts.length + 1) * FENCE_OVERHEAD_CHARS,
+        opts.whole,
       );
       return assemble(opts.fence(texts)).prompt;
     };
@@ -7213,13 +7235,18 @@ export class OrchestrationEngine {
       const participants = dedupeProviders([...answers, ...critiques].map((d) => d.agentId));
       const synthesisNonce = generateNonce();
       const blocks = [
-        ...answers.map((d) => ({ ...d, id: `${d.agentId}_round1`, labels: '' })),
+        ...answers.map((d) => ({
+          id: `${d.agentId}_round1`,
+          labels: '',
+          text: withSources(d.content, d.citations),
+        })),
         ...critiques.map((c) => ({
-          ...c,
           id: `${c.agentId}_round${c.roundIndex}`,
           labels: this.critiqueLabels(councilConfig, c, (agentId) => agentId),
+          text: withSources(c.content, c.citations),
         })),
       ];
+      const material = this.materialFor(notes, answers, critiques, previousSynthesis);
       const talliedRound = Math.max(2, ...critiques.map((c) => c.roundIndex));
       const tally = buildCritiqueTally(
         critiques.filter((c) => c.roundIndex === talliedRound),
@@ -7239,25 +7266,15 @@ export class OrchestrationEngine {
         ),
         prompt: this.buildSharedPrompt(notes, thread, synthesisNonce, {
           readers: [existing.agentId],
-          texts: [
-            ...blocks.map((b) => withSources(b.content, b.citations)),
-            ...(previousSynthesis ? [previousSynthesis] : []),
-          ],
-          fence: (texts) =>
-            texts.map((text, i) => {
-              const block = blocks[i];
-              return block
-                ? fencePeerOutput(block.id, synthesisNonce, text, block.labels)
-                : fenceWithNonce('previous_synthesis', synthesisNonce, text);
-            }),
+          ...this.finalAnswerTexts(material, blocks, synthesisNonce),
           after: [formatTallyBlock(tally, talliedRound, synthesisNonce), buildCouncilSynthesisStart()],
         }),
-        sources: uniteCitations(...blocks.map((b) => b.citations)),
+        sources: uniteCitations(...[...answers, ...critiques].map((d) => d.citations)),
         adoptSources: true,
         attachments,
         verdictSchema: SynthesisVerdictSchema,
         transformVerdict: (verdict) => withDecisionId(verdict as SynthesisVerdict),
-        completeAnswer: this.finishedWorkFirst(notes, answers, critiques, previousSynthesis),
+        completeAnswer: (text) => withFinishedWork(text, material),
         ...(round ? { round } : {}),
         finished: async (outcome) => {
           if (!outcome.ok || !endedEarly(run.status)) return;

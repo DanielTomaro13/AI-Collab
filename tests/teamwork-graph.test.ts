@@ -147,6 +147,16 @@ describe('fitTexts', () => {
     expect(long).toContain('truncated');
     expect(longer).toContain('truncated');
   });
+
+  it('leaves the text that has to stay whole alone while the others keep some room', () => {
+    const texts = ['a'.repeat(9000), 'b'.repeat(9000), 'c'.repeat(300)];
+    const fitted = fitTexts(texts, 12_000, 1);
+    expect(fitted[1]).toBe(texts[1]);
+    expect(fitted[0]).toContain('truncated');
+    expect(fitted[2]).toBe(texts[2]);
+    expect(fitted.join('').length).toBeLessThanOrEqual(12_000);
+    expect(fitTexts(texts, 9500, 1)[1]).toContain('truncated');
+  });
 });
 
 describe('sectionsNamedIn and matchPatchSection', () => {

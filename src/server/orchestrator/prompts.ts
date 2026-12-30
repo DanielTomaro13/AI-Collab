@@ -94,12 +94,18 @@ const BASE_COUNCIL_SYNTHESIS_PROMPT =
   'FIRST comes the finished work: exactly what the user asked for, complete and in the form they asked for, as if they had asked you alone. ' +
   'Start from the best draft, make the corrections you agree with yourself, and write the whole result out (every line of a drawing, a text, a list, or code), also where it repeats a draft word for word. ' +
   'When the request has one answer or one choice, decide and give it. ' +
-  'Begin with the work itself, and speak of no agent, draft, or critique in this part. Never tell the user to take, combine, or correct a draft, because they see only what you write. ' +
+  'Begin with the work itself, and speak of no agent, draft, or critique in this part, unless the user asked about them. Never tell the user to take, combine, or correct a draft, because they see only what you write. ' +
+  'Code, a drawing, or data goes into a fenced block, whose fence is longer than any fence inside it. ' +
+  'What the user says about form and length counts for this part alone, so what comes below it is never left out. ' +
   `THEN comes the line "## ${AGREEMENT_HEADING}", word for word in every language, and under it at most 120 words about the agents: ` +
   'what they agreed on, where they still differ, who changed their mind and why, and what stays unchecked. Repeat nothing of the work there, and leave out versions that were not taken.';
 
 const BASE_COUNCIL_SYNTHESIS_START =
-  `Now write the final answer: first the finished work itself, whole and ready to use, and only then "## ${AGREEMENT_HEADING}".`;
+  `Now write the final answer: first the finished work itself, whole and ready to use, then "## ${AGREEMENT_HEADING}", and the \`ai-collab-verdict\` block at the end.`;
+
+const BASE_COUNCIL_SHORTENED =
+  'Some of the texts above were too long to be passed on whole. A mark such as [...truncated 900 chars...] stands where a piece is missing. ' +
+  'Build the finished work on a text without such a mark, and never write the mark yourself.';
 
 const BASE_COUNCIL_RESYNTHESIS_PROMPT =
   'The user asked for another round after <previous_synthesis> was written, and the latest critiques challenge it. ' +
@@ -255,6 +261,7 @@ export const PROMPT_BUNDLE_HASH = crypto
         BASE_COUNCIL_R2_PROMPT,
         BASE_COUNCIL_SYNTHESIS_PROMPT,
         BASE_COUNCIL_SYNTHESIS_START,
+        BASE_COUNCIL_SHORTENED,
         BASE_COUNCIL_RESYNTHESIS_PROMPT,
         BASE_RELAY_LAST_STEP,
         BASE_SUMMARY_PROMPT,
@@ -791,6 +798,11 @@ export function buildCouncilSynthesisSystemPrompt(opts: {
 /** Stands below the drafts and critiques, which can be far longer than the system prompt. */
 export function buildCouncilSynthesisStart(): string {
   return BASE_COUNCIL_SYNTHESIS_START;
+}
+
+/** Goes with drafts and critiques of which some were shortened to fit. */
+export function buildCouncilShortenedNote(): string {
+  return BASE_COUNCIL_SHORTENED;
 }
 
 export interface SkippedRelayStepInfo {

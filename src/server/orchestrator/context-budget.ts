@@ -140,8 +140,8 @@ function readRanking(message: MessageRecord): CritiqueVerdict | null {
 
 /**
  * Selects what a completed run contributes to later turns (Tier 2 Consensus Carryover):
- * - `council`: ONLY user prompt + Final Synthesis (+ any user interjections). An older one that only
- *   talks about the drafts brings the best of them along.
+ * - `council`: ONLY user prompt + Final Synthesis (+ any user interjections). One that only talks
+ *   about the drafts brings along the work of the one before it, or else the best draft.
  *   If synthesis is absent (e.g., degraded 2->1 downgrade), falls back to completed replies.
  * - `parallel`: user prompt + all replies, starred ones marked as preferred (+ interjections).
  * - `relay`: user prompt + final completed relay step (+ interjections). When the last step did not
@@ -178,7 +178,7 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
   for (const interj of interjections) add('User (steer)', interj.content, STEER_MAX_CHARS);
 
   if (run.mode === 'council') {
-    const latestSynthesis = completedAssistant.filter((m) => m.kind === 'synthesis').at(-1);
+    const [latestSynthesis, previousSynthesis] = completedAssistant.filter((m) => m.kind === 'synthesis').reverse();
     if (latestSynthesis) {
       const drafts = new Map<ProviderId, { agentId: ProviderId; content: string }>();
       for (const { kind, agentId, content } of completedAssistant) {
@@ -187,9 +187,10 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
       add(
         latestSynthesis.agentId ? `Council Synthesis (${latestSynthesis.agentId})` : 'Council Synthesis',
         withFinishedWork(latestSynthesis.content, {
-          request: promptMsg?.content ?? '',
+          request: [promptMsg, ...interjections].map((m) => m?.content ?? '').join('\n'),
           drafts: [...drafts.values()],
           verdicts: completedAssistant.map(readRanking),
+          previous: previousSynthesis?.content,
         }),
       );
     } else {

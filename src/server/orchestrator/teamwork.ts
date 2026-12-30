@@ -17,11 +17,21 @@ const MIN_SHARED_TEXT_CHARS = 1000;
 
 /**
  * Fits texts that share one prompt into `maxTotalChars`. Everything stays whole while it
- * fits; past that, only the longest texts are trimmed, all to the same length.
+ * fits; past that, only the longest texts are trimmed, all to the same length. The one at
+ * the index `whole` is left alone as long as there is room for some of each other text.
  */
-export function fitTexts(texts: readonly string[], maxTotalChars: number): string[] {
+export function fitTexts(texts: readonly string[], maxTotalChars: number, whole = -1): string[] {
   const total = texts.reduce((sum, t) => sum + t.length, 0);
   if (total <= maxTotalChars) return [...texts];
+
+  const kept = texts[whole];
+  if (kept !== undefined) {
+    const others = texts.filter((_, i) => i !== whole);
+    const room = maxTotalChars - kept.length;
+    if (room >= others.reduce((sum, t) => sum + Math.min(t.length, MIN_SHARED_TEXT_CHARS), 0)) {
+      return fitTexts(others, room).toSpliced(whole, 0, kept);
+    }
+  }
 
   const lengths = texts.map((t) => t.length).sort((a, b) => a - b);
   let left = Math.max(0, maxTotalChars);

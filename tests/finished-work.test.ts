@@ -41,6 +41,21 @@ describe('the two parts of a final answer', () => {
     expect(splitFinalAnswer(inCode)).toEqual({ work: inCode, agreement: '' });
     expect(splitFinalAnswer('An answer from before.')).toEqual({ work: 'An answer from before.', agreement: '' });
   });
+
+  it('are told apart whatever code the work holds, and however the heading is written', () => {
+    const works = [
+      '```markdown\n# Tool\n```sh\nnpm i\n```\nThat is all.\n```',
+      'Run\n```npm i```\nand wait.',
+      '1. Do this:\n- ```js\n  go()\n  ```',
+      '```svg\n<svg/>',
+    ];
+    for (const work of works) {
+      expect(splitFinalAnswer(`${work}\n\n${HEADING}\n\nNone.`)).toEqual({ work, agreement: 'None.' });
+    }
+    for (const heading of [`## **${AGREEMENT_HEADING}**`, `### 2. ${AGREEMENT_HEADING}:`, `_${AGREEMENT_HEADING}_`]) {
+      expect(splitFinalAnswer(`WORK\n\n${heading}\n\nNone.`)).toEqual({ work: 'WORK', agreement: 'None.' });
+    }
+  });
 });
 
 describe('a final answer that only reviews the drafts', () => {
@@ -54,6 +69,23 @@ describe('a final answer that only reviews the drafts', () => {
     expect(isOnlyReview('Take the name that Claude suggests.', names, 'One name, please')).toBe(true);
     // The request itself is about the agents.
     expect(isOnlyReview('Claude.', names, 'Who is faster, Claude or Grok?')).toBe(false);
+    expect(isOnlyReview("Go with Grok's name.", names, 'Find a name each, then tell me whose is best')).toBe(false);
+  });
+
+  it('is not seen in a short answer that names an agent', () => {
+    const long = (answer: string) => `${answer} ${'It is said in many books. '.repeat(30)}`;
+    const answers = [
+      { agentId: 'claude' as const, content: long('Yes, in 1933.') },
+      { agentId: 'grok' as const, content: long('No, in 1932.') },
+    ];
+    for (const answer of ['No. It opened in 1932, not in 1933 as Claude first wrote.', 'Use a kettle, as Claude and Grok say.']) {
+      expect(isOnlyReview(answer, answers, 'Did the bridge open in 1933')).toBe(false);
+    }
+    const code = `\`\`\`js\n${'go();\n'.repeat(8)}\`\`\``;
+    const withCode = answers.map((draft) => ({ ...draft, content: `${draft.content}\n\n${code}` }));
+    expect(isOnlyReview('Yes. The worry of Grok is unfounded.', withCode, 'Does this loop end?')).toBe(false);
+    expect(isOnlyReview('Claude and Grok wrote the same loop.', withCode, 'Write a loop that ends')).toBe(true);
+    expect(isOnlyReview('Use the loop of Grok.', withCode, 'Can you write a loop that ends?')).toBe(true);
   });
 
   it('gets the draft the agents rated best, or else the first', () => {
@@ -99,6 +131,53 @@ describe('Work It Out', () => {
     expect(asked[1]!.system).toMatch(/finished work comes first again, whole and not as a list of changes/);
   });
 
+  it('gives the writer whole what it builds on, also when not everything fits', async () => {
+    const t = await bootEngine();
+    const story = (name: string) => Array.from({ length: 1000 }, (_, i) => `${name}, day ${i + 1}: the sea was calm.`).join('\n');
+    t.h.script = ({ phase, agent }) => {
+      if (phase === 'draft') return story(agent);
+      if (phase === 'critique') return fenced('Fine.', 'ai-collab-verdict', { stance: 'kept', ranking: ['grok', 'claude'] });
+      if (phase === 'synthesis') return fenced(`${story('final')}\n\n${HEADING}\n\nNone.`, 'ai-collab-verdict', verdict);
+      return undefined;
+    };
+    const run = await t.finish((await t.start(t.thread().id, 'council', { content: 'Write a long diary' })).id);
+    await t.retry(t.messages(run.id, 'synthesis')[0]!.id);
+    await t.server.engine.runAnotherRound(run.id);
+    await t.finish(run.id);
+    const holds = t.of('synthesis').map(({ prompt }) => ['claude', 'grok', 'final'].map((name) => prompt.includes(story(name))));
+    expect(holds).toEqual([
+      [false, true, false],
+      [false, true, false],
+      [false, false, true],
+    ]);
+    for (const { prompt } of t.of('synthesis')) expect(prompt).toContain('Build the finished work on a text without such a mark');
+    expect(t.of('synthesis')[0]!.prompt.length).toBeLessThanOrEqual(24_000 * 4);
+  });
+
+  it('keeps a short answer that says who was wrong, and does not put a refuted draft before it', async () => {
+    const t = await bootEngine();
+    const answer = `No. It opened in 1932, not in 1933 as Claude first wrote.\n\n${HEADING}\n\nAll agree now.`;
+    t.h.script = ({ phase }) => {
+      if (phase === 'draft') return `Yes, it opened in 1933. ${'It is said in many books. '.repeat(20)}`;
+      if (phase === 'synthesis') return fenced(answer, 'ai-collab-verdict', verdict);
+      return undefined;
+    };
+    const run = await t.finish((await t.start(t.thread().id, 'council', { content: 'Did the bridge open in 1933?' })).id);
+    expect(t.messages(run.id, 'synthesis')[0]!.content).toBe(answer);
+  });
+
+  it('gives the draft of an agent that is still there when another one failed', async () => {
+    const t = await bootEngine();
+    t.h.fail = ({ phase, agent }) => phase === 'draft' && agent === 'claude';
+    t.h.script = ({ phase, agent }) => {
+      if (phase === 'draft') return drawing(`${agent}_boat`);
+      if (phase === 'synthesis') return fenced(REVIEW, 'ai-collab-verdict', verdict);
+      return undefined;
+    };
+    const run = await t.finish((await t.start(t.thread().id, 'council', { content: REQUEST })).id);
+    expect(splitFinalAnswer(t.messages(run.id, 'synthesis')[0]!.content).work).toMatch(/id="(?:antigravity|grok)_boat11"/);
+  });
+
   it('keeps a final answer that holds the work as it was written', async () => {
     const { finals } = await council(() => GOOD);
     expect(finals()[0]!.content).toBe(GOOD);
@@ -133,6 +212,18 @@ describe('Work It Out', () => {
     await t.server.engine.runAnotherRound(run.id, 'Which of the drafts is better, that of Claude or of Grok?');
     await t.finish(run.id);
     expect(finals().at(-1)!.content).toBe(REVIEW);
+  });
+
+  it('hands on the work of the answer before when the last round only compared the drafts', async () => {
+    let round = 0;
+    const { t, run } = await council(() => ((round += 1) === 1 ? GOOD : REVIEW));
+    // Stored by an earlier version, which did not look at what the writer wrote.
+    const old = t.messages(run.id, 'synthesis')[0]!;
+    t.server.repo.createMessage({ ...old, id: undefined, content: REVIEW });
+    const next = await t.start(run.threadId, 'parallel', { content: 'Make the sail red', selectedAgents: ['claude'] });
+    await t.finish(next.id);
+    expect(t.of('direct').at(-1)!.prompt).toContain('"final11"');
+    expect(t.of('direct').at(-1)!.prompt).not.toContain('_boat11"');
   });
 
   it('is saved as a file with the work first, then the agreement, then how they got there', async () => {
