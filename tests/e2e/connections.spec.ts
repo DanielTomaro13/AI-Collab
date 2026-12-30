@@ -163,6 +163,31 @@ test.describe('the question of an agent', () => {
     await expect(pill).toBeHidden();
   });
 
+  test('stays in its place with several of them, when it comes once more', async ({ page }) => {
+    const fake = new FakeConnections({ ...notion(), calls: ['q-1', 'q-2', 'q-3'].map((id) => fakeCall({ id, question: short })) });
+    await open(page, fake);
+    const ids = () => card(page).evaluateAll((cards) => cards.map(({ id }) => id));
+    await expect(card(page)).toHaveCount(3);
+    fake.change('q-1', { because: 'again', doneBeforeAt: Date.now(), askedAt: Date.now() });
+    fake.calls = [...fake.calls.slice(1), fake.calls[0]!];
+    await fake.tell(page);
+    await expect(card(page).first()).toContainText('The same was already done in this conversation');
+    expect(await ids()).toEqual(['question-q-1', 'question-q-2', 'question-q-3']);
+  });
+
+  for (const { width, height, text } of [{ width: 390, height: 844, text: '100%' }, { width: 360, height: 640, text: '150%' }]) {
+    test(`leads to where this device is set up, at ${width} x ${height} with text of ${text}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((size) => {
+        document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = size));
+      }, text);
+      const connections = ['Notion', 'Linear', 'GitHub', 'Sentry'].map((name) => fakeConnection({ id: `c-${name}`, name }));
+      await open(page, new FakeConnections({ connections, calls: [fakeCall({ question: { ...short, challenges: null } })] }));
+      await press(page, 'Set this device up').click();
+      await isInSight(page.locator('.saying-yes input'));
+    });
+  }
+
   test('keeps the field for the reason in view when the keyboard takes half of the screen', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, new FakeConnections({ ...notion(), calls: [fakeCall({ question: short })] }));

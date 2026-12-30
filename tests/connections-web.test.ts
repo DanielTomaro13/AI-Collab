@@ -357,6 +357,24 @@ describe('the question of an agent', () => {
     expect(host.querySelectorAll('section')).toHaveLength(1);
   });
 
+  it('keeps its place between the others when it comes once more', async () => {
+    const [claude, grok] = [call({ id: 'a' }), call({ id: 'b', agent: 'grok' })];
+    const agents = () => [...host.querySelectorAll('h3')].map((title) => title.textContent!.split(' ')[0]);
+    await asked([claude, grok]);
+    await asked([grok, { ...claude, because: 'again', doneBeforeAt: AT, askedAt: AT + 1_000 }, call({ id: 'c', agent: 'codex' })]);
+    expect(agents()).toEqual(['Claude', 'Grok', 'ChatGPT']);
+    expect(host.querySelector('section')!.textContent).toContain('The same was already done');
+  });
+
+  it('does not offer for ever what this tool may already do', async () => {
+    await asked([call({ because: 'secret', question: { ...call().question!, isFree: true } })]);
+    await wait(600);
+    expect(button('Always in this conversation')).toBeUndefined();
+    expect(host.textContent).toContain('Otherwise Create page runs without asking in this conversation.');
+    await tap('Allow once');
+    expect(answers).toEqual([{ say: 'once' }]);
+  });
+
   it('counts every long text, and opening one as reading it', async () => {
     sizeTexts(900, 200);
     const long = 'Long '.repeat(400);

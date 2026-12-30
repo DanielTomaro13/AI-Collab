@@ -29,7 +29,8 @@ const LOOK_AGAIN_MS = 300;
 
 /**
  * Under an answer that waits: what the agent wants to do, for the owner to allow or refuse. A question that ended keeps
- * its place and its height until the owner leaves the conversation, so that no button moves under a finger.
+ * its place and its height until the owner leaves the conversation, so that no button moves under a finger. So does one
+ * that is asked once more, although it is the last one for the Mac then.
  */
 export function QuestionCard({ calls, online, onAnswer, onSetUp }: QuestionCardProps) {
   const asked = useRef(new Map<string, Pick<QuestionProps, 'question' | 'warnings'> & { askedAt: number }>());
@@ -40,10 +41,9 @@ export function QuestionCard({ calls, online, onAnswer, onSetUp }: QuestionCardP
     const warnings = before?.askedAt === askedAt ? before.warnings : warningsOf(call, calls);
     asked.current.set(id, { askedAt, question, warnings });
   }
-  return calls.map((call) => {
-    const known = asked.current.get(call.id);
-    if (!known) return null;
-    const { askedAt, ...asIs } = known;
+  return [...asked.current].map(([id, { askedAt, ...asIs }]) => {
+    const call = calls.find((one) => one.id === id);
+    if (!call) return null;
     return <Question key={`${call.id} ${askedAt}`} call={call} {...asIs} online={online} onAnswer={onAnswer} onSetUp={onSetUp} />;
   });
 }
