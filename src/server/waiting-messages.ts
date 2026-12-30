@@ -1,8 +1,11 @@
 import { choiceOf, type RunAccessSnapshot, type RunAgentAccess } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
 import type { TurnText } from '../shared/library.js';
+import { calledByAll, chosenByItself, linkedOnes } from '../shared/linked.js';
+import { parseMentions } from '../shared/mentions.js';
+import { describeNotReady, whyNotReady } from '../shared/readiness.js';
 import { isTextFile } from '../shared/text-files.js';
-import { PROVIDER_IDS, type ProviderId, type ThreadRecord } from '../shared/types.js';
+import { PROVIDER_IDS, isBuiltIn, type ProviderHealth, type ProviderId, type ThreadRecord } from '../shared/types.js';
 import {
   agentsToWaitFor,
   askedAgents,
@@ -21,6 +24,7 @@ import { RunConflictError, type Repository } from './db/repo.js';
 import { applySecretGuardToStoredText } from './hooks/secret-guard.js';
 import { textsForMessage } from './library/choose.js';
 import type { Library } from './library/types.js';
+import { assertLinked } from './linked/check.js';
 import type { Logger } from './logger.js';
 import { fileTextLimit } from './orchestrator/attached-files.js';
 import type { OrchestrationEngine } from './orchestrator/engine.js';
@@ -97,6 +101,20 @@ function mayDoLess(before: Partial<RunAgentAccess>, now: Partial<RunAgentAccess>
   return isLess || (before.connections ?? []).some((id) => !now.connections?.includes(id));
 }
 
+const hasPictures = ({ attachments }: MessageForLater): boolean =>
+  attachments?.some((file) => !isTextFile(file)) ?? false;
+
+/** What the owner has to do before this agent can answer, or null. A limit that ends by itself is none. */
+function describeAway(health: ProviderHealth): string | null {
+  const { provider: agent, enabled, authStatus } = health;
+  if (!isBuiltIn(agent)) {
+    const reason = whyNotReady(health);
+    return reason && `${describeNotReady({ agent, ...reason })}.`;
+  }
+  if (authStatus === 'expired') return `${agentName(agent)} is signed out.`;
+  return !enabled || authStatus === 'missing' ? `${agentName(agent)} is not set up on this Mac.` : null;
+}
+
 /**
  * Keeps the one message that may wait in a conversation, and sends it when the answer before it is
  * done or the agents it waits for are back. Only what the owner left here is ever sent, once, and
@@ -143,7 +161,10 @@ export class WaitingMessages {
   /** Leaves a message for later. Null when this very message arrived before and is sent by now. */
   queue(threadId: string, input: QueueMessage): WaitingMessage | null {
     const { repo, config } = this.deps;
-    const { id, waitsFor, agents, ...left } = input;
+    const { id, waitsFor: until, agents: awaited, ...left } = input;
+    // Nobody knows when there is credit at a company again.
+    const agents = awaited.filter(isBuiltIn);
+    const waitsFor = agents.length > 0 ? until : 'answer';
     const thread = repo.getThread(threadId);
     if (!thread) {
       throw new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'Thread not found.', status: 404 });
@@ -154,6 +175,8 @@ export class WaitingMessages {
       { ...left, team: left.routing === 'auto' ? null : thread.team },
       config.secretGuardMode,
     );
+    // A team goes on without those that are gone.
+    if (!message.team) assertLinked(this.deps.adapters, this.askedBy(message) ?? [], 'Nobody was asked.');
     const texts = textsForMessage(this.deps.library, readChosenTexts(repo.db, threadId), left.skills ?? []);
     if (texts.length > 0) message.texts = texts;
     message.content = applySecretGuardToStoredText(message.content, config.secretGuardMode).text;
@@ -175,7 +198,7 @@ export class WaitingMessages {
         waitsFor,
         JSON.stringify(waitsFor === 'agents' ? agents : []),
         JSON.stringify(this.accessNow(thread)),
-        JSON.stringify(PROVIDER_IDS.filter((agent) => this.costsMoney(agent, message))),
+        JSON.stringify(this.deps.adapters.ids().filter((agent) => this.costsMoney(agent, message))),
         Date.now(),
       );
       return true;
@@ -314,15 +337,32 @@ export class WaitingMessages {
 
   /** The agents to wait for after an answer, when nobody who was asked can answer before that. */
   private async limitedAgents(message: MessageForLater): Promise<ProviderId[]> {
-    const health = await this.deps.adapters.getAllHealth();
+    const { adapters } = this.deps;
+    const health = await adapters.getAllHealth();
     const signedIn = health.filter((h) => h.enabled && h.authStatus !== 'missing' && h.authStatus !== 'expired');
     const backAt = new Map(
       health.filter((h) => h.circuitState === 'open_quota').map((h) => [h.provider, h.resetsAtMs]),
     );
-    const setUp = signedIn.map((h) => h.provider);
+    const asked = this.askedBy(message);
+    const linked = await Promise.all(linkedOnes(asked ?? []).map((id) => adapters.getHealth(id)));
+    const setUp = [...signedIn, ...linked.filter((h) => whyNotReady(h) === null)].map((h) => h.provider);
     // Whoever is left answers now, as when the message is sent by hand.
-    if (askedAgents(message)?.some((id) => setUp.includes(id) && !backAt.has(id))) return [];
-    return agentsToWaitFor(message, setUp, backAt);
+    if (asked?.some((id) => setUp.includes(id) && !backAt.has(id))) return [];
+    const limited = agentsToWaitFor(message, setUp, backAt, adapters.linkedMentions());
+    return limited.length > 0 && !asked && (await this.isTakenByOwn(message)) ? [] : limited;
+  }
+
+  /** Whether an own computer answers a message for anybody while the four are at their limits. */
+  private async isTakenByOwn(message: MessageForLater): Promise<boolean> {
+    const all = await this.deps.adapters.getLinkedHealth(true);
+    const { hadAll } = parseMentions(message.content);
+    const able = all.filter((health) => !hasPictures(message) || health.capabilities.supportsImages);
+    return (hadAll ? calledByAll(able) : chosenByItself(able, 'stand-in')).length > 0;
+  }
+
+  /** Whom a message asks by name or by choice. Null when anybody may answer it. */
+  private askedBy(message: MessageForLater): ProviderId[] | null {
+    return askedAgents(message, this.deps.adapters.linkedMentions());
   }
 
   /** Why the agents may do less than when the message was left, or null. */
@@ -343,8 +383,9 @@ export class WaitingMessages {
     if (gone) return `${gone.name} cannot be used in this conversation any more.`;
     if (then.projectId && !now.projectId) return 'The folder is not there any more.';
     if (then.changes && !now.changes) return 'The folder is not open for changes any more.';
-    for (const agent of askedAgents(message) ?? PROVIDER_IDS) {
-      if (mayDoLess(then.agents[agent] ?? {}, now.agents[agent] ?? {})) {
+    for (const agent of this.askedBy(message) ?? PROVIDER_IDS) {
+      // Whoever is not linked any more is told of as that.
+      if (this.deps.adapters.has(agent) && mayDoLess(then.agents[agent] ?? {}, now.agents[agent] ?? {})) {
         return `${agentName(agent)} may do less now than when you wrote this.`;
       }
     }
@@ -354,35 +395,32 @@ export class WaitingMessages {
   /** Why an agent cannot answer, or would cost money that it did not cost before. */
   private async notReady(waiting: Waiting): Promise<string | null> {
     const { adapters } = this.deps;
-    const asked = askedAgents(waiting.message);
+    const asked = this.askedBy(waiting.message);
     const away = new Map<ProviderId, string>();
     for (const agent of new Set([...waiting.agents, ...(asked ?? [])])) {
-      const { enabled, authStatus } = await adapters.getHealth(agent, true);
-      const name = agentName(agent);
-      if (authStatus === 'expired') away.set(agent, `${name} is signed out.`);
-      else if (!enabled || authStatus === 'missing') away.set(agent, `${name} is not set up on this Mac.`);
+      const problem = describeAway(await adapters.getHealth(agent, true));
+      if (problem) away.set(agent, problem);
     }
     const missed = waiting.agents.find((id) => away.has(id));
     if (missed) return away.get(missed)!;
     if (asked?.length && asked.every((id) => away.has(id))) return [...away.values()].join(' ');
     const paid = (asked ?? PROVIDER_IDS).find(
-      (id) => this.costsMoney(id, waiting.message) && !waiting.paidAgents.includes(id),
+      (id) => adapters.has(id) && this.costsMoney(id, waiting.message) && !waiting.paidAgents.includes(id),
     );
     return paid ? `${agentName(paid)} would cost money now.` : null;
   }
 
   private accessNow(choice: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles' | 'connections'>): RunAccessSnapshot {
     const { repo, adapters, config } = this.deps;
-    return snapshotRunAccess({ repo, adapters, config, thread: choice, agents: PROVIDER_IDS });
+    return snapshotRunAccess({ repo, adapters, config, thread: choice, agents: adapters.ids() });
   }
 
   /** Whether the agent answers this message over its paid API, limits aside. */
   private costsMoney(agent: ProviderId, message: MessageForLater): boolean {
     const { adapters } = this.deps;
     if (adapters.costsMoney(agent)) return true;
-    const hasPictures = message.attachments?.some((file) => !isTextFile(file)) ?? false;
     return (
-      hasPictures && !adapters.getCapabilities(agent).supportsImages && adapters.hasApiFallback(agent)
+      hasPictures(message) && !adapters.getCapabilities(agent).supportsImages && adapters.hasApiFallback(agent)
     );
   }
 
