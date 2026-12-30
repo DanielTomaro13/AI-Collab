@@ -8,7 +8,9 @@ import { agentName } from '../../../shared/wording.js';
 import { ApiClientError, generateIdempotencyKey } from '../../lib/api.js';
 import { schedulesApi, type DoNow } from '../../lib/api-schedules.js';
 import { joinNames, listAvailableAgents } from '../../lib/format.js';
+import { inPicker, mentionsHere } from '../../lib/linked.js';
 import {
+  barredAgents,
   canAnyone,
   ceilingOf,
   draftProblem,
@@ -16,8 +18,9 @@ import {
   missingNeed,
   newerWords,
   newTask,
-  paidAgents,
+  sayBarred,
   whenProblem,
+  whoeverHasRoom,
 } from '../../lib/schedule-draft.js';
 import { sayFirst, sayState, sayWhatWillHappen, usefulChoices, zoneHere } from '../../lib/schedule-words.js';
 import { connectionsOfTask, isSameYes, whyNotForTask, withConnections } from '../../lib/task-connections.js';
@@ -75,7 +78,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const fieldId = useId();
   const [saved, setSaved] = useState<ScheduleView | null>(props.task ?? null);
   const [id, setId] = useState(() => props.task?.id ?? generateIdempotencyKey());
-  const [draft, setDraft] = useState<ScheduledTask>(() => typed ?? props.task?.task ?? newTask({ entry, question }, zoneHere()));
+  const [draft, setDraft] = useState<ScheduledTask>(() => typed ?? props.task?.task ?? newTask({ entry, question }, zoneHere(), mentionsHere(providers)));
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -124,14 +127,14 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const fromId = entry?.item.id ?? props.task?.fromId;
   const original = entries.find(({ item }) => item.kind === 'schedule' && item.id === fromId);
   const newer = saved && newerWords(saved.task, original);
-  const paid = paidAgents(providers).filter((agent) => listAvailableAgents(providers).includes(agent));
-  const agents = draft.who.length > 0 ? draft.who : listAvailableAgents(providers).filter((agent) => !paid.includes(agent));
+  const barred = barredAgents(providers);
+  const agents = draft.who.length > 0 ? draft.who : providers.length > 0 ? whoeverHasRoom(providers) : listAvailableAgents(providers);
   const inConnections = connected && connectionsOfTask(draft, connected, agents, saved?.task.connections);
   const isLoaded = access !== null && (!draft.connections || connected !== null);
   /** By now it can be known here what stands behind a refusal, and what helps. */
   const refused = problem && (inConnections?.problem ?? problem);
   const missing = missingNeed(draft) ?? (isLoaded ? (inConnections?.problem ?? null) : 'Waiting for your Mac…');
-  const nobodySearches = access !== null && !canAnyone('web', draft, access, paid);
+  const nobodySearches = access !== null && !canAnyone('web', draft, access, barred);
   const wrong = draftProblem(draft);
   const neverComes = whenProblem(draft.rule, draft.zone);
 
@@ -375,7 +378,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
 
         <Folder id={`${fieldId}-folder`} task={draft} access={access} onChange={(projectId) => change({ projectId })} />
         {inConnections && <ConnectionChoice {...inConnections} onChange={(ids) => change({ connections: withConnections(draft, ids).connections })} />}
-        <Who task={draft} agents={listAvailableAgents(providers)} paid={paid} onChange={(who) => change({ who })} />
+        <Who task={draft} providers={providers} barred={barred} onChange={(who) => change({ who })} />
 
         <div className="field-group">
           <span className="field-label">Tell me</span>
@@ -496,15 +499,17 @@ function Folder({ id, task: { projectId, needs }, access, onChange }: FolderProp
 
 interface WhoProps {
   task: ScheduledTask;
-  agents: ProviderId[];
-  paid: ProviderId[];
+  providers: ProviderHealth[];
+  /** Who cannot do scheduled tasks. */
+  barred: ProviderId[];
   onChange: (who: ProviderId[]) => void;
 }
 
-function Who({ task: { who }, agents, paid, onChange }: WhoProps) {
+function Who({ task: { who }, providers, barred, onChange }: WhoProps) {
+  const agents = inPicker(who, providers);
+  const isNobody = who.length === 0 && providers.length > 0 && whoeverHasRoom(providers).length === 0;
   // With one agent there is nothing to choose.
-  if (agents.length < 2 && who.length === 0 && paid.length === 0) return null;
-  const names = joinNames(paid.map((agent) => agentName(agent)));
+  if (agents.length < 2 && who.length === 0 && barred.length === 0 && !isNobody) return null;
   return (
     <div className="field-group">
       <span className="field-label">Who</span>
@@ -520,20 +525,23 @@ function Who({ task: { who }, agents, paid, onChange }: WhoProps) {
               type="button"
               className={isOn ? 'pill-btn active' : 'pill-btn'}
               aria-pressed={isOn}
-              disabled={paid.includes(agent) && !isOn}
+              disabled={barred.includes(agent) && !isOn}
               onClick={() => onChange(isOn ? who.filter((one) => one !== agent) : [...who, agent])}
             >
               <AgentMark agentId={agent} size={18} />
-              {agentName(agent)}
+              <bdi>{agentName(agent)}</bdi>
             </button>
           );
         })}
       </div>
-      {names && (
-        <span className="option-card-desc">
-          {names} {paid.length === 1 ? 'uses' : 'use'} the paid API here. Scheduled tasks only use your plans.
-        </span>
+      {isNobody && (
+        <span className="option-card-desc">Nobody does this by itself. Choose who does it.</span>
       )}
+      {sayBarred(providers).map((words) => (
+        <span key={words} className="option-card-desc">
+          {words}
+        </span>
+      ))}
     </div>
   );
 }

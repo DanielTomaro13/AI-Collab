@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { ProviderUsage, UsageOverview, UsageWindow } from '../../shared/usage.js';
-import type { ProviderId } from '../../shared/types.js';
+import { isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
 import { agentMeta } from '../lib/format.js';
+import { sayMoney } from '../lib/linked.js';
 import { formatReset, isHigh, isOutdated, toPercent } from '../lib/usage.js';
 import { AgentMark } from './AgentMark.js';
 import { WarningIcon } from './Icons.js';
@@ -10,18 +11,20 @@ interface UsageCardProps {
   usage: UsageOverview;
   /** Agents that are set up. */
   agents: ProviderId[];
+  providers?: ProviderHealth[];
   onRefresh: () => Promise<void>;
 }
 
-export function UsageCard({ usage, agents, onRefresh }: UsageCardProps) {
+export function UsageCard({ usage, agents, providers = [], onRefresh }: UsageCardProps) {
   const [refreshing, setRefreshing] = useState(false);
   const shown = usage.providers.filter((entry) => agents.includes(entry.provider));
   if (shown.length === 0) return null;
+  const title = shown.every((entry) => isBuiltIn(entry.provider)) ? 'Subscription use' : 'How much was used';
 
   return (
-    <section className="settings-card" aria-label="Subscription use">
+    <section className="settings-card" aria-label={title}>
       <div className="settings-row">
-        <h3 className="card-heading">Subscription use</h3>
+        <h3 className="card-heading">{title}</h3>
         {shown.some((entry) => entry.canRefresh) && (
           <button
             type="button"
@@ -38,13 +41,13 @@ export function UsageCard({ usage, agents, onRefresh }: UsageCardProps) {
         )}
       </div>
       {shown.map((entry) => (
-        <ProviderUsageRow key={entry.provider} entry={entry} />
+        <ProviderUsageRow key={entry.provider} entry={entry} money={sayMoney(entry.provider, providers, usage)} />
       ))}
     </section>
   );
 }
 
-function ProviderUsageRow({ entry }: { entry: ProviderUsage }) {
+function ProviderUsageRow({ entry, money }: { entry: ProviderUsage; money: string | null }) {
   const { name } = agentMeta(entry.provider);
   const { messages } = entry.last7Days;
   return (
@@ -61,7 +64,7 @@ function ProviderUsageRow({ entry }: { entry: ProviderUsage }) {
       ))}
       {entry.windows.length === 0 && (
         <span className="option-card-desc">
-          {entry.note ?? 'No figures yet. They appear after the next answer.'}
+          {money ?? entry.note ?? 'No figures yet. They appear after the next answer.'}
         </span>
       )}
     </div>

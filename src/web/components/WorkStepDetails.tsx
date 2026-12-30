@@ -34,6 +34,7 @@ interface WorkStepDetailsProps {
   /** Agents that could take a part over. */
   ready: ProviderId[];
   usage: UsageOverview | null;
+  whereTo?: (id: ProviderId) => string | null;
   onToast: (msg: string) => void;
 }
 
@@ -53,6 +54,7 @@ export function WorkStepDetails({
   workItems,
   ready,
   usage,
+  whereTo,
   onToast,
 }: WorkStepDetailsProps) {
   const run = runs.find((r) => r.id === runId);
@@ -89,7 +91,7 @@ export function WorkStepDetails({
     );
   }
 
-  const helpers = listHelpers({ ready, except: agentId, active: steps, usage });
+  const helpers = listHelpers({ ready, except: agentId, active: steps, usage, whereTo });
   const item = workItems.find((w) => w.id === (step?.workItemId ?? part?.id));
   const choices = [
     ...own.map((s) => ({ id: s.id, label: barLabel(s, run.mode), title: s.title })),

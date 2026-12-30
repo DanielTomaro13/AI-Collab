@@ -35,6 +35,7 @@ import {
   joinNames,
   type TeamAgentLiveStatus,
 } from './format.js';
+import { STAGE_WORDS, type AnswerNotes } from './linked.js';
 import { countWords, visibleText } from './readable.js';
 import { describeJob } from './saved-teams.js';
 import { buildTeamSections } from './team.js';
@@ -212,7 +213,7 @@ const withTitle = (words: string, step: Described) =>
   step.title ? `${words} “${step.title}”` : step.kind === 'part' ? `${words} its part` : words;
 
 /** `Writing “Budget”`, or that it waits for a free place or for the owner */
-export function describeDoing(step: Described & { state?: string; waitsForYes?: boolean }, mode?: RunMode): string {
+export function describeDoing(step: Described & { state?: string; waitsForYes?: boolean; agentId?: ProviderId }, mode?: RunMode): string {
   if (step.state === 'queued') return describeQueued(step);
   const doing = withTitle(kindWords(step.kind, mode).doing, step);
   return step.waitsForYes ? `${doing} · Waits for your yes` : doing;
@@ -504,7 +505,7 @@ const STATUS_OF_STEP: Record<WorkStep['state'], TeamAgentLiveStatus> = {
 export function describeRows(
   run: RunRecord,
   steps: readonly WorkStep[],
-  opts: { live: boolean; now: number },
+  opts: { live: boolean; now: number; notes?: AnswerNotes },
 ): WorkRow[] {
   const through = steps.filter((s) => s.state === 'done' || goesOn(s)).length;
   const planned =
@@ -522,11 +523,12 @@ export function describeRows(
     if (ongoing) {
       const row = { ...base, status: STATUS_OF_STEP[ongoing.state], text: describeDoing(ongoing, run.mode) };
       if (ongoing.state === 'queued') return row;
+      const stage = opts.notes?.[ongoing.id]?.stage;
       return {
         ...row,
         detail:
           describeLatestActivity(ongoing.message) ??
-          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : 'Thinking'),
+          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : stage ? STAGE_WORDS[stage] : 'Thinking'),
         time: formatClock(endOf(ongoing, opts.now) - ongoing.start),
       };
     }
@@ -661,6 +663,8 @@ export function listHelpers(opts: {
   except: ProviderId;
   active: ReadonlyArray<Described & { agentId: ProviderId; state: string }>;
   usage: UsageOverview | null;
+  /** What has to be known before a part goes to a linked AI. */
+  whereTo?: (id: ProviderId) => string | null;
 }): Helper[] {
   return opts.ready
     .filter((id) => id !== opts.except)
@@ -669,6 +673,8 @@ export function listHelpers(opts: {
       const full = highestWarning(opts.usage, agentId);
       const notes = [busy ? describeDoing(busy) : 'Free now'];
       if (full?.utilization) notes.push(`${toPercent(full.utilization)}% of its limit used`);
+      const where = opts.whereTo?.(agentId);
+      if (where) notes.push(where);
       return { agentId, note: notes.join(' · '), busy: Boolean(busy) };
     });
 }

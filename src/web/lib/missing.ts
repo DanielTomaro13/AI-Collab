@@ -1,4 +1,4 @@
-import { isAgentId, type MessageRecord, type ProviderId, type RunRecord, type WorkItemRecord } from '../../shared/types.js';
+import { isAgentId, isBuiltIn, type MessageRecord, type ProviderId, type RunRecord, type WorkItemRecord } from '../../shared/types.js';
 import { FOLDER_AWAY } from '../../shared/errors.js';
 import { agentName, nameAgents } from '../../shared/wording.js';
 import { describeFailure, joinNames } from './format.js';
@@ -18,7 +18,7 @@ function describeEnd(message: MessageRecord): string {
   const name = agentName(message.agentId!);
   if (message.status === 'aborted') return `You stopped ${name}.`;
   if (message.status === 'interrupted') return `${name} was cut off by a restart.`;
-  const why = describeFailure(message.errorCode, name);
+  const why = describeFailure(message.errorCode, name, !isBuiltIn(message.agentId!));
   return why === describeFailure(null, name) ? `${name} could not finish.` : why;
 }
 

@@ -21,6 +21,7 @@ import {
 import { agentName } from '../../shared/wording.js';
 import { joinNames } from './format.js';
 import { likeQuestions } from './library.js';
+import { onlyLinked } from './schedule-draft.js';
 import { REST_IS_LEFT_OUT, sayLacks, sayMixing, sayNeeds, usesOf } from './task-connections.js';
 
 /** Times stand in the zone of the task, because that is where they count. */
@@ -180,7 +181,7 @@ export function sayWhatWillHappen(
   const often = rule.every === 'once' ? '' : ' a month';
   const results = remembers > 0 ? ', its last results and what you wrote below the last one' : ' and what you wrote below the last result';
   return [
-    `${sayRule(rule)}, time in ${cityOf(zone)}. ${likeQuestions(count).replace(/^l/, 'L')}${often} from your plans.`,
+    `${sayRule(rule)}, time in ${cityOf(zone)}. ${likeQuestions(count).replace(/^l/, 'L')}${often}${onlyLinked(task) ? '' : ' from your plans'}.`,
     next.length > 0 ? `Next: ${next.join(' · ')}.` : 'This time is over. Choose another one.',
     sayMay(task, folder, uses.map(({ name }) => name)),
     ...sayInConnections({ uses, web, folder: projectId && folder }),

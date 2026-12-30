@@ -3,7 +3,13 @@ import QRCode from 'qrcode';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import type { ConnectionsOverview } from '../../shared/connections.js';
 import { getLoginCommand } from '../../shared/errors.js';
-import type { ProviderHealth, ProviderId, TransportMode } from '../../shared/types.js';
+import {
+  isBuiltIn,
+  type LinkedId,
+  type ProviderHealth,
+  type ProviderId,
+  type TransportMode,
+} from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName } from '../../shared/wording.js';
 import {
@@ -26,6 +32,7 @@ import { TabStrip } from './Choices.js';
 import { ConfirmButton } from './ConfirmButton.js';
 import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
+import { LinkedAis } from './LinkedAis.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 import { UsageCard } from './UsageCard.js';
 
@@ -75,6 +82,7 @@ interface SettingsSheetProps {
   /** Resolves to whether the Mac answered. */
   onRefreshHealth: () => Promise<boolean>;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
+  onSwitchLinked?: (id: LinkedId, isOn: boolean) => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -135,6 +143,7 @@ export function SettingsSheet({
   onChangeTheme,
   onRefreshHealth,
   onReconnectProvider,
+  onSwitchLinked = async () => {},
   onSignOut,
   onClose,
   onToast,
@@ -245,8 +254,10 @@ export function SettingsSheet({
   };
 
   const available = listAvailableAgents(providers);
-  const setUp = providers.filter(isSetUp);
-  const notSetUp = providers.filter((h) => !isSetUp(h));
+  const four = providers.filter((h) => isBuiltIn(h.provider));
+  const setUp = four.filter(isSetUp);
+  const notSetUp = four.filter((h) => !isSetUp(h));
+  const hasLinked = four.length < providers.length;
 
   return (
     <dialog
@@ -284,6 +295,7 @@ export function SettingsSheet({
             overview={access}
             loadFailed={accessFailed}
             agents={available}
+            providers={providers}
             connections={connections}
             onOpenConnections={onOpenConnections}
             onChangeLimit={onChangeAccessLimit}
@@ -416,11 +428,15 @@ export function SettingsSheet({
                   ))}
                 </div>
               )}
+              {/* On the page only while somebody looks. */}
+              {open && !hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
             </div>
+
+            {hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
 
             {usage && (
               <ErrorBoundary fallback={<BrokenPanel />} drawn={usage}>
-                <UsageCard usage={usage} agents={available} onRefresh={onRefreshUsage} />
+                <UsageCard usage={usage} agents={available} providers={providers} onRefresh={onRefreshUsage} />
               </ErrorBoundary>
             )}
 

@@ -16,6 +16,8 @@ interface AboutItemProps {
   cast: Cast;
   /** Who can answer now. */
   ready: ProviderId[];
+  /** Why it cannot begin now. */
+  problem?: string | null;
   onUse: () => void;
   /** Uses it with its example. */
   onExample: () => void;
@@ -87,7 +89,7 @@ function Newer({ original, onRemove, onKeepMine }: { original: LibraryItem } & P
 
 /** What a thing of the library asks for and gives, and what the owner can do with it. */
 export function AboutItem(props: AboutItemProps) {
-  const { entry, notes, cast, ready, onUse, onExample, onEdit, onCopy, onRemove, onKeepMine } = props;
+  const { entry, notes, cast, ready, problem, onUse, onExample, onEdit, onCopy, onRemove, onKeepMine } = props;
   const { item, from, changed, newerOriginal, original, source } = entry;
   const isTask = item.kind === 'schedule';
   // A sample and what was tried belong to the words as they came, not to what the owner made of them.
@@ -131,7 +133,7 @@ export function AboutItem(props: AboutItemProps) {
           </Part>
         )}
         <Part title="Who">
-          <p>{describeWho(item, cast, ready)}</p>
+          <p>{describeWho(item, cast, ready, problem)}</p>
           {isOurs && <p className="option-card-desc">Tried with Claude models only so far.</p>}
         </Part>
         <Part title="Needs">

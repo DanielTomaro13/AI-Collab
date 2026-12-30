@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types.js';
 import type { ChangeSet } from '../../shared/changes.js';
 import type { LibraryEntry } from '../../shared/library.js';
+import type { GoneAi } from '../../shared/linked.js';
 import type { SavedTeam } from '../../shared/saved-teams.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import type { ConversationExtras } from './conversation-extras.js';
@@ -151,13 +152,21 @@ async function loadMeta<T>(key: string): Promise<T | undefined> {
   }
 }
 
-// Teams and the library go together with the saved conversations, so they need no time limit of their own.
+// Teams, linked AIs and the library go together with the saved conversations, so they need no time limit of their own.
 
 export const saveCachedTeams = (teams: SavedTeam[]): Promise<void> => saveMeta({ key: 'savedTeams', teams });
 
 export async function loadCachedTeams(): Promise<SavedTeam[]> {
   const teams = (await loadMeta<{ teams?: SavedTeam[] }>('savedTeams'))?.teams;
   return Array.isArray(teams) ? teams : [];
+}
+
+/** Kept so that the names in old answers are there without the Mac as well. */
+export const saveCachedAiNames = (names: GoneAi[]): Promise<void> => saveMeta({ key: 'aiNames', names });
+
+export async function loadCachedAiNames(): Promise<GoneAi[]> {
+  const names = (await loadMeta<{ names?: GoneAi[] }>('aiNames'))?.names;
+  return Array.isArray(names) ? names : [];
 }
 
 export const saveCachedLibrary = (entries: LibraryEntry[]): Promise<void> => saveMeta({ key: 'library', entries });

@@ -1,37 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type {
-  AttachmentInfo,
-  AttachmentInput,
-  CouncilConfig,
-  DecisionOption,
-  MessageRecord,
-  PlanCheck,
-  PlanDecision,
-  ProfileRecord,
-  ProviderHealth,
-  ProviderId,
-  QualityTier,
-  RelayStepConfig,
-  RunMode,
-  RunRecord,
-  RunRoundRecord,
-  TeamPlan,
-  ThreadRecord,
-  ThreadSSEEvent,
-  ThreadSummary,
-  WorkItemRecord,
+import {
+  MAX_AGENTS_PER_RUN,
+  inOrder,
+  isBuiltIn,
+  type AttachmentInfo,
+  type AttachmentInput,
+  type CouncilConfig,
+  type DecisionOption,
+  type LinkedId,
+  type MessageRecord,
+  type PlanCheck,
+  type PlanDecision,
+  type ProfileRecord,
+  type ProviderHealth,
+  type ProviderId,
+  type QualityTier,
+  type RelayStepConfig,
+  type RunMode,
+  type RunRecord,
+  type RunRoundRecord,
+  type TeamPlan,
+  type ThreadRecord,
+  type ThreadSSEEvent,
+  type ThreadSummary,
+  type WorkItemRecord,
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
 import type { ChosenView, LibraryEntry, Wish } from '../shared/library.js';
+import { linkedOnes, type LinkedView, type MessageStage } from '../shared/linked.js';
+import { describeNotReady, whyNotThere } from '../shared/readiness.js';
 import { readExtras } from '../shared/run-extras.js';
 import { briefHas } from '../shared/brief.js';
-import { mentionInstead, parseMentions } from '../shared/mentions.js';
+import { ERROR_CODES } from '../shared/errors.js';
+import { mentionInstead } from '../shared/mentions.js';
 import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
 import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
-import { agentName } from '../shared/wording.js';
-import { tooFewAgents } from '../shared/workflows.js';
+import { agentName, nameAgents } from '../shared/wording.js';
 import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
@@ -61,8 +67,10 @@ import {
   isComposerIntent,
   isRunActive,
   listAvailableAgents,
+  listByItself,
   listReadyProviders,
   mergeWorkItems,
+  noReadyProviders,
   normalizeRunRecord,
   parseRouteDecision,
   parseSynthesisVerdict,
@@ -107,6 +115,28 @@ import { useChanges } from './lib/use-changes.js';
 import { isWaitingCall, signsOfCalls, withWaiting } from './lib/tool-calls.js';
 import { blockOf } from './lib/connections.js';
 import { useConnections } from './lib/use-connections.js';
+import {
+  calledName,
+  companiesAmong,
+  keepNames,
+  keepRunNames,
+  linkedViews,
+  mentionsHere,
+  namesToKeep,
+  notLinked,
+  notesOf,
+  sayBefore,
+  sayNotLinked,
+  sayPlace,
+  sayWhereTo,
+  whoIsCalled,
+  whyNobodyByItself,
+  withLinkedView,
+  withNote,
+  type AnswerNotes,
+  type NextQuestion,
+  type Obstacle,
+} from './lib/linked.js';
 import { useLibrary } from './lib/use-library.js';
 import { useLibrarySheet } from './lib/use-library-sheet.js';
 import { useSchedules } from './lib/use-schedules.js';
@@ -119,9 +149,11 @@ import {
   clearOfflineCache,
   consumePendingThreadId,
   listCachedThreadIds,
+  loadCachedAiNames,
   loadCachedThreadSnapshot,
   loadCachedThreadsList,
   removeCachedThreadSnapshot,
+  saveCachedAiNames,
   saveCachedThreadSnapshot,
   saveCachedThreadsList,
 } from './lib/offline-cache.js';
@@ -129,7 +161,8 @@ import { useSavedThreads } from './lib/saved-threads.js';
 import { AccessChip } from './components/AccessChip.js';
 import { AccessSheet } from './components/AccessSheet.js';
 import { AgentPickerBar } from './components/AgentPickerBar.js';
-import { AskInstead } from './components/AskInstead.js';
+import { AskInstead, whyNobodyAsked } from './components/AskInstead.js';
+import { BeforeSending } from './components/BeforeSending.js';
 import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
 import { ChangesSheet } from './components/ChangesSheet.js';
 import { Composer, type PutBack } from './components/Composer.js';
@@ -276,6 +309,13 @@ function addActivity(message: MessageRecord, activity?: ToolActivity, citation?:
   };
 }
 
+/** Several who are called by name work as a team, unless another way for several was chosen. */
+const wayOfCalled = ({ length }: readonly ProviderId[], chosen: ComposerIntent): ComposerIntent =>
+  length === 1 ? 'single' : chosen === 'auto' || chosen === 'single' ? 'team' : chosen;
+
+/** Nobody is no choice that can be kept. */
+const startingAgents = (defaultAgents: ProviderId[]) => (defaultAgents.length > 0 ? { defaultAgents } : {});
+
 /** The Mac needs a moment to wake up. Until then, what is saved on this device is better than nothing. */
 const SHOW_SAVED_AFTER_MS = 2_000;
 /** How often to look for news when no conversation reports it. */
@@ -329,6 +369,18 @@ export function App() {
   const [latestSeq, setLatestSeq] = useState(0);
   const [escalatingRunId, setEscalatingRunId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderHealth[]>([]);
+  /** What linked AIs do before the first word of an answer. */
+  const [answerNotes, setAnswerNotes] = useState<AnswerNotes>({});
+  /** The Mac asks before it gives a message to a company that the screen did not name. */
+  const [askFirst, setAskFirst] = useState<{
+    threadId: string;
+    way: NextQuestion['intent'];
+    words: string;
+    companies: LinkedId[];
+  } | null>(null);
+  const yesToRef = useRef<LinkedId[]>([]);
+  /** Counts up to send what is in the message box. */
+  const [sendCount, setSendCount] = useState(0);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [servingOfflineCache, setServingOfflineCache] = useState(false);
   const [threadLoad, setThreadLoad] = useState<'loading' | 'ready' | 'failed'>('ready');
@@ -907,6 +959,8 @@ export function App() {
     try {
       const list = await api.getProvidersHealth();
       setProviders(list);
+      const names = namesToKeep(list);
+      if (names.length > 0) void saveCachedAiNames(names);
       if (
         !healthDefaultsAppliedRef.current &&
         !agentSelectionLockedRef.current &&
@@ -965,16 +1019,35 @@ export function App() {
       try {
         const health = await api.resetProvider(provider);
         setProviders((prev) => prev.map((h) => (h.provider === provider ? health : h)));
+        const reason = health.linked && whyNotThere(health);
         pushToast(
-          health.ready
-            ? `${name} is back on. Your next message will check the login.`
-            : `${name} is still not ready. Run npm run doctor on your Mac.`
+          reason
+            ? `${describeNotReady({ agent: provider, ...reason })}.`
+            : health.linked
+              ? `${name} is back on.`
+              : health.ready
+                ? `${name} is back on. Your next message will check the login.`
+                : `${name} is still not ready. Run npm run doctor on your Mac.`
         );
       } catch (err) {
         pushToast(err instanceof Error ? err.message : `Could not reconnect ${name}`);
       }
     },
     [pushToast]
+  );
+
+  const handleSwitchLinked = useCallback(
+    async (id: LinkedId, isOn: boolean) => {
+      try {
+        const view = await api.setLinkedOn(id, isOn);
+        setProviders((prev) => withLinkedView(prev, view));
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not save that. Nothing was changed.', { durationMs: 6000 });
+        // It may have been removed on the Mac meanwhile.
+        if (err instanceof ApiClientError && err.status !== 0) void refreshHealth();
+      }
+    },
+    [pushToast, refreshHealth]
   );
 
   const refreshProfiles = useCallback(async () => {
@@ -1109,12 +1182,16 @@ export function App() {
       let answered = false;
       const showSaved = async (): Promise<boolean> => {
         const cached = await loadCachedThreadSnapshot(threadId);
+        const names = await loadCachedAiNames();
         if (answered || !stillWanted() || !cached) return false;
+        keepNames(names);
+        keepRunNames(cached.runs);
         staleSnapshotRef.current = true;
         shownThreadIdRef.current = threadId;
         latestSeqRef.current = cached.latestSeq;
         setPlanWait(null);
         setWaiting(null);
+        setAnswerNotes({});
         setThreadLoad('ready');
         const untold = untoldTeamRef.current;
         const thread =
@@ -1148,6 +1225,8 @@ export function App() {
         shownThreadIdRef.current = threadId;
         staleSnapshotRef.current = false;
         setThreadLoad('ready');
+        keepRunNames(data.runs ?? []);
+        setAnswerNotes(notesOf(data.stages));
         setActiveThread(data.thread);
         setRuns((data.runs ?? []).map(normalizeRunRecord));
         setRounds(data.rounds ?? []);
@@ -1217,6 +1296,7 @@ export function App() {
       liveText.flush();
       setLatestSeq((prev) => Math.max(prev, ev.seq));
       const p = ev.payload;
+      if (p.run) keepRunNames([p.run as RunRecord]);
 
       switch (ev.type) {
         case 'run.routed': {
@@ -1403,6 +1483,10 @@ export function App() {
           break;
         }
 
+        case 'message.stage':
+          setAnswerNotes((prev) => withNote(prev, p as unknown as MessageStage));
+          break;
+
         case 'message.activity': {
           const messageId = p.messageId as string | undefined;
           const activity = p.activity as ToolActivity | undefined;
@@ -1525,8 +1609,9 @@ export function App() {
         }
 
         case 'provider.status': {
-          const health = p.health as ProviderHealth | undefined;
-          if (health) {
+          const { health, linked } = p as { health?: ProviderHealth; linked?: LinkedView };
+          if (linked) setProviders((prev) => withLinkedView(prev, linked));
+          else if (health) {
             setProviders((prev) =>
               prev.some((h) => h.provider === health.provider)
                 ? prev.map((h) => (h.provider === health.provider ? health : h))
@@ -1978,10 +2063,7 @@ export function App() {
     return () => observer.disconnect();
   }, [canViewApp, authLoading]);
 
-  const mentionOverride = useMemo(() => {
-    const parsed = parseMentions(draft);
-    return parsed.mentionedAgents;
-  }, [draft]);
+  const mentionOverride = useMemo(() => whoIsCalled(draft, providers), [draft, providers]);
 
   const savedTeams = useSavedTeams({
     live: canUseLiveSession,
@@ -2154,9 +2236,12 @@ export function App() {
     applyIntent('auto');
   };
 
+  const available = listAvailableAgents(providers);
+  /** The app takes no linked AI into a team by itself, so with one of them the owner says who takes part. */
+  const picksTeam = teamNow !== null || linkedOnes(available).length > 0;
   // A team keeps the agents it was given; whoever is missing is named above the prompt box.
   const chosenAgents = teamNow
-    ? selectedAgents.filter((id) => listAvailableAgents(providers).includes(id))
+    ? selectedAgents.filter((id) => available.includes(id))
     : usableAgents(selectedAgents, providers);
   /** The steps of a workflow say who answers and how. What is chosen for other messages rests as long. */
   const nextWorkflow = library.chosen.workflow && castNow(library.chosen.workflow, providers, usage);
@@ -2164,16 +2249,18 @@ export function App() {
   const nextAgents: ProviderId[] =
     nextWorkflow?.agents ??
     mentionOverride ??
-    (intent === 'auto' || (intent === 'team' && !teamNow)
-      ? listReadyProviders(providers)
-      : intent === 'relay'
-        ? [...new Set(relayConfig.map((step) => step.agentId))]
-        : intent === 'single'
-          ? (teamNow ? selectedAgents : chosenAgents).slice(0, 1)
-          : chosenAgents);
+    (intent === 'auto'
+      ? listByItself(providers)
+      : intent === 'team' && !picksTeam
+        ? listReadyProviders(providers)
+        : intent === 'relay'
+          ? [...new Set(relayConfig.map((step) => step.agentId))]
+          : intent === 'single'
+            ? (teamNow ? selectedAgents : chosenAgents).slice(0, 1)
+            : chosenAgents);
   const setup: TeamSetup = {
     intent,
-    agents: teamNow ? selectedAgents : intent === 'team' ? listReadyProviders(providers) : chosenAgents,
+    agents: teamNow ? selectedAgents : intent === 'team' && !picksTeam ? listReadyProviders(providers) : chosenAgents,
     quality,
     councilConfig,
     relayConfig,
@@ -2192,6 +2279,24 @@ export function App() {
           providers,
           lastRun ? readRunRouteDecision(lastRun)?.leftOut : undefined
         );
+  /** What a linked AI adds to that: where the message goes, or why it goes nowhere. */
+  const asksAuto = !nextWorkflow && !mentionOverride && intent === 'auto';
+  const stop: Obstacle | null =
+    nextWorkflow || noReadyProviders(providers) || (teamNow && !mentionOverride)
+      ? null
+      : asksAuto
+        ? whyNobodyByItself(providers)
+        : (sayNotLinked(nextAgents, providers) ??
+          (nextAgents.length === 0 && linkedViews(providers).length > 0
+            ? { words: 'Choose who should answer.' }
+            : null));
+  const nextQuestion: NextQuestion = nextWorkflow
+    ? { intent: 'workflow', agents: nextWorkflow.cast.seats.map(({ agent }) => agent) }
+    : mentionOverride
+      ? { intent: wayOfCalled(mentionOverride, intent), agents: mentionOverride }
+      : { intent, agents: intent === 'relay' ? relayConfig.map((step) => step.agentId) : nextAgents };
+  // Whoever chooses something else has answered it.
+  const asksNow = askFirst?.threadId === draftThreadId && askFirst?.way === nextQuestion.intent ? askFirst : null;
   const chosenProject = findProject(access, choices.workspaceId);
   const accessIneffective =
     access !== null &&
@@ -2216,23 +2321,26 @@ export function App() {
       const nextMode = intentToRunMode(next);
       if (next === 'single') {
         setSelectedAgents((prev) => {
-          const picked = usableAgents(prev, providers)[0] ?? 'claude';
-          const only = [picked];
-          void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: only });
+          const only = usableAgents(prev, providers).slice(0, 1);
+          void persistThreadDefaults({ defaultMode: nextMode, ...(only.length > 0 ? { defaultAgents: only } : {}) });
           return only;
         });
         return;
       }
       const members = teamNowRef.current?.agents ?? [];
-      if (next === 'team' && members.length < 2) {
-        const ready = listReadyProviders(providers);
+      const linked = linkedOnes(usableAgents(selectedAgents, providers));
+      // A linked AI that was chosen stays chosen when others come along.
+      const everybody = inOrder([...new Set([...linked, ...listByItself(providers)])].slice(0, MAX_AGENTS_PER_RUN));
+      const keeps = linked.length > 0 && selectedAgents.length > 1;
+      if (next === 'team' && members.length < 2 && !keeps) {
+        const ready = everybody;
         const agents = ready.length > 0 ? ready : selectedAgents;
         setSelectedAgents(agents);
         void persistThreadDefaults({ defaultMode: 'collaborate', defaultAgents: agents });
         return;
       }
       if (selectedAgents.length < 2) {
-        const ready = members.length > 1 ? members : listReadyProviders(providers);
+        const ready = members.length > 1 ? members : everybody;
         if (ready.length > 1) {
           setSelectedAgents(ready);
           void persistThreadDefaults({ defaultMode: nextMode, defaultAgents: ready });
@@ -2257,7 +2365,10 @@ export function App() {
       pushToast('At least one agent has to stay on.');
       return;
     }
-    const next = exists ? chosen.filter((a) => a !== id) : [...chosen, id];
+    // Whoever cannot be asked any more makes room for the next choice.
+    const unlinked = notLinked(chosen, providers).map(({ agent }) => agent);
+    const next = exists ? chosen.filter((a) => a !== id) : [...chosen.filter((a) => !unlinked.includes(a)), id];
+    if (next.length > MAX_AGENTS_PER_RUN) return;
     setSelectedAgents(next);
     void persistThreadDefaults({ defaultAgents: next });
   };
@@ -2298,9 +2409,9 @@ export function App() {
     const plain = Boolean(draftThreadId && teamNow);
     const thread = await api.createThread({
       ...(plain
-        ? { defaultAgents: selectDefaultAgentsFromHealth(providers) }
+        ? startingAgents(selectDefaultAgentsFromHealth(providers))
         : {
-            defaultAgents: selectedAgents,
+            ...startingAgents(selectedAgents),
             defaultMode: mode,
             defaultQuality: quality,
             councilConfig,
@@ -2344,7 +2455,7 @@ export function App() {
     const attachments = pictures.length > 0 ? pictures : undefined;
     if (intent === 'auto') return { prompt, routing: 'auto', quality, attachments };
     if (intent === 'team') {
-      const readyAgents = listReadyProviders(providers);
+      const readyAgents = picksTeam ? chosenAgents : listReadyProviders(providers);
       return {
         prompt,
         routing: 'manual',
@@ -2426,8 +2537,9 @@ export function App() {
   /** Like `startInputFor`, with agents that cannot answer now but may be able to by then. */
   const laterInputFor = (text: string, pictures: AttachmentInput[]) => {
     const { prompt, ...input } = startInputFor(text, pictures);
-    const setUp = listAvailableAgents(providers);
-    if (intent === 'team' && !teamNow) input.selectedAgents = setUp;
+    const four = available.filter(isBuiltIn);
+    const setUp = four.length > 0 ? four : listByItself(providers);
+    if (intent === 'team' && !picksTeam) input.selectedAgents = setUp;
     if (intent === 'relay' && relayConfig.length === 0) {
       input.selectedAgents = setUp;
       input.relayConfig = defaultRelaySteps(setUp);
@@ -2544,7 +2656,7 @@ export function App() {
       return false;
     }
     const { workflow } = library.chosen;
-    const tooFew = workflow && tooFewAgents(workflow.item, listReadyProviders(providers));
+    const tooFew = workflow && castNow(workflow, providers, usage).problem;
     if (tooFew) {
       pushToast(tooFew);
       // Somebody may have signed in meanwhile.
@@ -2569,7 +2681,7 @@ export function App() {
 
       if (!targetThreadId) {
         const created = await api.createThread({
-          defaultAgents: selectedAgents,
+          ...startingAgents(selectedAgents),
           defaultMode: mode,
           defaultQuality: quality,
           councilConfig,
@@ -2604,7 +2716,13 @@ export function App() {
         reloadThread();
         return false;
       }
-      const startInput = { ...startInputFor(prompt, attachments), ...library.forMessage };
+      const shownCompanies = [...new Set([...companiesAmong(nextAgents, providers), ...yesToRef.current])];
+      const startInput: StartRunInput = {
+        ...startInputFor(prompt, attachments),
+        ...library.forMessage,
+        ...(linkedViews(providers).length > 0 ? { shownCompanies } : {}),
+      };
+      setAskFirst(null);
 
       // The same message tried again keeps its key, so the Mac never answers it twice.
       const signature = JSON.stringify([targetThreadId, startInput, workflow?.item.id]);
@@ -2660,7 +2778,10 @@ export function App() {
         return true;
       }
       keepUnsentText(targetThreadId, text);
-      if (err instanceof ApiClientError && err.problem) {
+      if (err instanceof ApiClientError && err.code === ERROR_CODES.AI_ASK_FIRST && targetThreadId) {
+        setAskFirst({ threadId: targetThreadId, way: nextQuestion.intent, words: err.message, companies: err.companies ?? [] });
+        void refreshHealth();
+      } else if (err instanceof ApiClientError && err.problem) {
         pushToast(err.message, { durationMs: 6000 });
         // The line above the box says what of it is not there any more.
         if (err.problem === 'gone') void library.refresh();
@@ -2681,6 +2802,7 @@ export function App() {
       }
       return false;
     } finally {
+      yesToRef.current = [];
       setSending(false);
     }
   };
@@ -3273,6 +3395,7 @@ export function App() {
           runs={runs}
           rounds={rounds}
           messages={readableMessages}
+          answerNotes={answerNotes}
           workItems={workItems}
           pictures={pictures}
           teamQuestions={teamQuestions}
@@ -3457,7 +3580,8 @@ export function App() {
               entries={library.entries}
               chosen={library.chosen}
               cast={nextWorkflow ? nextWorkflow.cast : null}
-              ready={listReadyProviders(providers)}
+              ready={nextWorkflow ? nextWorkflow.agents : []}
+              problem={nextWorkflow?.problem}
               has={isOn}
               onSwitchOn={switchOn}
               onAbout={librarySheet.showAbout}
@@ -3473,7 +3597,7 @@ export function App() {
                 onChangeBack={() => applyTeam(teamNow)}
               />
             )}
-            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !nextWorkflow && !atWork && (
+            {(showsAgentPicker(intent) || (intent === 'team' && picksTeam)) && !nextWorkflow && !atWork && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
                 providers={providers}
@@ -3490,9 +3614,33 @@ export function App() {
                 providers={providers}
                 onAsk={(agent) => {
                   if (!mentionOverride) handleToggleAgent(agent);
-                  else handleDraftChange(mentionInstead(draft, agentName(agent).toLowerCase()));
+                  else handleDraftChange(mentionInstead(draft, calledName(agent, providers), mentionsHere(providers)));
                 }}
                 onReconnect={handleReconnectProvider}
+              />
+            )}
+
+            {!atWork && !readOnly && (
+              <BeforeSending
+                stop={whyNobodyAsked(nextAgents, providers) && (mentionOverride || intent === 'single') ? null : stop}
+                question={
+                  asksNow && {
+                    words: asksNow.words,
+                    where: sayPlace(asksNow.companies, providers),
+                    yes: `Ask ${nameAgents(asksNow.companies)}`,
+                  }
+                }
+                onChoose={(agent) => {
+                  applyIntent('single');
+                  setSelectedAgents([agent]);
+                  void persistThreadDefaults({ defaultAgents: [agent], defaultMode: 'parallel' });
+                }}
+                onYes={() => {
+                  yesToRef.current = asksNow?.companies ?? [];
+                  setAskFirst(null);
+                  setSendCount((n) => n + 1);
+                }}
+                onNo={() => setAskFirst(null)}
               />
             )}
 
@@ -3515,6 +3663,9 @@ export function App() {
               teamName={teamNow?.name}
               question={library.question}
               focusCount={focusCount}
+              sendCount={sendCount}
+              obstacle={stop?.words}
+              note={atWork || readOnly || stop || asksNow ? null : sayBefore(nextQuestion, providers)}
               quality={quality}
               selectedAgents={nextAgents}
               providers={providers}
@@ -3694,6 +3845,7 @@ export function App() {
         agents={nextAgents}
         autoPicks={intent === 'auto'}
         canWrite={canWriteNext}
+        providers={providers}
         hasChatGpt={listAvailableAgents(providers).includes('codex')}
         answering={Boolean(activeRun)}
         connections={
@@ -3797,6 +3949,7 @@ export function App() {
         onChangeTheme={setThemePref}
         onRefreshHealth={refreshHealth}
         onReconnectProvider={handleReconnectProvider}
+        onSwitchLinked={handleSwitchLinked}
         onSignOut={handleSignOut}
         onClose={() => setSettingsOpen(false)}
         onToast={(msg) => pushToast(msg)}
@@ -3816,6 +3969,7 @@ export function App() {
               workItems={workItems}
               ready={listReadyProviders(providers)}
               usage={usage}
+              whereTo={(id) => sayWhereTo(id, providers)}
               onToast={(msg) => pushToast(msg)}
             />
           </ToolCallsHere.Provider>

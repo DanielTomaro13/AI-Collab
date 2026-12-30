@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react';
-import type {
-  MessageRecord,
-  ProviderHealth,
-  ProviderId,
-  RunRecord,
+import {
+  MAX_AGENTS_PER_RUN,
+  type MessageRecord,
+  type ProviderHealth,
+  type ProviderId,
+  type RunRecord,
 } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
-import { isRunActive, listAvailableAgents, readRunRouteDecision } from '../lib/format.js';
+import { isRunActive, readRunRouteDecision } from '../lib/format.js';
+import { canAskNow } from '../lib/linked.js';
 import { AgentMark } from './AgentMark.js';
+import { AskingCosts } from './AskingCosts.js';
 import { TabStrip } from './Choices.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
@@ -71,7 +74,10 @@ export function ParallelTurnView({
   }, [run.selectedAgents, messages]);
 
   const missingAgents = useMemo(
-    () => listAvailableAgents(providers).filter((id) => !participatingAgents.includes(id)),
+    () =>
+      participatingAgents.length < MAX_AGENTS_PER_RUN
+        ? canAskNow(providers).filter((id) => !participatingAgents.includes(id))
+        : [],
     [participatingAgents, providers]
   );
 
@@ -158,6 +164,7 @@ export function ParallelTurnView({
               Work It Out →
             </button>
           )}
+          <AskingCosts agents={missingAgents} providers={providers} />
         </div>
       )}
     </div>

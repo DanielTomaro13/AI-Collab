@@ -1,9 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type LibraryKind } from '../../../shared/library.js';
+import { linkedOnes } from '../../../shared/linked.js';
 import type { ProviderHealth } from '../../../shared/types.js';
 import type { UsageOverview } from '../../../shared/usage.js';
 import { generateIdempotencyKey } from '../../lib/api.js';
-import { listReadyProviders } from '../../lib/format.js';
+import { listByItself, listReadyProviders } from '../../lib/format.js';
 import { useSheet } from '../../lib/hooks.js';
 import { KIND_NAMES, completeItem, emptyItem } from '../../lib/library.js';
 import { copyName } from '../../lib/saved-teams.js';
@@ -84,7 +85,8 @@ export function LibrarySheet(props: LibrarySheetProps) {
     if (open) titleRef.current?.focus({ preventScroll: true });
   }, [open, level]);
 
-  const ready = listReadyProviders(providers);
+  const ready = listByItself(providers);
+  const now = entry && castNow(entry, providers, usage);
 
   const handleSave = async (typed: LibraryItem, use: boolean): Promise<string | null> => {
     if (!editing) return null;
@@ -164,19 +166,21 @@ export function LibrarySheet(props: LibrarySheetProps) {
           key={editing.key}
           edited={editing}
           ready={ready}
+          linked={linkedOnes(listReadyProviders(providers))}
           maxText={Math.max(LIBRARY_LIMITS.own, editing.item.text.length)}
           onSave={handleSave}
           onCancel={sheet.back}
         />
       ) : making ? (
         <MakeYourOwn onMake={make} />
-      ) : entry ? (
+      ) : entry && now ? (
         <AboutItem
           key={entry.item.id}
           entry={entry}
           notes={notes}
-          cast={castNow(entry, providers, usage).cast}
-          ready={ready}
+          cast={now.cast}
+          ready={now.agents}
+          problem={now.problem}
           onUse={() => onUse(entry)}
           onExample={() => useExample(entry)}
           onEdit={() => sheet.edit(openItem({ item: entry.item, isNew: false, basedOn: entry.updatedAt ?? undefined }))}

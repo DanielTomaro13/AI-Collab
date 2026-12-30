@@ -6,7 +6,7 @@ import type {
   RunAccessSnapshot,
   ToolActivity,
 } from '../../shared/access.js';
-import type { MessageRecord, PlanCheck, ProviderId, RunRecord } from '../../shared/types.js';
+import { isBuiltIn, type MessageRecord, type PlanCheck, type ProviderId, type RunRecord } from '../../shared/types.js';
 import type { MessageHere } from './tool-calls.js';
 
 /** What one conversation has switched on. */
@@ -88,7 +88,7 @@ function describeOwn(choices: ConversationChoices, project: ProjectSummary | nul
 }
 
 /** `null` when the agent can use it, otherwise why it cannot. */
-export type AccessBlock = 'not_chosen' | 'settings' | 'connection' | 'folder' | 'mac' | 'too_old' | 'paid' | null;
+export type AccessBlock = 'not_chosen' | 'settings' | 'connection' | 'folder' | 'mac' | 'too_old' | 'paid' | 'linked' | null;
 
 export interface AgentAccessState {
   agentId: ProviderId;
@@ -100,9 +100,9 @@ export interface AgentAccessState {
   filesAsText?: boolean;
 }
 
-function firstBlock(chosen: boolean, limit: boolean, supported: boolean): AccessBlock {
+function firstBlock(chosen: boolean, limit: boolean, supported: boolean, agentId: ProviderId): AccessBlock {
   if (!chosen) return 'not_chosen';
-  if (!supported) return 'connection';
+  if (!supported) return isBuiltIn(agentId) ? 'connection' : 'linked';
   return limit ? null : 'settings';
 }
 
@@ -121,12 +121,12 @@ export function describeAgentAccess(
     const filesAsText = changing && !supported.files && supported.changes;
     const inFolder = (block: AccessBlock): AccessBlock =>
       block === null && !project?.available ? 'folder' : block;
-    const files = inFolder(firstBlock(project !== null, limit.files, supported.files || filesAsText));
+    const files = inFolder(firstBlock(project !== null, limit.files, supported.files || filesAsText, agentId));
     return {
       agentId,
-      web: firstBlock(choices.webAccess, limit.web, supported.web),
+      web: firstBlock(choices.webAccess, limit.web, supported.web, agentId),
       files,
-      ...(changing ? { changes: firstBlock(true, limit.changes, supported.changes) ?? files } : {}),
+      ...(changing ? { changes: firstBlock(true, limit.changes, supported.changes, agentId) ?? files } : {}),
       ...(filesAsText ? { filesAsText } : {}),
     };
   });
@@ -140,6 +140,7 @@ export const BLOCK_REASONS: Record<Exclude<AccessBlock, null>, string> = {
   mac: 'Not allowed on your Mac',
   too_old: 'Update it on your Mac',
   paid: 'Not over the paid API',
+  linked: 'Not possible for a linked AI',
 };
 
 /** What a run was allowed to use, stored with it when it started. */

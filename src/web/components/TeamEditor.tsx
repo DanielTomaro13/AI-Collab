@@ -3,6 +3,7 @@ import type { AccessOverview } from '../../shared/access.js';
 import { MAX_TEAM_NAME_CHARS, teamProblem, type TeamSettings } from '../../shared/saved-teams.js';
 import {
   COUNCIL_LENSES,
+  MAX_AGENTS_PER_RUN,
   MAX_JOB_CHARS,
   isBuiltIn,
   type BuiltInId,
@@ -19,6 +20,7 @@ import {
   listAvailableAgents,
   type ComposerIntent,
 } from '../lib/format.js';
+import { pickerWords } from '../lib/linked.js';
 import { describeAbsent, intentOf, teamFromSetup, type TeamSetup } from '../lib/saved-teams.js';
 import type { EditedTeam } from '../lib/use-teams-sheet.js';
 import { AgentMark } from './AgentMark.js';
@@ -101,6 +103,7 @@ export function TeamEditor({
   const { intent, agents, councilConfig } = setup;
   const only = agents[0] ?? available[0] ?? 'claude';
   const shown = [...available, ...agents.filter((id) => !available.includes(id))];
+  const isFull = agents.length >= MAX_AGENTS_PER_RUN;
   const current = teamFromSetup(
     intent === 'single' ? { ...setup, agents: [only] } : setup,
     name.trim(),
@@ -211,12 +214,15 @@ export function TeamEditor({
             <span className="field-label">Who takes part, and with which job</span>
             {shown.map((id) => {
               const on = agents.includes(id);
+              const linked = pickerWords(id, providers);
               return (
                 <div key={id} className="team-member">
                   <SwitchRow
                     title={agentName(id)}
+                    hint={linked?.long}
                     icon={<AgentMark agentId={id} />}
                     checked={on}
+                    disabled={!on && (isFull || linked?.isOut)}
                     onChange={(join) =>
                       change({ agents: join ? [...agents, id] : agents.filter((a) => a !== id) })
                     }
@@ -225,6 +231,11 @@ export function TeamEditor({
                 </div>
               );
             })}
+            {isFull && shown.length > agents.length && (
+              <span className="option-card-desc" role="status">
+                {MAX_AGENTS_PER_RUN} can take part at most.
+              </span>
+            )}
             <span className="option-card-desc">
               You can leave a job empty. Then the agents decide for themselves.
             </span>

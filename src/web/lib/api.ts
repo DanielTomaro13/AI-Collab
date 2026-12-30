@@ -23,6 +23,7 @@ import type {
   WorkItemRecord,
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
+import { linkedHealth, type AnswerStage, type LinkedView, type ProvidersAnswer } from '../../shared/linked.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
 import type { AnswerResult, ConnectionCode, TaskYes } from '../../shared/connections.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
@@ -32,8 +33,9 @@ import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-tea
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
-import type { TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
+import type { ActiveStep, AgentWork, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 import type { ConversationExtras } from './conversation-extras.js';
+import { readProviders } from './linked.js';
 
 export class ApiClientError extends Error {
   readonly code: string;
@@ -51,6 +53,8 @@ export class ApiClientError extends Error {
   readonly result?: AnswerResult;
   /** With the problem `needs_yes`: what the owner has to say yes to. */
   readonly needsYes?: TaskYes;
+  /** With the code `AI_ASK_FIRST`: whom Auto would ask now for money. */
+  readonly companies?: LinkedId[];
 
   constructor(opts: {
     code: string;
@@ -65,6 +69,7 @@ export class ApiClientError extends Error {
     problem?: LibraryCode | ConnectionCode;
     result?: AnswerResult;
     needsYes?: TaskYes;
+    companies?: LinkedId[];
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -79,6 +84,7 @@ export class ApiClientError extends Error {
     this.problem = opts.problem;
     this.result = opts.result;
     this.needsYes = opts.needsYes;
+    this.companies = opts.companies;
   }
 }
 
@@ -174,6 +180,7 @@ export async function apiFetch<T>(
       problem: errObj?.problem,
       result: env?.result,
       needsYes: env?.needsYes,
+      companies: errObj?.companies,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj
@@ -259,6 +266,8 @@ export interface ThreadDetailResponse extends Partial<ConversationExtras> {
   waiting?: WaitingMessage | null;
   /** Changes to files that agents suggest, without the texts of the files. */
   changeSets?: ChangeSet[];
+  /** What linked AIs do before the first word of an answer, by message. */
+  stages?: Record<string, AnswerStage>;
 }
 
 export interface StartRunInput {
@@ -300,8 +309,32 @@ interface ThreadChoiceInput {
   team?: ThreadTeam | null;
 }
 
-function toAccessOverview(res: Partial<AccessOverview>): AccessOverview {
-  return { agents: res.agents ?? [], projects: res.projects ?? [] };
+// The Mac keeps linked AIs in lists of their own, because older apps know only the four. Here everybody is in one list.
+
+function toAccessOverview({ agents = [], linked = [], projects = [] }: Partial<AccessOverview>): AccessOverview {
+  return { agents: [...agents, ...linked], projects };
+}
+
+const toUsageOverview = ({ providers = [], linked = [] }: Partial<UsageOverview>): UsageOverview => ({
+  providers: [...providers, ...linked],
+});
+
+const STEP_STATES: ActiveStep['state'][] = ['working', 'queued', 'waiting'];
+
+/** Linked AIs bring along how much they should do. */
+type WorkloadAnswer = Omit<WorkloadOverview, 'linked'> & { linked?: Array<AgentWork & { share?: WorkShare }> };
+
+function toWorkloadOverview({ linked = [], ...overview }: WorkloadAnswer): WorkloadOverview {
+  const inTurn = (steps: ActiveStep[]) =>
+    steps.sort((a, b) => STEP_STATES.indexOf(a.state) - STEP_STATES.indexOf(b.state));
+  return {
+    ...overview,
+    agents: [...overview.agents, ...linked],
+    shares: { ...overview.shares, ...Object.fromEntries(linked.map(({ agentId, share = 'normal' }) => [agentId, share])) },
+    now: overview.now.map(({ linkedSteps, ...run }) =>
+      linkedSteps ? { ...run, steps: inTurn([...run.steps, ...linkedSteps]) } : run
+    ),
+  };
 }
 
 // ============================================================================
@@ -315,19 +348,27 @@ export const api = {
   },
 
   async getProvidersHealth(): Promise<ProviderHealth[]> {
-    const res = await apiFetch<{ providers: ProviderHealth[] } | ProviderHealth[]>(
-      '/api/providers/health'
-    );
-    return Array.isArray(res) ? res : res.providers ?? [];
+    const res = await apiFetch<ProvidersAnswer | ProviderHealth[]>('/api/providers/health');
+    return Array.isArray(res) ? res : readProviders(res);
   },
 
   async resetProvider(provider: ProviderId): Promise<ProviderHealth> {
-    const res = await apiFetch<{ health: ProviderHealth }>(`/api/providers/${provider}/reset`, {
+    const path = `/api/providers/${encodeURIComponent(provider)}/reset`;
+    const res = await apiFetch<{ health: ProviderHealth } | { linked: LinkedView }>(path, {
       method: 'POST',
       body: JSON.stringify({}),
       timeoutMs: SLOW_TIMEOUT_MS,
     });
-    return res.health;
+    return 'linked' in res ? linkedHealth(res.linked) : res.health;
+  },
+
+  /** Everything else about a linked AI can only be changed on the Mac. */
+  async setLinkedOn(id: LinkedId, isOn: boolean): Promise<LinkedView> {
+    const res = await apiFetch<{ linked: LinkedView }>(`/api/linked/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isOn }),
+    });
+    return res.linked;
   },
 
   // Access and usage
@@ -350,14 +391,14 @@ export const api = {
       `/api/usage${refresh ? '?refresh=1' : ''}`,
       refresh ? { timeoutMs: SLOW_TIMEOUT_MS } : {}
     );
-    return { providers: res.providers ?? [] };
+    return toUsageOverview(res);
   },
 
   // Who does what
-  getWorkload(scope: { days: WorkloadDays } | { threadId: string }): Promise<WorkloadOverview> {
+  async getWorkload(scope: { days: WorkloadDays } | { threadId: string }): Promise<WorkloadOverview> {
     const query =
       'days' in scope ? `days=${scope.days}` : `threadId=${encodeURIComponent(scope.threadId)}`;
-    return apiFetch(`/api/workload?${query}`);
+    return toWorkloadOverview(await apiFetch<WorkloadAnswer>(`/api/workload?${query}`));
   },
 
   async setWorkShare(provider: ProviderId, share: WorkShare): Promise<WorkloadOverview['shares']> {
@@ -1016,6 +1057,7 @@ export class ThreadEventStream {
       'round.completed',
       'message.started',
       'message.place',
+      'message.stage',
       'message.thinking',
       'message.delta',
       'message.activity',

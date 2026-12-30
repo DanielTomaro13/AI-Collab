@@ -1,4 +1,5 @@
 import type { AccessOverview } from '../../shared/access.js';
+import { goneHealth, linkedOnes } from '../../shared/linked.js';
 import { describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import {
   MAX_TEAM_NAME_CHARS,
@@ -177,7 +178,11 @@ export function describeAbsent(
   providers: readonly ProviderHealth[],
   told: readonly LeftOut[] = [],
 ): string | null {
-  const members = providers.filter((health) => team.includes(health.provider));
+  const isKnown = (id: ProviderId) => providers.some((health) => health.provider === id);
+  const members = [
+    ...providers.filter((health) => team.includes(health.provider)),
+    ...linkedOnes(team).flatMap((id) => (isKnown(id) ? [] : goneHealth(id))),
+  ];
   const absent = members.flatMap((health): LeftOut[] => {
     const reason = whyNotReady(health);
     return reason ? [{ agent: health.provider, ...reason }] : [];

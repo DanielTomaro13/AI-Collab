@@ -1,7 +1,7 @@
 import type { AccessOverview } from '../../../shared/access.js';
 import type { LibraryEntry } from '../../../shared/library.js';
 import type { ProviderHealth } from '../../../shared/types.js';
-import { listReadyProviders } from '../../lib/format.js';
+import { listByItself } from '../../lib/format.js';
 import { canHave } from '../../lib/library.js';
 import { suggest } from '../../lib/suggest.js';
 
@@ -18,7 +18,7 @@ interface ReadyCardsProps {
 export function ReadyCards({ entries, providers, access, onUse, onSeeAll, onOtherWays }: ReadyCardsProps) {
   const cards = suggest(entries, {
     time: new Date(),
-    ready: listReadyProviders(providers).length,
+    ready: listByItself(providers).length,
     can: (wish) => canHave(wish, access),
   });
   return (

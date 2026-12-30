@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useMemo, useRef, useState } from 'react';
 import type { MessageRecord, RunRecord, WorkItemRecord } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import { gotPlace } from '../../shared/workload.js';
@@ -23,6 +23,7 @@ import {
 } from '../lib/work.js';
 import { ChevronIcon } from './Icons.js';
 import type { FullscreenContent } from './MarkdownView.js';
+import { NotesOfAnswers } from './MessageCard.js';
 import { MeasureChoice, WorkAmounts } from './WorkAmounts.js';
 import { WorkTimeline } from './WorkTimeline.js';
 
@@ -188,6 +189,7 @@ interface RunPictureProps {
 /** The picture of a run that is over, for the places that tell how the answer came about. */
 export function RunWorkSection({ run, messages, workItems, onExpand }: RunPictureProps) {
   const work = useRunWork(run, messages, workItems);
+  const notes = useContext(NotesOfAnswers);
   if (work.steps.length === 0) return null;
   return (
     <section className="work-section" aria-label="Who did what">
@@ -195,7 +197,7 @@ export function RunWorkSection({ run, messages, workItems, onExpand }: RunPictur
       <RunWorkView
         run={run}
         work={work}
-        rows={describeRows(run, work.steps, work)}
+        rows={describeRows(run, work.steps, { ...work, notes })}
         onExpand={onExpand}
       />
     </section>
@@ -214,6 +216,7 @@ export function WorkStrip({ run, messages, onExpand }: WorkStripProps) {
 
 const Strip = memo(function Strip({ run, messages, onExpand }: WorkStripProps) {
   const work = useRunWork(run, messages);
+  const notes = useContext(NotesOfAnswers);
   const active = isRunActive(run.status);
   const [choice, setChoice] = useState<boolean | null>(null);
   if (work.steps.length < 2 && work.amounts.length < 2) return null;
@@ -237,7 +240,7 @@ const Strip = memo(function Strip({ run, messages, onExpand }: WorkStripProps) {
         <RunWorkView
           run={run}
           work={work}
-          rows={describeRows(run, work.steps, work)}
+          rows={describeRows(run, work.steps, { ...work, notes })}
           compact={active}
           inline
           onExpand={onExpand}

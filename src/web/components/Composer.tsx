@@ -18,6 +18,7 @@ import {
 import {
   composerPillLabel,
   isRunActive,
+  isSetUp,
   joinNames,
   noReadyProviders,
   type ComposerIntent,
@@ -25,6 +26,7 @@ import {
 import { describeNoneReady } from '../../shared/readiness.js';
 import { agentName } from '../../shared/wording.js';
 import { resizeImageFile } from '../lib/image-resize.js';
+import { AIS_COMMAND, linkedViews } from '../lib/linked.js';
 import { isPdf } from '../lib/pdf-files.js';
 import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '../lib/pending-pdfs.js';
 import { pictureNote, whoCanLook } from '../lib/pictures.js';
@@ -34,6 +36,8 @@ import { hasLaterStep } from '../lib/workflows.js';
 import { ClockIcon, CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
 import { PdfCard } from './PdfCard.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
+import { WithCode } from './WithCode.js';
+import { CommandLine } from './connections/CommandLine.js';
 
 /** Only a picture has a preview. */
 interface PendingAttachment extends PdfPart {
@@ -77,6 +81,12 @@ interface ComposerProps {
   question?: string;
   /** The box takes the focus each time this grows. */
   focusCount?: number;
+  /** What is in the box is sent each time this grows. */
+  sendCount?: number;
+  /** Why nothing can be sent with what is chosen. It stands above the box already. */
+  obstacle?: string;
+  /** Where the message goes and how long the answer takes, when a linked AI is asked. */
+  note?: string | null;
   quality: QualityTier;
   /** The agents that may answer the next message. */
   selectedAgents: ProviderId[];
@@ -137,6 +147,9 @@ export function Composer({
   teamName,
   question,
   focusCount = 0,
+  sendCount = 0,
+  obstacle,
+  note,
   quality,
   selectedAgents,
   providers,
@@ -208,8 +221,11 @@ export function Composer({
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
   const isTeam = Boolean(teamName) && !hasWorkflow;
   const pillLabel = hasWorkflow ? 'Workflow' : (teamName ?? composerPillLabel({ intent, providers, selectedAgents }));
+  // A name that the owner gave can be long.
+  const hasOwnName = isTeam || linkedViews(providers).some(({ name }) => pillLabel.includes(name));
   const noneReady = noReadyProviders(providers);
   const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
+  const nobodySetUp = noneReady && !providers.some((health) => isSetUp(health) || health.linked);
 
   // The first message creates the conversation. What was added to it moves there, whether or not the
   // message got through.
@@ -309,6 +325,7 @@ export function Composer({
     !sending &&
     !readOnly &&
     !noneReady &&
+    !obstacle &&
     pdfs.length === 0 &&
     (intent === 'auto' || intent === 'team' || selectedAgents.length > 0);
 
@@ -332,6 +349,10 @@ export function Composer({
       onToast(noneReadyText);
       return;
     }
+    if (obstacle) {
+      onToast(obstacle);
+      return;
+    }
     if (pdfs.length > 0) {
       onToast('A PDF is not ready yet. Wait for it, or take it out.');
       return;
@@ -342,6 +363,10 @@ export function Composer({
     );
     if (sent) dropPictures(attachments);
   };
+
+  useEffect(() => {
+    if (sendCount > 0) void handleSubmit();
+  }, [sendCount]);
 
   const dropPictures = (gone: PendingAttachment[]) =>
     setUnsent((prev) =>
@@ -394,7 +419,7 @@ export function Composer({
       aria-haspopup="dialog"
       aria-label={hasWorkflow ? 'Mode: Workflow' : `Mode: ${pillLabel}, Quality: ${quality}`}
     >
-      <span className={isTeam ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
+      <span className={hasOwnName ? 'mode-pill-label team-name' : 'mode-pill-label'}>{pillLabel}</span>
       {quality === 'deep' && !hasWorkflow && <span className="role-pill">Deep</span>}
       <span aria-hidden="true">▾</span>
     </button>
@@ -482,7 +507,13 @@ export function Composer({
 
       {!running && noneReady && (
         <div className="attachment-warning composer-provider-warning" role="status">
-          {noneReadyText}
+          <WithCode text={noneReadyText} />
+          {nobodySetUp && (
+            <>
+              <CommandLine command="npm run doctor" />
+              <CommandLine command={AIS_COMMAND} />
+            </>
+          )}
           <ProviderReconnect providers={providers} onReconnect={onReconnectProvider} />
         </div>
       )}
@@ -505,6 +536,11 @@ export function Composer({
       )}
 
       <div className="composer-box">
+        {note && (
+          <p className="before-sending" role="status">
+            {note}
+          </p>
+        )}
         <textarea
           ref={textareaRef}
           rows={1}

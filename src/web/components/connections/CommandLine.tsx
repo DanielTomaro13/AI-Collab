@@ -10,6 +10,7 @@ export function CommandLine({ command }: { command: string }) {
       <button
         type="button"
         className="btn-secondary"
+        aria-label={`Copy ${command}`}
         onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
       >
         <CopyIcon />

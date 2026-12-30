@@ -1,9 +1,10 @@
 import type { ProviderHealth, RunRecord } from '../../shared/types.js';
 import {
-  countHealthyProviders,
+  countTeam,
   formatRoutingBadgeLabel,
   shouldShowRoutingBadge,
 } from '../lib/format.js';
+import { sayPlaceAndMoney } from '../lib/linked.js';
 
 interface RoutingBadgeProps {
   run: RunRecord;
@@ -24,7 +25,8 @@ export function RoutingBadge({
   const label = formatRoutingBadgeLabel(run);
 
   const completed = run.status === 'completed' || run.status === 'completed_degraded';
-  const healthyCount = countHealthyProviders(providers);
+  const healthyCount = countTeam(run, providers);
+  const where = sayPlaceAndMoney(run.selectedAgents, providers);
   const canEscalate =
     completed &&
     escalateAvailable &&
@@ -47,6 +49,7 @@ export function RoutingBadge({
           {escalating ? 'Asking the team…' : 'Ask the whole team →'}
         </button>
       )}
+      {canEscalate && where && <span className="routing-escalate-hint">{where}</span>}
       {showEscalateHint && (
         <span className="routing-escalate-hint">The team needs two agents that are ready</span>
       )}

@@ -1,19 +1,21 @@
-import type {
-  AttachmentInfo,
-  AttachmentInput,
-  CouncilConfig,
-  MessageRecord,
-  ProviderHealth,
-  ProviderId,
-  QualityTier,
-  RelayStepConfig,
-  RunRecord,
+import {
+  MAX_AGENTS_PER_RUN,
+  type AttachmentInfo,
+  type AttachmentInput,
+  type CouncilConfig,
+  type MessageRecord,
+  type ProviderHealth,
+  type ProviderId,
+  type QualityTier,
+  type RelayStepConfig,
+  type RunRecord,
 } from '../../shared/types.js';
 import type { AccessOverview, RunAccessSnapshot } from '../../shared/access.js';
 import { coverMissingSteps, readRunTeam, type ThreadTeam } from '../../shared/saved-teams.js';
 import { isTextFile } from '../../shared/text-files.js';
 import { describeAccessLeft } from './access.js';
-import { listAvailableAgents, readRunRouteDecision, runModeToIntent, type ComposerIntent } from './format.js';
+import { readRunRouteDecision, runModeToIntent, type ComposerIntent } from './format.js';
+import { canAskNow } from './linked.js';
 import { intentOf } from './saved-teams.js';
 
 /** A picture or text file that waits in the message box. */
@@ -114,9 +116,10 @@ export function otherAgents(
   messages: readonly MessageRecord[],
   providers: ProviderHealth[],
 ): OtherAgents {
-  const available = listAvailableAgents(providers);
+  const available = canAskNow(providers);
   if (run.mode !== 'parallel') return { agents: available, how: 'alone' };
-  const asked = new Set([...run.selectedAgents, ...messages.map((m) => m.agentId)]);
+  const asked = new Set([...run.selectedAgents, ...messages.flatMap((m) => m.agentId ?? [])]);
+  if (asked.size >= MAX_AGENTS_PER_RUN) return { agents: [], how: 'beside' };
   return { agents: available.filter((id) => !asked.has(id)), how: 'beside' };
 }
 

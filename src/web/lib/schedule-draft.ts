@@ -1,9 +1,11 @@
 import type { AccessOverview, RunCeiling } from '../../shared/access.js';
 import { LIBRARY_LIMITS, withNote, type LibraryEntry } from '../../shared/library.js';
 import { needsFolder, needsWeb, nextTimes, SCHEDULE_LIMITS, type ScheduledTask, type TimeRule } from '../../shared/schedules.js';
-import { costsMoney } from '../../shared/linked.js';
-import { splitMentions } from '../../shared/mentions.js';
-import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import { chosenByItself, costsMoney, doesTasks, linkedOnes } from '../../shared/linked.js';
+import { splitMentions, type LinkedMention } from '../../shared/mentions.js';
+import { isSetUp } from '../../shared/readiness.js';
+import { PROVIDER_IDS, inOrder, isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
+import { agentName, joinNames, nameAgents } from '../../shared/wording.js';
 import { CONNECT_COMMAND } from './connections.js';
 import { wishName } from './library.js';
 import { shorten } from './saved-teams.js';
@@ -11,9 +13,13 @@ import { shorten } from './saved-teams.js';
 const MORNING: TimeRule = { every: 'day', at: '07:00' };
 
 /** What the sheet begins with when nothing was typed yet. Web search and a folder are for the owner to switch on. */
-export function newTask(from: { entry?: LibraryEntry; question?: string }, zone: string): ScheduledTask {
+export function newTask(
+  from: { entry?: LibraryEntry; question?: string },
+  zone: string,
+  linked: readonly LinkedMention[] = [],
+): ScheduledTask {
   const { entry } = from;
-  const { agents, words: question } = splitMentions(from.question ?? '');
+  const { agents, words: question } = splitMentions(from.question ?? '', linked);
   const own = {
     zone,
     question: question.trim(),
@@ -68,6 +74,47 @@ export function newerWords(task: ScheduledTask, original: LibraryEntry | undefin
 export const paidAgents = (providers: readonly ProviderHealth[]): ProviderId[] =>
   providers.filter(costsMoney).map(({ provider }) => provider);
 
+const canDoTasks = (health: ProviderHealth): boolean =>
+  !costsMoney(health) && (!health.linked || doesTasks(health.linked));
+const setUpBut = (providers: readonly ProviderHealth[]) =>
+  providers.filter((health) => isSetUp(health) && !canDoTasks(health));
+
+/** Who cannot do scheduled tasks at all, although they are set up. */
+export const barredAgents = (providers: readonly ProviderHealth[]): ProviderId[] =>
+  setUpBut(providers).map(({ provider }) => provider);
+
+/** Who does a task for which nobody was chosen: those of the four, and own computers only when none of them is there. */
+export function whoeverHasRoom(providers: readonly ProviderHealth[]): ProviderId[] {
+  const able = providers.filter((health) => isSetUp(health) && canDoTasks(health));
+  const four = able.filter(({ provider }) => isBuiltIn(provider));
+  return inOrder((four.length > 0 ? four : chosenByItself(able, 'stand-in')).map(({ provider }) => provider));
+}
+
+/** Why somebody cannot be chosen for a task, one sentence for each reason. */
+export function sayBarred(providers: readonly ProviderHealth[]): string[] {
+  const barred = setUpBut(providers);
+  const paid = paidAgents(barred);
+  const say = (some: ProviderHealth[], one: string, more: string) =>
+    some.length > 0 ? [`${joinNames(some.map(({ provider }) => agentName(provider)))} ${some.length === 1 ? one : more}`] : [];
+  return [
+    ...say(
+      barred.filter(({ provider }) => isBuiltIn(provider)),
+      'uses the paid API here. Scheduled tasks only use your plans.',
+      'use the paid API here. Scheduled tasks only use your plans.',
+    ),
+    ...say(
+      barred.filter(({ provider }) => !isBuiltIn(provider) && paid.includes(provider)),
+      'may cost money, so it cannot do scheduled tasks.',
+      'may cost money, so they cannot do scheduled tasks.',
+    ),
+    ...say(
+      barred.filter(({ provider }) => !paid.includes(provider)),
+      'answers only when you choose it yourself, so it cannot do scheduled tasks.',
+      'answer only when you choose them yourself, so they cannot do scheduled tasks.',
+    ),
+  ];
+}
+
 /** Whether somebody who may do the task could search the web or read files. */
 export function canAnyone(what: 'web' | 'files', task: ScheduledTask, access: AccessOverview, paid: readonly ProviderId[]): boolean {
   return access.agents.some(
@@ -92,10 +139,17 @@ export function ceilingOf(task: ScheduledTask, access: AccessOverview): RunCeili
   );
 }
 
+/** Everybody who was chosen for it is a linked AI. */
+export const onlyLinked = ({ who, steps = [] }: Pick<ScheduledTask, 'who' | 'steps'>): boolean =>
+  who.length > 0 && linkedOnes(who).length === who.length && !steps.some((step) => PROVIDER_IDS.some((id) => id === step.who));
+
 /** What the task needs and does not have. Shown all the time, because it holds up the buttons. */
 export function missingNeed(task: ScheduledTask): string | null {
   if (needsWeb(task) && !task.web) return 'It needs web search.';
   if (needsFolder(task) && task.projectId === null) return 'It needs a project folder.';
+  if (onlyLinked(task) && (task.web || task.connections)) {
+    return `${nameAgents(task.who)} cannot ${task.web ? 'search the web' : 'use connections'}. Switch that off, or choose who should do it.`;
+  }
   const wish = task.connections ? undefined : task.needs.find((need) => need.startsWith('connection:'));
   return wish ? `It needs ${wishName(wish)}. You connect it on your Mac, with ${CONNECT_COMMAND}, and choose it here.` : null;
 }

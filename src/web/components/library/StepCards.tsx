@@ -12,6 +12,8 @@ interface StepCardsProps {
   steps: WorkflowStep[];
   /** The agents that can answer now, best first. */
   ready: ProviderId[];
+  /** Linked AIs, which only do a step that names them. */
+  linked: ProviderId[];
   onChange: (steps: WorkflowStep[]) => void;
 }
 
@@ -20,15 +22,17 @@ const COUNTS = [1, 2, 3, 4].map((count) => ({ value: String(count), label: Strin
 const whoKey = (who: Who): string => (typeof who === 'string' ? who : JSON.stringify(who));
 
 /** Who can do a step that comes after these. */
-function whoOptions(before: WorkflowStep[], now: Who): { who: Who; label: string }[] {
+function whoOptions(before: WorkflowStep[], now: Who, linked: ProviderId[]): { who: Who; label: string }[] {
   const titleOf = (n: number) => `“${stepName(before[n - 1] ?? { title: '' }, n)}”`;
   const options: { who: Who; label: string }[] = [
     { who: 'any', label: 'Anyone' },
     ...before.map((_, i) => ({ who: { not: [i + 1] }, label: `A different agent than for ${titleOf(i + 1)}` })),
     ...before.map((_, i) => ({ who: { same: i + 1 }, label: `The same agent as for ${titleOf(i + 1)}` })),
-    ...PROVIDER_IDS.map((id) => ({ who: id, label: agentName(id) })),
+    ...[...PROVIDER_IDS, ...linked].map((id) => ({ who: id, label: agentName(id) })),
   ];
-  if (options.some(({ who }) => whoKey(who) === whoKey(now)) || typeof now === 'string') return options;
+  if (options.some(({ who }) => whoKey(who) === whoKey(now)) || now === 'any') return options;
+  // A linked AI that is off or was removed.
+  if (typeof now === 'string') return [...options, { who: now, label: agentName(now) }];
   const others = 'not' in now ? now.not : [now.same];
   return [...options, { who: now, label: `A different agent than for ${joinNames(others.map(titleOf))}` }];
 }
@@ -67,12 +71,12 @@ function ReadsChoice({ step, before, onChange }: { step: WorkflowStep; before: W
   );
 }
 
-function StepCard({ steps, number, onChange }: { steps: WorkflowStep[]; number: number; onChange: StepCardsProps['onChange'] }) {
+function StepCard({ steps, number, linked, onChange }: Pick<StepCardsProps, 'steps' | 'linked' | 'onChange'> & { number: number }) {
   const id = useId();
   const step = steps[number - 1]!;
   const before = steps.slice(0, number - 1);
   const isLast = number === steps.length;
-  const options = whoOptions(before, step.who);
+  const options = whoOptions(before, step.who, linked);
   const change = (patch: Partial<WorkflowStep>) => onChange(steps.map((one) => (one === step ? { ...one, ...patch } : one)));
   return (
     <li className="step-card">
@@ -149,12 +153,13 @@ function StepCard({ steps, number, onChange }: { steps: WorkflowStep[]; number: 
 }
 
 /** The steps of a workflow, one card each. */
-export function StepCards({ steps, ready, onChange }: StepCardsProps) {
+export function StepCards({ steps, ready, linked, onChange }: StepCardsProps) {
+  const named = linked.filter((id) => !ready.includes(id) && steps.some(({ who }) => who === id));
   return (
     <>
       <ol className="step-cards">
         {steps.map((_, i) => (
-          <StepCard key={i} steps={steps} number={i + 1} onChange={onChange} />
+          <StepCard key={i} steps={steps} number={i + 1} linked={linked} onChange={onChange} />
         ))}
       </ol>
       {steps.length < LIBRARY_LIMITS.steps && (
@@ -164,7 +169,7 @@ export function StepCards({ steps, ready, onChange }: StepCardsProps) {
         </button>
       )}
       <p className="step-way" role="status">
-        {describeWay(steps, castWorkflow(steps, ready))}
+        {describeWay(steps, castWorkflow(steps, [...ready, ...named]))}
       </p>
     </>
   );
