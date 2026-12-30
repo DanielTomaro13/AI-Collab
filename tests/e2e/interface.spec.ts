@@ -10,6 +10,7 @@ import {
   openFake,
   teamConversation,
 } from './fakes.js';
+import { onlyHere, openList, titleIn } from './list.js';
 import { expectSavedOnDevice } from './saved.js';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
@@ -29,15 +30,18 @@ async function ask(page: Page, text: string): Promise<string> {
   return new URL(page.url()).pathname;
 }
 
-async function openDrawer(page: Page) {
-  await page.getByRole('button', { name: 'Open conversations' }).click();
-  return page.locator('.thread-drawer');
+/** The same, under a name that only this conversation has. */
+async function askAs(page: Page, title: string): Promise<string> {
+  const path = await ask(page, title);
+  await page.request.patch(`/api${path.replace('/t/', '/threads/')}`, { data: { title } });
+  return path;
 }
 
 test.describe('One conversation at a time', () => {
   test('a slow conversation does not replace the one opened after it', async ({ page }) => {
-    const slow = await ask(page, 'First question about apples');
-    await ask(page, 'Second question about pears');
+    const [apples, pears] = [onlyHere('First question about apples'), onlyHere('Second question about pears')];
+    const slow = await askAs(page, apples);
+    await askAs(page, pears);
     await page.goto('/');
     await page.route(`**/api${slow.replace('/t/', '/threads/')}`, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -45,11 +49,10 @@ test.describe('One conversation at a time', () => {
     });
     const answered = page.waitForResponse((r) => r.url().endsWith(slow.replace('/t/', '/threads/')));
 
-    const rows = (await openDrawer(page)).locator('.thread-item-title-btn');
-    await rows.nth(1).click();
+    await titleIn(await openList(page), apples).click();
     await expect(page).toHaveURL(new RegExp(`${slow}$`));
     await expect(page.getByText('Loading the conversation…')).toBeVisible();
-    await (await openDrawer(page)).locator('.thread-item-title-btn').nth(0).click();
+    await titleIn(await openList(page), pears).click();
     await expect(page.locator('.user-bubble')).toContainText('pears');
     await answered;
     await page.waitForTimeout(200);
@@ -84,16 +87,16 @@ test.describe('One conversation at a time', () => {
   });
 
   test('a conversation that was just read is not listed as new', async ({ page, request }) => {
-    const path = await ask(page, 'Is this marked as read?');
+    const title = onlyHere('Is this marked as read?');
+    const path = await askAs(page, title);
     const unread = async () => {
       const res = await request.get('/api/threads');
       const { threads } = (await res.json()) as { threads: Array<{ id: string; unreadCount: number }> };
       return threads.find((t) => path.endsWith(t.id))?.unreadCount;
     };
-    await expect(title(page)).not.toHaveText('New Conversation');
     await expect.poll(unread).toBe(0);
     await page.goto('/');
-    const row = (await openDrawer(page)).locator('.thread-item').first();
+    const row = (await openList(page)).locator('.thread-item', { hasText: title });
     await expect(row).toBeVisible();
     await expect(row.locator('.unread-dot')).toHaveCount(0);
     await expect(row.getByText('New', { exact: true })).toHaveCount(0);
@@ -373,17 +376,52 @@ test.describe('On a small phone', () => {
   });
 });
 
+test('the rows of the open list stay where they are when another conversation has news', async ({ page }) => {
+  const at = Date.now() - 60_000;
+  const threads = ['Garden', 'Kitchen', 'Holidays'].map((title, i) => ({
+    ...fakeThread({ id: `fake-${i}`, title, updatedAt: at - i * 1000 }),
+    activeRunId: null,
+    activeRunStatus: null as string | null,
+    latestSeq: 1,
+    unreadCount: 0,
+    hasPendingDecision: false,
+    changedFiles: 0,
+    messageCount: 2,
+  }));
+  await page.route('**/api/threads', (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { threads } }) : route.fallback(),
+  );
+  await openFake(page, teamConversation());
+  const news = async (i: number) => {
+    Object.assign(threads[i]!, { updatedAt: Date.now(), activeRunStatus: 'running' });
+    await emit(page, 'thread.updated', { threadId: THREAD_ID, title: 'Plan the shop launch' });
+  };
+  const list = await openList(page);
+  const titles = list.locator('.thread-item-title');
+  // At first the Mac is asked what is new, and only then the rows find their places.
+  await news(1);
+  await expect(titles).toHaveText(['Kitchen', 'Garden', 'Holidays']);
+  await page.waitForTimeout(800);
+  await news(2);
+  await expect(list.locator('.thread-item', { hasText: 'Holidays' })).toContainText('Running');
+  await expect(titles).toHaveText(['Kitchen', 'Garden', 'Holidays']);
+
+  await page.keyboard.press('Escape');
+  await openList(page);
+  await expect(titles).toHaveText(['Holidays', 'Kitchen', 'Garden']);
+});
+
 test('the closed list of conversations cannot take the keyboard focus', async ({ page }) => {
   await page.goto('/');
   await expect(composer(page)).toBeVisible();
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeHidden();
-  await openDrawer(page);
+  await openList(page);
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeVisible();
 });
 
 test('the open list takes the focus, closes with Escape and gives the focus back', async ({ page }) => {
   await page.goto('/');
-  await openDrawer(page);
+  await openList(page);
   await expect(page.getByRole('button', { name: 'Close conversations' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeHidden();

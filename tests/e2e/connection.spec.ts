@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import path from 'node:path';
 import { emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
+import { onlyHere, openList, titleIn } from './list.js';
 import { expectSavedOnDevice } from './saved.js';
 import { json, startProxy, type Proxy } from './servers.js';
 
@@ -23,13 +24,8 @@ async function ask(page: Page, text: string, url = '/'): Promise<string> {
   return id;
 }
 
-async function openDrawer(page: Page) {
-  await page.getByRole('button', { name: 'Open conversations' }).click();
-  return page.locator('.thread-drawer');
-}
-
 async function openConversation(page: Page, text: string): Promise<void> {
-  await (await openDrawer(page)).locator('.thread-item', { hasText: text }).first().click();
+  await titleIn(await openList(page), text).click();
   await expect(page.locator('.user-bubble').first()).toContainText(text);
 }
 
@@ -41,8 +37,9 @@ async function loseAnswer(route: Route): Promise<void> {
 
 test.describe('Sending', () => {
   test('a message on its way does not touch the conversation opened meanwhile', async ({ page }) => {
-    await ask(page, 'Where do pears grow');
-    await ask(page, 'Where do apples grow');
+    const [pears, apples] = [onlyHere('Where do pears grow'), onlyHere('Where do apples grow')];
+    await ask(page, pears);
+    await ask(page, apples);
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route('**/api/threads/*/runs', async (route) => {
@@ -50,7 +47,7 @@ test.describe('Sending', () => {
       await route.continue();
     });
     await send(page, 'And plums');
-    await openConversation(page, 'Where do pears grow');
+    await openConversation(page, pears);
     await composer(page).fill('Half a thought');
     const answered = page.waitForResponse('**/api/threads/*/runs');
     release();
@@ -58,7 +55,7 @@ test.describe('Sending', () => {
     await page.waitForTimeout(300);
     await expect(composer(page)).toHaveValue('Half a thought');
     await expect(page.locator('.user-bubble')).toHaveCount(1);
-    await openConversation(page, 'Where do apples grow');
+    await openConversation(page, apples);
     await expect(page.locator('.user-bubble')).toHaveCount(2);
     await expect(composer(page)).toHaveValue('');
   });
@@ -133,13 +130,14 @@ test.describe('Sending', () => {
   });
 
   test('a picture waits in the conversation it was added to', async ({ page }) => {
-    await ask(page, 'Where do pears grow');
-    await ask(page, 'Where do apples grow');
+    const [pears, apples] = [onlyHere('Where do pears grow'), onlyHere('Where do apples grow')];
+    await ask(page, pears);
+    await ask(page, apples);
     await page.locator('input.hidden-file-input').setInputFiles(TINY_PNG);
     await expect(page.locator('.attachment-chip')).toBeVisible();
-    await openConversation(page, 'Where do pears grow');
+    await openConversation(page, pears);
     await expect(page.locator('.attachment-chip')).toHaveCount(0);
-    await openConversation(page, 'Where do apples grow');
+    await openConversation(page, apples);
     await expect(page.locator('.attachment-chip')).toBeVisible();
   });
 });
@@ -155,7 +153,7 @@ test.describe('Deleting', () => {
   test('a deleted conversation stays away, and Undo brings it back once', async ({ page }) => {
     const text = `Forget this ${Date.now()}`;
     await ask(page, text);
-    await openDrawer(page);
+    await openList(page);
     await remove(page, text);
     const listed = page.waitForResponse('**/api/threads');
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -169,7 +167,7 @@ test.describe('Deleting', () => {
   test('closing the app does not bring a deleted conversation back', async ({ page, request }) => {
     const text = `Forget that ${Date.now()}`;
     const id = await ask(page, text);
-    await openDrawer(page);
+    await openList(page);
     await remove(page, text);
     await page.goto('about:blank');
     await expect.poll(async () => (await request.get(`/api/threads/${id}`)).status()).toBe(404);
@@ -201,17 +199,18 @@ test.describe('Room Brief', () => {
   });
 
   test('undoing an addition only concerns the conversation it was made in', async ({ page }) => {
-    await ask(page, 'Where do pears grow');
-    await ask(page, 'Where do apples grow');
+    const [pears, apples] = [onlyHere('Where do pears grow'), onlyHere('Where do apples grow')];
+    await ask(page, pears);
+    await ask(page, apples);
     await open(page);
     await box(page).fill('Only organic apples');
     await page.getByRole('button', { name: 'Save Brief' }).click();
     await expect(box(page)).toBeHidden();
-    await openConversation(page, 'Where do pears grow');
+    await openConversation(page, pears);
     await open(page);
     await expect(page.getByRole('button', { name: 'Undo the last addition' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Cancel' }).click();
-    await openConversation(page, 'Where do apples grow');
+    await openConversation(page, apples);
     await open(page);
     await page.getByRole('button', { name: 'Undo the last addition' }).click();
     await expect(box(page)).toHaveValue('');
