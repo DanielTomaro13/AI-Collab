@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { REPO_DIR } from '../bench/server.js';
+import { readItem } from '../src/server/library/read-item.js';
 import { readShipped } from '../src/server/library/shipped.js';
-import type { LibraryItem } from '../src/shared/library.js';
+import type { LibraryItem, LibraryKind } from '../src/shared/library.js';
 
 const problems: string[] = [];
 const items = readShipped(path.join(REPO_DIR, 'library'), (file, problem) => problems.push(`${file}: ${problem}`)).map(
@@ -80,5 +81,23 @@ describe('what comes with the app', () => {
       scripts: Record<string, string>;
     };
     expect(scripts['build:server']).toContain('rm -rf dist/library && cp -R library dist/library');
+  });
+});
+
+describe('the guide to one\'s own', () => {
+  const guide = fs.readFileSync(path.join(REPO_DIR, 'docs', 'library.md'), 'utf8');
+
+  it.each<[LibraryKind, RegExp]>([
+    ['role', /`library\/agents\/(\S+)\.md`/],
+    ['skill', /`library\/skills\/(\S+)\/SKILL\.md`/],
+    ['workflow', /`library\/workflows\/(\S+)\.md`/],
+    ['schedule', /`library\/schedules\/(\S+)\.md`/],
+  ])('has an example of a %s that the app can read', (kind, name) => {
+    const place = name.exec(guide)!;
+    const [, file = ''] = /```markdown\n([^]*?)```/.exec(guide.slice(place.index))!;
+    const { item } = readItem(kind, place[1]!, file);
+    expect(item).toMatchObject({ kind, id: place[1] });
+    expect(item.example).not.toBe('');
+    expect(has(kind, item.id)).toBe(false);
   });
 });
