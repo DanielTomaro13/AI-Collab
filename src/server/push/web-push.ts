@@ -327,9 +327,9 @@ export class WebPushService {
 
   /**
    * Tells the devices one sentence about a conversation, or about one that is gone. It must hold no
-   * name and no text of the owner. A phone that is off still hears of it for a day.
+   * name and no text of the owner. A phone that is off still hears of it within this time.
    */
-  async tell(threadId: string | null, body: string): Promise<{ sent: number; removed: number }> {
+  async tell(threadId: string | null, body: string, lifetimeSeconds = DAY_SECONDS): Promise<{ sent: number; removed: number }> {
     const unreadCount = Math.max(1, this.computeTotalUnreadCount());
     const payload: LockScreenSafePushPayload = {
       title: 'AI-Collab',
@@ -340,7 +340,7 @@ export class WebPushService {
       unreadCount,
       tag: threadId ? `ai-collab-thread-${threadId}` : 'ai-collab',
     };
-    return this.sendToAll(payload, DAY_SECONDS);
+    return this.sendToAll(payload, lifetimeSeconds);
   }
 
   /**

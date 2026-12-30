@@ -60,6 +60,21 @@ describe('one agent', () => {
     expect(t.server.repo.getRun(run.id)!.configSnapshot.toolsPromptHash).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('tells a phone that it waits, as long as somebody can still answer', async () => {
+    const { repo } = t.server;
+    const session = repo.createSession({ tokenHash: 'h', deviceLabel: 'Phone', expiresAt: Date.now() + 60_000 });
+    repo.upsertPushSubscription({ sessionId: session.id, endpoint: 'https://push.example.com/a', p256dh: 'k', auth: 'a' });
+    const thread = t.threadWith(t.connect({ rules: FREE }));
+    const run = await t.start(thread, 'parallel', { selectedAgents: ['claude'], content: '[[tool notes_create_page {"title":"Plan"}]]' });
+    const question = await t.question(thread);
+    await t.waitFor(() => t.pushes[0], 'the push message');
+    expect(t.pushes[0]).toMatchObject({ body: 'An agent needs your yes. Tap to look.', url: `/t/${thread}` });
+    expect(JSON.stringify(t.pushes)).not.toMatch(/Notes|Plan/);
+    expect(t.pushLifetimes[0]).toBe((question.untilAt! - question.askedAt) / 1_000);
+    await t.no(question);
+    await t.finish(run.id);
+  });
+
   it('goes on with its answer after a no', async () => {
     const thread = t.threadWith(t.connect({ rules: FREE }));
     const run = await t.start(thread, 'parallel', { selectedAgents: ['claude'], content: '[[tool notes_create_page {"title":"Plan"}]]' });
