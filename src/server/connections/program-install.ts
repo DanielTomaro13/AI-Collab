@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveBinaryOnPath } from '../adapters/process-runner.js';
 import type { DbClient } from '../db/client.js';
-import { startInBox, untilEnded, type ProgramBox } from '../sandbox/connection.js';
+import { DISK_FULL, startInBox, untilEnded, type ProgramBox } from '../sandbox/connection.js';
 import { canonicalizePath, removeLeftovers } from '../sandbox/seatbelt.js';
 import {
-  asOneLine, DISK_FULL, entryFor, EXACT_VERSION, inPlainWords, installedEntry, PACKAGE_NAME, programDirs, programProblem, removeFolder,
+  asOneLine, entryFor, EXACT_VERSION, inPlainWords, installedEntry, PACKAGE_NAME, programDirs, programProblem, removeFolder,
   type ProgramConfig, type ProgramTarget,
 } from './program-files.js';
 import { endProgram, endWithApp } from './program-run.js';

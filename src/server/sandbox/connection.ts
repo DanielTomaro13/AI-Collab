@@ -17,6 +17,7 @@ const MAX_OUTPUT_CHARS = 64 * 1024;
 
 export const NO_SANDBOX = 'Programs need the protection of macOS, and it does not work here.';
 export const NODE_IS_GONE = 'Node was replaced while the app was running. Start AI-Collab again.';
+export const DISK_FULL = 'The disk of this Mac is full.';
 
 /** What one program on this Mac may use. Everything else is closed to it. */
 export interface ProgramBox {
@@ -229,6 +230,7 @@ export async function started(child: ChildProcess): Promise<ChildProcess> {
 export async function startInBox(box: ProgramBox, argv: readonly string[], variables: Record<string, string> = {}): Promise<ChildProcess> {
   if (!fs.existsSync(process.execPath)) throw new ServiceError('away', NODE_IS_GONE);
   const problem = await boxProblem(box);
+  if (problem?.includes('ENOSPC')) throw new ServiceError('away', DISK_FULL);
   if (problem !== null) throw Object.assign(new ServiceError('no_sandbox', NO_SANDBOX), { cause: problem });
   return started(spawnInBox(box, argv, variables));
 }

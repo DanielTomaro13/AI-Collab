@@ -7,7 +7,7 @@ import { programsDirFor } from '../src/server/connections/program-files.js';
 import { installProgram, openProgram, type ProgramTarget } from '../src/server/connections/program.js';
 import { DbClient } from '../src/server/db/client.js';
 import {
-  boxParams, boxProblem, CONNECTION_PROFILE_PATH, NO_SANDBOX, NODE_IS_GONE, startInBox, started, whatIsOpen, type ProgramBox,
+  boxParams, boxProblem, CONNECTION_PROFILE_PATH, DISK_FULL, NO_SANDBOX, NODE_IS_GONE, startInBox, started, whatIsOpen, type ProgramBox,
 } from '../src/server/sandbox/connection.js';
 import { SECRET_PATH_PATTERNS } from '../src/server/sandbox/secret-files.js';
 import { isAllowed, readProfile, type Expr, type Params, type Subject } from './seatbelt-rules.js';
@@ -149,7 +149,10 @@ describe('starting a program', () => {
     fs.mkdirSync(box.codeDir);
     fs.mkdirSync(path.join(box.stateDir, 'tmp'), { recursive: true });
   });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   it('hands over exactly the parameters that the profile uses', () => {
     const used = new Set(fs.readFileSync(CONNECTION_PROFILE_PATH, 'utf8').match(/(?<=\(param ")\w+/g));
@@ -203,6 +206,15 @@ describe('starting a program', () => {
     } finally {
       process.execPath = execPath;
     }
+  });
+
+  it('says so when the disk is too full for the check', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+    vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+    vi.spyOn(fs, 'mkdtempSync').mockImplementation(() => {
+      throw Object.assign(new Error('ENOSPC: no space left on device, mkdtemp'), { code: 'ENOSPC' });
+    });
+    await expect(startInBox(box, ['-e', ''])).rejects.toMatchObject({ kind: 'away', message: DISK_FULL });
   });
 
   it.runIf(process.platform !== 'darwin')('starts nothing where macOS does not protect it', async () => {

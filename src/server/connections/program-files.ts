@@ -3,7 +3,7 @@ import path from 'node:path';
 import { projectPathProblem } from '../access.js';
 import type { AppConfig } from '../config.js';
 import { scanForSecrets } from '../hooks/secret-guard.js';
-import { isInside } from '../sandbox/connection.js';
+import { DISK_FULL, isInside } from '../sandbox/connection.js';
 import { canonicalizePath } from '../sandbox/seatbelt.js';
 import { ServiceError, type ConnectionTarget } from './types.js';
 
@@ -128,8 +128,6 @@ function openForRemoval(dir: string): void {
 
 /** Text from elsewhere as one line, without signs that nobody sees. */
 export const asOneLine = (text: string): string => text.replace(/[\p{C}\s]+/gu, ' ').trim();
-
-export const DISK_FULL = 'The disk of this Mac is full.';
 
 /** What the system says about a failure holds paths and at worst the value of a variable. It is replaced by plain words. */
 export function inPlainWords(error: unknown, otherwise: string): ServiceError {
