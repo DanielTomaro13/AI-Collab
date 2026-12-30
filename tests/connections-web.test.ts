@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnswerResult, CallReason, ConnectionsOverview, ConnectionView, ToolCallView, ToolView } from '../src/shared/connections.js';
 import type { ToolActivity } from '../src/shared/access.js';
+import type { ScheduleView } from '../src/shared/schedules.js';
 import type { MessageRecord, RunRecord, ThreadSummary } from '../src/shared/types.js';
 import type { WorkflowViewStep } from '../src/shared/workflows.js';
 import { waitedMs } from '../src/shared/workload.js';
@@ -751,6 +752,29 @@ describe('the places of connections', () => {
     });
     expect(lower).toHaveBeenCalledWith('notion-1', { tools: { create: 'off' } });
     expect(host.textContent).toContain('To allow more, use your Mac.');
+  });
+
+  it('says before it is switched off how many scheduled tasks will pause, and has them looked at again after that', async () => {
+    const task = (state: ScheduleView['state'], connections?: string[]) => ({ state, task: { connections } }) as ScheduleView;
+    const [lower, onLowered] = [vi.fn(async (): Promise<string | null> => null), vi.fn()];
+    const ask = async (tasks?: ScheduleView[]) => {
+      await show(createElement(ConnectionsPane, { key: Math.random(), connections: state(overviewOf([connection()]), { lower }), tasks, onToast: () => {}, onLowered }));
+      await act(async () => host.querySelector<HTMLElement>('.connection-head')!.click());
+      await tap('Switch off');
+      return host.querySelector('.second-tap .option-card-desc')!.textContent;
+    };
+    const others = [task('on', ['other-1']), task('on'), task('off', ['notion-1']), task('paused', ['notion-1'])];
+    const plain = 'Agents stop using Notion now, in every conversation. To switch it on again, use your Mac.';
+    expect(await ask()).toBe(plain);
+    expect(await ask(others)).toBe(plain);
+    expect(await ask([...others, task('on', ['notion-1'])])).toBe(plain.replace(' To', ' 1 scheduled task uses it and will pause. To'));
+    expect(await ask([task('on', ['notion-1', 'other-1']), task('on', ['notion-1'])])).toContain('. 2 scheduled tasks use it and will pause. ');
+    vi.useFakeTimers();
+    await ask();
+    await wait(700);
+    await tap('Switch it off');
+    expect(lower).toHaveBeenCalledWith('notion-1', { isOn: false });
+    expect(onLowered).toHaveBeenCalledOnce();
   });
 
   it('begins with setting this device up as long as it cannot say yes, and says what for', async () => {

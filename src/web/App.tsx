@@ -3086,7 +3086,9 @@ export function App() {
   };
 
   /** What stands behind the tab "Connections". */
-  const connections = services && <ConnectionsPane connections={services} onToast={pushToast} />;
+  const connections = services && (
+    <ConnectionsPane connections={services} tasks={schedules.overview?.tasks} onToast={pushToast} onLowered={() => void schedules.refresh()} />
+  );
 
   const openChanges = (setId: string) => {
     const set = changes.sets.find((s) => s.id === setId);

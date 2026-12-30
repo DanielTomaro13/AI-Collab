@@ -369,11 +369,12 @@ function aboutIt({ target, fromPlugin }: Connection): Html {
 export const programLimits = (folder: string | undefined, internet: boolean): Html => html`${folder ? html`It can read: <strong>${folder}</strong>. It can't see your other files or AI-Collab's data.` : "It can't see your files or AI-Collab's data."}<br>
 ${internet ? 'It can reach the internet, and the app cannot limit where to.' : "It can't reach the internet."}`;
 
-export function removeSheet(base: string, { id, name, kind }: Connection): Sheet {
+/** `tasksPause`: what becomes of the scheduled tasks that use it, or nothing. */
+export function removeSheet(base: string, { id, name, kind }: Connection, tasksPause: string): Sheet {
   return {
     title: `Remove ${name}?`,
     body: html`${back(base, `/c/${id}`, name)}
-<div class="head"><h1>Remove ${name}?</h1><p>No agent can use it any more, in any conversation. ${kind === 'program' ? 'The program, what it stored and its keys are' : 'Its key or sign-in is'} deleted from this Mac.</p></div>
+<div class="head"><h1>Remove ${name}?</h1><p>No agent can use it any more, in any conversation. ${tasksPause && `${tasksPause} `}${kind === 'program' ? 'The program, what it stored and its keys are' : 'Its key or sign-in is'} deleted from this Mac.</p></div>
 <p class="quiet">${kind === 'program' ? '' : `Nothing is deleted at ${name} itself. `}What was done with it stays written down in your conversations.</p>
 <div class="btns wide">${act(`${base}/c/${id}/remove`, 'Remove', 'danger')}<a class="btn" href="${base}/c/${id}">Keep it</a></div>`,
   };

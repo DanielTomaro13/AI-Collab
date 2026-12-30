@@ -2,8 +2,10 @@ import type { Context, Hono } from 'hono';
 import { html } from 'hono/html';
 import type { ToolRule } from '../../shared/connections.js';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
+import { sayTasksPause } from '../../shared/schedules.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
 import { Repository } from '../db/repo.js';
+import { ScheduleStore } from '../schedules/store.js';
 import { splitAddress } from './address.js';
 import type { ConnectionDesk } from './mac-page.js';
 import { PageError, typedIn, wordsOf, type Desk } from './mac-page-desk.js';
@@ -274,10 +276,15 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
   });
   app.get('/c/:id/connected', (c) => desk.show(c, connectedSheet(base, connectionOf(c), devicesThatSayYes(new Repository(desk.db)).length > 0)));
 
+  /** While all of them are paused, none is left that could. */
+  const tasksPause = (id: string): string => {
+    const tasks = new ScheduleStore(desk.db);
+    return tasks.state().all_paused ? '' : sayTasksPause(tasks.tasks(), id);
+  };
   app.post('/c/:id/off', (c) => {
     const { id, name } = connectionOf(c);
     store.lower(id, { isOn: false });
-    return desk.go(c, `/c/${id}`, { words: `${name} is switched off, in every conversation.`, kind: 'good' });
+    return desk.go(c, `/c/${id}`, { words: `${name} is switched off, in every conversation. ${tasksPause(id)}`.trim(), kind: 'good' });
   });
   app.post('/c/:id/on', (c) => {
     const connection = connectionOf(c);
@@ -285,7 +292,10 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     connections.turnOn(connection.id);
     return desk.go(c, `/c/${connection.id}`, { words: `${connection.name} is on again. Conversations use it once you switch it on there.`, kind: 'good' });
   });
-  app.get('/c/:id/remove', (c) => desk.show(c, removeSheet(base, connectionOf(c))));
+  app.get('/c/:id/remove', (c) => {
+    const connection = connectionOf(c);
+    return desk.show(c, removeSheet(base, connection, tasksPause(connection.id)));
+  });
   app.post('/c/:id/remove', async (c) => {
     const connection = connectionOf(c);
     await connections.remove(connection);
