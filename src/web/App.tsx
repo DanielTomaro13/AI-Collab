@@ -2418,6 +2418,7 @@ export function App() {
       pushToast(err instanceof Error ? err.message : 'Could not keep your message for later. Try again.', {
         durationMs: 6000,
       });
+      if (err instanceof ApiClientError && err.problem === 'gone') void library.refresh();
       return false;
     }
   };

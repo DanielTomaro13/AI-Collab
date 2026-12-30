@@ -203,6 +203,8 @@ export function removeStep(steps: readonly WorkflowStep[], number: number): Work
 export function completeItem(item: LibraryItem): LibraryItem {
   const words = item.text || item.steps?.[0]?.text || '';
   const card = item.card.trim() || shorten(words, LIBRARY_LIMITS.line);
+  // The editor does not show how many agents ours needs. One is enough once nobody works side by side.
+  const needsOne = item.steps?.every(({ agents }) => agents === 1);
   return {
     ...item,
     title: item.title.trim(),
@@ -210,6 +212,7 @@ export function completeItem(item: LibraryItem): LibraryItem {
     description: item.description || card,
     ask: item.ask.trim() || 'Ask anything…',
     ...(item.steps ? { steps: item.steps.map((step, i) => ({ ...step, title: stepName(step, i + 1) })) } : {}),
+    ...(needsOne ? { minAgents: undefined } : {}),
   };
 }
 
