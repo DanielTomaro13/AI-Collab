@@ -549,6 +549,9 @@ function isOwnersGrokHome(dir: string): boolean {
   }
 }
 
+/** Where Grok keeps the text of its turns: the first folder in every version, the others since version 2. */
+const SESSION_FOLDERS = ['sessions', 'agent-host/sessions', 'agent-host/projects'];
+
 /**
  * Grok writes every turn to disk and has no switch for that. The conversation belongs in one place.
  * When the setting names the owner's own Grok folder, the chats in it are not ours to remove.
@@ -556,10 +559,12 @@ function isOwnersGrokHome(dir: string): boolean {
 function removeGrokSessions(grokHomeDir: string, logger?: Logger): void {
   for (const home of [grokHomeDir, path.join(grokHomeDir, 'access')]) {
     if (isOwnersGrokHome(home)) continue;
-    try {
-      fs.rmSync(path.join(home, 'sessions'), { recursive: true, force: true });
-    } catch (err) {
-      logger?.warn('grok_sessions_not_removed', { error: err instanceof Error ? err.message : String(err) });
+    for (const folder of SESSION_FOLDERS) {
+      try {
+        fs.rmSync(path.join(home, folder), { recursive: true, force: true });
+      } catch (err) {
+        logger?.warn('grok_sessions_not_removed', { error: err instanceof Error ? err.message : String(err) });
+      }
     }
   }
 }

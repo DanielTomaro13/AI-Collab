@@ -142,6 +142,7 @@ Agents
 - **Claude Fast no longer fails because the fallback model matched the main model.** The default `CLAUDE_FALLBACK_MODEL` is `haiku`, and the Claude adapter leaves `--fallback-model` off when it would be the same as the model of the turn.
 - **On a Mac, Antigravity and Claude answer again, and project folders open.** The programs of all four agents now run on a Mac in the automatic tests whenever the code that starts them changes, without accounts.
 - Antigravity is told which files a project folder holds, because it can open files but not list them.
+- **Grok 2 can read, list, and search a project folder.** Before, every file in it stayed closed for this version.
 - Errors of Claude and Grok say what happened and what to do. A refused Claude sign-in ends at once instead of after minutes.
 - After you sign in again, Retry or a message to that agent alone brings it back.
 - A Claude service that is overloaded no longer pauses Claude.
