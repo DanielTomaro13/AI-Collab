@@ -1,6 +1,6 @@
 import { html } from 'hono/html';
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem } from '../../shared/library.js';
-import { diffLines, splitLines } from '../changes/lines.js';
+import { diffLines, hasHidden, splitLines } from '../changes/lines.js';
 import type { Found, FoundWhat } from './found-here.js';
 import type { Html, Sheet } from './mac-page-frame.js';
 import { act, back, field, inText, noteBox, type Note, type Typed } from './mac-page-views.js';
@@ -9,7 +9,7 @@ import { size, wholeText, type Parcel, type ParcelList, type ParcelText } from '
 /* Skills, roles and plugins that somebody else wrote. */
 
 const day = (at: number): string => new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
-export const placeOf = (link: string): string => link.replace(/^https?:\/\/(?:www\.)?/, '').replace('/tree/', ', ');
+export const placeOf = (link: string): string => inText(link.replace(/^https?:\/\/(?:www\.)?/, '').replace('/tree/', ', '));
 const kindOf = ({ kind }: Pick<LibraryItem, 'kind'>): string => (kind === 'role' ? 'Role' : 'Skill');
 
 // --- The start of it ---
@@ -113,7 +113,7 @@ function partCard(base: string, one: ParcelText, { before, taken, typed }: LookF
 ${canTake && !isOnly ? html`<label class="tick"><input type="checkbox" name="take.${id}" value="yes" ${isTicked ? 'checked' : ''}><span>${head}</span></label>` : html`<div>${head}</div>`}
 ${canTake && isOnly ? html`<input type="hidden" name="take.${id}" value="yes">` : ''}
 ${same ? html`<p class="state good">Already in your library. Nothing has changed.</p>` : ''}
-${/[^\P{C}\n\r\t]/u.test(whole) ? html`<p class="note look">There are signs in it that nobody can see. They stand as [U+…] in the text below.</p>` : ''}
+${hasHidden(whole) ? html`<p class="note look">There are signs in it that nobody can see. They stand as [U+…] in the text below.</p>` : ''}
 ${doubt ? html`<p class="note look">“${title}” may not work here: ${doubt}.</p>` : ''}
 ${leftOut.length > 0 ? html`<p class="small">Left out: ${leftOut.join(', ')}.</p>` : ''}
 ${isPartial ? html`<p class="quiet">There was too much to read at once. Look at this one alone, and nothing is missing.</p><div class="btns"><button class="btn" name="alone" value="${link}">Look at it alone</button></div>` : ''}
@@ -122,7 +122,7 @@ ${entry && !same ? html`<div><p class="small">What is different from the one in 
 <details ${isOnly && !same && !entry ? 'open' : ''}><summary>${entry && !same ? 'The whole new text' : 'Read it'}, ${size(whole)}</summary>
 ${description ? html`<h3 class="small">What it says about itself</h3><div class="words">${inText(description)}</div>` : ''}
 <h3 class="small">What your agents read</h3><div class="words">${inText(text)}</div>
-${files.map((file) => html`<h3 class="small">${file.path}</h3><div class="words">${inText(file.text)}</div>`)}</details></li>`;
+${files.map((file) => html`<h3 class="small">${inText(file.path)}</h3><div class="words">${inText(file.text)}</div>`)}</details></li>`;
 }
 
 /** Lines of the text around a change. */

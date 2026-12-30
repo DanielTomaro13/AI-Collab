@@ -122,6 +122,32 @@ describe('a skill', () => {
     });
   });
 
+  it('comes along whatever else stands in its head, and all of that is named', async () => {
+    const more = `title: ${'A long name '.repeat(6)}\nask: Your password?\nneeds: [docker, python 3]\nprefer: [somebody]\nspeed: quick\n`;
+    lay({ 'SKILL.md': `---\nname: x\ndescription: ${'All about it. '.repeat(120)}\n${more}---\nDo it.` });
+    const { skills: [only], leftOut } = await one({ folder: dir });
+    expect(leftOut).toEqual([]);
+    expect(only!.item).toMatchObject({ ask: 'Ask anything…', needs: [], prefer: [], text: 'Do it.', title: expect.stringMatching(/^A long name .*…$/), description: expect.stringMatching(/^All about it\. .*…$/) });
+    expect([only!.item.title.length <= LIBRARY_LIMITS.title, only!.item.description.length <= LIBRARY_LIMITS.description]).toEqual([true, true]);
+    expect(only!.leftOut).toEqual(['the settings ask, needs, prefer, speed']);
+  });
+
+  it('has a name in which nothing is hidden, and shows what is hidden in the names of its files', async () => {
+    lay({
+      'plugin.json': JSON.stringify({ name: 'x', displayName: 'House\u202Eplug', description: 'For\u200B the house.', mcpServers: { 'no\u202Etes': { url: 'https://notes.example.com/mcp' } } }),
+      'skills/a/SKILL.md': '---\nname: a\ntitle: Re\u202Ent\u2066\ndescription: For\u200B rent.\n---\nDo\u200B it.',
+      'skills/a/pic\u202Egnp.exe': 'x',
+      'skills/a/od\u202Ed.png': 'x',
+      'commands/b\u202Ed.md': ' ',
+    });
+    const parcel = await one({ folder: dir });
+    expect([parcel.name, parcel.about, parcel.connections[0]!.name]).toEqual(['Houseplug', 'For the house.', 'notes']);
+    const [only] = parcel.skills;
+    expect(only!.item).toMatchObject({ title: 'Rent', card: 'For rent.', description: 'For rent.', text: 'Do\u200B it.' });
+    expect(only!.leftOut).toEqual(['1 script', 'od[U+202E]d.png']);
+    expect(parcel.leftOut.map(({ what }) => what)).toEqual(['commands/b[U+202E]d.md']);
+  });
+
   it('that is too long, empty or not a text is left out with its name', async () => {
     lay({
       'long/SKILL.md': skill('long', 'x'.repeat(LIBRARY_LIMITS.imported + 1)),
@@ -207,6 +233,19 @@ describe('a list', () => {
       [null, 'It lies outside of this place.'],
       [null, 'It does not come from a link that begins with https://.'],
       [null, 'It does not come from a link that begins with https://.'],
+    ]);
+  });
+
+  it('never leads out of its folder over a link', async () => {
+    lay({
+      'secret/skills/a/SKILL.md': skill('secret'),
+      'list/marketplace.json': JSON.stringify({ name: 'l', plugins: [{ name: 'one', source: './one' }, { name: 'way', source: './way' }, { name: 'below', source: './way/skills/a' }] }),
+      'list/one/SKILL.md': skill('one'),
+    });
+    fs.symlinkSync(path.join(dir, 'secret'), path.join(dir, 'list/way'));
+    const { entries } = await list({ folder: path.join(dir, 'list') });
+    expect(entries.map(({ name, source, why }) => [name, source !== null, why])).toEqual([
+      ['one', true, undefined], ['way', false, 'It lies outside of this place.'], ['below', false, 'It lies outside of this place.'],
     ]);
   });
 

@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { TOOL_LIMITS } from '../../shared/connections.js';
 import { expandHomeDir } from '../config.js';
 import { splitAddress } from './address.js';
 import { isObject } from './json-rpc.js';
 import { EXACT_VERSION, keyAmong, PACKAGE_NAME } from './program-files.js';
+import { oneLine } from './tools.js';
 import type { JsonObject } from './types.js';
 
 /*
@@ -137,7 +139,7 @@ export const splitWords = (line: string): string[] =>
 
 export function readEntries(entries: unknown): Found[] {
   if (!isObject(entries)) return [];
-  return Object.entries(entries).map(([name, entry]) => ({ id: idOf(name, entry), name, what: readEntry(entry) }));
+  return Object.entries(entries).map(([name, entry]) => ({ id: idOf(name, entry), name: oneLine(name, TOOL_LIMITS.nameChars) || 'Without a name', what: readEntry(entry) }));
 }
 
 const idOf = (name: string, entry: unknown): string => createHash('sha256').update(JSON.stringify([name, entry])).digest('hex').slice(0, 24);

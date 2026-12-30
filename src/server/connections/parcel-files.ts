@@ -219,7 +219,9 @@ async function withLink<T>({ link: typed, commit }: { link: string; commit?: str
 function readTree(out: Buffer): { files: ParcelFile[]; ids: Map<string, string> } {
   const files: ParcelFile[] = [];
   const ids = new Map<string, string>();
-  for (const line of out.toString().split('\0').slice(0, MOST_ENTRIES)) {
+  const lines = out.toString().split('\0');
+  if (lines.length > MOST_ENTRIES) return refuse('There is too much at this link. Download it, and choose the folder with the skills themselves.');
+  for (const line of lines) {
     const [, mode, type, id, name] = /^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/s.exec(line) ?? [];
     if (!name) continue;
     // Links, and whole projects that lie elsewhere.

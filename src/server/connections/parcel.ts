@@ -3,11 +3,13 @@ import path from 'node:path';
 import { readFrontMatter, type FrontMatter } from '../../shared/front-matter.js';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type Wish } from '../../shared/library.js';
+import { showHidden } from '../changes/lines.js';
 import { LibraryFileError, readItem } from '../library/read-item.js';
 import type { Library } from '../library/types.js';
 import { readEntries, type Found } from './found-here.js';
 import { isObject } from './json-rpc.js';
 import { withFiles, type FetchOptions, type FileSource, type ParcelFile, type ParcelFiles } from './parcel-files.js';
+import { oneLine, plainText } from './tools.js';
 import type { JsonObject } from './types.js';
 import { count } from './words.js';
 
@@ -70,7 +72,7 @@ export function readParcel(source: ParcelSource, o: FetchOptions = {}): Promise<
   return withFiles(source, (files) => new Reader(files, source.said).read(), o);
 }
 
-const text = (value: unknown, max: number = LIBRARY_LIMITS.description): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const text = (value: unknown, max: number = LIBRARY_LIMITS.description): string => (typeof value === 'string' ? oneLine(value, max) : '');
 const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((one) => typeof one === 'string') : []);
 /** `./skills/x/` as `skills/x`. Nothing for what leads out of the folder. */
 const inside = (place: string): string | null => {
@@ -111,7 +113,7 @@ class Reader {
   }
 
   async read(): Promise<Parcel | ParcelList> {
-    if (this.files.length === 0) throw new LibraryFileError(`There is no “${this.all.place}” at this place.`);
+    if (this.files.length === 0) throw new LibraryFileError(`There is no “${showHidden(this.all.place)}” at this place.`);
     const heads = await this.readAll([...LISTS, ...MANIFESTS, ...CONNECTION_FILES]);
     // What was picked from a list can lie beside the list itself.
     const list = this.said ? undefined : LISTS.map((file) => readJson(heads.get(file))).find((one) => Array.isArray(one?.plugins));
@@ -199,7 +201,7 @@ class Reader {
     const entries = places.map((place) => {
       const { head } = readFrontMatter(found.get(place) ?? '', { lenient: true });
       const link = this.linkOf(dirOf(place));
-      return { name: text(head.name, 80) || baseOf(dirOf(place)), about: text(head.description, 400), source: this.all.commit ? { link } : { folder: link } };
+      return { name: text(head.name, 80) || text(baseOf(dirOf(place)), 80), about: text(head.description, 400), source: this.all.commit ? { link } : { folder: link } };
     });
     return { name: this.lastName(), link: this.linkOf(''), entries };
   }
@@ -214,7 +216,7 @@ class Reader {
     this.named.add(place);
     for (const { path: name } of beside) this.named.add(join(folder, name));
     const refuse = (why: string): null => {
-      this.leftOut.push({ what: join(this.at, place), why });
+      this.leftOut.push({ what: showHidden(join(this.at, place)), why });
       return null;
     };
     if (file === undefined) return refuse('It is not a text, or there was too much to read at once.');
@@ -231,7 +233,7 @@ class Reader {
     return {
       item: { ...item, helps: wishesOf(head), ...(files.length > 0 ? { files } : {}) },
       link: this.linkOf(SKILL_FILE.test(baseOf(place)) ? folder : place),
-      leftOut: [...leftOut, ...(unknown.length > 0 ? [`${unknown.length === 1 ? 'the setting' : 'the settings'} ${unknown.join(', ')}`] : [])],
+      leftOut: [...leftOut, ...(unknown.length > 0 ? [`${unknown.length === 1 ? 'the setting' : 'the settings'} ${unknown.map(showHidden).join(', ')}`] : [])],
       ...(doubt ? { doubt } : {}),
       ...(isPartial ? { isPartial } : {}),
     };
@@ -304,6 +306,7 @@ class Reader {
       const clean = inside(place);
       if (clean === null) return 'It lies outside of this place.';
       const to = join(this.at, clean);
+      if (this.all.files.some((file) => file.kind === 'link' && (file.path === to || isBelow(to, file.path)))) return 'It lies outside of this place.';
       if (!this.all.commit) return { folder: to ? `${this.all.link}/${to}` : this.all.link };
       return { link: `${this.all.link}${to ? `#${to}` : ''}` };
     };
@@ -344,7 +347,7 @@ class Reader {
   }
 
   private lastName(): string {
-    return baseOf(this.at) || baseOf(this.all.link.replace(/\/tree\/[^/]+$/, '')) || 'Skills';
+    return text(baseOf(this.at) || baseOf(this.all.link.replace(/\/tree\/[^/]+$/, '')), 80) || 'Skills';
   }
 }
 
@@ -377,7 +380,7 @@ const spokenOf = (names: ReadonlySet<string>, words: string): string[] =>
 
 const MOST_NAMED = 5;
 const named = (files: readonly string[], why?: string): string[] => [
-  ...files.slice(0, MOST_NAMED).map((file) => (why ? `${file} (${why})` : file)),
+  ...files.slice(0, MOST_NAMED).map((file) => (why ? `${showHidden(file)} (${why})` : showHidden(file))),
   ...(files.length > MOST_NAMED ? [`${count(files.length - MOST_NAMED, 'more file')}${why ? ` (${why})` : ''}`] : []),
 ];
 
@@ -385,13 +388,13 @@ export const size = (what: string | number): string => `${(typeof what === 'stri
 
 // --- One text ---
 
-/** Only the name, the description and the words come along. A stranger does not choose agents or write into the message box. */
+/** What is shown in lists loses signs that nobody can see. The words themselves stay as they are, and the page marks them. */
 function readForeign(kind: 'skill' | 'role', name: string, file: string): { item: LibraryItem; unknown: string[] } | null {
   try {
     const { item, leftOut } = readItem(kind, name, file, { lenient: true });
-    const { title, card, description, ask, text: words } = item;
+    const { title, card, description } = item;
     return {
-      item: { kind, id: randomUUID(), title, card, description, ask, example: '', sample: '', needs: [], helps: [], prefer: [], text: words },
+      item: { ...item, id: randomUUID(), title: text(title, LIBRARY_LIMITS.title) || 'Without a name', card: text(card), description: plainText(description, LIBRARY_LIMITS.description) },
       unknown: leftOut,
     };
   } catch (error) {

@@ -57,6 +57,11 @@ url = "https://elsewhere.example.com"
     expect(JSON.stringify(apps)).not.toContain(KEY);
   });
 
+  it('has names in which nothing is hidden', () => {
+    put('.cursor/mcp.json', { mcpServers: { 'no\u202Etes': { url: 'https://a.example.com/mcp' }, '\u200B': { url: 'https://b.example.com/mcp' }, ['x'.repeat(200)]: { url: 'https://c.example.com/mcp' } } });
+    expect(foundOn(home)[0]!.found.map(({ name }) => name)).toEqual(['notes', 'Without a name', `${'x'.repeat(59)}…`]);
+  });
+
   it('is nothing where an app is not there, and a sentence where its file is broken', () => {
     expect(foundOn(home)).toEqual([]);
     put('.cursor/mcp.json', '{ "mcpServers": ');
