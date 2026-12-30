@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AdapterRegistryLike } from '../src/server/adapters/types.js';
-import { linkedHealth, type LinkedState } from '../src/shared/linked.js';
 import type { ApiErrorEnvelope } from '../src/shared/errors.js';
-import { isBuiltIn, type LinkedId, type ProviderHealth, type ProviderId, type RouteDecision, type RunRecord } from '../src/shared/types.js';
+import { isBuiltIn, type ProviderId, type RouteDecision, type RunRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 import { CLOUD, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
+import { onlyReady, setStates } from './linked-states.js';
 
 /** Who answers a question on the real server when AIs are linked, and what the owner reads when nobody does. */
 
@@ -14,26 +13,6 @@ const [STUDY_ID, CLOUD_ID] = [STUDY.id!, CLOUD.id!];
 const TINY: LinkedInput = { ...STUDY, id: 'own:tiny000001', name: 'Tiny', settings: { ...STUDY.settings, context: 4_096 } };
 
 type Server = Awaited<ReturnType<typeof bootEngine>>;
-
-/** What a look at them would find now. The trial app itself never finds a linked AI away. */
-function setStates(adapters: AdapterRegistryLike, states: Partial<Record<LinkedId, LinkedState>>): void {
-  const [healthOf, linkedOf] = [adapters.getHealth.bind(adapters), adapters.getLinkedHealth.bind(adapters)];
-  const now = (health: ProviderHealth): ProviderHealth => {
-    const state = health.linked && states[health.linked.id];
-    return state ? linkedHealth({ ...health.linked!, state }) : health;
-  };
-  adapters.getHealth = async (id, look) => now(await healthOf(id, look));
-  adapters.getLinkedHealth = async (look) => (await linkedOf(look)).map(now);
-}
-
-/** Only these of the four can answer. The others are at a limit. */
-function onlyReady(adapters: AdapterRegistryLike, ready: readonly ProviderId[]): void {
-  const healthOf = adapters.getHealth.bind(adapters);
-  adapters.getHealth = async (id, look) => {
-    const health = await healthOf(id, look);
-    return !isBuiltIn(id) || ready.includes(id) ? health : { ...health, ready: false, circuitState: 'open_quota' };
-  };
-}
 
 async function ask(t: Server, body: Record<string, unknown>) {
   const { id } = t.thread();
@@ -94,20 +73,24 @@ describe('Auto', () => {
     const t = await bootEngine({ linked: [STUDY, CLOUD], onlyLinked: true });
     setStates(t.server.adapters, { [STUDY_ID]: 'off' });
     const { status, error } = await ask(t, { routing: 'auto' });
-    expect([status, error!.code, error!.message]).toEqual([422, 'PROVIDER_UNAVAILABLE', 'No agent is ready to answer.']);
-    expect(error!.actionHint).toBe('Cloud Example may cost money, so the app does not ask it by itself. Choose it yourself.');
+    expect([status, error!.code]).toEqual([422, 'PROVIDER_UNAVAILABLE']);
+    expect(error!.message).toBe('Cloud Example may cost money, so the app does not ask it by itself.');
+    expect(error!.actionHint).toBe('Choose it yourself.');
     expect(t.calls).toEqual([]);
   });
 
   it('says what to do when it may take nobody', async () => {
     const t = await bootEngine({ linked: [{ ...STUDY, byItself: false }], onlyLinked: true });
-    const hint = async () => (await ask(t, { routing: 'auto', shownCompanies: [] })).error!.actionHint;
-    expect(await hint()).toBe('The app does not ask Study by itself. Choose it yourself.');
+    const words = async () => {
+      const { message, actionHint } = (await ask(t, { routing: 'auto', shownCompanies: [] })).error!;
+      return `${message} ${actionHint}`;
+    };
+    expect(await words()).toBe('The app does not ask Study by itself. Choose it yourself.');
     t.server.repo.db.run('UPDATE linked_ais SET by_itself = 1');
     setStates(t.server.adapters, { [STUDY_ID]: 'away' });
-    expect(await hint()).toBe('Study does not answer right now. Choose it yourself to try it all the same.');
+    expect(await words()).toBe('Study does not answer right now. Choose it yourself to try it all the same.');
     setStates(t.server.adapters, { [STUDY_ID]: 'key' });
-    expect(await hint()).toBe('Enter a new key for Study on your Mac with `npm run ais`.');
+    expect(await words()).toBe('No agent is ready to answer. Enter a new key for Study on your Mac with `npm run ais`.');
   });
 
   it('gives a picture to a linked AI that sees it when none of the four does', async () => {

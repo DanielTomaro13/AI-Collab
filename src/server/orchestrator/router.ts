@@ -893,24 +893,33 @@ async function askFirstError(
 /** Nobody can answer, or only AIs that the app does not ask by itself. */
 async function nobodyReadyError({ adapters }: RouterDeps): Promise<AppError> {
   const all = await allHealth(adapters);
+  const byChoice = whyOnlyByChoice(all.filter(({ linked, ready }) => linked && ready), adapters);
   return new AppError({
     code: ERROR_CODES.PROVIDER_UNAVAILABLE,
     message: 'No agent is ready to answer.',
     status: 422,
     retryable: false,
-    actionHint: describeOnlyByChoice(all.filter(({ linked, ready }) => linked && ready), adapters) ?? describeNoneReady(all),
+    actionHint: describeNoneReady(all),
+    ...byChoice,
   });
 }
 
-/** Why the app does not take one of these by itself, although each of them can be asked. */
-function describeOnlyByChoice(all: readonly ProviderHealth[], adapters: AdapterRegistryLike): string | null {
+/** Why the app takes none of these by itself, although each of them can be asked. */
+function whyOnlyByChoice(
+  all: readonly ProviderHealth[],
+  adapters: AdapterRegistryLike,
+): { message: string; actionHint: string } | null {
   if (all.length === 0) return null;
   const awake = all.filter(({ linked }) => linked?.state !== 'away');
   const ids = (awake.length > 0 ? awake : all).map(({ provider }) => provider);
   const [does, them, one] = ids.length === 1 ? ['does', 'it', 'it'] : ['do', 'them', 'one of them'];
-  if (awake.length === 0) return `${nameAgents(ids)} ${does} not answer right now. Choose ${one} yourself to try it all the same.`;
-  if (!ids.every((id) => adapters.costsMoney(id))) return `The app does not ask ${nameAgents(ids, 'or')} by itself. Choose ${one} yourself.`;
-  return `${nameAgents(ids)} may cost money, so the app does not ask ${them} by itself. Choose ${one} yourself.`;
+  const actionHint = `Choose ${one} yourself.`;
+  if (awake.length === 0) {
+    return { message: `${nameAgents(ids)} ${does} not answer right now.`, actionHint: `Choose ${one} yourself to try it all the same.` };
+  }
+  return ids.every((id) => adapters.costsMoney(id))
+    ? { message: `${nameAgents(ids)} may cost money, so the app does not ask ${them} by itself.`, actionHint }
+    : { message: `The app does not ask ${nameAgents(ids, 'or')} by itself.`, actionHint };
 }
 
 export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Promise<RouteDecision> {
