@@ -91,6 +91,17 @@ describe('a skill from a link', () => {
     expect(library.get('skill', theirs.item.id)!.item).toEqual(theirs.item);
   });
 
+  it('with something like a key in it does not come in, and the page says which one', async () => {
+    const key = ['sk', 'ant', 'api03', 'abcdefghijklmnop1234567890'].join('-');
+    put('keys', { 'a/SKILL.md': skill('a'), 'b/SKILL.md': skill('b', `Use ${key}.`) });
+    await look(link('keys'));
+    const [a, b] = [...at().document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(({ name }) => name);
+    await at().press('Take what is ticked', { [a!]: true, [b!]: true });
+    expect(at().note).toBe('There is something in “B” that looks like a key or a password. Such a text does not go into the library.');
+    expect(own()).toEqual([]);
+    expect(at().document.querySelector<HTMLInputElement>(`[name="${a}"]`)!.checked).toBe(true);
+  });
+
   it('can be removed again', async () => {
     put('gone', { 'SKILL.md': skill('gone') });
     await look(link('gone'));

@@ -5,7 +5,7 @@ import { TOOL_LIMITS } from '../../shared/connections.js';
 import { expandHomeDir } from '../config.js';
 import { splitAddress } from './address.js';
 import { isObject } from './json-rpc.js';
-import { EXACT_VERSION, keyAmong, PACKAGE_NAME } from './program-files.js';
+import { EXACT_VERSION, keyAmong, PACKAGE_NAME, TAKEN_VARIABLE } from './program-files.js';
 import { oneLine } from './tools.js';
 import type { JsonObject } from './types.js';
 
@@ -125,7 +125,7 @@ export function readEntry(entry: unknown): FoundWhat {
   const address = [entry.url, entry.serverUrl, entry.httpUrl].find((value) => typeof value === 'string' && value !== '');
   if (typeof address === 'string') return address.includes('${') ? no('Its address is put together by the other app.') : webFrom(address);
   if (typeof entry.command !== 'string' || !entry.command) return no('It says neither an address nor a program.');
-  const names = isObject(entry.env) ? Object.keys(entry.env) : [];
+  const names = isObject(entry.env) ? Object.keys(entry.env).filter((name) => !TAKEN_VARIABLE.test(name)) : [];
   // Some write the whole line into one field.
   const [command = '', ...first] = entry.args === undefined ? splitWords(entry.command) : [entry.command];
   return readCommand(command, [...first, ...textsOf(entry.args)], names);

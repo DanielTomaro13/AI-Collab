@@ -105,9 +105,9 @@ describe('a program on this Mac', () => {
     expect(await said({ package: 'docker run -i example/thing' })).toContain('It runs in Docker.');
     expect(await said({ folder: path.join(home, 'gone') })).toContain('There is no folder');
     expect(await said({ folder: mac.config.dataDir })).toContain("AI-Collab's own data");
-    expect(await said({ args: '--api-key=kq7Zt3Rw9Xb2Lm5Nc8Vd1Fg4Hj6' })).toContain('looks like a key');
+    expect(await said({ args: '--api-key=kq7Zt3Rw9Xb2Lm5Nc8Vd1Fg4Hj6' })).toBe('“--api-key” looks like a key. Enter it under “It needs a key”, so that it stays in a file of its own.');
     expect(await said({ variable1: 'KEY' })).toBe('Enter the key for “KEY” too.');
-    expect(await said({ variable1: 'PATH', value1: 'x' })).toContain('cannot be called “PATH”');
+    expect(await said({ variable1: 'PATH', value1: 'x' })).toBe('A key cannot be called “PATH”.');
     expect([installed, mac.store.list()]).toEqual([[], []]);
   });
 
@@ -163,8 +163,8 @@ describe('a program on this Mac', () => {
     const { body } = await send(origin + headers.location!);
     expect(body).toContain('Installing Tool…');
     expect(body).toContain('<meta http-equiv="refresh" content="2">');
-    stopped = true;
     await send(`${origin}${headers.location!}/stop`, { method: 'POST', headers: { origin } });
+    stopped = true;
     await at().open(origin + headers.location!);
     expect(at().note).toBe('It was stopped.');
     expect(mac.store.list()).toEqual([]);
@@ -226,6 +226,10 @@ describe('what was found on this Mac', () => {
       expect([fieldOf('address').value, fieldOf('home').checked]).toEqual([service.url, true]);
       await at().press('Connect');
       expect(at().title).toBe('notes has 3 tools');
+      await at().open(`${mac.page.url}found`);
+      expect(at().text).not.toContain('notes Connected');
+      await at().open(`${mac.page.url}c/${only().id}/agents`);
+      await at().press('All four');
       await at().open(`${mac.page.url}found`);
       expect(at().text).toContain('notes Connected');
     } finally {

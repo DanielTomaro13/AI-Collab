@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { readFrontMatter, type FrontMatter } from '../../shared/front-matter.js';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type Wish } from '../../shared/library.js';
@@ -10,7 +11,7 @@ import { readEntries, type Found } from './found-here.js';
 import { isObject } from './json-rpc.js';
 import { withFiles, type FetchOptions, type FileSource, type ParcelFile, type ParcelFiles } from './parcel-files.js';
 import { oneLine, plainText } from './tools.js';
-import type { JsonObject } from './types.js';
+import { ServiceError, type JsonObject } from './types.js';
 import { count } from './words.js';
 
 /** A skill or a role in a parcel. */
@@ -443,6 +444,11 @@ export function takeParcel(parcel: Parcel, chosen: { skills: string[]; roles: st
   for (const one of parts) {
     const { item, link, leftOut } = one;
     const before = alreadyThere(one, library);
-    library.save(item.kind, before?.item.id ?? item.id, { item, source: { link, ...(commit ? { commit } : {}), leftOut } }, before?.updatedAt ?? undefined);
+    try {
+      library.save(item.kind, before?.item.id ?? item.id, { item, source: { link, ...(commit ? { commit } : {}), leftOut } }, before?.updatedAt ?? undefined);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== ERROR_CODES.SECRET_DETECTED) throw error;
+      throw new ServiceError('refused', `There is something in “${item.title}” that looks like a key or a password. Such a text does not go into the library.`);
+    }
   }
 }

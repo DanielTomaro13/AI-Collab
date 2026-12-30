@@ -108,6 +108,10 @@ describe('one entry', () => {
     expect(JSON.stringify(program)).not.toContain(KEY);
   });
 
+  it('leaves out what the app sets itself', () => {
+    expect(readEntry({ command: 'npx', args: ['tool'], env: { PATH: '/x/bin', HOME: '/x', TOOL_KEY: 'x' } })).toMatchObject({ variables: ['TOOL_KEY'] });
+  });
+
   it('leaves out what the other app fills in', () => {
     expect(readCommand('npx', ['a', '--home', '${HOME}'])).toMatchObject({ args: [], remark: expect.stringContaining('put together by the other app') });
   });

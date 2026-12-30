@@ -16,6 +16,7 @@ import { programDirs } from './program-files.js';
 import type { ConnectionStore } from './store.js';
 import { oneLine } from './tools.js';
 import type { ConnectionRecord } from './types.js';
+import { isUnfinished } from './words.js';
 
 export interface ProgramSteps {
   resolvePackage: typeof resolvePackage;
@@ -78,7 +79,7 @@ function wantsOwnStep(codeDir: string): boolean {
 }
 
 export const isConnected = (store: ConnectionStore, what: FoundWhat): boolean =>
-  store.list().some(({ target }) =>
+  store.list().filter((one) => !isUnfinished(one)).some(({ target }) =>
     what.kind === 'web' ? 'url' in target && target.url === what.url && !target.restInKeys : what.kind === 'program' && 'package' in target && target.package === what.package,
   );
 
