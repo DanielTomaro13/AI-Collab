@@ -133,6 +133,8 @@ export interface ActiveRun {
   status: RunStatus;
   startedAt: number;
   steps: ActiveStep[];
+  /** Steps of linked AIs and those that wait for one. In a list of their own because older apps know only the four. */
+  linkedSteps?: ActiveStep[];
 }
 
 /**
@@ -155,6 +157,8 @@ export interface WorkloadOverview {
   now: ActiveRun[];
   /** Every agent the app knows, in their usual order, also those that did nothing. */
   agents: AgentWork[];
+  /** Linked AIs, in a list of their own because older apps know only the four. */
+  linked?: AgentWork[];
   /** Working time per day, oldest first, for days in the server's time zone. Empty for one conversation. */
   days: Array<{ day: string; workingMs: AgentMap<number> }>;
   shares: AgentMap<WorkShare>;

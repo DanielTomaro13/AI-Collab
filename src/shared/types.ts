@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AgentAccess, Citation, ToolActivity, TurnAccess } from './access.js';
 import type { TurnGateway } from './connections.js';
+import type { AnswerStage, LinkedView } from './linked.js';
 import type { ThreadTeam } from './saved-teams.js';
 import type { UsageWindow } from './usage.js';
 
@@ -413,7 +414,22 @@ export const RouteDecisionTeamPlanItemSchema = z.object({
 });
 export type RouteDecisionTeamPlanItem = z.infer<typeof RouteDecisionTeamPlanItemSchema>;
 
-export const NOT_READY_REASONS = ['limit', 'login', 'rest', 'missing', 'broken', 'pictures', 'paid'] as const;
+export const NOT_READY_REASONS = [
+  'limit',
+  'login',
+  'rest',
+  'missing',
+  'broken',
+  'pictures',
+  'paid',
+  // Of linked AIs. `too_small`: for teamwork.
+  'gone',
+  'off',
+  'not_here',
+  'away',
+  'too_small',
+] as const;
+export type NotReadyReason = (typeof NOT_READY_REASONS)[number];
 
 /** An agent that was asked for or chosen but does not answer, and why. */
 export const LeftOutSchema = z.object({
@@ -558,6 +574,8 @@ export interface ProviderHealth {
   lastCheckedAt: number;
   lastErrorCode?: string;
   detail?: string;
+  /** Only of a linked AI, and missing when it is not linked here any more. */
+  linked?: LinkedView;
 }
 
 export interface TokenUsage {
@@ -567,10 +585,14 @@ export interface TokenUsage {
   thinkingTokens?: number;
   cachedTokens?: number;
   costUsd?: number;
+  /** The price is not known. `costUsd` then counts for the spending limits only and is not shown. */
+  costIsAssumed?: true;
 }
 
 export type AdapterEvent =
   | { type: 'init'; provider: ProviderId; transport: TransportMode; model: string }
+  /** What a linked AI does before its first word. */
+  | { type: 'stage'; stage: AnswerStage }
   | { type: 'thinking_delta'; text: string }
   | { type: 'text_delta'; text: string }
   | { type: 'rate_limit'; status: 'allowed' | 'limited'; rateLimitType?: string; resetsAtMs?: number; message?: string; utilization?: number }
@@ -604,7 +626,13 @@ export interface AdapterTurnRequest {
   planOnly?: boolean;
   /** The way to the connections of this turn. It holds a key, so it is never logged or stored. */
   gateway?: TurnGateway;
+  /**
+   * The same question in less room, counted like the room of the reader. Null when nothing is left that can go. Only a
+   * linked AI has this: its server may count more tokens than the app did, and then the question is built again.
+   */
+  shorter?(room: number): Pick<AdapterTurnRequest, 'systemPrompt' | 'prompt' | 'projectText' | 'changeRules'> | null;
   maxOutputTokens?: number;
+  /** Absent: no limit. At 0 nothing may be spent. */
   maxBudgetUsd?: number;
   wallTimeoutMs?: number;
   stallTimeoutMs?: number;
@@ -639,6 +667,8 @@ export interface ThreadSSEEvent {
     | 'message.delta'
     | 'message.done'
     | 'message.activity'
+    /** `MessageStage`: what a linked AI does before its first word, and what it did not get to read. */
+    | 'message.stage'
     | 'steer.queued'
     | 'steer.applied'
     | 'decision.resolved'

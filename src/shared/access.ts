@@ -145,15 +145,20 @@ export interface ProjectSummary {
   changes: boolean;
 }
 
+/** What the owner allows one agent. */
+export interface AccessEntry {
+  provider: ProviderId;
+  limit: AgentAccess;
+  /** What the configured transport can do. A switch the transport cannot honour is shown disabled. */
+  supported: AgentAccess;
+  /** Where changes are on, the app sends this agent file texts, because it cannot open the folder. */
+  text?: boolean;
+}
+
 export interface AccessOverview {
-  agents: Array<{
-    provider: ProviderId;
-    limit: AgentAccess;
-    /** What the configured transport can do. A switch the transport cannot honour is shown disabled. */
-    supported: AgentAccess;
-    /** Where changes are on, the app sends this agent file texts, because it cannot open the folder. */
-    text?: boolean;
-  }>;
+  agents: AccessEntry[];
+  /** Linked AIs, in a list of their own because older apps know only the four. */
+  linked?: AccessEntry[];
   projects: ProjectSummary[];
 }
 

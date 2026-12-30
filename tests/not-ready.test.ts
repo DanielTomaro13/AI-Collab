@@ -94,7 +94,7 @@ describe('a message that nobody can answer', () => {
     const missing = health('grok', { authStatus: 'missing' });
     const capped = health('antigravity', { circuitState: 'open_quota', resetsAtMs: Date.now() + HOUR });
     expect(describeNoneReady([out, missing])).toBe('Log in to Claude on your Mac, then try again.');
-    expect(describeNoneReady([missing])).toBe('Set one up on your Mac, then try again.');
+    expect(describeNoneReady([missing])).toBe('On your Mac, sign in to Claude, Antigravity, Grok or ChatGPT, or link another AI with `npm run ais`.');
     expect(describeNoneReady([out, capped])).toMatch(/^Antigravity is back at .+\.$/);
     expect(describeNoneReady([health('antigravity', { circuitState: 'open_quota' })])).not.toContain('Mac');
   });

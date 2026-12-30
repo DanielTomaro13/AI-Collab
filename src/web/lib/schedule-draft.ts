@@ -1,6 +1,7 @@
 import type { AccessOverview, RunCeiling } from '../../shared/access.js';
 import { LIBRARY_LIMITS, withNote, type LibraryEntry } from '../../shared/library.js';
 import { needsFolder, needsWeb, nextTimes, SCHEDULE_LIMITS, type ScheduledTask, type TimeRule } from '../../shared/schedules.js';
+import { costsMoney } from '../../shared/linked.js';
 import { splitMentions } from '../../shared/mentions.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import { shorten } from './saved-teams.js';
@@ -63,7 +64,7 @@ export function newerWords(task: ScheduledTask, original: LibraryEntry | undefin
 
 /** Those who cost money here. A task only uses the plans. */
 export const paidAgents = (providers: readonly ProviderHealth[]): ProviderId[] =>
-  providers.filter(({ transport }) => transport === 'api').map(({ provider }) => provider);
+  providers.filter(costsMoney).map(({ provider }) => provider);
 
 /** Whether somebody who may do the task could search the web or read files. */
 export function canAnyone(what: 'web' | 'files', task: ScheduledTask, access: AccessOverview, paid: readonly ProviderId[]): boolean {

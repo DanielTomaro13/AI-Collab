@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MessageSkillsSchema } from './library.js';
-import { parseMentions } from './mentions.js';
+import { parseMentions, type LinkedMention } from './mentions.js';
 import type { ThreadTeam } from './saved-teams.js';
 import {
   CouncilConfigSchema,
@@ -65,8 +65,9 @@ export interface WaitingMessage {
 /** The agents a message asks by name or by choice. Null when any agent may answer it. */
 export function askedAgents(
   message: Pick<MessageForLater, 'content' | 'mode' | 'routing' | 'selectedAgents' | 'relayConfig'>,
+  linked?: readonly LinkedMention[],
 ): ProviderId[] | null {
-  const { mentionedAgents, hadAll } = parseMentions(message.content);
+  const { mentionedAgents, hadAll } = parseMentions(message.content, linked);
   if (hadAll) return null;
   if (mentionedAgents) return mentionedAgents;
   if (message.routing === 'auto') return null;
@@ -85,8 +86,9 @@ export function agentsToWaitFor(
   message: Parameters<typeof askedAgents>[0],
   setUp: readonly ProviderId[],
   backAt: ReadonlyMap<ProviderId, number | null>,
+  linked?: readonly LinkedMention[],
 ): ProviderId[] {
-  const asked = askedAgents(message);
+  const asked = askedAgents(message, linked);
   const candidates = asked?.filter((id) => setUp.includes(id)) ?? setUp;
   const limited = candidates.filter((id) => backAt.has(id));
   const needed = asked === null ? 1 : message.mode === 'collaborate' ? 2 : candidates.length;

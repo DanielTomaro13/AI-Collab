@@ -1,7 +1,7 @@
 import type { FileProblem } from './changes.js';
 import type { ConnectionCode } from './connections.js';
 import type { LibraryCode } from './library-words.js';
-import type { ProviderId } from './types.js';
+import { isBuiltIn, type LinkedId, type ProviderId } from './types.js';
 import { agentName, formatMoment } from './wording.js';
 
 /** The detail of an answer that ended because its project folder was out of reach, not switched off. */
@@ -17,6 +17,12 @@ export const ERROR_CODES = {
   CLI_PARSE_ERROR: 'CLI_PARSE_ERROR',
   CLI_MODEL_UNAVAILABLE: 'CLI_MODEL_UNAVAILABLE',
   MODEL_NO_ANSWER: 'MODEL_NO_ANSWER',
+  /** The computer or the company of a linked AI did not answer. */
+  AI_AWAY: 'AI_AWAY',
+  /** It was removed, switched off, or linked on another Mac. */
+  AI_NOT_LINKED: 'AI_NOT_LINKED',
+  /** Auto would take a company that the screen did not name. The answer lists them in `companies`. */
+  AI_ASK_FIRST: 'AI_ASK_FIRST',
   /** The owner took away what the agent was using for this answer. */
   ACCESS_LOWERED: 'ACCESS_LOWERED',
   SANDBOX_ERROR: 'SANDBOX_ERROR',
@@ -67,6 +73,8 @@ export interface ApiErrorEnvelope {
     reason?: AccountProblem;
     /** What is wrong with something from the library or with a connection. */
     problem?: LibraryCode | ConnectionCode;
+    /** Whom Auto would ask now for money. Nobody was asked yet: sent again with these in `shownCompanies` it goes on. */
+    companies?: LinkedId[];
   };
 }
 
@@ -80,6 +88,7 @@ export class AppError extends Error {
   readonly files?: FileProblem[];
   readonly reason?: AccountProblem;
   readonly problem?: LibraryCode | ConnectionCode;
+  readonly companies?: LinkedId[];
 
   constructor(opts: {
     code: ErrorCode;
@@ -92,6 +101,7 @@ export class AppError extends Error {
     files?: FileProblem[];
     reason?: AccountProblem;
     problem?: LibraryCode | ConnectionCode;
+    companies?: LinkedId[];
   }) {
     super(opts.message);
     this.name = 'AppError';
@@ -104,6 +114,7 @@ export class AppError extends Error {
     this.files = opts.files;
     this.reason = opts.reason;
     this.problem = opts.problem;
+    this.companies = opts.companies;
   }
 
   toEnvelope(): ApiErrorEnvelope {
@@ -118,6 +129,7 @@ export class AppError extends Error {
         ...(this.files ? { files: this.files } : {}),
         ...(this.reason ? { reason: this.reason } : {}),
         ...(this.problem ? { problem: this.problem } : {}),
+        ...(this.companies ? { companies: this.companies } : {}),
       },
     };
   }
@@ -131,8 +143,44 @@ export function getLoginCommand(provider?: ProviderId): string {
   return 'agy login';
 }
 
+/** What can be done about a linked AI. It has no program to sign in to and nothing in .env. Null: like everybody else. */
+function linkedHint(code: string, name: string): string | null {
+  const onMac = 'on your Mac with `npm run ais`';
+  switch (code) {
+    case ERROR_CODES.AI_AWAY:
+      return 'Tap Retry when it is there again, or ask another agent.';
+    case ERROR_CODES.AI_NOT_LINKED:
+    case ERROR_CODES.CLI_NOT_FOUND:
+      return `Look at ${name} ${onMac}, or ask another agent.`;
+    case ERROR_CODES.CLI_AUTH_EXPIRED:
+    case ERROR_CODES.API_KEY_MISSING:
+    case ERROR_CODES.API_AUTH_INVALID:
+      return `Enter a new key for ${name} ${onMac}, then tap Retry.`;
+    case ERROR_CODES.CLI_SUBSCRIPTION_CAP:
+    case ERROR_CODES.API_QUOTA_EXCEEDED:
+      return `Top up your account with ${name}, or ask another agent.`;
+    case ERROR_CODES.CLI_MODEL_UNAVAILABLE:
+      return `Choose another model for ${name} ${onMac}.`;
+    case ERROR_CODES.MODEL_NO_ANSWER:
+      return `${name} stopped before writing an answer. Tap Retry or reword the message.`;
+    case ERROR_CODES.CONTEXT_BUDGET_EXCEEDED:
+      return 'Shorten the message, start a new conversation, or ask another agent.';
+    case ERROR_CODES.BUDGET_EXCEEDED:
+      return `Your spending limit is reached. You see it, and what ${name} costs, ${onMac}.`;
+    case ERROR_CODES.SECRET_DETECTED:
+      return 'Take it out and send the text again. If it is not a real key or password, change it a little.';
+    case ERROR_CODES.CLI_PARSE_ERROR:
+    case ERROR_CODES.API_UPSTREAM_ERROR:
+      return `Tap Retry. If it keeps happening, look at ${name} ${onMac}.`;
+    default:
+      return null;
+  }
+}
+
 export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: number): string {
   const name = provider ? agentName(provider) : 'The agent';
+  const ofLinked = provider && !isBuiltIn(provider) ? linkedHint(code, name) : null;
+  if (ofLinked) return ofLinked;
 
   switch (code) {
     case ERROR_CODES.CLI_NOT_FOUND:
