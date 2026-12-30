@@ -16,6 +16,7 @@ import { AgentPickerBar } from '../src/web/components/AgentPickerBar.js';
 import { BeforeSending } from '../src/web/components/BeforeSending.js';
 import { LinkedAis } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
+import { ProviderReconnect } from '../src/web/components/ProviderReconnect.js';
 import { RoutingBadge } from '../src/web/components/RoutingBadge.js';
 import { NEW_CONVERSATION, describeAgentAccess } from '../src/web/lib/access.js';
 import {
@@ -525,6 +526,15 @@ describe('an answer', () => {
     expect(describeFailure('CONTEXT_BUDGET_EXCEEDED', 'Study', true)).toBe('This is too long for Study.');
     const hint = hintFor({ errorCode: 'API_AUTH_INVALID', agentId: STUDY_ID } as MessageRecord);
     expect(hint).toBe('Enter a new key for Study on your Mac with `npm run ais`, then tap Retry.');
+  });
+
+  it('after a new key or new credit one tap brings it back', () => {
+    const offers = (providers: ProviderHealth[]): string =>
+      renderToStaticMarkup(createElement(ProviderReconnect, { providers, onReconnect: async () => {} })).replace(/<[^>]+>/g, '');
+    expect(offers(inState(CLOUD, 'no_credit'))).toBe('Cloud Example: top up your account there.Try again');
+    expect(offers(inState(CLOUD, 'key'))).toBe('Cloud Example: enter a new key with npm run ais on your Mac.Try again');
+    for (const state of ['ready', 'rest', 'off', 'away'] as const) expect(offers(inState(CLOUD, state))).toBe('');
+    expect(offers([healthOf('claude', { ready: false, circuitState: 'open_quota' })])).toBe('');
   });
 
   it('nothing stands there twice', () => {
