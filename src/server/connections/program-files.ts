@@ -27,7 +27,7 @@ export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.
 
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 /** What the app sets itself, and what would change how Node starts. */
-const TAKEN_VARIABLE = /^(?:PATH|HOME|TMPDIR|LANG|NODE_OPTIONS|NODE_PATH|(?:DYLD|LD|NPM)_.*)$/i;
+export const TAKEN_VARIABLE = /^(?:PATH|HOME|TMPDIR|LANG|NODE_OPTIONS|NODE_PATH|(?:DYLD|LD|NPM)_.*)$/i;
 
 const KEY_WORD = /(?:key|token|secret|password|passwd|pwd|credentials?|authorization)$/i;
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
@@ -76,9 +76,9 @@ export function programProblem(target: ProgramTarget, config: ProgramConfig): st
   }
   // The folder that the owner chose is no key, whatever it is called.
   const key = keyAmong(target.args.map((arg) => (target.folder ? arg.replaceAll(target.folder, '') : arg)));
-  if (key) return `“${key}” looks like a key. Put it into a variable, so that it stays in a file of its own.`;
+  if (key) return `“${key}” looks like a key. Enter it under “It needs a key”, so that it stays in a file of its own.`;
   const variable = target.variables.find((name) => !VARIABLE_NAME.test(name) || TAKEN_VARIABLE.test(name));
-  if (variable !== undefined) return `A variable cannot be called “${variable.slice(0, 40)}”.`;
+  if (variable !== undefined) return `A key cannot be called “${variable.slice(0, 40)}”.`;
   return target.folder === undefined ? null : folderProblem(target.folder, config);
 }
 
