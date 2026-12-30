@@ -103,6 +103,8 @@ import { useToolCalls } from './lib/use-tool-calls.js';
 import { forgetSignOut, signOut, signOutWaits } from './lib/sign-out.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { useChanges } from './lib/use-changes.js';
+import { signsOfCalls, withWaiting } from './lib/tool-calls.js';
+import { blockOf } from './lib/connections.js';
 import { useConnections } from './lib/use-connections.js';
 import { useLibrary } from './lib/use-library.js';
 import { useLibrarySheet } from './lib/use-library-sheet.js';
@@ -151,6 +153,7 @@ import { WorkStepDetails } from './components/WorkStepDetails.js';
 import { ConnectionsPane } from './components/connections/ConnectionsPane.js';
 import { ConnectionSwitches } from './components/connections/ConnectionSwitches.js';
 import { QuestionBar } from './components/connections/QuestionBar.js';
+import { ToolCallsHere } from './components/connections/UsedCalls.js';
 import { ChosenLine } from './components/library/ChosenLine.js';
 import { LibrarySheet } from './components/library/LibrarySheet.js';
 import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
@@ -497,7 +500,20 @@ export function App() {
   );
 
   const changes = useChanges(activeThreadId, pushToast);
-  const toolCalls = useToolCalls(activeThreadId);
+  const services = useConnections({
+    live: canUseLiveSession,
+    allowed: canViewApp,
+    shown: librarySheet.open || accessSheetOpen || settingsOpen,
+    threadId: draftThreadId,
+    idsOn: activeThread && activeThread.id === draftThreadId ? activeThread.connections : undefined,
+    hasQuestion: Boolean(threads.find(({ id }) => id === activeThreadId)?.waitingCalls),
+  });
+  const servicesOn = services?.on ?? [];
+  const toolCalls = useToolCalls(activeThreadId, {
+    live: canUseLiveSession,
+    signs: useMemo(() => signsOfCalls(runs, messages), [runs, messages]),
+    credentialId: services?.overview?.yesKey?.credentialId ?? null,
+  });
   const { reloadSoon: reloadCallsSoon } = toolCalls;
   const { show: showChanges, reload: reloadChanges, reloadSoon: reloadChangesSoon } = changes;
 
@@ -1867,7 +1883,10 @@ export function App() {
     if (canUseLiveSession && drawerOpen) void refreshThreads();
   }, [canUseLiveSession, drawerOpen, refreshThreads]);
 
-  const readableMessages = useMemo(() => withPeerNames(messages, rounds), [messages, rounds]);
+  const readableMessages = useMemo(
+    () => withWaiting(withPeerNames(messages, rounds), toolCalls.calls),
+    [messages, rounds, toolCalls.calls]
+  );
 
   // Keep an open agent inspector in sync with live streamed output
   useEffect(() => {
@@ -1979,12 +1998,6 @@ export function App() {
       if (activeThreadIdRef.current === threadId) setExtras((prev) => ({ ...prev, library: stored }));
     },
     onToast: pushToast,
-  });
-  const services = useConnections({
-    live: canUseLiveSession,
-    allowed: canViewApp,
-    shown: librarySheet.open || accessSheetOpen || settingsOpen,
-    threadId: draftThreadId,
   });
   const schedules = useSchedules({
     live: canUseLiveSession,
@@ -2168,10 +2181,13 @@ export function App() {
   const chosenProject = findProject(access, choices.workspaceId);
   const accessIneffective =
     access !== null &&
-    (choices.webAccess || chosenProject !== null) &&
+    (choices.webAccess || chosenProject !== null || servicesOn.length > 0) &&
     nextAgents.length > 0 &&
     describeAgentAccess(access, nextAgents, choices).every(
-      (state) => state.web !== null && state.files !== null
+      (state) =>
+        state.web !== null &&
+        state.files !== null &&
+        servicesOn.every((one) => blockOf(state.agentId, one, services!.overview!) !== null)
     );
 
   const canWriteNext =
@@ -2633,6 +2649,7 @@ export function App() {
         pushToast(err.message, { durationMs: 6000 });
         // The line above the box says what of it is not there any more.
         if (err.problem === 'gone') void library.refresh();
+        if (err.problem === 'switch_on_again') void services?.refresh();
       } else if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
         handleThreadGone(targetThreadId);
       } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
@@ -3225,6 +3242,7 @@ export function App() {
           changeSets={changes.sets}
           toolCalls={toolCalls.calls}
           onAnswerCall={toolCalls.answer}
+          onSetUpYes={() => librarySheet.show('connections')}
           changesOnline={canDecideChanges}
           onOpenChanges={openChanges}
           onUndoChanges={async (setId) => {
@@ -3634,6 +3652,7 @@ export function App() {
             />
           )
         }
+        services={services}
         onChange={changeChoices}
         onOpenSettings={() => {
           setAccessSheetOpen(false);
@@ -3708,7 +3727,7 @@ export function App() {
         onReloadAccess={() => void refreshAccess()}
         onRefreshUsage={handleRefreshUsage}
         onOpenConnections={
-          connections
+          services?.overview?.connections.length
             ? () => {
                 setSettingsOpen(false);
                 librarySheet.show('connections');
@@ -3731,15 +3750,17 @@ export function App() {
         onToast={(msg) => pushToast(msg)}
       >
         {fullscreenItem?.step && (
-          <WorkStepDetails
-            step={fullscreenItem.step}
-            runs={runs}
-            messages={messages}
-            workItems={workItems}
-            ready={listReadyProviders(providers)}
-            usage={usage}
-            onToast={(msg) => pushToast(msg)}
-          />
+          <ToolCallsHere.Provider value={toolCalls.calls}>
+            <WorkStepDetails
+              step={fullscreenItem.step}
+              runs={runs}
+              messages={messages}
+              workItems={workItems}
+              ready={listReadyProviders(providers)}
+              usage={usage}
+              onToast={(msg) => pushToast(msg)}
+            />
+          </ToolCallsHere.Provider>
         )}
       </FullscreenSheet>
 

@@ -41,6 +41,7 @@ import {
 } from '../lib/format.js';
 import { describeWriter, type FoundMessage } from '../lib/find.js';
 import { useFoundMessage } from '../lib/found-message.js';
+import { useQuestionPlace } from '../lib/use-question-place.js';
 import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
 import type { AnswerCall } from '../lib/use-tool-calls.js';
@@ -62,6 +63,7 @@ import { StandInLine } from './StandInLine.js';
 import { TryAgain } from './TryAgain.js';
 import { UnsentAnswers } from './UnsentAnswers.js';
 import { QuestionCard } from './connections/QuestionCard.js';
+import { ToolCallsHere } from './connections/UsedCalls.js';
 import { ReadyCards } from './library/ReadyCards.js';
 import { NewsCard } from './schedules/NewsCard.js';
 import { TaskHeading } from './schedules/TaskHeading.js';
@@ -95,6 +97,8 @@ interface TurnActions extends ChangeCardActions {
   onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
   onApplyBrief: (briefPatch: string) => void;
   onAnswerCall: AnswerCall;
+  /** Opens the place where this device is set up to say yes. */
+  onSetUpYes?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -240,6 +244,7 @@ const TurnBlock = memo(function TurnBlock({
   onUndoChanges,
   onRecoverChanges,
   onAnswerCall,
+  onSetUpYes,
   onToast,
 }: TurnBlockProps) {
   const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
@@ -404,7 +409,7 @@ const TurnBlock = memo(function TurnBlock({
 
       {toolCalls && (
         <ErrorBoundary fallback={null} drawn={toolCalls}>
-          <QuestionCard calls={toolCalls} online={changesOnline} onAnswer={onAnswerCall} />
+          <QuestionCard calls={toolCalls} online={changesOnline} onAnswer={onAnswerCall} onSetUp={onSetUpYes} />
         </ErrorBoundary>
       )}
 
@@ -459,6 +464,7 @@ function useTurns(
 }
 
 const NO_TEAMS: SavedTeam[] = [];
+const NO_CALLS: ToolCallView[] = [];
 /** Closer to the end than this counts as being there. */
 const NEAR_END_PX = 72;
 
@@ -526,6 +532,12 @@ const FeedView = memo(function FeedView({
   });
 
   const turns = useTurns(runs, rounds, messages);
+  const { asksOwner, holdQuestion, keepQuestion } = useQuestionPlace(
+    scrollRef,
+    pinnedRef,
+    lastTopRef,
+    toolCalls ?? NO_CALLS,
+  );
   const picturesOf = useMemo(() => {
     const byMessage = new Map<string, AttachmentInfo[]>();
     for (const picture of pictures) {
@@ -661,7 +673,7 @@ const FeedView = memo(function FeedView({
     if (holdAnswerRef.current && showAnswerTop()) return;
     readPosition();
     const el = scrollRef.current;
-    if (!el || !pinnedRef.current) return;
+    if (!el || !pinnedRef.current || asksOwner) return;
     if (planWaits) {
       // Once is enough: from there the owner goes through it at their own pace.
       if (shownPlanRef.current === latestRunId || !showPlanTop()) return;
@@ -677,10 +689,11 @@ const FeedView = memo(function FeedView({
     }
     if (target > el.scrollTop) el.scrollTop = target;
     lastTopRef.current = el.scrollTop;
-  }, [readPosition, showAnswerTop, showPlanTop, needsOwner, planWaits, latestRunId, keepFound]);
+  }, [readPosition, showAnswerTop, showPlanTop, needsOwner, planWaits, latestRunId, keepFound, asksOwner]);
 
   const handleScroll = () => {
     readPosition();
+    holdQuestion();
     const el = scrollRef.current;
     if (!el || !hasUnseenBelow) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX) setHasUnseenBelow(false);
@@ -766,14 +779,16 @@ const FeedView = memo(function FeedView({
     const observer = new ResizeObserver(follow);
     observer.observe(el);
     const content = new ResizeObserver(() => {
-      if (!keepFound() && holdAnswerRef.current) showAnswerTop();
+      if (keepFound()) return;
+      if (holdAnswerRef.current) showAnswerTop();
+      else keepQuestion();
     });
     if (contentRef.current) content.observe(contentRef.current);
     return () => {
       observer.disconnect();
       content.disconnect();
     };
-  }, [empty, follow, showAnswerTop, keepFound]);
+  }, [empty, follow, showAnswerTop, keepFound, keepQuestion]);
 
   // The card with changed files comes after everything else in an answer, where it is easy to miss.
   const filesToLookAt = working || !changesOnline
@@ -932,7 +947,7 @@ const FeedView = memo(function FeedView({
         <button type="button" className="live-updates-pill" onClick={() => scrollToBottom(true)}>
           ↓ {formatCount(filesToLookAt, 'file')} to look at
         </button>
-      ) : hasUnseenBelow && (
+      ) : hasUnseenBelow && !asksOwner && (
         <button
           type="button"
           className="live-updates-pill"
@@ -949,7 +964,9 @@ const FeedView = memo(function FeedView({
 export function Feed(props: FeedProps) {
   return (
     <ErrorBoundary fallback={<BrokenConversation />} drawn={props.messages}>
-      <FeedView {...useStableCallbacks(props)} />
+      <ToolCallsHere.Provider value={props.toolCalls ?? NO_CALLS}>
+        <FeedView {...useStableCallbacks(props)} />
+      </ToolCallsHere.Provider>
     </ErrorBoundary>
   );
 }

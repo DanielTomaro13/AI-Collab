@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import type { MessageRecord, ProviderId, RunRecord, WorkItemRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { gotPlace } from '../../shared/workload.js';
 import { AGENT_META, isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
+import { waitedMs } from '../lib/tool-calls.js';
 import {
   barLabel,
   buildRunSteps,
@@ -21,6 +22,7 @@ import {
 } from '../lib/work.js';
 import { AgentMark } from './AgentMark.js';
 import { UsedList } from './AnswerExtras.js';
+import { ToolCallsHere } from './connections/UsedCalls.js';
 import { MarkdownView } from './MarkdownView.js';
 import { WorkActions } from './WorkActions.js';
 
@@ -170,10 +172,13 @@ export function WorkStepDetails({
 
 function Facts({ step, now }: { step: WorkStep; now: number }) {
   const { inputTokens, outputTokens, queuedAt, gotPlaceAt } = step.message;
+  const calls = useContext(ToolCallsHere).filter(({ messageId }) => messageId === step.id);
+  const waitedForYes = waitedMs(calls, now);
   const facts: Array<[string, string]> = [
     [step.state === 'queued' ? 'Waiting' : 'When', describeWhen(step)],
     [goesOn(step) ? 'So far' : 'Took', describeLength(step, now)],
   ];
+  if (waitedForYes >= 1000) facts.push(['Waited for your yes', formatSpan(waitedForYes)]);
   if (step.state !== 'queued') facts.push(['Wrote', formatCount(step.words, 'word')]);
   if (queuedAt && gotPlaceAt) facts.push(['Waited before', formatSpan(gotPlaceAt - queuedAt)]);
   if (inputTokens || outputTokens) {

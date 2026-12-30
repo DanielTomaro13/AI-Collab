@@ -307,6 +307,24 @@ export function InfoIcon({ size = 20, className }: IconProps) {
   );
 }
 
+export function QuestionIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z" />
+      <path d="M10.7 9.8a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .7-1 1.3M13 16v.01" />
+    </LineIcon>
+  );
+}
+
+/** A plug: something that is connected. */
+export function PlugIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" />
+    </LineIcon>
+  );
+}
+
 /** Bars on a time line: who works when. */
 export function WorkIcon({ size = 20, className }: IconProps) {
   return (
