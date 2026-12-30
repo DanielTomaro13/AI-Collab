@@ -1,7 +1,7 @@
 ---
 name: morning-briefing
 title: Morning briefing
-description: Five short lines on what matters to you, there when you wake up.
+description: At most five short lines each morning on what matters to you.
 ask: What should it look at?
 example: The weather in Leeds, cycling news, and anything new about electric vans
 when: weekdays 06:50
@@ -9,7 +9,6 @@ useful-for: 5 hours
 remembers: 1
 tell: always
 needs: [web]
-prefer: [grok, chatgpt, claude, antigravity]
 ---
 Write the briefing for the day named below, about the topics the user gave. They read it on a phone, half awake, in one minute.
 

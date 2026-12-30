@@ -1,7 +1,7 @@
 ---
 name: write-check-finish
 title: Write, check, finish
-description: For rotas, plans and texts with many rules. Another agent checks every rule, then mistakes are put right.
+description: "For rotas, plans and texts with many rules: another agent checks each rule, then what it found is put right."
 ask: What do you need? Give all rules, dates and names…
 example: "The rota for our stall at the school fair on Saturday 12 June 2027, 10:00 to 16:00, one line for each hour, two people at a time. Ada, Ben, Cem, Dora, Eli and Fay each take exactly two hours, never two in a row. Ben can only come from 12:00. Each hour needs somebody who can work the till: Ada, Cem or Fay. Dora and Eli do not work together."
 helps: [web]
@@ -32,7 +32,7 @@ Another agent has looked for mistakes in the draft. Hold each point against the 
 
 Give the finished work first, complete, with nothing before it. There is one exception: if the rules cannot all be kept at the same time, say so first, in one or two sentences with the reason, and give the version that breaks the fewest.
 
-Below it, under "Please check", write at most three short points that only the user can decide or know, such as gaps, facts that contradict each other, and what nobody could check from here. Leave this out if there is nothing. Do not report what was changed.
+Below it, under "Please check" in the user's language, write at most three short points that only the user can decide or know, such as gaps, facts that contradict each other, and what nobody could check from here. Leave this out if there is nothing. Do not report what was changed.
 
 # Example
 **School fair, Saturday 12 June 2027**

@@ -1,6 +1,6 @@
 ---
 name: read-before-you-sign
-description: Reads a contract or an offer twice and shows what costs money, sets a day or binds the user, in its own words, with a message to send before signing. Use before the user signs something.
+description: Reads a contract or an offer and shows what costs money, sets a day or binds the user, in its own words, with a message to send before signing. Use before the user signs something.
 metadata:
   ai-collab-title: Read before you sign
   ai-collab-card: The catches of a contract in plain words, and a message with what to change.

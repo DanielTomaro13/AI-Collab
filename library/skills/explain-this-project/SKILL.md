@@ -3,7 +3,7 @@ name: explain-this-project
 description: Explains a folder with code to somebody who does not write code - what it does, how to use it, what does not hold, and what to ask. Use when the user has a project in front of them and wants to understand it.
 metadata:
   ai-collab-title: Explain this project
-  ai-collab-card: What it does, how to use it and what is not right, without jargon.
+  ai-collab-card: "A folder with code in plain words: what it does, how to use it, what is not right."
   ai-collab-ask: What do you want to know about it? "Everything" is fine…
   ai-collab-example: I got this from a neighbour and shall look after it now. I do not write code.
   ai-collab-helps: folder

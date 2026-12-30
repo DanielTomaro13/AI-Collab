@@ -3,7 +3,7 @@ name: plan-a-change
 description: Plans a change to a project before anybody writes code - what will be different, what to decide, small steps with the files, and how to see that it works. Use when the user wants something added, changed or repaired in a code project.
 metadata:
   ai-collab-title: Plan a change
-  ai-collab-card: What you have to decide, small steps, and how you see that each one works.
+  ai-collab-card: "For a project with code: what to decide, small steps, and how you see that each one works."
   ai-collab-ask: What should be different afterwards?
   ai-collab-example: If a tool is lent out, somebody else should be able to reserve it. When it comes back, they get a mail.
   ai-collab-helps: folder
