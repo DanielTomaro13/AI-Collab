@@ -55,6 +55,8 @@ export class Scheduler implements Schedules {
   /** There was nothing to wait for, so the time until now is no gap. */
   private wasIdle = false;
   private starting: Promise<void> | null = null;
+  /** Something was added while it was already clear what the look that goes on would see. */
+  private wantsAnotherLook = false;
   /** Workflows during which the Mac was asleep. */
   private readonly slept = new Set<string>();
   /** Workflows whose end is just being looked at. */
@@ -128,8 +130,6 @@ export class Scheduler implements Schedules {
 
   async doNow(id: string, how: DoNow, device: AskingDevice): Promise<ScheduleView> {
     this.act(id, () => this.owner.doNow(id, how, device));
-    // A look that goes on already does not know of this one.
-    await this.settled();
     this.startNext();
     await this.settled();
     return viewOf(this.store, this.owner.get(id));
@@ -265,10 +265,17 @@ export class Scheduler implements Schedules {
 
   private startNext(): void {
     if (!this.isRunning) return;
-    this.starting ??= this.tryToStart()
+    if (this.starting) {
+      this.wantsAnotherLook = true;
+      return;
+    }
+    this.starting = this.tryToStart()
       .catch(this.log)
       .finally(() => {
         this.starting = null;
+        const goesOn = this.wantsAnotherLook;
+        this.wantsAnotherLook = false;
+        if (goesOn) this.startNext();
       });
   }
 

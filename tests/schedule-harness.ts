@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { afterEach, vi } from 'vitest';
 import type { AccessOverview, RunCeiling } from '../src/shared/access.js';
 import type { LibraryCode } from '../src/shared/library-words.js';
-import { wallClock, type ScheduledTask, type ScheduleView } from '../src/shared/schedules.js';
+import { nextTimes, wallClock, type ScheduledTask, type ScheduleView } from '../src/shared/schedules.js';
 import type { ProviderHealth, ProviderId, TransportMode } from '../src/shared/types.js';
 import type { WorkflowPlan, WorkflowState, WorkflowView } from '../src/shared/workflows.js';
 import type { AdapterRegistryLike } from '../src/server/adapters/types.js';
@@ -135,21 +135,20 @@ export class FakeMac {
 
   /** Time goes by, and the Mac is awake. While nothing goes on, fewer looks are enough for a test. */
   async pass(ms: number): Promise<void> {
-    const end = this.now + ms;
+    const end = Math.round(this.now + ms);
     while (this.now < end) {
-      const isQuiet = !this.db.get(`SELECT 1 FROM scheduled_runs WHERE state IN ('waiting', 'running')`);
-      vi.setSystemTime(Math.min(end, this.now + (isQuiet ? 3 : 1) * TICK_MS));
+      vi.setSystemTime(Math.min(end, this.now + (this.isQuiet() ? 3 : 1) * TICK_MS));
       await this.look();
     }
   }
 
   async until(wall: string, zone = 'Europe/London'): Promise<void> {
-    while (this.wall(this.now, zone) < wall) await this.pass(MINUTE);
+    await this.pass(this.timeUntil(wall, zone));
   }
 
   /** The lid is closed. An answer that was being written does not get further. */
   async sleep(ms: number): Promise<void> {
-    vi.setSystemTime(this.now + ms);
+    vi.setSystemTime(Math.round(this.now + ms));
     for (const workflow of this.workflows.filter(({ state }) => state === 'working')) {
       workflow.until = this.now;
       workflow.reply = { state: 'gaps', why: 'agent_failed', asked: 1 };
@@ -158,9 +157,22 @@ export class FakeMac {
   }
 
   async sleepUntil(wall: string, zone = 'Europe/London'): Promise<void> {
-    let ahead = 0;
-    while (this.wall(this.now + ahead, zone) < wall) ahead += TICK_MS;
-    await this.sleep(ahead);
+    await this.sleep(this.timeUntil(wall, zone));
+  }
+
+  /** Sleeps until shortly before the next time of a task, and stays awake while it runs. */
+  async runNext(id: string): Promise<void> {
+    await this.sleep(Math.max(0, this.view(id).nextDueAt! - this.now - 5 * MINUTE));
+    await this.pass(8 * MINUTE);
+  }
+
+  private timeUntil(wall: string, zone: string): number {
+    const [date, at] = wall.split(' ') as [string, string];
+    return (nextTimes({ every: 'once', date, at }, zone, this.now, 1)[0] ?? this.now) - this.now;
+  }
+
+  private isQuiet(): boolean {
+    return !this.db.get(`SELECT 1 FROM scheduled_runs WHERE state IN ('waiting', 'running')`);
   }
 
   setClock(iso: string): void {
@@ -170,7 +182,7 @@ export class FakeMac {
   /** The app ends in the middle of whatever it does, and starts again after `ms`. */
   async restart(ms: number, how: { isOff?: boolean; build?: string; cutOff?: Reply } = {}): Promise<void> {
     this.scheduler.stop();
-    vi.setSystemTime(this.now + ms);
+    vi.setSystemTime(Math.round(this.now + ms));
     if (how.isOff) this.bootedAt = this.now - MINUTE;
     if (how.build) this.build = how.build;
     for (const workflow of this.workflows.filter(({ state }) => state === 'working')) {
@@ -183,12 +195,12 @@ export class FakeMac {
 
   async look(): Promise<void> {
     for (const workflow of this.workflows) if (workflow.state === 'working' && this.now >= workflow.until) this.end(workflow);
-    await this.settled();
+    if (!this.isQuiet()) await this.settled();
     this.tick?.();
-    await this.settled();
+    if (!this.isQuiet()) await this.settled();
   }
 
-  add(task: Partial<ScheduledTask> = {}, id = crypto.randomUUID(), on = true): string {
+  add(task: Partial<ScheduledTask> = {}, id: string = crypto.randomUUID(), on = true): string {
     this.scheduler.save(id, { task: { ...BRIEFING, ...task }, on, ceiling: ALL }, PHONE);
     return id;
   }
@@ -224,16 +236,22 @@ export class FakeMac {
   }
 
   private end(workflow: Workflow): void {
-    const { state = 'done', why = null, text, asked = 1 } = workflow.reply;
+    const isGone = !this.repo.getThread(workflow.threadId);
+    const reply: Reply = isGone ? { state: 'stopped' } : workflow.reply;
+    const { state = 'done', why = null, text, asked = 1 } = reply;
     workflow.state = state;
     workflow.why = why;
     if (state === 'done') {
       const { threadId, runId, agent } = workflow;
       this.repo.createMessage({ threadId, runId, role: 'assistant', kind: 'reply', agentId: agent, content: text ?? 'Rain.', status: 'completed' });
     }
+    if (!isGone) this.finishRun(workflow, state);
+    this.listener(workflow.id, state, why, asked);
+  }
+
+  private finishRun(workflow: Workflow, state: Workflow['state']): void {
     this.repo.updateRunStatus(workflow.runId, state === 'done' ? 'completed' : 'failed');
     this.repo.appendEvent({ threadId: workflow.threadId, runId: workflow.runId, type: 'run.completed', payload: {} });
-    this.listener(workflow.id, state, why, asked);
   }
 
   private runner(): WorkflowRunner {

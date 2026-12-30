@@ -62,7 +62,7 @@ export class StartGate {
     const thread = threadId ? repo.getThread(threadId) : undefined;
     if (!thread) return { hold: { why: 'conversation_gone' }, pauses: true };
     if (runner.isBusy(thread.id) || repo.getActiveRun(thread.id)) return waits('busy');
-    if (this.isOffline(this.onPlan(task))) return waits('offline');
+    if (await this.isStillOffline(this.onPlan(task), line)) return waits('offline');
     const allowed = this.whoMay(task, thread, ceiling ?? {});
     if ('why' in allowed) return { hold: allowed, pauses: allowed.why !== 'nobody_ready' };
     const ready = await this.whoCan(allowed.who, line.anyway);
@@ -126,8 +126,11 @@ export class StartGate {
     return this.deps.adapters.getConfiguredTransport(agent) !== 'mock';
   }
 
-  private isOffline(agents: readonly ProviderId[]): boolean {
-    return agents.some((agent) => this.usesInternet(agent)) && this.world.isOffline();
+  /** Whoever waits for the connection goes on when somebody can really be reached. */
+  private async isStillOffline(agents: readonly ProviderId[], { why }: Line): Promise<boolean> {
+    const agent = agents.find((one) => this.usesInternet(one));
+    if (!agent) return false;
+    return why === ('offline' satisfies LibraryCode) ? this.lostConnection(agent) : this.world.isOffline();
   }
 
   /** An unknown or an old reading of a limit does not stop anybody. */
