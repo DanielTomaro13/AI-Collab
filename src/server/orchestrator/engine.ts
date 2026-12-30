@@ -6386,6 +6386,9 @@ export class OrchestrationEngine {
             answer = '';
             shown = '';
             thought = '';
+            // Kept apart, because looking through all of a long answer again with each piece of it takes ever longer.
+            let hasShown = false;
+            let hasThought = false;
             let ended = false;
             let outOfDate = false;
             let used: TokenUsage = {};
@@ -6436,8 +6439,9 @@ export class OrchestrationEngine {
                 if (ev.text) {
                   this.stages.delete(opts.message.id);
                   const text = mayThink.push(ev.text);
-                  send('thinking', text && !thought.trim() && thinking.trim() ? `\n\n${text}` : text);
+                  send('thinking', text && !hasThought && thinking.trim() ? `\n\n${text}` : text);
                   thought += ev.text;
+                  hasThought ||= ev.text.trim() !== '';
                 }
               } else if (ev.type === 'text_delta') {
                 if (ev.text) {
@@ -6453,8 +6457,9 @@ export class OrchestrationEngine {
                   answer += ev.text;
                   const visible = turn && !cameFromApi ? turn.show(ev.text) : ev.text;
                   const text = trailers ? trailers.push(visible) : visible;
-                  send('content', content.trim() && text.trim() && !shown.trim() ? `\n\n${text.trimStart()}` : text);
+                  send('content', content.trim() && text.trim() && !hasShown ? `\n\n${text.trimStart()}` : text);
                   shown += visible;
+                  hasShown ||= visible.trim() !== '';
                 }
               } else if (ev.type === 'activity' || ev.type === 'citation') {
                 this.recordTurnSource(opts, recorder, ev);

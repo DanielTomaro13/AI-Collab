@@ -75,4 +75,21 @@ describe('a question to an own computer', () => {
     // Both live on one computer, so they take turns.
     expect(chat.mostAtOnce).toBe(1);
   });
+
+  it('takes no longer for many thoughts than for many words', async () => {
+    const t = await bootWhole([STUDY]);
+    const adapter = t.server.adapters.getAdapter(STUDY.id!) as MockProviderAdapter;
+    const took = async (type: 'thinking_delta' | 'text_delta'): Promise<number> => {
+      adapter.streamTurn = async function* () {
+        yield { type: 'init', provider: STUDY.id!, transport: 'linked', model: 'small:8b' };
+        for (let i = 0; i < 60_000; i += 1) yield { type, text: 'I think so. ' };
+        yield { type: 'text_delta', text: 'Done.' };
+        yield { type: 'done', fullText: 'Done.', thinking: '', durationMs: 1 };
+      };
+      const began = performance.now();
+      expect((await t.ask('parallel')).status).toBe('completed');
+      return performance.now() - began;
+    };
+    expect(await took('thinking_delta')).toBeLessThan(2 * (await took('text_delta')) + 1_000);
+  });
 });
