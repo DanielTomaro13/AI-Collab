@@ -42,7 +42,8 @@ CREATE TABLE tool_calls (
   until_at INTEGER,
   decided_at INTEGER,
   sent_at INTEGER,
-  ended_at INTEGER
+  ended_at INTEGER,
+  cleared_at INTEGER                        -- of 'unknown': when the owner had looked what became of it
 );
 CREATE INDEX idx_tool_calls_thread ON tool_calls(thread_id, asked_at);
 CREATE INDEX idx_tool_calls_run ON tool_calls(run_id);

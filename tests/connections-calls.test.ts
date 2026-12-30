@@ -306,7 +306,7 @@ describe('a question', () => {
     const turn = t.turn({ unattended: true, ceiling: [`${id}:${tool.name}#${tool.digest}`] });
     expect((await ask(turn).answer).isError).toBe(false);
     expect((await ask(turn).answer).text).toBe('Nobody is there to say yes. Go on without it.');
-    expect(last()).toMatchObject({ state: 'refused', reason: 'unattended', askedBecause: null });
+    expect(last()).toMatchObject({ state: 'refused', reason: 'unattended', askedBecause: 'again' });
     expect((await turn.call('notes_search', { query: 'a' }).answer).text).toBe('There is no such tool.');
     expect(t.notices).toEqual([]);
     expect(t.service.calls).toHaveLength(1);

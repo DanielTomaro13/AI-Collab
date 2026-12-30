@@ -297,12 +297,20 @@ const isLate = ({ dueAt, startedAt }: ScheduledRun): boolean => startedAt !== nu
 const sayLeftOut = (steps: number): string =>
   steps === 1 ? '1 step needed your yes and was left out' : `${steps} steps needed your yes and were left out`;
 
+/** The answer of the service was lost. The step below the result says what to do. */
+const sayUnsure = (steps: number): string => `not known if ${steps === 1 ? '1 step was' : `${steps} steps were`} done`;
+
 /** `Tuesday 5 January, 6:50`, and why it came later than that, that there was nothing to tell, or what is missing. */
 export function sayHeading(dueAt: number, zone: string, run: ScheduledRun | undefined): { when: string; more: string } {
   const when = `${longDay(dueAt, zone)}, ${sayClock(dueAt, zone)}`;
   const because = run?.why ? `, ${becauseOf(run.why)}` : '';
   const late = run && isLate(run) ? `ran at ${sayClock(run.startedAt!, zone)}${because}` : '';
-  const facts = [late, run?.state === 'nothing_new' ? 'nothing new' : '', run?.leftOut ? sayLeftOut(run.leftOut) : ''];
+  const facts = [
+    late,
+    run?.state === 'nothing_new' ? 'nothing new' : '',
+    run?.leftOut ? sayLeftOut(run.leftOut) : '',
+    run?.unsure ? sayUnsure(run.unsure) : '',
+  ];
   return { when, more: facts.filter(Boolean).join(' · ') };
 }
 

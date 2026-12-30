@@ -66,6 +66,7 @@ const COLUMNS: Record<keyof CallRow, string> = {
   decidedAt: 'decided_at',
   sentAt: 'sent_at',
   endedAt: 'ended_at',
+  clearedAt: 'cleared_at',
 };
 const CALL = Object.entries(COLUMNS).map(([field, column]) => `${column} AS ${field}`).join(', ');
 
@@ -73,6 +74,12 @@ const ENDS: ReadonlySet<CallState> = new Set(['done', 'failed', 'refused', 'stop
 /** The yes is still missing, or was given and nothing was sent yet. */
 const NOT_SENT: CallState[] = ['waiting', 'allowed'];
 const RULES: ToolRule[] = ['off', 'ask', 'free'];
+/** A change that was made, or may have been. */
+const CHANGED = `looks = 0 AND state IN ('done', 'running', 'unknown')`;
+/** Values of the scheduled task that the run of a step belongs to. */
+const ofRun = (test: string): string => `EXISTS (SELECT 1 FROM runs WHERE runs.id = tool_calls.run_id AND ${test})`;
+const TASK = `json_extract(runs.config_snapshot, '$.extras.partOf.task.id')`;
+const DUE = `json_extract(runs.config_snapshot, '$.extras.partOf.task.dueAt')`;
 const DAY_MS = 24 * 60 * 60_000;
 
 const parse = <T>(json: string): T => JSON.parse(json) as T;
@@ -348,14 +355,54 @@ export class ConnectionStore {
     );
   }
 
-  /** What this run has changed in services, or may have. */
+  /** What this run has changed in services, or may have. With it count the other tries of the same time of a scheduled task. */
   changedIn(runId: string): CallRow[] {
-    return this.calls(`run_id = ? AND looks = 0 AND state IN ('done', 'running', 'unknown')`, runId);
+    const time = this.timeOf(runId);
+    return time ? this.calls(`${CHANGED} AND ${ofRun(`${TASK} = ? AND ${DUE} = ?`)}`, time.id, time.dueAt) : this.calls(`run_id = ? AND ${CHANGED}`, runId);
   }
 
   /** The last time that exactly this change was made in the conversation, or may have been. */
   sameChange(threadId: string, digest: string): CallRow | undefined {
-    return this.calls(`thread_id = ? AND digest = ? AND looks = 0 AND state IN ('done', 'running', 'unknown')`, threadId, digest).at(-1);
+    return this.calls(`thread_id = ? AND digest = ? AND ${CHANGED}`, threadId, digest).at(-1);
+  }
+
+  /**
+   * The same change, as far as it stands in the way of this step. A scheduled task makes it anew each time it comes, so
+   * for its steps only that one time counts, with every try of it. Where nobody knows whether it was made, it counts at
+   * each time, until the owner has looked.
+   */
+  sameChangeBefore({ threadId, runId, digest }: Pick<CallRow, 'threadId' | 'runId' | 'digest'>): CallRow | undefined {
+    const time = this.timeOf(runId);
+    if (!time) return this.sameChange(threadId, digest);
+    return this.calls(
+      `digest = ? AND ${CHANGED} AND CASE state
+         WHEN 'done' THEN ${ofRun(`${TASK} = ? AND ${DUE} = ?`)}
+         ELSE cleared_at IS NULL AND (thread_id = ? OR ${ofRun(`${TASK} = ?`)}) END`,
+      digest, time.id, time.dueAt, threadId, time.id,
+    ).at(-1);
+  }
+
+  /** Which time of a scheduled task a run is for. */
+  private timeOf(runId: string): { id: string; dueAt: number } | undefined {
+    const row = this.db.get<{ time: string | null }>(
+      `SELECT json_extract(config_snapshot, '$.extras.partOf.task') AS time FROM runs WHERE id = ?`,
+      runId,
+    );
+    return row?.time ? parse(row.time) : undefined;
+  }
+
+  /** Whether a scheduled task leaves out this change, because nobody knows whether it was made already. */
+  holdsTask({ id, state, clearedAt }: Pick<CallRow, 'id' | 'state' | 'clearedAt'>): boolean {
+    if (state !== 'unknown' || clearedAt !== null) return false;
+    return this.db.get(
+      `SELECT 1 FROM tool_calls JOIN scheduled_tasks t ON t.thread_id = tool_calls.thread_id OR ${ofRun(`${TASK} = t.id`)} WHERE tool_calls.id = ?`,
+      id,
+    ) !== undefined;
+  }
+
+  /** The owner has looked what became of a change. Nothing holds back the next one like it any more. */
+  clear(id: string, now: number): void {
+    this.db.run(`UPDATE tool_calls SET cleared_at = ? WHERE id = ? AND state = 'unknown' AND cleared_at IS NULL`, now, id);
   }
 
   /** At the start of the app, when nobody is at work on a step any more. Also forgets old answers of services. */

@@ -54,6 +54,7 @@ const CeilingSchema: z.ZodType<RunCeiling> = z.partialRecord(
 export const SaveScheduleSchema = z.object({
   task: TaskSchema,
   on: z.boolean(),
+  tryIt: z.boolean().optional(),
   ceiling: CeilingSchema.optional(),
   basedOn: z.number().int().optional(),
   from: LibraryIdSchema.optional(),
