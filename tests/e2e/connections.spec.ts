@@ -182,9 +182,20 @@ test.describe('the question of an agent', () => {
         document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = size));
       }, text);
       const connections = ['Notion', 'Linear', 'GitHub', 'Sentry'].map((name) => fakeConnection({ id: `c-${name}`, name }));
-      await open(page, new FakeConnections({ connections, calls: [fakeCall({ question: { ...short, challenges: null } })] }));
+      const fake = new FakeConnections({ connections, calls: [fakeCall({ question: { ...short, challenges: null } })] });
+      await open(page, fake);
       await press(page, 'Set this device up').click();
       await isInSight(page.locator('.saying-yes input'));
+      await page.keyboard.press('Escape');
+
+      // Also from the switch, however many there are below it.
+      fake.isOnHere.clear();
+      await page.locator('.access-chip').click();
+      for (let i = 0; i < 2; i += 1) {
+        await page.getByRole('switch', { name: /^Notion/ }).click();
+        await isInSight(page.locator('.connection-switches').getByText('First let this device say yes.'));
+        await isInSight(press(page, 'Set this device up').last());
+      }
     });
   }
 
