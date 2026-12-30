@@ -108,6 +108,7 @@ describe('a key', () => {
 
   it('is found in a name, unless it is a word that programs take for one', () => {
     expect(holdsKey({ key: 'lm-studio' }, 'lm-studio-community/small:8b')).toBe(false);
+    for (const name of ['LM Studio', 'lm-studio']) expect(holdsKey({ key: 'lm-studio' }, name), name).toBe(false);
     for (const key of ['kitchen-42', 'kWjQhzBtrX', 'example-key-of-the-shed']) expect(holdsKey({ key }, `my-${key}`), key).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keepConnectionsLow } from '../scripts/restored-connections.js';
 import { keysOf } from '../src/server/connections/keys.js';
@@ -131,6 +132,28 @@ describe('the connections in an older backup', { timeout: 60_000 }, () => {
     expect(Object.fromEntries(later.store.get(id)!.tools.map(({ name, rule }) => [name, rule]))).toMatchObject({ search: 'off', fetch: 'off', create_page: 'free' });
   });
 
+  it('do not have those that were connected later, which are named', async () => {
+    const root = newRoot();
+    const [older, newer] = [path.join(root, 'older.db'), path.join(root, 'newer.db')];
+    const t = await boot(root);
+    // One from before there were connections at all.
+    await backUp(root, older);
+    const before = new DatabaseSync(older);
+    before.exec('DROP TABLE connections');
+    before.close();
+    t.connect();
+    await backUp(root, newer);
+    t.connect({ name: 'Mail' });
+    t.store.setProblem(t.connect({ name: 'Begun' }).id, 'not_finished');
+    await t.close();
+
+    expect(await restore(root, newer)).toContain('Not in this backup, because you connected them later: Mail. Connect them again: npm run connections\n');
+    const backups = path.join(path.dirname(dbOf(root)), 'backups');
+    const replaced = fs.readdirSync(backups).find((name) => name.startsWith('pre-restore-'))!;
+    expect(await restore(root, path.join(backups, replaced))).not.toContain('Not in this backup');
+    expect(await restore(root, older)).toContain('Not in this backup, because you connected them later: Notes and Mail. Connect them again: npm run connections\n');
+  });
+
   it('are used by a scheduled task only after a new yes', async () => {
     const root = newRoot();
     const copy = path.join(root, 'copy.db');
@@ -183,7 +206,10 @@ describe('the connections in an older backup', { timeout: 60_000 }, () => {
     const notes = t.connect({ rules: FREE });
     const thread = t.threadWith(notes);
     await t.close();
-    expect(await restore(root, copy)).not.toContain('onnections');
+    const first = await restore(root, copy);
+    expect(first).toContain('Not in this backup, because you connected them later: Notes. Connect them again: npm run connections\n');
+    expect(first).not.toContain('Your connections are');
+    expect(first).not.toContain('Connections are off');
     const backups = path.join(path.dirname(dbOf(root)), 'backups');
     const before = fs.readdirSync(backups).find((name) => name.startsWith('pre-restore-'))!;
     const said = await restore(root, path.join(backups, before));

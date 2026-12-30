@@ -448,9 +448,7 @@ async function main(): Promise<void> {
       const now = Date.now();
       keepWorkflowsStill(sourceClient, now);
       notes.push(...keepTasksPaused(sourceClient, readTasksNow(dbPath, sourcePath), now));
-      if (hasTable(sourceClient, 'connections')) {
-        notes.push(...keepConnectionsLow(sourceClient, config, readConnectionsNow(dbPath, sourcePath), now));
-      }
+      notes.push(...keepConnectionsLow(sourceClient, config, readConnectionsNow(dbPath, sourcePath), now));
       const [limitsNow, aisNow] = isTakenBack(sourcePath) ? [null, null] : [askCurrent(dbPath, readLimits), askCurrent(dbPath, readAis)];
       notes.push(...keepLimitsLow(sourceClient, limitsNow), ...keepAisOff(sourceClient, aisNow));
       keepProjectFiles(sourceClient);

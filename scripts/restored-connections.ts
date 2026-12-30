@@ -45,6 +45,9 @@ function keepAsNow(backup: DbClient, store: ConnectionStore, { id, agents, tools
  * cannot be told. Returns what the owner has to know.
  */
 export function keepConnectionsLow(backup: DbClient, config: AppConfig, connectionsNow: readonly ConnectionRecord[] | null, now: number): string[] {
+  const later = (connectionsNow ?? []).filter(({ problem }) => problem?.kind !== 'not_finished');
+  const isThere = Boolean(backup.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'connections'"));
+  if (!isThere) return missing(later);
   const store = new ConnectionStore(backup);
   backup.run(`UPDATE tool_calls SET state = 'running' WHERE looks = 0 AND state IN ('waiting', 'allowed')`);
   store.recover(now);
@@ -56,10 +59,15 @@ export function keepConnectionsLow(backup: DbClient, config: AppConfig, connecti
     store.setProblem(connection.id, 'sign_in');
     signInAgain.push(connection.name);
   }
+  const known = new Set(store.list().map(({ id }) => id));
   const wereOn = connectionsNow === null && store.usable().length > 0;
   return [
     ...(signInAgain.length > 0 ? [`The sign-ins of your connections are not in a backup. ${joinNames(signInAgain)} ${signInAgain.length === 1 ? 'needs' : 'need'} yours again: npm run connections\n`] : []),
     ...(wereOn ? ['Your connections are as they were when this backup was made. Look through them: npm run connections\n'] : []),
     ...(wereOnSomewhere ? ['Connections are off in all conversations, so switch them on again where you need them.\n'] : []),
+    ...missing(later.filter(({ id }) => !known.has(id))),
   ];
 }
+
+const missing = (later: readonly ConnectionRecord[]): string[] =>
+  later.length > 0 ? [`Not in this backup, because you connected them later: ${joinNames(later.map(({ name }) => name))}. Connect them again: npm run connections\n`] : [];
