@@ -11,7 +11,7 @@ import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent, ProviderAdapter } from '../src/shared/types.js';
 import { passesOnChanges } from './long-change-answer.js';
-import { startStandInModels, type ScriptedCall } from './stand-in-models.js';
+import { FOUND, startStandInModels, type ScriptedCall } from './stand-in-models.js';
 
 /**
  * Runs the real programs with the limits of this app, against a stand-in for their models that asks
@@ -32,6 +32,8 @@ const secondGrok = programs.grok ? /\d+/.exec(version('grok'))?.[0] === '2' : fa
 const grokTools = secondGrok
   ? {
       names: ['Glob', 'Grep', 'Read'],
+      webName: 'WebSearch',
+      web: (query: string) => ({ name: 'WebSearch', args: { search_term: query, explanation: 'x' } }),
       read: (file: string) => ({ name: 'Read', args: { path: file } }),
       list: (folder: string, pattern = '**/*') => ({ name: 'Glob', args: { target_directory: folder, glob_pattern: pattern } }),
       search: (place: string, glob?: string) => ({ name: 'Grep', args: { pattern: 'word', path: place, ...(glob ? { glob } : {}) } }),
@@ -40,6 +42,8 @@ const grokTools = secondGrok
     }
   : {
       names: ['grep', 'list_dir', 'read_file'],
+      webName: 'web_search',
+      web: (query: string) => ({ name: 'web_search', args: { query } }),
       read: (file: string) => ({ name: 'read_file', args: { target_file: file } }),
       list: (folder: string) => ({ name: 'list_dir', args: { target_directory: folder } }),
       search: (place: string, glob?: string) => ({ name: 'grep', args: { pattern: 'word', path: place, ...(glob ? { glob } : {}) } }),
@@ -110,10 +114,11 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
           ]),
         }),
       ),
-    grok: (): ProviderAdapter =>
+    grok: (first: string[] = []): ProviderAdapter =>
       new GrokCliAdapter(
         config({
-          GROK_BIN: wrapper('grok', [
+          GROK_BIN: wrapper(`grok${first.length}`, [
+            ...first,
             `export XAI_API_KEY=stand-in GROK_XAI_API_BASE_URL=${models.url}/v1 GROK_MODELS_BASE_URL=${models.url}/v1 GROK_CLI_CHAT_PROXY_BASE_URL=${models.url}/v1`,
             `exec "${programs.grok}" "$@"`,
           ]),
@@ -285,9 +290,46 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
         expect(said.problems).toEqual([]);
         expect(said.answer).toBe('Finished.');
         expect(models.told).toContain('word-asked-9965');
-        if (!access?.projectDir) expect(models.offered.filter((tool) => !(access?.web && tool === 'web_search'))).toEqual([]);
+        if (!access?.projectDir) expect(models.offered).toEqual(access?.web ? [grokTools.webName] : []);
         expect(kept(path.join(root, 'app', 'data', 'grok-home'))).toEqual([]);
       }
+    }, 120_000);
+
+    const web = { web: true, projectDir: null, changes: false };
+
+    it('searches the web when that is granted, alone and next to a folder', async () => {
+      const adapter = adapters.grok();
+      const asks = ['node versions', 'npm versions'];
+      for (const access of [web, { ...web, projectDir: project }]) {
+        const inFolder = access.projectDir ? [read(files.open), read(files.outside), read(files.secret), list(path.dirname(files.outside)), search(path.dirname(files.outside))] : [];
+        const done = await turn(adapter, [...asks.map((ask) => grokTools.web(ask)), ...inFolder], access);
+        expect(done.problems).toEqual([]);
+        expect(done.answer).toBe('Finished.');
+        expect([...models.offered].sort()).toEqual([...(access.projectDir ? grokTools.names : []), grokTools.webName].sort());
+        expect(models.searches).toHaveLength(2);
+        for (const ask of asks) expect(models.searches.filter(({ asked }) => asked.includes(ask))).toHaveLength(1);
+        for (const { tools } of models.searches) expect(tools).toEqual([expect.stringMatching(/^web_search(_preview)?$/)]);
+        const results = [...models.results];
+        for (const result of results.slice(0, 2)) expect(result).toContain(FOUND.says);
+        const activities = done.events.flatMap((event) => (event.type === 'activity' && event.activity.kind === 'web_search' ? [event.activity] : []));
+        expect(activities.map(({ outcome, detail }) => [outcome, detail]).sort()).toEqual(asks.map((ask) => ['used', ask]));
+        expect(done.events.flatMap((event) => (event.type === 'citation' ? [event.citation.url] : []))).toContain(FOUND.url);
+        if (access.projectDir) expect(results[2]).toContain(WORDS.open);
+        expect(models.told + done.everything).not.toMatch(/word-(outside|secret)/);
+      }
+    }, 120_000);
+
+    it('does not search the web without that, or when the check before each tool call refuses', async () => {
+      for (const access of [undefined, filesIn(project)]) {
+        await turn(adapters.grok(), grokTools.web('node versions'), access);
+        expect(models.offered).toEqual(access ? expect.not.arrayContaining([grokTools.webName]) : []);
+        expect(models.searches).toEqual([]);
+      }
+      const refused = await turn(adapters.grok(['unset AI_COLLAB_WEB']), grokTools.web('node versions'), web);
+      expect(models.offered).toEqual([grokTools.webName]);
+      expect(models.searches).toEqual([]);
+      expect(refused.back).toContain('Web search is off in this conversation.');
+      expect(JSON.stringify(refused.events)).not.toContain('"outcome":"used"');
     }, 120_000);
   });
 

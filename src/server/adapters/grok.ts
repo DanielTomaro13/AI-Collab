@@ -21,6 +21,7 @@ import {
   probeCliBinary,
   resolveBinaryOnPath,
   runNdjsonProcess,
+  type CliProbeResult,
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
 import { apiHttpError, apiModelId, howReplyEnded } from './api-replies.js';
@@ -524,6 +525,7 @@ function buildGrokStdinPayload(req: AdapterTurnRequest): string {
 /**
  * Set on every run. Grok would otherwise also load the hooks, MCP servers, rules and skills that
  * the owner keeps for other assistants, and let the model use tools on xAI's servers.
+ * `grokAccessEnv` turns the search on again for the turns and versions that need it.
  */
 export const GROK_CLOSED_ENV: Record<string, string> = {
   GROK_SUBAGENTS: '0',
@@ -608,6 +610,12 @@ export function buildGrokCliArgs(opts: {
   ];
 }
 
+/** Another version of the program is another file, even under the same name. */
+function programFile(file: string): string {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return [file, stat?.size, stat?.mtimeMs].join(':');
+}
+
 export class GrokCliAdapter implements ProviderAdapter {
   readonly id = 'grok' as const;
   readonly transport = 'cli-oneshot' as const;
@@ -618,6 +626,8 @@ export class GrokCliAdapter implements ProviderAdapter {
   /** Model settings the CLI refused, by setting name, until that model works again. */
   private readonly unknownModels = new Map<string, string>();
   private readonly login: LoginCheck;
+  /** What each program file answered to `--version`. */
+  private readonly versions = new Map<string, string>();
   private runningTurns = 0;
 
   constructor(config: AppConfig, logger?: Logger) {
@@ -647,6 +657,7 @@ export class GrokCliAdapter implements ProviderAdapter {
 
     const extraEnv = { ...this.config.cliEnv.grok, ...grokHomeEnv };
     const [probe, login] = await Promise.all([probeCliBinary(bin, { extraEnv }), this.login.ask(extraEnv)]);
+    this.rememberVersion(probe);
     const readiness = cliReadiness('grok', probe, login);
     const detail =
       readiness.detail ??
@@ -668,6 +679,20 @@ export class GrokCliAdapter implements ProviderAdapter {
       ...readiness,
       ...(detail ? { detail } : {}),
     };
+  }
+
+  private rememberVersion({ resolvedPath, version, error }: CliProbeResult): string | undefined {
+    if (!resolvedPath || !version || error) return undefined;
+    this.versions.set(programFile(resolvedPath), version);
+    return version;
+  }
+
+  /** The health check has usually asked already, so this rarely starts the program. */
+  private async versionOf(binary: string, grokHomeDir: string): Promise<string | undefined> {
+    const known = this.versions.get(programFile(binary));
+    if (known) return known;
+    const extraEnv = { ...this.config.cliEnv.grok, GROK_HOME: grokHomeDir, GROK_SUBAGENTS: '0' };
+    return this.rememberVersion(await probeCliBinary(binary, { extraEnv }));
   }
 
   async *streamTurn(
@@ -782,7 +807,8 @@ export class GrokCliAdapter implements ProviderAdapter {
     try {
       const cliArgs = buildGrokCliArgs({ model: spawnOpts.model, sandboxDir, access: req.access });
       if (req.access && grokAccessTools(req.access).length > 0) {
-        accessEnv = grokAccessEnv(req.access, grokHomeDir);
+        const version = req.access.web ? await this.versionOf(resolvedBinary, grokHomeDir) : undefined;
+        accessEnv = grokAccessEnv(req.access, grokHomeDir, version);
       }
       wrapped = await wrapWithSeatbelt({
         mode: this.config.sandboxMode,

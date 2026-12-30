@@ -376,6 +376,65 @@ describe('Grok access', () => {
     expect(toml).toContain('[storage]\ncleanup_ttl_days = 1');
   });
 
+  describe('the switch for the web search', () => {
+    const GROK_2 = 'grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]';
+    const web = { web: true, projectDir: null, changes: false };
+    /** A Grok that notes each question for its version, and answers a turn with the switch as it is. */
+    const grok = (version: string) => {
+      const cli = setup(
+        'grok',
+        `const args = process.argv.slice(2);
+if (args.includes('--version')) { require('node:fs').appendFileSync(__dirname + '/asked', 'x'); console.log(${JSON.stringify(version)}); process.exit(0); }
+process.stdin.resume(); process.stdin.destroy();
+console.log(JSON.stringify({ type: 'text', data: process.env.GROK_BACKEND_SEARCH }));`,
+      );
+      const asked = path.join(cli.root, 'asked');
+      return {
+        ...cli,
+        asked: () => (fs.existsSync(asked) ? fs.readFileSync(asked, 'utf8').length : 0),
+        switched: async (access?: TurnAccess) => answerOf(await cli.turn({ access })),
+      };
+    };
+
+    it.each([
+      [GROK_2, '1'],
+      ['grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]', '1'],
+      ['grok 10.1.0', '1'],
+      ['grok 1.0.116 (d45bc0d81417)', '0'],
+      ['grok 1.0.122 (6601fc1d2a9d)', '0'],
+      ['Version 2.0.31 is available', '0'],
+      ['', '0'],
+    ])('answers "%s": %s in turns with web access, and off in all others', async (version, wanted) => {
+      const { project } = makeProject();
+      const { switched } = grok(version);
+      expect(await switched(web)).toBe(wanted);
+      expect(await switched({ ...web, projectDir: project })).toBe(wanted);
+      expect(await switched({ ...web, web: false, projectDir: project })).toBe('0');
+      expect(await switched({ ...web, web: false })).toBe('0');
+      expect(await switched()).toBe('0');
+    });
+
+    it('asks for the version once per program, and only when a search needs it', async () => {
+      const { switched, asked, adapter, config } = grok(GROK_2);
+      const { project } = makeProject();
+      await switched();
+      await switched({ ...web, web: false, projectDir: project });
+      expect(asked()).toBe(0);
+      for (let i = 0; i < 3; i++) await switched(web);
+      expect(asked()).toBe(1);
+
+      const bin = config.providers.grok.bin;
+      fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace(GROK_2, 'grok 1.0.122 (6601fc1d2a9d)'));
+      expect(await switched(web)).toBe('0');
+      expect(asked()).toBe(2);
+
+      fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace('grok 1.0.122 (6601fc1d2a9d)', GROK_2));
+      expect((await adapter.healthCheck()).cliVersion).toBe(GROK_2);
+      expect(await switched(web)).toBe('1');
+      expect(asked()).toBe(3);
+    });
+  });
+
   it('writes the rules again when somebody changed them', () => {
     const home = makeTempDir();
     const access = ensureGrokAccessHome(home);
@@ -563,6 +622,33 @@ describe('Grok access', () => {
       expect(errorOf(stopped)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('outside the project') });
       expect(answerOf(stopped)).toBeUndefined();
     }
+  });
+
+  it('reports the searches of Grok 2 with the sources that their text names', async () => {
+    const answer = 'Node 24 is current. [[1]](https://example.com/a) Older ones: [[2]](https://example.com/b)';
+    const { turn } = setup(
+      'grok',
+      prints([
+        toolCall('1', 'web_search', { query: 'node lts' }),
+        { type: 'tool_call_update', toolCallId: '1', status: null, content: [], rawOutput: null },
+        toolUpdate('1', 'completed', { rawOutput: { type: 'WebSearch', query: 'node lts', content: answer, citations: [], allowed_domains: null } }),
+        toolCall('2', 'web_search', { query: 'node 25' }),
+        toolUpdate('2', 'failed', refusal('An error occurred while searching the web')),
+        toolCall('3', 'web_search', { query: 'node 26' }),
+        toolUpdate('3', 'failed', refusal('Web search is off in this conversation.')),
+        says('Done.'),
+        { type: 'end', stopReason: 'end_turn' },
+      ]),
+    );
+    const events = await turn({ access: { web: true, projectDir: null, changes: false } });
+    expect(errorOf(events)).toBeUndefined();
+    expect(activities(events)).toEqual([
+      { kind: 'web_search', outcome: 'used', detail: 'node lts' },
+      { kind: 'web_search', outcome: 'failed', detail: 'node 25' },
+      { kind: 'web_search', outcome: 'refused', detail: 'node 26' },
+    ]);
+    expect(urls(events)).toEqual(['https://example.com/a', 'https://example.com/b']);
+    expect(answerOf(events)).toBe('Done.');
   });
 
   it('stops when a file outside the folder was opened after all', async () => {

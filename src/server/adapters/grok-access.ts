@@ -183,7 +183,16 @@ export function grokAccessTools(access: TurnAccess): string[] {
   return [...(access.projectDir ? FILE_TOOLS : []), ...(access.web ? ['web_search'] : [])];
 }
 
-export function grokAccessEnv(access: TurnAccess, grokHomeDir: string): Record<string, string> {
+/**
+ * Since version 2 Grok offers its web search only with `GROK_BACKEND_SEARCH`. Version 1 offers it
+ * without, and has to stay that way, because only then does it ask the script above before each
+ * search. The line names a second version further on, so only the first number counts.
+ */
+const needsSearchSwitch = (versionLine: string | undefined): boolean =>
+  Number(/^grok (\d+)\.\d/.exec(versionLine ?? '')?.[1]) >= 2;
+
+/** `versionLine` is what `grok --version` answers. Without it, everything is set as for version 1. */
+export function grokAccessEnv(access: TurnAccess, grokHomeDir: string, versionLine?: string): Record<string, string> {
   return {
     GROK_HOME: ensureGrokAccessHome(grokHomeDir),
     GROK_AUTH_PATH: path.join(grokHomeDir, 'auth.json'),
@@ -193,6 +202,7 @@ export function grokAccessEnv(access: TurnAccess, grokHomeDir: string): Record<s
     GROK_SHARED_DAEMON: '0',
     ...(access.projectDir ? { [PROJECT_DIR_ENV]: access.projectDir } : {}),
     ...(access.web ? { [WEB_ENV]: '1' } : {}),
+    ...(access.web && needsSearchSwitch(versionLine) ? { GROK_BACKEND_SEARCH: '1' } : {}),
   };
 }
 

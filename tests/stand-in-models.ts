@@ -17,11 +17,14 @@ const pieces = (answer: string): string[] => answer.match(/[^]{1,700}/gu) ?? [''
 const textsIn = (value: unknown): string[] =>
   typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : [];
 const list = (value: unknown): Json[] => (Array.isArray(value) ? (value as Json[]) : []);
+/** What every web search finds. */
+export const FOUND = { url: 'https://example.com/lts', says: 'Version 24 is current. [[1]](https://example.com/lts)' };
 
 /**
  * Speaks enough of the protocols of Claude, Grok and Codex to play the model for the real programs,
  * on this computer only. With a script it asks for those tool calls, all at once, and keeps what
  * came back. Grok up to version 1 uses chat completions, and since version 2 responses, as Codex does.
+ * Both have the web searched in a request of its own, which offers nothing but the search.
  */
 export async function startStandInModels() {
   let script: ScriptedCall[] = [];
@@ -29,6 +32,7 @@ export async function startStandInModels() {
   let told: string[] = [];
   let results: string[] = [];
   let offered: string[] = [];
+  let searches: Array<{ asked: string; tools: string[] }> = [];
   let count = 0;
 
   const server = http.createServer((req, res) => {
@@ -110,6 +114,18 @@ export async function startStandInModels() {
           ],
           'data: [DONE]\n\n',
         );
+      } else if (url.includes('/responses') && !body.stream && list(body.tools).some((tool) => /^web_search/.test(text(tool.type)))) {
+        told.push(textsIn(body).join('\n'));
+        searches.push({ asked: text(body.input), tools: names });
+        const annotations = [{ type: 'url_citation', url: FOUND.url, title: 'Versions', start_index: 23, end_index: 53 }];
+        json(200, {
+          id: `resp_${count}`, object: 'response', created_at: 1, model: body.model, status: 'completed',
+          output: [
+            { type: 'web_search_call', id: `ws_${count}`, status: 'completed', action: { type: 'search', query: 'versions' } },
+            { type: 'message', id: `msg_${count}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: FOUND.says, annotations }] },
+          ],
+          usage: { input_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens: 3, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 8 },
+        });
       } else if (url.includes('/responses')) {
         const calls = next(list(body.input).filter((i) => /_output$/.test(text(i.type))).map((i) => ({ id: i.call_id, value: i.output })));
         const items: Json[] =
@@ -152,10 +168,15 @@ export async function startStandInModels() {
       told = [];
       results = [];
       offered = [];
+      searches = [];
     },
     /** The tools that the program last described to its model. */
     get offered() {
       return offered;
+    },
+    /** Each web search that the program had done, with the tools that it offered for that. */
+    get searches() {
+      return searches;
     },
     /** Everything that the program sent to the model, as plain text. */
     get told() {
