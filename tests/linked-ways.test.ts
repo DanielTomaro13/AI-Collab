@@ -181,7 +181,7 @@ describe('Work Together with a linked AI as the lead', () => {
     expect(prompt).not.toContain('...');
   });
 
-  it('asks once more for the part itself when only the notes for the others came', async () => {
+  it('asks once more for the part itself when only the notes for the others came, or the task', async () => {
     const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
     const notes = fenced('', 'ai-collab-notes', { decisions: ['Blue'] });
     t.h.script = ({ phase, agent, system }) => {
@@ -196,6 +196,14 @@ describe('Work Together with a linked AI as the lead', () => {
       { status: 'completed', content: `PART of ${shed}` },
     ]);
     expect(run.artifactMd).toBe('MERGED ANSWER');
+
+    t.h.script = ({ phase, agent, system }) => {
+      if (phase === 'plan') return planOf('shed', 'Study');
+      if (phase !== 'subtask') return undefined;
+      return agent === shed && system.includes('ai-collab-notes') ? '## Part 1\nRole: Role 1\n\n**Do it.**' : 'Do it. That is done.';
+    };
+    const repeated = await work(t, 'collaborate', [shed, study]);
+    expect(t.messages(repeated.id, 'subtask').map(({ errorDetail }) => errorDetail).filter(Boolean)).toEqual(['Shed repeated its task without writing its part.']);
 
     t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? notes : undefined);
     const empty = await work(t, 'collaborate', [shed, study]);

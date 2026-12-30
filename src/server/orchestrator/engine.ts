@@ -343,8 +343,8 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_converge',
 ]);
 
-/** Of a linked AI, whose part then has an error of its own. */
-const sentOnlyNotes = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boolean =>
+/** Only its notes or its task. Of a linked AI, whose part then has an error of its own. */
+const wroteNoPart = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boolean =>
   !isBuiltIn(agentId) && errorCode === ERROR_CODES.MODEL_NO_ANSWER && rawText.trim() !== '';
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
@@ -642,7 +642,7 @@ interface SubtaskInputs {
   };
   /** What a teammate had written when the user gave this subtask to someone else. */
   unfinished?: UnfinishedDraft;
-  /** Set when the agent sent nothing but its notes, so that this time it is not told of them. */
+  /** Set when the agent did not get to its part, so that this time it is not told of notes. */
   withoutNotes?: boolean;
 }
 
@@ -5360,7 +5360,7 @@ export class OrchestrationEngine {
           askedAgain = true;
           // Nobody switched that off, so the page says it above the answer.
           if (outcome.errorMessage === FOLDER_AWAY) handle.degraded = true;
-        } else if (sentOnlyNotes(outcome) && !turn.revision && !askedAgain) {
+        } else if (wroteNoPart(outcome) && !turn.revision && !askedAgain) {
           askedAgain = true;
           turn = { ...turn, withoutNotes: true };
         } else {
@@ -6683,11 +6683,18 @@ export class OrchestrationEngine {
         retryable = true;
       }
     }
-    // A small model can repeat the example of the notes and take that for its part.
-    if (succeeded && !errorCode && isLinked && PART_KINDS.has(opts.message.kind) && !extractTeamNotes(displayText).cleanText.trim()) {
-      errorCode = ERROR_CODES.MODEL_NO_ANSWER;
-      errorMessage = `${agentName(opts.agentId)} sent its notes without writing its part.`;
-      retryable = true;
+    if (succeeded && !errorCode && isLinked && PART_KINDS.has(opts.message.kind)) {
+      const written = extractTeamNotes(displayText).cleanText;
+      const { title = '', instructions = '' } = opts.part ?? {};
+      const task = [title, instructions, `Role: ${opts.message.stepRoleLabel}`];
+      const own = task.reduce((left, given) => left.replaceAll(given, ''), written);
+      // A small model can take the example of the notes, or its task, for the work itself.
+      if (!/[^\s*_#:.-]/.test(own)) {
+        errorCode = ERROR_CODES.MODEL_NO_ANSWER;
+        const instead = written.trim() ? 'repeated its task' : 'sent its notes';
+        errorMessage = `${agentName(opts.agentId)} ${instead} without writing its part.`;
+        retryable = true;
+      }
     }
 
     if (succeeded && !errorCode) {
