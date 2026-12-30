@@ -80,8 +80,8 @@ export interface SecuredServer extends OwnServer {
 }
 
 /** A second server, which asks every device to sign in. */
-export async function startSecuredServer(): Promise<SecuredServer> {
-  const server = await startOwnServer({ AI_COLLAB_DEV_NO_AUTH: 'false' });
+export async function startSecuredServer(settings: Record<string, string> = {}): Promise<SecuredServer> {
+  const server = await startOwnServer({ ...settings, AI_COLLAB_DEV_NO_AUTH: 'false' });
   return { ...server, auth: (command) => server.run('auth-cli.ts', command) };
 }
 

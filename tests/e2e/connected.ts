@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import type { RawTool } from '../../src/server/connections/types.js';
+import type { ToolRule } from '../../src/shared/connections.js';
 import { DbClient } from '../../src/server/db/client.js';
 import { newDeviceCode } from '../../src/server/security/owner-yes.js';
 import { connect } from '../connections-harness.js';
@@ -27,13 +28,15 @@ export interface Phone {
   key: VirtualKey;
 }
 
-export async function startConnectedServer(): Promise<ConnectedServer> {
+const RULES: Record<string, ToolRule> = { search: 'free', fetch: 'free', create_page: 'ask' };
+
+export async function startConnectedServer(settings: Record<string, string> = {}, rules = RULES): Promise<ConnectedServer> {
   const notebook = await startStandInService();
-  const server = await startSecuredServer();
+  const server = await startSecuredServer(settings);
   const dataDir = path.join(server.dir, 'data');
   const db = new DbClient(path.join(dataDir, 'ai-collab.db'));
   const tools = notebook.tools.map(({ answer: _answer, ...tool }) => tool as RawTool);
-  connect(db, { tools, url: notebook.url, atHome: true, rules: { search: 'free', fetch: 'free', create_page: 'ask' } });
+  connect(db, { tools, url: notebook.url, atHome: true, rules });
   db.close();
   const url = server.url.replace('127.0.0.1', 'localhost');
   return {
