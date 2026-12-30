@@ -47,7 +47,8 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
   const lines: string[] = [];
   const { because, connection, doneBeforeAt, question } = call;
   if (because === 'secret') lines.push('The text contains something that looks like a password.');
-  if (because === 'again') {
+  // Also when something else is the first reason to ask.
+  if (because === 'again' || doneBeforeAt) {
     lines.push(`The same was already done in this conversation${doneBeforeAt ? ` at ${formatMoment(doneBeforeAt)}` : ''}.`);
   }
   if (because === 'address') lines.push(whereItGoes(question?.addresses));
