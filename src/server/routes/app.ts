@@ -885,7 +885,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.get('/api/providers/health', authed, async (c) => {
     const refreshParam = c.req.query('refresh');
     const forceRefresh = refreshParam === '1' || refreshParam === 'true';
-    const [providers, linked] = await Promise.all([adapters.getAllHealth(forceRefresh), adapters.linkedAnswer()]);
+    const linkedNow = async () => {
+      if (forceRefresh) await adapters.getLinkedHealth(true);
+      return adapters.linkedAnswer();
+    };
+    const [providers, linked] = await Promise.all([adapters.getAllHealth(forceRefresh), linkedNow()]);
     return c.json({ providers, ...(linked ? { linked } : {}) } satisfies ProvidersAnswer);
   });
 
