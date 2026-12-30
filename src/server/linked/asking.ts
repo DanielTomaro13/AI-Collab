@@ -8,6 +8,7 @@ import { piecesOf, readText, type SafeResponse } from '../connections/safe-fetch
 import { askServer, type AskOptions } from './ask.js';
 import { chatBody, loadingBody, ollamaBody, plainerForm, USUAL_FORM, type Form, type Picture, type Question } from './body.js';
 import { learnedFactor, PICTURE_TOKENS, tokensOf } from './fit.js';
+import { hasPower, withoutPower } from './marks.js';
 import type { Meter } from './money.js';
 import { problemIn, problemOf, Trouble, wordsFor, type ErrorEvent, type Problem } from './problems.js';
 import { withoutCircle, withoutMarks } from './repeats.js';
@@ -189,6 +190,11 @@ class Asking {
   private get model(): string {
     return this.ai.settings.models[this.turn.quality];
   }
+  /** As it goes out. Files and texts of others can have marks in them that would steer the model. */
+  private get question(): Question {
+    const { systemPrompt, prompt } = this.texts;
+    return { systemPrompt: withoutPower(systemPrompt), prompt: withoutPower(prompt), pictures: this.turn.pictures };
+  }
   private get ours(): number {
     return tokensOf(this.texts.systemPrompt) + tokensOf(this.texts.prompt) + this.turn.pictures.length * PICTURE_TOKENS;
   }
@@ -302,11 +308,10 @@ class Asking {
 
   /** The question itself, and its answer until it is complete. */
   private async answerTo(form: Form, sent: { was: boolean }): Promise<void> {
-    const { link, meter, quality, pictures } = this.turn;
+    const { link, meter, quality } = this.turn;
     const { ai, permit } = link;
-    const question: Question = { ...this.texts, pictures };
     const isOllama = ai.speaks === 'ollama';
-    const body = (isOllama ? ollamaBody : chatBody)(ai, quality, question, this.answerTokens, form);
+    const body = (isOllama ? ollamaBody : chatBody)(ai, quality, this.question, this.answerTokens, form);
     if (Buffer.byteLength(body) > MAX_REQUEST_BYTES) {
       throw new Stopped(problemEvent(ERROR_CODES.VALIDATION_ERROR, 'The pictures are too large together. Send fewer of them.'));
     }
@@ -348,7 +353,8 @@ class Asking {
     const { meter, limits, stallMs, link } = this.turn;
     const { key } = link.permit;
     const isJson = /^application\/json\b/i.test(response.headers['content-type'] ?? '');
-    const reader = (this.reader = new AnswerReader({ isJson, ...(key ? { key } : {}) }));
+    const hasMarks = [this.texts.systemPrompt, this.texts.prompt].some(hasPower);
+    const reader = (this.reader = new AnswerReader({ isJson, hasMarks, ...(key ? { key } : {}) }));
     const atHome = this.ai.place !== 'company';
     let isEnding = false;
     try {
@@ -503,14 +509,14 @@ class Asking {
 
   /** llama.cpp says to the token how long a question is, so that the answer keeps its room. */
   private async countWhereItCan(form: Form): Promise<void> {
-    const { quality, pictures, learned, link } = this.turn;
+    const { quality, learned, link } = this.turn;
     const { choice, settings } = this.ai;
     const { address } = link.permit;
     const most = settings.context - this.answerTokens;
     // Far from the limit nobody has to know it exactly.
     if (choice !== 'llama-cpp' || learned.cannotCount.has(address) || this.expected * 3 < most) return;
     for (let tries = 0; tries <= MOST_SHORTER; tries += 1) {
-      const body = chatBody(this.ai, quality, { ...this.texts, pictures }, this.answerTokens, form);
+      const body = chatBody(this.ai, quality, this.question, this.answerTokens, form);
       const { status, body: said } = await this.look((signal) =>
         this.send('/chat/completions/input_tokens', { method: 'POST', body }, signal),
       ).catch(() => ({ status: 0, body: null }));

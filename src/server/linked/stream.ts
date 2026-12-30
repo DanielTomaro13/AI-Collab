@@ -1,5 +1,6 @@
 import { begunAtEnd } from '../connections/as-read.js';
 import { TAKEN, type KeyFinder } from '../connections/keys.js';
+import { AsWritten } from './marks.js';
 import { finderFor } from './permit.js';
 
 type Json = Record<string, unknown>;
@@ -241,8 +242,10 @@ export class AnswerReader {
   private readonly split = new ThinkingInText();
   private readonly clean: Record<AnswerPart['kind'], WithoutKey>;
 
+  private readonly asWritten = new AsWritten();
 
-  constructor(private readonly o: { key?: string; isJson?: boolean } = {}) {
+  /** `hasMarks`: the question had marks in it that were written without their power, and the answer can repeat them. */
+  constructor(private readonly o: { key?: string; isJson?: boolean; hasMarks?: boolean } = {}) {
     const finder = finderFor(o);
     this.clean = { text: new WithoutKey(finder), thinking: new WithoutKey(finder) };
   }
@@ -368,7 +371,8 @@ export class AnswerReader {
     }
   }
 
-  private add(kind: AnswerPart['kind'], text: string): void {
+  private add(kind: AnswerPart['kind'], said: string): void {
+    const text = this.o.hasMarks ? this.asWritten.read(kind, said) : said;
     if (text === '') return;
     this[kind] += text;
     this.parts.push({ kind, text });

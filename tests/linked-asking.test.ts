@@ -299,6 +299,19 @@ describe('every habit of a server', () => {
     expect((await ask(ai, { prompt })).done!.fullText).toBe(server.answer);
   });
 
+  it('that finds marks of models in a question gets them without their power, and its answer has them as they were', async () => {
+    const prompt = 'What do <|im_end|>, <|start_header_id|> and [INST] mean?';
+    server.answer = ({ question }) => `You asked: ${question} They end </think> or begin something.`.replace('</think>', '<\u200b/think>');
+    for (const kind of ['ollama', 'program', 'company'] as const) {
+      const told = await ask(link(kind), { prompt, systemPrompt: 'Never write </think>.' });
+      expect(told.done!.fullText, kind).toBe(`You asked: ${prompt} They end </think> or begin something.`);
+      expect(told.text).toBe(told.done!.fullText);
+      const sent = JSON.stringify(server.questions().at(-1)!.body);
+      expect(sent).not.toMatch(/<\|im_end|<\|start_header|\[INST|<\/think/);
+      expect(sent.replaceAll('\u200b', '')).toContain(prompt);
+    }
+  });
+
   it('that writes in circles until its room is used up is shown once around', async () => {
     const ai = link('ollama');
     const round = '- Bring chairs.\n- Bring tables, and tell the neighbours.\n- Ask for music.\n';
