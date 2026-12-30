@@ -76,7 +76,7 @@ export function foundSheet(base: string, found: readonly FoundHere[]): Sheet {
     title: 'On this Mac',
     body: html`${backToAis(base)}
 ${found.length > 0
-    ? html`<div class="head"><h1>Found on this Mac</h1><p>Nothing is linked yet. Choose one to go on.</p></div><ul class="rows">${found.map(row)}</ul>`
+    ? html`<div class="head"><h1>Found on this Mac</h1><p>Nothing is linked by looking. Choose one to go on.</p></div><ul class="rows">${found.map(row)}</ul>`
     : html`<div class="head"><h1>Nothing was found</h1><p>Open Ollama or LM Studio, then look again.</p></div>
 <p class="quiet">LM Studio needs one more step: open “Developer” in it and switch on “Start server”.</p>`}
 <div class="btns wide">${act(`${base}/ais/look`, 'Look again', found.length > 0 ? '' : 'main')}<a class="btn" href="${base}/ais/new">Choose from a list</a></div>`,
