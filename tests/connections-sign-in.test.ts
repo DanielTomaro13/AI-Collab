@@ -7,12 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openServiceWith } from '../src/server/connections/client.js';
 import { keysOf } from '../src/server/connections/keys.js';
 import { isSameSite, readChallenge, signInsOf, type SignIns } from '../src/server/connections/sign-in.js';
+import { removeConnection } from '../src/server/connections/store-widen.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
 import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
+import { openWorld } from './connections-harness.js';
 import { answerAt, startStandInService, type SignInHabits, type StandInOptions, type StandInService } from './stand-in-service.js';
 
 const BACK = 'http://127.0.0.1:8786/back';
 const never = new AbortController().signal;
+const isThere = (): boolean => true;
 const once = { signal: never, onSent() {} };
 
 let dataDir: string;
@@ -44,7 +47,7 @@ async function signIn(tamper: (back: URLSearchParams) => void = () => {}): Promi
   const { url } = await signIns.beginSignIn(connection(), BACK);
   const back = await answerAt(url);
   tamper(back);
-  return signIns.finishSignIn(back);
+  return signIns.finishSignIn(back, isThere);
 }
 
 /** A service with pages of its own. Every other one gets a 404. */
@@ -76,7 +79,7 @@ describe('signing in', () => {
     expect(Object.fromEntries(asked)).toMatchObject({
       response_type: 'code', redirect_uri: BACK, code_challenge_method: 'S256', state: begun.state, resource: service.url, scope: 'read write offline_access',
     });
-    expect(await signIns.finishSignIn(await answerAt(begun.url))).toBe('c1');
+    expect(await signIns.finishSignIn(await answerAt(begun.url), isThere)).toBe('c1');
     expect(stored()).toMatchObject({ issuer: service.origin, tokenUrl: `${service.origin}/token`, resource: service.url });
     const client = await open();
     expect((await client.call('fetch', { id: '7' }, once)).isError).toBe(false);
@@ -140,23 +143,48 @@ describe('what comes back from the browser', () => {
     await start();
     const { url } = await signIns.beginSignIn(connection(), BACK);
     const back = await answerAt(url);
-    await expect(signInsOf({ dataDir }).finishSignIn(back)).rejects.toMatchObject({ kind: 'refused' });
-    await signIns.finishSignIn(back);
-    await expect(signIns.finishSignIn(back)).rejects.toMatchObject({ kind: 'refused' });
+    await expect(signInsOf({ dataDir }).finishSignIn(back, isThere)).rejects.toMatchObject({ kind: 'refused' });
+    await signIns.finishSignIn(back, isThere);
+    await expect(signIns.finishSignIn(back, isThere)).rejects.toMatchObject({ kind: 'refused' });
 
     const late = await signIns.beginSignIn(connection(), BACK);
     const lateBack = await answerAt(late.url);
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 16 * 60_000 });
-    await expect(signIns.finishSignIn(lateBack)).rejects.toMatchObject({ kind: 'refused' });
+    await expect(signIns.finishSignIn(lateBack, isThere)).rejects.toMatchObject({ kind: 'refused' });
   });
 
   it('says that the owner said no, but only when the answer came from the service', async () => {
     await start();
     const { url } = await signIns.beginSignIn(connection(), BACK);
-    await expect(signIns.finishSignIn(await answerAt(url, 'no'))).rejects.toThrow('You did not let the app in.');
+    await expect(signIns.finishSignIn(await answerAt(url, 'no'), isThere)).rejects.toThrow('You did not let the app in.');
     const second = await answerAt((await signIns.beginSignIn(connection(), BACK)).url, 'no');
     second.set('iss', 'https://other.example');
-    await expect(signIns.finishSignIn(second)).rejects.toThrow('somebody else');
+    await expect(signIns.finishSignIn(second, isThere)).rejects.toThrow('somebody else');
+  });
+});
+
+describe('a connection that is removed while the owner signs in', () => {
+  it.each(['before the browser comes back', 'while the key is on its way'])('gets no keys any more: %s', async (when) => {
+    await start();
+    const w = openWorld();
+    try {
+      const target = { url: service.url, atHome: true as const };
+      const added = w.widen.add({ slug: 'notes', name: 'Notes', service: null, kind: 'web', target, fromPlugin: null });
+      const { url } = await signIns.beginSignIn(added, BACK);
+      const back = await answerAt(url);
+      const remove = () => removeConnection(added, { config: { dataDir, sandboxDir: path.join(w.root, 'sandbox') }, db: w.elsewhere.db });
+      const finish = () => signIns.finishSignIn(back, (id) => w.store.get(id) !== undefined);
+      if (when.startsWith('before')) {
+        await remove();
+        await expect(finish()).rejects.toThrow('This connection was removed.');
+      } else {
+        await Promise.all([expect(finish()).rejects.toThrow('This connection was removed.'), remove()]);
+      }
+      const folder = path.join(dataDir, 'connections');
+      expect(fs.existsSync(folder) ? fs.readdirSync(folder) : []).toEqual([]);
+    } finally {
+      w.close();
+    }
   });
 });
 

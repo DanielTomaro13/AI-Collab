@@ -52,8 +52,11 @@ export interface SignIns {
    * `signInAt` is the host of the page that asks for the sign-in, `keyGoesTo` the host that gets the key at every call.
    */
   beginSignIn(connection: ConnectionRecord, back: string): Promise<{ url: string; state: string; signInAt: string; keyGoesTo: string }>;
-  /** Takes what the browser brought back, once, and stores the keys. Resolves to the id of the connection. */
-  finishSignIn(params: URLSearchParams): Promise<string>;
+  /**
+   * Takes what the browser brought back, once, and stores the keys. Resolves to the id of the connection. The owner may
+   * have removed it meanwhile: when `isThere` says so, nothing is stored.
+   */
+  finishSignIn(params: URLSearchParams, isThere: (connectionId: string) => boolean): Promise<string>;
   /** The key for the next request, renewed when it is about to end or when `refused` is the one that no longer works. */
   currentKey(connection: ConnectionRecord, refused?: string): Promise<string | null>;
 }
@@ -350,12 +353,13 @@ export function signInsOf(config: { dataDir: string }): SignIns {
       return { url: url.href, state, signInAt: url.hostname, keyGoesTo: new URL(address.url).hostname };
     },
 
-    async finishSignIn(params) {
+    async finishSignIn(params, isThere) {
       const state = params.get('state') ?? '';
       const entry = begun.get(state);
       begun.delete(state);
       if (!entry || entry.until <= Date.now()) return refuse('This sign-in is over, or it was not begun here. Please begin again.');
       const { connection, place, client } = entry;
+      const checkIsThere = (): void => void (isThere(connection.id) || refuse('This connection was removed.'));
       const named = params.get('iss');
       // Before anything else that came back is read, also the reason for a refusal.
       if (named === null ? place.namesItself : named !== place.issuer) refuse('The answer came from somebody else than the service. The app stopped here.');
@@ -363,6 +367,7 @@ export function signInsOf(config: { dataDir: string }): SignIns {
       if (error) refuse(error === 'access_denied' ? 'You did not let the app in.' : 'The service did not finish the sign-in.');
       const code = params.get('code');
       if (!code) return refuse('The service did not finish the sign-in.');
+      checkIsThere();
 
       const stored = keys.read(connection.id);
       const { home } = webAddress(connection, stored);
@@ -379,7 +384,11 @@ export function signInsOf(config: { dataDir: string }): SignIns {
         resource: place.resource,
         ...key,
       };
-      await keys.alone(connection.id, async () => keys.write(connection.id, { ...keys.read(connection.id), signIn }));
+      // Whoever removes a connection holds the same lock, so it cannot go between this look and the writing.
+      await keys.alone(connection.id, async () => {
+        checkIsThere();
+        keys.write(connection.id, { ...keys.read(connection.id), signIn });
+      });
       return connection.id;
     },
 
