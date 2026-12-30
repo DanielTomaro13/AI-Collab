@@ -185,6 +185,16 @@ function place(id = 'c1', code = PROGRAM): void {
   fs.symlinkSync('../cli.js', path.join(bin, 'demo'));
 }
 
+/** Does what happens when the app ends, for all that began to wait for it after this. Says for how many that was. */
+function exitOf(): () => number {
+  const before = process.listeners('exit');
+  return () => {
+    const added = process.listeners('exit').filter((listener) => !before.includes(listener));
+    added.forEach((listener) => listener.call(process, 0));
+    return added.length;
+  };
+}
+
 describe('installing a program', { timeout: 90_000 }, () => {
   it('fetches the exact version and what it needs, and starts nothing of it', async () => {
     const { bytes } = await install();
@@ -294,6 +304,26 @@ describe('installing a program', { timeout: 90_000 }, () => {
     fs.utimesSync(left, before, before);
     await install();
     expect(fs.readdirSync(folderOf()).sort()).toEqual(['code', 'new-busy', 'state']);
+  });
+
+  it('leaves nothing behind when the program is removed meanwhile', async () => {
+    const work = install().then(() => 'installed', (error: Error) => error.message);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await removeProgram('c1', { config, db });
+    expect(fs.existsSync(folderOf())).toBe(false);
+    expect(await work).toBe('It was stopped. Nothing was installed.');
+    expect(fs.existsSync(folderOf())).toBe(false);
+    await install();
+  });
+
+  it('ends with the app', async () => {
+    vi.resetModules();
+    const fresh = await import('../src/server/connections/program.js');
+    const exit = exitOf();
+    const work = fresh.installProgram('c1', target(), { config, db, registry: registry.url });
+    await vi.waitFor(() => expect(exit()).toBe(1));
+    await expect(work).rejects.toMatchObject({ kind: 'refused' });
+    expect(fs.readdirSync(folderOf())).toEqual([]);
   });
 
   it('uses the new version at once, also when the app starts the program meanwhile', async () => {
@@ -487,10 +517,16 @@ describe('a program that runs', { timeout: 30_000 }, () => {
     await expect(client.call('leave', {}, call)).rejects.toMatchObject({ kind: 'lost' });
     await vi.waitFor(() => expect(isAlive(helper)).toBe(false), 5_000);
     const onSent = vi.fn();
-    await expect(client.call('leave', {}, { signal: NEVER, onSent })).rejects.toMatchObject({ kind: 'away' });
+    // Also when it is tried again, and when another tool was called in between. A new list shows what it is now.
+    for (let i = 0; i < 2; i += 1) {
+      await expect(client.call('leave', {}, { signal: NEVER, onSent })).rejects.toMatchObject({ kind: 'away' });
+      expect((await client.call('look', {}, call)).isError).toBe(false);
+    }
     expect(onSent).not.toHaveBeenCalled();
-    expect((await client.call('look', {}, call)).isError).toBe(false);
     expect(starts).toHaveLength(2);
+    await client.listTools(NEVER);
+    await expect(client.call('leave', {}, { signal: NEVER, onSent })).rejects.toMatchObject({ kind: 'lost' });
+    expect(onSent).toHaveBeenCalledTimes(1);
   });
 
   it('is started anew with a new choice of the owner', async () => {
@@ -600,14 +636,23 @@ describe('a program that runs', { timeout: 30_000 }, () => {
     expect((await client.call('look', {}, call)).isError).toBe(false);
   });
 
+  it('is not started with a choice that was over before its turn came', async () => {
+    place();
+    await openProgram(connection({ args: ['--alone'] }), NEVER, deps);
+    const [second, third] = [connection({ args: ['two'] }), connection({ args: ['three'] })].map((c) => openProgram(c, NEVER, deps));
+    await expect(second).rejects.toMatchObject({ kind: 'away', message: 'The program was ended.' });
+    await third;
+    expect(starts.map(({ argv }) => argv[1])).toEqual(['--alone', 'three']);
+  });
+
   it('leaves nothing behind when it is removed while it starts', async () => {
     place();
     trying.ms = 300;
-    const opening = openProgram(connection(), NEVER, deps).then(() => 'open', (error: { kind: string }) => error.kind);
+    const opening = openProgram(connection(), NEVER, deps).then(() => 'open', (error: Error) => error.message);
     await vi.waitFor(() => expect(starts).toHaveLength(1));
     await removeProgram('c1', { config, db });
     const left = noted();
-    expect(await opening).toBe('away');
+    expect(await opening).toBe('The program was ended.');
     expect(left).toEqual([]);
     expect(fs.existsSync(folderOf())).toBe(false);
   });
@@ -629,6 +674,10 @@ describe('a program that runs', { timeout: 30_000 }, () => {
     stop.abort();
     await expect(client.call('look', {}, { signal: stop.signal, onSent() {} })).rejects.toMatchObject({ kind: 'away' });
     await expect(client.listTools(stop.signal)).rejects.toMatchObject({ kind: 'away' });
+    const soon = new AbortController();
+    const asked = client.listTools(soon.signal).catch(() => {});
+    setImmediate(() => soon.abort());
+    await asked;
     await client.call('look', {}, call);
     expect(starts).toHaveLength(1);
   });
@@ -644,12 +693,12 @@ describe('a program that runs', { timeout: 30_000 }, () => {
   it('ends with the app, also when it was just told to end', async () => {
     vi.resetModules();
     const fresh = await import('../src/server/connections/program.js');
-    const before = process.listeners('exit');
+    const exit = exitOf();
     place();
     await fresh.openProgram(connection({ args: ['--deaf'] }), NEVER, deps);
     const [{ pid } = { pid: 0 }] = noted();
     const ending = fresh.stopPrograms();
-    process.listeners('exit').filter((listener) => !before.includes(listener)).forEach((listener) => listener.call(process, 0));
+    exit();
     await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 500);
     await ending;
   });

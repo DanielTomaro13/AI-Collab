@@ -8,7 +8,7 @@ import {
   asOneLine, DISK_FULL, entryFor, EXACT_VERSION, inPlainWords, installedEntry, PACKAGE_NAME, programDirs, programProblem, removeFolder,
   type ProgramConfig, type ProgramTarget,
 } from './program-files.js';
-import { endProgram } from './program-run.js';
+import { endProgram, endWithApp } from './program-run.js';
 import { ServiceError, type JsonObject } from './types.js';
 
 const REGISTRY = 'https://registry.npmjs.org/';
@@ -193,9 +193,11 @@ export interface InstallOptions {
  */
 export async function installProgram(id: string, target: ProgramTarget, o: InstallOptions): Promise<{ bytes: number }> {
   if (installing.has(id)) throw refused('It is being installed already.');
-  installing.add(id);
+  const stop = new AbortController();
+  const work = fetchAndPlace(id, target, { ...o, signal: AbortSignal.any([stop.signal, ...(o.signal ? [o.signal] : [])]) });
+  installing.set(id, { stop, end: work.then(() => {}, () => {}) });
   try {
-    return await fetchAndPlace(id, target, o);
+    return await work;
   } catch (error) {
     throw inPlainWords(error, `“${target.package}” could not be installed.`);
   } finally {
@@ -203,7 +205,14 @@ export async function installProgram(id: string, target: ProgramTarget, o: Insta
   }
 }
 
-const installing = new Set<string>();
+const installing = new Map<string, { stop: AbortController; end: Promise<void> }>();
+
+/** Ends the installation of a program that is not wanted any more, and waits until nothing works on it. */
+export async function stopInstalling(id: string): Promise<void> {
+  const job = installing.get(id);
+  job?.stop.abort();
+  await job?.end;
+}
 
 async function fetchAndPlace(id: string, target: ProgramTarget, o: InstallOptions): Promise<{ bytes: number }> {
   const problem = programProblem(target, o.config);
@@ -220,6 +229,7 @@ async function fetchAndPlace(id: string, target: ProgramTarget, o: InstallOption
   const box: ProgramBox = { codeDir: path.dirname(path.dirname(npm)), stateDir: work, internet: true, appDataDir: o.config.dataDir };
   const run = async (...words: string[]): Promise<void> => {
     const child = await startInBox(box, [npm, ...words, ...npmOptions(work, o.registry ?? REGISTRY)]);
+    endWithApp(child);
     const end = await untilEnded(child, INSTALL_LIMIT_MS, o.signal);
     if (end.stopped) throw new ServiceError('away', o.signal?.aborted ? 'It was stopped. Nothing was installed.' : 'npm took too long. Nothing was installed.');
     if (end.code !== 0) throw npmProblem(end.stderr, target);

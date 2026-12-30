@@ -83,7 +83,6 @@ export class RunningProgram {
       variables,
     );
     this.watch(child, path.basename(target.entry));
-    if (this.ending) killGroup(child.pid!);
     return child;
   }
 
@@ -111,7 +110,7 @@ export class RunningProgram {
 
   private watch(child: ChildProcess, command: string): void {
     const pid = child.pid!;
-    endWithApp(pid);
+    endWithApp(child);
     noteStart(this.deps, this.connection.id, pid, command);
     child.stderr!.setEncoding('utf8').on('data', (text: string) => {
       this.lastWords = (this.lastWords + text).slice(-MAX_LAST_WORDS);
@@ -120,7 +119,6 @@ export class RunningProgram {
       this.hasEnded = true;
       this.stopIdling();
       killGroup(pid);
-      alive.delete(pid);
       noteEnd(this.deps, pid);
     });
     // It did start. These are about a signal or a line that did not arrive any more.
@@ -210,8 +208,10 @@ const alive = new Set<number>();
 let isWatchingExit = false;
 
 /** When the app itself ends there is no time to ask. */
-function endWithApp(pid: number): void {
+export function endWithApp(child: ChildProcess): void {
+  const pid = child.pid!;
   alive.add(pid);
+  child.once('exit', () => alive.delete(pid));
   if (!isWatchingExit) process.once('exit', () => alive.forEach(killGroup));
   isWatchingExit = true;
 }
