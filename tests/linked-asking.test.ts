@@ -312,6 +312,35 @@ describe('every habit of a server', () => {
     }
   });
 
+  it('comes as it was written, whatever it looks like', async () => {
+    const texts: Record<string, string> = {
+      'a song': 'We walked all day.\n\nOh, the sea, the sea,\nit is calling me home.\n\n'.repeat(6).trim(),
+      'a table': `| Day | Done |\n|---|---|\n${'| Monday | open |\n'.repeat(120)}`.trim(),
+      'code': `\`\`\`js\n${'  row.push(null);\n'.repeat(40)}\`\`\``,
+      'numbers': '0, 0, 0,\n'.repeat(300).trim(),
+      'JSON': '{ "goal": "Move house", "subtasks": ["Pack", "..."], "needsRevisionRound": false }',
+      'a verdict': '```ai-collab-verdict\n{"consensus":"split"}\n```',
+      'one sign': '7',
+      'Chinese': '海很平静。海很平静。',
+      'Arabic': '\u200fالبحر هادئ اليوم.\u200e <b>',
+      'emoji': '👩‍👩‍👧‍👦 ❤️ 🇪🇺',
+      'HTML': '&lt;p&gt;Tom &amp;amp; Jerry&#39;s&lt;/p&gt; AT&T &copy &#',
+      'half a key': 'Keys begin with example-key- and then have ten digits, as in example-key-012.',
+      'marks': 'A chat ends with <|im_end|>, and <think> opens what </think> closes.',
+    };
+    for (const kind of ['ollama', 'company'] as const) {
+      const { ai } = desk.link(KINDS[kind], kind === 'ollama' ? server.url : `${server.url}/v1`, 'example-key-0123456789');
+      for (const [name, text] of Object.entries(texts)) {
+        server.answer = text;
+        server.habit = null;
+        expect((await ask(ai)).done?.fullText, `${kind}: ${name}`).toBe(text);
+        server.habit = 'reaches-limit';
+        const [words, note] = (await ask(ai)).done!.fullText.split('\n\n_The answer stops here');
+        expect([words, note !== undefined], `${kind}: ${name}, cut`).toEqual([text, true]);
+      }
+    }
+  });
+
   it('that writes in circles until its room is used up is shown once around', async () => {
     const ai = link('ollama');
     const round = '- Bring chairs.\n- Bring tables, and tell the neighbours.\n- Ask for music.\n';
