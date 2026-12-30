@@ -1,0 +1,244 @@
+;; AI-Collab macOS Seatbelt profile for the programs that the owner connected
+;;
+;; Everything is closed, and the rules below open what such a program needs:
+;; macOS and Node for reading, its own code for reading, its own folder for
+;; writing, one folder of the owner for reading, and the internet if chosen.
+;; npm installs a program inside the same profile. sandbox/connection.ts starts
+;; both, and it tries the profile before each start.
+;;
+;; The last rule that matches decides, but only among rules that name the same
+;; operation: a rule for `file-read-data` beats every rule for `file-read*`.
+;;
+;; All parameters are canonical paths and come over `sandbox-exec -D KEY=VALUE`.
+
+(version 1)
+(deny default)
+
+;; 1. Node, and no other program. Nothing may be started from inside.
+(allow process-exec
+  (literal (param "NODE_BINARY")))
+(allow process-info* (target self))
+(allow signal (target self))
+
+;; 2. What Node needs to know about this Mac. The names are listed one by one,
+;;    because others tell which programs run and how they were started. No
+;;    keychain, no clipboard, no other apps.
+(allow sysctl-read
+  (sysctl-name-prefix "hw.")
+  (sysctl-name "machdep.cpu.brand_string")
+  (sysctl-name "kern.argmax")
+  (sysctl-name "kern.boottime")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.maxproc")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osvariant_status")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.secure_kernel")
+  (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.version")
+  (sysctl-name "sysctl.proc_cputype")
+  (sysctl-name "vm.loadavg"))
+(allow mach-lookup
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow ipc-posix-shm-read-data
+  (ipc-posix-name "apple.shm.notification_center"))
+
+;; 3. Reading: macOS itself, Node with the libraries it is linked to, and the
+;;    program's own two folders.
+(allow file-read* file-test-existence
+  (literal "/")
+  (literal "/etc")
+  (literal "/tmp")
+  (literal "/var")
+  (subpath "/System/Library")
+  (subpath "/System/Cryptexes")
+  (subpath "/System/iOSSupport")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/Library/Apple")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/var/db/timezone")
+  (literal "/private/etc/hosts")
+  (literal "/private/etc/localtime")
+  (literal "/private/etc/passwd")
+  (literal "/private/etc/protocols")
+  (literal "/private/etc/resolv.conf")
+  (literal "/private/etc/services")
+  (subpath "/private/etc/ssl")
+  (literal "/private/var/run/resolv.conf")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/dev/zero")
+  (literal "/dev/dtracehelper")
+  (subpath "/dev/fd"))
+(allow file-read* file-test-existence file-map-executable
+  (literal (param "NODE_BINARY"))
+  (subpath (param "NODE_LIB_DIR"))
+  (subpath "/opt/homebrew/Cellar")
+  (subpath "/opt/homebrew/lib")
+  (subpath "/opt/homebrew/opt")
+  (subpath "/usr/local/Cellar")
+  (subpath "/usr/local/lib")
+  (subpath "/usr/local/opt")
+  (subpath "/opt/local/lib")
+  (subpath "/nix/store")
+  (subpath (param "CODE_DIR")))
+(allow file-map-executable
+  (subpath "/System/Library")
+  (subpath "/System/Cryptexes")
+  (subpath "/System/iOSSupport")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/Library/Apple")
+  (subpath "/usr/lib"))
+(allow file-read* file-test-existence
+  (subpath "/opt/homebrew/etc/ca-certificates")
+  (subpath "/opt/homebrew/etc/openssl@3")
+  (subpath "/usr/local/etc/ca-certificates")
+  (subpath "/usr/local/etc/openssl@3")
+  (subpath (param "STATE_DIR")))
+
+;;    Node looks up every folder on the way to a file. Their contents stay
+;;    closed.
+(allow file-read-metadata file-test-existence
+  (path-ancestors (param "NODE_BINARY"))
+  (path-ancestors (param "CODE_DIR"))
+  (path-ancestors (param "STATE_DIR"))
+  (path-ancestors (param "FOLDER")))
+
+;; 4. The one folder that the owner chose, only for reading. Files with
+;;    passwords or keys stay closed in it. This repeats the lists in
+;;    secret-files.ts.
+(allow file-read* file-test-existence
+  (subpath (param "FOLDER")))
+(deny file-read-data file-read-xattr
+  (require-all
+    (subpath (param "FOLDER"))
+    (require-any
+      (regex #"/\.env$")
+      (regex #"/\.env\.[^/]*$")
+      (regex #"/\.env-[^/]*$")
+      (regex #"/\.env_[^/]*$")
+      (regex #"/\.env~$")
+      (regex #"/[^/]*\.env$")
+      (regex #"/\.envrc$")
+      (regex #"/[^/]*\.pem$")
+      (regex #"/[^/]*\.key$")
+      (regex #"/[^/]*\.p12$")
+      (regex #"/[^/]*\.pfx$")
+      (regex #"/[^/]*\.p8$")
+      (regex #"/[^/]*\.ppk$")
+      (regex #"/[^/]*\.jks$")
+      (regex #"/[^/]*\.keystore$")
+      (regex #"/[^/]*\.kdbx$")
+      (regex #"/id_rsa[^/]*$")
+      (regex #"/id_dsa[^/]*$")
+      (regex #"/id_ecdsa[^/]*$")
+      (regex #"/id_ed25519[^/]*$")
+      (regex #"/\.npmrc$")
+      (regex #"/\.netrc$")
+      (regex #"/_netrc$")
+      (regex #"/\.pypirc$")
+      (regex #"/\.pgpass$")
+      (regex #"/\.htpasswd$")
+      (regex #"/\.git-credentials$")
+      (regex #"/\.credentials$")
+      (regex #"/\.credentials\.[^/]*$")
+      (regex #"/credentials$")
+      (regex #"/credentials\.json$")
+      (regex #"/credentials\.yml$")
+      (regex #"/credentials\.yaml$")
+      (regex #"/credentials\.toml$")
+      (regex #"/secrets\.json$")
+      (regex #"/secrets\.yml$")
+      (regex #"/secrets\.yaml$")
+      (regex #"/secrets\.toml$")
+      (regex #"/[^/]*\.tfstate$")
+      (regex #"/[^/]*\.tfstate\.[^/]*$")
+      (regex #"/\.my\.cnf$")
+      (regex #"/\.s3cfg$")
+      (regex #"/\.boto$")
+      (regex #"/\.dockercfg$")
+      (regex #"/\.vault-token$")
+      (regex #"/\.vault_pass$")
+      (regex #"/[^/]*\.tfvars$")
+      (regex #"/[^/]*\.tfvars\.json$")
+      (regex #"/kubeconfig$")
+      (regex #"/client_secret[^/]*\.json$")
+      (regex #"/service-account[^/]*\.json$")
+      (regex #"/service_account[^/]*\.json$")
+      (regex #"/serviceaccount[^/]*\.json$")
+      (regex #"/serviceAccount[^/]*\.json$")
+      (regex #"/[^/]*firebase-adminsdk[^/]*\.json$")
+      (regex #"/[^/]*credentials\.json$")
+      (regex #"/[^/]*credentials\.json\.bak$")
+      (regex #"/[^/]*credentials\.json\.old$")
+      (regex #"/aws_credentials$")
+      (regex #"/gcp_credentials$")
+      (regex #"/google_credentials$")
+      (regex #"/credentials\.csv$")
+      (regex #"/credentials\.txt$")
+      (regex #"/password\.txt$")
+      (regex #"/passwords\.txt$")
+      (regex #"/passwords\.csv$")
+      (regex #"/passwords\.json$")
+      (regex #"/wp-config\.php$")
+      (regex #"/\.bash_history$")
+      (regex #"/\.zsh_history$")
+      (regex #"/\.python_history$")
+      (regex #"/\.psql_history$")
+      (regex #"/\.mysql_history$")
+      (regex #"/\.git/config$")
+      (regex #"/\.ssh(/|$)")
+      (regex #"/\.aws(/|$)")
+      (regex #"/\.gnupg(/|$)")
+      (regex #"/\.docker(/|$)")
+      (regex #"/\.kube(/|$)"))))
+
+;; 5. Writing: only its own folder. The folder itself cannot be replaced by a
+;;    link, which would move this rule to another place at the next start.
+(allow file-write*
+  (subpath (param "STATE_DIR")))
+(deny file-write-unlink file-write-create
+  (literal (param "STATE_DIR")))
+(allow file-write-data
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/dtracehelper"))
+(allow file-ioctl
+  (literal "/dev/dtracehelper"))
+
+;; 6. The internet, if the owner chose it: web addresses, and looking up their
+;;    names. Programs on this Mac listen on other ports, so those stay closed
+;;    under every address of this Mac. Nothing may be opened for others.
+(if (string=? (param "INTERNET") "TRUE")
+  (begin
+    (allow network-outbound
+      (literal "/private/var/run/mDNSResponder")
+      (remote tcp "*:443")
+      (remote tcp "*:80"))
+    (allow system-socket
+      (require-all
+        (socket-domain AF_SYSTEM)
+        (socket-protocol 2)))
+    ;; Which addresses this Mac has. Without it no name can be looked up.
+    (allow sysctl-read
+      (sysctl-name-prefix "net.routetable."))
+    (allow mach-lookup
+      (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+      (global-name "com.apple.SystemConfiguration.configd"))))
+(deny network-outbound
+  (remote ip "localhost:*"))
+
+;; 7. AI-Collab's own data stays closed, whatever is open above.
+(deny file-read* file-read-data file-read-metadata file-read-xattr file-test-existence file-map-executable
+  (subpath (param "APP_DATA_DIR")))
+(deny file-write* file-write-create file-write-data file-write-unlink
+  (subpath (param "APP_DATA_DIR")))
