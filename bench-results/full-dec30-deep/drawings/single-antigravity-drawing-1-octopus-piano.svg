@@ -1,0 +1,452 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="An octopus playing a grand piano on a spotlighted stage">
+  <defs>
+    <!-- Backdrop & Stage Gradients -->
+    <radialGradient id="hall-bg" cx="48%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#2e2147"/>
+      <stop offset="55%" stop-color="#1a132c"/>
+      <stop offset="100%" stop-color="#0d0918"/>
+    </radialGradient>
+
+    <linearGradient id="spotlight" x1="25%" y1="0%" x2="55%" y2="100%">
+      <stop offset="0%" stop-color="#fff4d6" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#ffd99a" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#ffd99a" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="stage-floor" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3c241b"/>
+      <stop offset="45%" stop-color="#2a1812"/>
+      <stop offset="100%" stop-color="#170d0a"/>
+    </linearGradient>
+
+    <!-- Grand Piano Gradients -->
+    <linearGradient id="piano-body" x1="0%" y1="0%" x2="100%" y2="60%">
+      <stop offset="0%" stop-color="#262634"/>
+      <stop offset="35%" stop-color="#12121a"/>
+      <stop offset="70%" stop-color="#2c2c3c"/>
+      <stop offset="100%" stop-color="#0d0d14"/>
+    </linearGradient>
+
+    <linearGradient id="piano-lid" x1="0%" y1="100%" x2="90%" y2="0%">
+      <stop offset="0%" stop-color="#1b1b26"/>
+      <stop offset="50%" stop-color="#2e2c38"/>
+      <stop offset="100%" stop-color="#14141e"/>
+    </linearGradient>
+
+    <linearGradient id="soundboard" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#a86e32"/>
+      <stop offset="100%" stop-color="#6b4119"/>
+    </linearGradient>
+
+    <linearGradient id="gold-harp" x1="0%" y1="0%" x2="100%" y2="80%">
+      <stop offset="0%" stop-color="#f0ca72"/>
+      <stop offset="50%" stop-color="#cfa043"/>
+      <stop offset="100%" stop-color="#9e7222"/>
+    </linearGradient>
+
+    <linearGradient id="brass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffe28a"/>
+      <stop offset="55%" stop-color="#d49f35"/>
+      <stop offset="100%" stop-color="#8c6216"/>
+    </linearGradient>
+
+    <!-- Octopus Gradients -->
+    <radialGradient id="octo-head" cx="38%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ff8d6e"/>
+      <stop offset="55%" stop-color="#e34d39"/>
+      <stop offset="100%" stop-color="#a1222d"/>
+    </radialGradient>
+
+    <linearGradient id="octo-arm" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f5694e"/>
+      <stop offset="65%" stop-color="#d93e32"/>
+      <stop offset="100%" stop-color="#a3212c"/>
+    </linearGradient>
+
+    <linearGradient id="octo-arm-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff997d"/>
+      <stop offset="100%" stop-color="#e04f3d"/>
+    </linearGradient>
+
+    <!-- Reusable 3D Black Piano Key (anchored at C#1, translated per key) -->
+    <g id="black-key">
+      <polygon points="285.6,321.1 289.6,323.9 307,320.4 307,316.9 303,314.1 285.6,317.6" fill="#0d0d15"/>
+      <polygon points="285.6,317.6 289.6,320.4 307,316.9 303,314.1" fill="#2b2b3d"/>
+      <line x1="286" y1="317.8" x2="303" y2="314.4" stroke="#575775" stroke-width="0.7"/>
+    </g>
+
+    <!-- Reusable Suction Cup -->
+    <g id="sucker">
+      <ellipse cx="0" cy="0" rx="4.5" ry="3" fill="#ffd9c9" stroke="#c94b3b" stroke-width="1"/>
+      <ellipse cx="0" cy="0" rx="2.1" ry="1.2" fill="#f09a82"/>
+    </g>
+  </defs>
+
+  <!-- 1. CONCERT HALL & STAGE -->
+  <rect width="800" height="600" fill="url(#hall-bg)"/>
+
+  <!-- Stage Floor -->
+  <rect x="0" y="440" width="800" height="160" fill="url(#stage-floor)"/>
+  <line x1="0" y1="440" x2="800" y2="440" stroke="#59382a" stroke-width="2"/>
+  <g stroke="#22120d" stroke-width="1" opacity="0.6">
+    <line x1="0" y1="468" x2="800" y2="468"/>
+    <line x1="0" y1="504" x2="800" y2="504"/>
+    <line x1="0" y1="550" x2="800" y2="550"/>
+  </g>
+
+  <!-- Spotlight Beam -->
+  <polygon points="210,0 440,0 640,540 80,540" fill="url(#spotlight)"/>
+
+  <!-- Floor Cast Shadows -->
+  <ellipse cx="445" cy="502" rx="235" ry="50" fill="#0b0608" opacity="0.58"/>
+  <ellipse cx="195" cy="492" rx="85" ry="26" fill="#0b0608" opacity="0.52"/>
+
+  <!-- 2. GRAND PIANO LEGS & PEDAL LYRE -->
+  <g id="piano-undercarriage">
+    <!-- Rear Tail Leg -->
+    <g>
+      <polygon points="642,350 662,346 657,438 647,438" fill="#14141e"/>
+      <rect x="647" y="436" width="10" height="5" rx="1" fill="url(#brass)"/>
+      <circle cx="652" cy="444" r="4.5" fill="url(#brass)"/>
+    </g>
+
+    <!-- Front-Bass Leg -->
+    <g>
+      <polygon points="286,356 306,368 300,468 290,468" fill="#12121a"/>
+      <rect x="290" y="466" width="10" height="5" rx="1" fill="url(#brass)"/>
+      <circle cx="295" cy="474" r="4.5" fill="url(#brass)"/>
+    </g>
+
+    <!-- Pedal Lyre -->
+    <g>
+      <polygon points="354,412 374,424 374,496 354,486" fill="#14141e"/>
+      <rect x="357" y="416" width="4" height="75" fill="#292938"/>
+      <rect x="367" y="422" width="4" height="75" fill="#292938"/>
+      <polygon points="342,486 382,504 382,513 342,495" fill="#1a1a26" stroke="#303044" stroke-width="1"/>
+      <!-- 3 Brass Pedals -->
+      <ellipse cx="348" cy="495" rx="7" ry="3.2" transform="rotate(-12 348 495)" fill="url(#brass)"/>
+      <ellipse cx="358" cy="500" rx="7" ry="3.2" transform="rotate(-12 358 500)" fill="url(#brass)"/>
+      <ellipse cx="368" cy="505" rx="7" ry="3.2" transform="rotate(-12 368 505)" fill="url(#brass)"/>
+    </g>
+
+    <!-- Front-Treble Leg -->
+    <g>
+      <polygon points="434,452 456,458 450,532 438,532" fill="#161622"/>
+      <line x1="438" y1="454" x2="440" y2="530" stroke="#3e3e54" stroke-width="1.5"/>
+      <rect x="438" y="530" width="12" height="5" rx="1" fill="url(#brass)"/>
+      <circle cx="444" cy="538" r="5" fill="url(#brass)"/>
+    </g>
+  </g>
+
+  <!-- 3. OPEN LID, SOUNDBOARD & HARP -->
+  <g id="piano-interior">
+    <!-- Open Grand Piano Lid (underside visible) -->
+    <path d="M 300 305 L 455 198 C 495 192, 520 175, 570 172 C 630 168, 690 180, 690 212 C 690 225, 685 230, 680 230 Z"
+          fill="url(#piano-lid)" stroke="#474761" stroke-width="1.5"/>
+    <!-- Subtle Warm Bounce Light on Lid Underside -->
+    <path d="M 355 282 L 458 210 C 510 202, 555 186, 635 194 L 620 225 Z"
+          fill="#d99a48" opacity="0.1"/>
+    <!-- Lid Top Rim Edge -->
+    <path d="M 300 305 L 455 198 C 495 192, 520 175, 570 172 C 630 168, 690 180, 690 212"
+          fill="none" stroke="#7a7a9c" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Soundboard & Rim Interior -->
+    <path d="M 300 305 L 680 230 C 688 238, 692 260, 685 290 C 675 330, 620 355, 565 368 C 515 379, 500 408, 456 420 Z"
+          fill="url(#soundboard)" stroke="#24150c" stroke-width="2"/>
+
+    <!-- Golden Cast-Iron Harp Plate -->
+    <path d="M 326 312 L 664 242 C 675 258, 672 288, 656 312 C 625 344, 570 356, 528 366 C 492 375, 480 398, 454 410 Z"
+          fill="url(#gold-harp)" opacity="0.92"/>
+    <!-- Harp Sound Holes -->
+    <ellipse cx="595" cy="278" rx="18" ry="10" transform="rotate(-12 595 278)" fill="#633c17"/>
+    <ellipse cx="545" cy="300" rx="15" ry="8.5" transform="rotate(-12 545 300)" fill="#633c17"/>
+    <ellipse cx="635" cy="264" rx="13" ry="7" transform="rotate(-12 635 264)" fill="#633c17"/>
+
+    <!-- Piano Strings -->
+    <g stroke="#f5e7c6" stroke-width="0.9" opacity="0.72">
+      <line x1="334" y1="316" x2="652" y2="252"/>
+      <line x1="348" y1="326" x2="656" y2="262"/>
+      <line x1="362" y1="336" x2="658" y2="272"/>
+      <line x1="376" y1="346" x2="655" y2="282"/>
+      <line x1="390" y1="356" x2="648" y2="294"/>
+      <line x1="404" y1="366" x2="632" y2="308"/>
+      <line x1="418" y1="376" x2="608" y2="324"/>
+      <line x1="432" y1="386" x2="574" y2="342"/>
+      <line x1="444" y1="396" x2="536" y2="360"/>
+    </g>
+    <!-- Overstrung Copper Bass Strings -->
+    <g stroke="#c97438" stroke-width="1.3" opacity="0.85">
+      <line x1="330" y1="322" x2="602" y2="332"/>
+      <line x1="340" y1="330" x2="592" y2="338"/>
+      <line x1="350" y1="338" x2="582" y2="344"/>
+      <line x1="360" y1="346" x2="572" y2="350"/>
+    </g>
+
+    <!-- Lid Prop Stick -->
+    <line x1="478" y1="392" x2="466" y2="200" stroke="#1f1f2b" stroke-width="5" stroke-linecap="round"/>
+    <line x1="478" y1="392" x2="466" y2="200" stroke="#5c5c75" stroke-width="1.2" stroke-linecap="round"/>
+    <circle cx="466" cy="200" r="2.5" fill="url(#brass)"/>
+  </g>
+
+  <!-- 4. GRAND PIANO CASE, KEYBOARD & MUSIC DESK -->
+  <g id="piano-case">
+    <!-- Outer Curved S-Rim Wall -->
+    <path d="M 456 420 C 500 408, 515 379, 565 368 C 620 355, 675 330, 685 290 C 692 260, 688 238, 680 230
+             L 695 234 L 695 298 C 685 352, 625 398, 565 415 C 515 427, 500 456, 456 468 Z"
+          fill="url(#piano-body)" stroke="#09090e" stroke-width="1.5"/>
+    <!-- Glossy Rim Top Lip & Specular Highlight -->
+    <path d="M 456 420 C 500 408, 515 379, 565 368 C 620 355, 675 330, 685 290 C 692 260, 688 238, 680 230"
+          fill="none" stroke="#5f5f7d" stroke-width="2.5"/>
+    <path d="M 526 392 L 526 436 M 668 326 L 668 372" stroke="#4d4d6b" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+
+    <!-- Keybed Apron -->
+    <polygon points="264,332 436,444 456,468 456,420 436,444" fill="#171722"/>
+    <polygon points="264,332 436,444 436,460 264,347" fill="#161622" stroke="#09090e" stroke-width="1"/>
+    <polygon points="436,444 464,436 464,458 436,460" fill="#232333"/>
+
+    <!-- Bass Cheekblock -->
+    <polygon points="264,320 275,325 305,319 294,312" fill="#262636"/>
+    <polygon points="264,320 275,325 275,339 264,332" fill="#161622"/>
+
+    <!-- Fallboard (upright behind keys) -->
+    <polygon points="304,319 452,424 452,408 304,303" fill="#1e1e2b" stroke="#3c3c52" stroke-width="1"/>
+
+    <!-- White Keys (21 keys: 3 octaves) -->
+    <polygon points="275,325 422,430 452,424 305,319" fill="#f7f4eb"/>
+    <polygon points="275,325 422,430 422,439 275,334" fill="#d9d4c7"/>
+    <!-- White Key Separator Lines -->
+    <path d="M 282,330 L 312,324 M 282,330 L 282,339
+             M 289,335 L 319,329 M 289,335 L 289,344
+             M 296,340 L 326,334 M 296,340 L 296,349
+             M 303,345 L 333,339 M 303,345 L 303,354
+             M 310,350 L 340,344 M 310,350 L 310,359
+             M 317,355 L 347,349 M 317,355 L 317,364
+             M 324,360 L 354,354 M 324,360 L 324,369
+             M 331,365 L 361,359 M 331,365 L 331,374
+             M 338,370 L 368,364 M 338,370 L 338,379
+             M 345,375 L 375,369 M 345,375 L 345,384
+             M 352,380 L 382,374 M 352,380 L 352,389
+             M 359,385 L 389,379 M 359,385 L 359,394
+             M 366,390 L 396,384 M 366,390 L 366,399
+             M 373,395 L 403,389 M 373,395 L 373,404
+             M 380,400 L 410,394 M 380,400 L 380,409
+             M 387,405 L 417,399 M 387,405 L 387,414
+             M 394,410 L 424,404 M 394,410 L 394,419
+             M 401,415 L 431,409 M 401,415 L 401,424
+             M 408,420 L 438,414 M 408,420 L 408,429
+             M 415,425 L 445,419 M 415,425 L 415,434"
+          stroke="#9e988c" stroke-width="0.9"/>
+
+    <!-- Black Keys (15 keys across 3 octaves) -->
+    <g>
+      <use href="#black-key" transform="translate(7, 5)"/>
+      <use href="#black-key" transform="translate(14, 10)"/>
+      <use href="#black-key" transform="translate(28, 20)"/>
+      <use href="#black-key" transform="translate(35, 25)"/>
+      <use href="#black-key" transform="translate(42, 30)"/>
+
+      <use href="#black-key" transform="translate(56, 40)"/>
+      <use href="#black-key" transform="translate(63, 45)"/>
+      <use href="#black-key" transform="translate(77, 55)"/>
+      <use href="#black-key" transform="translate(84, 60)"/>
+      <use href="#black-key" transform="translate(91, 65)"/>
+
+      <use href="#black-key" transform="translate(105, 75)"/>
+      <use href="#black-key" transform="translate(112, 80)"/>
+      <use href="#black-key" transform="translate(126, 90)"/>
+      <use href="#black-key" transform="translate(133, 95)"/>
+      <use href="#black-key" transform="translate(140, 100)"/>
+    </g>
+
+    <!-- Treble Cheekblock -->
+    <polygon points="422,430 436,444 464,436 452,424" fill="#2c2c3d" stroke="#474761" stroke-width="0.8"/>
+
+    <!-- Music Desk & Open Sheet Music -->
+    <g id="music-desk">
+      <polygon points="325,316 425,387 439,341 339,270" fill="#1b1b26" stroke="#44445c" stroke-width="1"/>
+      <!-- Left Page -->
+      <polygon points="334,312 379,344 391,297 346,265" fill="#faf4e3" stroke="#cfc4ac" stroke-width="1"/>
+      <!-- Right Page -->
+      <polygon points="379,344 422,374 434,327 391,297" fill="#f0e7d1" stroke="#cfc4ac" stroke-width="1"/>
+      <!-- Staff Lines on Sheet Music -->
+      <g stroke="#7d7262" stroke-width="0.8" opacity="0.75">
+        <line x1="348" y1="278" x2="385" y2="304"/>
+        <line x1="346" y1="286" x2="383" y2="312"/>
+        <line x1="343" y1="296" x2="380" y2="322"/>
+        <line x1="341" y1="304" x2="378" y2="330"/>
+        <line x1="395" y1="311" x2="428" y2="335"/>
+        <line x1="393" y1="319" x2="426" y2="343"/>
+        <line x1="390" y1="329" x2="423" y2="353"/>
+        <line x1="388" y1="337" x2="421" y2="361"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- 5. PIANO BENCH -->
+  <g id="piano-bench">
+    <!-- Bench Back Legs -->
+    <polygon points="154,390 163,395 161,468 154,468" fill="#13131b"/>
+    <polygon points="244,442 253,444 251,510 244,510" fill="#13131b"/>
+    <!-- Bench Front Legs -->
+    <polygon points="122,402 132,408 130,488 122,488" fill="#1b1b26"/>
+    <polygon points="212,456 222,462 220,526 212,526" fill="#1b1b26"/>
+    <!-- Bench Frame -->
+    <polygon points="120,395 218,458 218,471 120,408" fill="#181824" stroke="#2c2c3d" stroke-width="1"/>
+    <polygon points="218,458 256,445 256,458 218,471" fill="#12121a"/>
+    <!-- Tufted Leather Cushion -->
+    <polygon points="118,384 218,448 258,435 158,371" fill="#3a252c" stroke="#573943" stroke-width="1"/>
+    <polygon points="118,384 218,448 218,458 118,395" fill="#2b1b20"/>
+    <polygon points="218,448 258,435 258,445 218,458" fill="#211418"/>
+    <!-- Cushion Buttons -->
+    <circle cx="162" cy="393" r="2" fill="#1c0e12"/>
+    <circle cx="190" cy="411" r="2" fill="#1c0e12"/>
+    <circle cx="215" cy="427" r="2" fill="#1c0e12"/>
+  </g>
+
+  <!-- 6. OCTOPUS PIANIST -->
+  <g id="octopus">
+    <!-- T8: Rhythmic Curl Around Left/Front of Bench -->
+    <path d="M 170 360 C 138 370, 114 396, 120 434 C 125 466, 158 478, 174 464 C 186 454, 176 436, 162 442 C 152 446, 154 456, 162 456
+             C 150 458, 138 446, 136 430 C 134 405, 152 384, 178 376 Z"
+          fill="url(#octo-arm)" stroke="#821822" stroke-width="1.8" stroke-linejoin="round"/>
+    <g>
+      <use href="#sucker" transform="translate(132, 444) rotate(45) scale(0.85)"/>
+      <use href="#sucker" transform="translate(144, 460) rotate(12) scale(0.8)"/>
+      <use href="#sucker" transform="translate(160, 467) rotate(-15) scale(0.7)"/>
+    </g>
+
+    <!-- T6: Page-Turning Tentacle Reaching Up to Sheet Music -->
+    <path d="M 218 320 C 254 275, 315 244, 366 268 C 384 277, 392 292, 391 300 C 386 293, 375 282, 362 277 C 318 259, 266 292, 224 336 Z"
+          fill="url(#octo-arm)" stroke="#821822" stroke-width="1.8" stroke-linejoin="round"/>
+    <g>
+      <use href="#sucker" transform="translate(274, 286) rotate(-32) scale(0.9)"/>
+      <use href="#sucker" transform="translate(296, 276) rotate(-18) scale(0.85)"/>
+      <use href="#sucker" transform="translate(320, 271) rotate(-2) scale(0.8)"/>
+      <use href="#sucker" transform="translate(344, 273) rotate(14) scale(0.7)"/>
+    </g>
+
+    <!-- T1: Far Bass Key Tentacle -->
+    <path d="M 216 332 C 242 308, 274 306, 294 328 C 299 333, 294 338, 288 333 C 272 318, 246 324, 220 344 Z"
+          fill="url(#octo-arm)" stroke="#821822" stroke-width="1.6"/>
+    <use href="#sucker" transform="translate(254, 323) rotate(-10) scale(0.75)"/>
+    <use href="#sucker" transform="translate(272, 323) rotate(15) scale(0.7)"/>
+
+    <!-- T2: Mid-Bass Arching Tentacle -->
+    <path d="M 215 340 C 246 308, 292 304, 322 344 C 325 348, 320 352, 314 347 C 288 320, 250 326, 218 354 Z"
+          fill="url(#octo-arm-light)" stroke="#821822" stroke-width="1.7"/>
+    <use href="#sucker" transform="translate(262, 324) rotate(-8) scale(0.8)"/>
+    <use href="#sucker" transform="translate(284, 325) rotate(18) scale(0.75)"/>
+    <use href="#sucker" transform="translate(303, 336) rotate(36) scale(0.65)"/>
+
+    <!-- T7: Pedal-Pressing Tentacle Draped Over Bench to Brass Pedal -->
+    <path d="M 192 370 C 216 402, 232 428, 250 458 C 270 492, 308 504, 345 496 C 350 495, 351 500, 344 502 C 304 514, 260 502, 236 464 C 218 436, 204 406, 178 380 Z"
+          fill="url(#octo-arm)" stroke="#821822" stroke-width="1.8" stroke-linejoin="round"/>
+    <g>
+      <use href="#sucker" transform="translate(254, 480) rotate(48) scale(0.85)"/>
+      <use href="#sucker" transform="translate(274, 496) rotate(24) scale(0.8)"/>
+      <use href="#sucker" transform="translate(298, 504) rotate(6) scale(0.75)"/>
+      <use href="#sucker" transform="translate(322, 504) rotate(-8) scale(0.68)"/>
+    </g>
+
+    <!-- Octopus Mantle & Head (Body) -->
+    <path d="M 164 368 C 148 340, 146 306, 134 276 C 118 234, 132 184, 170 176 C 208 168, 240 202, 236 246 C 234 274, 224 298, 226 322 C 228 344, 214 374, 186 376 Z"
+          fill="url(#octo-head)" stroke="#821822" stroke-width="2"/>
+
+    <!-- Mantle Texture Spots & Highlight -->
+    <ellipse cx="164" cy="212" rx="18" ry="12" transform="rotate(-24 164 212)" fill="#ffb499" opacity="0.35"/>
+    <ellipse cx="148" cy="236" rx="8" ry="5" transform="rotate(-15 148 236)" fill="#b32732" opacity="0.45"/>
+    <ellipse cx="192" cy="204" rx="7" ry="4.5" transform="rotate(20 192 204)" fill="#b32732" opacity="0.4"/>
+    <ellipse cx="210" cy="228" rx="6" ry="4" transform="rotate(10 210 228)" fill="#b32732" opacity="0.38"/>
+
+    <!-- Eyes (Expressive 3/4 Profile) -->
+    <!-- Far Eye -->
+    <g transform="translate(223, 282)">
+      <ellipse cx="0" cy="0" rx="10" ry="12" fill="#ffd269" stroke="#7d1922" stroke-width="1.6"/>
+      <rect x="-5" y="-2" width="9" height="4" rx="2" fill="#1b0d14"/>
+      <circle cx="-2.5" cy="-4.5" r="2.5" fill="#ffffff"/>
+      <path d="M -9 -10 Q 0 -17 9 -10" fill="none" stroke="#821822" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <!-- Near Eye -->
+    <g transform="translate(198, 294)">
+      <ellipse cx="0" cy="0" rx="12" ry="14" fill="#ffd269" stroke="#7d1922" stroke-width="1.8"/>
+      <rect x="-6" y="-2.2" width="11" height="4.5" rx="2.2" fill="#1b0d14"/>
+      <circle cx="-3" cy="-5" r="3" fill="#ffffff"/>
+      <path d="M -11 -12 Q 0 -20 11 -12" fill="none" stroke="#821822" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+
+    <!-- Happy Focused Smile Line -->
+    <path d="M 205 318 Q 216 324 224 316" fill="none" stroke="#7a1620" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Crimson Concert Bow Tie -->
+    <g transform="translate(216, 338) rotate(8)">
+      <polygon points="-2,0 -15,-8 -13,8" fill="#c91837" stroke="#6e0a1c" stroke-width="1.2"/>
+      <polygon points="2,0 15,-8 13,8" fill="#e62547" stroke="#6e0a1c" stroke-width="1.2"/>
+      <circle cx="0" cy="0" r="4" fill="#a8112b" stroke="#6e0a1c" stroke-width="1.2"/>
+    </g>
+
+    <!-- T3: Center Chord Tentacle -->
+    <path d="M 204 350 C 248 328, 314 330, 355 368 C 361 373, 355 379, 348 374 C 310 345, 254 348, 208 366 Z"
+          fill="url(#octo-arm-light)" stroke="#821822" stroke-width="1.8" stroke-linejoin="round"/>
+    <g>
+      <use href="#sucker" transform="translate(274, 343) rotate(4) scale(0.85)"/>
+      <use href="#sucker" transform="translate(298, 346) rotate(14) scale(0.8)"/>
+      <use href="#sucker" transform="translate(322, 354) rotate(28) scale(0.75)"/>
+      <use href="#sucker" transform="translate(342, 366) rotate(38) scale(0.65)"/>
+    </g>
+
+    <!-- T4: Mid-Treble Sweeping Tentacle -->
+    <path d="M 196 362 C 246 378, 304 366, 354 380 C 374 386, 386 394, 391 399 C 383 398, 368 394, 350 390 C 296 382, 240 396, 188 374 Z"
+          fill="url(#octo-arm)" stroke="#821822" stroke-width="1.8" stroke-linejoin="round"/>
+    <g>
+      <use href="#sucker" transform="translate(254, 384) rotate(2) scale(0.9)"/>
+      <use href="#sucker" transform="translate(280, 384) rotate(-6) scale(0.85)"/>
+      <use href="#sucker" transform="translate(306, 383) rotate(0) scale(0.8)"/>
+      <use href="#sucker" transform="translate(332, 386) rotate(10) scale(0.75)"/>
+      <use href="#sucker" transform="translate(356, 392) rotate(18) scale(0.68)"/>
+    </g>
+
+    <!-- T5: Foreground High-Treble Flourish Tentacle -->
+    <path d="M 184 368 C 220 404, 276 426, 336 414 C 372 406, 398 408, 412 414 C 420 417, 424 410, 418 404 C 414 408, 408 405, 396 401 C 376 395, 354 398, 330 402 C 276 410, 228 388, 194 358 Z"
+          fill="url(#octo-arm-light)" stroke="#821822" stroke-width="1.8" stroke-linejoin="round"/>
+    <g>
+      <use href="#sucker" transform="translate(242, 405) rotate(26) scale(0.9)"/>
+      <use href="#sucker" transform="translate(268, 414) rotate(10) scale(0.85)"/>
+      <use href="#sucker" transform="translate(296, 416) rotate(-6) scale(0.8)"/>
+      <use href="#sucker" transform="translate(324, 413) rotate(-12) scale(0.75)"/>
+      <use href="#sucker" transform="translate(352, 409) rotate(-2) scale(0.7)"/>
+      <use href="#sucker" transform="translate(378, 409) rotate(8) scale(0.65)"/>
+    </g>
+  </g>
+
+  <!-- 7. FLOATING MUSICAL NOTES -->
+  <g fill="#ffe099">
+    <!-- Eighth Note 1 -->
+    <g transform="translate(462, 136) rotate(-10)" opacity="0.9">
+      <ellipse cx="0" cy="14" rx="6" ry="4.5" transform="rotate(-20 0 14)"/>
+      <line x1="5" y1="12" x2="5" y2="-8" stroke="#ffe099" stroke-width="2.5"/>
+      <path d="M 5 -8 Q 16 -2 12 8" fill="none" stroke="#ffe099" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+
+    <!-- Beamed Double Eighth Note -->
+    <g transform="translate(526, 98) rotate(8)" opacity="0.82">
+      <ellipse cx="0" cy="20" rx="5.5" ry="4" transform="rotate(-20 0 20)"/>
+      <ellipse cx="18" cy="16" rx="5.5" ry="4" transform="rotate(-20 18 16)"/>
+      <line x1="4.5" y1="18" x2="4.5" y2="-2" stroke="#ffe099" stroke-width="2.2"/>
+      <line x1="22.5" y1="14" x2="22.5" y2="-6" stroke="#ffe099" stroke-width="2.2"/>
+      <polygon points="3.5,-2 23.5,-6 23.5,-1 3.5,3"/>
+    </g>
+
+    <!-- Eighth Note 2 -->
+    <g transform="translate(378, 178) rotate(12) scale(0.85)" opacity="0.72">
+      <ellipse cx="0" cy="14" rx="6" ry="4.5" transform="rotate(-20 0 14)"/>
+      <line x1="5" y1="12" x2="5" y2="-8" stroke="#ffe099" stroke-width="2.5"/>
+      <path d="M 5 -8 Q 16 -2 12 8" fill="none" stroke="#ffe099" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+
+    <!-- Treble-ish Small Accent Note -->
+    <g transform="translate(604, 128) rotate(-14) scale(0.75)" opacity="0.65">
+      <ellipse cx="0" cy="14" rx="6" ry="4.5" transform="rotate(-20 0 14)"/>
+      <line x1="5" y1="12" x2="5" y2="-8" stroke="#ffe099" stroke-width="2.5"/>
+    </g>
+  </g>
+</svg>

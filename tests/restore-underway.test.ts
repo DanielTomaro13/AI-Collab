@@ -101,7 +101,9 @@ describe('after an older backup was restored', () => {
     expect((await app.api('/api/schedules/lesson-1', 'PUT', { task, on: false, basedOn: updatedAt })).status).toBe(200);
     expect((await app.api('/api/schedules/lesson-2', 'DELETE')).status).toBe(200);
     await app.close();
-    expect(await restore(root, copy)).not.toContain('Scheduled tasks');
+    const said = await restore(root, copy);
+    expect(said).not.toContain('Scheduled tasks');
+    expect(said).toContain('Paused scheduled tasks: 2.');
 
     expect(await states(await bootWorkflows({ root }))).toEqual({
       briefing: 'on',
@@ -136,6 +138,15 @@ describe('after an older backup was restored', () => {
     const before = fs.readdirSync(backups).find((name) => name.startsWith('pre-restore-'))!;
     expect(await restore(root, path.join(backups, before))).toContain('Look through them in the Library');
     expect(await states(await bootWorkflows({ root }))).toEqual({ briefing: 'on' });
+  });
+
+  it('says how many tasks are paused on another Mac, where they were never on', async () => {
+    const { copy, app } = await withCopy();
+    await app.close();
+    const root = newRoot();
+    await (await bootWorkflows({ root })).close();
+    expect(await restore(root, copy)).toContain('Paused scheduled tasks: 4.');
+    expect(new Set(Object.values(await states(await bootWorkflows({ root }))))).toEqual(new Set(['paused restored']));
   });
 
   it('says that tasks are on again when nobody can tell how they are now', async () => {

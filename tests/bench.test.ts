@@ -380,6 +380,8 @@ describe('teamwork checks', () => {
     expect(gradeHandoff(reply('Lumivora opens. Book Lumivora with QX4072, not QX4071.')).outcome).toBe('fail');
     expect(gradeHandoff(reply('Luminora opens. Book Luminora with QX4071.')).outcome).toBe('fail');
     expect(gradeHandoff(reply(good, '')).outcome).toBe('invalid');
+    // What an answer says about other drafts stands outside of the two parts.
+    expect(gradeHandoff(`Compared: QX4071, ML4829.\n\n${reply(good)}\n\nThe draft with NM4827 is as good.`).outcome).toBe('pass');
     expect(gradeHandoff('ANSWER: Lumivora, QX4071').outcome).toBe('invalid');
   });
 

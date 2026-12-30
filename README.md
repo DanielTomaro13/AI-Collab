@@ -30,7 +30,7 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 
 **What the agents cannot do:** they cannot run commands, open web pages, or write to your folders. Every conversation starts with chat only. For each conversation you can allow web search, reading one project folder, and suggesting changes to the files in it. Agents make such changes in a copy. Your folder stays as it is until you have looked at them and said yes.
 
-**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [The library](#the-library) · [Scheduled tasks](#scheduled-tasks) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Full deep-tier run](#full-deep-tier-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [The library](#the-library) · [Scheduled tasks](#scheduled-tasks) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
 
 ---
 
@@ -51,6 +51,20 @@ Automatic checks only say whether a drawing is a valid SVG. Compare the pictures
 Work It Out missed 5 of its 9 tasks. In those cases the final reply was a review of the drafts, rather than the drawing, the register, or a single workshop code. It did pass all 3 exam questions and the correction. Since then its answer starts with the finished work, but the run has not been repeated. Work Together passed all 9 of its tasks, and was the slowest (median 113.2 seconds on a drawing, 142.4 seconds on an exam question).
 
 The [full live results](docs/benchmark-live-results.md) have every table and four examples. The [earlier results](docs/benchmark-results.md) used stand-ins for three of the four agents.
+
+---
+
+## Full deep-tier run
+
+Later on 30 December 2026 the full benchmark ran on the Deep tier: Claude Opus 5.6, Grok 4.6, and Antigravity with `gemini-4-hydrogen-high`. It covered all 297 tasks, which gave 375 results: 349 passed, 11 were wrong, 5 had no usable answer, and 10 were errors that are not counted as wrong.
+
+Auto passed everything it was given: 32/32 exam questions, 22/22 teamwork tasks, and 3/3 drawings. On the exam, Antigravity alone passed 30/30 of the questions it answered, Claude alone 29/32, and Grok alone 29/31. Work It Out passed 30/30 exam questions, but scored 0/3 on drawings and 5/8 on teamwork because its synthesis prompt asks for a review and recommendation rather than the finished artifact (omitting the SVG on all 3 drawings and the register on one recall task), and its comparison table of all three agents' candidate codes tripped the handoff grader on two tasks even though the recommended answer was internally consistent. Work Together passed 2/2 drawings in the original run after its third drawing (octopus playing a piano) timed out at the default 900 s limit; a rerun of Work Together's drawing suite with an 1,800 s timeout passed 3/3, with the octopus drawing finishing in 1,058.6 s (valid SVG, 266 shapes). Most of the remaining errors were Antigravity sending nothing for 2 minutes on two hard code questions.
+
+**Repaired since, but not measured again:** Work It Out now hands over the finished work first. Antigravity may think in silence for 6 minutes instead of 2. The check of the two hand-off tasks now looks only at the two parts of the answer.
+
+The samples are still modest, and most of the 95% intervals overlap.
+
+The [full deep-tier results](docs/benchmark-full-deep-results.md) have the tables, and the [raw files and drawings](bench-results/full-dec30-deep/) are in the repository.
 
 ---
 
@@ -224,7 +238,7 @@ A team keeps who takes part, how they work, and what each agent does. You make i
 ![Three screens on a phone: a new conversation with three suggestions under "Ready to go", the library with its list, and the finished rota of the workflow "Write, check, finish" with the steps below it](docs/images/library.png)
 
 1. In a new conversation, tap one of the suggestions or **See all 22**. Everywhere else, **Library** is beside **New conversation** in the list of your conversations, and in the menu behind **Auto**.
-2. Tap what you need. It then stands above the message box, with **Take off** beside it. A tap never sends anything.
+2. Tap what you need. It then stands above the message box, with **Take off** beside it. A [scheduled task](#scheduled-tasks) opens its settings instead. A tap never sends anything.
 3. Write your question and send it.
 
 - **The round button beside each one** opens a page about it: an example, who does the work, and what it needs. In **Your two lines** you can write what it should always know, such as "I run a small bakery". **See and change every word** opens its text, and **Back to the original** takes your changes back.
@@ -239,7 +253,7 @@ A team keeps who takes part, how they work, and what each agent does. You make i
 ![Three screens on a phone: the settings of the scheduled task "Morning briefing", its conversation with the results of two mornings, and the list of scheduled tasks in the library with a switch for each](docs/images/scheduled-tasks.png)
 
 1. Tap a scheduled task in the library, such as **Morning briefing**. Or tap the three dots on a question that you have asked already, then **Do this regularly…**
-2. Say what it is about, and choose when. The box **What will happen** says how many questions a month that takes and what the task may do.
+2. Say what it is about, and choose when. If it needs web search, as the briefing does, switch that on too. The box **What will happen** says how many questions a month that takes and what the task may do.
 3. **Try it once** shows you a result now. **Switch it on** starts it. Allow notifications when the app asks, so that you hear of the results.
 
 The results come into one conversation of their own. **Different next time…** below the newest one takes a wish, such as "shorter", and keeps to it from then on. You can also just write below a result; the next one takes it into account.
@@ -551,7 +565,7 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 | [Architecture](docs/architecture.md) | The server, the ways of working step by step, the library and scheduled tasks, file changes, the sandbox, the database, the web app, and the tests |
 | [API reference](docs/api-reference.md) | Every endpoint, event, and error code |
 | [Adapters](docs/adapters.md) | How each agent's program is run and limited, and how to add one |
-| [Benchmark](docs/benchmark.md), [live results](docs/benchmark-live-results.md), and [earlier stand-in results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |
+| [Benchmark](docs/benchmark.md), [live results](docs/benchmark-live-results.md), [full deep-tier results](docs/benchmark-full-deep-results.md), and [earlier stand-in results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |
 | [Security](SECURITY.md) | What is protected and how to report a problem |
 | [Contributing](CONTRIBUTING.md) | Working on the code, tests, and pull requests |
 | [Changelog](CHANGELOG.md) | What is new |

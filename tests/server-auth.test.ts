@@ -3,7 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Hono } from 'hono';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startServer, type RunningServer } from '../src/server/index.js';
 import {
   createPairingOffer,
@@ -462,6 +462,15 @@ describe('pairing', () => {
     expect((await pair({ pin }, viaTailscale('eve@example.com'))).status).toBe(403);
     expect((await pair({ pin }, { host: HOST })).status).toBe(403);
     expect((await pair({ pin })).status).toBe(200);
+  });
+
+  it('takes a browser for the same device again only for the same person', async () => {
+    const old = device(home, { expiresAt: Date.now() - 1 });
+    const goOn = vi.spyOn(home.schedules, 'signedInAgain');
+    expect((await pair({ pin: offer().pin }, { ...viaTailscale(BOB), cookie: old.cookie })).status).toBe(200);
+    expect(goOn).not.toHaveBeenCalled();
+    expect((await pair({ pin: offer().pin }, { ...viaTailscale(ALICE), cookie: old.cookie })).status).toBe(200);
+    expect(goOn).toHaveBeenCalledExactlyOnceWith(old.id, expect.anything());
   });
 
   it('stops after 15 tries in five minutes, also for the right code', async () => {

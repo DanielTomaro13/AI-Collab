@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480" role="img" aria-label="A hedgehog flying a diamond kite on a breezy hillside">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7ec8e3"/>
+      <stop offset="70%" stop-color="#c5e8f5"/>
+      <stop offset="100%" stop-color="#e8f4d8"/>
+    </linearGradient>
+    <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7cb342"/>
+      <stop offset="100%" stop-color="#558b2f"/>
+    </linearGradient>
+    <linearGradient id="kiteFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff6b6b"/>
+      <stop offset="100%" stop-color="#ee3d3d"/>
+    </linearGradient>
+    <linearGradient id="kiteFill2" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd93d"/>
+      <stop offset="100%" stop-color="#f4b400"/>
+    </linearGradient>
+    <radialGradient id="bodyGrad" cx="40%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#c49a6c"/>
+      <stop offset="100%" stop-color="#8d6e4a"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Sky -->
+  <rect width="640" height="480" fill="url(#sky)"/>
+
+  <!-- Sun -->
+  <circle cx="560" cy="70" r="36" fill="#ffe082" opacity="0.95"/>
+  <circle cx="560" cy="70" r="48" fill="#fff59d" opacity="0.25"/>
+
+  <!-- Clouds -->
+  <g fill="#ffffff" opacity="0.85">
+    <ellipse cx="90" cy="70" rx="38" ry="18"/>
+    <ellipse cx="120" cy="62" rx="28" ry="20"/>
+    <ellipse cx="145" cy="72" rx="32" ry="16"/>
+    <ellipse cx="280" cy="48" rx="42" ry="16"/>
+    <ellipse cx="315" cy="42" rx="26" ry="18"/>
+    <ellipse cx="340" cy="50" rx="30" ry="14"/>
+  </g>
+
+  <!-- Distant hills -->
+  <path d="M0 330 C80 280, 160 300, 250 270 C340 240, 420 290, 520 255 C580 235, 620 250, 640 240 L640 480 L0 480 Z" fill="#9ccc65" opacity="0.55"/>
+
+  <!-- Foreground hill -->
+  <path d="M0 380 C120 340, 220 360, 340 345 C460 330, 540 360, 640 350 L640 480 L0 480 Z" fill="url(#hill)"/>
+
+  <!-- Grass tufts -->
+  <g stroke="#33691e" stroke-width="1.6" fill="none" stroke-linecap="round">
+    <path d="M40 420 q6 -18 2 -2"/>
+    <path d="M48 422 q-4 -16 4 -2"/>
+    <path d="M180 400 q5 -14 1 -1"/>
+    <path d="M188 401 q-5 -15 3 -2"/>
+    <path d="M420 430 q6 -16 0 -1"/>
+    <path d="M428 431 q-4 -14 4 -1"/>
+    <path d="M580 410 q5 -15 1 -1"/>
+    <path d="M588 411 q-5 -14 3 -1"/>
+  </g>
+
+  <!-- Kite string (behind hedgehog paws) -->
+  <path d="M268 355 C300 300, 340 240, 390 175 C420 135, 445 115, 470 95"
+        fill="none" stroke="#5d4037" stroke-width="1.6" stroke-linecap="round"/>
+
+  <!-- Kite -->
+  <g transform="translate(470,78) rotate(-18)">
+    <!-- Diamond -->
+    <polygon points="0,-52 40,0 0,52 -40,0" fill="url(#kiteFill)"/>
+    <polygon points="0,-52 40,0 0,0" fill="url(#kiteFill2)" opacity="0.95"/>
+    <polygon points="0,0 -40,0 0,52" fill="#4fc3f7" opacity="0.9"/>
+    <polygon points="0,0 40,0 0,52" fill="#81d4fa" opacity="0.55"/>
+    <!-- Cross spars -->
+    <line x1="0" y1="-52" x2="0" y2="52" stroke="#fff8e1" stroke-width="1.8"/>
+    <line x1="-40" y1="0" x2="40" y2="0" stroke="#fff8e1" stroke-width="1.8"/>
+    <!-- Bow -->
+    <circle cx="0" cy="0" r="5" fill="#fff"/>
+    <circle cx="0" cy="0" r="3" fill="#ef5350"/>
+    <!-- Tail -->
+    <path d="M0 52 C12 70, -8 88, 10 108 C22 122, 4 138, 16 155"
+          fill="none" stroke="#ef5350" stroke-width="2.2" stroke-linecap="round"/>
+    <g fill="#ffd93d">
+      <polygon points="6,72 18,76 6,80 0,76" transform="rotate(-20 6 76)"/>
+      <polygon points="4,98 16,102 4,106 -2,102" transform="rotate(15 4 102)"/>
+      <polygon points="10,124 22,128 10,132 4,128" transform="rotate(-10 10 128)"/>
+      <polygon points="12,148 24,152 12,156 6,152" transform="rotate(12 12 152)"/>
+    </g>
+  </g>
+
+  <!-- Hedgehog -->
+  <g transform="translate(210,320)">
+    <!-- Shadow -->
+    <ellipse cx="55" cy="92" rx="52" ry="10" fill="#33691e" opacity="0.28"/>
+
+    <!-- Spines (back layer) -->
+    <g fill="#4e342e" stroke="#3e2723" stroke-width="0.6">
+      <ellipse cx="78" cy="18" rx="7" ry="16" transform="rotate(-8 78 18)"/>
+      <ellipse cx="66" cy="8" rx="6.5" ry="15" transform="rotate(-18 66 8)"/>
+      <ellipse cx="52" cy="4" rx="6" ry="14" transform="rotate(-28 52 4)"/>
+      <ellipse cx="90" cy="28" rx="6.5" ry="15" transform="rotate(8 90 28)"/>
+      <ellipse cx="96" cy="44" rx="6" ry="13" transform="rotate(22 96 44)"/>
+      <ellipse cx="38" cy="10" rx="5.5" ry="13" transform="rotate(-40 38 10)"/>
+      <ellipse cx="86" cy="12" rx="6" ry="14" transform="rotate(2 86 12)"/>
+      <ellipse cx="72" cy="-2" rx="5.5" ry="13" transform="rotate(-12 72 -2)"/>
+      <ellipse cx="58" cy="-4" rx="5" ry="12" transform="rotate(-22 58 -4)"/>
+    </g>
+
+    <!-- Body -->
+    <ellipse cx="62" cy="48" rx="48" ry="38" fill="url(#bodyGrad)"/>
+
+    <!-- Belly -->
+    <ellipse cx="48" cy="58" rx="28" ry="24" fill="#e8d5b5"/>
+
+    <!-- Spines (front rim) -->
+    <g fill="#5d4037">
+      <ellipse cx="92" cy="22" rx="5" ry="11" transform="rotate(12 92 22)"/>
+      <ellipse cx="100" cy="38" rx="5" ry="10" transform="rotate(28 100 38)"/>
+      <ellipse cx="98" cy="54" rx="4.5" ry="9" transform="rotate(42 98 54)"/>
+      <ellipse cx="44" cy="6" rx="5" ry="11" transform="rotate(-36 44 6)"/>
+      <ellipse cx="30" cy="16" rx="4.5" ry="10" transform="rotate(-50 30 16)"/>
+    </g>
+
+    <!-- Hind foot -->
+    <ellipse cx="78" cy="82" rx="14" ry="8" fill="#6d4c41"/>
+    <ellipse cx="88" cy="80" rx="4" ry="3.2" fill="#5d4037"/>
+    <ellipse cx="82" cy="86" rx="3.5" ry="3" fill="#5d4037"/>
+    <ellipse cx="74" cy="86" rx="3.5" ry="3" fill="#5d4037"/>
+
+    <!-- Front standing foot -->
+    <ellipse cx="38" cy="84" rx="12" ry="7.5" fill="#6d4c41"/>
+    <ellipse cx="30" cy="82" rx="3.6" ry="3" fill="#5d4037"/>
+    <ellipse cx="36" cy="88" rx="3.2" ry="2.8" fill="#5d4037"/>
+    <ellipse cx="44" cy="88" rx="3.2" ry="2.8" fill="#5d4037"/>
+
+    <!-- Raised arm holding string -->
+    <ellipse cx="22" cy="42" rx="10" ry="7" fill="#8d6e4a" transform="rotate(-35 22 42)"/>
+    <ellipse cx="8" cy="32" rx="8" ry="6.5" fill="#6d4c41" transform="rotate(-20 8 32)"/>
+    <!-- Paw toes -->
+    <circle cx="2" cy="28" r="2.4" fill="#5d4037"/>
+    <circle cx="6" cy="25" r="2.2" fill="#5d4037"/>
+    <circle cx="11" cy="27" r="2.2" fill="#5d4037"/>
+
+    <!-- Snout -->
+    <ellipse cx="18" cy="52" rx="22" ry="16" fill="#d7b899"/>
+    <ellipse cx="2" cy="54" rx="10" ry="8" fill="#c8a882"/>
+
+    <!-- Nose -->
+    <ellipse cx="-6" cy="54" rx="5.5" ry="4.2" fill="#3e2723"/>
+    <ellipse cx="-8" cy="52.5" rx="1.6" ry="1.1" fill="#efebe9" opacity="0.7"/>
+
+    <!-- Mouth -->
+    <path d="M2 60 Q10 66 18 60" fill="none" stroke="#6d4c41" stroke-width="1.4" stroke-linecap="round"/>
+
+    <!-- Eye -->
+    <ellipse cx="22" cy="44" rx="6.5" ry="7" fill="#fff"/>
+    <circle cx="24" cy="45" r="3.6" fill="#3e2723"/>
+    <circle cx="25.5" cy="43.5" r="1.4" fill="#fff"/>
+
+    <!-- Ear -->
+    <ellipse cx="36" cy="28" rx="7" ry="8" fill="#8d6e4a"/>
+    <ellipse cx="36" cy="30" rx="3.5" ry="4.2" fill="#c48b9f"/>
+
+    <!-- Cheek blush -->
+    <ellipse cx="28" cy="56" rx="6" ry="3.5" fill="#e57373" opacity="0.35"/>
+  </g>
+
+  <!-- String loop in paw -->
+  <circle cx="212" cy="348" r="3.2" fill="none" stroke="#5d4037" stroke-width="1.5"/>
+</svg>

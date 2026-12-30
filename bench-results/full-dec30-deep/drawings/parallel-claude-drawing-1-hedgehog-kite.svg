@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500" width="600" height="500">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7EC8F0"/>
+      <stop offset="1" stop-color="#E4F5FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Sky -->
+  <rect width="600" height="500" fill="url(#sky)"/>
+
+  <!-- Sun -->
+  <circle cx="90" cy="80" r="52" fill="#FFE98A" opacity="0.5"/>
+  <circle cx="90" cy="80" r="38" fill="#FFD94A"/>
+
+  <!-- Clouds -->
+  <g fill="#FFFFFF" opacity="0.95">
+    <circle cx="300" cy="80" r="22"/>
+    <circle cx="325" cy="68" r="28"/>
+    <circle cx="355" cy="80" r="22"/>
+    <rect x="300" y="80" width="55" height="22"/>
+  </g>
+  <g fill="#FFFFFF" opacity="0.85">
+    <circle cx="110" cy="200" r="14"/>
+    <circle cx="128" cy="191" r="19"/>
+    <circle cx="148" cy="200" r="14"/>
+    <rect x="110" y="200" width="38" height="14"/>
+  </g>
+
+  <!-- Wind swooshes -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity="0.8">
+    <path d="M520 220 q 25 -10 50 0"/>
+    <path d="M500 250 q 30 -12 60 0"/>
+    <path d="M330 170 q 20 -8 40 0"/>
+  </g>
+
+  <!-- Hills -->
+  <path d="M0 400 Q 250 330 600 390 V500 H0 Z" fill="#A6DB7E"/>
+  <path d="M0 440 Q 160 405 320 440 T 600 430 V500 H0 Z" fill="#6DBE4B"/>
+
+  <!-- Flowers -->
+  <g>
+    <circle cx="380" cy="455" r="5" fill="#FF7FA8"/>
+    <circle cx="380" cy="455" r="2" fill="#FFE066"/>
+    <circle cx="420" cy="470" r="5" fill="#FFFFFF"/>
+    <circle cx="420" cy="470" r="2" fill="#FFE066"/>
+    <circle cx="80" cy="465" r="5" fill="#C59BFF"/>
+    <circle cx="80" cy="465" r="2" fill="#FFE066"/>
+    <circle cx="520" cy="460" r="5" fill="#FF7FA8"/>
+    <circle cx="520" cy="460" r="2" fill="#FFE066"/>
+  </g>
+
+  <!-- Kite string -->
+  <path d="M240 342 Q 380 320 452 121" fill="none" stroke="#555555" stroke-width="1.5"/>
+
+  <!-- Kite (tilted) -->
+  <g transform="rotate(15 450 130)">
+    <!-- Tail -->
+    <path d="M450 200 q -18 25 0 50 t 0 50 t 0 50" fill="none" stroke="#6B4B2A" stroke-width="2"/>
+    <path d="M440 244 L460 256 L460 244 L440 256 Z" fill="#E84A5F"/>
+    <path d="M440 294 L460 306 L460 294 L440 306 Z" fill="#FFC93C"/>
+    <path d="M440 344 L460 356 L460 344 L440 356 Z" fill="#3FA7D6"/>
+
+    <!-- Kite panels -->
+    <polygon points="450,60 400,120 450,120" fill="#E84A5F"/>
+    <polygon points="450,60 500,120 450,120" fill="#FFC93C"/>
+    <polygon points="400,120 450,200 450,120" fill="#3FA7D6"/>
+    <polygon points="500,120 450,200 450,120" fill="#59CD90"/>
+    <polygon points="450,60 500,120 450,200 400,120" fill="none" stroke="#6B4B2A" stroke-width="2" stroke-linejoin="round"/>
+
+    <!-- Spars -->
+    <line x1="450" y1="60" x2="450" y2="200" stroke="#6B4B2A" stroke-width="2"/>
+    <line x1="400" y1="120" x2="500" y2="120" stroke="#6B4B2A" stroke-width="2"/>
+  </g>
+
+  <!-- Hedgehog -->
+  <g>
+    <!-- Spines -->
+    <polygon fill="#4A2F1B" stroke="#3A2414" stroke-width="1.5" stroke-linejoin="round"
+      points="210.4,352.8 215,329.6 193.8,345.5 188.9,322 175,343 161.1,322
+              156.2,345.5 135,329.6 139.6,352.8 113.7,343.8 127.4,364 99.8,363.1
+              120.8,377.7 95,385 120.8,392.3 99.8,406.9 127.4,406 113.7,426.2
+              139.6,417.2 135,440.4 156.2,424.5"/>
+
+    <!-- Feet -->
+    <ellipse cx="160" cy="432" rx="12" ry="6" fill="#6B4428"/>
+    <ellipse cx="202" cy="432" rx="12" ry="6" fill="#6B4428"/>
+
+    <!-- Body -->
+    <ellipse cx="175" cy="388" rx="58" ry="44" fill="#8B5A33"/>
+
+    <!-- Face / belly -->
+    <ellipse cx="215" cy="395" rx="35" ry="30" fill="#E8C9A0"/>
+
+    <!-- Snout -->
+    <path d="M225 373 Q 250 380 266 392 Q 250 404 226 412 Z" fill="#E8C9A0"/>
+    <circle cx="266" cy="392" r="5" fill="#2B1B10"/>
+
+    <!-- Ear -->
+    <circle cx="208" cy="358" r="8" fill="#D9B48A"/>
+    <circle cx="208" cy="358" r="4" fill="#C08F66"/>
+
+    <!-- Eye -->
+    <circle cx="230" cy="381" r="4.5" fill="#1A1A1A"/>
+    <circle cx="231.5" cy="379.5" r="1.5" fill="#FFFFFF"/>
+
+    <!-- Blush and smile -->
+    <circle cx="238" cy="399" r="5" fill="#FF8FA3" opacity="0.6"/>
+    <path d="M246 403 q 6 5 12 0" fill="none" stroke="#2B1B10" stroke-width="1.5" stroke-linecap="round"/>
+
+    <!-- Raised arm holding the string -->
+    <path d="M205 395 Q 225 370 238 345" fill="none" stroke="#D9B48A" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="240" cy="342" r="7" fill="#D9B48A"/>
+  </g>
+</svg>
