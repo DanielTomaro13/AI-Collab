@@ -1978,7 +1978,8 @@ export function App() {
   const schedules = useSchedules({
     live: canUseLiveSession,
     allowed: canViewApp,
-    shown: librarySheet.open || editedSchedule !== null || !activeThreadId,
+    // “New conversation” makes one at once, so the empty screen is a conversation without messages as well.
+    shown: librarySheet.open || editedSchedule !== null || !activeThreadId || (threadLoad === 'ready' && messages.length === 0),
     openTask: editedSchedule?.task ?? extras.task,
   });
 

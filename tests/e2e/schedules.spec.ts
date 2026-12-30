@@ -257,6 +257,19 @@ test.describe('what came, and what did not', () => {
     await expect(news(page)).toBeHidden();
   });
 
+  test('comes by itself to an empty conversation that stays open', async ({ page }) => {
+    await page.clock.install();
+    const { overview } = await fakeSchedules(page, [fakeTask({ history: [line(0)] })]);
+    await page.goto('/');
+    await button(page.locator('body'), 'Open conversations').click();
+    await button(page.locator('body'), 'New conversation').click();
+    await expect(page).toHaveURL(/\/t\//);
+    await expect(page.locator('.empty-state-logo')).toBeVisible();
+    overview.news = [fakeNews()];
+    await page.clock.runFor(20_000);
+    await expect(news(page)).toContainText(/Morning briefing · ready since .*6:53/);
+  });
+
   test('can be put away', async ({ page }) => {
     const { asked } = await fakeSchedules(page, [fakeTask({ history: [line(0)] })], [fakeNews()]);
     await page.goto('/');
