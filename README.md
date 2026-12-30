@@ -507,7 +507,7 @@ Something that is connected can be chosen in the settings of a [scheduled task](
 - **With two connections, or with one and a folder or web search,** it also says what can end up where. This is the moment to think about it, because nobody asks later.
 - **Whatever else would need your yes is left out,** and the result says so. A tool that asks first does not exist for the task.
 - **The same change can be made again the next time,** such as one new line each morning, but not twice for the same time. When nobody knows whether a change was made, the task leaves it out from then on. Look in the service, then tap the step below the result, and **I have looked. It may do it again**.
-- When the device that said yes is signed out, also after 30 days, the task waits for a new yes.
+- When the device that said yes is signed out, also after 30 days, the task waits for a new yes. If you have changed the task on another device since, that device counts instead.
 
 ### Take it back
 
