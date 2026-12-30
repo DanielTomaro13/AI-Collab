@@ -191,6 +191,21 @@ describe('what a task may use', () => {
     expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'not_allowed' });
   });
 
+  it('is not another folder than the one it was set up with', async () => {
+    const dirs = [1, 2].map(() => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-folder-'))));
+    try {
+      const mac = new FakeMac();
+      const [own, other] = dirs.map((dir, i) => mac.repo.createProject({ name: `Folder ${i}`, path: dir }).id);
+      const id = mac.add({ ...LESSON, needs: ['folder'], projectId: own });
+      mac.repo.updateThread(mac.view(id).threadId!, { workspaceId: other });
+      await mac.until('2027-01-04 07:00');
+      expect(mac.plans).toEqual([]);
+      expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'not_allowed', about: { need: 'folder' } });
+    } finally {
+      for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('pauses it when its folder is gone', async () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-folder-')));
     try {

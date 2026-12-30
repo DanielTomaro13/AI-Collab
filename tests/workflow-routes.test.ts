@@ -213,6 +213,27 @@ describe('what a workflow may use', () => {
     for (const runId of t.view(id, 'w2').runIds) expect(accessOf(repo.getRun(runId)!).agents.claude?.web ?? false).toBe(false);
     expect(t.server.repo.db.get('SELECT COUNT(*) AS n FROM change_sets')).toEqual({ n: 0 });
   });
+
+  it('is about the folder that was chosen at its start, and not about another one', async () => {
+    const t = await bootWorkflows();
+    own(t, { steps: WRITE });
+    const { repo } = t.server;
+    const { id, workspaceId } = t.openThread();
+    const other = path.join(t.root, 'garden');
+    fs.mkdirSync(other);
+    const { id: otherId } = repo.createProject({ name: 'Garden', path: other });
+    const [write, check] = [t.hold('WRITE'), t.hold('CHECK')];
+    await begin(t, id);
+    await t.waitFor(() => write.isHeld, 'the first part');
+    await t.api(`/api/threads/${id}`, 'PATCH', { workspaceId: otherId });
+    write.go();
+    await t.waitFor(() => check.isHeld, 'the check');
+    await t.api(`/api/threads/${id}`, 'PATCH', { workspaceId });
+    check.go();
+    await t.until(id, 'done');
+    const folders = t.view(id).runIds.map((runId) => accessOf(repo.getRun(runId)!).projectId);
+    expect(folders).toEqual([workspaceId, null, workspaceId]);
+  });
 });
 
 describe('an agent that costs money each time', () => {

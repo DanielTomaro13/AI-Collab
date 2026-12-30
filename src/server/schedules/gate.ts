@@ -112,7 +112,10 @@ export class StartGate {
   private allowedNow(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Partial<Record<ProviderId, RunAgentAccess>> {
     const { repo, adapters, config } = this.deps;
     const agents = this.onPlan(task);
-    return snapshotRunAccess({ repo, adapters, config, thread: { ...thread, changeFiles: false }, agents, ceiling }).agents;
+    // What the owner has agreed to is about the folder of the task, and not about another one.
+    const workspaceId = thread.workspaceId === task.projectId ? task.projectId : null;
+    const where = { webAccess: thread.webAccess, workspaceId, changeFiles: false };
+    return snapshotRunAccess({ repo, adapters, config, thread: where, agents, ceiling }).agents;
   }
 
   private isFolderGone(projectId: string): boolean {

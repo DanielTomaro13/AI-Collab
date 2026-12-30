@@ -38,6 +38,8 @@ export interface WorkflowPlan extends Cast {
   note: string;
   speed?: QualityTier;
   ceiling: RunCeiling;
+  /** The folder that `ceiling` is about. No other one is read. */
+  projectId?: string | null;
   /** Set when nobody is there. */
   task?: {
     id: string;

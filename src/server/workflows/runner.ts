@@ -1,3 +1,4 @@
+import type { RunCeiling } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { LOCK_SCREEN, type LibraryCode } from '../../shared/library-words.js';
 import { whyNotReady } from '../../shared/readiness.js';
@@ -264,6 +265,7 @@ export class Runner implements WorkflowRunner {
       ...runOptions(work, one, { answers: answersOf(repo, tries), runIds: this.store.runIds(work.id) }),
       idempotencyKey: keyOf(work, one),
     };
+    options.extras!.ceiling = this.ceilingNow(work);
     options.extras!.neverPaid = Boolean(work.plan.task) || !agents.some((agent) => this.isPaid(agent));
     let runId: string;
     try {
@@ -280,6 +282,15 @@ export class Runner implements WorkflowRunner {
     const now = this.store.tries(work.id).find((other) => other.try === one.try);
     if (now?.state !== 'running') this.stopRun(runId);
     return true;
+  }
+
+  /** What was allowed in one folder says nothing about another one that was chosen meanwhile. */
+  private ceilingNow({ threadId, plan }: Work): RunCeiling {
+    const { ceiling, projectId } = plan;
+    if (projectId === undefined || this.deps.repo.getThread(threadId)?.workspaceId === projectId) return ceiling;
+    return Object.fromEntries(
+      Object.entries(ceiling).map(([agent, most]) => [agent, { ...most, files: false, changes: false }]),
+    );
   }
 
   private hasRun(work: Work, one: Try, runId: string): true {

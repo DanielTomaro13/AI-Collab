@@ -74,6 +74,7 @@ export function planOf(input: BriefingInput): WorkflowPlan {
     note: '',
     ...(task.speed ? { speed: task.speed } : {}),
     ceiling: stored.ceiling ?? {},
+    projectId: task.projectId,
     task: {
       id: stored.id,
       dueAt: line.dueAt,
