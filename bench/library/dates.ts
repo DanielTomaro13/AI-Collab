@@ -7,8 +7,9 @@
  *   {{1 February}}            the next 1 February
  *   {{Saturday 12 June}}      the Saturday that is nearest to the next 12 June
  *   {{+2..+35}}               for a check: any of these days, written in English
+ *   {{15 May|year-70}}        the year of the next 15 May, less 70
  *
- * A date that means the same on every day stands as it is, such as those of a rota.
+ * A date that means the same on every day stands as it is, such as one in a program.
  */
 export const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -83,11 +84,11 @@ export function fillDates(text: string, today: number): string {
   const ranges = text.replace(/\{\{([+-]\d+)\.\.([+-]\d+)\}\}/g, (_, from: string, to: string) =>
     anyDay(Number(from), Number(to), today),
   );
-  return ranges.replace(/\{\{([^{}|]+)(?:\|(\w+))?\}\}/g, (mark, words: string, form = 'day') => {
+  return ranges.replace(/\{\{([^{}|]+)(?:\|(\w+)|\|year-(\d+))?\}\}/g, (mark, words: string, form = 'day', ago?: string) => {
     const day = findDay(words, today);
     const say = FORMS[form];
     if (day === null || !say) throw new Error(`Nobody knows the date ${mark}.`);
-    return say(day);
+    return ago ? String(Number(FORMS.year!(day)) - Number(ago)) : say(day);
   });
 }
 

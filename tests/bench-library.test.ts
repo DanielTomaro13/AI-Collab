@@ -30,6 +30,7 @@ describe('dates that follow the day of the run', () => {
     ['{{tue+2|iso}}', '2027-01-12', '2027-07-27'],
     ['{{1 February|de}}', '1. Februar 2027', '1. Februar 2028'],
     ['{{Saturday 12 June|full}}, {{Sunday 13 June}}', 'Saturday 12 June 2027, 13 June', 'Saturday 10 June 2028, 11 June'],
+    ['{{15 May|year}}, {{15 May|year-70}}', '2027, 1957', '2028, 1958'],
     ['{question} {{+1}} \\d{1,2}', '{question} 31 December \\d{1,2}', '{question} 19 July \\d{1,2}'],
   ])('%s', (text, winter, summer) => {
     expect(fillDates(text, on('2026-12-30'))).toBe(winter);
@@ -113,6 +114,27 @@ describe('the cases of the library', () => {
       expect(new Date(`${wrong} ${year} UTC`).getUTCDay()).toBe(4);
       const [, right] = /until Monday (\d+ \w+)/.exec(invoice!.messages[0]!)!;
       expect(invoice!.check(['45 125 135 20 Thursday Rosa'], '')).toEqual([`answer 1: missing: ${right}`]);
+    }
+  });
+
+  it('makes plans only for days that are still to come', () => {
+    // A rota that keeps every rule, Saturday by Saturday.
+    const right = [
+      'Ana Bert Carla', 'Dev Elif Finn', 'Bert Carla Hugo', 'Ana Finn Greta', 'Elif Hugo Ines', 'Dev Finn Greta',
+      'Carla Elif Ines', 'Ana Bert Dev', 'Finn Greta Hugo', 'Ana Dev Ines', 'Bert Greta Hugo', 'Carla Elif Ines',
+    ];
+    for (const day of ['2026-12-30', '2027-05-15', '2027-07-18']) {
+      const { check, messages } = casesOn(day, ['write-check-finish']).find(({ id }) => id === 'rota')!;
+      const first = Date.parse(`${/from (\d+ \w+ \d{4}) to/.exec(messages[0]!)![1]} UTC`);
+      expect([new Date(first).getUTCDay(), first > on(day)]).toEqual([6, true]);
+      const say = (rota: string[]) => rota.map((names, week) => `${fillDates('{{0}}', first + week * 7 * DAY_MS)}: ${names}`).join('\n');
+      expect(check([say(right)], ''), day).toEqual([]);
+      expect(check([say([...right.slice(1), right[0]!])], '').length).toBeGreaterThan(0);
+
+      const [speech] = casesOn(day, ['three-drafts']).filter(({ id }) => id === 'speech');
+      const [, birthday, born, wed] = /on (\d+ \w+ \d{4})\..*born 15 May (\d{4}).*since (\d{4}), 45/s.exec(speech!.messages[0]!)!;
+      expect(Date.parse(`${birthday} UTC`)).toBeGreaterThan(on(day));
+      expect([born, wed].map((year) => new Date(birthday!).getFullYear() - Number(year))).toEqual([70, 46]);
     }
   });
 
