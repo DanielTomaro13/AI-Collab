@@ -81,6 +81,7 @@ describe('words for a step', () => {
     expect(say('too_many')).toBe('Claude used 40 steps in this answer. More are not allowed.');
     expect(say('too_big')).toBe('This was too much text to send.');
     expect(say('restarted')).toBe('The app was restarted before you answered. Nothing was done.');
+    expect(say('restarted', { decidedBy: 'owner' })).toBe('The app was restarted before this was sent. Nothing was done.');
     expect(say('program_gone')).toBe('The answer was stopped. Nothing was done.');
     expect(reasonOf(over({ state: 'done' }))).toBeNull();
   });

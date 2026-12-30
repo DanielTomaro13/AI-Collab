@@ -7,7 +7,7 @@ import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wo
  * record of a step, so its state decides which of them it is.
  */
 
-type Words = Pick<ToolCallView, 'agent' | 'connection' | 'reason' | 'state' | 'words'>;
+type Words = Pick<ToolCallView, 'agent' | 'connection' | 'decidedBy' | 'reason' | 'state' | 'words'>;
 
 export const isWaitingCall = (call: Pick<ToolCallView, 'state'>): boolean => call.state === 'waiting';
 /** It is over, so it can be looked up below the answer. */
@@ -59,7 +59,7 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
 }
 
 /** One sentence for each way a step ends without having worked. `null` for a state that says nothing went wrong. */
-export function reasonOf({ agent, connection, reason, state, words }: Words): string | null {
+export function reasonOf({ agent, connection, decidedBy, reason, state, words }: Words): string | null {
   const isLost = reason === 'lost' || reason === 'too_slow';
   if (state === 'unknown' || (isLost && state !== 'failed')) {
     return `The connection broke before ${connection} answered. It may have been done. Look there before you try again.`;
@@ -77,7 +77,7 @@ export function reasonOf({ agent, connection, reason, state, words }: Words): st
     service_error: words ? `${connection} refused: “${words}”` : `${connection} refused.`,
     too_many: `${PROVIDER_DISPLAY_NAMES[agent]} used ${TOOL_LIMITS.callsInAnswer} steps in this answer. More are not allowed.`,
     too_big: 'This was too much text to send.',
-    restarted: 'The app was restarted before you answered. Nothing was done.',
+    restarted: `The app was restarted before ${decidedBy ? 'this was sent' : 'you answered'}. Nothing was done.`,
     program_gone: 'The answer was stopped. Nothing was done.',
   };
   if (reason) return sentences[reason];
