@@ -59,7 +59,7 @@ export class StartGate {
   async look({ task, ceiling, threadId }: StoredTask, line: Line): Promise<GateAnswer> {
     const { repo, runner } = this.deps;
     const thread = threadId ? repo.getThread(threadId) : undefined;
-    if (!thread) return { hold: { why: 'conversation_gone' }, pauses: true };
+    if (!thread || thread.archived) return { hold: { why: 'conversation_gone' }, pauses: true };
     if (runner.isBusy(thread.id) || repo.getActiveRun(thread.id)) return waits('busy');
     if (await this.isStillOffline(this.onPlan(task), line)) return waits('offline');
     const allowed = this.whoMay(task, thread, ceiling ?? {});

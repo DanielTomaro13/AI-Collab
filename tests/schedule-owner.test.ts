@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduledTask } from '../src/shared/schedules.js';
+import type { WorkflowStep } from '../src/shared/workflows.js';
 import { ScheduleStore } from '../src/server/schedules/store.js';
 import { BRIEFING, DAY, FakeMac, LESSON, MINUTE, PHONE } from './schedule-harness.js';
 
@@ -86,6 +87,10 @@ describe('a task that the owner sets up', () => {
       mac.scheduler.save(id, { task: { ...LESSON, ...task }, on: true, ceiling: WEB }, PHONE);
     expect(save({ rule: { every: 'once', date: '2027-01-01', at: '08:00' } })).toThrow('This time is over. Choose another one.');
     expect(save({ question: 'x'.repeat(4_001) })).toThrow('This text is too long. 4,000 characters are possible.');
+    const step: WorkflowStep = { title: 'Write', agents: 1, who: 'any', reads: 'conversation', text: 'Write it.' };
+    expect(save({ steps: [step, { ...step, who: { same: 2 } }] })).toThrow('A step can only read steps before it.');
+    expect(save({ steps: Array.from({ length: 6 }, () => ({ ...step, agents: 4 })) })).toThrow(/A workflow can ask for 12 answers/);
+    expect(save({ steps: [step, { ...step, text: 'x'.repeat(5_001) }] })).toThrow('This text is too long. 5,000 characters are possible.');
     expect(save({ projectId: 'none' })).toThrow('This folder is not there any more. Choose another one.');
     expect(save({ needs: ['connection:calendar'] })).toThrow('This task needs a connection, and it is switched off now.');
     expect(save({ question: `My key is sk-ant-api03-${'a1B2'.repeat(20)}` })).toThrow();
@@ -195,6 +200,19 @@ describe('a task whose device or conversation is gone', () => {
     await mac.pass(5 * MINUTE);
     expect(mac.plans).toEqual([]);
     expect(mac.view(id)).toMatchObject({ state: 'off', history: [{ state: 'missed' }] });
+  });
+
+  it('that was meant for once does not come to a conversation that was put away meanwhile', async () => {
+    const mac = new FakeMac();
+    const id = mac.add({ ...LESSON, rule: { every: 'once', date: '2027-01-04', at: '08:00' } });
+    mac.isOffline = true;
+    await mac.until('2027-01-04 08:10');
+    expect(mac.history(id)).toEqual(['2027-01-04 08:00 waiting offline']);
+    mac.repo.archiveThread(mac.view(id).threadId!, true);
+    mac.isOffline = false;
+    await mac.pass(5 * MINUTE);
+    expect(mac.plans).toEqual([]);
+    expect(mac.history(id)).toEqual(['2027-01-04 08:00 missed conversation_gone']);
   });
 
   it.each(['archived', 'deleted'])('pauses when its conversation is %s, and gets a new one when it goes on', async (how) => {

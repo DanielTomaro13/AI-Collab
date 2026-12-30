@@ -3,6 +3,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
 import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
 import type { ThreadRecord } from '../../shared/types.js';
+import { workflowProblem } from '../../shared/workflows.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
 import type { Hold, StartGate } from './gate.js';
@@ -270,7 +271,9 @@ export class OwnerActs {
   private guard(task: ScheduledTask): ScheduledTask {
     const { question, text } = SCHEDULE_LIMITS;
     if (task.question.length > question) throw refusal('too_long', 422, { max: question });
-    if (task.text.length > text) throw refusal('too_long', 422, { max: text });
+    if ([task, ...(task.steps ?? [])].some((one) => one.text.length > text)) throw refusal('too_long', 422, { max: text });
+    const problem = task.steps && workflowProblem(task.steps);
+    if (problem) throw refuse(problem);
     return {
       ...task,
       title: this.guardText(task.title),
