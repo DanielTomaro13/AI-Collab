@@ -71,11 +71,15 @@ export interface StandInChat {
   /** What it says to a question. */
   answer: string | ((asked: Asked) => string);
   thinking: string;
+  /** The field for it in the other way: llama.cpp and DeepSeek have the first, Ollama and OpenRouter the second. */
+  thinksIn: 'reasoning_content' | 'reasoning';
   habit: ChatHabit | null;
   /** To say this in place of an answer, in the words of some service. Null for whatever it takes. */
   refuses: ((asked: Asked) => { status: number; body: unknown; headers?: Record<string, string> } | null) | null;
   models: string[];
-  /** Tokens. A longer question is refused, as Ollama does with `truncate: false`. */
+  /** More models in the list of Ollama, which only pass questions on to another computer. With `:local` they are not there. */
+  passOn: string[];
+  /** Tokens. A longer question is refused, as Ollama does with `truncate: false`. `options.num_ctx` can only ask for less. */
   context: number;
   /** What it reports instead of its own count. */
   counts: { input?: number; output?: number };
@@ -83,6 +87,8 @@ export interface StandInChat {
   countsTimes: number;
   /** Wanted in `Authorization: Bearer …`. */
   key: string | null;
+  /** Tokens of the question that it did not have to read again. */
+  cached: number;
   /** Models that are in memory. */
   loaded: Set<string>;
   loadMs: number;
@@ -143,13 +149,16 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
   const chat: StandInChat = {
     answer: 'The sea is calm today.',
     thinking: '',
+    thinksIn: 'reasoning_content',
     habit: null,
     refuses: null,
     countsTimes: 1,
     models: ['small:8b', 'tiny:1b'],
+    passOn: [],
     context: 16_384,
     counts: {},
     key: null,
+    cached: 0,
     loaded: new Set(),
     loadMs: 300,
     readMs: 300,
@@ -196,7 +205,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     if (path === '/api/show') return describe(res, asked);
     if (path === '/v1/chat/completions/input_tokens') return json(res, { input_tokens: lengthOf(asked), object: 'response.input_tokens' });
     const isOllama = path === '/api/chat';
-    if (!isOllama && path !== '/v1/chat/completions') return fail(res, path, 404, 'not found');
+    if (!isOllama && path !== '/v1/chat/completions') return nowhere(res, path);
     atOnce += 1;
     chat.mostAtOnce = Math.max(chat.mostAtOnce, atOnce);
     try {
@@ -214,58 +223,84 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
 
   /** The two words that only Ollama knows. A program that imitates it looks for a model of that name. */
   const isKeptHere = (asked: Asked): boolean => chat.habit !== 'imitates' && /[:-]cloud:local$/.test(String(asked.body.model));
-  const NOT_BOTH = 'use either :local or :cloud, not both';
+  const notBoth = (asked: Asked): string => `use either :local or :cloud, not both: "${String(asked.body.model)}"`;
   const lengthOf = (asked: Asked): number => Math.ceil(count(asked.system + asked.question) * chat.countsTimes);
 
   function look(res: http.ServerResponse, path: string): void {
     const list = [...chat.models];
-    const details = { details: { context_length: 40_960, format: 'gguf' }, size: 5_000_000_000 };
+    const details = { details: { context_length: 40_960, format: 'gguf' }, size: 5_000_000_000, capabilities: ['completion', 'thinking'] };
+    const elsewhere = { remote_model: 'large:120b', remote_host: 'https://models.example.com', details: { format: '' }, size: 160 };
+    if (path === '/') return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end('Ollama is running');
     if (path === '/api/version') return json(res, { version: '0.40.0' });
-    if (path === '/api/tags') return json(res, { models: list.map((name) => ({ name, model: name, ...details })) });
+    if (path === '/api/tags') {
+      const all = [...list.map((name) => ({ name, ...details })), ...chat.passOn.map((name) => ({ name, ...elsewhere }))];
+      return json(res, { models: all.map((one) => ({ model: one.name, ...one })) });
+    }
     if (path === '/api/ps') {
-      return json(res, { models: [...chat.loaded].map((name) => ({ name, model: name, context_length: chat.context })) });
+      return json(res, {
+        models: [...chat.loaded].map((name) => ({ name, model: name, context_length: rooms.get(name) ?? chat.context })),
+      });
     }
     if (path === '/v1/models') {
       return json(res, { object: 'list', data: list.map((id) => ({ id, object: 'model', owned_by: 'stand-in' })) });
     }
-    return fail(res, path, 404, 'not found');
+    return nowhere(res, path);
   }
 
   /** What one model can do, as Ollama says it. The length is the most that the model takes, not what it has now. */
   function describe(res: http.ServerResponse, asked: Asked): void {
     const model = plainModel(asked);
-    if (isKeptHere(asked)) return fail(res, asked.path, 400, NOT_BOTH);
+    if (isKeptHere(asked)) return fail(res, asked.path, 400, notBoth(asked));
     if (!chat.models.includes(model)) return fail(res, asked.path, 404, `model '${model}' not found`);
     const info = { 'general.architecture': 'stand', 'stand.context_length': 40_960 };
     json(res, { details: { family: 'stand', format: 'gguf' }, model_info: info, capabilities: ['completion', 'thinking'] });
   }
 
+  /** Models that are in memory with less room than there is, because a question asked for less. */
+  const rooms = new Map<string, number>();
+  const optionsOf = (asked: Asked): Json => (isObject(asked.body.options) ? asked.body.options : {});
+  const roomOf = (asked: Asked): number => Math.min(chat.context, Number(optionsOf(asked).num_ctx ?? Infinity));
+
   /** What is wrong with a question before anybody writes an answer. */
   function refusal(asked: Asked): [status: number, words: string] | null {
+    const isOllama = asked.path === '/api/chat';
+    const named = asked.body.model;
     const model = plainModel(asked);
-    if (asked.path === '/api/chat' && isKeptHere(asked)) return [400, NOT_BOTH];
-    if (chat.habit === 'no-model' || !chat.models.includes(model)) return [404, `model '${model}' not found`];
-    if (chat.habit === 'too-long' || lengthOf(asked) > chat.context) {
-      return [400, 'the prompt is longer than the context length currently available to the model; shorten the prompt'];
-    }
+    if (!named) return [400, 'model is required'];
+    if (isOllama && isKeptHere(asked)) return [400, notBoth(asked)];
+    if (chat.habit === 'no-model' || !chat.models.includes(model)) return [404, `model '${String(named)}' not found`];
+    if (!isOllama && !(Array.isArray(asked.body.messages) && asked.body.messages.length > 0)) return [400, "[] is too short - 'messages'"];
+    const [length, room] = [lengthOf(asked), roomOf(asked)];
+    if (chat.habit === 'too-long' || length > room) return [400, tooLong(isOllama, length, room)];
     if (chat.habit === 'no-credit') return [402, 'Insufficient Balance'];
     if (chat.habit === 'wants-pause') return [429, 'Rate limit reached for requests'];
-    if (chat.habit === 'busy') return [503, 'server busy, please try again.'];
+    if (chat.habit === 'busy') return [503, 'server busy, please try again.  maximum pending requests exceeded'];
     const odd = Object.keys(asked.body).find((field) => !EVERYBODY_KNOWS.has(field));
     if (chat.habit === 'refuses-fields' && odd) return [400, `Unrecognized request argument supplied: ${odd}`];
     return null;
   }
 
+  /** Ollama has these words for most models. For some it passes on those of llama.cpp. */
+  const tooLong = (isOllama: boolean, length: number, room: number): string =>
+    isOllama
+      ? 'the prompt is longer than the context length currently available to the model; shorten the prompt, ' +
+        'adjust the context length in settings, or use a model with a longer context length'
+      : `request (${length} tokens) exceeds the available context size (${room} tokens), try increasing it`;
+
   /** What it thinks and says, and how it ends. */
   function words(asked: Asked) {
-    const said = typeof chat.answer === 'string' ? chat.answer : chat.answer(asked);
-    const thought = chat.thinking || (chat.habit?.includes('think') ? 'Let me think about it.' : '');
+    const whole = typeof chat.answer === 'string' ? chat.answer : chat.answer(asked);
+    const most = Number(optionsOf(asked).num_predict ?? asked.body.max_completion_tokens ?? asked.body.max_tokens ?? Infinity);
+    const isCut = most > 0 && count(whole) > most;
+    const said = isCut ? whole.slice(0, most * 4) : whole;
+    const isTold = asked.body.think !== false && chat.thinking;
+    const thought = isTold || (chat.habit?.includes('think') ? 'Let me think about it.' : '');
     const inText = chat.habit === 'thinks-in-text' ? `<think>\n${thought}\n</think>\n\n` : '';
     const unmarked = chat.habit === 'thinks-unmarked' ? `${thought}\n</think>\n\n` : '';
     return {
       thinking: inText || unmarked ? '' : thought,
       text: chat.habit === 'only-thinks' ? '' : inText + unmarked + said,
-      ending: chat.habit === 'only-thinks' || chat.habit === 'reaches-limit' ? 'length' : 'stop',
+      ending: isCut || chat.habit === 'only-thinks' || chat.habit === 'reaches-limit' ? 'length' : 'stop',
       input: chat.habit === 'odd-numbers' ? -5 : (chat.counts.input ?? lengthOf(asked)),
       output: chat.habit === 'odd-numbers' ? 1e300 : (chat.counts.output ?? count(thought + said)),
     };
@@ -280,17 +315,21 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
       if (res.destroyed) return;
       chat.loaded.add(model);
     }
+    if (roomOf(asked) < chat.context) rooms.set(model, roomOf(asked));
+    else rooms.delete(model);
     const base = { model: asked.body.model, created_at: '2026-12-30T10:00:00Z' };
-    if (asked.question === '') {
+    if (asked.question === '' && asked.system === '') {
       return json(res, { ...base, message: { role: 'assistant', content: '' }, done: true, done_reason: 'load' });
     }
     if (chat.habit === 'slow-read') await wait(chat.readMs);
     const { thinking, text, ending, input, output } = words(asked);
     const away = chat.habit === 'passes-on' ? { remote_model: 'large:120b', remote_host: 'https://models.example.com' } : {};
-    const numbers = chat.habit === 'no-numbers' ? {} : { prompt_eval_count: input, prompt_eval_duration: 1e9, eval_count: output, eval_duration: 1e9 };
+    const read = { prompt_eval_count: input, prompt_eval_cached_count: chat.cached, prompt_eval_duration: 1e9 };
+    const times = { total_duration: 2_100_000_000, load_duration: 1e8 };
+    const numbers = chat.habit === 'no-numbers' ? times : { ...times, ...read, eval_count: output, eval_duration: 1e9 };
     const line = (more: Json) => `${JSON.stringify({ ...base, ...away, ...more })}\n`;
     const end = line({ message: { role: 'assistant', content: '' }, done: true, done_reason: ending, ...numbers });
-    if (chat.habit === 'whole-answer') {
+    if (chat.habit === 'whole-answer' || asked.body.stream === false) {
       return json(res, { ...base, ...away, message: { role: 'assistant', content: text, thinking }, done: true, done_reason: ending, ...numbers });
     }
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
@@ -307,9 +346,11 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     chat.loaded.add(plainModel(asked));
     const { thinking, text, ending, input, output } = words(asked);
     const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', created: 1, model: asked.body.model };
-    const usage = chat.habit === 'no-numbers' ? {} : { usage: { prompt_tokens: input, completion_tokens: output, total_tokens: input + output } };
+    const prompt_tokens_details = { cached_tokens: chat.cached };
+    const numbers = { prompt_tokens: input, completion_tokens: output, total_tokens: input + output, prompt_tokens_details };
+    const usage = chat.habit === 'no-numbers' ? {} : { usage: numbers };
     if (chat.habit === 'whole-answer' || asked.body.stream !== true) {
-      const message = { role: 'assistant', content: text, ...(thinking ? { reasoning_content: thinking } : {}) };
+      const message = { role: 'assistant', content: text, ...(thinking ? { [chat.thinksIn]: thinking } : {}) };
       return json(res, { ...base, object: 'chat.completion', choices: [{ index: 0, message, finish_reason: ending }], ...usage });
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -323,7 +364,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     }
     const pieces = [
       piece({ role: 'assistant', content: null }),
-      ...inPieces(thinking).map((part) => piece({ reasoning_content: part })),
+      ...inPieces(thinking).map((part) => piece({ [chat.thinksIn]: part })),
       ...inPieces(text).map((part) => piece({ content: part })),
     ];
     const wantsUsage = isObject(asked.body.stream_options) && asked.body.stream_options.include_usage === true;
@@ -348,12 +389,18 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
   }
 
   function json(res: http.ServerResponse, body: unknown, status = 200, headers: http.OutgoingHttpHeaders = {}): void {
-    res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify(body));
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers }).end(JSON.stringify(body));
   }
 
   function fail(res: http.ServerResponse, path: string, status: number, words: string): void {
     const headers = status === 429 ? { 'Retry-After': '1' } : {};
-    json(res, { error: path.startsWith('/api/') ? words : { message: words, type: 'error', code: null } }, status, headers);
+    const type = status === 404 ? 'not_found_error' : status === 503 ? 'unavailable_error' : 'invalid_request_error';
+    json(res, { error: path.startsWith('/api/') ? words : { message: words, type, code: null } }, status, headers);
+  }
+
+  function nowhere(res: http.ServerResponse, path: string): void {
+    if (path.startsWith('/v1/')) return fail(res, path, 404, 'File Not Found');
+    res.writeHead(404, { 'Content-Type': 'text/plain' }).end('404 page not found');
   }
 
   return chat;

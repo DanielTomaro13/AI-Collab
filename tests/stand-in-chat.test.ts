@@ -51,7 +51,7 @@ describe('the way of Ollama', () => {
       const res = await ask('/api/show', { model: 'x:cloud:local' });
       return [res.status, await res.json()];
     };
-    expect(await show()).toEqual([400, { error: 'use either :local or :cloud, not both' }]);
+    expect(await show()).toEqual([400, { error: 'use either :local or :cloud, not both: "x:cloud:local"' }]);
     server.habit = 'imitates';
     expect(await show()).toEqual([404, { error: "model 'x:cloud' not found" }]);
   });
@@ -63,7 +63,37 @@ describe('the way of Ollama', () => {
     const unknown = await ask('/api/chat', { model: 'nope', messages });
     expect([unknown.status, await unknown.json()]).toEqual([404, { error: "model 'nope' not found" }]);
     const both = await ask('/api/chat', { model: 'x:cloud:local', messages });
-    expect([both.status, await both.json()]).toEqual([400, { error: 'use either :local or :cloud, not both' }]);
+    expect([both.status, await both.json()]).toEqual([400, { error: 'use either :local or :cloud, not both: "x:cloud:local"' }]);
+    const nameless = await ask('/api/chat', { messages });
+    expect([nameless.status, await nameless.json()]).toEqual([400, { error: 'model is required' }]);
+  });
+
+  it('has as much room as a question asks for, and no more than there is', async () => {
+    const roomAfter = async (num_ctx: number) => {
+      const res = await ask('/api/chat', { model: 'small:8b', messages, options: { num_ctx } });
+      await res.text();
+      const { models } = (await (await fetch(`${server.url}/api/ps`)).json()) as { models: { context_length: number }[] };
+      return [res.status, models[0]!.context_length];
+    };
+    expect(await roomAfter(2_048)).toEqual([200, 2_048]);
+    expect(await roomAfter(99_999)).toEqual([200, 16_384]);
+    expect(await roomAfter(5)).toEqual([400, 16_384]);
+  });
+
+  it('answers in one piece, without thinking and not longer than allowed, when it is asked to', async () => {
+    server.thinking = 'Warm or cold?';
+    server.cached = 4;
+    expect((await asOllama()).some(({ message }) => message!.thinking)).toBe(true);
+    const lines = await asOllama({ stream: false, think: false, options: { num_predict: 2 } });
+    expect(lines).toMatchObject([{ message: { content: 'The sea ' }, done: true, done_reason: 'length', prompt_eval_cached_count: 4 }]);
+  });
+
+  it('lists models that only pass questions on, and does not know them under :local', async () => {
+    server.passOn = ['notes'];
+    const { models } = (await (await fetch(`${server.url}/api/tags`)).json()) as { models: object[] };
+    expect(models.at(-1)).toMatchObject({ name: 'notes', remote_host: 'https://models.example.com' });
+    const res = await ask('/api/chat', { model: 'notes:local', messages });
+    expect([res.status, await res.json()]).toEqual([404, { error: "model 'notes:local' not found" }]);
   });
 });
 
@@ -86,6 +116,21 @@ describe('the way of everybody else', () => {
     server.key = 'right-key-1234';
     const res = await ask('/v1/chat/completions', { model: 'small:8b', messages }, { Authorization: 'Bearer wrong-key-5678' });
     expect([res.status, await res.text()]).toEqual([401, expect.stringContaining('wrong-key-5678')]);
+  });
+
+  it('thinks in the field that its kind of server has', async () => {
+    server.thinking = 'Warm?';
+    expect((await asOthers()).join()).toContain('"reasoning_content":"Warm?"');
+    server.thinksIn = 'reasoning';
+    expect((await asOthers()).join()).toContain('"reasoning":"Warm?"');
+  });
+
+  it('says in numbers what does not fit, and refuses a question without messages', async () => {
+    server.context = 5;
+    const tooLong = await ask('/v1/chat/completions', { model: 'small:8b', messages });
+    expect(tooLong.status).toBe(400);
+    expect(await tooLong.text()).toContain('request (6 tokens) exceeds the available context size (5 tokens)');
+    expect((await ask('/v1/chat/completions', { model: 'small:8b', messages: [] })).status).toBe(400);
   });
 });
 

@@ -1,9 +1,8 @@
-import type { ProviderId, RouteDecision } from '../../shared/types.js';
+import { isBuiltIn, type ProviderId, type RouteDecision } from '../../shared/types.js';
 import { HIGH_USAGE, type UsageWindow } from '../../shared/usage.js';
 import { agentName } from '../../shared/wording.js';
 import type { WorkShare } from '../../shared/workload.js';
 import { currentWindows, type UsageReadings } from '../adapters/usage-readings.js';
-
 
 const MAX_REASON_CHARS = 240;
 
@@ -89,8 +88,9 @@ function explainChange(
     : `${name} is set to do more, so it ${gets}`;
 }
 
+/** The names of linked AIs can be ordinary words, so only `@` calls them. */
 export function isNamed(provider: ProviderId, prompt: string): boolean {
-  return new RegExp(`\\b${agentName(provider)}\\b`, 'i').test(prompt);
+  return isBuiltIn(provider) && new RegExp(`\\b${agentName(provider)}\\b`, 'i').test(prompt);
 }
 
 /** Gives a place in Auto's own team to an agent that is further ahead in line than one that has it. */
