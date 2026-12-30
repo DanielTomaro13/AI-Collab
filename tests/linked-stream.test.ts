@@ -65,6 +65,8 @@ describe('an answer that is complete', () => {
 
   it('says why it stopped, and passes over tools that nobody offered', () => {
     expect(['model_length', 'sensitive', 'stop'].map((one) => read(delta({}, one)).ending)).toEqual(['length', 'content_filter', 'stop']);
+    // A word that means something else in JavaScript.
+    expect(['constructor', 'toString', '__proto__'].map((one) => read(delta({}, one)).ending)).toEqual(['constructor', 'toString', '__proto__']);
     expect(read(said({ content: 'Half' }) + line({ message: {}, done: true, done_reason: 'length' }))).toMatchObject({ text: 'Half', ending: 'length' });
     expect(read(delta({ tool_calls: [{ function: { name: 'look' } }] }) + delta({}, 'tool_calls'))).toMatchObject({ text: '', ending: 'tool_calls' });
   });
@@ -113,6 +115,9 @@ describe('an answer that is not complete', () => {
     expect(() => {
       for (let n = 0; n < 72; n += 1) pings.push(ping);
     }).toThrow(new BrokenAnswer('too-long'));
+    // Lists in lists: only the two that services send are read.
+    const deep = `data: {"choices":[{"delta":{"content":${'[{"type":"text","text":'.repeat(20_000)}"x"${'}]'.repeat(20_000)}}}]}\n\n`;
+    expect(read(deep + END)).toMatchObject({ text: '', ending: 'stop', broken: null });
     // One piece can be larger than one line.
     const whole = { choices: [{ message: { content: 'z'.repeat(1_500_000) }, finish_reason: 'stop' }] };
     expect(read(JSON.stringify(whole), { cut: 65_536, isJson: true })).toMatchObject({ ending: 'stop', broken: null });

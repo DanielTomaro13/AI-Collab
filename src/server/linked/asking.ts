@@ -353,7 +353,7 @@ class Asking {
         }
         meter.counted(reader.counted);
         if (meter.isSpent()) throw new Stopped(this.spent(`so the answer of ${this.ai.name} stops here`));
-        if (reader.isOver) return;
+        if (reader.isOver) break;
         if (reader.ending !== null) {
           if (!isEnding) this.keepQuiet(limits.behindEndMs, () => response.body.destroy());
           isEnding = true;
@@ -571,12 +571,10 @@ class Asking {
   private fail(error: unknown): void {
     const { link, room } = this.turn;
     const reason: unknown = this.stop.signal.aborted ? this.stop.signal.reason : error;
-    if (reason instanceof Stopped) {
-      this.tellCost();
-      return this.emit(reason.event);
-    }
-    const problem = problemOf(reason, link.permit, false);
+    // Whatever went wrong, what was asked may have to be paid.
     this.tellCost();
+    if (reason instanceof Stopped) return this.emit(reason.event);
+    const problem = problemOf(reason, link.permit, false);
     const { ai, permit } = link;
     this.emit(wordsFor(problem, ai, { model: this.model, room, hasKey: Boolean(permit.key) }));
   }

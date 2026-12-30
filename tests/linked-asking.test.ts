@@ -217,6 +217,7 @@ describe('every habit of a server', () => {
     ['breaks-off', { ollama: BROKE_OFF, company: BROKE_OFF }, 1],
     ['hangs-up', { ollama: BROKE_OFF, company: BROKE_OFF }, 1],
     ['ends-early', { ollama: BROKE_OFF, company: BROKE_OFF }, 1],
+    ['only-done', { company: BROKE_OFF }, 1],
     ['error-inside', { ollama: BROKE_OFF, company: BROKE_OFF }, 1],
     ['long-line', { ollama: BROKE_OFF, company: BROKE_OFF }, 1],
     ['too-long', { ollama: [expect.stringContaining('This is too long for'), 'CONTEXT_BUDGET_EXCEEDED', false], company: [expect.stringContaining('too long'), 'CONTEXT_BUDGET_EXCEEDED', false] }, 1],
@@ -247,7 +248,7 @@ describe('every habit of a server', () => {
       // One ending, at the end, and before it whatever was said.
       expect(events.filter(({ type }) => type === 'done' || type === 'error')).toHaveLength(1);
       expect(events.at(-1)).toBe(done ?? error);
-      if (error && ['breaks-off', 'error-inside', 'ends-early'].includes(habit)) expect(ANSWER.startsWith(told.text) && told.text !== '').toBe(true);
+      if (error && ['breaks-off', 'error-inside', 'ends-early', 'only-done'].includes(habit)) expect(ANSWER.startsWith(told.text) && told.text !== '').toBe(true);
       if (habit.startsWith('thinks')) expect(done!.thinking).toBe(habit === 'thinks-in-text' ? '\nLet me think about it.\n' : 'Let me think about it.\n');
       // Neither a wrong number nor none is told as one.
       if (habit.endsWith('-numbers')) expect(Object.keys(done!.usage!).filter((name) => /Tokens/.test(name))).toEqual([]);
@@ -551,8 +552,10 @@ describe('the spending limit', () => {
     server.habit = 'hangs-up';
     const lost = await ask(ai);
     expect(lost.costUsd).toBeGreaterThan(0);
-    server.habit = 'breaks-off';
-    expect((await ask(ai)).costUsd).toBeGreaterThan(lost.costUsd!);
+    for (const habit of ['breaks-off', 'only-done'] as const) {
+      server.habit = habit;
+      expect((await ask(ai)).costUsd, habit).toBeGreaterThan(lost.costUsd!);
+    }
     server.habit = 'busy';
     expect((await ask(ai)).costUsd ?? 0).toBe(0);
   });

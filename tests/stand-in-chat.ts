@@ -26,6 +26,7 @@ export const HABITS = {
   'breaks-off': 'ends the connection in the middle of the answer',
   'hangs-up': 'takes the question and ends the connection without a word',
   'ends-early': 'ends the answer in good order, but without saying that it is complete',
+  'only-done': 'says at the end that everything is done, but not why it stopped',
   'error-inside': 'sends an error in the middle, and behind it that everything is done',
   redirects: 'sends every request on to `sendsTo`',
   'too-long': 'says that the question is too long',
@@ -374,7 +375,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
       ...inPieces(text).map((part) => piece({ content: part })),
     ];
     const wantsUsage = isObject(asked.body.stream_options) && asked.body.stream_options.include_usage === true;
-    const end = `${piece({}, ending)}${wantsUsage ? data({ choices: [], ...usage }) : ''}data: [DONE]\n\n`;
+    const end = `${chat.habit === 'only-done' ? '' : piece({}, ending)}${wantsUsage ? data({ choices: [], ...usage }) : ''}data: [DONE]\n\n`;
     await send(res, pieces, `${data({ error: { message: chat.errorInside, type: 'api_error' } })}data: [DONE]\n\n`, end);
   }
 
