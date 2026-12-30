@@ -167,6 +167,43 @@ describe('a task whose device or conversation is gone', () => {
     expect(mac.view('task-tablet')).toMatchObject({ state: 'on', onDevice: 'Phone' });
   });
 
+  it('goes on when that device is connected again after its time was up, and only what paused because of that', async () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    const phone = { sessionId: 'phone', label: 'Phone' };
+    for (const id of ['stays-on', 'by-owner', 'put-away']) mac.scheduler.save(id, { task: LESSON, on: true, ceiling: WEB }, phone);
+    mac.scheduler.save('by-owner', { task: LESSON, on: false, basedOn: mac.view('by-owner').updatedAt }, phone);
+    mac.repo.updateThread(mac.view('put-away').threadId!, { archived: true });
+    await mac.sleep(30 * DAY);
+    const whys = () => ['stays-on', 'by-owner', 'put-away'].map((id) => mac.view(id).why);
+    expect(whys()).toEqual(['device_signed_out', 'paused_by_you', 'conversation_gone']);
+    expect(mac.told).toEqual(['2 of your tasks were paused. Tap to see why.']);
+
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(whys()).toEqual([null, 'paused_by_you', 'conversation_gone']);
+    expect(mac.view('stays-on')).toMatchObject({ state: 'on', nextDueAt: expect.any(Number) });
+    await mac.pass(DAY);
+    expect(mac.plans.at(-1)?.plan.task?.id).toBe('stays-on');
+    mac.repo.revokeSession('phone-again');
+    await mac.pass(MINUTE);
+    expect(whys()[0]).toBe('device_signed_out');
+  });
+
+  it('stays paused with all others when its device is connected again', async () => {
+    const mac = new FakeMac();
+    session(mac, 'phone');
+    mac.scheduler.save('task-phone', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'phone', label: 'Phone' });
+    await mac.sleep(31 * DAY);
+    mac.scheduler.pauseAll();
+    session(mac, 'phone-again');
+    mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });
+    expect(mac.scheduler.overview()).toMatchObject({ allPaused: true, tasks: [{ state: 'paused', why: 'paused_by_you', nextDueAt: null }] });
+    mac.scheduler.goOnWithAll();
+    await mac.pass(MINUTE);
+    expect(mac.view('task-phone')).toMatchObject({ state: 'on', nextDueAt: expect.any(Number) });
+  });
+
   it('stays on when only the device that asked for one time is signed out', async () => {
     const mac = new FakeMac();
     session(mac, 'tablet');

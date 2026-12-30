@@ -51,6 +51,7 @@ import {
   evaluateRequestAuth,
   generateOpaqueToken,
   getRemoteAddress,
+  readSessionCookie,
   requireAuth,
   requireAutomationToken,
   resolvePublicBaseUrl,
@@ -657,6 +658,12 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       expiresAt,
     });
 
+    // A device whose time was up still has its old cookie. One that was signed out is never taken for the same.
+    const oldCookie = readSessionCookie(c, config);
+    const before = oldCookie ? repo.getSessionByTokenHash(sha256Hex(oldCookie)) : undefined;
+    if (before && before.revokedAt === null && before.tailscaleLogin === session.tailscaleLogin) {
+      schedules.signedInAgain(before.id, { sessionId: session.id, label: session.deviceLabel });
+    }
     setSessionCookie(c, rawSessionToken, config);
 
     logger.info('device_paired', {

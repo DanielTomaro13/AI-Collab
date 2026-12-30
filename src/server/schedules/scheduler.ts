@@ -109,6 +109,7 @@ export class Scheduler implements Schedules {
       this.giveUpLate(now);
       if (away) this.notices.isBack(away);
     });
+    this.notices.flushPaused();
     this.notices.flushMissed();
     this.stopForSignedOut();
     this.startNext();
@@ -166,6 +167,20 @@ export class Scheduler implements Schedules {
 
   countOf(sessionId: string): number {
     return this.store.tasks().filter(({ state, onSessionId }) => state === 'on' && onSessionId === sessionId).length;
+  }
+
+  signedInAgain(before: string, device: AskingDevice): void {
+    if (this.stopTimer) this.check();
+    for (const { id, state, why, onSessionId } of this.store.tasks()) {
+      const isPausedForIt = state === 'paused' && why === ('device_signed_out' satisfies LibraryCode);
+      if (onSessionId !== before || (state !== 'on' && !isPausedForIt)) continue;
+      try {
+        this.act(id, () => this.owner.goOnFor(id, device));
+      } catch (err) {
+        // It stays paused, and says why once the owner switches it on.
+        this.log(err);
+      }
+    }
   }
 
   private act(id: string, change: () => StoredTask): ScheduleView {
@@ -333,6 +348,7 @@ export class Scheduler implements Schedules {
       const waits = this.store.line(line.taskId, line.dueAt);
       if (waits?.state === 'waiting') this.endLine(waits, { state: 'missed', why: hold.why, about: hold.about ?? null });
     });
+    this.notices.flushPaused();
     this.keepTime();
   }
 

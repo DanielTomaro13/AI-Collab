@@ -30,6 +30,7 @@ export const NO_SCHEDULES: Schedules = {
   goOnWithAll: () => {},
   remove: () => {},
   countOf: () => 0,
+  signedInAgain: () => {},
 };
 
 export const createSchedules = (deps: ScheduleDeps, world: World = thisMac()): Schedules => new Scheduler(deps, world);

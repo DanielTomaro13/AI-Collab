@@ -88,6 +88,11 @@ const PROBLEMS = {
     because: 'AI-Collab was stopped in the middle of it',
     short: 'cut off',
   },
+  restored: {
+    say: () => 'An older backup was restored.',
+    because: 'an older backup was restored',
+    short: 'older backup restored',
+  },
   stopped: { say: () => 'You stopped it.', because: 'you stopped it', short: 'stopped' },
 
   // A task that is paused
@@ -192,6 +197,7 @@ export const LOCK_SCREEN = {
       : `Your Mac is awake again. ${count} tasks are ready.`,
   alwaysAsleep: (at: string) => `Your Mac is always asleep at ${at}. Tap to choose another time.`,
   taskPaused: 'A scheduled task was paused. Tap to see why.',
+  tasksPaused: (count: number) => `${count} of your tasks were paused. Tap to see why.`,
   workflowReady: 'Your workflow is ready.',
   workflowStuck: 'Your workflow stopped. Tap to go on.',
 } as const;

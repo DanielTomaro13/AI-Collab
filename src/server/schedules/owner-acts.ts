@@ -58,6 +58,16 @@ export class OwnerActs {
     return change.on ? this.switchOn(saved, before, now) : this.switchOff(saved, before);
   }
 
+  /** The device that switched it on is there again under another session. */
+  goOnFor(id: string, device: AskingDevice): StoredTask {
+    const now = this.deps.clock.now();
+    const before = this.get(id);
+    const next = this.touched({ ...before, ...this.stateAfter(true) }, device, now);
+    if (before.state === 'on' || this.store.state().all_paused) return this.store.putTask(next);
+    this.assertRoom(before, true);
+    return this.switchOn(next, before, now);
+  }
+
   doNow(id: string, { id: tapId, dueAt, anyway = false }: DoNow, device: AskingDevice): StoredTask {
     const now = this.deps.clock.now();
     const stored = this.get(id);
