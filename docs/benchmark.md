@@ -72,7 +72,7 @@ This suite plays the [roles, skills, workflows and scheduled tasks](library.md) 
 2. **Check.** Code looks for what has to be there and what must not be, such as a number, a last day, or a quotation that nobody wrote.
 3. **Compare.** Another model reads both answers without knowing what made them, once in each order. When the order changes the verdict, it is a tie.
 
-`report.md` names the wins, ties and losses of each item. `pairs/` holds all answers and verdicts, for you to read: that says more than the numbers, because three or four cases for each item are few. What an agent found on the web has to be checked by you as well.
+`report.md` names the wins, ties and losses of each item. `pairs/` holds what each case began with, all answers and all verdicts, for you to read: that says more than the numbers, because three or four cases for each item are few. What an agent found on the web has to be checked by you as well.
 
 | Option | Meaning |
 | --- | --- |
