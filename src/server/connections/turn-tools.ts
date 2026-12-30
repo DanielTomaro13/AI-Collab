@@ -1,13 +1,26 @@
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import type { GatewayTool } from './gateway.js';
 import { isOpen, toolKey, type ConnectionStore } from './store.js';
-import { oneLine } from './tools.js';
+import { plainName, timeOf } from './results.js';
 import type { CallRow, ConnectionRecord, ConnectionTool, GatewayTurn, TurnGateway } from './types.js';
 
 /** A tool with the connection that it belongs to, as both were when the turn began. */
 export interface TurnTool extends ConnectionTool {
   connection: Pick<ConnectionRecord, 'id' | 'name'>;
 }
+
+/** Of the app itself: what came back can be longer than what the program of an agent takes over at once. */
+export const READ_MORE: GatewayTool = {
+  given: 'app_read_more',
+  title: 'Read more',
+  description: 'Shows the next part of a long answer of a tool. The last line of a part says how to go on.',
+  schema: {
+    type: 'object',
+    properties: { call: { type: 'string', description: 'For example c_12.' }, part: { type: 'integer', description: 'From 1 on.' } },
+    required: ['call', 'part'],
+  },
+  looks: true,
+};
 
 /** Everything that an agent reads about a tool. */
 const sizeOf = ({ given, title, description, schema }: GatewayTool): number =>
@@ -41,13 +54,8 @@ export function toolsOfTurn(turn: GatewayTurn, store: ConnectionStore): { tools:
   return { tools, leftOut };
 }
 
-/** Names come from outside and stand among the app's own rules, so nothing that could end a sentence is left in them. */
-const plainName = (text: string): string =>
-  oneLine(text.replace(/[^\p{L}\p{M}\p{N} &'()+_.-]|\.(?![\p{L}\p{N}])/gu, ' '), TOOL_LIMITS.nameChars);
-
 function doneLine({ connectionName, title, sentAt, askedAt, state }: CallRow): string {
-  const at = new Date(sentAt ?? askedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  const line = `${plainName(connectionName)}, ${plainName(title)}, ${at}`;
+  const line = `${plainName(connectionName)}, ${plainName(title)}, ${timeOf(sentAt ?? askedAt)}`;
   return state === 'done' ? line : `${line} (not known whether it was done)`;
 }
 

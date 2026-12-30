@@ -44,7 +44,8 @@ export function readResults(repo: Repository, { results, more = [] }: RunReads, 
   });
 }
 
-function newestText(repo: Repository, { runId, agentId }: ResultRef): MessageRecord | undefined {
+/** The last finished answer of a run. */
+export function newestText(repo: Repository, { runId, agentId }: ResultRef): MessageRecord | undefined {
   return repo
     .listMessagesByRun(runId)
     .filter(

@@ -15,6 +15,7 @@ export interface Work {
   /** Counts from 1, like the steps. */
   part: number;
   problem: (WorkflowProblem & { next?: Seat['agent'] }) | null;
+  createdAt: number;
 }
 
 /** One time that a part was given to agents. */
@@ -22,13 +23,21 @@ export interface Try {
   try: number;
   part: number;
   seats: Seat[];
-  state: 'starting' | 'running' | 'done' | 'failed';
+  state: 'starting' | 'running' | 'done' | 'failed' | 'old';
   why: LibraryCode | null;
   runId: string | null;
   /** The user said to go on here, so what failed before it does not count against the part. */
   fresh: boolean;
   /** Titles of what it only got in part. */
   shortened: string[];
+}
+
+/** What becomes of a workflow. A problem or an end that is not named is over. */
+interface Change {
+  part?: number;
+  plan?: StoredPlan;
+  problem?: Work['problem'];
+  finishedAt?: number;
 }
 
 interface WorkRow {
@@ -38,6 +47,7 @@ interface WorkRow {
   state: WorkflowState;
   part: number;
   problem_json: string | null;
+  created_at: number;
 }
 
 interface TryRow {
@@ -58,6 +68,7 @@ const toWork = (row: WorkRow): Work => ({
   state: row.state,
   part: row.part,
   problem: row.problem_json ? (JSON.parse(row.problem_json) as Work['problem']) : null,
+  createdAt: row.created_at,
 });
 
 const toTry = (row: TryRow): Try => ({
@@ -115,11 +126,13 @@ export class WorkflowStore {
       .map(({ id }) => id);
   }
 
-  move(id: string, state: WorkflowState, change: { part?: number; problem?: Work['problem']; finishedAt?: number } = {}): void {
+  move(id: string, state: WorkflowState, change: Change = {}): void {
     this.db.run(
-      `UPDATE workflow_runs SET state = ?, part = COALESCE(?, part), problem_json = ?, finished_at = ? WHERE id = ?`,
+      `UPDATE workflow_runs SET state = ?, part = COALESCE(?, part), plan_json = COALESCE(?, plan_json),
+       problem_json = ?, finished_at = ? WHERE id = ?`,
       state,
       change.part ?? null,
+      change.plan ? JSON.stringify(change.plan) : null,
       change.problem ? JSON.stringify(change.problem) : null,
       change.finishedAt ?? null,
       id,
@@ -130,6 +143,13 @@ export class WorkflowStore {
   tries(id: string): Try[] {
     return this.db
       .all<TryRow>(`SELECT * FROM workflow_tries WHERE workflow_run_id = ? AND state <> 'old' ORDER BY try`, id)
+      .map(toTry);
+  }
+
+  /** Those from before the user had it done again, the oldest first. */
+  oldTries(id: string): Try[] {
+    return this.db
+      .all<TryRow>(`SELECT * FROM workflow_tries WHERE workflow_run_id = ? AND state = 'old' ORDER BY try`, id)
       .map(toTry);
   }
 

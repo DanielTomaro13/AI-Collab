@@ -46,8 +46,8 @@ export interface LibraryState extends LibraryEntries {
   forMessage: { skills?: string[] };
   /** The message is out in this conversation, so what was only for it is taken off. */
   sent: (threadId: string) => void;
-  /** A message is back in the box, with the skills it was sent or left with. */
-  putBack: (skills: readonly string[]) => void;
+  /** A message is back in the box, with the skills or the workflow it was sent or left with. No two workflows have one title. */
+  putBack: (skills: readonly string[], workflowTitle?: string) => void;
 }
 
 interface LibraryOptions {
@@ -247,9 +247,13 @@ export function useLibrary(opts: LibraryOptions): LibraryState {
           asks: all[thread]?.asks?.id === asked?.id ? null : (all[thread]?.asks ?? null),
         },
       })),
-    putBack: (ids) => {
+    putBack: (ids, workflowTitle) => {
       const skills = ids.flatMap((id) => entries.filter(({ item }) => item.kind === 'skill' && item.id === id).map(namesOf));
-      changeNext(() => ({ ...NOTHING_NEXT, skills: skills.filter(({ id }) => !on.skills.some((skill) => skill.id === id)) }));
+      changeNext(() => ({
+        ...NOTHING_NEXT,
+        skills: skills.filter(({ id }) => !on.skills.some((skill) => skill.id === id)),
+        workflow: entries.find(({ item }) => item.kind === 'workflow' && item.title === workflowTitle) ?? null,
+      }));
     },
   };
 }

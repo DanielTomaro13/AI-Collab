@@ -1,13 +1,14 @@
 import type { DbClient } from '../db/client.js';
 import { TurnCalls, type CallDeps } from './calls.js';
 import { GatewayServer } from './gateway.js';
+import { runFactsOf } from './run-facts.js';
 import { ConnectionStore } from './store.js';
-import { factsOf, toolsOfTurn } from './turn-tools.js';
+import { factsOf, READ_MORE, toolsOfTurn } from './turn-tools.js';
 import { NO_CONNECTIONS, type Connections } from './types.js';
 
 export { NO_CONNECTIONS, type Connections };
 
-export interface ConnectionsDeps extends Omit<CallDeps, 'store' | 'now'> {
+export interface ConnectionsDeps extends Omit<CallDeps, 'store' | 'runs' | 'now'> {
   db: DbClient;
   now?: () => number;
 }
@@ -15,17 +16,24 @@ export interface ConnectionsDeps extends Omit<CallDeps, 'store' | 'now'> {
 /** What the agents can use of the owner's services. Opens nothing before the first turn that has a tool. */
 export function createConnections({ db, now = Date.now, ...deps }: ConnectionsDeps): Connections {
   const store = new ConnectionStore(db);
+  const runs = runFactsOf(db);
   const gateway = new GatewayServer();
   return {
     async open(turn) {
       const { tools } = toolsOfTurn(turn, store);
       if (tools.length === 0) return null;
-      const calls = new TurnCalls({ ...deps, store, now }, turn, tools);
-      return gateway.open({
-        tools,
+      const calls = new TurnCalls({ ...deps, store, runs, now }, turn, tools);
+      const opened = await gateway.open({
+        tools: [...tools, READ_MORE],
         facts: () => factsOf(turn, tools, store),
         call: (given, args, watch) => calls.call(given, args, watch),
       });
+      const { close } = opened;
+      opened.close = () => {
+        close();
+        calls.close();
+      };
+      return opened;
     },
     recover: () => store.recover(now()),
     stop: () => gateway.stop(),

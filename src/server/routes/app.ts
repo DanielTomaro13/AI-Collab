@@ -893,7 +893,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
-  const parts = { config, repo, adapters, library, workflows, schedules, getBoundPort: () => getBoundPort?.() };
+  const parts = { config, repo, adapters, library, workflows, schedules, getBoundPort: () => getBoundPort?.(), publish: eventBus.publish.bind(eventBus) };
   registerLibraryRoutes(app, authed, parts);
   registerWorkflowRoutes(app, authed, parts);
   registerScheduleRoutes(app, authed, parts);
