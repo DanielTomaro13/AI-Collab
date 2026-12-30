@@ -455,6 +455,18 @@ describe('a task that runs while nobody is there', () => {
     expect(t.service.calls).toMatchObject([{ args: { query: 'garden' } }]);
   });
 
+  it('needs a new yes for a try after another device has changed its words, once its device was signed out', async () => {
+    const w = await taskThat('Look');
+    const phone = await new Phone(t, 'Another').setUp();
+    t.server.db.run('UPDATE sessions SET expires_at = ? WHERE id = ?', w.time.now, w.phone.sessionId);
+    const save = async (rest: object) => {
+      const [{ updatedAt }] = (await phone.ask<{ tasks: [ScheduleView] }>('/api/schedules')).body.tasks;
+      return phone.ask<Saved>('/api/schedules/my-task-1', 'PUT', { ...w.save([w.id], { question: 'Look twice' }), on: false, basedOn: updatedAt, ...rest });
+    };
+    expect((await save({})).status).toBe(200);
+    expect(await save({ tryIt: true })).toMatchObject({ status: 403, body: { error: { problem: 'needs_yes' } } });
+  });
+
   it('stops at once when the device of its yes is signed out, also where another one asked for this time', async () => {
     const w = await taskThat('Look');
     const phone = new Phone(t, 'Another');
