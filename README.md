@@ -660,7 +660,7 @@ When its rules are not sure, Auto asks a fast model. If that takes longer than `
 | **Pictures** | ChatGPT only. For the others, a message with a picture goes through their paid API when a key is set; otherwise it is refused. | Yes | Yes |
 | **Text files and PDFs** | Yes | Yes | Yes |
 | **Project folder, file changes** | Yes, where you allow it | No | Yes |
-| **Connections** | Yes, where you switch them on | No | Yes |
+| **Connections** | Yes, where you switch them on | No | For tests only |
 | **Isolation** | Chat only unless you allow more, a limited environment, and the macOS sandbox | Plain HTTPS requests, no program is started | Inside the server |
 
 A paid API is used only when you choose it: with **Retry via API ($)** on a failed answer, with a key and a picture as above, or by itself after `AUTO_API_FALLBACK=true`. All settings and their defaults are in [`.env.example`](.env.example).
