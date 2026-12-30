@@ -13,9 +13,6 @@ afterEach(closeAll);
 
 /** Each of them moves to the tests of its part when that part is built. */
 const NOT_BUILT: Array<[method: string, route: string]> = [
-  ['GET', '/api/library'],
-  ['PUT', '/api/library/role/editor'],
-  ['DELETE', '/api/library/role/editor'],
   ['POST', '/api/threads/THREAD/workflows'],
   ['POST', '/api/workflows/w1'],
   ['GET', '/api/schedules'],
@@ -46,7 +43,6 @@ describe('what is not built yet', () => {
     expect(await t.api(`/api/threads/${id}/extras`)).toMatchObject({ status: 200, body: nothing });
     expect((await t.api('/api/threads/none/extras')).status).toBe(404);
     expect(timers).toEqual([]);
-    expect(t.server.library.list()).toEqual([]);
   });
 });
 

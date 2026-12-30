@@ -122,6 +122,12 @@ const PROBLEMS = {
   too_many_skills: {
     say: () => `${LIBRARY_LIMITS.skills} skills can be on at once. Take one off first.`,
   },
+  title_taken: {
+    say: ({ title }) => (title ? `"${title}" is taken already. Choose another name.` : 'This name is taken. Choose another one.'),
+  },
+  too_many_items: {
+    say: () => `You can keep ${LIBRARY_LIMITS.items} of these. Delete one you do not need any more.`,
+  },
   too_many_tasks: {
     say: () => `You can have ${SCHEDULE_LIMITS.on} tasks switched on. Pause one first.`,
   },

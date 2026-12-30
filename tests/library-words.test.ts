@@ -42,6 +42,8 @@ const SENTENCES: Record<LibraryCode, [facts: WordFacts, sentence: string]> = {
   too_long: [{}, 'This text is too long. 4,000 characters are possible.'],
   too_long_together: [{ title: 'Editor' }, 'Editor and these skills are too long together. Take one off.'],
   too_many_skills: [{}, '2 skills can be on at once. Take one off first.'],
+  title_taken: [{ title: 'Editor' }, '"Editor" is taken already. Choose another name.'],
+  too_many_items: [{}, 'You can keep 100 of these. Delete one you do not need any more.'],
   too_many_tasks: [{}, 'You can have 10 tasks switched on. Pause one first.'],
   step_order: [{}, 'A step can only read steps before it.'],
   gone: [{}, 'This is not in your library any more.'],
