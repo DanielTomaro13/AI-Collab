@@ -108,8 +108,8 @@ export class Scheduler implements Schedules {
       this.giveUpLate(now);
       if (away) this.notices.isBack(away);
     });
-    this.notices.flushMissed();
     this.notices.flushPaused();
+    this.notices.flushMissed();
     this.startNext();
     this.keepTime();
   }
