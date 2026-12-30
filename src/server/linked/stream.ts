@@ -48,6 +48,8 @@ const USUAL_ENDINGS: Record<string, string> = { model_length: 'length', max_toke
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const objectOf = (value: unknown): Json => (isObject(value) ? value : {});
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** Signs that steer a machine. Nobody can see them, and a text can end for its reader where the first one stands. */
+const STEERS = /(?![\t\n\r])\p{Cc}/gu;
 const parsed = (text: string): unknown => {
   try {
     return JSON.parse(text);
@@ -354,9 +356,9 @@ export class AnswerReader {
     const thinking = [said.thinking, said.reasoning_content, said.reasoning].map(textOf).find(Boolean) ?? words.thinking;
     if (thinking) {
       this.split.isApart();
-      this.add('thinking', this.clean.thinking.push(thinking));
+      this.add('thinking', this.clean.thinking.push(thinking.replace(STEERS, '')));
     }
-    if (words.text) this.sort(this.split.push(words.text));
+    if (words.text) this.sort(this.split.push(words.text.replace(STEERS, '')));
 
     const counted = countedIn(piece, choice);
     Object.assign(this.counted, counted);

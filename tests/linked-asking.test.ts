@@ -269,6 +269,13 @@ describe('every habit of a server', () => {
     expect([error, done?.fullText, done?.thinking.length]).toEqual([undefined, ANSWER, server.thinking.length]);
   });
 
+  it.each([' \n\t', '\u200b\u2060\ufeff', '\u0000\u0007'])('that sends only signs without a shape has given no answer: %j', async (answer) => {
+    server.answer = answer;
+    for (const kind of ['ollama', 'program'] as const) {
+      expect((await ask(link(kind))).error, kind).toMatchObject({ code: 'MODEL_NO_ANSWER', message: expect.stringMatching(/ gave no answer\.$/) });
+    }
+  });
+
   it('that stops at the limit gets a note behind its answer', async () => {
     server.habit = 'reaches-limit';
     const told = await ask(link('ollama'));

@@ -528,7 +528,8 @@ class Asking {
     const { name, place } = this.ai;
     if (counted.input) this.learn(counted.input, place !== 'company' && !refusesItself(this.ai));
     this.turn.onTimed?.(this.timing());
-    if (text.trim() === '') throw new Stopped(this.withoutAnswer(ending!, thinking !== ''));
+    // Spaces without width are no answer either.
+    if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(text)) throw new Stopped(this.withoutAnswer(ending!, thinking !== ''));
     const reply = { text, stopReason: ending!, closed: true };
     const { error, note = '' } = howReplyEnded(name, reply, needsWhole ? { jsonSchema: {} } : {}, { maxOutputTokens: 0 });
     if (error) throw new Stopped({ ...error, retryable: false });
