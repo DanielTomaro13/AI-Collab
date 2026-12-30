@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fileMeant, filesNamed, mayName } from '../src/server/changes/rules.js';
 import type { ChangedSoFar } from '../src/server/changes/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
-import { addUsage, describeResult, joinTexts, partsOwning, RunCopy, wantedFiles } from '../src/server/orchestrator/run-changes.js';
+import { addUsage, describeResult, joinRounds, joinTexts, partsOwning, RunCopy, wantedFiles } from '../src/server/orchestrator/run-changes.js';
 import { moveFileParts } from '../src/server/orchestrator/teamwork.js';
 import { TurnRecorder } from '../src/server/orchestrator/turn-sources.js';
 import type { ProviderId } from '../src/shared/types.js';
@@ -33,6 +33,10 @@ describe('the words around changes', () => {
   it('join the texts of two rounds', () => {
     expect(joinTexts('', 'a ')).toBe('a ');
     expect(joinTexts('a\n', '\nb')).toBe('a\n\nb');
+    // A linked AI may say the first one again, and more.
+    expect(joinRounds('Let me\nlook.', 'Let me look.  It fits.')).toBe('Let me look.  It fits.');
+    expect(joinRounds('Yes', 'Yesterday it did not fit.')).toBe('Yes\n\nYesterday it did not fit.');
+    expect([joinRounds('a', ''), joinRounds('', 'a')]).toEqual(['a', 'a']);
     expect(joinTexts('a\n', ' ')).toBe('a\n');
   });
 });
