@@ -159,7 +159,7 @@ export class Scheduler implements Schedules {
   remove(id: string): void {
     const running = this.store.lines(id).find(({ state }) => state === 'running');
     const threadId = this.store.task(id)?.threadId ?? null;
-    this.store.removeTask(id);
+    this.deps.repo.db.transaction(() => this.owner.remove(id));
     if (running?.workflowRunId) this.stopWorkflow(running.workflowRunId);
     this.tellDevices(threadId);
     this.keepTime();

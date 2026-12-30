@@ -538,6 +538,14 @@ describe('a task that runs while nobody is there', () => {
     expect(toolsOf(t.calls.at(-1)!)).toEqual(['notes_fetch', 'notes_search']);
   });
 
+  it('takes its connections out of its conversation when it is deleted, and leaves others there', async () => {
+    const w = await taskThat('Look');
+    const other = t.connect({ name: 'Mail', rules: FREE_LOOK });
+    t.widen.switchOn(w.threadId, other.id);
+    expect((await w.phone.ask('/api/schedules/my-task-1', 'DELETE')).status).toBe(200);
+    expect(Object.keys(t.store.onIn(w.threadId))).toEqual([other.id]);
+  });
+
   it.each(['here', 'everywhere', 'for the agent'])('pauses when its connection was switched off %s', async (where) => {
     const w = await taskThat('[[tool notes_search {"query":"offsite"}]]');
     if (where === 'here') t.store.switchOff(w.threadId, w.id);
