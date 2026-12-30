@@ -131,7 +131,8 @@ describe('the prompt', () => {
       yield { type: 'error', code: ERROR_CODES.CONTEXT_BUDGET_EXCEEDED, message: 'This is too long for Eight.', retryable: false };
     });
     const run = await ask(t, thread.id, 'parallel', [id], 'LAST_QUESTION');
-    expect(sizes.length).toBeGreaterThan(4);
+    // Its server is asked again four times, and at last with the question by itself.
+    expect(sizes).toHaveLength(5);
     sizes.slice(1).forEach((size, i) => expect(size).toBeLessThan(sizes[i]!));
     expect(sizes[2]).toBeLessThan(sizes[0]! * 0.75 * 0.75 + 1);
     expect(last).toBe('<current_prompt>\nLAST_QUESTION\n</current_prompt>');

@@ -90,7 +90,7 @@ import { RunConflictError, type Repository } from '../db/repo.js';
 import { removeFromSearch } from '../db/search.js';
 import { HookRegistry } from '../hooks/registry.js';
 import { assertCalled, assertLinked } from '../linked/check.js';
-import { tokensOf } from '../linked/fit.js';
+import { PICTURE_TOKENS, tokensOf } from '../linked/fit.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
@@ -265,10 +265,9 @@ const FENCE_OVERHEAD_CHARS = 160;
  */
 const MAX_ARGUMENT_PROMPT_BYTES = (process.platform === 'linux' ? 116 : 768) * 1024;
 const MAX_ARGUMENT_FIT_ATTEMPTS = 5;
-/** What a picture takes of the room of a linked AI. */
-const PICTURE_TOKENS = 1500;
-/** What is built again after a server found it too long gives up at least a quarter. */
+/** What is built again after a server found it too long gives up at least a quarter, and that so often at most. */
 const LESS_WHEN_TOO_LONG = 0.75;
+const TRIES_WHEN_TOO_LONG = 4;
 
 /**
  * Longest a thread delete waits for the thread's own work to stop. One second past the CLI
@@ -6899,8 +6898,12 @@ export class OrchestrationEngine {
       return fitted;
     };
     let sent = build(room);
+    let tries = 0;
     const shorter = (tokens: number): Pick<AdapterTurnRequest, 'systemPrompt' | 'prompt'> | null => {
-      const next = build(Math.min(tokens, (taken + tokensOf(sent.prompt)) * LESS_WHEN_TOO_LONG));
+      tries += 1;
+      let next = build(Math.min(tokens, (taken + tokensOf(sent.prompt)) * LESS_WHEN_TOO_LONG));
+      // At last the question by itself. Without the texts of teammates their work would have no sense.
+      if (tries === TRIES_WHEN_TOO_LONG && !told.has('texts')) next = build(0);
       if (next.prompt.length >= sent.prompt.length) return null;
       sent = next;
       return { systemPrompt, prompt: next.prompt };
