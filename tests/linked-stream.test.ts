@@ -181,9 +181,10 @@ describe('thinking inside the text', () => {
   });
 
   it('is looked for quickly in a long answer about the mark', () => {
-    const text = 'Write `</think>` here.\n'.repeat(60_000);
+    const content = 'Write `</think>` here.\n'.repeat(200);
+    const sent = said({ content }).repeat(300) + DONE;
     const began = performance.now();
-    expect(read(stream(text, 4_000)).text).toHaveLength(text.length);
+    expect(read(sent).text).toBe(content.repeat(300));
     expect(performance.now() - began).toBeLessThan(2_000);
   });
 
