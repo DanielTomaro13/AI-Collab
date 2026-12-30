@@ -181,6 +181,15 @@ describe('patience has an end', () => {
     }
   });
 
+  it('with a company that takes the question and then says nothing at all', async () => {
+    server.habit = 'slow-load';
+    server.loadMs = 5_000;
+    const told = await askUntil(link('company'), () => false, () => {}, { request: { stallTimeoutMs: 200 } });
+    expect(told.error).toMatchObject({ code: 'CLI_TIMEOUT_STALL', message: expect.stringContaining('sent nothing for') });
+    expect(told.costUsd).toBeGreaterThan(0);
+    await wasStopped();
+  });
+
   it('with the whole answer', async () => {
     server.pieceMs = 30;
     const slow = { limits: { answerMs: 300 }, request: { wallTimeoutMs: 300 } };

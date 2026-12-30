@@ -346,6 +346,8 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
   async function asOthers(res: http.ServerResponse, asked: Asked): Promise<void> {
     const wrong = refusal(asked);
     if (wrong) return fail(res, asked.path, ...wrong);
+    if (chat.habit === 'slow-load' && !chat.loaded.has(plainModel(asked))) await wait(chat.loadMs);
+    if (res.destroyed) return;
     chat.loaded.add(plainModel(asked));
     const { thinking, text, ending, input, output } = words(asked);
     const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', created: 1, model: asked.body.model };
