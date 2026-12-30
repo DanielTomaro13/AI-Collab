@@ -302,6 +302,8 @@ describe('what a task knows when it begins', () => {
     await mac.pass(MINUTE);
     say('Is the race on Sunday?');
     await mac.pass(MINUTE);
+    // Another agent was asked for the same.
+    say(BRIEFING.question);
     say('No football, please.');
     mac.reply = () => ({ text: 'NOTHING NEW' });
     await mac.runNext(id);

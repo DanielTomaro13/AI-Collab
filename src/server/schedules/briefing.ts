@@ -62,14 +62,15 @@ export function planOf(input: BriefingInput): WorkflowPlan {
   const results = lines.filter(({ state, runId }) => state === 'ready' && runId);
   const before = resultsBefore(repo, results, task);
   const steps = stepsOf(stored, line.dueAt, now, before.length > 0);
+  const question = task.question.trim() || task.title;
   const more = [
     ...olderLines(repo, results.slice(task.remembers), task.remembers),
-    ...saidSince(repo, stored.threadId!, results[0]?.runId ?? null),
+    ...saidSince(repo, stored.threadId!, results[0]?.runId ?? null, question),
   ];
   return {
     ...castWorkflow(steps, starters.ready),
     title: task.title,
-    question: task.question.trim() || task.title,
+    question,
     steps,
     note: '',
     ...(task.speed ? { speed: task.speed } : {}),
@@ -123,16 +124,17 @@ function firstLine(text = ''): string[] {
   return line ? [line.slice(0, FIRST_LINE_CHARS)] : [];
 }
 
-/** What the owner wrote in the conversation after a result, the newest of it. */
-function saidSince(repo: Repository, threadId: string, runId: string | null): NonNullable<RunReads['more']> {
+/** What the owner wrote in the conversation after a result, the newest of it. Asking the same of another agent is no wish. */
+function saidSince(repo: Repository, threadId: string, runId: string | null, question: string): NonNullable<RunReads['more']> {
   const since = (runId && repo.getRun(runId)?.finishedAt) || 0;
   const said = repo.db.all<{ content: string }>(
     `SELECT m.content FROM messages m LEFT JOIN runs r ON r.id = m.run_id
-      WHERE m.thread_id = ? AND m.role = 'user' AND m.kind IN ('prompt', 'interjection') AND m.created_at > ?
+      WHERE m.thread_id = ? AND m.role = 'user' AND m.kind IN ('prompt', 'interjection') AND m.created_at > ? AND m.content <> ?
         AND json_extract(r.config_snapshot, '$.extras.partOf') IS NULL
       ORDER BY m.created_at DESC LIMIT ?`,
     threadId,
     since,
+    question,
     SAID_MESSAGES,
   );
   const kept: string[] = [];
