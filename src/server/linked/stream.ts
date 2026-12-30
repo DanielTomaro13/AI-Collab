@@ -1,3 +1,5 @@
+import { asRead } from '../connections/as-read.js';
+import { TAKEN } from '../connections/keys.js';
 import { scrubKey } from './permit.js';
 
 type Json = Record<string, unknown>;
@@ -203,13 +205,20 @@ const SHORTEST_BEGINNING = 8;
 
 /** An answer that ends in the middle of a key leaves the first part of it behind. */
 function withoutBegunKey(key: string, text: string): string {
-  const all = text.toLowerCase();
-  for (const form of [key, encodeURIComponent(key), Buffer.from(key).toString('base64')]) {
-    const begun = begunAtEnd(all, form.toLowerCase());
-    if (begun >= SHORTEST_BEGINNING) return `${text.slice(0, -begun)}[REDACTED]`;
+  // It can also end in the middle of a sign that is written as in HTML.
+  for (const whole of [text, text.replace(/&#?\w{0,20}$/, '')]) {
+    const { plain, from } = asRead(`${whole} `);
+    const all = plain.slice(0, -1);
+    for (const form of [key, encodeURIComponent(key), Buffer.from(key).toString('base64')]) {
+      const begun = begunAtEnd(all.toLowerCase(), form.toLowerCase());
+      if (begun >= SHORTEST_BEGINNING) return whole.slice(0, from(all.length - begun)) + TAKEN;
+    }
   }
   return text;
 }
+
+/** So many signs can stand for one that is read. Nobody waits for more of them. */
+const MOST_FOR_ONE = 16;
 
 /**
  * Takes a key out of a text that comes in pieces. No form of a key has a space in it, so the last word is held back
@@ -217,20 +226,23 @@ function withoutBegunKey(key: string, text: string): string {
  */
 class WithoutKey {
   private held = '';
+  /** Of what is read. */
   private readonly longest: number;
   constructor(private readonly key: string | undefined) {
-    // Written for an address, each sign can take three.
-    this.longest = (key?.length ?? 0) * 3 + 4;
+    // Written for an address, each sign can take three. The last one may not be complete.
+    this.longest = (key?.length ?? 0) * 3 + MOST_FOR_ONE;
   }
 
   push(more: string, isEnd = false): string {
     if (!this.key) return more;
     this.held = scrubKey({ key: this.key }, this.held + more);
-    let end = this.held.length;
+    const { plain, from } = asRead(this.held);
+    let end = plain.length;
     const least = Math.max(0, end - this.longest);
-    while (!isEnd && end > least && /\S/.test(this.held[end - 1]!)) end -= 1;
-    const text = this.held.slice(0, end);
-    this.held = this.held.slice(end);
+    while (!isEnd && end > least && /\S/.test(plain[end - 1]!)) end -= 1;
+    const cut = Math.max(from(end), this.held.length - this.longest * MOST_FOR_ONE);
+    const text = this.held.slice(0, cut);
+    this.held = this.held.slice(cut);
     return isEnd ? withoutBegunKey(this.key, text) : text;
   }
 }

@@ -5,7 +5,7 @@ import { ServiceError, type JsonObject } from '../connections/types.js';
 import { askServer, type AskOptions } from './ask.js';
 import { knownAi, type KnownAi } from './known-ais.js';
 import { newLinkedId } from './names.js';
-import { scrubKey } from './permit.js';
+import { holdsKey } from './permit.js';
 import { NEW_SETTINGS, type LinkedAi, type OpenLink, type Permit, type Price } from './types.js';
 
 /* What a server says about its models. Every text from there is only shown, and a name goes back only to that server. */
@@ -39,9 +39,8 @@ export interface ModelList {
 
 /** Letters, digits and the signs that names of models have. Nothing that means something on a page or in a command. */
 const MODEL_NAME = /^[!-~]{1,200}$/;
-/** Not the key either: a name is kept in the database and shown on the phone. */
 export const isNameOfModel = (name: string, permit: Pick<Permit, 'key'> = {}): boolean =>
-  MODEL_NAME.test(name) && !/[<>"'\\`]/.test(name) && scrubKey(permit, name) === name;
+  MODEL_NAME.test(name) && !/[<>"'\\`]/.test(name) && !holdsKey(permit, name);
 
 const numberIn = (value: unknown, most: number): number | null => {
   const number = typeof value === 'string' && value.trim() ? Number(value) : value;
@@ -67,7 +66,7 @@ function priceIn(entry: JsonObject): Price | null {
   // Nobody knows which of them will answer, so the highest counts.
   const all = companiesIn(entry).flatMap(({ pricing }) => {
     const [input, output] = [numberIn(inside(pricing, 'input'), MAX_PRICE), numberIn(inside(pricing, 'output'), MAX_PRICE)];
-    return input === null || output === null ? [] : [{ in: input, out: output }];
+    return input === null || output === null ? [] : [{ in: rounded(input), out: rounded(output) }];
   });
   if (all.length === 0) return null;
   return { in: Math.max(...all.map((price) => price.in)), out: Math.max(...all.map((price) => price.out)) };

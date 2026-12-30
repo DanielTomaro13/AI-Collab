@@ -269,7 +269,7 @@ export const renewChange: RenewChange = ({ before, after }, real) => {
  * Characters that cannot be seen, that look like a normal space, or that turn a line around.
  * Tabs, line breaks and the normal space are not among them; a carriage return is when it stands alone.
  */
-const HIDDEN =
+export const HIDDEN =
   /(?![\t\n ]|\r\n)[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\p{Variation_Selector}\u2800]/u;
 const HIDDEN_ALL = new RegExp(HIDDEN, 'gu');
 

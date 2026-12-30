@@ -175,6 +175,8 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
 - **The limits can be passed by a little.** Answers that are written at the same time do not see each other's cost. When three of them begin just below the limit, each may go up to it. For a hard limit, buy only a little credit at the company, or give the key a limit there, where that is possible.
 - **`0` means "no limit".** The page then says "There is no spending limit for a day".
 - **When the price is not known,** the app counts a high one, 15 dollars for the question and 75 for the answer, so that the limits stop too early rather than too late. Enter the real price on the page under **Price**.
+- **A long answer of a company counts while it is written,** every ten seconds. So when the Mac or the app ends without warning, at most the last seconds are missing in the sum of the day. No price stands below that answer.
+- **A price of 0 stops nothing.** No limit can stop answers that cost 0. So when a service that the app does not know says 0 in its list, the page shows you the 0, and you confirm or correct it. It asks again when you change the model or the address.
 - **When your credit is used up,** the app does not try again by itself. Top up your account at the company, then tap **Try again** in the app.
 - The test of a company on the page asks one word and costs a few cents at most.
 

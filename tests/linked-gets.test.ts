@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { TurnText } from '../src/shared/library.js';
@@ -320,5 +323,73 @@ describe('the answer', () => {
     Object.assign(t.server.config, { maxDailyCostUsd: 0, maxRunCostUsd: 0 });
     await ask(t, t.thread().id, 'parallel', [id]);
     expect(limits[3]).toBeUndefined();
+  });
+
+  describe('of a company is counted while it is written', () => {
+    const id = CLOUD.id as LinkedId;
+    afterEach(() => vi.useRealTimers());
+
+    /** Says what it has cost up to now, each time so many seconds later, and at the end once more. */
+    async function bootPaid(costs: Array<[afterSeconds: number, costUsd: number]>, onCost: (t: Engine, nth: number, runId: string) => Promise<void> | void, endUsd?: number) {
+      const t = await bootEngine({ linked: [CLOUD] });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      answerWith(t, id, async function* (req): AsyncGenerator<AdapterEvent> {
+        yield { type: 'init', provider: id, model: 'cloud-fast', transport: 'linked' };
+        yield { type: 'text_delta', text: 'Yes' };
+        for (const [nth, [afterSeconds, costUsd]] of costs.entries()) {
+          vi.setSystemTime(Date.now() + afterSeconds * 1000);
+          yield { type: 'usage', usage: { costUsd } };
+          await onCost(t, nth, req.runId);
+          if (!req.signal.aborted) continue;
+          yield { type: 'error', code: ERROR_CODES.RUN_ABORTED, message: 'Stopped', retryable: false };
+          return;
+        }
+        if (endUsd !== undefined) yield { type: 'usage', usage: { costUsd: endUsd } };
+        yield done('Yes');
+      });
+      t.server.repo.addSpend(1);
+      return t;
+    }
+    const spent = (t: Engine) => t.server.repo.getDailySpend().costUsd;
+
+    it('every ten seconds at most, and at the end it is what the whole answer costs', async () => {
+      const seen: number[] = [];
+      const t = await bootPaid([[0, 0.1], [4, 0.2], [5, 0.3], [1, 0.4], [9, 0.5]], (t) => void seen.push(spent(t)), 0.6);
+      const run = await ask(t, t.thread().id, 'parallel', [id]);
+      expect(run.status).toBe('completed');
+      expect(seen.map((sum) => Number(sum.toFixed(6)))).toEqual([1.1, 1.1, 1.1, 1.4, 1.4]);
+      expect(spent(t)).toBeCloseTo(1.6);
+      expect(t.messages(run.id, 'reply')[0]!.estimatedCostUsd).toBeCloseTo(0.6);
+      // The app counts high while it writes, and the service can say less at the end.
+      const less = await bootPaid([[0, 0.5]], () => undefined, 0.2);
+      await ask(less, less.thread().id, 'parallel', [id]);
+      expect(spent(less)).toBeCloseTo(1.2);
+    });
+
+    it('also when the owner stops it', async () => {
+      const t = await bootPaid([[0, 0.1], [3, 0.25]], async (t, nth, runId) => {
+        if (nth === 1) await t.api(`/api/runs/${runId}/stop`, 'POST', {});
+      });
+      const run = await ask(t, t.thread().id, 'parallel', [id]);
+      expect(t.messages(run.id, 'reply')[0]!.status).toBe('aborted');
+      expect(spent(t)).toBeCloseTo(1.25);
+    });
+
+    it('so after a crash only the last seconds are missing, and nothing counts twice', async () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-crash-')));
+      try {
+        // What is on the disk in the middle of an answer is what a crash leaves behind.
+        const t = await bootPaid([[0, 0.1], [12, 0.3], [3, 0.35]], (t, nth) => {
+          if (nth === 2) fs.cpSync(t.server.config.dataDir, path.join(root, 'app/data'), { recursive: true });
+        });
+        await ask(t, t.thread().id, 'parallel', [id]);
+        expect(spent(t)).toBeCloseTo(1.35);
+        const after = await bootEngine({ root });
+        expect(spent(after)).toBeCloseTo(1.3);
+      } finally {
+        await closeAll();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 });

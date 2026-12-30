@@ -495,7 +495,7 @@ Tap the button above the prompt and switch the connection on. Your phone asks fo
 - **Always in this conversation** lets this tool run here from now on, whatever it sends, apart from the unusual cases below. To take that back, switch the connection off and on.
 - Without an answer the agent goes on after ten minutes without this step.
 
-**A tool that runs without asking** still asks you when something is unusual, for example: the text looks as if it holds a password, it holds a mail address that you did not name in your question, it sends a lot of text only to look something up, or the agents already got something from another connection or from your project folder for the same question. The card says why. After **Always in this conversation** only the last of these is no reason to ask any more.
+**A tool that runs without asking** still asks you when something is unusual, for example: the text looks as if it holds a password, it holds a mail address that you did not name in your question, it sends a lot of text only to look something up, or the agents already got something for the same question from another connection, from your project folder, or from an AI that you [linked](#other-ais). Only the same question counts, and not earlier ones of the conversation. The card says why. After **Always in this conversation** all of this is still a reason to ask, except what the agents got from elsewhere.
 
 **A change that was already made** is not made a second time without asking, also after **Always in this conversation**. When the connection breaks off in the middle of a change, the app says "It may have been done. Look there before you try again." and does not repeat it.
 

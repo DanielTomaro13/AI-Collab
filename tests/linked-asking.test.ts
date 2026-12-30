@@ -439,6 +439,23 @@ describe('a refusal in the words of a service', () => {
     expect(server.questions()).toHaveLength(3);
   });
 
+  it('that names a pause of any length is said in words that make sense', async () => {
+    const ai = link('company');
+    const inNinetyMinutes = new Date(Date.now() + 90 * 60_000).toUTCString();
+    for (const [named, words, hasTime] of [
+      ['600', 'in 10 minutes', true], [inNinetyMinutes, /^in (?:89|90) minutes$/, true], ['18000', 'in 5 hours', true], ['86400', 'in 24 hours', true],
+      ['86410', 'later', false], ['99999999999', 'later', false], ['1e300', 'later', false], ['Fri, 31 Dec 9999 23:59:59 GMT', 'later', false],
+      ['-5', 'in a minute', false], ['1e999', 'in a minute', false], ['NaN', 'in a minute', false], ['Thu, 01 Jan 1970 00:00:00 GMT', 'in a minute', false],
+    ] as const) {
+      server.refuses = () => ({ status: 429, body: {}, headers: { 'Retry-After': named } });
+      const { error } = await ask(ai);
+      const said = /^Cloud Example wants a pause\. Try again (.*)\.$/.exec(error!.message)?.[1];
+      expect(said, named).toEqual(typeof words === 'string' ? words : expect.stringMatching(words));
+      // The rest of the app counts with this one.
+      expect(error!.resetsAtMs !== undefined, named).toBe(hasTime);
+    }
+  });
+
   it('for want of credit is asked once more with the shorter answer that the service names', async () => {
     const ai = link('company');
     const affords = (tokens: number) => ({ status: 402, body: { error: { message: `You requested up to 8000 tokens, but can only afford ${tokens}.` } } });

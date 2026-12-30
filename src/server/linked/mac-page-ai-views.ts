@@ -13,6 +13,7 @@ import { agentMark, chevron, type Html, type Sheet } from '../connections/mac-pa
 import { act, back, field, linkRow, noteBox, tick, type Note, type Typed } from '../connections/mac-page-views.js';
 import { ADDRESS_BUTTONS, KNOWN_AIS, OTHER_ADDRESS, knownAi, type KnownAi } from './known-ais.js';
 import type { FoundHere, ModelList } from './lists.js';
+import type { LinkedPrice } from './types.js';
 
 /* What the page on the Mac shows about linked AIs. Every link and form begins with `base`, the random part of the address. */
 
@@ -308,8 +309,34 @@ ${elsewhere ? html`<p><a href="${elsewhere}">${name} runs on another computer</a
 
 // --- What it costs ---
 
-export function priceSheet(o: { name: string; action: string; back: Html; models: Record<QualityTier, string>; typed: Typed; note: Note | null }): Sheet {
-  const { name, action, back: backLink, models, typed, note } = o;
+/** Whether an answer can cost anything, as far as the app knows. */
+export const canCost = ({ price }: Pick<LinkedView, 'price'>): boolean => price === 'unknown' || (price !== null && price.fast + price.deep > 0);
+
+/** Never in contradiction to `costWords`, which stand on the same page. */
+function spendWords({ price }: Pick<LinkedView, 'price'>, limits: string): string {
+  if (!canCost({ price })) return 'Its price is 0, so no spending limit stops it.';
+  const isFreeInPart = typeof price === 'object' && price !== null && (price.fast === 0 || price.deep === 0);
+  return `${isFreeInPart ? 'Some answers cost' : 'Each answer costs'} money, ${limits}.`;
+}
+
+const ZERO_FROM: Partial<Record<LinkedPrice['from'], string>> = {
+  list: 'This 0 comes from the service itself',
+  owner: 'You entered this 0 for the old address',
+};
+
+export interface PriceForm {
+  name: string;
+  action: string;
+  back: Html;
+  models: Record<QualityTier, string>;
+  typed: Typed;
+  /** Who said the 0 that stands in the fields, while nobody confirmed it. */
+  zeroFrom?: LinkedPrice['from'];
+  note: Note | null;
+}
+
+export function priceSheet(o: PriceForm): Sheet {
+  const { name, action, back: backLink, models, typed, zeroFrom, note } = o;
   const pair = (quality: QualityTier, model: string): Html => html`<fieldset class="part"><legend>${model}</legend><div class="pair">
   ${field({ name: `${quality}In`, label: 'Input, in dollars', value: typed[`${quality}In`], placeholder: '0.50' })}
   ${field({ name: `${quality}Out`, label: 'Output, in dollars', value: typed[`${quality}Out`], placeholder: '1.50' })}</div></fieldset>`;
@@ -318,6 +345,7 @@ export function priceSheet(o: { name: string; action: string; back: Html; models
     body: html`${backLink}
 <div class="head"><h1>What does it cost?</h1><p>With the price the app can show what an answer costs, and stop at your limits in time.</p></div>
 ${noteBox(note)}
+${zeroFrom ? html`<p class="note look">${ZERO_FROM[zeroFrom]}, and no spending limit can stop answers that cost 0.</p>` : ''}
 <form class="form" method="post" action="${action}">
   <p class="quiet">The company has a page about prices. It names one for input and one for output, each for a million tokens. Enter 0 if it is free.</p>
   ${pair('fast', models.fast)}${models.deep === models.fast ? '' : pair('deep', models.deep)}
@@ -328,12 +356,12 @@ ${noteBox(note)}
 }
 
 /** Before another model takes the place of the one that answers now. */
-export function changeSheet(o: { name: string; action: string; back: Html; models: Record<QualityTier, string>; isCompany: boolean }): Sheet {
-  const { name, action, back: backLink, models, isCompany } = o;
+export function changeSheet(o: { name: string; action: string; back: Html; models: Record<QualityTier, string>; address: string | null; canCost: boolean }): Sheet {
+  const { name, action, back: backLink, models, address } = o;
   return {
     title: `Change ${name}`,
     body: html`${backLink}
-<div class="head"><h1>Change ${name}?</h1><p>From now on ${models.fast} answers${models.deep === models.fast ? '' : `, and ${models.deep} with Deep`}. The app first asks one short question to see that it works.${isCompany ? ' This can cost a few cents at most.' : ''}</p></div>
+<div class="head"><h1>Change ${name}?</h1><p>From now on ${models.fast} answers${models.deep === models.fast ? '' : `, and ${models.deep} with Deep`}${address ? html`, at <strong>${address}</strong>` : ''}. The app first asks one short question to see that it works.${o.canCost ? ' This can cost a few cents at most.' : ''}</p></div>
 <div class="btns wide">${act(action, 'Test it and keep it', 'main')}</div>`,
   };
 }
@@ -363,7 +391,7 @@ export function nameSheet(o: NameForm): Sheet {
   const { action, back: backLink, view, isNew, now, limits, isUnsure, tokens, isOnlyOne, note } = o;
   const isCompany = view.place === 'company';
   const chosen = now.byItself === undefined ? undefined : now.byItself ? 'app' : 'me';
-  const may = html`${isCompany ? `Each answer costs money, ${limits}.` : 'Also in scheduled tasks that “Whoever has room” does.'}${isOnlyOne ? ' It is your only AI. Without this you choose it each time.' : ''}`;
+  const may = html`${isCompany ? spendWords(o, limits) : 'Also in scheduled tasks that “Whoever has room” does.'}${isOnlyOne ? ' It is your only AI. Without this you choose it each time.' : ''}`;
   return {
     title: isNew ? 'Its name' : `Name of ${now.name}`,
     body: html`${backLink}
@@ -378,7 +406,7 @@ ${noteBox(note)}
   ${tokens >= LEAD_CONTEXT ? tick('mayLead', 'It may divide the work in a team', now.mayLead, 'Good for large models, from about 14 billion parameters.', true) : ''}
   ${isCompany ? html`<p class="quiet">${costWords({ price: o.price })}.</p>` : ''}
   ${isCompany && o.isUnlimited ? html`<p class="note look">There is no spending limit for a day. Set MAX_DAILY_COST_USD in the file .env, for example to 10.</p>` : ''}
-  ${isNew ? html`<p class="quiet">The app now asks one short question to see that it works.${isCompany ? ' This can cost a few cents at most.' : ''}</p>` : ''}
+  ${isNew ? html`<p class="quiet">The app now asks one short question to see that it works.${isCompany && canCost(o) ? ' This can cost a few cents at most.' : ''}</p>` : ''}
   <div class="btns"><button class="btn main">${isNew ? 'Link it' : 'Save'}</button></div>
 </form>`,
   };

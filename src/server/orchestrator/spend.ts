@@ -1,3 +1,4 @@
+import { getUtcDayString, type Repository } from '../db/repo.js';
 import { isBuiltIn, type AdapterEvent, type BuiltInId, type ProviderId, type TokenUsage } from '../../shared/types.js';
 
 /**
@@ -66,5 +67,43 @@ export class TurnBill {
   get paidUsd(): number | null {
     if (this.model === null) return this.earlierUsd;
     return (this.earlierUsd ?? 0) + apiCostUsd(this.provider, this.model, this.usage);
+  }
+}
+
+/** So often the cost of an answer that is being written is counted, in milliseconds. */
+const COUNT_EVERY_MS = 10_000;
+
+/**
+ * Counts what a linked company costs already while it writes, because after a crash nobody would. `close` corrects it by
+ * what the whole answer costs. All of it belongs to the day on which it began to cost something.
+ */
+export class SpendSoFar {
+  private countedUsd = 0;
+  private countedAt = -Infinity;
+  private day = '';
+
+  constructor(private readonly repo: Pick<Repository, 'addSpend' | 'takeBackSpend' | 'db'>) {}
+
+  /** `paidUsd`: all of it up to now, and not only what is new. */
+  add(paidUsd: number | null): void {
+    if (Date.now() - this.countedAt < COUNT_EVERY_MS || this.repo.db.isClosed) return;
+    this.countedAt = Date.now();
+    try {
+      this.count(paidUsd ?? 0);
+    } catch {
+      // It must not cost the answer. The next time counts this as well.
+    }
+  }
+
+  close(paidUsd: number | null): void {
+    this.count(paidUsd ?? 0);
+  }
+
+  private count(allUsd: number): void {
+    if (!Number.isFinite(allUsd) || allUsd < 0 || allUsd === this.countedUsd) return;
+    this.day ||= getUtcDayString();
+    if (allUsd > this.countedUsd) this.repo.addSpend(allUsd - this.countedUsd, this.day);
+    else this.repo.takeBackSpend(this.countedUsd - allUsd, this.day);
+    this.countedUsd = allUsd;
   }
 }

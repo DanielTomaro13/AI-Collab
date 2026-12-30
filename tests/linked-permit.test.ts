@@ -96,6 +96,7 @@ describe('a key', () => {
   it('is taken out of a text in every form, unless it is a word such as `none`', () => {
     const key = COMPANY.key!;
     const forms = [key, encodeURIComponent(key), JSON.stringify(key).slice(1, -1), Buffer.from(key).toString('base64'), key.toUpperCase()];
+    forms.push([...key].join('\u200b'), [...key].map((letter) => `&#${letter.charCodeAt(0)};`).join(''));
     for (const form of forms) {
       const text = scrubKey(COMPANY, `Wrong key ${form}, try again`);
       expect(text, form).toMatch(/^Wrong key \[REDACTED\]=*, try again$/);
