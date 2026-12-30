@@ -305,6 +305,8 @@ test.describe('what came, and what did not', () => {
     await expect(page.getByText('NOTHING NEW', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Different next time…' })).toBeVisible();
     const row = headings(page).last().getByRole('button');
+    const left = (heading: Locator) => heading.locator('svg').first().evaluate((icon) => icon.getBoundingClientRect().left);
+    expect(await left(headings(page).last())).toBe(await left(headings(page).first()));
     await expectFits(page, headings(page).last());
     await row.click();
     await expect(row).toHaveAttribute('aria-expanded', 'true');
