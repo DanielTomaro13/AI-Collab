@@ -69,6 +69,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 6px;
 }
 
 .when-row .field-group {
@@ -78,7 +79,7 @@
 .day-row {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
+  gap: 2px;
 }
 
 .day-row .pill-btn {
@@ -112,6 +113,18 @@
 .task-list-head .btn-ghost {
   padding: 0 8px;
   color: var(--accent-ink);
+}
+
+.zone-hint .btn-ghost {
+  margin-left: -8px;
+}
+
+.task-list-head .btn-ghost {
+  margin-left: auto;
+}
+
+.news-card ul {
+  gap: 4px;
 }
 
 .schedule-box {
@@ -167,6 +180,10 @@
   flex-direction: column;
   gap: 4px;
   margin-bottom: 8px;
+}
+
+.task-list h4 {
+  margin: 12px 0 0;
 }
 
 .task-list-head {
@@ -297,6 +314,12 @@
   text-align: left;
 }
 
+.news-card h2.field-label {
+  font-size: calc(14 * var(--px));
+  font-weight: 650;
+  letter-spacing: normal;
+}
+
 .news-card-head,
 .news-row {
   display: flex;
@@ -319,6 +342,7 @@
 
 .news-row .btn-secondary {
   flex-shrink: 0;
+  min-width: 68px;
 }
 
 @media (min-width: 900px) {

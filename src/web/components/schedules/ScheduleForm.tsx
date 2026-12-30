@@ -5,7 +5,7 @@ import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
 import { ApiClientError, generateIdempotencyKey } from '../../lib/api.js';
 import { schedulesApi, type DoNow } from '../../lib/api-schedules.js';
 import { AGENT_META, joinNames, listAvailableAgents } from '../../lib/format.js';
-import { canAnyone, ceilingOf, draftProblem, MAX_TITLE, missingNeed, newTask, paidAgents } from '../../lib/schedule-draft.js';
+import { canAnyone, ceilingOf, draftProblem, MAX_TITLE, missingNeed, newTask, paidAgents, whenProblem } from '../../lib/schedule-draft.js';
 import { sayFirst, sayState, sayWhatWillHappen, usefulChoices, zoneHere } from '../../lib/schedule-words.js';
 import { wordsOf } from '../../lib/use-task-acts.js';
 import { AgentMark } from '../AgentMark.js';
@@ -76,6 +76,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const missing = missingNeed(draft) ?? (access ? null : 'Waiting for your Mac…');
   const nobodySearches = access !== null && !canAnyone('web', draft, access, paid);
   const wrong = draftProblem(draft);
+  const neverComes = whenProblem(draft.rule, draft.zone);
 
   const save = async (on: boolean): Promise<ScheduleView | null> => {
     const title = draft.title.trim();
@@ -291,7 +292,9 @@ export function ScheduleForm(props: ScheduleFormProps) {
 
         <section className="schedule-box" aria-label="What will happen">
           <h3 className="field-label">What will happen</h3>
-          {wrong?.field === 'when' ? <p>{wrong.words}</p> : sayWhatWillHappen(draft, access).map((line) => <p key={line}>{line}</p>)}
+          {(neverComes ? [neverComes] : sayWhatWillHappen(draft, access)).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
         </section>
 
         {saved && <TaskHistory view={saved} onOpen={onOpenThread} />}
