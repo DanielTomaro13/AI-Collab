@@ -20,10 +20,11 @@ const list = (value: unknown): Json[] => (Array.isArray(value) ? (value as Json[
 
 /**
  * Speaks enough of the protocols of Claude, Grok and Codex to play the model for the real programs,
- * on this computer only. With a script it asks for one tool call and keeps what came back.
+ * on this computer only. With a script it asks for those tool calls, all at once, and keeps what
+ * came back. Grok up to version 1 uses chat completions, and since version 2 responses, as Codex does.
  */
 export async function startStandInModels() {
-  let script: ScriptedCall | null = null;
+  let script: ScriptedCall[] = [];
   let answer = 'Finished.';
   let told: string[] = [];
   let results: string[] = [];
@@ -54,24 +55,29 @@ export async function startStandInModels() {
         res.end(end);
       };
       const id = `call_${(count += 1)}`;
+      /** Its place in the script, because programs may hand the results back in another order. */
+      const place = (callId: unknown): number => Number(text(callId).split('_').at(-1));
       const names = list(body.tools).map((tool) => text(((tool.function as Json | undefined) ?? tool).name ?? tool.type));
-      /** The call to make now, or null once its result is back. */
-      const next = (back: unknown[]): ScriptedCall | null => {
+      /** The calls to make now, or none once their results are back. */
+      const next = (back: Array<{ id: unknown; value: unknown }>): Array<ScriptedCall & { id: string }> => {
         told.push(textsIn(body).join('\n'));
-        if (names.length > 0 || script) offered = names;
-        if (back.length > 0) results = back.map(text);
-        return script && back.length === 0 ? script : null;
+        // Grok asks for a title of the conversation on the side.
+        if (names.includes('session_title')) return [];
+        if (names.length > 0 || script.length > 0) offered = names;
+        if (back.length > 0) results = back.sort((a, b) => place(a.id) - place(b.id)).map(({ value }) => text(value));
+        return back.length === 0 ? script.map((call, i) => ({ ...call, id: `${id}_${i}` })) : [];
       };
 
       if (url.includes('/v1/messages') && !url.includes('count_tokens')) {
         const back = list(body.messages).flatMap((m) => list(m.content)).filter((part) => part.type === 'tool_result');
-        const call = next(back.map((part) => part.content));
-        const block = call
-          ? { type: 'tool_use', id, name: call.name, input: {} }
-          : { type: 'text', text: '' };
-        const deltas = call
-          ? [{ type: 'input_json_delta', partial_json: JSON.stringify(call.args) }]
-          : pieces(answer).map((piece) => ({ type: 'text_delta', text: piece }));
+        const calls = next(back.map((part) => ({ id: part.tool_use_id, value: part.content })));
+        const blocks =
+          calls.length > 0
+            ? calls.map((call) => ({
+                block: { type: 'tool_use', id: call.id, name: call.name, input: {} },
+                deltas: [{ type: 'input_json_delta', partial_json: JSON.stringify(call.args) }],
+              }))
+            : [{ block: { type: 'text', text: '' }, deltas: pieces(answer).map((piece) => ({ type: 'text_delta', text: piece })) }];
         const message = { id: `msg_${count}`, type: 'message', role: 'assistant', model: body.model, stop_sequence: null };
         if (!body.stream) {
           json(200, { ...message, content: [{ type: 'text', text: answer }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 3 } });
@@ -79,40 +85,55 @@ export async function startStandInModels() {
         }
         events([
           { type: 'message_start', message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 0 } } },
-          { type: 'content_block_start', index: 0, content_block: block },
-          ...deltas.map((delta) => ({ type: 'content_block_delta', index: 0, delta })),
-          { type: 'content_block_stop', index: 0 },
-          { type: 'message_delta', delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
+          ...blocks.flatMap(({ block, deltas }, index) => [
+            { type: 'content_block_start', index, content_block: block },
+            ...deltas.map((delta) => ({ type: 'content_block_delta', index, delta })),
+            { type: 'content_block_stop', index },
+          ]),
+          { type: 'message_delta', delta: { stop_reason: calls.length > 0 ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
           { type: 'message_stop' },
         ]);
       } else if (url.includes('/chat/completions')) {
-        const call = next(list(body.messages).filter((m) => m.role === 'tool').map((m) => m.content));
+        const calls = next(list(body.messages).filter((m) => m.role === 'tool').map((m) => ({ id: m.tool_call_id, value: m.content })));
         const chunk = (delta: Json, finish: string | null) => ({
           id: 'c1', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }],
         });
-        const toolCall = call && { index: 0, id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } };
+        const toolCalls = calls.map((call, index) => ({
+          index, id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) },
+        }));
         events(
           [
-            ...(toolCall
-              ? [chunk({ role: 'assistant', tool_calls: [toolCall] }, null)]
+            ...(toolCalls.length > 0
+              ? [chunk({ role: 'assistant', tool_calls: toolCalls }, null)]
               : pieces(answer).map((content) => chunk({ role: 'assistant', content }, null))),
-            { ...chunk({}, toolCall ? 'tool_calls' : 'stop'), usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } },
+            { ...chunk({}, toolCalls.length > 0 ? 'tool_calls' : 'stop'), usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } },
           ],
           'data: [DONE]\n\n',
         );
       } else if (url.includes('/responses')) {
-        const call = next(list(body.input).filter((i) => /_output$/.test(text(i.type))).map((i) => i.output));
-        const item = call
-          ? typeof call.args === 'string'
-            ? { type: 'custom_tool_call', call_id: id, name: call.name, input: call.args }
-            : { type: 'function_call', call_id: id, name: call.name, arguments: JSON.stringify(call.args) }
-          : { type: 'message', id: `msg_${count}`, role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: answer }] };
+        const calls = next(list(body.input).filter((i) => /_output$/.test(text(i.type))).map((i) => ({ id: i.call_id, value: i.output })));
+        const items: Json[] =
+          calls.length > 0
+            ? calls.map((call) =>
+                typeof call.args === 'string'
+                  ? { type: 'custom_tool_call', call_id: call.id, name: call.name, input: call.args }
+                  : { type: 'function_call', id: `fc_${call.id}`, call_id: call.id, name: call.name, arguments: JSON.stringify(call.args), status: 'completed' },
+              )
+            : [{ type: 'message', id: `msg_${count}`, role: 'assistant', status: 'completed', phase: 'final_answer', content: [{ type: 'output_text', text: answer, annotations: [] }] }];
         const usage = { input_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens: 3, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 8 };
-        events([
-          { type: 'response.created', response: { id: 'resp_1' } },
-          { type: 'response.output_item.done', item },
-          { type: 'response.completed', response: { id: 'resp_1', usage } },
-        ]);
+        const response = { id: `resp_${count}`, object: 'response', created_at: 1, model: body.model };
+        const all: Json[] = [
+          { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
+          ...items.flatMap((item, output_index) => [
+            { type: 'response.output_item.added', output_index, item: item.type === 'message' ? { ...item, status: 'in_progress', content: [] } : item },
+            ...(item.type === 'message'
+              ? pieces(answer).map((delta) => ({ type: 'response.output_text.delta', item_id: item.id, output_index, content_index: 0, delta }))
+              : []),
+            { type: 'response.output_item.done', output_index, item },
+          ]),
+          { type: 'response.completed', response: { ...response, status: 'completed', output: items, usage } },
+        ];
+        events(all.map((event, sequence_number) => ({ ...event, sequence_number })));
       } else if (url.includes('/models') && url.includes('/v1/')) {
         json(200, { object: 'list', data: ['grok-4.5', 'grok-4.6'].map((model) => ({ id: model, object: 'model' })) });
       } else {
@@ -124,9 +145,9 @@ export async function startStandInModels() {
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    /** From now on: the tool call that comes first, and the answer after it. */
-    play(call: ScriptedCall | null, says = 'Finished.') {
-      script = call;
+    /** From now on: the tool calls that come first, and the answer after them. */
+    play(calls: ScriptedCall | ScriptedCall[] | null, says = 'Finished.') {
+      script = calls === null ? [] : [calls].flat();
       answer = says;
       told = [];
       results = [];
@@ -140,7 +161,7 @@ export async function startStandInModels() {
     get told() {
       return told.join('\n');
     },
-    /** What the program told the model about the tool call. */
+    /** What the program told the model about each tool call. */
     get results() {
       return results;
     },

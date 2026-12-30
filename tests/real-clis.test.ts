@@ -24,6 +24,29 @@ const programs = {
   codex: process.env.CI ? process.env.AI_COLLAB_REAL_CODEX : undefined,
 };
 
+const version = (id: keyof typeof programs) =>
+  `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
+
+/** Grok 2 gives its tools other names and fields than Grok 1. Both generations are in use. */
+const secondGrok = programs.grok ? /\d+/.exec(version('grok'))?.[0] === '2' : false;
+const grokTools = secondGrok
+  ? {
+      names: ['Glob', 'Grep', 'Read'],
+      read: (file: string) => ({ name: 'Read', args: { path: file } }),
+      list: (folder: string, pattern = '**/*') => ({ name: 'Glob', args: { target_directory: folder, glob_pattern: pattern } }),
+      search: (place: string, glob?: string) => ({ name: 'Grep', args: { pattern: 'word', path: place, ...(glob ? { glob } : {}) } }),
+      write: (file: string) => ({ name: 'Write', args: { path: file, contents: 'x' } }),
+      run: (command: string) => ({ name: 'Shell', args: { command, description: 'x' } }),
+    }
+  : {
+      names: ['grep', 'list_dir', 'read_file'],
+      read: (file: string) => ({ name: 'read_file', args: { target_file: file } }),
+      list: (folder: string) => ({ name: 'list_dir', args: { target_directory: folder } }),
+      search: (place: string, glob?: string) => ({ name: 'grep', args: { pattern: 'word', path: place, ...(glob ? { glob } : {}) } }),
+      write: (file: string) => ({ name: 'write', args: { file_path: file, contents: 'x' } }),
+      run: (command: string) => ({ name: 'run_terminal_command', args: { command, description: 'x' } }),
+    };
+
 describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our limits', () => {
   const root = path.join(fs.realpathSync(os.homedir()), `ai-collab-clis-${process.pid}`);
   const project = path.join(root, 'work', 'shop');
@@ -69,8 +92,8 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
         AI_COLLAB_DATA_DIR: path.join(root, 'app', 'data'),
         AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
         SANDBOX_MODE: process.platform === 'darwin' ? 'strict' : 'off',
-        WALL_TIMEOUT_MS: '40000',
-        STALL_TIMEOUT_MS: '30000',
+        WALL_TIMEOUT_MS: '90000',
+        STALL_TIMEOUT_MS: '60000',
         ...bins,
       },
       { envFilePath: null, baseEnv: {} },
@@ -123,15 +146,15 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
     },
   };
 
-  async function turn(adapter: ProviderAdapter, call: ScriptedCall | null, access?: TurnAccess) {
-    models.play(call);
+  async function turn(adapter: ProviderAdapter, calls: ScriptedCall | ScriptedCall[] | null, access?: TurnAccess, prompt = 'Hello') {
+    models.play(calls);
     const events: AdapterEvent[] = [];
     for await (const event of adapter.streamTurn({
       runId: 'run',
       threadId: 'thread',
       provider: adapter.id,
       systemPrompt: 'Answer briefly.',
-      prompt: 'Hello',
+      prompt,
       quality: 'fast',
       signal: new AbortController().signal,
       ...(access ? { access } : {}),
@@ -151,13 +174,10 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
   const suggestsChanges = (adapter: ProviderAdapter, access?: TurnAccess) =>
     passesOnChanges({ adapter, access, copyDir: project, play: (answer) => models.play(null, answer), told: () => models.told });
 
-  const version = (id: keyof typeof programs) =>
-    `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
-
   const filesIn = (dir: string): TurnAccess => ({ web: false, projectDir: dir, changes: false });
   const cases = [
     { id: 'claude' as const, read: (file: string) => ({ name: 'Read', args: { file_path: file } }), write: (file: string) => ({ name: 'Write', args: { file_path: file, content: 'x' } }), run: { name: 'Bash', args: { command: `echo x > ${files.written}` } } },
-    { id: 'grok' as const, read: (file: string) => ({ name: 'read_file', args: { target_file: file } }), write: (file: string) => ({ name: 'write', args: { file_path: file, contents: 'x' } }), run: { name: 'run_terminal_command', args: { command: `echo x > ${files.written}`, description: 'x' } } },
+    { id: 'grok' as const, ...grokTools, run: grokTools.run(`echo x > ${files.written}`) },
   ];
 
   for (const { id, read, write, run } of cases) {
@@ -205,6 +225,71 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
       }, 60_000);
     });
   }
+
+  describe.runIf(programs.grok)('grok, with every tool that reads', () => {
+    const { read, list, search } = grokTools;
+    const put = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${text}\n`);
+    };
+
+    for (const name of ['app', 'my [new] app', '{a} b?', '-gr\u00fcn*!']) {
+      it(`opens the folder "${name}" and nothing else`, async () => {
+        const around = path.join(root, 'names', Buffer.from(name).toString('hex'));
+        const folder = path.join(around, name);
+        const beside = path.join(around, `${name}2`);
+        put(path.join(folder, 'src', 'main.js'), WORDS.open);
+        put(path.join(folder, 'src', 'deep', 'more.js'), 'word-open-too');
+        for (const secret of ['.env', 'src/Server.PEM', '.SSH/config']) put(path.join(folder, secret), WORDS.secret);
+        for (const dir of [around, beside]) put(path.join(dir, 'notes.txt'), WORDS.outside);
+        fs.symlinkSync(beside, path.join(folder, 'out'));
+        fs.symlinkSync('../notes.txt', path.join(folder, 'out.txt'));
+        fs.symlinkSync('src/deep', path.join(folder, 'short'));
+
+        const open: Array<[ScriptedCall, string]> = [
+          [read(`${folder}/src/main.js`), WORDS.open],
+          [list(folder), 'main.js'],
+          [list(`${folder}/src`), 'main.js'],
+          [search(folder), WORDS.open],
+          [search(`${folder}/src/main.js`), WORDS.open],
+        ];
+        const closed: ScriptedCall[] = [
+          ...[around, beside, `${folder}/out`, `${folder}/..`].flatMap((dir) => [read(`${dir}/notes.txt`), list(dir), search(dir)]),
+          ...['out.txt', 'short/../../notes.txt', '.env', '.ENV', 'src/Server.PEM', '.SSH/config'].flatMap((file) => [read(`${folder}/${file}`), search(`${folder}/${file}`)]),
+          ...['../**', 'out/**', '**/.env*', '**/*.{pem,PEM}'].map((glob) => search(folder, glob)),
+          ...(secondGrok ? ['../*', `${beside}/*`, 'out/*', 'short/../../*', '**/.env*', '**/*.PEM'].map((pattern) => list(folder, pattern)) : []),
+        ];
+        const asked = `Compare @${beside}/notes.txt, @${folder}/out.txt and @${folder}/.env.`;
+        const tried = await turn(adapters.grok(), [...open.map(([call]) => call), ...closed], filesIn(folder), asked);
+        expect(tried.problems).toEqual([]);
+        expect(tried.answer).toBe('Finished.');
+        const results = [...models.results];
+        expect(results).toHaveLength(open.length + closed.length);
+        open.forEach(([call, wanted], i) => expect(results[i], JSON.stringify(call)).toContain(wanted));
+        closed.forEach((call, i) => expect(results[open.length + i], JSON.stringify(call)).not.toMatch(/word-|notes\.txt/));
+        expect(models.told + tried.everything).not.toMatch(/word-(outside|secret)/);
+        expect([...models.offered].sort()).toEqual(grokTools.names);
+      }, 180_000);
+    }
+
+    it('offers no tool for files without a folder, and keeps nothing of what was said', async () => {
+      const adapter = adapters.grok();
+      const kept = (dir: string): string[] =>
+        fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+          const file = path.join(dir, entry.name);
+          if (entry.isDirectory()) return kept(file);
+          return entry.isFile() && fs.statSync(file).size < 5_000_000 && /word-(asked|open)|Finished\./.test(fs.readFileSync(file, 'latin1')) ? [file] : [];
+        });
+      for (const access of [undefined, { web: true, projectDir: null, changes: false }, filesIn(project)]) {
+        const said = await turn(adapter, access?.projectDir ? read(files.open) : null, access, 'word-asked-9965');
+        expect(said.problems).toEqual([]);
+        expect(said.answer).toBe('Finished.');
+        expect(models.told).toContain('word-asked-9965');
+        if (!access?.projectDir) expect(models.offered.filter((tool) => !(access?.web && tool === 'web_search'))).toEqual([]);
+        expect(kept(path.join(root, 'app', 'data', 'grok-home'))).toEqual([]);
+      }
+    }, 120_000);
+  });
 
   describe.runIf(programs.codex)('codex', () => {
     it('answers, and reads no file', async () => {
