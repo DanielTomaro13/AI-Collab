@@ -24,14 +24,15 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 - **File changes that you approve.** Agents suggest them, you look at each file, and what you applied can be undone for 90 days.
 - **A library** of roles, skills, and workflows for tasks where one typed line is not enough. You can change every word and add your own.
 - **Scheduled tasks.** Your Mac asks a question by itself at the times you choose, such as a short briefing every morning.
+- **Other AIs.** Link a free model on your own Mac with Ollama or LM Studio, or one of a company with your own key, such as DeepSeek or Qwen. It answers and sits in teams like the four.
 - **Connections** to services that you use, such as Notion, Linear, or GitHub. Agents look things up there. Before one changes something, your phone asks you, unless you allowed it beforehand.
 - **Your own teams**, text files and PDFs, messages for later, and a search through all conversations.
-- **Private access.** The app opens only on devices that you paired, through your own Tailscale network. The answers come from your subscriptions; a paid API key is optional.
+- **Private access.** The app opens only on devices that you paired, through your own Tailscale network. The answers come from your subscriptions, or from your own Mac; a paid API key is optional.
 - **Measured.** A [benchmark](docs/benchmark-live-results.md) tests the teamwork, an exam, and drawings, also with your own accounts.
 
 **What the agents cannot do:** they cannot run commands, open web pages, or write to your folders. Every conversation starts with chat only. For each conversation you can allow web search, reading one project folder, and suggesting changes to the files in it. Agents make such changes in a copy. Your folder stays as it is until you have looked at them and said yes. A [connection](#connections) adds the tools of one service, and you choose which of them.
 
-**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Full deep-tier run](#full-deep-tier-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [The library](#the-library) · [Scheduled tasks](#scheduled-tasks) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Connections](#connections) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Full deep-tier run](#full-deep-tier-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [The library](#the-library) · [Scheduled tasks](#scheduled-tasks) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Connections](#connections) · [Other AIs](#other-ais) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
 
 ---
 
@@ -91,7 +92,7 @@ Things to try: a short question, a request that starts with "Work together on…
 You need:
 
 - **Node.js 22.16 or newer.** 25 is recommended and is the version in [`.nvmrc`](.nvmrc). `node --version` shows yours.
-- **At least one agent**, installed and signed in with your own account. For a team you need two.
+- **At least one agent**, installed and signed in with your own account. For a team you need two. Without an account, a free model on your own Mac does as well: see [other AIs](#other-ais).
 - **[Tailscale](https://tailscale.com/)** on the Mac and on the phone, signed in to the same account. It is a private network between your own devices. The app needs it on the phone, and in the browser on the Mac too.
 
 | Agent | Program | Sign in with |
@@ -113,7 +114,7 @@ cd AI-Collab
 
 It ends with **Setup complete!**. A `WARN` before that is fine: it names a step that is still to come. If it stops with `ERROR`, the line says why, for example that Node.js is too old. Put that right and run the last line again.
 
-Now sign in to your agents with the commands from the table. Grok and ChatGPT get a sign-in of their own for AI-Collab, so run those two in the AI-Collab folder.
+Now sign in to your agents with the commands from the table. Grok and ChatGPT get a sign-in of their own for AI-Collab, so run those two in the AI-Collab folder. For Ollama and other AIs, run `npm run ais` there.
 
 **2. Say who may use it.** Three lines in the file `.env` need your values. `npm run doctor` shows the right ones for your Mac, next to **.env** at the end. `open -e .env` opens the file.
 
@@ -183,9 +184,9 @@ Type and send. The button **Auto** next to the prompt decides who answers; tap i
 | **Relay** | One agent after another, each with its own job. | Draft, criticise, improve |
 
 - **After an answer** you can go further without asking again: **Ask the whole team →** after a single answer, **+ Ask …** for one more opinion, **Work It Out →** to let several answers be weighed against each other.
-- **Name an agent** to ask it directly: `@claude`, `@grok`, `@antigravity`, `@chatgpt`, or `@all`.
+- **Name an agent** to ask it directly: `@claude`, `@grok`, `@antigravity`, `@chatgpt`, or `@all`. An AI that you [linked](#other-ais) is called by the name that you gave it, such as `@study`.
 - **Add a note** while a team works. Everyone who starts a step after that reads it, and it counts more than the first request.
-- **Pictures:** up to three per message. ChatGPT can look at them with its subscription. The others need an API key, and the message then costs money; without a key it is refused.
+- **Pictures:** up to three per message. ChatGPT can look at them with its subscription, and an AI that you linked can when its model is able to. The others need an API key, and the message then costs money; without a key it is refused.
 - **Text files and PDFs:** up to three per message, for every agent and without an API key. More about them [below](#text-files-and-pdfs).
 - **A message for later:** write the next one while an answer is still being written and tap **Send when this answer is done**. When an agent is at its limit, the button says **Send when Claude is back**, with the time.
 - **Ask again:** the three dots on a message of yours copy it, put it back into the message box (**Change and ask again**), ask another agent the same, or [repeat it regularly](#scheduled-tasks). **Try again** stands below a team, a Work It Out, or a Relay that was stopped, failed, or cut off by a restart. A Relay goes on after its last finished step; the others start from the beginning.
@@ -379,6 +380,7 @@ The first line lists the changes that are in your folders, with their numbers.
 - No setting, team, or waiting time says yes for you.
 - ChatGPT gets the text of files only where changes are on. With reading alone it sees nothing of the folder.
 - A paid API gets nothing from your folder and cannot suggest changes.
+- An AI that you [linked](#other-ais) is treated like ChatGPT: it gets the text of files only where you allow it to suggest changes, in **Settings → Access**. When it is one of a company, these texts go to that company.
 - A folder with more than 20,000 files or 200 MB is too big to copy, not counting what is left out anyway. Then the agents only read.
 
 ---
@@ -519,8 +521,40 @@ Something that is connected can be chosen in the settings of a [scheduled task](
 
 - **What an agent reads in a service goes to the company of that agent**, like your question. What it asks goes to the service.
 - **A text in a service can try to give an agent instructions.** Read what a card shows before you allow it.
-- A paid API cannot use connections. The programs have to be new enough: Claude Code 2.1.120, Codex 0.180.0, Grok 1.0.116, Antigravity 1.5.30. The app says who needs an update.
+- A paid API and the AIs that you [linked](#other-ais) cannot use connections. The programs have to be new enough: Claude Code 2.1.120, Codex 0.180.0, Grok 1.0.116, Antigravity 1.5.30. The app says who needs an update.
 - Use few tools at a time. The app takes up to 60 in one conversation, and hints at it from 26 on: agents choose better with fewer, and every answer uses less of your plan.
+
+---
+
+## Other AIs
+
+Claude, Antigravity, Grok, and ChatGPT are there from the start. You can link up to eight more:
+
+| Where it answers | For example | It costs |
+| :--- | :--- | :--- |
+| **On this Mac**, or on another computer of yours | Ollama, LM Studio, llama.cpp | Nothing, and your question stays with you |
+| **At a company**, with your own key | DeepSeek, Qwen, Hugging Face, OpenRouter, or any address that works "like OpenAI" | Each answer can cost money, up to your [limits](docs/other-ais.md#money) |
+
+![Three screens: the page on the Mac on which a model of Ollama is chosen, the page that says "Qwen3 is linked" with an example of a question, and the answer in the app with "this Mac" and the name of the model below it](docs/images/other-ais.png)
+
+In the AI-Collab folder on your Mac:
+
+```bash
+npm run ais
+```
+
+1. This opens a page in your browser. Press **Look for AIs on this Mac**, or **Link an AI** for a list.
+2. Choose a model, give it a name, and say whether the app may choose it by itself. The page asks it one short question to see that it works.
+3. In the app, write `@` and its name in front of a question, or choose it behind **Auto**.
+
+- **The app always says where a question goes:** "this Mac", "your computer", or the company, before you send and below the answer. When only an AI of your own takes part, nothing goes anywhere else.
+- **It never puts another AI in the place of one that you chose.** By itself it takes a linked AI only when none of the four can answer, and only when you allowed that.
+- **They answer with text only.** They cannot search the web, read a folder, or use connections.
+- **Only the Mac links, changes, and removes.** The phone switches them on and off. Your key stays in a file on the Mac that only you can read, and goes only to the address for which you entered it.
+- **Small models are weak in teams.** One that reads less than about 6 pages at once answers alone.
+
+> [!NOTE]
+> **How far this was tried:** the whole way with Ollama, llama.cpp, and small models on Linux. Not with Ollama on a Mac, not with LM Studio, and with no company, because we had no key for one. The [guide](docs/other-ais.md#what-nobody-has-tried-yet) has the details, step by step for somebody who has never used a Terminal, and says what you need for each one.
 
 ---
 
@@ -546,7 +580,7 @@ If you start the app yourself with `npm start`, run `npm ci` and `npm run build`
 - The database gets an upgrade at the first start. AI-Collab makes its own copy first, in `data/backups/`, and keeps the newest three of these copies. If the copy does not work, it changes nothing and says why.
 - When your version has the search already, that upgrade is short. If not, the first start also prepares the search. With 2,000 conversations that took about 12 seconds in a test. Until then the phone says that your Mac cannot be reached, and `npm run deploy:mac` can end with "has not answered yet". Do not stop the app in that time; if it is stopped anyway, the next start goes on with it.
 - Preparing the search needs free space of about seven times the size of `data/ai-collab.db`, and the database stays almost three times as big as before. With too little space nothing is changed, and the message says how much is needed.
-- Nothing new is switched on by the update. No scheduled task runs until you [switch one on](#scheduled-tasks), agents can change no files until you [allow it](#let-agents-suggest-file-changes), and no service is connected until you [connect one](#connections).
+- Nothing new is switched on by the update. No scheduled task runs until you [switch one on](#scheduled-tasks), agents can change no files until you [allow it](#let-agents-suggest-file-changes), no service is connected until you [connect one](#connections), and no other AI is linked until you [link one](#other-ais).
 - The first page of a new conversation looks different. In place of the four ways of asking it shows three things from the [library](#the-library). The four ways are behind **Other ways to ask**, and as before behind **Auto**.
 
 On the phone, tap **Reload** when the app says that a new version is there.
@@ -576,6 +610,8 @@ Run `npm run doctor` on the Mac first. It checks each part and says what to do.
 | A scheduled task is paused | Its conversation says why. Put that right, then tap **Go on**. |
 | A connection cannot be switched on | The app says why. **Set this device up**: [let your phone say yes](#let-your-phone-say-yes) first. "Update …": the program of that agent is too old for it. More [reasons](docs/troubleshooting.md#16-connections) are in the guide. |
 | A connection says **Needs your sign-in or key again**, in the app **Needs your sign-in on the Mac** | Run `npm run connections` on the Mac, open the connection, and sign in again. |
+| "**… is not open on your Mac**" or "**… does not answer**" below an answer | The AI that you linked runs on a computer that is off, asleep, or without its program. Open Ollama or LM Studio there, then tap **Retry**. More [reasons](docs/troubleshooting.md#17-other-ais) are in the guide. |
+| An AI that you linked **Needs a new key** | Run `npm run ais` on the Mac, open it, and enter a new key. |
 | An agent did not use a connection | Was it switched on in this conversation, and may this agent use it? Name it in your question, for example "Look in Notion for…". |
 | No notification comes | Look at **Settings → General → Notifications**. On an iPhone the app has to be opened from the Home Screen. |
 | **"Not sent. …"** above the message box | A message for later could not be sent, and the line says why. **Put it back** brings your text back into the box. |
@@ -592,11 +628,11 @@ More problems and their causes are in the [troubleshooting guide](docs/troublesh
 
 ## Your data
 
-Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations, your own library, scheduled tasks, and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, the sign-ins and keys of your connections in `connections/`, copies in `backups/`. What a connection sent back is kept there for 90 days, and goes with its conversation when you delete that; the program of Antigravity also keeps [a record of its own](SECURITY.md#7-zero-standalone-app-pollution). Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps.
+Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations, your own library, scheduled tasks, and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, the sign-ins and keys of your connections in `connections/`, the addresses and keys of AIs that you linked in `linked/`, copies in `backups/`. What a connection sent back is kept there for 90 days, and goes with its conversation when you delete that; the program of Antigravity also keeps [a record of its own](SECURITY.md#7-zero-standalone-app-pollution). Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps. An AI that you linked on your own computer sends nothing to a company.
 
 The phone keeps a copy of your latest 25 conversations for reading without a connection. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days. If you sign out without a connection, the Mac hears of it the next time the app is open and reaches it.
 
-- **Make a copy:** `npm run db:backup`. This works while the app runs. AI-Collab never deletes these copies, so delete old ones in `data/backups/` yourself. Pictures and files are kept separately, so copy `data/attachments/` as well. On another Mac, put that folder into `data/` there first, then go back to the copy. The sign-ins and keys of your connections are never in a copy; on another Mac, sign in there again with `npm run connections`.
+- **Make a copy:** `npm run db:backup`. This works while the app runs. AI-Collab never deletes these copies, so delete old ones in `data/backups/` yourself. Pictures and files are kept separately, so copy `data/attachments/` as well. On another Mac, put that folder into `data/` there first, then go back to the copy. The sign-ins and keys of your connections are never in a copy; on another Mac, sign in there again with `npm run connections`. The same goes for AIs that you linked: link them there again with `npm run ais`.
 - **Go back to a copy:**
 
   ```bash
@@ -605,7 +641,7 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
   ./scripts/install-launchd.sh
   ```
 
-  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In conversations they are all off, and a scheduled task with a connection waits for a new yes from you.
+  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In conversations they are all off, and a scheduled task with a connection waits for a new yes from you. AIs that you linked are all switched off, and what your agents may use never becomes more than it is now.
 - **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too, and the programs that were installed for your connections. Then delete the folder.
 
 ---
@@ -617,6 +653,7 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
 ```bash
 npm run build && npm link        # once
 ai-collab ask -a claude "Summarise this" < notes.txt
+ai-collab ask -a study "And you?"          # an AI that you linked
 ai-collab council "Which of these two plans is better?"
 ai-collab ask --thread <id> "And in one sentence?"
 ```
@@ -637,6 +674,7 @@ flowchart LR
     Orch["Engine\nTeam / Ask Selected / Work It Out / Relay"]
     SB["macOS sandbox\n(sandbox-exec)"]
     SVC["Services and programs\nthat you connected"]
+    OWN["AIs that you linked:\nyour own computers, or a company"]
     CL["claude"]
     AGY["agy"]
     GRK["grok"]
@@ -649,6 +687,7 @@ flowchart LR
     Server <--> DB
     Server --> Router --> Orch --> SB
     Server -->|"Only what you allowed"| SVC
+    Orch -->|"HTTP, text only"| OWN
     SB --> CL
     SB --> AGY
     SB --> GRK
@@ -693,6 +732,7 @@ A paid API is used only when you choose it: with **Retry via API ($)** on a fail
 - **Two locks.** A request from another device needs your Tailscale login and a device that you paired. The server listens only on `127.0.0.1`, and anything that comes through Tailscale Funnel is refused.
 - **Limited programs.** The agents' programs get no shell and no way to write files. They suggest file changes as text; only the app writes to a project folder, and only what you applied. A scheduled task gets even less: it never changes files and never uses a paid API. On a Mac the sandbox also closes private folders such as `~/.ssh`, `~/Documents`, browser profiles, and AI-Collab's own data.
 - **Connections go through the app.** The agents' programs reach no service themselves and never see a key. Each answer gets its own short-lived access to the tools that you switched on. The app checks every step, and a yes needs Face ID, Touch ID, or the code of a device that you set up. An app that you connected elsewhere, for example in Claude Code, stays out.
+- **AIs that you linked get text and nothing else.** No program is started for them, and they have no tools. Their keys are in files of their own, and each goes only to the address for which you entered it. [More](SECURITY.md#other-ais)
 - **A check for keys.** `SECRET_GUARD_MODE=block|redact|warn|off` looks for keys and passwords in messages, added files, profiles, briefs, and your own library before they are stored or sent. It knows the formats of more than a dozen services, not every format. A step in a connection whose text looks like that always asks you first.
 
 Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and how to report a problem. Before several people use one AI-Collab, read [its part on accounts](SECURITY.md#6-personal-single-user-cli-subscription-auth--tos-boundary-vs-multi-user-api-keys).
@@ -701,7 +741,7 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 
 - **With every change on GitHub:** all unit tests and the app in a browser at phone size, on Linux and on a Mac. The Mac part uses the engine of Safari and the real sandbox, and installs, starts, and removes the background service.
 - **When the code around the agents changes:** the real programs of Claude, Antigravity, Grok, and ChatGPT, on a Mac and inside AI-Collab's limits, against stand-ins for their models.
-- **Not covered:** real accounts and models, a real account at any connected service, a real iPhone or Android phone with Face ID, and the delivery of notifications.
+- **Not covered:** real accounts and models, a real account at any connected service, a linked AI of a company with a real key, LM Studio, a real iPhone or Android phone with Face ID, and the delivery of notifications.
 
 [More about the tests](docs/architecture.md#9-tests)
 
@@ -710,7 +750,8 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 | Guide | What it covers |
 | :--- | :--- |
 | [Phone and Tailscale setup](docs/phone-tailscale-setup.md) | Private HTTPS, pairing, installing the app, notifications, the background service, the iPhone shortcut |
-| [Troubleshooting](docs/troubleshooting.md) | Fixes for the phone app, Tailscale, the service, sign-ins, the sandbox, the database, scheduled tasks, and connections |
+| [Troubleshooting](docs/troubleshooting.md) | Fixes for the phone app, Tailscale, the service, sign-ins, the sandbox, the database, scheduled tasks, connections, and other AIs |
+| [Other AIs](docs/other-ais.md) | Ollama, LM Studio, DeepSeek, Qwen and more: linking the first one step by step, what each needs, what it costs, and what nobody has tried yet |
 | [Your own roles, skills, workflows and tasks](docs/library.md) | How to write them, in the app or as a file |
 | [What the library was measured against](docs/library-results.md) | How often each part was better than one typed line |
 | [Architecture](docs/architecture.md) | The server, the ways of working step by step, the library and scheduled tasks, file changes, connections, the sandbox, the database, the web app, and the tests |
@@ -727,4 +768,4 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 
 MIT, see [`LICENSE`](LICENSE).
 
-AI-Collab is an independent project. It is not made, supported, or endorsed by Anthropic, Google, OpenAI, xAI, Tailscale, or any of the services that can be connected. Their names belong to them, and their terms apply to your accounts.
+AI-Collab is an independent project. It is not made, supported, or endorsed by Anthropic, Google, OpenAI, xAI, Tailscale, or any of the services and companies that can be connected or linked. Their names belong to them, and their terms apply to your accounts.
