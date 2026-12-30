@@ -196,7 +196,11 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
   What it is writing at that moment stops.
 - **Remove** deletes the key and the address from your Mac. Its answers stay in your conversations, with its name. Teams and scheduled tasks go on without it. A task that only it did pauses.
 - `npm run doctor` has a line for each. It looks whether your own computers answer and still have the model. It asks no company anything.
-- **In the terminal** you can ask it too: `ai-collab ask -a study "What is a good name for a cat?"`
+- **In the terminal** you can ask it too. Type `npm run build && npm link` once in the AI-Collab folder, so that the command is there. Then:
+
+  ```bash
+  ai-collab ask -a study "What is a good name for a cat?"
+  ```
 
 Problems and what to do about them are in the [troubleshooting guide](troubleshooting.md#17-other-ais).
 
