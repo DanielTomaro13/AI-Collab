@@ -10,6 +10,7 @@ import { chatBody, loadingBody, ollamaBody, plainerForm, USUAL_FORM, type Form, 
 import { learnedFactor, PICTURE_TOKENS, tokensOf } from './fit.js';
 import type { Meter } from './money.js';
 import { problemIn, problemOf, Trouble, wordsFor, type ErrorEvent, type Problem } from './problems.js';
+import { withoutCircle, withoutMarks } from './repeats.js';
 import { AnswerReader, BrokenAnswer, STREAM_LIMITS, type Timing } from './stream.js';
 import type { LinkedAi, OpenLink } from './types.js';
 
@@ -31,6 +32,8 @@ export const LINKED_LIMITS = {
   longestPauseMs: 30_000,
   /** Between two looks whether a model is loaded by now, and whether the AI is still linked. */
   tickMs: 1_000,
+  /** A clock that rings later than this belongs to a computer that slept in between. */
+  sleptMs: 10_000,
 };
 export type LinkedLimits = typeof LINKED_LIMITS;
 
@@ -389,17 +392,27 @@ class Asking {
 
   // --- Time ---
 
+  /** The time in which this computer slept is not time in which nothing came. What did come waits to be read. */
+  private ring(clock: 'wall' | 'quiet', ms: number, then: () => void): void {
+    const { sleptMs } = this.turn.limits;
+    const due = Date.now() + ms;
+    clearTimeout(this[clock]);
+    this[clock] = setTimeout(() => {
+      if (Date.now() - due <= sleptMs) then();
+      // At a company the line is dead after a long sleep. The model on the desk goes on where it was.
+      else this.ring(clock, clock === 'quiet' && this.ai.place === 'company' ? Math.min(ms, sleptMs) : ms, then);
+    }, ms);
+  }
+
   private keepQuiet(ms: number, then: () => void): void {
-    clearTimeout(this.quiet);
-    this.quiet = setTimeout(then, ms);
+    this.ring('quiet', ms, then);
   }
 
   private watchTime(giveUp: AbortController): void {
     const { limits, stallMs, wallMs } = this.turn;
     const { name, place, settings } = this.ai;
-    clearTimeout(this.wall);
     this.firstWordAt = this.firstTextAt = null;
-    this.wall = setTimeout(() => giveUp.abort(new Stopped({ ...ranOutOfTime(name, 'wall', wallMs), retryable: false })), wallMs);
+    this.ring('wall', wallMs, () => giveUp.abort(new Stopped({ ...ranOutOfTime(name, 'wall', wallMs), retryable: false })));
     if (place === 'company') {
       this.keepQuiet(stallMs, () => giveUp.abort(new Stopped(ranOutOfTime(name, 'stall', stallMs))));
       return;
@@ -528,19 +541,23 @@ class Asking {
 
   private finish(): void {
     const { meter, needsWhole = false } = this.turn;
-    const { text, thinking, ending, counted } = this.reader;
+    const { thinking, ending, counted } = this.reader;
+    const text = withoutMarks(this.reader.text, this.texts.prompt);
     const { name, place } = this.ai;
     if (counted.input) this.learn(counted.input, place !== 'company' && !refusesItself(this.ai));
     this.turn.onTimed?.(this.timing());
-    if (text.trim() === '') throw new Stopped(this.withoutAnswer(ending!, thinking !== ''));
-    const reply = { text, stopReason: ending!, closed: true };
-    const { error, note = '' } = howReplyEnded(name, reply, needsWhole ? { jsonSchema: {} } : {}, { maxOutputTokens: 0 });
+    // Spaces without width are no answer either.
+    if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(text)) throw new Stopped(this.withoutAnswer(ending!, thinking !== ''));
+    const kept = ending === 'length' ? withoutCircle(text) : null;
+    const reply = { text: kept ?? text, stopReason: ending!, closed: true };
+    const { error, note: end = '' } = howReplyEnded(name, reply, needsWhole ? { jsonSchema: {} } : {}, { maxOutputTokens: 0 });
     if (error) throw new Stopped({ ...error, retryable: false });
+    const note = kept === null ? end : end.replace(/_.*_$/, `_From here on ${name} only repeated itself, so that is left out._`);
     if (note) this.emit({ type: 'text_delta', text: note });
     this.tellCost();
     this.emit({
       type: 'done',
-      fullText: text + note,
+      fullText: reply.text + note,
       thinking,
       durationMs: Date.now() - this.readsSince,
       ...(this.firstTextAt === null ? {} : { ttftMs: this.firstTextAt - this.readsSince }),

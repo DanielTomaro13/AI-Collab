@@ -266,6 +266,12 @@ export function joinTexts(before: string, next: string): string {
   return next.trim() ? `${before.trimEnd()}\n\n${next.trimStart()}` : before;
 }
 
+/** A small model that is asked once more often begins with all that it has said before. It is not shown twice. */
+export function joinRounds(before: string, next: string): string {
+  const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+  return words(next).startsWith(words(before)) ? next : joinTexts(before, next);
+}
+
 /** An agent may try its changes out while it thinks. They are left out there as well. */
 export function withoutBlocks(rules: string): { push: (delta: string) => string; whole: (text: string) => string } {
   const mark = /@@\w+/.exec(rules)?.[0];

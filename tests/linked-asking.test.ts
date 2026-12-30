@@ -270,6 +270,13 @@ describe('every habit of a server', () => {
     expect([error, done?.fullText, done?.thinking.length]).toEqual([undefined, ANSWER, server.thinking.length]);
   });
 
+  it.each([' \n\t', '\u200b\u2060\ufeff', '\u0000\u0007'])('that sends only signs without a shape has given no answer: %j', async (answer) => {
+    server.answer = answer;
+    for (const kind of ['ollama', 'program'] as const) {
+      expect((await ask(link(kind))).error, kind).toMatchObject({ code: 'MODEL_NO_ANSWER', message: expect.stringMatching(/ gave no answer\.$/) });
+    }
+  });
+
   it('that stops at the limit gets a note behind its answer', async () => {
     server.habit = 'reaches-limit';
     const told = await ask(link('ollama'));
@@ -277,6 +284,35 @@ describe('every habit of a server', () => {
     expect(told.text).toBe(told.done!.fullText);
     // Whoever needs the whole of it cannot use a part.
     expect((await ask(link('company'), { jsonSchema: {} })).error).toMatchObject({ code: 'MODEL_NO_ANSWER', retryable: false });
+  });
+
+  it('that writes the marks around the question as well is shown without them', async () => {
+    const ai = link('ollama');
+    const mark = (word: string) => `<current_prompt nonce="${word}">`;
+    const prompt = `${mark('c7e1ddee9eb2e38e')}\nHow is the sea?\n</current_prompt>`;
+    server.answer = `${prompt}\n\nIt is calm.`;
+    expect((await ask(ai, { prompt })).done!.fullText).toMatch(/^How is the sea\?\n+It is calm\.$/);
+    server.answer = `${mark('c7e1ddee9eb2e38e')}</current_prompt>`;
+    expect((await ask(ai, { prompt })).error).toMatchObject({ code: 'MODEL_NO_ANSWER' });
+    // Somebody writes about such marks.
+    server.answer = `Write ${mark('some-word')} and </current_prompt> around it.`;
+    expect((await ask(ai, { prompt })).done!.fullText).toBe(server.answer);
+  });
+
+  it('that writes in circles until its room is used up is shown once around', async () => {
+    const ai = link('ollama');
+    const round = '- Bring chairs.\n- Bring tables, and tell the neighbours.\n- Ask for music.\n';
+    server.answer = `First the list:\n${round.repeat(30)}- Bring cha`;
+    expect((await ask(ai)).done!.fullText).toBe(server.answer);
+    server.habit = 'reaches-limit';
+    const [{ done, text }, small] = [await ask(ai), 'A small table:\n' + '0 0 0\n'.repeat(20)];
+    expect(done!.fullText).toBe(`First the list:\n${round.trimEnd()}\n\n_From here on Study only repeated itself, so that is left out._`);
+    // Whoever watched saw all of it, and then why it is shorter.
+    expect(text).toContain('Bring cha\n\n_From here on Study');
+    server.answer = small;
+    expect((await ask(ai)).done!.fullText).toContain(small.trim());
+    server.answer = `\`\`\`\nsay:\n${'  go();\n'.repeat(200)}`;
+    expect((await ask(ai)).done!.fullText).toBe('```\nsay:\n  go();\n```\n\n_From here on Study only repeated itself, so that is left out._');
   });
 
   it('that takes its time for a header still gets the whole question once', async () => {

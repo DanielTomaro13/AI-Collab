@@ -503,6 +503,9 @@ const PLACEHOLDERS = new Set(['', 'none', 'null', 'n/a', 'na', 'undefined', '...
 const NOTED_TRUNCATION_MIN = 1000;
 const TRUNCATION_NOTE_ROOM = 40;
 
+/** An entry as the example in the prompt has it. A small model can repeat that, and then nothing was said. */
+const isLeftOut = (text: string): boolean => /^(?:[\w-]{1,20}:)?\s*(?:\.{3}|…)$/.test(text.trim());
+
 const canonical = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, '');
 
 const isPlaceholder = (value: unknown) =>
@@ -557,7 +560,7 @@ function coerceString(schema: z.ZodString, value: unknown): string | undefined {
   else if (typeof value === 'number') text = String(value);
   else if (Array.isArray(value) && value.every((v) => typeof v === 'string')) text = value.join('\n');
   else return undefined;
-  if ((schema.minLength ?? 0) > 0 && text.trim().length === 0) return undefined;
+  if (isLeftOut(text) || ((schema.minLength ?? 0) > 0 && text.trim().length === 0)) return undefined;
   return schema.maxLength === null ? text : shorten(text, schema.maxLength);
 }
 
@@ -656,7 +659,7 @@ function coerceObject(
   // A team plan none of whose subtasks can be used no longer says who does what.
   if (lostSubtasks && result.execution !== 'solo') return undefined;
   if (Object.keys(result).length === 0) return undefined;
-  if (deriveMissing) fillDerivable(schema, result, index);
+  if (deriveMissing) fillDerivable(schema, result, index, value);
   for (const [field, fieldSchema] of Object.entries(schema.shape)) {
     if (result[field] === undefined && !(fieldSchema as z.ZodType).safeParse(undefined).success) return undefined;
   }
@@ -667,7 +670,12 @@ function coerceObject(
  * Fills required fields whose value follows from the rest of the object. Fields that
  * carry a decision (`owner`, `stance`, `consensus`) are never filled in.
  */
-function fillDerivable(schema: unknown, result: Record<string, unknown>, index: number): void {
+function fillDerivable(
+  schema: unknown,
+  result: Record<string, unknown>,
+  index: number,
+  written: Record<string, unknown>,
+): void {
   if (schema === TeamPlanSubtaskSchema) {
     const source = result.title ?? result.instructions;
     if (typeof source !== 'string') return;
@@ -684,7 +692,11 @@ function fillDerivable(schema: unknown, result: Record<string, unknown>, index: 
     result.path ??= 'a file';
   } else if (schema === TeamPlanSchema) {
     const subtasks = (result.subtasks ?? []) as Array<{ title: string }>;
-    if (subtasks.length === 0) return;
+    if (subtasks.length === 0) {
+      // That one agent is enough was said all the same.
+      if (result.execution === 'solo' && isLeftOut(String(written.goal))) result.goal = 'One good answer';
+      return;
+    }
     result.execution ??= 'team';
     result.goal ??= shorten(subtasks.map((s) => s.title).join('; '), 600);
   } else if (schema === TeamReviewSchema) {

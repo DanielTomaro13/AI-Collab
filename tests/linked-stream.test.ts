@@ -63,6 +63,14 @@ describe('an answer that is complete', () => {
     expect(read(sent)).toMatchObject({ text: 'Yes.', thinking: 'Hm.', ending: 'stop' });
   });
 
+  it('loses the signs that nobody can see, and nothing behind them', () => {
+    const [sent, words] = ['The\u0000 sea\u001b[1m is\u0085\r\n\tcalm.\u007f', 'The sea[1m is\r\n\tcalm.'];
+    for (const cut of [1, 5_000]) {
+      expect(read(said({ thinking: sent }) + said({ content: sent }) + DONE, { cut })).toMatchObject({ text: words, thinking: words, shown: { text: words, thinking: words } });
+    }
+    expect(read(delta({ content: 'My key is example\u0000-key-0123456789.' }) + END, { key: 'example-key-0123456789' }).text).toBe('My key is [REDACTED].');
+  });
+
   it('says why it stopped, and passes over tools that nobody offered', () => {
     expect(['model_length', 'sensitive', 'stop'].map((one) => read(delta({}, one)).ending)).toEqual(['length', 'content_filter', 'stop']);
     // A word that means something else in JavaScript.

@@ -118,3 +118,17 @@ export function withFinishedWork(text: string, from: AnswerMaterial): string {
     .filter(Boolean)
     .join('\n\n');
 }
+
+const CONTRIBUTIONS = /^ {0,3}(?:#{1,6}\s+)?[*_]{0,3}What each agent contributed\b/im;
+
+/**
+ * The final answer of a team, whose prompt asks for the work and then for who did what. A small writer can leave out
+ * the first of the two, and then the parts stand in for it.
+ */
+export function withPartsFirst(text: string, parts: string): string {
+  const before = text.slice(0, Math.max(0, text.search(CONTRIBUTIONS)));
+  // A title by itself is no work.
+  const hasWork = !CONTRIBUTIONS.test(text) || before.replace(/^\s*(?:#.*|\*\*[^*]*\*\*:?)\s*$/gm, '').trim() !== '';
+  if (hasWork || !parts) return text;
+  return [parts, 'This time the final answer only said who did what, so the parts above are as each one wrote them.', text.trim()].join('\n\n');
+}

@@ -1,9 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tokensOf } from '../src/server/linked/fit.js';
 import { titleFromQuestion } from '../src/server/orchestrator/thread-titles.js';
 import { readRunLinked } from '../src/shared/linked.js';
 import type { ProviderId, RunMode, RunRecord } from '../src/shared/types.js';
-import { bootChanges, change } from './changes-engine.js';
+import { ask, bootChanges, change } from './changes-engine.js';
 import { bootEngine, closeAll, fenced, section, teamPlan, type Call } from './engine-harness.js';
 import { CLOUD, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
 import { bootWorkflows, planOf as planOfSteps, WRITE } from './workflow-harness.js';
@@ -105,6 +107,55 @@ describe('changes to files in a team that nobody leads', () => {
     return { t, run, cart: () => t.service.textOf(threadId, 'src/cart.js') };
   }
 
+  it('in a file that is longer than their room come after they have read as much of it as they can', async () => {
+    const long = Array.from({ length: 4_000 }, (_, i) => `export const v${i} = ${i};`).join('\n');
+    for (const first of ['asks', 'guesses']) {
+      const t = await bootChanges({ linked: [SHED], onlyLinked: true });
+      fs.writeFileSync(path.join(t.projectDir, 'src/long.js'), long);
+      t.limit(shed);
+      t.withoutTools(shed);
+      t.h.script = ({ prompt, ...call }) => {
+        const rules = { ...call, prompt, system: prompt };
+        if (t.calls.length > 1) return `Done.\n\n${change(rules, 'src/long.js', 'export const v1 = 1;', 'export const v1 = 7;')}`;
+        return first === 'asks' ? ask(rules, 'src/long.js') : change(rules, 'src/long.js', 'export let v1 = 1;', 'export const v1 = 7;');
+      };
+      const { id: threadId } = t.conversation();
+      const run = await t.start(threadId, 'parallel', { selectedAgents: [shed], content: 'Set v1 to 7, please.' });
+      expect((await t.finish(run.id)).status, first).toBe('completed');
+      const { system, prompt } = t.calls[1]!;
+      expect(prompt).toMatch(/lines 1 to \d+ of 4000 of src\/long\.js/);
+      expect(prompt).toContain('Set v1 to 7, please.');
+      expect(tokensOf(system) + tokensOf(prompt)).toBeLessThanOrEqual(8_192);
+      expect(t.service.textOf(threadId, 'src/long.js')).toContain('v1 = 7;');
+      await closeAll();
+    }
+  });
+
+  it('that did not fit are asked for once more, and words that come again are shown once', async () => {
+    for (const [again, shown] of [
+      ['I made it 1.', 'I made it 1.'],
+      ['I  made it 1.\nThe line was another one.', 'I  made it 1.\nThe line was another one.'],
+      ['Now it fits.', 'I made it 1.\n\nNow it fits.'],
+    ]) {
+      const t = await bootChanges({ linked: [STUDY], onlyLinked: true });
+      t.limit(study);
+      t.withoutTools(study);
+      t.h.script = ({ prompt, ...call }) => {
+        const rules = { ...call, prompt, system: prompt };
+        return t.calls.length === 1
+          ? `I made it 1.\n\n${change(rules, 'src/total.js', 'let total = 5;', 'let total = 1;')}`
+          : `${again}\n\n${change(rules, 'src/total.js', 'export const total = 0;', 'export const total = 1;')}`;
+      };
+      const { id: threadId } = t.conversation();
+      const run = await t.start(threadId, 'parallel', { selectedAgents: [study] });
+      expect((await t.finish(run.id)).status).toBe('completed');
+      expect(t.calls).toHaveLength(2);
+      expect(t.answers(run.id)).toMatchObject([{ status: 'completed', content: shown }]);
+      expect(t.service.textOf(threadId, 'src/total.js')).toContain('total = 1;');
+      await closeAll();
+    }
+  });
+
   it('come from one of them only, also when an answer is had again', async () => {
     const { t, run, cart } = await boot([shed, study]);
     expect(t.notices(run.id)).toEqual([
@@ -159,6 +210,100 @@ describe('Work Together with a linked AI as the lead', () => {
     ]);
     expect(t.of('subtask')).toHaveLength(2);
     expect(t.of('converge')[0]!.prompt).toContain('REVIEW_WORDS');
+  });
+
+  it('takes nothing for a plan, a question or a finding that only repeats the example', async () => {
+    const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
+    const example = (system: string) => system.slice(system.lastIndexOf('```ai-collab-'));
+    t.h.script = ({ phase, system }) => {
+      if (phase === 'plan') return `The plan:\n${example(system)}`;
+      if (phase === 'subtask') return `PART\n\n${example(system)}`;
+      return phase === 'review' ? `Fine.\n\n${example(system)}` : undefined;
+    };
+    const run = await work(t, 'collaborate', [shed, study]);
+    expect(run.status).toBe('completed');
+    expect(notices(t, run.id)).toEqual(['The app divided the work itself, because the plan of Study could not be read.']);
+    // Nobody was asked "...", and nothing had to be written again for it.
+    expect(asked(t).toSorted()).toEqual([
+      `converge ${study}`, `plan ${study}`, `review ${shed}`, `review ${study}`, `subtask ${shed}`, `subtask ${study}`,
+    ]);
+    const [{ prompt }] = t.of('converge') as [Call];
+    expect(prompt).toContain('PART');
+    expect(prompt).not.toContain('...');
+  });
+
+  it('asks once more for the part itself when only the notes for the others came, or the task', async () => {
+    const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
+    const notes = fenced('', 'ai-collab-notes', { decisions: ['Blue'] });
+    t.h.script = ({ phase, agent, system }) => {
+      if (phase === 'plan') return planOf('shed', 'Study');
+      if (phase !== 'subtask') return undefined;
+      return agent === shed && system.includes('ai-collab-notes') ? notes : `PART of ${agent}`;
+    };
+    const run = await work(t, 'collaborate', [shed, study]);
+    expect(run.status).toBe('completed');
+    expect(t.messages(run.id, 'subtask').filter(({ agentId }) => agentId === shed)).toMatchObject([
+      { status: 'error', errorCode: 'MODEL_NO_ANSWER', errorDetail: 'Shed sent its notes without writing its part.' },
+      { status: 'completed', content: `PART of ${shed}` },
+    ]);
+    expect(run.artifactMd).toBe('MERGED ANSWER');
+
+    const itsTask = (): string => '## Part 1\nRole: Role 1\n\n**Do it.**';
+    const thePlan = (prompt: string): string => `\`\`\`json\n${/<work_plan[^>]*>\s*(\{[^]*?\})\s*<\/work_plan>/.exec(prompt)![1]!}\n\`\`\``;
+    const itsOwnPlan = (): string => '{\n  "goal": "Do it",\n  "needsRevisionRound": false,\n  "subtasks": [{ "id": "s2", "owner": "shed", "instructions": "Do it later." }]\n}';
+    for (const repeat of [itsTask, thePlan, itsOwnPlan]) {
+      t.h.script = ({ phase, agent, system, prompt }) => {
+        if (phase === 'plan') return planOf('shed', 'Study');
+        if (phase !== 'subtask') return undefined;
+        return agent === shed && system.includes('ai-collab-notes') ? repeat(prompt) : 'Do it. That is done.';
+      };
+      const repeated = await work(t, 'collaborate', [shed, study]);
+      expect(t.messages(repeated.id, 'subtask').map(({ errorDetail }) => errorDetail).filter(Boolean)).toEqual(['Shed repeated its task without writing its part.']);
+    }
+
+    // The owner can want such a file.
+    const wanted = '```json\n{ "goal": "Move house", "subtasks": ["Pack", "Drive"] }\n```';
+    t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? wanted : undefined);
+    const asked = await work(t, 'collaborate', [shed, study]);
+    expect(t.messages(asked.id, 'subtask').map(({ status, content }) => [status, content])).toEqual([['completed', wanted], ['completed', wanted]]);
+
+    t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? notes : undefined);
+    const empty = await work(t, 'collaborate', [shed, study]);
+    expect(empty).toMatchObject({ status: 'failed', errorMessage: 'None of the agents could do its part.' });
+    t.calls.length = 0;
+    t.h.script = () => 'PART after all';
+    expect((await t.retry(t.messages(empty.id, 'subtask').at(-1)!.id)).message?.status).toBe('completed');
+    expect(t.of('subtask')[0]!.system).not.toContain('ai-collab-notes');
+  });
+
+  it('asks once more for the final answer when only the verdict about it came', async () => {
+    const t = await bootEngine({ linked: [LEADER, SHED], onlyLinked: true });
+    const verdict = fenced('', 'ai-collab-verdict', { consensus: 'unanimous', confidence: 0.85, needs_another_round: false });
+    t.h.script = ({ phase, system }) => {
+      if (phase === 'plan') return planOf('Study', 'shed');
+      return phase === 'converge' ? (system.includes('ai-collab-verdict') ? verdict : 'The whole work.') : undefined;
+    };
+    const run = await work(t, 'collaborate', [study, shed]);
+    expect(run.status).toBe('completed');
+    const [first] = t.messages(run.id, 'team_converge');
+    expect(t.messages(run.id, 'team_converge')).toMatchObject([
+      { agentId: study, status: 'error', errorDetail: 'Study sent its verdict without writing an answer.' },
+      { agentId: study, status: 'completed', content: expect.stringContaining('The whole work.') },
+    ]);
+    expect(run.artifactMd).toContain('The whole work.');
+    expect((await t.retry(first!.id)).message).toMatchObject({ status: 'completed', content: expect.stringContaining('The whole work.') });
+  });
+
+  it('has the parts in its final answer, also when the lead only says who did what', async () => {
+    const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
+    const only = fenced('## What each agent contributed\nAll of it.', 'ai-collab-verdict', { consensus: 'unanimous', confidence: 0.8 });
+    t.h.script = ({ phase, agent }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? `PART of ${agent === shed ? 'the shed' : 'the study'}` : phase === 'converge' ? only : undefined);
+    const run = await work(t, 'collaborate', [shed, study]);
+    expect(run.artifactMd).toMatch(/^## Part 1 \(Shed\)\n\nPART of the shed\n\n## Part 2 \(Study\)\n\nPART of the study\n\nThis time .*\n\n## What each agent contributed/);
+    const [message] = t.messages(run.id, 'team_converge');
+    expect(message!.content).toBe(run.artifactMd);
+    t.h.script = () => only;
+    expect((await t.retry(message!.id)).message?.content).toBe(run.artifactMd);
   });
 
   it('still says that something is missing when one of the four writes no findings', async () => {

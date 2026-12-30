@@ -112,7 +112,7 @@ import { extrasToRepeat, readExtras, storedExtras, type RunCeiling, type RunExtr
 import { composeInstructions, instructionBytes, textsFor } from './turn-instructions.js';
 import { fenceResults, readResults } from './earlier-results.js';
 import type { ThreadEventBus } from './event-bus.js';
-import { pickStartingPoint, scoreRankings, withFinishedWork, type AnswerMaterial } from './finished-work.js';
+import { pickStartingPoint, scoreRankings, withFinishedWork, withPartsFirst, type AnswerMaterial } from './finished-work.js';
 import { firstInLine, pickLead, shareOf, whoMayLead, whyLess } from './lead.js';
 import {
   PROMPT_BUNDLE_HASH,
@@ -167,6 +167,7 @@ import {
   addUsage,
   COPY_TO_COME,
   describeResult,
+  joinRounds,
   joinTexts,
   mergeUsage,
   MIN_ROUND_MS,
@@ -330,6 +331,9 @@ const FINAL_ANSWER_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_converge',
 ]);
 
+/** What the final answer of a team is made of. */
+const PART_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>(['subtask', 'team_revision']);
+
 /** The steps of a Collaborate run that have a prompt of their own. */
 const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_plan',
@@ -339,6 +343,19 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_review',
   'team_converge',
 ]);
+
+/** Only its notes, its task or its verdict. Of a linked AI, whose part then has an error of its own. */
+const wroteNoPart = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boolean =>
+  !isBuiltIn(agentId) && errorCode === ERROR_CODES.MODEL_NO_ANSWER && rawText.trim() !== '';
+
+/** Nothing but a plan for a team: the one that came with the question, or one of its own. */
+function isOnlyPlan(prompt: string, written: string): boolean {
+  const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const text = words(written.replace(/^\s*```.*$/gm, ''));
+  if (!text.startsWith('{') || !text.endsWith('}')) return false;
+  // The second name is one of ours. Whoever was asked for a plan as JSON has no reason to use it.
+  return words(prompt).includes(text) || (/"subtasks" ?: ?\[/.test(text) && /"needsRevisionRound" ?:/.test(text));
+}
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
   return `${item.subtaskId} "${item.title}" (${agentName(item.owner)}): ${why}`;
@@ -533,6 +550,8 @@ interface AgentTurn {
   /** The same for a linked AI, which gets one of its own in its own room. */
   fit?: FitPrompt;
   sources: Citation[];
+  /** Sees to it that a final answer holds the finished work. */
+  completeAnswer?: (text: string) => string;
 }
 
 /** The texts of one question, as an adapter gets them. */
@@ -548,7 +567,6 @@ interface RetryTurn extends AgentTurn {
   attachments?: AttachmentRecord[];
   verdictSchema?: z.ZodType<unknown>;
   transformVerdict?: (verdict: unknown) => unknown;
-  completeAnswer?: (text: string) => string;
   /** Called with the new message just before the agent starts on it. */
   started?: (message: MessageRecord) => void;
   /** Puts the result where the run keeps it. */
@@ -634,6 +652,8 @@ interface SubtaskInputs {
   };
   /** What a teammate had written when the user gave this subtask to someone else. */
   unfinished?: UnfinishedDraft;
+  /** Set when the agent did not get to its part, so that this time it is not told of notes. */
+  withoutNotes?: boolean;
 }
 
 interface UnfinishedDraft {
@@ -4443,7 +4463,7 @@ export class OrchestrationEngine {
     work: TeamWork,
     item: WorkItemRecord,
     owner: ProviderId,
-    { inputs, missingInputs, revision, unfinished }: SubtaskInputs,
+    { inputs, missingInputs, revision, unfinished, withoutNotes }: SubtaskInputs,
   ): AgentTurn {
     if (answersWhole(item) && !revision && !unfinished) {
       return this.buildSoloTurn(notes, thread, owner, this.repo.getRun(notes.runId)!.quality);
@@ -4522,7 +4542,7 @@ export class OrchestrationEngine {
       hasNotes: teamNotes !== '',
       ...(changesFiles ? { changesFiles } : {}),
       // After the reviews there is no time left for questions.
-      ...(revision
+      ...(revision || withoutNotes
         ? {}
         : { teammates: dedupeProviders(work.items.map((w) => w.owner)).filter((id) => id !== owner) }),
     });
@@ -4629,6 +4649,7 @@ export class OrchestrationEngine {
     thread: ThreadRecord,
     inputs: MergeInputs,
     writer: ProviderId,
+    withoutVerdict = false,
   ): AgentTurn {
     const { sections, openPatches, reviews } = inputs;
     const nonce = generateNonce();
@@ -4668,12 +4689,14 @@ export class OrchestrationEngine {
       hasNotes: teamNotes !== '',
       hasOpenQuestions: Boolean(inputs.plan.questions?.length),
       ...(notes.copy.hasChanges ? { hasChangedFiles: true } : {}),
+      ...(withoutVerdict ? { withoutVerdict } : {}),
     });
     return {
       systemPrompt: this.withSteerRule(notes, systemPrompt, nonce),
       prompt,
       fit,
       sources: uniteCitations(...[...sections, ...reviews].map((part) => part.citations)),
+      ...(isBuiltIn(writer) ? {} : { completeAnswer: (text) => withPartsFirst(text, assembleArtifact(sections, openPatches)) }),
     };
   }
 
@@ -4836,9 +4859,9 @@ export class OrchestrationEngine {
     guardPrompt?: (prompt: string) => Promise<string>;
   }): Promise<AgentStreamOutcome<SynthesisVerdict>> {
     const { run, lead, round } = opts;
-    const attempt = async (writer: ProviderId): Promise<AgentStreamOutcome<SynthesisVerdict>> => {
+    const attempt = async (writer: ProviderId, withoutVerdict = false): Promise<AgentStreamOutcome<SynthesisVerdict>> => {
       const name = agentName(writer);
-      if (writer !== lead) {
+      if (writer !== lead && !withoutVerdict) {
         this.eventBus.publish({
           threadId: run.threadId,
           runId: run.runId,
@@ -4851,7 +4874,7 @@ export class OrchestrationEngine {
           },
         });
       }
-      const turn = this.buildMergeTurn(run, opts.thread, opts.inputs, writer);
+      const turn = this.buildMergeTurn(run, opts.thread, opts.inputs, writer, withoutVerdict);
       const { fit } = turn;
       const prompt = opts.guardPrompt ? await opts.guardPrompt(turn.prompt) : turn.prompt;
       const message = this.repo.createMessage({
@@ -4889,12 +4912,17 @@ export class OrchestrationEngine {
       });
     };
 
+    const write = async (writer: ProviderId) => {
+      const written = await attempt(writer);
+      return wroteNoPart(written) && !opts.signal.aborted ? attempt(writer, true) : written;
+    };
+
     const [first = lead, ...standIns] = opts.writers;
-    let outcome = await attempt(first);
+    let outcome = await write(first);
     for (const writer of standIns) {
       const isFinal = outcome.ok || outcome.aborted || opts.signal.aborted;
       if (isFinal || outcome.errorCode === ERROR_CODES.BUDGET_EXCEEDED) break;
-      outcome = await attempt(writer);
+      outcome = await write(writer);
     }
     return outcome;
   }
@@ -5349,6 +5377,9 @@ export class OrchestrationEngine {
           askedAgain = true;
           // Nobody switched that off, so the page says it above the answer.
           if (outcome.errorMessage === FOLDER_AWAY) handle.degraded = true;
+        } else if (wroteNoPart(outcome) && !turn.revision && !askedAgain) {
+          askedAgain = true;
+          turn = { ...turn, withoutNotes: true };
         } else {
           break;
         }
@@ -6308,7 +6339,8 @@ export class OrchestrationEngine {
             if (opts.fit && smallRoom !== null) {
               const around: AroundQuestion = {
                 ...(folderCopy ? { project: (tokens) => withinTokens(tokens, readFiles) } : {}),
-                before: [followUp?.projectText ?? '', turn?.rules ?? ''],
+                ...(followUp ? { askedFor: (tokens) => withinTokens(tokens, followUp!.shorterText) } : {}),
+                before: [turn?.rules ?? ''],
                 behind,
               };
               const small = this.fitToReader(opts, opts.fit, { systemPrompt, around }, smallRoom);
@@ -6371,6 +6403,9 @@ export class OrchestrationEngine {
             answer = '';
             shown = '';
             thought = '';
+            // Kept apart, because looking through all of a long answer again with each piece of it takes ever longer.
+            let hasShown = false;
+            let hasThought = false;
             let ended = false;
             let outOfDate = false;
             let used: TokenUsage = {};
@@ -6421,8 +6456,9 @@ export class OrchestrationEngine {
                 if (ev.text) {
                   this.stages.delete(opts.message.id);
                   const text = mayThink.push(ev.text);
-                  send('thinking', text && !thought.trim() && thinking.trim() ? `\n\n${text}` : text);
+                  send('thinking', text && !hasThought && thinking.trim() ? `\n\n${text}` : text);
                   thought += ev.text;
+                  hasThought ||= ev.text.trim() !== '';
                 }
               } else if (ev.type === 'text_delta') {
                 if (ev.text) {
@@ -6438,8 +6474,9 @@ export class OrchestrationEngine {
                   answer += ev.text;
                   const visible = turn && !cameFromApi ? turn.show(ev.text) : ev.text;
                   const text = trailers ? trailers.push(visible) : visible;
-                  send('content', content.trim() && text.trim() && !shown.trim() ? `\n\n${text.trimStart()}` : text);
+                  send('content', content.trim() && text.trim() && !hasShown ? `\n\n${text.trimStart()}` : text);
                   shown += visible;
+                  hasShown ||= visible.trim() !== '';
                 }
               } else if (ev.type === 'activity' || ev.type === 'citation') {
                 this.recordTurnSource(opts, recorder, ev);
@@ -6505,7 +6542,7 @@ export class OrchestrationEngine {
             if (!ended || errorCode || msgController.signal.aborted) break;
             if (!cameFromApi) whole.push(...wholeFiles);
             const taken = cameFromApi ? { shown: mayThink.whole(answer), followUp: null } : this.takeRound(turn, answer, shown, opts);
-            content = joinTexts(content, taken.shown);
+            content = (isLinked ? joinRounds : joinTexts)(content, taken.shown);
             thinking = joinTexts(thinking, mayThink.whole(thought));
             rounds += 1;
             succeeded = true;
@@ -6666,6 +6703,19 @@ export class OrchestrationEngine {
       if (cleanText.trim().length === 0) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
         errorMessage = `${agentName(opts.agentId)} sent its verdict without writing an answer.`;
+        retryable = true;
+      }
+    }
+    if (succeeded && !errorCode && isLinked && PART_KINDS.has(opts.message.kind)) {
+      const written = extractTeamNotes(displayText).cleanText;
+      const { title = '', instructions = '' } = opts.part ?? {};
+      const task = [title, instructions, `Role: ${opts.message.stepRoleLabel}`];
+      const own = task.reduce((left, given) => left.replaceAll(given, ''), written);
+      // A small model can take the example of the notes, its task, or the plan of the team for the work itself.
+      if (!/[^\s*_#:.-]/.test(own) || isOnlyPlan(opts.prompt, written)) {
+        errorCode = ERROR_CODES.MODEL_NO_ANSWER;
+        const instead = written.trim() ? 'repeated its task' : 'sent its notes';
+        errorMessage = `${agentName(opts.agentId)} ${instead} without writing its part.`;
         retryable = true;
       }
     }
@@ -7995,6 +8045,7 @@ export class OrchestrationEngine {
       const inputs: SubtaskInputs = { inputs: [], missingInputs: team.unavailable(item.subtaskId) };
       const unfinished = team.unfinishedBefore(existing);
       if (unfinished) inputs.unfinished = unfinished;
+      if (!isBuiltIn(agentId) && existing.errorCode === ERROR_CODES.MODEL_NO_ANSWER) inputs.withoutNotes = true;
       const planned = team.plan.subtasks.find((st) => st.id === item.subtaskId);
       for (const other of team.items) {
         if (!planned?.dependsOn.includes(other.subtaskId)) continue;
@@ -8054,7 +8105,7 @@ export class OrchestrationEngine {
       openPatches: team.patches.filter((p) => !p.itemId || !team.sections.get(p.itemId)?.revised),
     };
     return {
-      ...this.buildMergeTurn(notes, thread, inputs, agentId),
+      ...this.buildMergeTurn(notes, thread, inputs, agentId, !isBuiltIn(agentId) && existing.errorCode === ERROR_CODES.MODEL_NO_ANSWER),
       adoptSources: true,
       verdictSchema: SynthesisVerdictSchema,
       finished: async (first, retry) => {

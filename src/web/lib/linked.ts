@@ -367,7 +367,7 @@ export function hintFor({ errorCode, agentId }: Pick<MessageRecord, 'errorCode' 
 
 const MISSED_WORDS: Record<Missed, string> = {
   older: 'only the last part of this conversation',
-  files: 'only the beginning and the end of a file',
+  files: 'only a part of the files',
   texts: 'shortened texts of the others',
   notes: 'only a part of your notes',
 };
