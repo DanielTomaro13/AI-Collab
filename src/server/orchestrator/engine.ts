@@ -4978,7 +4978,7 @@ export class OrchestrationEngine {
           tracer: handle.tracer,
           verdictSchema: undefined,
         });
-        const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema);
+        const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema, undefined, agentId);
         if (outcome.ok && extracted.verdict) {
           handle.copy.recordReview(agentId, outcome.whole ?? [], extracted.verdict);
         }
@@ -5101,6 +5101,7 @@ export class OrchestrationEngine {
       'ai-collab-plan',
       TeamPlanSchema,
       aliasesOf(participants),
+      planOutcome?.agentId,
     );
     let plan: TeamPlan =
       extractedPlan.verdict ??
@@ -6574,7 +6575,7 @@ export class OrchestrationEngine {
           changesKept = result.changed.length > 0;
           recorder?.addChanges(result.activity);
           // An answer of nothing but blocks has no words of its own.
-          if (!(hidesTrailers ? extractTeamNotes(stripTrailerBlocks(content)).cleanText : content).trim()) {
+          if (!(hidesTrailers ? extractTeamNotes(stripTrailerBlocks(content), undefined, opts.agentId).cleanText : content).trim()) {
             content = [describeResult(result), content.trim()].filter(Boolean).join('\n\n');
           }
           if (!content) {
@@ -6714,7 +6715,7 @@ export class OrchestrationEngine {
     }
 
     if (succeeded && !errorCode && FINAL_ANSWER_KINDS.has(opts.message.kind)) {
-      const { cleanText } = extractVerdictTrailer(content, SynthesisVerdictSchema);
+      const { cleanText } = extractVerdictTrailer(content, SynthesisVerdictSchema, undefined, opts.agentId);
       if (cleanText.trim().length === 0) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
         errorMessage = `${agentName(opts.agentId)} sent its verdict without writing an answer.`;
@@ -6740,7 +6741,7 @@ export class OrchestrationEngine {
       const aliases = aliasesOf(entriesOf(readRunLinked(this.repo.getRun(opts.runId))).map(([id]) => id));
 
       if (opts.verdictSchema) {
-        const extracted = extractVerdictTrailer(content, opts.verdictSchema, aliases);
+        const extracted = extractVerdictTrailer(content, opts.verdictSchema, aliases, opts.agentId);
         cleanText = opts.completeAnswer?.(extracted.cleanText) ?? extracted.cleanText;
         parsedVerdict =
           extracted.verdict && opts.transformVerdict
@@ -6750,19 +6751,22 @@ export class OrchestrationEngine {
         if (opts.message.kind === 'critique' && missed.has('texts')) parsedVerdict = null;
         trailer = parsedVerdict;
       } else if (opts.message.kind === 'subtask') {
-        ({ cleanText, notes: trailer } = extractTeamNotes(content, aliases));
+        ({ cleanText, notes: trailer } = extractTeamNotes(content, aliases, opts.agentId));
       } else if (opts.message.kind === 'team_plan') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(
           content,
           'ai-collab-plan',
           TeamPlanSchema,
           aliases,
+          opts.agentId,
         ));
       } else if (opts.message.kind === 'team_review') {
         ({ cleanText, verdict: trailer } = extractFencedTrailer(
           content,
           'ai-collab-review',
           TeamReviewSchema,
+          undefined,
+          opts.agentId,
         ));
       }
 
