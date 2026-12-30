@@ -7,7 +7,7 @@ import { closeAll } from './engine-harness.js';
 import { CLOUD, GARAGE, STUDY, removeLinked, type LinkedInput } from './linked-harness.js';
 import { setStates } from './linked-states.js';
 import { LESSON } from './schedule-harness.js';
-import { READERS, SIDES, WRITE, bootWorkflows, planOf } from './workflow-harness.js';
+import { DRAFTS, READERS, SIDES, WRITE, bootWorkflows, planOf } from './workflow-harness.js';
 
 /** Workflows with linked AIs: who takes a free place, and who never takes that of somebody else. */
 
@@ -128,6 +128,19 @@ describe('a step that did not work', () => {
     t.workflows.begin('x', id, planOf([SIDES[0]!], ['claude']));
     await t.until(id, 'done', 'x');
     expect(t.asked().at(-1)).toMatchObject({ step: 'FOR', agent: STUDY_ID });
+  });
+
+  it('leaves a later check to an own computer once each of the four has written', async () => {
+    const t = await bootWorkflows({ linked: [STUDY, ATTIC] });
+    t.h.fail = (call) => t.isStep(call, 'COMPARE') && call.agent === STUDY_ID;
+    const { id } = t.thread();
+    const steps = [DRAFTS[0]!, READERS[1]!, SIDES[2]!, stepFor({ ...WRITE[2]!, reads: [3] }, ATTIC.id!)];
+    const plan = planOf(steps, ['claude', 'grok', 'codex', STUDY_ID, 'antigravity', ATTIC.id!]);
+    expect(plan.seats.map(({ agent }) => agent)).toEqual(['claude', 'grok', 'codex', STUDY_ID, 'antigravity', ATTIC.id!]);
+    t.workflows.begin('w', id, plan);
+    await t.until(id, 'done');
+    const who = (step: string) => t.asked().filter((one) => one.step === step).map(({ agent }) => agent);
+    expect([who('COMPARE'), who('WEIGH')]).toEqual([[STUDY_ID, 'antigravity'], [ATTIC.id!]]);
   });
 
   it('goes on with whoever the owner chooses, but not with one that is gone', async () => {
