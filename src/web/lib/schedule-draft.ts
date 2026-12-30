@@ -39,7 +39,7 @@ export function newTask(from: { entry?: LibraryEntry; question?: string }, zone:
     ...(steps ? { steps: steps.map((step) => ({ ...step, text: withNote(step.text, entry.note) })) } : {}),
     needs,
     rule: schedule?.rule ?? MORNING,
-    usefulMinutes: schedule?.usefulMinutes ?? 300,
+    usefulMinutes: Math.max(schedule?.usefulMinutes ?? 300, SCHEDULE_LIMITS.usefulMinutes),
     tell: schedule?.tell ?? 'always',
     remembers: schedule?.remembers ?? 1,
     prefer,

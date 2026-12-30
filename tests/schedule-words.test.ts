@@ -206,6 +206,8 @@ describe('setting a task up', () => {
     expect(missingNeed(draft)).toBe('It needs web search.');
     expect(missingNeed({ ...draft, web: true })).toBeNull();
     expect(missingNeed({ ...draft, needs: ['folder'] })).toBe('It needs a project folder.');
+    const short = { ...entry, item: { ...entry.item, schedule: { ...entry.item.schedule!, usefulMinutes: 5 } } };
+    expect(newTask({ entry: short }, ZONE).usefulMinutes).toBe(30);
   });
 
   it('takes a question of the owner as it is', () => {

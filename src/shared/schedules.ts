@@ -121,6 +121,8 @@ export const SCHEDULE_LIMITS = {
   wishes: 10,
   wishChars: 200,
   runMinutes: 120,
+  /** How long a time is still useful, at the least. */
+  usefulMinutes: 30,
   history: 100,
   resultsPerConversation: 90,
   remembers: 5,

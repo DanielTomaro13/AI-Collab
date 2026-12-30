@@ -236,7 +236,7 @@ test.describe('what came, and what did not', () => {
     await button(news(page), 'Why: Dinner plan for the week').click();
     await expect(sheet(page).getByText(/^\w+ .*6:50.* missed, Mac asleep · next/)).toBeVisible();
     expect(asked).toEqual([{ what: 'POST dinner/seen', body: {} }]);
-    await button(sheet(page), 'Do it now').first().click();
+    await button(sheet(page), 'Do it now').click();
     await expect.poll(() => asked.at(-1)).toMatchObject({ what: 'POST dinner/now', body: { dueAt: morning(1) } });
   });
 
