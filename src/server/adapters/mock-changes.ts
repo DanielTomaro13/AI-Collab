@@ -21,7 +21,8 @@ export function withoutProjectText(prompt: string): string {
   return last ? prompt.slice(last.index + last[0].length).trimStart() : prompt;
 }
 
-function currentRequest(prompt: string): string {
+/** What the owner wrote for this very turn. */
+export function currentRequest(prompt: string): string {
   const own = withoutProjectText(prompt);
   return /<current_prompt\b[^>]*>([\s\S]*?)<\/current_prompt>/.exec(own)?.[1] ?? own;
 }

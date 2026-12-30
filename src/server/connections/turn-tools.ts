@@ -1,0 +1,60 @@
+import { TOOL_LIMITS } from '../../shared/connections.js';
+import type { GatewayTool } from './gateway.js';
+import { isOpen, toolKey, type ConnectionStore } from './store.js';
+import { oneLine } from './tools.js';
+import type { CallRow, ConnectionRecord, ConnectionTool, GatewayTurn, TurnGateway } from './types.js';
+
+/** A tool with the connection that it belongs to, as both were when the turn began. */
+export interface TurnTool extends ConnectionTool {
+  connection: Pick<ConnectionRecord, 'id' | 'name'>;
+}
+
+/** Everything that an agent reads about a tool. */
+const sizeOf = ({ given, title, description, schema }: GatewayTool): number =>
+  Buffer.byteLength(JSON.stringify([given, title, description, schema]));
+
+/** `may: 'look'`: several agents are at work on the same thing, and none of them changes anything. */
+function openTo(turn: GatewayTurn, store: ConnectionStore): TurnTool[] {
+  const isOn = store.onIn(turn.threadId);
+  const usable = store.usable().filter(({ id, agents }) => Object.hasOwn(isOn, id) && turn.connections.includes(id) && agents.includes(turn.agent));
+  // Without the owner only what they agreed to beforehand is there. That they agreed to nothing counts too.
+  const ceiling = turn.ceiling ?? (turn.unattended ? [] : undefined);
+  return usable.flatMap(({ id, name }) =>
+    (store.get(id)?.tools ?? [])
+      .filter((tool) => isOpen(tool) && (tool.looks || turn.may === 'act'))
+      .filter((tool) => !ceiling || ceiling.includes(`${id}:${toolKey(tool)}`))
+      .sort((a, b) => (a.given < b.given ? -1 : 1))
+      .map((tool) => ({ ...tool, connection: { id, name } })),
+  );
+}
+
+/** The tools of a turn, sorted by connection and name. What is too much for an agent is left out, from the end. */
+export function toolsOfTurn(turn: GatewayTurn, store: ConnectionStore): { tools: TurnTool[]; leftOut: TurnTool[] } {
+  const tools: TurnTool[] = [];
+  const leftOut: TurnTool[] = [];
+  let bytes = 0;
+  for (const tool of openTo(turn, store)) {
+    const fits = tools.length < TOOL_LIMITS.toolsInTurn && bytes + sizeOf(tool) <= TOOL_LIMITS.toolBytesInTurn;
+    if (fits) bytes += sizeOf(tool);
+    (fits ? tools : leftOut).push(tool);
+  }
+  return { tools, leftOut };
+}
+
+const plainName = (text: string): string => oneLine(text, TOOL_LIMITS.nameChars);
+
+function doneLine({ connectionName, title, sentAt, askedAt, state }: CallRow): string {
+  const at = new Date(sentAt ?? askedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const line = `${plainName(connectionName)}, ${plainName(title)}, ${at}`;
+  return state === 'done' ? line : `${line} (not known whether it was done)`;
+}
+
+/** What the agent is told about its tools. Made anew for each round, because more was done meanwhile. */
+export function factsOf(turn: GatewayTurn, tools: readonly TurnTool[], store: ConnectionStore): TurnGateway['facts'] {
+  return {
+    services: [...new Set(tools.map(({ connection }) => plainName(connection.name)))],
+    mayAct: turn.may === 'act',
+    unattended: turn.unattended,
+    done: store.changedIn(turn.runId).map(doneLine),
+  };
+}

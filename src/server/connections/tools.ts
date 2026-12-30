@@ -38,7 +38,8 @@ export function plainText(text: string, maxChars: number): string {
   return seen.length > maxChars ? `${seen.slice(0, maxChars - 1).join('')}…` : seen.join('');
 }
 
-const oneLine = (text: string, maxChars: number): string => plainText(text.replace(/\s+/g, ' ').trim(), maxChars);
+/** For names and titles. */
+export const oneLine = (text: string, maxChars: number): string => plainText(text.replace(/\s+/g, ' ').trim(), maxChars);
 
 /** A free front part for the names of a connection's tools, as close to `wish` as possible. */
 export function freeSlug(wish: string, taken: readonly string[]): string {

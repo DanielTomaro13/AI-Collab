@@ -15,6 +15,7 @@ import type {
 } from '../../shared/types.js';
 import type { UsageWindow } from '../../shared/usage.js';
 import { buildChangeBlocks, isSecondTry, planFiles, reviewFiles, withoutProjectText } from './mock-changes.js';
+import { useWishedTools } from './mock-tools.js';
 import { usageLabel } from './usage-readings.js';
 
 export interface MockFaultOptions {
@@ -782,6 +783,7 @@ export class MockProviderAdapter implements ProviderAdapter {
       supportsImages: opts.supportsImages ?? true,
       supportsJsonSchema: opts.supportsJsonSchema ?? true,
       access: { web: true, files: true, changes: true },
+      connections: 'yes',
       models: {
         fast: models.fast,
         deep: models.deep,
@@ -996,6 +998,19 @@ export class MockProviderAdapter implements ProviderAdapter {
         const blocks = buildChangeBlocks(this.id, req);
         if (blocks) responseText = isSecondTry(req) ? blocks : `${responseText}\n\n${blocks}`;
       }
+    }
+
+    try {
+      responseText = [responseText, ...(await useWishedTools(req))].join('\n\n');
+    } catch (error) {
+      const isStopped = req.signal.aborted;
+      yield {
+        type: 'error',
+        code: isStopped ? ERROR_CODES.RUN_ABORTED : ERROR_CODES.CLI_EXIT_NONZERO,
+        message: `Mock ${this.id} ${isStopped ? 'run aborted' : `could not use its tools: ${String(error)}`}.`,
+        retryable: false,
+      };
+      return;
     }
 
     let fullText = '';
