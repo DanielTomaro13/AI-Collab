@@ -89,6 +89,9 @@ function describeAtWork(seats: WorkflowViewSeat[], messages: readonly MessageRec
   return withStandIn(seat!, name) + soFar;
 }
 
+/** Somebody else could still do it, or has done it. */
+const didNotAnswer = (agent: ProviderId): string => `${AGENT_META[agent].name} did not answer.`;
+
 /** Times stand in the zone of whoever reads them. */
 export function describeProblem({ code, agent, untilMs }: WorkflowProblem): string {
   if (agent && code === 'limit') return `${describeNotReady({ agent, why: 'limit', untilMs })}.`;
@@ -98,11 +101,15 @@ export function describeProblem({ code, agent, untilMs }: WorkflowProblem): stri
 
 /** Why there is no finished text, or null when there is one or there will be. */
 export function describeEnd(view: WorkflowView): string | null {
-  const { state, steps, problem } = view;
+  const { state, steps, problem, nextAgent } = view;
   if (state === 'working' || state === 'done') return null;
   const [now, of] = [stepNow(view), steps.length];
   if (state === 'stopped') return of > 1 ? `You stopped it at step ${now} of ${of}. What is done stays.` : 'You stopped it.';
-  const why = problem ? describeProblem(problem) : 'It did not get to the end.';
+  const why = !problem
+    ? 'It did not get to the end.'
+    : problem.code === 'agent_failed' && problem.agent && nextAgent
+      ? didNotAnswer(problem.agent)
+      : describeProblem(problem);
   return of > 1 ? sayStuck(now, of, why) : why;
 }
 
@@ -110,7 +117,7 @@ export function describeEnd(view: WorkflowView): string | null {
 export function describeGaps({ state, seats, shortened = [] }: WorkflowViewStep): string[] {
   const failed = seats.filter(({ problem }) => problem);
   const whys = failed.map(({ agent, problem }) =>
-    problem === 'agent_failed' ? `${AGENT_META[agent].name} did not answer.` : describeProblem({ code: problem!, agent }),
+    problem === 'agent_failed' ? didNotAnswer(agent) : describeProblem({ code: problem!, agent }),
   );
   return [
     ...(state === 'done' && failed.length > 0

@@ -75,6 +75,9 @@ describe('the words', () => {
     expect(stuck({ code: 'agent_failed', agent: 'codex' })).toBe(
       'Stopped at step 2 of 2: ChatGPT did not answer, and no other agent could step in. What is done stays.',
     );
+    expect(describeEnd(view({ state: 'stuck', part: 2, steps, problem: { code: 'agent_failed', agent: 'codex' }, nextAgent: 'grok' }))).toBe(
+      'Stopped at step 2 of 2: ChatGPT did not answer. What is done stays.',
+    );
     expect(stuck({ code: 'signed_out', agent: 'codex' })).toBe('Stopped at step 2 of 2: ChatGPT needs a new login. What is done stays.');
     expect(describeEnd(view({ state: 'stopped', part: 2, steps, problem: { code: 'stopped' } }))).toBe(
       'You stopped it at step 2 of 2. What is done stays.',
