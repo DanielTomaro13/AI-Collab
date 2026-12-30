@@ -2456,11 +2456,13 @@ export function App() {
     if (intent === 'auto') return { prompt, routing: 'auto', quality, attachments };
     if (intent === 'team') {
       const readyAgents = picksTeam ? chosenAgents : listReadyProviders(providers);
+      const members = teamNow || readyAgents.length === 0 ? selectedAgents : readyAgents;
       return {
         prompt,
         routing: 'manual',
         mode: 'collaborate',
-        selectedAgents: teamNow || readyAgents.length === 0 ? selectedAgents : readyAgents,
+        // Nobody may be chosen yet where only the owner takes an AI into a team. A name in the message is enough then.
+        selectedAgents: members.length === 0 && mentionOverride ? mentionOverride : members,
         quality,
         attachments,
       };

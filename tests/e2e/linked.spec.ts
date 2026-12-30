@@ -263,6 +263,17 @@ test('with a company alone Auto asks nobody, and says who can be chosen', async 
   await expect(before(page)).toHaveText('Goes to Cloud Example (api.example.com) and costs money.');
 });
 
+test('a name in the first message is enough when nobody was chosen yet', async ({ page }) => {
+  await linkedAre(page, { study: { byItself: false } }, false);
+  await page.goto('/');
+  await chooseMode(page, /^Work Together/);
+  await done(page);
+  await expect(page.locator('.ask-instead')).toContainText('Choose who should answer.');
+  await composer(page).fill(onlyHere('@study How are you?'));
+  await send(page).click();
+  await expect(page.locator('.message-card .agent-name-tag')).toHaveText('Study');
+});
+
 test('one that needs a new key cannot be chosen, one that sleeps can', async ({ page }) => {
   await linkedAre(page, { study: { state: 'away' }, 'cloud-example': { state: 'key' } });
   await page.goto('/');
