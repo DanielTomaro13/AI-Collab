@@ -11,6 +11,8 @@ import { Repository } from '../src/server/db/repo.js';
 import type { LibraryCode } from '../src/shared/library-words.js';
 import { nextTimes, type ScheduledTask } from '../src/shared/schedules.js';
 
+/** What was there before an older backup was restored. */
+const SAFETY_COPY = 'pre-restore-';
 const SQLITE_HEADER = 'SQLite format 3\0';
 
 interface RestoreArgs {
@@ -95,7 +97,7 @@ function assertUsableBackup(client: DbClient, sourcePath: string): void {
 
 /** Keeps what is there now, also when it is too damaged to be read. Throws when it cannot be kept. */
 function keepCurrentDatabase(dbPath: string, backupsDir: string): void {
-  const safetyPath = path.join(backupsDir, `pre-restore-${backupTimestamp()}.db`);
+  const safetyPath = path.join(backupsDir, `${SAFETY_COPY}${backupTimestamp()}.db`);
   try {
     const live = new DbClient(dbPath, { autoMigrate: false });
     try {
@@ -190,11 +192,14 @@ interface TasksNow {
 
 const TASKS_ON = "SELECT id, task_json FROM scheduled_tasks WHERE state = 'on'";
 
-const readTasksNow = (dbPath: string): TasksNow | null =>
-  askCurrent(dbPath, (live) => ({
-    on: live.all<{ id: string }>(TASKS_ON).map(({ id }) => id),
-    allPaused: Boolean(live.get('SELECT 1 FROM schedule_state WHERE all_paused = 1')),
-  }));
+/** Null as well when a restore is taken back: the current database is the older one then. */
+const readTasksNow = (dbPath: string, sourcePath: string): TasksNow | null =>
+  path.basename(sourcePath).startsWith(SAFETY_COPY)
+    ? null
+    : askCurrent(dbPath, (live) => ({
+        on: live.all<{ id: string }>(TASKS_ON).map(({ id }) => id),
+        allPaused: Boolean(live.get('SELECT 1 FROM schedule_state WHERE all_paused = 1')),
+      }));
 
 /**
  * The times until now are over, also those that have not run in this copy. What the owner has paused or
@@ -386,7 +391,7 @@ async function main(): Promise<void> {
       keepWaitingMessagesUnsent(sourceClient);
       const now = Date.now();
       keepWorkflowsStill(sourceClient, now);
-      notes.push(...keepTasksPaused(sourceClient, readTasksNow(dbPath), now));
+      notes.push(...keepTasksPaused(sourceClient, readTasksNow(dbPath, sourcePath), now));
       keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {

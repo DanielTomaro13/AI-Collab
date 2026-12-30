@@ -121,6 +121,23 @@ describe('after an older backup was restored', () => {
     expect(body.tasks.map(({ nextDueAt }) => nextDueAt)).toEqual([null, null, null, null]);
   });
 
+  it('has all tasks as before when that is taken back', async () => {
+    const root = newRoot();
+    const empty = path.join(root, 'empty.db');
+    const app = await bootWorkflows({ root });
+    app.server.repo.db.exec(`VACUUM INTO '${empty}'`);
+    await save(app, 'briefing', BRIEFING);
+    await app.close();
+    await restore(root, empty);
+    const older = await bootWorkflows({ root });
+    expect(await states(older)).toEqual({});
+    await older.close();
+    const backups = path.join(path.dirname(dbOf(root)), 'backups');
+    const before = fs.readdirSync(backups).find((name) => name.startsWith('pre-restore-'))!;
+    expect(await restore(root, path.join(backups, before))).toContain('Look through them in the Library');
+    expect(await states(await bootWorkflows({ root }))).toEqual({ briefing: 'on' });
+  });
+
   it('says that tasks are on again when nobody can tell how they are now', async () => {
     const { root, copy, app } = await withCopy();
     await app.close();
