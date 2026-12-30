@@ -304,6 +304,13 @@ describe('what an agent does with the tools of a turn', () => {
     for (const reader of [closed, open]) reader.read(line);
     expect([closed.forbiddenTool, open.forbiddenTool]).toEqual([expect.any(String), null]);
   });
+
+  it('leaves no line with a technical name when ChatGPT asks for one that this turn does not have', () => {
+    const line = (tool: string) => JSON.stringify({ type: 'item.completed', item: { id: 'i', type: 'tool_call', tool } });
+    const reader = new CodexEventReader('m', true);
+    expect(reader.read(line('mcp__collabnotes_delete'))).toEqual([]);
+    expect(reader.read(line('exec_command'))).toMatchObject([{ activity: { detail: 'exec_command', outcome: 'refused' } }]);
+  });
 });
 
 describe('the check before every tool call, in a turn with tools', () => {

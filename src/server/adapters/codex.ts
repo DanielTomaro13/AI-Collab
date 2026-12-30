@@ -578,6 +578,8 @@ export class CodexEventReader {
       if (this.searched) return [];
       return [{ type: 'activity', activity: { kind: 'other', detail: 'calculation', outcome: 'used' } }];
     }
+    // A tool of a service that this turn does not have. The model is told so, and the owner has nothing to decide.
+    if (this.connected && tool.startsWith(`mcp__${GATEWAY_NAME}`)) return [];
     // Nothing else is offered, so the CLI turned the call down.
     return [
       {
