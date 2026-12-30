@@ -224,7 +224,7 @@ A team keeps who takes part, how they work, and what each agent does. You make i
 ![Three screens on a phone: a new conversation with three suggestions under "Ready to go", the library with its list, and the finished rota of the workflow "Write, check, finish" with the steps below it](docs/images/library.png)
 
 1. In a new conversation, tap one of the suggestions or **See all 22**. Everywhere else, **Library** is beside **New conversation** in the list of your conversations, and in the menu behind **Auto**.
-2. Tap what you need. It then stands above the message box, with **Take off** beside it. A tap never sends anything.
+2. Tap what you need. It then stands above the message box, with **Take off** beside it. A [scheduled task](#scheduled-tasks) opens its settings instead. A tap never sends anything.
 3. Write your question and send it.
 
 - **The round button beside each one** opens a page about it: an example, who does the work, and what it needs. In **Your two lines** you can write what it should always know, such as "I run a small bakery". **See and change every word** opens its text, and **Back to the original** takes your changes back.
@@ -239,7 +239,7 @@ A team keeps who takes part, how they work, and what each agent does. You make i
 ![Three screens on a phone: the settings of the scheduled task "Morning briefing", its conversation with the results of two mornings, and the list of scheduled tasks in the library with a switch for each](docs/images/scheduled-tasks.png)
 
 1. Tap a scheduled task in the library, such as **Morning briefing**. Or tap the three dots on a question that you have asked already, then **Do this regularly…**
-2. Say what it is about, and choose when. The box **What will happen** says how many questions a month that takes and what the task may do.
+2. Say what it is about, and choose when. If it needs web search, as the briefing does, switch that on too. The box **What will happen** says how many questions a month that takes and what the task may do.
 3. **Try it once** shows you a result now. **Switch it on** starts it. Allow notifications when the app asks, so that you hear of the results.
 
 The results come into one conversation of their own. **Different next time…** below the newest one takes a wish, such as "shorter", and keeps to it from then on. You can also just write below a result; the next one takes it into account.

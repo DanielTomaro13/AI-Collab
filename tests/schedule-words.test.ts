@@ -266,6 +266,10 @@ describe('setting a task up', () => {
     };
     expect(made('@claude water the plants?')).toEqual({ title: 'water the plants?', words: 'water the plants?', who: ['claude'] });
     expect(made('@ChatGPT, @grok: water them?')).toMatchObject({ words: 'water them?', who: ['codex', 'grok'] });
+    expect(made('@claude and @grok water them?')).toMatchObject({ words: 'water them?', who: ['claude', 'grok'] });
+    expect(made('@claude, @grok & @chatgpt: water them?')).toMatchObject({ words: 'water them?', who: ['claude', 'grok', 'codex'] });
+    expect(made('@claude and the cat')).toMatchObject({ words: 'and the cat', who: ['claude'] });
+    expect(made('@claude’s list, but shorter')).toMatchObject({ words: '@claude’s list, but shorter', who: [] });
     expect(made('@all water them?')).toMatchObject({ words: 'water them?', who: [] });
     expect(made('What does @claude say?')).toMatchObject({ words: 'What does @claude say?', who: [] });
   });
