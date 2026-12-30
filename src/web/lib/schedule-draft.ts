@@ -1,7 +1,7 @@
 import type { AccessOverview, RunCeiling } from '../../shared/access.js';
 import { LIBRARY_LIMITS, withNote, type LibraryEntry } from '../../shared/library.js';
 import { needsFolder, needsWeb, nextTimes, SCHEDULE_LIMITS, type ScheduledTask, type TimeRule } from '../../shared/schedules.js';
-import { chosenByItself, costsMoney, doesTasks, linkedOnes } from '../../shared/linked.js';
+import { chosenByItself, costsMoney, doesTasks, isFree, linkedOnes } from '../../shared/linked.js';
 import { splitMentions, type LinkedMention } from '../../shared/mentions.js';
 import { isSetUp } from '../../shared/readiness.js';
 import { PROVIDER_IDS, inOrder, isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
@@ -100,6 +100,7 @@ export function withLinkedDoers(task: ScheduledTask, providers: readonly Provide
 export function sayBarred(providers: readonly ProviderHealth[]): string[] {
   const barred = setUpBut(providers);
   const paid = paidAgents(barred);
+  const companies = barred.filter(({ provider }) => !isBuiltIn(provider) && paid.includes(provider));
   const say = (some: ProviderHealth[], one: string, more: string) =>
     some.length > 0 ? [`${joinNames(some.map(({ provider }) => agentName(provider)))} ${some.length === 1 ? one : more}`] : [];
   return [
@@ -109,9 +110,14 @@ export function sayBarred(providers: readonly ProviderHealth[]): string[] {
       'use the paid API here. Scheduled tasks only use your plans.',
     ),
     ...say(
-      barred.filter(({ provider }) => !isBuiltIn(provider) && paid.includes(provider)),
+      companies.filter(({ linked }) => !linked || !isFree(linked)),
       'may cost money, so it cannot do scheduled tasks.',
       'may cost money, so they cannot do scheduled tasks.',
+    ),
+    ...say(
+      companies.filter(({ linked }) => linked && isFree(linked)),
+      'answers at a company, so it cannot do scheduled tasks.',
+      'answer at a company, so they cannot do scheduled tasks.',
     ),
     ...say(
       barred.filter(({ provider }) => !paid.includes(provider)),

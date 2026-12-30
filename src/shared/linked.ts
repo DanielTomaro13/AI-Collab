@@ -170,6 +170,9 @@ export function chosenByItself(all: readonly ProviderHealth[], why: 'auto' | 'st
 /** Whether an answer costs money: over the paid API of one of the four, or from a company that the owner linked. */
 export const costsMoney = ({ transport, linked }: ProviderHealth): boolean =>
   transport === 'api' || linked?.place === 'company';
+/** None of its answers costs anything: it runs at home, or its price is known to be 0. */
+export const isFree = ({ price }: Pick<LinkedView, 'price'>): boolean =>
+  price === null || (price !== 'unknown' && price.fast === 0 && price.deep === 0);
 /** It answered the last look, and its address means the same computer everywhere. */
 const canComeAlong = ({ linked }: ProviderHealth): boolean => linked?.state === 'ready' && !linked.onlyByHand;
 

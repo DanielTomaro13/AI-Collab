@@ -5,6 +5,7 @@ import {
   chosenByItself,
   costWords,
   goneHealth,
+  isFree,
   linkedHealth,
   linkedOnes,
   mentionsOf,
@@ -78,8 +79,6 @@ export const hasOnlyLinked = (providers: readonly ProviderHealth[]): boolean =>
   linkedViews(providers).length > 0 && !providers.some((health) => isBuiltIn(health.provider) && isSetUp(health));
 
 const isCompany = ({ place }: LinkedView): boolean => place === 'company';
-const isFree = ({ price }: LinkedView): boolean =>
-  price === null || (price !== 'unknown' && price.fast === 0 && price.deep === 0);
 
 const viewsOf = (ids: readonly ProviderId[], providers: readonly ProviderHealth[]): LinkedView[] =>
   ids.flatMap((id) => providers.find(({ provider }) => provider === id)?.linked ?? []);
@@ -286,15 +285,14 @@ export function whyNobodyByItself(providers: readonly ProviderHealth[]): Obstacl
   if (chosenByItself(providers, 'auto').length > 0) return null;
   const ready = providers.filter((health) => health.enabled && health.ready).flatMap(({ linked }) => linked ?? []);
   if (ready.length === 0) return null;
-  const companies = ready.filter(isCompany);
-  const own = ready.filter((view) => !isCompany(view));
-  const away = own.filter(({ state, byItself, onlyByHand }) => state === 'away' && byItself && !onlyByHand);
+  const costly = ready.filter((view) => isCompany(view) && !isFree(view));
+  const away = ready.filter(({ state, byItself, onlyByHand }) => state === 'away' && byItself && !onlyByHand);
   const [names, why] =
-    companies.length > 0
-      ? [companies, 'may cost money']
+    costly.length > 0
+      ? [costly, 'may cost money']
       : away.length > 0
         ? [away, away.length === 1 ? 'does not answer right now' : 'do not answer right now']
-        : [own, null];
+        : [ready, null];
   const who = joinNames(names.map(({ name }) => name));
   const it = names.length === 1 ? 'it' : 'them';
   const says = why ? `${who} ${why}, so Auto does not ask ${it} by itself.` : `Auto does not ask ${who} by itself.`;

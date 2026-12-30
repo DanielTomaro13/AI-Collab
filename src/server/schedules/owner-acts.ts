@@ -9,6 +9,7 @@ import { ConnectionStore } from '../connections/store.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
 import { assertLinked } from '../linked/check.js';
+import { isFree } from '../linked/money.js';
 import { worksAlone } from '../workflows/linked-steps.js';
 import { linkedIn, whereOf, type Hold, type StartGate } from './gate.js';
 import type { ScheduleDeps } from './index.js';
@@ -340,9 +341,12 @@ export class OwnerActs {
     const { adapters } = this.deps;
     assertLinked(adapters, ids);
     const cannot = ids.map((id) => adapters.linkedOf(id)!).filter((ai) => !worksAlone(ai));
-    const companies = cannot.filter(({ place }) => place === 'company').map(({ id }) => id);
-    if (companies.length > 0) {
-      throw refuse(`${nameAgents(companies)} may cost money, so ${companies.length === 1 ? 'it' : 'they'} cannot do scheduled tasks.`);
+    const companies = cannot.filter(({ place }) => place === 'company');
+    const paid = companies.filter((ai) => !isFree(ai));
+    const them = (paid.length > 0 ? paid : companies).map(({ id }) => id);
+    if (them.length > 0) {
+      const [answer, they] = them.length === 1 ? ['answers', 'it'] : ['answer', 'they'];
+      throw refuse(`${nameAgents(them)} ${paid.length > 0 ? 'may cost money' : `${answer} at a company`}, so ${they} cannot do scheduled tasks.`);
     }
     const [only] = cannot;
     if (only) {

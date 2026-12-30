@@ -422,7 +422,8 @@ export const NOT_READY_REASONS = [
   'broken',
   'pictures',
   'paid',
-  // Of linked AIs. `too_small`: for teamwork.
+  // Of linked AIs. `company`: nothing may be spent, and its answers cost nothing by now. `too_small`: for teamwork.
+  'company',
   'gone',
   'off',
   'not_here',

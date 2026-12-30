@@ -55,6 +55,12 @@ export const CLOUD: LinkedInput = {
   },
 };
 
+/** The same with a price of 0, which the owner confirmed. */
+export const FREE: LinkedInput = {
+  ...CLOUD,
+  settings: { ...CLOUD.settings, price: { fast: { in: 0, out: 0 }, deep: { in: 0, out: 0 }, from: 'owner', at: DAY } },
+};
+
 /** A linked AI as it stands in the database. Whatever is not said is made up from its name, as on the Mac. */
 export function linkedAi(input: LinkedInput = STUDY, others: readonly LinkedAi[] = []): LinkedAi {
   const { settings, ...rest } = { ...STUDY, id: newLinkedId(), ...input };

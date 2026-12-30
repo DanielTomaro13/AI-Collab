@@ -65,6 +65,8 @@ export function describeNotReady({ agent, why, untilMs }: LeftOut, now = Date.no
       return `${name} cannot look at pictures`;
     case 'paid':
       return isBuiltIn(agent) ? `${name} uses the paid API here` : `${name} may cost money`;
+    case 'company':
+      return `${name} answers at a company`;
     case 'gone':
       return `${name} is not linked any more`;
     case 'off':

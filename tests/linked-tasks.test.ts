@@ -7,7 +7,7 @@ import { goneHealth, linkedHealth, type LinkedState } from '../src/shared/linked
 import type { ScheduledTask } from '../src/shared/schedules.js';
 import { isBuiltIn, type LinkedId, type ProviderHealth, type ProviderId } from '../src/shared/types.js';
 import { setLinkedNames } from '../src/shared/wording.js';
-import { CLOUD, GARAGE, STUDY, linkedAi, noLinked, type LinkedInput } from './linked-harness.js';
+import { CLOUD, FREE, GARAGE, STUDY, linkedAi, noLinked, type LinkedInput } from './linked-harness.js';
 import { FakeMac, HOUR, LESSON, MINUTE } from './schedule-harness.js';
 
 /** Scheduled tasks with linked AIs: own computers do them, and nobody who costs money. */
@@ -107,6 +107,9 @@ describe('a task that names a linked AI', () => {
     expect(() => add({ steps })).toThrow('Cloud Example may cost money');
     link({ ...GARAGE, settings: { ...GARAGE.settings, staysHome: true } });
     expect(mac.view(add({ who: [GARAGE_ID] })).state).toBe('on');
+    // Also when it costs nothing, because the question would leave the house while nobody is looking.
+    link(FREE);
+    expect(() => add({ who: [CLOUD_ID] })).toThrow('Cloud Example answers at a company, so it cannot do scheduled tasks.');
   });
 
   it('is refused for one that is gone, and can still be switched off', () => {

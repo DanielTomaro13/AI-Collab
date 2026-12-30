@@ -32,6 +32,7 @@ import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { applySecretGuardToStoredText, scanForSecrets } from '../hooks/secret-guard.js';
 import { LINK_AGAIN } from '../linked/check.js';
+import { isFree, whyNoCompany } from '../linked/money.js';
 import { firstInLine, isNamed, preferred, steerByUsage } from './lead.js';
 import { extractJsonObject, fenceTaggedBlock, generateNonce } from './prompts.js';
 import { approximateWordCount, isMostlyNonLatin, readRouteSignals } from './route-signals.js';
@@ -763,7 +764,7 @@ async function whyLeftOut(
     agents.map(async (agent): Promise<LeftOut> => {
       const reason = whyNotReady(await deps.adapters.getHealth(agent));
       if (reason) return { agent, ...reason };
-      if (deps.neverPaid && deps.adapters.costsMoney(agent)) return { agent, why: 'paid' };
+      if (deps.neverPaid && deps.adapters.costsMoney(agent)) return { agent, why: whyNoCompany(deps.adapters.linkedOf(agent)) };
       return { agent, why: input.hasAttachments ? 'pictures' : 'rest' };
     }),
   );
@@ -876,6 +877,12 @@ const allHealth = async (adapters: AdapterRegistryLike): Promise<ProviderHealth[
 /** Whether the owner would expect Auto to take it. */
 const isLeftToApp = ({ linked }: ProviderHealth): boolean => !linked || (linked.byItself && !linked.onlyByHand);
 
+/** One that was linked, and whose answers cost nothing. */
+function isFreeNow(adapters: AdapterRegistryLike, id: ProviderId): boolean {
+  const ai = adapters.linkedOf(id);
+  return ai !== null && isFree(ai);
+}
+
 /** Auto would ask a company, and the screen did not say so. */
 async function askFirstError(
   { adapters }: RouterDeps,
@@ -890,12 +897,11 @@ async function askFirstError(
     const problem = whyNotThere(health) ?? (isBlind ? { why: 'pictures' as const } : null);
     return problem ? [describeNotReady({ agent, ...problem })] : [];
   });
+  const [it, costs] = companies.length === 1 ? ['It', 'costs'] : ['They', 'cost'];
+  const what = companies.every((id) => isFreeNow(adapters, id)) ? 'Your question then goes to a company.' : `${it} ${costs} money.`;
   return new AppError({
     code: ERROR_CODES.AI_ASK_FIRST,
-    message: [
-      ...(missing.length > 0 ? [`${joinNames(missing)}.`] : []),
-      `Ask ${nameAgents(companies)}? ${companies.length === 1 ? 'It costs' : 'They cost'} money.`,
-    ].join(' '),
+    message: [...(missing.length > 0 ? [`${joinNames(missing)}.`] : []), `Ask ${nameAgents(companies)}? ${what}`].join(' '),
     status: 409,
     companies,
   });
@@ -928,7 +934,7 @@ function whyOnlyByChoice(
   if (awake.length === 0) {
     return { message: `${nameAgents(ids)} ${does} not answer right now.`, actionHint: `Choose ${one} yourself to try it all the same.` };
   }
-  return ids.every((id) => adapters.costsMoney(id))
+  return ids.every((id) => adapters.costsMoney(id) && !isFreeNow(adapters, id))
     ? { message: `${nameAgents(ids)} may cost money, so the app does not ask ${them} by itself.`, actionHint }
     : { message: `The app does not ask ${nameAgents(ids, 'or')} by itself.`, actionHint };
 }

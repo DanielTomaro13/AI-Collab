@@ -580,7 +580,7 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 - **"… is not linked any more. Nobody was asked."** Somebody removed it on the Mac. Link it again with `npm run ais`, or ask another agent.
 - **"You removed that … The one that is linked now is @…"** An AI that you link again is a new one, with its own name behind the `@`. The old name stays with the old answers. Write the one that the sentence gives, and take the new one into your teams and tasks.
 - **"… is not linked on this Mac."** The entry comes from a backup of another Mac. Run `npm run ais`, open it, and link it here.
-- **"… may cost money, so it cannot do scheduled tasks."** Only your own computers can do them.
+- **"… may cost money, so it cannot do scheduled tasks."**, **"… answers at a company, so it cannot do scheduled tasks."** Only your own computers can do them, also when a company asks for no money.
 - **"… does scheduled tasks only if this Mac never leaves your home network."** Its address can belong to somebody else in another network. Use its address in Tailscale. Or say so on the page, under **Name and choice**.
 - **Auto does not ask it:** Auto takes it only when none of the four can answer, and only when **The app may choose this AI** is chosen on the page.
 - **It is not in the team:** it reads too little at once. Give it at least about 6 pages.

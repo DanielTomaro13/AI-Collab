@@ -16,6 +16,13 @@ export function priceFor({ place, settings }: Payee, quality: QualityTier): (Pri
   return price ? { ...price, isAssumed: false } : { ...NOT_KNOWN, isAssumed: true };
 }
 
+/** None of its answers costs anything: it runs at home, or its price is known to be 0. */
+export const isFree = (ai: Payee): boolean =>
+  (['fast', 'deep'] as const).map((quality) => priceFor(ai, quality)).every((price) => !price || (!price.isAssumed && price.in + price.out === 0));
+
+/** Why nobody asks it where nothing may be spent: no company is asked there, also not one that is free by now. */
+export const whyNoCompany = (ai: Payee | null): 'paid' | 'company' => (ai && isFree(ai) ? 'company' : 'paid');
+
 const hostOf = (address: string): string => (URL.canParse(address) ? new URL(address).hostname : '');
 const KNOWN_HOSTS = new Set([...KNOWN_AIS.filter((one) => !one.isHome), ...ADDRESS_BUTTONS].map(({ address = '' }) => hostOf(address)));
 

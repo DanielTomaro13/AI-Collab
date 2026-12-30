@@ -76,7 +76,7 @@ import { describeRows } from '../src/web/lib/work.js';
 import { castNow } from '../src/web/lib/workflows.js';
 import { tellApart } from '../src/web/lib/tell-apart.js';
 import { warningsOf } from '../src/web/lib/tool-calls.js';
-import { CLOUD, GARAGE, STUDY, linkedAi, type LinkedInput } from './linked-harness.js';
+import { CLOUD, FREE, GARAGE, STUDY, linkedAi, type LinkedInput } from './linked-harness.js';
 
 const STUDY_ID = STUDY.id as LinkedId;
 const GARAGE_ID = GARAGE.id as LinkedId;
@@ -284,6 +284,19 @@ describe('who can be asked', () => {
 
   it('a linked AI with an empty account is at no limit that ends by itself', () => {
     expect(agentsAtLimit({ content: 'Hello', mode: 'parallel', selectedAgents: [CLOUD_ID] }, inState(CLOUD, 'no_credit'))).toEqual([]);
+  it('one whose price is 0 may not cost money, and is still not asked without a yes', () => {
+    const free = mac([...viewsWith(FREE, { byItself: false }), ...views([GARAGE])], NOBODY);
+    expect(whyNobodyByItself(free)!.words).toBe(
+      'Auto does not ask Cloud Example and Garage by itself. Choose them yourself, or allow it on your Mac.',
+    );
+    expect(sayBefore({ intent: 'single', agents: [CLOUD_ID] }, free)).toBe('Goes to Cloud Example (api.example.com).');
+    // As soon as one of its answers costs something, it says so again.
+    for (const price of ['unknown', { fast: 0, deep: 0.004, asOf: 0 }] as const) {
+      const words = whyNobodyByItself(mac(viewsWith(CLOUD, { byItself: false, price }), NOBODY))!.words;
+      expect(words).toContain('Cloud Example may cost money, so Auto does not ask it');
+    }
+  });
+
     expect(describeFailure('API_QUOTA_EXCEEDED', 'Cloud Example', true)).toBe('Cloud Example has no credit left.');
   });
 
@@ -739,6 +752,7 @@ describe('money, files and tasks', () => {
     expect(alone).not.toContain('from your plans');
     expect(alone).toContain('Study cannot search the web.');
     expect(alone).not.toContain('Allow it in Settings');
+    expect(sayBarred(mac(views([FREE])))).toEqual(['Cloud Example answers at a company, so it cannot do scheduled tasks.']);
     const four = sheet(providers());
     expect(four).toContain('from your plans');
     expect(four).not.toContain('cannot search the web.|');

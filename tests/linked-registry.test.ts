@@ -7,7 +7,7 @@ import { OWN_PORTS } from '../src/server/connections/safe-fetch.js';
 import { LinkedStore } from '../src/server/linked/store.js';
 import type { LinkedAi } from '../src/server/linked/types.js';
 import { KINDS, openDesk, registryOf, type Desk } from './asking-harness.js';
-import { removeLinked } from './linked-harness.js';
+import { FREE, removeLinked } from './linked-harness.js';
 import { startStandInChat, type StandInChat } from './stand-in-chat.js';
 
 const KEY = 'example-key-0123456789';
@@ -203,8 +203,11 @@ describe('a company', () => {
   });
 
   it('is never asked where nothing may be spent, nor with a picture that it cannot see', async () => {
-    const { ask } = setup();
+    const { ai, ask } = setup();
     expect((await ask({ neverPaid: true })).error).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', message: 'Cloud Example may cost money, so it does not answer here by itself.' });
+    const price = JSON.stringify(FREE.settings!.price);
+    desk.db.run("UPDATE linked_ais SET settings_json = json_set(settings_json, '$.price', json(?)) WHERE id = ?", price, ai.id);
+    expect((await ask({ neverPaid: true })).error).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', message: 'Cloud Example answers at a company, so it does not answer here by itself.' });
     const attachments = [{ id: 'a', messageId: 'm', filename: 'a.png', mimeType: 'image/png', sizeBytes: 1, storagePath: '/nowhere.png', createdAt: 0 }];
     expect((await ask({ request: { attachments } })).error).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', message: 'Cloud Example cannot look at pictures.' });
     expect(server.asked).toEqual([]);

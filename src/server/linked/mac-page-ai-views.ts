@@ -5,6 +5,7 @@ import {
   MAX_LINKED,
   TEAM_CONTEXT,
   costWords,
+  isFree,
   whereWords,
   type LinkedView,
 } from '../../shared/linked.js';
@@ -310,7 +311,7 @@ ${elsewhere ? html`<p><a href="${elsewhere}">${name} runs on another computer</a
 // --- What it costs ---
 
 /** Whether an answer can cost anything, as far as the app knows. */
-export const canCost = ({ price }: Pick<LinkedView, 'price'>): boolean => price === 'unknown' || (price !== null && price.fast + price.deep > 0);
+export const canCost = (view: Pick<LinkedView, 'price'>): boolean => !isFree(view);
 
 /** Never in contradiction to `costWords`, which stand on the same page. */
 function spendWords({ price }: Pick<LinkedView, 'price'>, limits: string): string {
