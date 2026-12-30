@@ -32,7 +32,7 @@ function whoOptions(before: WorkflowStep[], now: Who): { who: Who; label: string
   return [...options, { who: now, label: `A different agent than for ${joinNames(others.map(titleOf))}` }];
 }
 
-const READS = 'What else does it read, besides your message?';
+const READS = 'What else does it read, besides the conversation?';
 
 /** What a step reads: only the message of the user, or also what came out of steps before it. */
 function ReadsChoice({ step, before, onChange }: { step: WorkflowStep; before: WorkflowStep[]; onChange: (reads: WorkflowStep['reads']) => void }) {

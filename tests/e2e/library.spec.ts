@@ -277,7 +277,7 @@ test('a workflow of one’s own is made of steps that know each other', async ({
   await box.getByRole('button', { name: 'Add a step' }).click();
   await expect(steps.nth(1)).toContainText('You read this one. Say that it should write the finished thing.');
   await expect(steps.nth(1).getByRole('combobox', { name: 'Who does it' }).locator('option:checked')).toHaveText('A different agent than for “Look”');
-  const reads = steps.nth(1).getByRole('group', { name: 'What else does it read, besides your message?' });
+  const reads = steps.nth(1).getByRole('group', { name: 'What else does it read, besides the conversation?' });
   await expect(reads.getByRole('button', { name: 'Look' })).toHaveAttribute('aria-pressed', 'true');
   await expect(reads.getByRole('button', { name: 'Nothing else' })).toHaveAttribute('aria-pressed', 'false');
   await steps.nth(1).getByRole('textbox', { name: 'What happens in this step?' }).fill('Write what both saw.');
