@@ -2364,9 +2364,10 @@ export function App() {
       return [];
     });
     if (activeThreadIdRef.current !== message.threadId) return;
-    putIntoBox(message.content, run && choicesOfRun(run), loaded);
-    const texts = readExtras(run)?.texts ?? [];
-    library.putBack(texts.flatMap(({ kind, id }) => (kind === 'skill' && id ? [id] : [])));
+    const { texts = [], partOf } = readExtras(run) ?? {};
+    // Who did the last step of a workflow is not a choice of the owner.
+    putIntoBox(message.content, run && !partOf ? choicesOfRun(run) : null, loaded);
+    library.putBack(texts.flatMap(({ kind, id }) => (kind === 'skill' && id ? [id] : [])), partOf?.title);
   };
 
   /** Like `startInputFor`, with agents that cannot answer now but may be able to by then. */

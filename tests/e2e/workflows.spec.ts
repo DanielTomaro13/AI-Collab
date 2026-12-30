@@ -116,4 +116,12 @@ test('a workflow from the library writes, checks and finishes by itself, and can
   await page.getByRole('button', { name: 'Send prompt' }).click();
   await expect(page.locator('.user-bubble')).toHaveCount(2);
   await expect(page.locator('.workflow-block')).toHaveCount(1);
+
+  const mode = page.getByRole('button', { name: /^Mode: / });
+  const modeBefore = await mode.getAttribute('aria-label');
+  await page.locator('.turn-block').first().getByRole('button', { name: 'More for this message' }).click();
+  await page.getByRole('button', { name: /Change and ask again/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveValue('A rota for the stall at the school fair');
+  await expect(chosen).toContainText('Write, check, finish');
+  await expect(mode).toHaveAttribute('aria-label', modeBefore!);
 });
