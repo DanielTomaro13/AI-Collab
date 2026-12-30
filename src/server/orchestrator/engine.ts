@@ -6377,6 +6377,8 @@ export class OrchestrationEngine {
                 ...(turn?.rules ? { changeRules: turn.rules } : {}),
               };
             }
+            // What an earlier round has cost is gone for this one.
+            spendSoFar?.close(bill.paidUsd);
             const baseRequest: AdapterTurnRequest = {
               runId: opts.runId,
               threadId: opts.threadId,
@@ -6388,7 +6390,7 @@ export class OrchestrationEngine {
               quality: opts.quality,
               attachments: opts.attachments,
               maxOutputTokens: this.config.maxOutputTokens,
-              maxBudgetUsd: isLinked ? this.budgetLeft(opts.handle) : this.config.maxRunCostUsd,
+              maxBudgetUsd: isLinked ? this.budgetLeft((opts.handle?.runCostUsd ?? 0) + (bill.paidUsd ?? 0)) : this.config.maxRunCostUsd,
               wallTimeoutMs,
               stallTimeoutMs: this.config.stallTimeoutMs,
               signal: msgController.signal,
@@ -6938,11 +6940,11 @@ export class OrchestrationEngine {
     this.repo.updateRunAgents(run.id, run.selectedAgents, { ...run.configSnapshot, linked });
   }
 
-  /** What a linked AI may still cost now, by the limits for one run and for the day. Undefined: there is none. */
-  private budgetLeft(handle: ActiveRunHandle | undefined): number | undefined {
+  /** What a linked AI may still cost in a run that has cost `runUsd`, by the limits for a run and for the day. Undefined: there is none. */
+  private budgetLeft(runUsd: number): number | undefined {
     const { maxRunCostUsd, maxDailyCostUsd } = this.config;
     const left = [
-      ...(maxRunCostUsd > 0 ? [maxRunCostUsd - (handle?.runCostUsd ?? 0)] : []),
+      ...(maxRunCostUsd > 0 ? [maxRunCostUsd - runUsd] : []),
       ...(maxDailyCostUsd > 0 ? [maxDailyCostUsd - this.repo.getDailySpend().costUsd] : []),
     ];
     return left.length > 0 ? Math.max(0, Math.min(...left)) : undefined;

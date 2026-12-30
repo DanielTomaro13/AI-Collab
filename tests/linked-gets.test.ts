@@ -375,6 +375,27 @@ describe('the answer', () => {
       expect(spent(t)).toBeCloseTo(1.25);
     });
 
+    it('and what the first round of an answer has cost is gone for the next one', async () => {
+      const limits = { ['MAX_RUN_COST_USD']: '1', ['MAX_DAILY_COST_USD']: '3' };
+      for (const [before, left] of [[0, [1, 0.6]], [2.2, [0.8, 0.4]]] as const) {
+        const t = await bootChanges({ linked: [CLOUD], env: limits });
+        t.limit(id);
+        const given: number[] = [];
+        answerWith(t, id, async function* (req): AsyncGenerator<AdapterEvent> {
+          given.push(req.maxBudgetUsd!);
+          yield { type: 'init', provider: id, model: 'cloud-fast', transport: 'linked' };
+          yield { type: 'usage', usage: { costUsd: 0.1 } };
+          yield { type: 'usage', usage: { costUsd: 0.4 } };
+          yield done(given.length === 1 ? `Let me look.\n${/@@\w{6}/.exec(req.prompt)![0]} OPEN src/cart.js` : 'That is all.');
+        });
+        t.server.repo.addSpend(before);
+        const run = await ask(t, t.conversation().id, 'parallel', [id]);
+        expect(run.status).toBe('completed');
+        expect(given.map((sum) => Number(sum.toFixed(6)))).toEqual(left);
+        expect(spent(t)).toBeCloseTo(before + 0.8);
+      }
+    });
+
     it('so after a crash only the last seconds are missing, and nothing counts twice', async () => {
       const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-crash-')));
       try {
