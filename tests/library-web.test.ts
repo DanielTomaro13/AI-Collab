@@ -407,6 +407,10 @@ describe('the library on a device', () => {
     expect(device.names()).toEqual(['Complaint']);
     await device.do(({ putBack }) => putBack(['sign', 'unknown']));
     expect(device.names()).toEqual(['Sign']);
+    await device.do(({ putBack }) => putBack([], 'Drafts'));
+    expect(device.names()).toEqual(['Drafts']);
+    await device.do(({ putBack }) => putBack([], 'Not there any more'));
+    expect(device.names()).toEqual([]);
   });
 
   it('takes what was chosen on the empty screen into the conversation that is made of it', async () => {
