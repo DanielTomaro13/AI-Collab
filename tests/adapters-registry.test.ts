@@ -120,7 +120,7 @@ describe('Connections', () => {
 
   it('ask again after an update, and not when the version is known to be new enough', async () => {
     const asked = path.join(makeTempDir(), 'asked');
-    const cli = setupCli('claude', '', { version: '2.1.100 (Claude Code)' });
+    const cli = setupCli('claude', '', { version: '2.1.100 (Claude Code)', registry: { healthCacheTtlMs: 0 } });
     const { registry, config } = cli;
     await registry.learnVersions(['claude']);
     expect(connectionsOf(cli)).toBe('too_old');
@@ -131,6 +131,16 @@ describe('Connections', () => {
     );
     for (let i = 0; i < 3; i += 1) await registry.learnVersions(['claude']);
     expect(connectionsOf(cli)).toBe('yes');
+    expect(fs.readFileSync(asked, 'utf8')).toBe('x');
+  });
+
+  it('do not start a program that is too old each time somebody looks', async () => {
+    const asked = path.join(makeTempDir(), 'asked');
+    const cli = setupCli('claude', '', { version: '2.1.100 (Claude Code)' });
+    const { bin } = cli.config.providers.claude;
+    fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace("'--version') {", `$& fs.appendFileSync(${JSON.stringify(asked)}, 'x');`));
+    for (let i = 0; i < 3; i += 1) await cli.registry.learnVersions(['claude']);
+    expect(connectionsOf(cli)).toBe('too_old');
     expect(fs.readFileSync(asked, 'utf8')).toBe('x');
   });
 

@@ -198,6 +198,8 @@ export async function bootEngine(
   const h: Harness = { script: () => undefined, fail: () => false, before: () => {} };
 
   for (const agent of [...AGENTS, 'codex' as const]) {
+    // A test may let some of them run as programs.
+    if (adapters.getConfiguredTransport(agent) !== 'mock') continue;
     const adapter = adapters.getAdapter(agent) as MockProviderAdapter;
     const answers = new WeakMap<AdapterTurnRequest, string>();
     // Small pieces, so that what is shown while an answer streams is tested as well.

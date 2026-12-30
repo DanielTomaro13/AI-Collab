@@ -141,7 +141,8 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     return Object.fromEntries(PROVIDER_IDS.map((agent) => [agent, stateOf(agent)])) as ConnectionsOverview['agents'];
   }
 
-  app.get('/api/connections', authed, (c) => {
+  app.get('/api/connections', authed, async (c) => {
+    if (store.list().length > 0) await adapters.learnVersions?.(PROVIDER_IDS);
     const auth = c.get('auth');
     const asked = c.req.query('thread');
     const thread = asked === undefined || asked === NEW_THREAD ? null : threadOf(asked);

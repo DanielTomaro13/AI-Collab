@@ -267,8 +267,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const enough = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, this.versionWaitMs);
     });
-    // A version that was too old is asked for again, so that an update counts at once.
-    const checks = unsure.map((provider) => this.getHealth(provider, this.versions.has(provider)));
+    // A program that was too old is looked at again like any other, so that an update counts.
+    const checks = unsure.map((provider) => this.getHealth(provider));
     await Promise.race([Promise.allSettled(checks), enough]);
     clearTimeout(timer);
   }
