@@ -365,11 +365,16 @@ export class ConnectionStore {
         if (call.state !== 'running') this.move(call.id, [call.state], 'stopped', { reason: 'restarted', endedAt: now });
         else this.move(call.id, ['running'], call.looks ? 'failed' : 'unknown', { reason: 'lost', endedAt: now });
       }
-      this.db.run(
-        'UPDATE tool_calls SET result_text = NULL WHERE result_text IS NOT NULL AND ended_at < ?',
-        now - TOOL_LIMITS.keepResultsDays * DAY_MS,
-      );
+      this.forgetOldResults(now);
     });
+  }
+
+  /** What services sent back. Also while the app runs, because it can run for months. */
+  forgetOldResults(now: number): void {
+    this.db.run(
+      'UPDATE tool_calls SET result_text = NULL WHERE result_text IS NOT NULL AND ended_at < ?',
+      now - TOOL_LIMITS.keepResultsDays * DAY_MS,
+    );
   }
 }
 
