@@ -31,7 +31,7 @@ export interface CallViews {
 
 /** When exactly this change was made before, or may have been. */
 function doneBefore(call: CallRow, among: readonly CallRow[]): number | undefined {
-  if (call.askedBecause !== 'again') return undefined;
+  if (call.askedBecause === null || call.looks) return undefined;
   const same = among.filter((other) => other.id !== call.id && other.digest === call.digest && other.sentAt !== null && ['done', 'running', 'unknown'].includes(other.state));
   return same.map((other) => other.sentAt!).filter((at) => call.sentAt === null || at <= call.sentAt).at(-1);
 }

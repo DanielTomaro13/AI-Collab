@@ -219,6 +219,9 @@ describe('a question', () => {
     expect(before).not.toHaveProperty('question');
     expect(before).not.toHaveProperty('doneBeforeAt');
     expect(now).toMatchObject({ doneBeforeAt: 1_000, question: { webInTurn: 2 } });
+    // Also when something else is the first reason to ask.
+    waitingCall(notes, { askedBecause: 'secret', messageId: message.id });
+    expect((await phone.calls(thread)).at(-1)).toMatchObject({ because: 'secret', doneBeforeAt: 1_000 });
   });
 
   it('names where it would go, when that is why the owner is asked', async () => {

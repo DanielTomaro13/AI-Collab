@@ -5997,6 +5997,8 @@ export class OrchestrationEngine {
     const whole: FileRef[] = [];
     let changesKept = false;
     let gateway: TurnGateway | null = null;
+    // A program may go on for some seconds after it was stopped, but nothing of it goes out any more.
+    msgController.signal.addEventListener('abort', () => gateway?.close(), { once: true });
     /** An agent that waits for the owner's yes does not work, so that time is not part of its answer. */
     const workedMs = (until = Date.now()) => until - startMs - (gateway?.ownerMs() ?? 0);
     const watch = new AccessWatch({
