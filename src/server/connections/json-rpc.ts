@@ -1,17 +1,23 @@
 import type { Readable, Writable } from 'node:stream';
+import { hasHidden } from '../changes/lines.js';
 import { ServiceError, type JsonObject, type RawTool, type ServiceClient } from './types.js';
 
 /** The form of the protocol without sessions, and the older ones that begin with `initialize`. */
 export const NEWEST_VERSION = '2026-07-28';
 const SESSION_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const META = 'io.modelcontextprotocol/';
-const APP = { name: 'AI-Collab', version: '1' };
+export const APP_NAME = 'AI-Collab';
+const APP = { name: APP_NAME, version: '1' };
+/** How the app introduces itself to a service with sessions. */
+export const GREETING = { protocolVersion: SESSION_VERSIONS[0]!, capabilities: {}, clientInfo: APP };
 
 export const MAX_ANSWER_BYTES = 10 * 1024 * 1024;
 const MAX_TOOLS = 1_000;
 const MAX_PAGES = 50;
 const MAX_WORDS = 2_000;
-/** A service may ask back. More than this many questions are not answered any more. */
+/** Levels in the description or the answer of a tool. What is nested deeper breaks whoever walks through it. */
+const MAX_LEVELS = 100;
+/** A service may ask back. More than this many questions during one request are not answered any more. */
 const MAX_QUESTIONS_BACK = 100;
 
 export const SERVICE_LIMITS = { connectMs: 30_000, listMs: 60_000, callMs: 120_000 };
@@ -50,8 +56,15 @@ export class SessionLost extends ServiceError {
 /** The service understood the request and answered that it does not do it. */
 class Declined extends Error {}
 
-const isObject = (value: unknown): value is JsonObject =>
+export const isObject = (value: unknown): value is JsonObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+const isTooDeep = (value: unknown, levels = MAX_LEVELS): boolean =>
+  typeof value === 'object' && value !== null && (levels === 0 || Object.values(value).some((inner) => isTooDeep(inner, levels - 1)));
+/** Says how much of a limit is left. The clock of the Mac may be set anew meanwhile. */
+const countdown = (limitMs: number): (() => number) => {
+  const end = performance.now() + limitMs;
+  return () => Math.ceil(end - performance.now());
+};
 const words = (value: unknown): string => (typeof value === 'string' ? value : '').slice(0, MAX_WORDS);
 
 /** Every message in a piece of JSON. Text that is none, such as a line of a log, is passed over. */
@@ -111,12 +124,13 @@ export function overStreams(o: { toProgram: Writable; fromProgram: Readable; end
         (line) => readMessages(line).forEach(on.message),
         () => {
           close('The program sent too much at once.');
-          void o.end();
+          o.end().catch(() => {});
         },
       ));
       o.fromProgram.on('close', () => close('The program ended.'));
       o.fromProgram.on('error', () => close('The program ended.'));
       o.toProgram.on('error', () => close('The program ended.'));
+      if (o.fromProgram.destroyed) close('The program ended.');
     },
     async send(message, onSent) {
       if (closed) throw closed;
@@ -140,19 +154,17 @@ function asText(result: JsonObject): string {
   });
   if (texts.length > 0) return texts.join('\n');
   const other = result.structuredContent ?? result.toolResult;
-  return other === undefined ? '' : typeof other === 'string' ? other : JSON.stringify(other, null, 2);
+  if (isTooDeep(other)) return '[Data was left out: it has too many levels]';
+  return other === undefined ? '' : typeof other === 'string' ? other : JSON.stringify(other);
 }
-
-/** Signs that nobody sees, such as those that turn the direction of writing. */
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 function problemOf(tool: JsonObject): string | null {
   if (typeof tool.name !== 'string' || !tool.name) return 'It has no name.';
   if (tool.name.length > 200) return 'Its name is too long.';
-  if (UNSEEN.test(tool.name)) return 'Its name has signs in it that cannot be seen.';
+  if (hasHidden(tool.name) || /[\t\n\p{Cs}]/u.test(tool.name)) return 'Its name has signs in it that cannot be seen.';
   const schema = tool.inputSchema;
   if (!isObject(schema)) return 'It does not say what it needs.';
-  if (schema.type !== undefined && schema.type !== 'object') return 'What it needs is described in a form that agents cannot use.';
+  if ((schema.type !== undefined && schema.type !== 'object') || isTooDeep(tool)) return 'What it needs is described in a form that agents cannot use.';
   return null;
 }
 
@@ -175,6 +187,10 @@ function toRawTool(tool: JsonObject): RawTool {
   };
 }
 
+type ToolList = Awaited<ReturnType<ServiceClient['listTools']>>;
+const byName = (list: ToolList): Map<string, string> => new Map(list.tools.map((tool) => [tool.name, JSON.stringify(tool)]));
+const areEqual = (tools: JsonObject[]): boolean => new Set(tools.map((tool) => JSON.stringify(tool))).size === 1;
+
 interface Waiting {
   answer(result: JsonObject): void;
   fail(why: Error): void;
@@ -185,8 +201,10 @@ class ServiceSession implements ServiceClient {
   private lastId = 0;
   private questionsBack = 0;
   private version = SESSION_VERSIONS[0]!;
-  /** The tools as this client listed them last. */
-  private listed = new Map<string, string>();
+  /** The tools as the caller of this client saw them last. */
+  private shown = new Map<string, string>();
+  /** The tools of a session that began after that, which the caller has not seen. */
+  private offered: Map<string, string> | null = null;
   private ended = false;
 
   constructor(
@@ -222,11 +240,13 @@ class ServiceSession implements ServiceClient {
   private ask(method: string, params: JsonObject, o: { signal: AbortSignal; limitMs: number; onSent?(): void }): Promise<JsonObject> {
     const id = (this.lastId += 1);
     let sent = false;
+    this.questionsBack = 0;
     return new Promise((resolve, reject) => {
       const stop = (kind: 'slow' | 'lost', why: string): void => {
         this.transport.cancel?.(id);
-        const params = { requestId: id };
-        if (sent) this.transport.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params }).catch(() => {});
+        const notice: RpcMessage = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } };
+        // A greeting cannot be taken back.
+        if (sent && method !== 'initialize') this.transport.send(notice).catch(() => {});
         fail(new ServiceError(sent ? kind : 'away', why));
       };
       const aborted = (): void => stop('lost', 'The call was stopped.');
@@ -250,7 +270,7 @@ class ServiceSession implements ServiceClient {
           resolve(result);
         },
       });
-      const message: RpcMessage = { jsonrpc: '2.0', id, method, params: this.version === NEWEST_VERSION ? withMeta(params) : params };
+      const message: RpcMessage = { jsonrpc: '2.0', id, method, params: method !== 'initialize' && this.version === NEWEST_VERSION ? withMeta(params) : params };
       this.transport
         .send(message, () => {
           if (!sent) o.onSent?.();
@@ -262,16 +282,13 @@ class ServiceSession implements ServiceClient {
 
   async begin(signal: AbortSignal): Promise<void> {
     const o = { signal, limitMs: this.limits.connectMs };
-    this.speak(SESSION_VERSIONS[0]!);
     let greeting: JsonObject;
     try {
-      const hello = { protocolVersion: this.version, capabilities: {}, clientInfo: APP };
-      greeting = await this.ask('initialize', hello, o);
+      greeting = await this.ask('initialize', GREETING, o);
     } catch (error) {
       const refused = error instanceof Declined || (error instanceof ServiceError && error.kind === 'refused');
-      if (!refused) throw asAway(error);
-      if (await this.speaksNewest(o)) return;
-      throw error instanceof Declined ? new ServiceError('refused', error.message) : error;
+      if (refused && (await this.speaksNewest(o))) return;
+      throw asAway(error);
     }
     if (typeof greeting.protocolVersion !== 'string' || !SESSION_VERSIONS.includes(greeting.protocolVersion)) {
       throw new ServiceError('old_form', 'The service uses a form of the connection that this app does not know.');
@@ -282,9 +299,12 @@ class ServiceSession implements ServiceClient {
 
   /** Services without sessions refuse `initialize`. This is how they present themselves. */
   private async speaksNewest(o: { signal: AbortSignal; limitMs: number }): Promise<boolean> {
+    const before = this.version;
     this.speak(NEWEST_VERSION);
     const about = await this.ask('server/discover', {}, o).catch(() => null);
-    return Array.isArray(about?.supportedVersions) && about.supportedVersions.includes(NEWEST_VERSION);
+    const isRight = Array.isArray(about?.supportedVersions) && about.supportedVersions.includes(NEWEST_VERSION);
+    if (!isRight) this.speak(before);
+    return isRight;
   }
 
   private speak(version: string): void {
@@ -292,60 +312,74 @@ class ServiceSession implements ServiceClient {
     this.transport.speak?.(version);
   }
 
-  async listTools(signal: AbortSignal): Promise<{ tools: RawTool[]; unusable: { name: string; why: string }[] }> {
-    const until = Date.now() + this.limits.listMs;
-    const found: JsonObject[] = [];
+  async listTools(signal: AbortSignal): Promise<ToolList> {
+    const list = await this.readTools(signal).catch(async (error: unknown) => {
+      if (!(error instanceof SessionLost)) throw error;
+      await this.begin(signal);
+      return this.readTools(signal);
+    });
+    this.shown = byName(list);
+    this.offered = null;
+    return list;
+  }
+
+  private async readTools(signal: AbortSignal): Promise<ToolList> {
+    const left = countdown(this.limits.listMs);
+    const found: unknown[] = [];
     const cursors = new Set<unknown>();
     let cursor: unknown;
     do {
-      const limitMs = Math.max(1, Math.min(this.limits.connectMs, until - Date.now()));
+      const limitMs = Math.max(1, Math.min(this.limits.connectMs, left()));
       const page = await this.ask('tools/list', cursor === undefined ? {} : { cursor }, { signal, limitMs }).catch(asAwayRejection);
-      if (Array.isArray(page.tools)) found.push(...page.tools.filter(isObject));
+      // An answer without a list says nothing about the tools. It must not look as if all of them were gone.
+      if (!Array.isArray(page.tools)) throw new ServiceError('away', 'The service did not say which tools it has.');
       cursors.add(cursor);
       cursor = page.nextCursor ?? undefined;
       const more = cursor !== undefined && !cursors.has(cursor);
-      if (found.length > MAX_TOOLS || (more && cursors.size >= MAX_PAGES)) {
+      if (found.length + page.tools.length > MAX_TOOLS || (more && cursors.size >= MAX_PAGES)) {
         throw new ServiceError('refused', `The service has more than ${MAX_TOOLS} tools.`);
       }
+      found.push(...page.tools);
     } while (cursor !== undefined && !cursors.has(cursor));
-    return this.sort(found);
+    return this.sort(found.filter(isObject));
   }
 
   /** One bad tool never hides the others. */
-  private sort(found: JsonObject[]): { tools: RawTool[]; unusable: { name: string; why: string }[] } {
-    const byName = new Map<string, JsonObject[]>();
+  private sort(found: JsonObject[]): ToolList {
+    const names = new Map<string, JsonObject[]>();
     for (const tool of found) {
       const name = typeof tool.name === 'string' ? tool.name : '';
-      byName.set(name, [...(byName.get(name) ?? []), tool]);
+      names.set(name, [...(names.get(name) ?? []), tool]);
     }
     const tools: RawTool[] = [];
     const unusable: { name: string; why: string }[] = [];
-    for (const [name, same] of byName) {
-      const [first, ...others] = same.map((tool) => JSON.stringify(tool));
-      const tool = same[0]!;
-      const why = problemOf(tool) ?? (others.some((o) => o !== first) ? 'The service has two tools with this name.' : null);
-      const raw = why ? null : toRawTool(tool);
+    for (const [name, same] of names) {
+      const why = same.map(problemOf).find((problem) => problem !== null) ?? (areEqual(same) ? null : 'The service has two tools with this name.');
+      const raw = why ? null : toRawTool(same[0]!);
       const objection = why ?? this.transport.objection?.(raw!) ?? null;
       if (objection) unusable.push({ name: name.slice(0, 200), why: objection });
       else tools.push(raw!);
     }
-    this.listed = new Map(tools.map((tool) => [tool.name, JSON.stringify(tool)]));
     return { tools, unusable };
   }
 
   /** Fails with `away` or `sign_in` only when the service has surely not carried the call out. */
   async call(tool: string, args: JsonObject, o: { signal: AbortSignal; onSent(): void }): Promise<{ text: string; isError: boolean }> {
+    const left = countdown(this.limits.callMs);
     let sent = false;
     const onSent = (): void => {
       if (!sent) o.onSent();
       sent = true;
     };
-    const send = (): Promise<JsonObject> =>
-      this.ask('tools/call', { name: tool, arguments: args }, { signal: o.signal, limitMs: this.limits.callMs, onSent });
+    const send = (): Promise<JsonObject> => {
+      this.checkUnchanged(tool);
+      return this.ask('tools/call', { name: tool, arguments: args }, { signal: o.signal, limitMs: left(), onSent });
+    };
     try {
       const result = await send().catch(async (error: unknown) => {
-        if (!(error instanceof ServiceError) || error.kind !== 'away' || o.signal.aborted) throw error;
-        if (error instanceof SessionLost) await this.beginAgain(tool, o.signal);
+        const isSurelyNotDone = error instanceof ServiceError && error.kind === 'away';
+        if (!isSurelyNotDone || o.signal.aborted || left() <= 0) throw error;
+        if (error instanceof SessionLost) await this.beginAgain(AbortSignal.any([o.signal, AbortSignal.timeout(left())]));
         return send();
       });
       return this.readResult(result);
@@ -355,12 +389,19 @@ class ServiceSession implements ServiceClient {
     }
   }
 
-  /** In a new session the service may offer something else under the same name. Then nothing is sent. */
-  private async beginAgain(tool: string, signal: AbortSignal): Promise<void> {
-    const before = this.listed.get(tool);
+  private async beginAgain(signal: AbortSignal): Promise<void> {
     await this.begin(signal);
-    await this.listTools(signal);
-    if (before === undefined || this.listed.get(tool) !== before) {
+    this.offered = byName(await this.readTools(signal));
+  }
+
+  /**
+   * In a new session the service may offer something else under the same name. Until the caller has listed the tools
+   * again, only what is as it was shown is called.
+   */
+  private checkUnchanged(tool: string): void {
+    if (!this.offered) return;
+    const before = this.shown.get(tool);
+    if (before === undefined || this.offered.get(tool) !== before) {
       throw new ServiceError('away', 'The service began anew, and this tool is not the same any more.');
     }
   }

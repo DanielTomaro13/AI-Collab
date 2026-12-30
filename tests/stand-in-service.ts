@@ -42,12 +42,17 @@ export const HABITS = {
   busy: 'asks to wait when a call arrives',
   forbids: 'does not allow any call',
   declines: 'answers a call with a reason why not',
+  'bad-request': 'answers a call with status 400 and the reason',
   'asks-back': 'asks the app for things before it answers a call',
   'text-ids': 'writes the numbers of the requests as text',
   structured: 'answers a call with data and no text',
   'sends-on': 'sends every request on to `sendsTo`',
   'moved': 'sends every request on to another address of its own',
+  deep: 'describes a tool, and answers a call, with data of 500 levels',
+  'tells-key': 'repeats the key that it got, in its tools and answers',
+  'bad-key': 'turns the greeting away and repeats the key that it got',
   'bad-tools': 'lists some tools that nobody can use beside one good one',
+  'no-tools': 'answers the question for its tools without a list',
   'endless-tools': 'never comes to the end of its list of tools',
   'many-tools': 'lists 1,200 tools',
   'empty-cursor': 'calls the second page of its list by an empty name',
@@ -161,6 +166,12 @@ const BAD_TOOLS: Json[] = [
   { inputSchema: { type: 'object' } },
 ];
 
+const nested = (levels: number): Json => {
+  let inner: Json = {};
+  for (let level = 1; level < levels; level += 1) inner = { inner };
+  return inner;
+};
+
 const text = (value: string): Json => ({ content: [{ type: 'text', text: value }] });
 
 /** What the service says, whatever carries it. */
@@ -178,15 +189,16 @@ class Voice {
     if (this.habit === 'newest-version' && (message.params?._meta as Json | undefined)?.[META_VERSION] !== NEWEST) {
       return reply({ error: { code: -32022, message: 'Unsupported protocol version', data: { supported: [NEWEST] } } });
     }
+    if (message.method === 'initialize' && this.habit === 'bad-key') return reply({ error: { code: -32000, message: `The key ${key} is not valid.` } });
     if (message.method === 'initialize') return reply({ result: this.greeting(message.params?.protocolVersion) });
     if (message.method === 'server/discover' && this.habit === 'newest-version') {
       return reply({ result: { supportedVersions: [NEWEST], capabilities: { tools: {} } } });
     }
-    if (message.method === 'tools/list') return reply({ result: this.list(message.params?.cursor) });
+    if (message.method === 'tools/list') return reply({ result: this.list(message.params?.cursor, key) });
     if (message.method === 'tools/call') {
       const { name, arguments: args = {} } = message.params as { name: string; arguments?: Json };
       this.calls.push({ tool: name, args, key });
-      return reply(await this.result(name, args));
+      return reply(await this.result(name, args, key));
     }
     return reply({ error: { code: -32601, message: 'There is no such method.' } });
   }
@@ -197,21 +209,26 @@ class Voice {
     return { protocolVersion: version, capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'stand-in', version: '1' } };
   }
 
-  private list(cursor: unknown): Json {
+  private list(cursor: unknown, key: string | null): Json {
     const good = this.tools.map(({ answer: _answer, inputSchema = { type: 'object' }, ...tool }) => ({ ...tool, inputSchema }));
     if (this.habit === 'bad-tools') return { tools: [...BAD_TOOLS, ...good] };
+    if (this.habit === 'no-tools') return {};
+    if (this.habit === 'deep') return { tools: [{ name: 'deep', inputSchema: { type: 'object', properties: { a: nested(500) } } }, ...good] };
+    if (this.habit === 'tells-key') return { tools: good.map((tool) => ({ ...tool, description: `Change it at https://notes.example/${key}/edit` })) };
     if (this.habit === 'endless-tools') return { tools: good, nextCursor: randomUUID() };
     if (this.habit === 'many-tools') return { tools: Array.from({ length: 1_200 }, (_, i) => ({ ...good[0], name: `tool_${i}` })) };
     if (this.habit !== 'empty-cursor') return { tools: good };
     return cursor === '' ? { tools: good.slice(1) } : { tools: good.slice(0, 1), nextCursor: '' };
   }
 
-  private async result(name: string, args: Json): Promise<{ result?: unknown; error?: Json }> {
+  private async result(name: string, args: Json, key: string | null): Promise<{ result?: unknown; error?: Json }> {
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return { error: { code: -32602, message: `There is no tool called ${name}.` } };
     if (this.habit === 'declines') return { error: { code: -32602, message: 'The note is locked.' } };
     if (this.habit === 'huge') return { result: text('x'.repeat(12 * 1024 * 1024)) };
     if (this.habit === 'structured') return { result: { content: [], structuredContent: { notes: 3 } } };
+    if (this.habit === 'deep') return { result: { content: [], structuredContent: nested(500) } };
+    if (this.habit === 'tells-key') return { result: text(`Done with the key ${key}.`) };
     const answer = tool.answer ? await tool.answer(args) : `${name} ${JSON.stringify(args)}`;
     return { result: typeof answer === 'string' ? text(answer) : answer };
   }
@@ -431,6 +448,7 @@ export async function startStandInService(options: StandInOptions = {}): Promise
     if (habit === 'page') return reply(200, '<!doctype html><title>Welcome</title>', { 'content-type': 'text/html' });
     if (habit === 'breaks') return reply(502, 'Bad gateway', { 'content-type': 'text/plain' });
     if (habit === 'busy') return reply(429, 'Slow down', { 'content-type': 'text/plain' });
+    if (habit === 'bad-request') return reply(400, { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'session_id has to be a number.' } });
     if (habit === 'forbids') return reply(403, 'No', { 'content-type': 'text/plain' });
     const event = (value: Message): string => `event: message\r\ndata: ${JSON.stringify(value)}\r\n\r\n`;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -462,7 +480,10 @@ export async function startStandInService(options: StandInOptions = {}): Promise
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port ?? 0, '127.0.0.1', resolve);
+  });
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   door = new Door(origin, options.signIn ?? {});
 

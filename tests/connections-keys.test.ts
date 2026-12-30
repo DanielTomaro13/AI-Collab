@@ -1,13 +1,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keysOf } from '../src/server/connections/keys.js';
 
 let dataDir: string;
 beforeEach(() => void (dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-keys-'))));
-afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
 
+const withCode = (code: string): Error => Object.assign(new Error(`${code}: ${dataDir}`), { code });
 const folder = () => path.join(dataDir, 'connections');
 const signIn = (n: number) => ({ issuer: 'https://a.example', clientId: 'app', accessToken: `access-${n}`, refreshToken: `renewal-${n}` });
 
@@ -32,6 +36,24 @@ describe('the key files', () => {
     fs.writeFileSync(path.join(folder(), 'c1.json'), '{"headers":');
     expect(keys.read('c1')).toEqual({});
     for (const id of ['../ai-collab', 'a/b', '', '.', 'x'.repeat(65)]) expect(() => keys.read(id), id).toThrow('This is not the id');
+  });
+
+  it('leave nothing behind when they are removed, also not what a crash left there', () => {
+    const keys = keysOf(dataDir);
+    keys.write('c1', { headers: { 'x-api-key': 'first-key' } });
+    keys.write('c11', {});
+    fs.writeFileSync(path.join(folder(), 'c1.json.0a1b2c'), '{"headers":{"x-api-key":"first-key"}}');
+    keys.remove('c1');
+    expect(fs.readdirSync(folder())).toEqual(['c11.json']);
+  });
+
+  it('say so when they belong to another user, without naming the folder', () => {
+    const keys = keysOf(dataDir);
+    keys.write('c1', {});
+    vi.spyOn(fs, 'readFileSync').mockImplementation(() => {
+      throw withCode('EACCES');
+    });
+    expect(() => keys.read('c1')).toThrow(expect.objectContaining({ kind: 'sign_in', message: expect.not.stringContaining(dataDir) as string }));
   });
 
   it('take a renewed key only while they still hold the one it came from', () => {
@@ -61,14 +83,67 @@ describe('one at a time', () => {
     expect(fs.readdirSync(folder())).toEqual([]);
   });
 
-  it('does not wait for a lock that was left behind, and leaves the lock of somebody else alone', async () => {
-    const lock = path.join(folder(), 'c1.lock');
+  const leaveBehind = (seconds: number): string => {
+    const lock = path.join(folder(), 'c1.old.lock');
     fs.mkdirSync(folder(), { recursive: true });
     fs.writeFileSync(lock, 'somebody');
-    const old = new Date(Date.now() - 31_000);
-    fs.utimesSync(lock, old, old);
+    const then = new Date(Date.now() - seconds * 1_000);
+    fs.utimesSync(lock, then, then);
+    return lock;
+  };
+
+  it('does not wait for a lock that was left behind, and leaves the lock of somebody else alone', async () => {
+    leaveBehind(31);
+    const lock = path.join(folder(), 'c1.next.lock');
     await keysOf(dataDir).alone('c1', async () => fs.writeFileSync(lock, 'the next one'));
-    expect(fs.readFileSync(lock, 'utf8')).toBe('the next one');
+    expect(fs.readdirSync(folder())).toEqual(['c1.next.lock']);
+  });
+
+  it('waits for a lock that is not old yet, and not for the one of another connection', async () => {
+    const lock = leaveBehind(5);
+    let isIn = false;
+    const waiting = keysOf(dataDir).alone('c1', async () => void (isIn = true));
+    await keysOf(dataDir).alone('c', async () => {});
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(isIn).toBe(false);
+    fs.rmSync(lock);
+    await waiting;
+    expect(isIn).toBe(true);
+  });
+
+  it('lets in only one when several find a lock that was left behind at the same moment', async () => {
+    leaveBehind(31);
+    let inside = 0;
+    let most = 0;
+    const enter = () => keysOf(dataDir).alone('c1', async () => {
+      most = Math.max(most, (inside += 1));
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      inside -= 1;
+    });
+    // Two others come between the look of the first one at the old lock and what it does next.
+    const others: Promise<void>[] = [];
+    const look = fs.statSync;
+    vi.spyOn(fs, 'statSync').mockImplementationOnce(((file: string, o: object) => {
+      const seen = look(file, o);
+      others.push(enter(), enter());
+      return seen;
+    }) as typeof fs.statSync);
+    await enter();
+    await Promise.all(others);
+    expect(others).toHaveLength(2);
+    expect(most).toBe(1);
+  });
+
+  it('blocks nobody when the disk is full', async () => {
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((file) => {
+      write(file, '');
+      throw withCode('ENOSPC');
+    });
+    const work = vi.fn(async () => {});
+    await expect(keysOf(dataDir).alone('c1', work)).rejects.toThrow('ENOSPC');
+    expect(work).not.toHaveBeenCalled();
+    expect(fs.readdirSync(folder())).toEqual([]);
   });
 });
 
@@ -96,6 +171,12 @@ describe('taking the keys out of a text', () => {
         expect(keys.scrub('c1', packed)).toContain('[REDACTED]');
       }
     }
+  });
+
+  it('finds a key that stands written out in the address, and leaves the words beside it', () => {
+    const keys = keysOf(dataDir);
+    keys.write('c1', { url: 'https://notes.example/services/@notes-team/YWJjZGVm%3D%3D/mcp' });
+    expect(keys.scrub('c1', 'Our services for @notes-team: YWJjZGVm== and YWJjZGVm%3D%3D')).toBe('Our services for @notes-team: [REDACTED] and [REDACTED]');
   });
 
   it('leaves everything else as it is', () => {

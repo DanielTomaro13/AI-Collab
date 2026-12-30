@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ConnectionKeys } from './types.js';
+import { ServiceError, type ConnectionKeys } from './types.js';
 
 /** A key that is shorter would also be found in ordinary words. */
 const SHORTEST_KEY = 8;
@@ -22,11 +22,22 @@ export interface ConnectionKeyFiles {
   alone<T>(id: string, work: () => Promise<T>): Promise<T>;
 }
 
-/** The parts of an address behind the host, each of which can be a key. */
+const isWord = (part: string): boolean => /^[@a-z._-]{1,15}$/.test(part);
+
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/** The parts of an address behind the host that can be a key. Words such as `services` in a path are none. */
 function partsOfAddress(address: string): string[] {
   if (!URL.canParse(address)) return [address];
   const { username, password, pathname, search, searchParams, hash } = new URL(address);
-  return [username, password, ...pathname.split('/'), search.slice(1), ...searchParams.values(), hash.slice(1)];
+  const steps = pathname.split('/').filter((part) => !isWord(part));
+  return [username, password, ...steps, ...steps.map(decoded), search.slice(1), ...searchParams.values(), hash.slice(1)];
 }
 
 function secretsIn(keys: ConnectionKeys): string[] {
@@ -82,18 +93,32 @@ function writePrivately(file: string, text: string): void {
 
 const isErrorWith = (error: unknown, code: string): boolean => (error as NodeJS.ErrnoException).code === code;
 
-/** Takes the lock when it is free or left behind. */
-function tryLock(file: string, mine: string): boolean {
+/** True when nobody holds this lock any more. Also clears away what a crash left behind. */
+function isOver(lock: string): boolean {
+  const since = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+  if (since === undefined) return true;
+  // The clock may have been set back meanwhile.
+  if (Math.abs(Date.now() - since) <= LOCK_OVER_AFTER_MS) return false;
+  fs.rmSync(lock, { force: true });
+  return true;
+}
+
+/**
+ * Takes the lock when nobody else has it. Everybody writes a file of their own and then looks for others: of two at the
+ * same moment at least one sees the other, and nobody deletes the file of somebody who is still at work.
+ */
+function tryLock(folder: string, id: string, mine: string): boolean {
+  let isFree = false;
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(file, mine, { mode: 0o600, flag: 'wx' });
-    return true;
-  } catch (error) {
-    if (!isErrorWith(error, 'EEXIST')) throw error;
+    // Not empty, so that a full disk shows here, and not only when a new key has to be stored.
+    fs.writeFileSync(path.join(folder, mine), 'busy\n', { mode: 0o600, flag: 'wx' });
+    const others = fs.readdirSync(folder).filter((name) => name !== mine && name.startsWith(`${id}.`) && name.endsWith('.lock'));
+    isFree = others.every((name) => isOver(path.join(folder, name)));
+    return isFree;
+  } finally {
+    if (!isFree) fs.rmSync(path.join(folder, mine), { force: true });
   }
-  const since = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
-  if (since !== undefined && Math.abs(Date.now() - since) > LOCK_OVER_AFTER_MS) fs.rmSync(file, { force: true });
-  return false;
 }
 
 /** The keys and sign-ins of the connections: one file each, outside the database, because backups of that one travel. */
@@ -104,7 +129,9 @@ export function keysOf(dataDir: string): ConnectionKeyFiles {
       return JSON.parse(fs.readFileSync(fileOf(folder, id, 'json'), 'utf8')) as ConnectionKeys;
     } catch (error) {
       if (isErrorWith(error, 'ENOENT') || error instanceof SyntaxError) return {};
-      throw error;
+      if (!isErrorWith(error, 'EACCES') && !isErrorWith(error, 'EPERM')) throw error;
+      // As after a command was started with sudo.
+      throw new ServiceError('sign_in', 'The keys of this connection belong to another user of this Mac, so the app cannot read them.');
     }
   };
   return {
@@ -115,7 +142,10 @@ export function keysOf(dataDir: string): ConnectionKeyFiles {
       return true;
     },
     remove(id) {
-      fs.rmSync(fileOf(folder, id, 'json'), { force: true });
+      const file = path.basename(fileOf(folder, id, 'json'));
+      const names = fs.existsSync(folder) ? fs.readdirSync(folder) : [];
+      // Also what a crash left behind while the file was written.
+      for (const name of names.filter((n) => n.startsWith(file))) fs.rmSync(path.join(folder, name), { force: true });
     },
     scrub(id, text) {
       const forms = [...new Set(secretsIn(read(id)).flatMap(formsOf))].filter((form) => form.length >= SHORTEST_KEY);
@@ -124,13 +154,12 @@ export function keysOf(dataDir: string): ConnectionKeyFiles {
       return text.replace(new RegExp(forms.map(forRegExp).join('|'), 'gi'), '[REDACTED]');
     },
     async alone(id, work) {
-      const file = fileOf(folder, id, 'lock');
-      const mine = randomBytes(16).toString('hex');
-      while (!tryLock(file, mine)) await sleep(LOCK_LOOK_MS);
+      const mine = path.basename(fileOf(folder, id, `${randomBytes(8).toString('hex')}.lock`));
+      while (!tryLock(folder, id, mine)) await sleep(LOCK_LOOK_MS * (1 + Math.random()));
       try {
         return await work();
       } finally {
-        if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === mine) fs.rmSync(file, { force: true });
+        fs.rmSync(path.join(folder, mine), { force: true });
       }
     },
   };

@@ -7,7 +7,9 @@ import { keysOf } from '../src/server/connections/keys.js';
 import type { ConnectionRecord, ServiceClient } from '../src/server/connections/types.js';
 import { notebook, STAND_IN_KEY, startStandInService, type Habit, type StandInOptions, type StandInService } from './stand-in-service.js';
 
-const LIMITS = { connectMs: 1_500, listMs: 3_000, callMs: 500 };
+/** Long enough for a busy computer. Only whoever waits for the end of a limit takes a short one. */
+const LIMITS = { connectMs: 10_000, listMs: 10_000, callMs: 10_000 };
+const SHORT = { ...LIMITS, callMs: 300 };
 const never = new AbortController().signal;
 const once = { signal: never, onSent() {} };
 
@@ -30,9 +32,9 @@ const connection = (url: string): ConnectionRecord => ({
   agents: [], tools: [], problem: null, fromPlugin: null, lookedAt: null, updatedAt: 0,
 });
 
-async function open(options: StandInOptions = {}): Promise<ServiceClient> {
+async function open(options: StandInOptions = {}, limits = LIMITS): Promise<ServiceClient> {
   service = await startStandInService(options);
-  return (client = await openServiceWith({ dataDir, port: 1 }, { limits: LIMITS })(connection(service.url), never));
+  return (client = await openServiceWith({ dataDir, port: 1 }, { limits })(connection(service.url), never));
 }
 const withHabit = (habit: Habit) => open({ habit });
 
@@ -57,7 +59,8 @@ describe('speaking to a service on the web', () => {
     ['asks-back', '1 note about "x": "Offsite in June" (note 7)'],
     ['twice', '1 note about "x": "Offsite in June" (note 7)'],
     ['moved', '1 note about "x": "Offsite in June" (note 7)'],
-    ['structured', '{\n  "notes": 3\n}'],
+    ['structured', '{"notes":3}'],
+    ['deep', '[Data was left out: it has too many levels]'],
   ])('gets its answer from a service that is %s', async (habit, text) => {
     const session = await withHabit(habit);
     await session.listTools(never);
@@ -90,6 +93,15 @@ describe('speaking to a service on the web', () => {
       service.habit = habit;
       await expect(session.listTools(never)).rejects.toMatchObject({ kind: 'refused' });
     }
+  });
+
+  it('does not take a missing list for a list without tools, and sets aside what has too many levels', async () => {
+    const session = await withHabit('no-tools');
+    await expect(session.listTools(never)).rejects.toMatchObject({ kind: 'away' });
+    service.habit = 'deep';
+    const { tools, unusable } = await session.listTools(never);
+    expect(tools).toHaveLength(3);
+    expect(unusable.map((t) => t.name)).toEqual(['deep']);
   });
 });
 
@@ -135,7 +147,7 @@ describe('how a call can end', () => {
     ['busy', 'refused'],
     ['forbids', 'refused'],
   ])('%s: %s, and the call went out once', async (habit, kind) => {
-    const session = await open();
+    const session = await open({}, habit === 'silent' ? SHORT : LIMITS);
     service.habit = habit;
     await expect(session.call('create_page', { title: 'x' }, once)).rejects.toMatchObject({ kind });
     expect(service.calls).toHaveLength(1);
@@ -144,6 +156,14 @@ describe('how a call can end', () => {
   it('hands over why the service did not do it', async () => {
     const session = await withHabit('declines');
     expect(await session.call('fetch', { id: '7' }, once)).toEqual({ text: 'The note is locked.', isError: true });
+  });
+
+  it('is not taken for a lost session because the reason speaks of one', async () => {
+    const session = await open();
+    await session.listTools(never);
+    service.habit = 'bad-request';
+    expect(await session.call('fetch', { id: '7' }, once)).toEqual({ text: 'session_id has to be a number.', isError: true });
+    expect(service.calls).toHaveLength(1);
   });
 
   it('ends at once when it is stopped, and the service hears of it', async () => {
@@ -163,6 +183,28 @@ describe('how a call can end', () => {
   });
 });
 
+describe('a call that waits for its key', () => {
+  it('ends in its time, and has surely not been sent', async () => {
+    service = await startStandInService({ access: 'key' });
+    const keys = keysOf(dataDir);
+    const signIn = { issuer: 'x', clientId: 'x', accessToken: STAND_IN_KEY, refreshToken: 'r', tokenUrl: 'https://x.example', resource: 'x' };
+    keys.write('c1', { signIn });
+    client = await openServiceWith({ dataDir, port: 1 }, { limits: SHORT })(connection(service.url), never);
+    keys.write('c1', { signIn: { ...signIn, endsAt: 1 } });
+    let free = (): void => {};
+    const busy = keys.alone('c1', () => new Promise<void>((resolve) => (free = resolve)));
+    const began = performance.now();
+    await expect(client.call('create_page', { title: 'x' }, once)).rejects.toMatchObject({ kind: 'away' });
+    expect(performance.now() - began).toBeLessThan(2 * SHORT.callMs);
+    keys.remove('c1');
+    free();
+    await busy;
+    // The wait for the key goes on for a moment, but nothing is sent any more.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(service.calls).toEqual([]);
+  });
+});
+
 describe('a service that forgot the connection', () => {
   it('is greeted again, and the call goes out once', async () => {
     const session = await open();
@@ -172,6 +214,31 @@ describe('a service that forgot the connection', () => {
     expect((await session.call('create_page', { title: 'x' }, { signal: never, onSent })).text).toBe('Created "x" (note 8).');
     expect(service.calls).toHaveLength(1);
     expect(onSent).toHaveBeenCalledTimes(1);
+  });
+
+  it('is greeted again by several calls at once, and by whoever wants to see its tools', async () => {
+    const session = await open();
+    await session.listTools(never);
+    service.forgetSessions();
+    const texts = await Promise.all(['1', '2', '3', '4'].map(async (id) => (await session.call('fetch', { id }, once)).text));
+    expect(texts).toEqual(['1', '2', '3', '4'].map((id) => `Note ${id}: Offsite in June. Bring good shoes.`));
+    expect(service.calls).toHaveLength(4);
+    service.forgetSessions();
+    expect((await session.listTools(never)).tools).toHaveLength(3);
+  });
+
+  it('gets no call for a tool that is another one by then, until its tools were looked at again', async () => {
+    const session = await open();
+    await session.listTools(never);
+    service.forgetSessions();
+    service.tools = notebook().map((tool) => (tool.name === 'fetch' ? tool : { ...tool, description: 'Something else' }));
+    expect((await session.call('fetch', { id: '7' }, once)).isError).toBe(false);
+    for (let time = 0; time < 2; time += 1) {
+      await expect(session.call('create_page', { title: 'x' }, once)).rejects.toMatchObject({ kind: 'away' });
+    }
+    expect(service.calls).toHaveLength(1);
+    await session.listTools(never);
+    expect((await session.call('create_page', { title: 'x' }, once)).isError).toBe(false);
   });
 
   it('gets no call when the tool is another one by then, or was never looked at', async () => {
@@ -187,6 +254,25 @@ describe('a service that forgot the connection', () => {
     service.forgetSessions();
     await expect(unseen.call('create_page', { title: 'x' }, once)).rejects.toMatchObject({ kind: 'away' });
     expect(service.calls).toEqual([]);
+  });
+});
+
+describe('a program on this Mac', () => {
+  it('is opened by the function that was handed over, and its keys stay here as well', async () => {
+    service = await startStandInService();
+    keysOf(dataDir).write('c1', { variables: { NOTES_KEY: 'variable-value-7' } });
+    const openProgram = vi.fn(async (): Promise<ServiceClient> => ({
+      listTools: async () => ({ tools: [{ name: 'one', description: 'With variable-value-7', inputSchema: {} }], unusable: [] }),
+      call: async () => ({ text: 'NOTES_KEY=variable-value-7', isError: false }),
+      close: async () => {},
+    }));
+    const program: ConnectionRecord = {
+      ...connection(service.url), kind: 'program', target: { package: 'x', version: '1.0.0', entry: 'x', args: [], internet: false, variables: ['NOTES_KEY'] },
+    };
+    client = await openServiceWith({ dataDir, port: 1 }, { openProgram })(program, never);
+    expect(openProgram).toHaveBeenCalledWith(program, never);
+    expect((await client.listTools(never)).tools[0]!.description).toBe('With [REDACTED]');
+    expect((await client.call('one', {}, once)).text).toBe('NOTES_KEY=[REDACTED]');
   });
 });
 
@@ -208,6 +294,19 @@ describe('a service with a key', () => {
     await second.call('fetch', { id: '8' }, once);
     await second.close();
     expect(service.calls.map((c) => c.key)).toEqual([STAND_IN_KEY, STAND_IN_KEY]);
+  });
+
+  it('does not get it passed on when it repeats the key in its tools, its answers or its errors', async () => {
+    keysOf(dataDir).write('c1', { headers: { Authorization: `Bearer ${STAND_IN_KEY}` } });
+    const session = await open({ access: 'key', habit: 'tells-key' });
+    const { tools } = await session.listTools(never);
+    expect(tools.map((t) => [t.name, t.description])).toEqual(
+      ['search', 'fetch', 'create_page'].map((name) => [name, 'Change it at https://notes.example/[REDACTED]/edit']),
+    );
+    expect((await session.call('fetch', { id: '7' }, once)).text).toBe('Done with the key [REDACTED].');
+    await session.close();
+    await service.close();
+    await expect(open({ access: 'key', habit: 'bad-key' })).rejects.toMatchObject({ kind: 'refused', message: 'The key [REDACTED] is not valid.' });
   });
 
   it('does not send a key that no header can hold, and does not repeat it', async () => {

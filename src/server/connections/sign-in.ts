@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { KNOWN_SERVICES, type KnownService } from '../../shared/known-services.js';
+import { APP_NAME, GREETING, isObject } from './json-rpc.js';
 import { keysOf } from './keys.js';
-import { checkAddress, readText, safeFetch } from './safe-fetch.js';
+import { checkAddress, readText, refuse, safeFetch } from './safe-fetch.js';
 import { ServiceError, type ConnectionKeys, type ConnectionRecord, type JsonObject } from './types.js';
 
-const APP_NAME = 'AI-Collab';
 /** One request on the way to a sign-in. Shorter than the time after which a lock on the keys is void. */
 const STEP_MS = 15_000;
 const MAX_ANSWER_BYTES = 200_000;
@@ -14,8 +14,8 @@ const SIGN_IN_MS = 15 * 60_000;
 const MAX_BEGUN = 20;
 /** A key is renewed this long before its end, so that it does not end on the way. */
 const RENEW_BEFORE_MS = 60_000;
-/** With these answers a renewal will never work again. */
-const OVER_FOR_GOOD = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
+/** With these reasons a key may come later. Services have many words for every other one. */
+const ONLY_NOT_NOW = new Set(['temporarily_unavailable', 'server_error', 'slow_down']);
 
 /** The addresses at which one service signs people in, checked. */
 interface SignInPlace {
@@ -65,9 +65,6 @@ export function webAddress(connection: ConnectionRecord, keys: ConnectionKeys): 
   return { url: keys.url ?? url, ...(atHome ? { home: new URL(url).origin } : {}) };
 }
 
-const refuse = (why: string): never => {
-  throw new ServiceError('refused', why);
-};
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 const textsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []);
 const random = (): string => randomBytes(32).toString('base64url');
@@ -80,6 +77,8 @@ const RENTED_ENDINGS = new Set([
   'railway.app', 'replit.app', 'deno.dev', 'web.app', 'firebaseapp.com', 'run.app', 'appspot.com', 'cloudfront.net', 'amazonaws.com',
   'amazoncognito.com', 'azurewebsites.net', 'azurefd.net', 'windows.net', 'supabase.co', 'ngrok.io', 'ngrok.app', 'ngrok.dev',
   'ngrok-free.app', 'trycloudflare.com', 'auth0.com', 'okta.com', 'authkit.app', 'stytch.com', 'accounts.dev', 'gradio.live', 'hf.space',
+  'on.aws', 'awsapprunner.com', 'elasticbeanstalk.com', 'azurecontainerapps.io', 'azure-api.net', 'cloudfunctions.net', 'hosted.app',
+  'cloudflareaccess.com', 'modal.run', 'koyeb.app', 'lovable.app', 'val.run', 'glitch.me', 'zeabur.app', 'northflank.app', 'kinde.com',
 ]);
 /** In front of the sign of a country these are no names of their own, as in `co.uk`. */
 const COUNTRY_ENDINGS = new Set(['co', 'com', 'org', 'net', 'edu', 'gov', 'ac', 'or', 'ne', 'go', 'gob', 'gouv', 'ltd', 'plc', 'web', 'nom', 'id', 'sch']);
@@ -87,7 +86,7 @@ const COUNTRY_ENDINGS = new Set(['co', 'com', 'org', 'net', 'edu', 'gov', 'ac', 
 /** True for `auth.example.com` and `api.example.com`, false where only the open end of the name is the same. */
 export function isSameSite(a: string, b: string): boolean {
   if (a === b) return true;
-  if (net.isIP(a.replace(/^\[|\]$/g, '')) || net.isIP(b.replace(/^\[|\]$/g, ''))) return false;
+  if ([a, b].some((name) => net.isIP(name.replace(/^\[|\]$/g, '')) || name.split('.').includes(''))) return false;
   const [left, right] = [a.split('.').reverse(), b.split('.').reverse()];
   const [land = '', second = ''] = left;
   if (RENTED_ENDINGS.has(`${second}.${land}`)) return false;
@@ -117,8 +116,18 @@ async function askJson(
   } catch {
     // A page for people, or nothing at all.
   }
-  const isObject = typeof body === 'object' && body !== null && !Array.isArray(body);
-  return { ok: response.status >= 200 && response.status < 300, status: response.status, body: isObject ? (body as JsonObject) : {} };
+  return { ok: response.status >= 200 && response.status < 300, status: response.status, body: isObject(body) ? body : {} };
+}
+
+/** Looks at an address that the app only guessed. A page for people, or a way to elsewhere, says as much as nothing. */
+async function askGuess(address: string, home?: string): Promise<JsonObject> {
+  try {
+    const { ok, body } = await askJson(address, { home });
+    return ok ? body : {};
+  } catch (error) {
+    if (error instanceof ServiceError && error.kind !== 'away') return {};
+    throw error;
+  }
 }
 
 /** `Bearer resource_metadata="…", scope="read write"`, as a service answers whoever has no key. */
@@ -129,13 +138,12 @@ export function readChallenge(header: string | undefined): Record<string, string
 
 /** Asks the service without a key, because its refusal says where to sign in. */
 async function challengeOf(url: string, home?: string): Promise<Record<string, string>> {
-  const hello = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: APP_NAME, version: '1' } };
   const response = await safeFetch(url, {
     method: 'POST',
     home,
     signal: AbortSignal.timeout(STEP_MS),
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: hello }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: GREETING }),
   });
   response.body.destroy();
   return response.status === 401 ? readChallenge(response.headers['www-authenticate']) : {};
@@ -144,10 +152,11 @@ async function challengeOf(url: string, home?: string): Promise<Record<string, s
 /** What the service says about itself: who signs people in for it, and by which name it wants its keys. */
 async function aboutService(url: URL, challenge: Record<string, string>, home?: string): Promise<JsonObject | null> {
   const wellKnown = `${url.origin}/.well-known/oauth-protected-resource`;
-  const places = new Set([challenge.resource_metadata, `${wellKnown}${pathOf(url)}`, wellKnown].filter((v) => v));
-  for (const place of places) {
-    const { ok, body } = await askJson(place!, { home });
-    if (!ok || textsOf(body.authorization_servers).length === 0) continue;
+  const told = challenge.resource_metadata;
+  for (const place of new Set([told, `${wellKnown}${pathOf(url)}`, wellKnown])) {
+    if (!place) continue;
+    const body = place === told ? (await askJson(place, { home })).body : await askGuess(place, home);
+    if (textsOf(body.authorization_servers).length === 0) continue;
     const resource = textOf(body.resource);
     if (!resource) return body;
     const named = URL.canParse(resource) ? new URL(resource) : null;
@@ -166,8 +175,8 @@ async function aboutIssuer(issuer: string, home?: string): Promise<JsonObject> {
     ...(path ? [`${origin}${path}/.well-known/openid-configuration`] : []),
   ];
   for (const place of places) {
-    const { ok, body } = await askJson(place, { home });
-    if (!ok || !textOf(body.authorization_endpoint)) continue;
+    const body = await askGuess(place, home);
+    if (!textOf(body.authorization_endpoint)) continue;
     // Some services write the same address once with a slash at its end and once without.
     if (withoutSlash(textOf(body.issuer)) !== withoutSlash(issuer)) refuse('The sign-in of this service names somebody else.');
     return body;
@@ -253,8 +262,14 @@ type StoredSignIn = NonNullable<ConnectionKeys['signIn']>;
 type KeyPlace = { tokenUrl: string; resource: string; home?: string };
 
 class KeyRefused extends Error {
-  constructor(readonly reason: string, readonly status: number) {
+  constructor(private readonly reason: string, private readonly status: number) {
     super('The service gave no key.');
+  }
+
+  /** True when asking again later is of no use: the service said why not, does not know the app, or is not there any more. */
+  get isForGood(): boolean {
+    if (this.status >= 500 || [408, 425, 429].includes(this.status)) return false;
+    return this.reason ? !ONLY_NOT_NOW.has(this.reason) : [400, 401, 404, 410].includes(this.status);
   }
 }
 
@@ -305,7 +320,9 @@ export function signInsOf(config: { dataDir: string }): SignIns {
       const place = { tokenUrl: signIn.tokenUrl, resource: signIn.resource, home };
       const fresh = await fetchKey(place, client, { grant_type: 'refresh_token', refresh_token: signIn.refreshToken });
       const { endsAt: _over, ...kept } = signIn;
-      if (!keys.write(connection.id, { ...stored, signIn: { ...kept, ...fresh } }, signIn.refreshToken)) throw needsSignIn();
+      // Read once more: the page on the Mac may have stored something else beside it.
+      const now = keys.read(connection.id);
+      if (!keys.write(connection.id, { ...now, signIn: { ...kept, ...fresh } }, signIn.refreshToken)) throw needsSignIn();
       return fresh.accessToken;
     });
 
@@ -377,10 +394,11 @@ export function signInsOf(config: { dataDir: string }): SignIns {
       try {
         return await renew(connection, signIn);
       } catch (error) {
-        const over = error instanceof ServiceError ? error.kind === 'sign_in' : OVER_FOR_GOOD.has((error as KeyRefused).reason);
-        if (over) throw needsSignIn();
+        const isOver = error instanceof ServiceError ? error.kind === 'sign_in' : error instanceof KeyRefused && error.isForGood;
+        if (isOver) throw needsSignIn();
         if (works(0)) return signIn.accessToken;
-        throw error instanceof ServiceError ? error : new ServiceError('away', 'The service did not renew its key just now.');
+        // Whatever it was, the request that needed the key was not sent.
+        throw new ServiceError('away', 'The service did not renew its key just now.');
       }
     },
   };

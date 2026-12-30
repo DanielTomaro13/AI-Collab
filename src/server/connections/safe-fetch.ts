@@ -3,7 +3,7 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import { checkedLookup, isPrivateAddress, PRIVATE_NAME_ENDINGS } from '../security/private-address.js';
-import { MAX_ANSWER_BYTES } from './json-rpc.js';
+import { APP_NAME, MAX_ANSWER_BYTES } from './json-rpc.js';
 import { ServiceError } from './types.js';
 
 /** Where `npm run connections` shows its page. */
@@ -15,7 +15,7 @@ export const MAC_PAGE_PORT = 8786;
 export const OWN_PORTS = new Set<number>([MAC_PAGE_PORT]);
 
 const MAX_REDIRECTS = 3;
-const AGENT_NAME = 'AI-Collab';
+const CONNECT_MS = 30_000;
 
 export interface SafeRequest {
   method?: 'GET' | 'POST' | 'DELETE';
@@ -34,7 +34,7 @@ export interface SafeResponse {
   body: http.IncomingMessage;
 }
 
-const withoutBrackets = (host: string): string => host.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+const withoutBrackets = (host: string): string => host.replace(/^\[|\]$/g, '');
 
 /** Reaches the app itself, by any of the addresses of this Mac. */
 function isThisMac(address: string): boolean {
@@ -49,7 +49,7 @@ function isThisMac(address: string): boolean {
   return mine.check(address, net.isIP(address) === 6 ? 'ipv6' : 'ipv4');
 }
 
-const refuse = (why: string): never => {
+export const refuse = (why: string): never => {
   throw new ServiceError('refused', why);
 };
 
@@ -59,6 +59,8 @@ const refuse = (why: string): never => {
  */
 function closedAddresses(url: URL, home: string | undefined): (address: string) => boolean {
   const host = withoutBrackets(url.hostname);
+  // With a dot at its end the same name would look like another one wherever names are compared.
+  if (host.endsWith('.')) refuse('The address must not have a dot behind its name.');
   if (url.username || url.password) refuse('The address has a login in it. Leave it out.');
   if (home !== undefined && url.origin === new URL(home).origin && /^https?:$/.test(url.protocol)) {
     const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
@@ -84,9 +86,9 @@ export function checkAddress(address: string, home?: string): URL {
   return url;
 }
 
-function unreachable(error: NodeJS.ErrnoException): ServiceError {
-  if (error.code === 'EACCES') return new ServiceError('refused', 'This address is not one that the app may go to.');
-  if (/CERT|SIGNATURE|TLS|SSL/.test(error.code ?? '')) {
+function unreachable(code = ''): ServiceError {
+  if (code === 'EACCES') return new ServiceError('refused', 'This address is not one that the app may go to.');
+  if (/CERT|SIGNATURE|TLS|SSL/.test(code)) {
     return new ServiceError('away', 'The service could not prove that the address is its own.');
   }
   return new ServiceError('away', 'The service could not be reached.');
@@ -104,14 +106,29 @@ function once(url: URL, o: SafeRequest): Promise<SafeResponse> {
       lookup,
       signal: o.signal,
       headers: {
-        'user-agent': AGENT_NAME,
+        'user-agent': APP_NAME,
         'accept-encoding': 'identity',
         ...o.headers,
         ...(body ? { 'content-length': String(body.length) } : {}),
       },
     });
-    request.on('socket', (socket) => socket.once(secure ? 'secureConnect' : 'connect', () => o.onSent?.()));
-    request.on('error', (error) => reject(unreachable(error)));
+    const late = setTimeout(() => request.destroy(), CONNECT_MS);
+    request.on('socket', (socket) => socket.once(secure ? 'secureConnect' : 'connect', () => {
+      clearTimeout(late);
+      try {
+        o.onSent?.();
+      } catch (error) {
+        // Whoever cannot take note of the request does not want it to go out.
+        reject(error);
+        request.destroy();
+      }
+    }));
+    request.on('error', (error: NodeJS.ErrnoException) => reject(unreachable(error.code)));
+    // There is neither an answer nor an error when the other side wants to speak something else than http.
+    request.on('close', () => {
+      clearTimeout(late);
+      reject(unreachable());
+    });
     request.on('response', (response) => {
       // Whoever reads the answer hears of its errors. Nobody may be reading any more when the connection ends.
       response.on('error', () => {});
