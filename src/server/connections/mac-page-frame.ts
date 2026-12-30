@@ -133,7 +133,9 @@ a.note { display: flex; align-items: center; justify-content: space-between; gap
 .field > label, .field > .label { font-weight: 600; font-size: 0.875rem; }
 input[type='text'], input[type='password'], input[type='url'], select, textarea { width: 100%; min-height: 44px; padding: 0.5rem 0.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--text-primary); font: 1rem/1.4 var(--font-sans); }
 textarea { resize: vertical; }
-select { max-width: 100%; text-overflow: ellipsis; cursor: pointer; }
+/* Safari ignores the height of a list that keeps its own look, so its arrow is drawn here. */
+select { max-width: 100%; padding-right: 2rem; text-overflow: ellipsis; cursor: pointer; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%), linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%); background-position: right 1.0625rem center, right 0.75rem center; background-size: 0.3125rem 0.3125rem; background-repeat: no-repeat; }
+@media (forced-colors: active) { select { appearance: auto; } }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.625rem; }
 .tick { display: flex; align-items: flex-start; gap: 0.625rem; min-height: 44px; padding: 0.625rem 0; cursor: pointer; }
 .tick input { flex: none; width: 1.25rem; height: 1.25rem; margin: 0.0625rem 0 0; accent-color: var(--accent); }
