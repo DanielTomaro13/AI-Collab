@@ -144,6 +144,9 @@ details[open] > summary::before { transform: rotate(45deg); }
 details > summary:hover { color: var(--text-primary); }
 .words { padding: 0.75rem; border-radius: var(--radius-md); background: var(--bg-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .words + .words { margin-top: 0.5rem; }
+del, ins { display: block; padding: 0 0.25rem; border-radius: 4px; text-decoration: none; }
+del { background: var(--danger-soft); color: var(--danger-ink); }
+ins { background: var(--success-soft); color: var(--success-ink); }
 .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .beside { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 .beside > div { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; }

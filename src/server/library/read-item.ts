@@ -51,7 +51,8 @@ export function readItem(
   if (!lenient && text(head, 'name') !== id) refuse(`"name" has to be "${id}", like the file.`);
   if (!lenient && head.group !== undefined && head.group !== 'code') refuse('"group" can only be "code".');
 
-  const [words, sample] = splitSample(body);
+  // Elsewhere an example is a part of the words like any other.
+  const [words, sample] = lenient ? [body, ''] : splitSample(body);
   const description = text(head, 'description');
   const item = {
     kind,

@@ -78,6 +78,7 @@ export class Visitor {
     const data = new FormData(form, pressed as HTMLButtonElement);
     const fields = new URLSearchParams([...data.entries()].map(([field, value]) => [field, String(value)]));
     const address = new URL(form.getAttribute('action')!, this.at).href;
+    if (form.getAttribute('method') === 'get') return this.open(`${address}?${fields.toString()}`);
     return this.follow(address, await send(address, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', origin: new URL(this.at).origin },

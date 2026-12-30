@@ -13,6 +13,7 @@ import { foundSheet, MOST_KEYS, programSheet, startsProgramSheet, type Draft } f
 import { addressSheet, type Typed } from './mac-page-views.js';
 import { installProgram, programProblem, resolvePackage, type ProgramTarget } from './program.js';
 import { programDirs } from './program-files.js';
+import type { ConnectionStore } from './store.js';
 import { oneLine } from './tools.js';
 import type { ConnectionRecord } from './types.js';
 
@@ -75,6 +76,11 @@ function wantsOwnStep(codeDir: string): boolean {
     return false;
   }
 }
+
+export const isConnected = (store: ConnectionStore, what: FoundWhat): boolean =>
+  store.list().some(({ target }) =>
+    what.kind === 'web' ? 'url' in target && target.url === what.url && !target.restInKeys : what.kind === 'program' && 'package' in target && target.package === what.package,
+  );
 
 /** Installing a program, and bringing over what the owner uses in other apps. */
 export function programRoutes(app: Hono, desk: Desk, giving: Giving, home: string, steps: ProgramSteps = REAL_STEPS): void {
@@ -154,38 +160,40 @@ export function programRoutes(app: Hono, desk: Desk, giving: Giving, home: strin
 
   // --- Found on this Mac ---
 
-  const isConnected = (what: FoundWhat): boolean =>
-    store.list().some(({ target }) =>
-      what.kind === 'web' ? 'url' in target && target.url === what.url && !target.restInKeys : what.kind === 'program' && 'package' in target && target.package === what.package);
-  app.get('/found', (c) => desk.show(c, foundSheet(base, foundOn(home), APP_NAMES, isConnected, desk.noteOf(c))));
+  app.get('/found', (c) => desk.show(c, foundSheet(base, foundOn(home), APP_NAMES, (what) => isConnected(store, what), desk.noteOf(c))));
 
   app.post('/found', async (c) => {
     const { id } = await typedIn(c);
     const found = foundOn(home).flatMap((one) => one.found).find((one) => one.id === id);
     if (!found || found.what.kind === 'no') return desk.go(c, '/found', { words: 'This is not there any more.' });
-    return bringOver(c, found.name, found.what);
+    return bringOver(c, desk, giving, found.name, found.what, '/found');
   });
+}
 
-  /** Goes on with the same steps as for everything else. */
-  function bringOver(c: Context, name: string, what: Exclude<FoundWhat, { kind: 'no' }>): Response | Promise<Response> {
-    if (what.kind === 'program') {
-      const remark = [what.remark ?? '', what.variables.length > 0 ? 'Enter its keys once more, so that AI-Collab has its own.' : ''].filter(Boolean).join(' ');
-      return desk.show(c, programSheet(base, asTyped(what, name), remark ? { words: remark, kind: 'info' } : null));
-    }
-    const { protocol, hostname } = new URL(what.url);
-    const atHome = protocol === 'http:' || !hostname.includes('.') || (/^[\d.]+$|^\[/.test(hostname) && isPrivateAddress(hostname.replace(/^\[|\]$/g, '')));
-    const known = KNOWN_SERVICES.find(({ url }) => url === what.url);
-    if (what.holdsKey || atHome) {
-      const words = what.holdsKey ? 'Its address holds a key, so it was not taken. Paste the whole address here once more.' : 'Look at its address, and then connect it.';
-      return desk.show(c, addressSheet(base, { address: what.holdsKey ? '' : what.url, name, home: atHome ? 'yes' : '' }, { words, kind: 'info' }));
-    }
-    return desk.work(c, `Connecting ${oneLine(name, 50)}`, 'This takes a few seconds.', (signal) =>
-      giving.connect({ name: known?.name ?? name, service: known?.key ?? null, kind: 'web', target: { url: what.url }, fromPlugin: null }, {}, {
-        signal,
-        otherwise: (problem) => ({ to: desk.pathWith('/found', { words: `${oneLine(name, 50)}: ${problem}` }) }),
-      }),
-    );
+/**
+ * Goes on with the same steps as for everything else, for what stands in another app or in a plugin. `backTo` is where
+ * the owner came from.
+ */
+export function bringOver(c: Context, desk: Desk, giving: Giving, name: string, what: Exclude<FoundWhat, { kind: 'no' }>, backTo: string, plugin?: string): Response | Promise<Response> {
+  const { base } = desk;
+  const from: Typed = plugin ? { plugin } : {};
+  if (what.kind === 'program') {
+    const remark = [what.remark ?? '', what.variables.length > 0 ? `Enter its ${plugin ? 'keys' : 'keys once more, so that AI-Collab has its own'}.` : ''].filter(Boolean).join(' ');
+    return desk.show(c, programSheet(base, { ...asTyped(what, name), ...from }, remark ? { words: remark, kind: 'info' } : null));
   }
+  const { protocol, hostname } = new URL(what.url);
+  const atHome = protocol === 'http:' || !hostname.includes('.') || (/^[\d.]+$|^\[/.test(hostname) && isPrivateAddress(hostname.replace(/^\[|\]$/g, '')));
+  const known = KNOWN_SERVICES.find(({ url }) => url === what.url);
+  if (what.holdsKey || atHome) {
+    const words = what.holdsKey ? 'Its address holds a key, so it was not taken. Paste the whole address here once more.' : 'Look at its address, and then connect it.';
+    return desk.show(c, addressSheet(base, { address: what.holdsKey ? '' : what.url, name, home: atHome ? 'yes' : '', ...from }, { words, kind: 'info' }));
+  }
+  return desk.work(c, `Connecting ${oneLine(name, 50)}`, 'This takes a few seconds.', (signal) =>
+    giving.connect({ name: known?.name ?? name, service: known?.key ?? null, kind: 'web', target: { url: what.url }, fromPlugin: plugin ?? null }, {}, {
+      signal,
+      otherwise: (problem) => ({ to: desk.pathWith(backTo, { words: `${oneLine(name, 50)}: ${problem}` }) }),
+    }),
+  );
 }
 
 /** `@example/server-files` is called "files". */

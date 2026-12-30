@@ -70,7 +70,7 @@ function whyNot(command: string): string {
   const name = path.basename(command);
   if (/^(?:docker|podman)$/.test(name)) return 'It runs in Docker. AI-Collab starts only programs from npm.';
   if (/^(?:uvx?|pipx?|python[\d.]*)$/.test(name)) return 'It is written in Python. AI-Collab starts only programs from npm.';
-  if (/^(?:node|bun|deno|tsx)$/.test(name) || command.includes('/') || command.startsWith('.')) return 'It is a file on this Mac. AI-Collab starts only programs from npm.';
+  if (/^(?:node|bun|deno|tsx)$/.test(name) || command.includes('/') || command.startsWith('.')) return 'It starts a file of its own. AI-Collab starts only programs from npm.';
   return `It starts “${name.slice(0, 40)}”. AI-Collab starts only programs from npm.`;
 }
 
@@ -80,7 +80,7 @@ const isFolder = (word: string): boolean =>
 /** What a line such as `npx -y @example/files@1.4 ~/Documents` starts. */
 export function readCommand(command: string, args: string[], variables: string[] = []): FoundWhat {
   const [wanted = '', ...rest] = afterStarter(command, args) ?? [];
-  if (!wanted) return no(whyNot(command));
+  if (!wanted) return no(command.includes('${') ? 'It is a program that only the other app can start.' : whyNot(command));
   // `@example/files@1.4.2`: the first sign belongs to the name.
   const at = wanted.indexOf('@', 1);
   const [name, version] = at === -1 ? [wanted, 'latest'] : [wanted.slice(0, at), wanted.slice(at + 1)];
@@ -89,11 +89,14 @@ export function readCommand(command: string, args: string[], variables: string[]
   // It only passes everything on to an address, and the app can go there itself.
   if (name === 'mcp-remote' && address) return webFrom(address);
   const holdsKey = keyAmong(rest) !== null;
-  const words = holdsKey ? [] : rest.map((word) => (isFolder(word) ? expandHomeDir(word) : word));
+  // `${NAME}` is filled in by the other app.
+  const isFilledIn = rest.some((word) => word.includes('${'));
+  const words = holdsKey || isFilledIn ? [] : rest.map((word) => (isFolder(word) ? expandHomeDir(word) : word));
   const folders = words.filter(isFolder);
   const isLast = folders.length > 0 && words.at(-1) === folders[0];
   const remarks = [
     ...(holdsKey ? ['What stood behind its name holds a key, so it was not taken. Enter it again.'] : []),
+    ...(isFilledIn ? ['What stood behind its name is put together by the other app, so it was not taken.'] : []),
     ...(folders.length > 1 ? ['It used several folders. Here it can read one.'] : []),
   ];
   return {
@@ -117,8 +120,7 @@ function webFrom(address: string): FoundWhat {
 /** One entry of a list of services, as Claude, Cursor and many plugins write it. */
 export function readEntry(entry: unknown): FoundWhat {
   if (!isObject(entry)) return no('It cannot be read.');
-  const address = [entry.url, entry.serverUrl, entry.httpUrl].find((value) => typeof value === 'string');
-  // `${NAME}` is filled in by the other app.
+  const address = [entry.url, entry.serverUrl, entry.httpUrl].find((value) => typeof value === 'string' && value !== '');
   if (typeof address === 'string') return address.includes('${') ? no('Its address is put together by the other app.') : webFrom(address);
   if (typeof entry.command !== 'string' || !entry.command) return no('It says neither an address nor a program.');
   const names = isObject(entry.env) ? Object.keys(entry.env) : [];

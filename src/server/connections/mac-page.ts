@@ -9,6 +9,9 @@ import { KNOWN_SERVICES } from '../../shared/known-services.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
+import { Repository } from '../db/repo.js';
+import { createLibrary, type Library } from '../library/index.js';
+import { createLogger } from '../logger.js';
 import { openServiceWith } from './client.js';
 import { connectionRoutes } from './mac-page-connections.js';
 import { Desk, PageError, wordsOf, type Giving } from './mac-page-desk.js';
@@ -16,6 +19,7 @@ import { sheet } from './mac-page-frame.js';
 import type { Outcome } from './mac-page-jobs.js';
 import { programRoutes, type ProgramSteps } from './mac-page-programs.js';
 import { questionRoutes } from './mac-page-questions.js';
+import { skillRoutes } from './mac-page-skills.js';
 import { saySheet, waitSheet, type SignInFacts, type Typed } from './mac-page-views.js';
 import { endProgram, openProgram, stopPrograms } from './program.js';
 import { MAC_PAGE_PORT, OWN_PORTS } from './safe-fetch.js';
@@ -44,6 +48,7 @@ export interface MacPageDeps {
   home?: string;
   isAppRunning?: PageOptions['isAppRunning'];
   programs?: PageOptions['programs'];
+  linksAt?: string;
 }
 
 const HOST = '127.0.0.1';
@@ -247,6 +252,10 @@ interface PageOptions {
   home: string;
   isAppRunning?: () => Promise<boolean>;
   programs?: ProgramSteps & { openProgram: typeof openProgram };
+  /** Where skills and roles go. */
+  library: Library;
+  /** An address on this Mac that stands in for the internet, for links to skills. */
+  linksAt?: string;
 }
 
 /** The pages behind the random part of the address. */
@@ -254,6 +263,7 @@ function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions): 
   const app = new Hono();
   connectionRoutes(app, desk, connections);
   programRoutes(app, desk, connections, o.home, o.programs);
+  skillRoutes(app, desk, connections, o.library, { home: o.linksAt });
   questionRoutes(app, desk, connections, o.isAppRunning);
 
   app.get('/wait/:job', (c) => {
@@ -357,6 +367,8 @@ export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = I
   }, Math.min(30_000, idleMs));
   clock.unref();
 
-  app = pageApp(desk, connections, { host, once, onUse: () => (lastUse = Date.now()), end: () => void close(), home, ...o });
+  const logger = createLogger('warn', undefined, { stdoutWriter: (line) => process.stderr.write(line) });
+  const library = createLibrary({ config, repo: new Repository(db), logger });
+  app = pageApp(desk, connections, { library, host, once, onUse: () => (lastUse = Date.now()), end: () => void close(), home, ...o });
   return { url: `http://${host}/${secret}/`, once: `http://${host}/open/${once}`, ended, close };
 }

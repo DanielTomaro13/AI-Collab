@@ -82,12 +82,14 @@ describe('one entry', () => {
   it('that cannot be brought over says why', () => {
     expect(why({ command: 'docker', args: ['run', 'x'] })).toContain('Docker');
     expect(why({ command: '/opt/homebrew/bin/uvx', args: ['x'] })).toContain('Python');
-    expect(why({ command: 'node', args: ['/x/server.js'] })).toContain('a file on this Mac');
-    expect(why({ command: './run.sh' })).toContain('a file on this Mac');
+    expect(why({ command: 'node', args: ['/x/server.js'] })).toContain('a file of its own');
+    expect(why({ command: './run.sh' })).toContain('a file of its own');
     expect(why({ command: 'some-tool' })).toContain('It starts “some-tool”');
     expect(why({ command: 'npx', args: ['-y', 'github:someone/thing'] })).toContain('does not come from npm');
     expect(why({ url: 'https://${HOST}/mcp' })).toContain('put together by the other app');
     expect(why({})).toContain('neither an address nor a program');
+    expect(why({ type: 'http', url: '' })).toContain('neither an address nor a program');
+    expect(why({ command: '${EXTENSION}/start' })).toContain('only the other app can start');
   });
 
   it('that only passes on to an address is that address', () => {
@@ -99,6 +101,10 @@ describe('one entry', () => {
     const program = readEntry({ command: 'npx', args: ['-y', 'tool', '--api-key', KEY], env: { TOKEN: KEY } });
     expect(program).toMatchObject({ kind: 'program', args: [], variables: ['TOKEN'], remark: expect.stringContaining('holds a key') });
     expect(JSON.stringify(program)).not.toContain(KEY);
+  });
+
+  it('leaves out what the other app fills in', () => {
+    expect(readCommand('npx', ['a', '--home', '${HOME}'])).toMatchObject({ args: [], remark: expect.stringContaining('put together by the other app') });
   });
 
   it('knows the ways to start a package', () => {
