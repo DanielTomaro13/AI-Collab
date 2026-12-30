@@ -42,6 +42,11 @@ async function boot() {
     put,
     view,
     time,
+    /** Its 30 days are over, and the app looks what is due. */
+    signOut({ sessionId }: Phone): void {
+      t.server.db.run('UPDATE sessions SET expires_at = ? WHERE id = ?', time.now, sessionId);
+      for (const tick of [...time.ticks]) tick();
+    },
     /** What the screen sends: the task, and what each agent may use for it. */
     save: (connections: string[], over: Partial<ScheduledTask> = {}, rest: object = {}) => ({
       task: { ...LESSON, ...AT_SEVEN, connections, ...over },
@@ -453,6 +458,50 @@ describe('a task that runs while nobody is there', () => {
     expect((await doNow('tap-number-3')).status).toBe(200);
     await t.waitFor(() => t.service.calls.length === 1, 'the search');
     expect(t.service.calls).toMatchObject([{ args: { query: 'garden' } }]);
+  });
+
+  it('belongs to the device of the yes, whatever another one changes, and pauses with it', async () => {
+    const w = await taskThat('Look');
+    const phone = await new Phone(t, 'Another').setUp();
+    const view = async () => (await phone.ask<{ tasks: ScheduleView[] }>('/api/schedules')).body.tasks[0]!;
+    const save = async (body: object) => phone.ask<Saved>('/api/schedules/my-task-1', 'PUT', { ...body, basedOn: (await view()).updatedAt });
+    expect((await save(w.save([w.id], { question: 'Look twice', rule: { every: 'day', at: '09:00' } }))).status).toBe(200);
+    await phone.ask('/api/schedules/my-task-1/wishes', 'POST', { add: 'Shorter' });
+    expect(await view()).toMatchObject({ state: 'on', onDevice: 'My phone', wishes: ['Shorter'], task: { question: 'Look twice', rule: { at: '09:00' } } });
+
+    // A yes of its own takes it over.
+    const more = w.save([w.id, t.connect({ name: 'Second', rules: FREE_LOOK }).id].sort());
+    const { needsYes } = (await save(more)).body;
+    const proof = phone.device.says(needsYes!.challenge!);
+    expect(await save({ ...more, proof })).toMatchObject({ status: 200, body: { task: { state: 'on', onDevice: 'Another' } } });
+    w.signOut(w.phone);
+    expect(await view()).toMatchObject({ state: 'on' });
+    w.signOut(phone);
+    expect(t.server.schedules.overview().tasks[0]).toMatchObject({ state: 'paused', why: 'device_signed_out', about: { need: 'connection' } });
+  });
+
+  it('pauses with the device of the yes also where another one has changed it last', async () => {
+    const w = await taskThat('Look');
+    const phone = new Phone(t, 'Another');
+    const { updatedAt } = await w.view();
+    const words = { ...w.save([w.id], { question: 'Look twice' }), basedOn: updatedAt };
+    expect((await phone.ask<Saved>('/api/schedules/my-task-1', 'PUT', words)).body.task).toMatchObject({ state: 'on' });
+    w.signOut(w.phone);
+    const { tasks } = (await phone.ask<{ tasks: ScheduleView[] }>('/api/schedules')).body;
+    expect(tasks[0]).toMatchObject({ state: 'paused', why: 'device_signed_out', about: { need: 'connection' } });
+  });
+
+  it('is nobody’s before there is a yes, and goes with the last device without a connection', async () => {
+    const w = await boot();
+    const { id } = t.connect({ rules: FREE_LOOK });
+    const save = async (connections: string[]) =>
+      (await w.put('my-task-1', { ...w.save(connections), on: false, basedOn: (await w.view())?.updatedAt })).body.task;
+    expect(await save([])).toMatchObject({ onDevice: 'My phone' });
+    expect(await save([id])).toMatchObject({ state: 'off', onDevice: null });
+    expect(await w.phone.ask('/api/schedules/my-task-1/now', 'POST', { id: 'tap-number-1' })).toMatchObject({
+      status: 422, body: { error: { message: expect.stringContaining('it waits for a new yes from you.') } },
+    });
+    expect(await save([])).toMatchObject({ onDevice: 'My phone' });
   });
 
   it('needs a new yes for a try after another device has changed its words, once its device was signed out', async () => {
