@@ -170,6 +170,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
       return fail(res, path, 401, `Incorrect API key provided: ${given ?? 'none'}`);
     }
     if (req.method === 'GET') return look(res, path);
+    if (path === '/api/show') return describe(res, asked);
     const isOllama = path === '/api/chat';
     if (!isOllama && path !== '/v1/chat/completions') return fail(res, path, 404, 'not found');
     atOnce += 1;
@@ -198,9 +199,20 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     return fail(res, path, 404, 'not found');
   }
 
+  /** What one model can do, as Ollama says it. The length is the most that the model takes, not what it has now. */
+  function describe(res: http.ServerResponse, asked: Asked): void {
+    const model = plainModel(asked);
+    if (!chat.models.includes(model)) return fail(res, asked.path, 404, `model '${model}' not found`);
+    const info = { 'general.architecture': 'stand', 'stand.context_length': 40_960 };
+    json(res, { details: { family: 'stand', format: 'gguf' }, model_info: info, capabilities: ['completion', 'thinking'] });
+  }
+
   /** What is wrong with a question before anybody writes an answer. */
   function refusal(asked: Asked): [status: number, words: string] | null {
     const model = plainModel(asked);
+    if (asked.path === '/api/chat' && /[:-]cloud$/.test(model) && model !== asked.body.model) {
+      return [400, 'use either :local or :cloud, not both'];
+    }
     if (chat.habit === 'no-model' || !chat.models.includes(model)) return [404, `model '${model}' not found`];
     if (chat.habit === 'too-long' || count(asked.system + asked.question) > chat.context) {
       return [400, 'the prompt is longer than the context length currently available to the model; shorten the prompt'];

@@ -41,6 +41,8 @@ describe('the way of Ollama', () => {
     expect(await asOllama({ messages: [] })).toMatchObject([{ done: true, done_reason: 'load' }]);
     expect(await get('/api/ps')).toMatchObject({ models: [{ name: 'small:8b', context_length: 16_384 }] });
     expect(await get('/api/tags')).toMatchObject({ models: [{ name: 'small:8b' }, { name: 'tiny:1b' }] });
+    const facts = await (await ask('/api/show', { model: 'small:8b' })).json();
+    expect(facts).toMatchObject({ model_info: { 'stand.context_length': 40_960 }, capabilities: ['completion', 'thinking'] });
     expect(server.questions()).toEqual([]);
   });
 
@@ -50,6 +52,8 @@ describe('the way of Ollama', () => {
     expect([tooLong.status, await tooLong.json()]).toEqual([400, { error: expect.stringContaining('longer than the context') }]);
     const unknown = await ask('/api/chat', { model: 'nope', messages });
     expect([unknown.status, await unknown.json()]).toEqual([404, { error: "model 'nope' not found" }]);
+    const both = await ask('/api/chat', { model: 'x:cloud:local', messages });
+    expect([both.status, await both.json()]).toEqual([400, { error: 'use either :local or :cloud, not both' }]);
   });
 });
 
