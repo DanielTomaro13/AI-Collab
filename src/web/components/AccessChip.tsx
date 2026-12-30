@@ -1,6 +1,6 @@
 import type { ProjectSummary } from '../../shared/access.js';
 import { describeChoices, mayChange, type ConversationChoices } from '../lib/access.js';
-import { ChatIcon, EditIcon, FolderIcon, GlobeIcon, WarningIcon } from './Icons.js';
+import { ChatIcon, EditIcon, FolderIcon, GlobeIcon, PlugIcon, WarningIcon } from './Icons.js';
 
 interface AccessChipProps {
   choices: ConversationChoices;
@@ -14,9 +14,9 @@ interface AccessChipProps {
 }
 
 /** Always says what agents may use in this conversation, and opens the place to change it. */
-export function AccessChip({ choices, project, ineffective, loading, onOpen }: AccessChipProps) {
-  const label = loading ? 'Loading…' : describeChoices(choices, project);
-  const on = choices.webAccess || project !== null;
+export function AccessChip({ choices, project, services = [], ineffective, loading, onOpen }: AccessChipProps) {
+  const label = loading ? 'Loading…' : describeChoices(choices, project, services);
+  const on = choices.webAccess || project !== null || services.length > 0;
   return (
     <button
       type="button"
@@ -32,6 +32,7 @@ export function AccessChip({ choices, project, ineffective, loading, onOpen }: A
       {!on && <ChatIcon size={15} />}
       {choices.webAccess && <GlobeIcon size={15} />}
       {project && (mayChange(choices, project) ? <EditIcon size={15} /> : <FolderIcon size={15} />)}
+      {services.length > 0 && <PlugIcon size={15} />}
       <span className="access-chip-label">{label}</span>
     </button>
   );

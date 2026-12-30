@@ -1,18 +1,23 @@
 import { useState } from 'react';
 import type { AccessLimitPatch, AccessOverview, AgentAccess } from '../../shared/access.js';
+import type { ConnectionsOverview } from '../../shared/connections.js';
 import type { ProviderId } from '../../shared/types.js';
 import { BLOCK_REASONS } from '../lib/access.js';
+import { namesFor } from '../lib/connections.js';
 import { AGENT_META } from '../lib/format.js';
 import { ADD_FOLDER_COMMAND, NEVER_COMMANDS } from './AccessSheet.js';
 import { AgentMark } from './AgentMark.js';
 import { SwitchRow } from './Choices.js';
-import { FolderIcon } from './Icons.js';
+import { ChevronIcon, FolderIcon } from './Icons.js';
 
 interface AccessSettingsProps {
   overview: AccessOverview | null;
   loadFailed: boolean;
   /** Agents that are set up. The others have nothing to limit. */
   agents: ProviderId[];
+  /** Absent while nothing is connected. */
+  connections?: ConnectionsOverview | null;
+  onOpenConnections?: () => void;
   onChangeLimit: (provider: ProviderId, patch: AccessLimitPatch) => Promise<void>;
   onRetry: () => void;
 }
@@ -48,6 +53,8 @@ export function AccessSettings({
   overview,
   loadFailed,
   agents,
+  connections,
+  onOpenConnections,
   onChangeLimit,
   onRetry,
 }: AccessSettingsProps) {
@@ -106,6 +113,15 @@ export function AccessSettings({
                 onChange={(on) => change(provider, { [key]: on })}
               />
             ))}
+            {connections && connections.connections.length > 0 && (
+              <button type="button" className="switch-row connections-line" onClick={onOpenConnections}>
+                <span className="switch-row-text">
+                  <span className="option-card-title">Connections</span>
+                  <span className="option-card-desc">{namesFor(provider, connections).join(', ') || 'None'}</span>
+                </span>
+                <ChevronIcon size={18} className="connections-line-go" />
+              </button>
+            )}
           </section>
         ))}
 

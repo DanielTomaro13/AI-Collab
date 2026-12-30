@@ -6,6 +6,7 @@ import { KIND_NAMES, describeAmount, describeNeeds, describeWho, isMine } from '
 import type { LibraryNotes } from '../../lib/use-library-notes.js';
 import { MarkdownView } from '../MarkdownView.js';
 import { CopyIcon, EditIcon, TrashIcon } from '../Icons.js';
+import { SkillSourceNote } from '../connections/SkillSourceNote.js';
 import { NoteField } from './NoteField.js';
 
 interface AboutItemProps {
@@ -113,6 +114,8 @@ export function AboutItem(props: AboutItemProps) {
             </div>
           )
         )}
+
+        {source && <SkillSourceNote source={source} />}
 
         <Part title="You give">
           <p>{item.ask}</p>
