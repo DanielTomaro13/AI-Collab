@@ -102,6 +102,8 @@ describe('a key', () => {
       expect(text, form).toMatch(/^Wrong key \[REDACTED\]=*, try again$/);
     }
     expect(scrubKey({ ...HOME, key: 'none' }, 'There is none.')).toBe('There is none.');
+    // A word that a program takes for a key keeps nothing secret, and names of models have it in them.
+    expect(scrubKey({ ...HOME, key: 'lm-studio' }, 'lm-studio-community/small:8b')).toBe('lm-studio-community/small:8b');
     expect(scrubKey(HOME, 'As it was.')).toBe('As it was.');
   });
 });

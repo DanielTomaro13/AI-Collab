@@ -46,3 +46,11 @@ export function asRead(text: string): { plain: string; from: (at: number) => num
   add(text.slice(behind), behind, false);
   return { plain, from: (at) => places[at] ?? text.length };
 }
+
+/** How many signs at the end of a text may be the beginning of `mark`. */
+export function begunAtEnd(text: string, mark: string): number {
+  for (let length = Math.min(mark.length - 1, text.length); length > 0; length -= 1) {
+    if (mark.startsWith(text.slice(-length))) return length;
+  }
+  return 0;
+}

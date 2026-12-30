@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { asRead } from './as-read.js';
+import { asRead, begunAtEnd } from './as-read.js';
 import { ServiceError, type ConnectionKeys } from './types.js';
 
 /** A key that is shorter would also be found in ordinary words. */
@@ -78,24 +78,55 @@ function formsOf(secret: string): string[] {
 
 const forRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 
-/** Takes keys out of a text, in every form in which a service may send them back. Shorter ones than `SHORTEST_KEY` stay. */
-export function takeOut(secrets: readonly string[], text: string): string {
+/** A sign as in HTML that is not complete yet. */
+const HALF_A_SIGN = /&[#\w]{0,24}$/;
+/** So many signs can stand for one that is read. Nobody waits for more of them. */
+const MOST_FOR_ONE = 16;
+
+export interface KeyFinder {
+  /** The text without these keys, in every form in which a service may send them back. */
+  takeOut(text: string): string;
+  /** Where the last word begins to be one of these keys, and so many signs of it are there. Without one: the end. */
+  begunIn(text: string): { at: number; signs: number };
+}
+
+/** Null: none of them is long enough to be told apart from an ordinary word. */
+export function finderOf(secrets: readonly string[]): KeyFinder | null {
   const whole = secrets.filter((secret) => secret.length >= SHORTEST_KEY);
   const forms = [...new Set(whole.flatMap(formsOf))].filter((form) => form.length >= SHORTEST_KEY);
-  if (forms.length === 0) return text;
+  if (forms.length === 0) return null;
   forms.sort((a, b) => b.length - a.length);
   const any = new RegExp(forms.map(forRegExp).join('|'), 'gi');
-  const seen = text.replace(any, TAKEN);
-  // Once more as somebody reads it: other signs can stand between the letters or in their place.
-  const { plain, from } = asRead(seen);
-  let left = '';
-  let behind = 0;
-  for (const { 0: form, index } of plain === seen ? [] : plain.matchAll(any)) {
-    left += seen.slice(behind, from(index)) + TAKEN;
-    behind = from(index + form.length);
-  }
-  return left + seen.slice(behind);
+  const beginnings = [...new Set(forms.map((form) => form.toLowerCase()))];
+  const longest = forms[0]!.length;
+  return {
+    takeOut(text) {
+      const seen = text.replace(any, TAKEN);
+      // Once more as somebody reads it: other signs can stand between the letters or in their place.
+      const { plain, from } = asRead(seen);
+      let left = '';
+      let behind = 0;
+      for (const { 0: form, index } of plain === seen ? [] : plain.matchAll(any)) {
+        left += seen.slice(behind, from(index)) + TAKEN;
+        behind = from(index + form.length);
+      }
+      return left + seen.slice(behind);
+    },
+    begunIn(text) {
+      const start = Math.max(0, text.length - longest * MOST_FOR_ONE);
+      const end = text.slice(start);
+      const half = HALF_A_SIGN.exec(end)?.index ?? end.length;
+      // A sign without its end is read only when something else follows it.
+      const { plain, from } = asRead(half < end.length ? `${end.slice(0, half)}&` : end);
+      const words = (half < end.length ? plain.slice(0, -1) : plain).toLowerCase();
+      const signs = Math.max(...beginnings.map((form) => begunAtEnd(words, form)));
+      return { at: start + (signs > 0 ? from(words.length - signs) : half), signs };
+    },
+  };
 }
+
+/** Takes keys out of a text. Shorter ones than `SHORTEST_KEY` stay. */
+export const takeOut = (secrets: readonly string[], text: string): string => finderOf(secrets)?.takeOut(text) ?? text;
 
 function fileOf(folder: string, id: string, ending: string): string {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('This is not the id of a connection.');
