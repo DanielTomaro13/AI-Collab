@@ -554,7 +554,7 @@ class Asking {
     this.turn.onTimed?.(this.timing());
     // Spaces without width are no answer either.
     if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(text)) throw new Stopped(this.withoutAnswer(ending!, thinking !== ''));
-    const kept = ending === 'length' ? withoutCircle(text) : null;
+    const kept = ending === 'length' ? withoutCircle(text, this.texts.prompt) : null;
     const reply = { text: kept ?? text, stopReason: ending!, closed: true };
     const { error, note: end = '' } = howReplyEnded(name, reply, needsWhole ? { jsonSchema: {} } : {}, { maxOutputTokens: 0 });
     if (error) throw new Stopped({ ...error, retryable: false });
