@@ -38,7 +38,6 @@ import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
 import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
 import { agentName, nameAgents } from '../shared/wording.js';
-import { tooFewAgents } from '../shared/workflows.js';
 import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
@@ -2657,7 +2656,7 @@ export function App() {
       return false;
     }
     const { workflow } = library.chosen;
-    const tooFew = workflow && tooFewAgents(workflow.item, castNow(workflow, providers, usage).agents);
+    const tooFew = workflow && castNow(workflow, providers, usage).problem;
     if (tooFew) {
       pushToast(tooFew);
       // Somebody may have signed in meanwhile.
@@ -3582,6 +3581,7 @@ export function App() {
               chosen={library.chosen}
               cast={nextWorkflow ? nextWorkflow.cast : null}
               ready={nextWorkflow ? nextWorkflow.agents : []}
+              problem={nextWorkflow?.problem}
               has={isOn}
               onSwitchOn={switchOn}
               onAbout={librarySheet.showAbout}

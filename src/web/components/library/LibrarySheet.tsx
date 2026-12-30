@@ -11,7 +11,7 @@ import { copyName } from '../../lib/saved-teams.js';
 import type { LibraryState } from '../../lib/use-library.js';
 import type { Toast } from '../../lib/use-library-entries.js';
 import { openItem, type EditedItem, type LibrarySheetState, type LibraryTab } from '../../lib/use-library-sheet.js';
-import { agentsFor, castNow } from '../../lib/workflows.js';
+import { castNow } from '../../lib/workflows.js';
 import { TabStrip } from '../Choices.js';
 import { ChevronIcon, CloseIcon } from '../Icons.js';
 import { AboutItem } from './AboutItem.js';
@@ -86,6 +86,7 @@ export function LibrarySheet(props: LibrarySheetProps) {
   }, [open, level]);
 
   const ready = listByItself(providers);
+  const now = entry && castNow(entry, providers, usage);
 
   const handleSave = async (typed: LibraryItem, use: boolean): Promise<string | null> => {
     if (!editing) return null;
@@ -172,13 +173,14 @@ export function LibrarySheet(props: LibrarySheetProps) {
         />
       ) : making ? (
         <MakeYourOwn onMake={make} />
-      ) : entry ? (
+      ) : entry && now ? (
         <AboutItem
           key={entry.item.id}
           entry={entry}
           notes={notes}
-          cast={castNow(entry, providers, usage).cast}
-          ready={agentsFor(entry, providers)}
+          cast={now.cast}
+          ready={now.agents}
+          problem={now.problem}
           onUse={() => onUse(entry)}
           onExample={() => useExample(entry)}
           onEdit={() => sheet.edit(openItem({ item: entry.item, isNew: false, basedOn: entry.updatedAt ?? undefined }))}

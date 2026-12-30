@@ -106,10 +106,10 @@ export function countQuestions(steps: readonly WorkflowStep[], ready: number): n
 export const describeAmount = (steps: readonly WorkflowStep[], { seats }: Cast): string =>
   likeQuestions(seats.length || countQuestions(steps, 0));
 
-/** Who would do which step now, as a sentence, or why nobody can. */
-export function describeWho(item: LibraryItem, cast: Cast, ready: readonly ProviderId[]): string {
+/** Who would do which step now, as a sentence, or why nobody can. `problem`: what is known about that already. */
+export function describeWho(item: LibraryItem, cast: Cast, ready: readonly ProviderId[], problem?: string | null): string {
   const { kind, steps, prefer } = item;
-  if (steps) return tooFewAgents(item, ready) ?? `${capital(describeCast(steps, cast))}.`;
+  if (steps) return problem ?? tooFewAgents(item, ready) ?? `${capital(describeCast(steps, cast))}.`;
   const best = prefer.length > 0 ? ` Best with ${joinNames(prefer.map((id) => agentName(id)), 'or')}.` : '';
   return `${kind === 'schedule' ? 'Whoever has room.' : 'Whoever answers here.'}${best}`;
 }

@@ -12,6 +12,8 @@ interface ChosenLineProps {
   /** Who does which step, when a workflow is chosen. */
   cast: Cast | null;
   ready: ProviderId[];
+  /** Why the workflow cannot begin. */
+  problem?: string | null;
   /** What is switched on in this conversation. */
   has: (wish: Wish) => boolean;
   onSwitchOn: (wish: Wish) => void;
@@ -33,7 +35,10 @@ interface Row {
   isKnown: boolean;
 }
 
-function rowsOf({ role, skills, workflow, isNew }: Chosen, cast: Cast | null, { entries, ready }: Pick<ChosenLineProps, 'entries' | 'ready'>): Row[] {
+function rowsOf(
+  { role, skills, workflow, isNew }: Chosen,
+  { entries, cast, ready, problem }: Pick<ChosenLineProps, 'entries' | 'cast' | 'ready' | 'problem'>,
+): Row[] {
   const saysOf = (staysOn: boolean) =>
     workflow ? 'rests for this message' : staysOn ? 'stays on in this conversation' : 'for your next message';
   const isKnown = (kind: LibraryKind, id: string) => entries.some(({ item }) => item.kind === kind && item.id === id);
@@ -51,7 +56,7 @@ function rowsOf({ role, skills, workflow, isNew }: Chosen, cast: Cast | null, { 
   }
   if (!workflow || !cast) return rows;
   const { id, title, steps = [] } = workflow.item;
-  const tooFew = tooFewAgents(workflow.item, ready);
+  const tooFew = problem ?? tooFewAgents(workflow.item, ready);
   const says = [tooFew ? '' : describeCast(steps, cast), describeAmount(steps, cast)].filter(Boolean).join(' · ');
   const own = row('workflow', { id, name: title }, says, false);
   return [{ ...own, problem: own.problem ?? tooFew }, ...rows];
@@ -99,8 +104,8 @@ function LastTap({ label, name, onTap }: { label: string; name?: string; onTap: 
 }
 
 /** Says above the message box what is chosen, and nothing when nothing is. */
-export function ChosenLine({ entries, chosen, cast, ready, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
-  const rows = rowsOf(chosen, cast, { entries, ready });
+export function ChosenLine({ entries, chosen, cast, ready, problem: whyNot, has, onSwitchOn, onAbout, onKeep, onTakeOff }: ChosenLineProps) {
+  const rows = rowsOf(chosen, { entries, cast, ready, problem: whyNot });
   if (rows.length === 0) return null;
   return (
     <section className="chosen" aria-label="Chosen for your message">

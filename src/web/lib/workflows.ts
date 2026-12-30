@@ -2,13 +2,15 @@ import type { LibraryEntry } from '../../shared/library.js';
 import { sayFewer, sayProblem, sayShortened, sayStuck } from '../../shared/library-words.js';
 import { describeNotReady } from '../../shared/readiness.js';
 import { readExtras } from '../../shared/run-extras.js';
+import { linkedOnes } from '../../shared/linked.js';
 import { isBuiltIn, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
-import { agentName } from '../../shared/wording.js';
+import { agentName, nameAgents } from '../../shared/wording.js';
 import { gotPlace } from '../../shared/workload.js';
 import {
   castWorkflow,
   orderAgents,
+  tooFewAgents,
   type Cast,
   type WorkflowProblem,
   type WorkflowView,
@@ -19,22 +21,36 @@ import { agentMeta, joinNames, listByItself, listReadyProviders, type TurnGroup 
 import { visibleText } from './readable.js';
 import type { MessageHere } from './tool-calls.js';
 
-/** Whom a workflow can use: whoever the app may take by itself, and linked AIs that have a step of their own in it. */
+/**
+ * Whom a workflow can use: whoever the app may take by itself, and linked AIs that have a step of their own in it.
+ * What needs the web, a folder or a connection is not for the other linked ones.
+ */
 export function agentsFor({ item }: Pick<LibraryEntry, 'item'>, providers: ProviderHealth[]): ProviderId[] {
-  const byItself = listByItself(providers);
+  const byItself = listByItself(providers).filter((id) => isBuiltIn(id) || item.needs.length === 0);
   const named = listReadyProviders(providers).filter((id) => !byItself.includes(id) && item.steps?.some(({ who }) => who === id));
   return [...byItself, ...named];
 }
 
-/** Who would do which step if the workflow began now. `agents` goes along, so that it begins like this. */
+/**
+ * Who would do which step if the workflow began now. `agents` goes along, so that it begins like this. `problem`: why
+ * it cannot begin.
+ */
 export function castNow(
   entry: LibraryEntry,
   providers: ProviderHealth[],
   usage: UsageOverview | null,
-): { agents: ProviderId[]; cast: Cast } {
+): { agents: ProviderId[]; cast: Cast; problem: string | null } {
   const { item } = entry;
   const agents = orderAgents(item.prefer, agentsFor(entry, providers), usage ?? { providers: [] });
-  return { agents, cast: castWorkflow(item.steps ?? [], agents) };
+  const problem = agents.length === 0 ? (sayNeedsMore(entry, providers) ?? tooFewAgents(item, agents)) : tooFewAgents(item, agents);
+  return { agents, cast: castWorkflow(item.steps ?? [], agents), problem };
+}
+
+/** Linked AIs could answer, but not with what this workflow needs. */
+function sayNeedsMore({ item }: LibraryEntry, providers: ProviderHealth[]): string | null {
+  const linked = linkedOnes(listByItself(providers));
+  if (item.needs.length === 0 || linked.length === 0) return null;
+  return `${nameAgents(linked)} cannot search the web, open files or use connections, and this workflow needs that.`;
 }
 
 /** A workflow whose first part has not begun shows what the owner asked all the same. */
