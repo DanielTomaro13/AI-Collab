@@ -42,7 +42,7 @@ import {
   type Stand,
   type WhereForm,
 } from './mac-page-ai-views.js';
-import { newLinkedId } from './names.js';
+import { nameOfModel, newLinkedId } from './names.js';
 import { permitsOf, readKey, type Permits } from './permit.js';
 import { isSureHome, leadsHome, readAddress, samePlace } from './place.js';
 import { LinkedStore } from './store.js';
@@ -260,9 +260,7 @@ class AiDesk {
 
   nameWish(draft: Draft): string {
     const { known, settings, permit } = draft;
-    const model = settings.models?.fast ?? '';
-    const word = (model.split('/').at(-1) ?? '').split(':')[0]!.replace(/[^\p{L}\p{N} .+-]/gu, ' ').trim();
-    const wishes = permit.place === 'company' && !draft.passesTo ? [draft.name] : [word.charAt(0).toUpperCase() + word.slice(1), `My ${known.name}`];
+    const wishes = permit.place === 'company' && !draft.passesTo ? [draft.name] : [nameOfModel(settings.models?.fast ?? ''), `My ${known.name}`];
     for (const wish of [...wishes, 'My AI']) {
       for (const name of [wish, `${wish} 2`, `${wish} 3`]) if (!this.widen.nameProblem(name)) return name;
     }
@@ -336,7 +334,7 @@ class AiDesk {
     for await (const step of (this.o.tryOut ?? tryOut)(link, { contextBudgetTokens: config.contextBudgetTokens }, signal)) {
       if (step.costUsd) this.repo.addSpend(step.costUsd);
       if (step.step === 'loading') live.words = 'The model is being loaded. This can take some minutes.';
-      if (step.step === 'reading') live.words = 'It reads the question.';
+      if (step.step === 'reading') live.words = 'It reads the question and answers. A slow computer needs some minutes for that.';
       if (step.step === 'failed') throw new PageError(step.words ?? 'It did not answer.');
       if (step.step === 'answered') return step.speed ?? null;
     }

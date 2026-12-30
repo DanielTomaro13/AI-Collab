@@ -33,6 +33,18 @@ export function nameProblem(name: string, taken: Iterable<string>): string | nul
   return null;
 }
 
+/** How large a model is, and how it was made smaller. Everything behind that is of no use in a name. */
+const SIZE = /[-_. ](?:\d+(?:\.\d+)?[bm]|i?q\d+(?:_\w+)*|b?f(?:16|32)|gguf|mlx|[48]bit)(?![\p{L}\p{N}]).*$/iu;
+
+/** A name for a model, to begin with: `Qwen3-Coder` for `someone/qwen3-coder-30b-instruct-GGUF:Q4_K_M`. Can be empty. */
+export function nameOfModel(model: string): string {
+  const [last = ''] = (model.split('/').at(-1) ?? '').split(':');
+  const words = last.replace(SIZE, '').replace(/[^\p{L}\p{N} .+-]/gu, ' ').trim();
+  // Too long: up to the last whole word that has room.
+  const name = words.length <= MAX_NAME_CHARS ? words : words.slice(0, MAX_NAME_CHARS + 1).replace(/[-. ][^-. ]*$/, '').slice(0, MAX_NAME_CHARS);
+  return name.replace(/(^|-)\p{L}/gu, (letter) => letter.toUpperCase());
+}
+
 /**
  * What `@` calls it by: "Qwen at home" is `qwen-at-home`. `taken`: every short name that was ever given out, also those
  * of removed AIs, so that old texts keep their meaning.

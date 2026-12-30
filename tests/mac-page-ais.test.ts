@@ -81,6 +81,8 @@ describe('from “I have Ollama” to the first question', () => {
     expect(v.title).toBe('Study is linked');
     expect(v.text).toContain('It answers on this Mac. Costs nothing.');
     expect(v.text).toContain('@study What is a good name for a cat?');
+    // On the way to the first answer the app asks for a code, and nobody has to guess where it is.
+    expect(v.text).toContain('The first time it asks for a code: the Terminal shows it when AI-Collab starts, and “npm run auth:pair” shows a new one.');
     expect(v.link('Open AI-Collab').href).toBe(`http://127.0.0.1:${mac.config.port}/`);
 
     expect(only()).toMatchObject({

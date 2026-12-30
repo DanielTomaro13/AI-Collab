@@ -415,7 +415,7 @@ ${isOn ? '' : html`<div class="btns wide">${act(`${base}/ais/a/${id}/on`, 'Switc
 <ol><li>Open AI-Collab, here or on your phone.</li><li>Write <strong>@${short}</strong> and your question behind it, for example:</li></ol>
 <pre class="words" tabindex="0">@${short} What is a good name for a cat?</pre>
 <div class="btns">${html`<a class="btn ${isOn ? 'main' : ''}" href="${appAt}" target="_blank" rel="noreferrer noopener">Open AI-Collab</a>`}</div>
-<p class="small">If nothing opens there, AI-Collab is not running. Close this page, and then type “npm start” in the same window of the Terminal.</p></div>
+<p class="small">If nothing opens there, AI-Collab is not running. Close this page, and then type “npm start” in the same window of the Terminal. The first time it asks for a code: the Terminal shows it when AI-Collab starts, and “npm run auth:pair” shows a new one.</p></div>
 ${minutes && minutes >= 1 ? html`<div class="card"><h2>${name} takes its time</h2><p>For a short question that does not matter. When a conversation is long, it reads for about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} before it answers.</p>
 ${less ? html`<div class="btns">${act(`${base}/ais/a/${id}/less`, `Let it read only ${pages(less.pages)} at once`, '', { tokens: String(less.tokens) })}</div>` : ''}</div>` : ''}
 ${worksInTeams ? '' : html`<p class="quiet">It reads ${pages(n)} at once. That is too little for a team, so it answers alone.</p>`}
