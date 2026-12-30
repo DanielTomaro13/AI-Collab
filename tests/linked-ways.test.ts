@@ -105,6 +105,31 @@ describe('changes to files in a team that nobody leads', () => {
     return { t, run, cart: () => t.service.textOf(threadId, 'src/cart.js') };
   }
 
+  it('that did not fit are asked for once more, and words that come again are shown once', async () => {
+    for (const [again, shown] of [
+      ['I made it 1.', 'I made it 1.'],
+      ['I  made it 1.\nThe line was another one.', 'I  made it 1.\nThe line was another one.'],
+      ['Now it fits.', 'I made it 1.\n\nNow it fits.'],
+    ]) {
+      const t = await bootChanges({ linked: [STUDY], onlyLinked: true });
+      t.limit(study);
+      t.withoutTools(study);
+      t.h.script = ({ prompt, ...call }) => {
+        const rules = { ...call, prompt, system: prompt };
+        return t.calls.length === 1
+          ? `I made it 1.\n\n${change(rules, 'src/total.js', 'let total = 5;', 'let total = 1;')}`
+          : `${again}\n\n${change(rules, 'src/total.js', 'export const total = 0;', 'export const total = 1;')}`;
+      };
+      const { id: threadId } = t.conversation();
+      const run = await t.start(threadId, 'parallel', { selectedAgents: [study] });
+      expect((await t.finish(run.id)).status).toBe('completed');
+      expect(t.calls).toHaveLength(2);
+      expect(t.answers(run.id)).toMatchObject([{ status: 'completed', content: shown }]);
+      expect(t.service.textOf(threadId, 'src/total.js')).toContain('total = 1;');
+      await closeAll();
+    }
+  });
+
   it('come from one of them only, also when an answer is had again', async () => {
     const { t, run, cart } = await boot([shed, study]);
     expect(t.notices(run.id)).toEqual([

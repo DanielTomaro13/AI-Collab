@@ -167,6 +167,7 @@ import {
   addUsage,
   COPY_TO_COME,
   describeResult,
+  joinRounds,
   joinTexts,
   mergeUsage,
   MIN_ROUND_MS,
@@ -6519,7 +6520,7 @@ export class OrchestrationEngine {
             if (!ended || errorCode || msgController.signal.aborted) break;
             if (!cameFromApi) whole.push(...wholeFiles);
             const taken = cameFromApi ? { shown: mayThink.whole(answer), followUp: null } : this.takeRound(turn, answer, shown, opts);
-            content = joinTexts(content, taken.shown);
+            content = (isLinked ? joinRounds : joinTexts)(content, taken.shown);
             thinking = joinTexts(thinking, mayThink.whole(thought));
             rounds += 1;
             succeeded = true;
