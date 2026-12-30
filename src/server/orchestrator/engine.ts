@@ -4881,6 +4881,96 @@ export class OrchestrationEngine {
     return outcome;
   }
 
+  /** Has each reviewer read all sections. Null when the run was stopped meanwhile. */
+  private async runReviewRound(
+    handle: ActiveRunHandle,
+    thread: ThreadRecord,
+    work: TeamWork,
+    sections: readonly TeamSection[],
+    reviewers: readonly ProviderId[],
+    roundIndex: number,
+  ): Promise<{ parsedReviews: TeamReview[]; reviews: TeamReviewEntry[]; patches: AttributedPatch[] } | null> {
+    const round = this.openTeamRound(handle, roundIndex, 'team_review');
+    const reviewOutcomes = await Promise.all(
+      reviewers.map(async (agentId) => {
+        const msg = this.repo.createMessage({
+          threadId: handle.threadId,
+          runId: handle.runId,
+          roundId: round.id,
+          role: 'assistant',
+          kind: 'team_review',
+          agentId,
+          transportMode: this.adapters.getConfiguredTransport(agentId),
+          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
+          status: 'streaming',
+        });
+        const outcome = await this.streamMessageWithAdapter<TeamReview>({
+          handle,
+          runId: handle.runId,
+          threadId: handle.threadId,
+          roundId: round.id,
+          roundIndex: round.roundIndex,
+          roundKind: 'team_review',
+          message: msg,
+          agentId,
+          quality: handle.quality,
+          ...this.buildReviewTurn(handle, thread, work, sections, agentId),
+          attachments: handle.attachments,
+          signal: handle.abortController.signal,
+          tracer: handle.tracer,
+          verdictSchema: undefined,
+        });
+        const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema);
+        if (outcome.ok && extracted.verdict) {
+          handle.copy.recordReview(agentId, outcome.whole ?? [], extracted.verdict);
+        }
+        return {
+          agentId,
+          ok: outcome.ok,
+          review: extracted.verdict,
+          prose: extracted.cleanText,
+          citations: outcome.message.citations,
+          messageId: msg.id,
+        };
+      }),
+    );
+
+    if (handle.abortController.signal.aborted) {
+      await this.finishStoppedTeam(handle, round);
+      return null;
+    }
+
+    const parsedReviews = reviewOutcomes
+      .map((r) => r.review)
+      .filter((r): r is TeamReview => r !== null);
+    const reviews: TeamReviewEntry[] = reviewOutcomes.filter(
+      (r) => r.ok && (r.review !== null || r.prose.trim().length > 0),
+    );
+    const patches = attributePatches(
+      reviews,
+      sections.map((r) => r.item),
+    );
+    const artifact = assembleArtifact(sections, patches);
+    this.repo.updateRunArtifact(handle.runId, artifact);
+    const reviewFailed = reviewOutcomes.every((r) => !r.ok) || parsedReviews.length === 0;
+    if (reviewFailed || reviewOutcomes.some((r) => !r.ok || r.review === null)) {
+      handle.degraded = true;
+    }
+    this.closeTeamRound(handle, round, reviewFailed ? 'failed' : 'completed');
+    this.eventBus.publish({
+      threadId: handle.threadId,
+      runId: handle.runId,
+      type: 'team.review',
+      payload: {
+        artifactMd: artifact,
+        reviews: reviewOutcomes.flatMap(({ agentId, messageId, review }) =>
+          review ? [{ agentId, messageId, ...review }] : [],
+        ),
+      },
+    });
+    return { parsedReviews, reviews, patches };
+  }
+
   /** The parts that problems in files go back to, as long as their agents may still change files. */
   private partsWithFileProblems(
     handle: ActiveRunHandle,
@@ -5386,88 +5476,16 @@ export class OrchestrationEngine {
     let artifact = assembleArtifact(completedSpecialists, []);
     this.repo.updateRunArtifact(handle.runId, artifact);
 
-    const reviewRound = this.openTeamRound(handle, nextRound++, 'team_review');
-
     const authors = [...new Set(completedSpecialists.map((r) => r.item.owner))];
     const teammates = participants.filter((id) => !authors.includes(id) && !failedAgents.has(id));
     // A sole author would only be checking its own work.
     const reviewers = authors.length === 1 && teammates.length > 0 ? teammates : authors;
-    const reviewOutcomes = await Promise.all(
-      reviewers.map(async (agentId) => {
-        const msg = this.repo.createMessage({
-          threadId: handle.threadId,
-          runId: handle.runId,
-          roundId: reviewRound.id,
-          role: 'assistant',
-          kind: 'team_review',
-          agentId,
-          transportMode: this.adapters.getConfiguredTransport(agentId),
-          modelId: this.adapters.getCapabilities(agentId).models[handle.quality],
-          status: 'streaming',
-        });
-        const outcome = await this.streamMessageWithAdapter<TeamReview>({
-          handle,
-          runId: handle.runId,
-          threadId: handle.threadId,
-          roundId: reviewRound.id,
-          roundIndex: reviewRound.roundIndex,
-          roundKind: 'team_review',
-          message: msg,
-          agentId,
-          quality: handle.quality,
-          ...this.buildReviewTurn(handle, thread, work, completedSpecialists, agentId),
-          attachments: handle.attachments,
-          signal: handle.abortController.signal,
-          tracer: handle.tracer,
-          verdictSchema: undefined,
-        });
-        const extracted = extractFencedTrailer(outcome.rawText, 'ai-collab-review', TeamReviewSchema);
-        if (outcome.ok && extracted.verdict) {
-          handle.copy.recordReview(agentId, outcome.whole ?? [], extracted.verdict);
-        }
-        return {
-          agentId,
-          ok: outcome.ok,
-          review: extracted.verdict,
-          prose: extracted.cleanText,
-          citations: outcome.message.citations,
-          messageId: msg.id,
-        };
-      }),
-    );
-
-    if (handle.abortController.signal.aborted) return this.finishStoppedTeam(handle, reviewRound);
-
-    const parsedReviews = reviewOutcomes
-      .map((r) => r.review)
-      .filter((r): r is TeamReview => r !== null);
-    const reviews: TeamReviewEntry[] = reviewOutcomes.filter(
-      (r) => r.ok && (r.review !== null || r.prose.trim().length > 0),
-    );
-    const patches = attributePatches(
-      reviews,
-      completedSpecialists.map((r) => r.item),
-    );
+    const review = await this.runReviewRound(handle, thread, work, completedSpecialists, reviewers, nextRound++);
+    if (!review) return;
+    const { parsedReviews, reviews, patches } = review;
     // A patch stays open until its section is revised: the owner then already had it in hand.
     let openPatches = patches;
     artifact = assembleArtifact(completedSpecialists, openPatches);
-    this.repo.updateRunArtifact(handle.runId, artifact);
-    const reviewFailed = reviewOutcomes.every((r) => !r.ok) || parsedReviews.length === 0;
-    if (reviewFailed || reviewOutcomes.some((r) => !r.ok || r.review === null)) {
-      handle.degraded = true;
-    }
-    this.closeTeamRound(handle, reviewRound, reviewFailed ? 'failed' : 'completed');
-    this.eventBus.publish({
-      threadId: handle.threadId,
-      runId: handle.runId,
-      type: 'team.review',
-      payload: {
-        artifactMd: artifact,
-        reviews: reviewOutcomes.flatMap(({ agentId, messageId, review }) =>
-          review ? [{ agentId, messageId, ...review }] : [],
-        ),
-      },
-    });
 
     // Optional bounded revision (hard cap = 1), only when a reviewer reported something to fix
     const hasFindings = parsedReviews.some(
