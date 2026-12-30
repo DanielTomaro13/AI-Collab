@@ -24,6 +24,7 @@ beforeEach(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   server.closeAllConnections();
   server.close();
@@ -48,6 +49,7 @@ describe('addresses that the app does not go to', () => {
     'https://169.254.169.254/latest',
     'https://localhost/mcp',
     'https://localhost./mcp',
+    'https://example.com./mcp',
     'https://notes.local/mcp',
     'https://router/mcp',
     'file:///etc/hosts',
@@ -158,6 +160,34 @@ describe('reading an answer', () => {
       res.write('half', () => res.destroy());
     };
     await expect(readText(await safeFetch(origin, { signal, home: origin }))).rejects.toMatchObject({ kind: 'lost' });
+  });
+
+  it('gives up after half a minute when the connection does not come about', async () => {
+    vi.spyOn(dns, 'lookup').mockImplementation((() => {}) as unknown as typeof dns.lookup);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const failed = expect(safeFetch('https://service.example/mcp', { signal })).rejects.toMatchObject({ kind: 'away' });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await failed;
+  });
+
+  it('ends when the other side wants to speak something else than http', async () => {
+    const other = net.createServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', () => socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: other\r\nConnection: Upgrade\r\n\r\n'));
+    });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const home = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+    await expect(safeFetch(home, { signal, home })).rejects.toMatchObject({ kind: 'away' });
+    other.close();
+  });
+
+  it('sends nothing when nobody could take note of it, for example with a full disk', async () => {
+    const onSent = (): never => {
+      throw new Error('ENOSPC');
+    };
+    await expect(safeFetch(origin, { signal, home: origin, method: 'POST', body: 'x', onSent })).rejects.toMatchObject({ kind: 'refused' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(seen).toEqual([]);
   });
 
   it('tells when the request may have been read, and stops with its signal', async () => {
