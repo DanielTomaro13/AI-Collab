@@ -39,8 +39,7 @@ async function withCopy() {
   const root = newRoot();
   const copy = path.join(root, 'copy.db');
   link(root, STUDY, { ...GARAGE, settings: { ...GARAGE.settings, staysHome: true } }, CLOUD);
-  await backUp(root, copy);
-  return { root, copy };
+  return { root, copy, said: await backUp(root, copy) };
 }
 
 describe('linked AIs in an older backup', { timeout: 60_000 }, () => {
@@ -59,7 +58,8 @@ describe('linked AIs in an older backup', { timeout: 60_000 }, () => {
   });
 
   it('lead nowhere on another Mac, also when somebody switches them on', async () => {
-    const { copy } = await withCopy();
+    const { copy, said } = await withCopy();
+    expect(said).toContain('On another Mac you have to link them again: npm run ais\n');
     expect(fs.readFileSync(copy).includes(KEY)).toBe(false);
     const other = newRoot();
     expect(await restore(other, copy)).toContain(LOOK);
@@ -116,7 +116,7 @@ describe('linked AIs in an older backup', { timeout: 60_000 }, () => {
   it('are not mentioned when nothing was ever linked', async () => {
     const root = newRoot();
     inData(root, () => {});
-    await backUp(root, path.join(root, 'copy.db'));
+    expect(await backUp(root, path.join(root, 'copy.db'))).not.toContain('npm run ais');
     expect(await restore(root, path.join(root, 'copy.db'))).not.toMatch(/linked|npm run ais|forbidden/);
   });
 });
