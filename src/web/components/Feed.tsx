@@ -826,6 +826,11 @@ const FeedView = memo(function FeedView({
               Try again
             </button>
           </section>
+        ) : empty && task ? (
+          <section className="empty-state">
+            <h2>Nothing here yet</h2>
+            <p>The results of “{task.task.title}” come here.</p>
+          </section>
         ) : empty ? (
           <section className="empty-state">
             {news.length > 0 ? (

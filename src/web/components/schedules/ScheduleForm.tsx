@@ -383,6 +383,8 @@ interface WhoProps {
 }
 
 function Who({ task: { who }, agents, paid, onChange }: WhoProps) {
+  // With one agent there is nothing to choose.
+  if (agents.length < 2 && who.length === 0 && paid.length === 0) return null;
   const names = joinNames(paid.map((agent) => AGENT_META[agent].name));
   return (
     <div className="field-group">

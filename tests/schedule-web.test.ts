@@ -206,6 +206,15 @@ describe('the sheet of a task', () => {
     expect(host.textContent).toContain('ChatGPT uses the paid API here. Scheduled tasks only use your plans.');
   });
 
+  it('asks who should do it only when there is a choice', async () => {
+    await draw(sheet({ task: view(), providers: providers.slice(0, 1) }));
+    expect(host.textContent).not.toContain('Whoever has room');
+    await draw(sheet({ open: false }));
+    // One that was chosen before is not there any more, and that can be changed.
+    await draw(sheet({ task: view({ task: { ...task, who: ['codex'] } }), providers: providers.slice(0, 1) }));
+    expect(host.textContent).toContain('Whoever has room');
+  });
+
   it('leads to the settings when nobody may search the web', async () => {
     await draw(sheet({ task: view(), access: access(false) }));
     expect(host.textContent).toContain('No agent may search the web.');
