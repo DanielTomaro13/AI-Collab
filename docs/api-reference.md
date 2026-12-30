@@ -404,7 +404,7 @@ data: {}
 | `brief.updated` | Thread Room Brief (`brief_md`) updated. |
 | `thread.updated` | Thread metadata changed (e.g., auto-title generated, pin/archive). `library` is present when the role or the skills of the conversation were set. |
 | `changes.updated` | Suggested file changes were added, looked at, applied, undone, or thrown away. Payload: `{ files }`, the number of files that wait. Load the sets with `GET /api/threads/:id/changes`. |
-| `tools.updated` | A step in a connection began, ended, or waits for the owner. Payload: `{ messageId, waiting }`, with the number of steps that wait. Load them with `GET /api/threads/:id/tool-calls`. |
+| `tools.updated` | A step in a connection began, ended, or waits for the owner. Payload: `{ messageId, waiting }`, with the number of steps that wait in this conversation. Load them with `GET /api/threads/:id/tool-calls`. |
 | `waiting.updated` | The message for later was left, sent, taken back, or could not be sent. The payload is empty; `GET /api/threads/:id/waiting` has the message. |
 | `workflow.updated` | A workflow began, got a step further, waits for the owner, or ended. Payload: `{ id, state }`. Load it with `GET /api/threads/:id/extras`. |
 | `schedule.updated` | Something changed for the scheduled task of this conversation. The payload is empty; `GET /api/threads/:id/extras` has the task, and `GET /api/schedules` all of them. |
