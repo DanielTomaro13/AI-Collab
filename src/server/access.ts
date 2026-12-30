@@ -196,23 +196,23 @@ export function snapshotRunAccess(deps: {
   ceiling?: RunCeiling;
 }): RunAccessSnapshot {
   const { ceiling } = deps;
-  const project = deps.thread.workspaceId ? deps.repo.getProject(deps.thread.workspaceId) : undefined;
+  const isPossible = (what: 'web' | 'files' | 'changes') => !ceiling || Object.values(ceiling).some((most) => most[what]);
+  const web = deps.thread.webAccess && isPossible('web');
+  const folder = isPossible('files') || isPossible('changes') ? deps.thread.workspaceId : null;
+  const project = folder ? deps.repo.getProject(folder) : undefined;
   const usable = project && projectPathProblem(project.path, deps.config) === null ? project : undefined;
-  const changes =
-    deps.thread.changeFiles &&
-    usable?.changes === true &&
-    (!ceiling || Object.values(ceiling).some((most) => most.changes));
+  const changes = deps.thread.changeFiles && usable?.changes === true && isPossible('changes');
   const agents: RunAccessSnapshot['agents'] = {};
   for (const agent of deps.agents) {
     const allowed = effectiveAccess(
       deps.repo.getAccessLimit(agent),
-      { web: deps.thread.webAccess, hasProject: Boolean(usable), changes },
+      { web, hasProject: Boolean(usable), changes },
       deps.adapters.getCapabilities(agent).access ?? NO_ACCESS,
     );
     agents[agent] = underCeiling(allowed, mostFor(agent, ceiling));
   }
   return {
-    web: deps.thread.webAccess,
+    web,
     projectId: usable?.id ?? null,
     projectName: usable?.name ?? null,
     changes,

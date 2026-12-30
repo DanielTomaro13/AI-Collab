@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { underCeiling, type RunAccessSnapshot, type RunAgentAccess, type RunCeiling } from '../src/shared/access.js';
 import { accessInRun, resolveTurnAccess, snapshotRunAccess } from '../src/server/access.js';
+import { readRunAccess } from '../src/web/lib/access.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
 afterEach(closeAll);
@@ -92,6 +93,21 @@ describe('what an agent may use in a run', () => {
       }
     }
     expect(seen).toBe(640);
+  });
+
+  it('is also what the app shows under the answer', async () => {
+    const t = await bootEngine();
+    const thread = t.openThread();
+    const shown = async (most: RunAgentAccess | null) => {
+      const extras = most ? { ceiling: { claude: most } } : undefined;
+      return readRunAccess(await t.start(thread.id, 'parallel', { selectedAgents: ['claude'], extras }).then(({ id }) => t.finish(id)));
+    };
+    const all = await shown(null);
+    expect(all).toContain('Corner shop');
+    expect(await shown(some(true, true, false))).toBe(all);
+    expect(await shown(some(false, false, false))).toBeNull();
+    expect(await shown(some(true, false, false))).not.toContain('Corner shop');
+    expect(await shown(some(false, true, false))).toBe('Reads: Corner shop');
   });
 
   it('makes no copy of the folder when nobody may change files under the ceiling', async () => {
