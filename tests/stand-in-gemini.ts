@@ -28,7 +28,7 @@ interface GeminiRequest {
 }
 
 /** What the "model" does when it sees the owner's prompt: call one tool, or just answer, with these words. */
-export type Script = (tools: DeclaredTool[]) => { name: string; args: unknown } | string | null;
+export type Script = (tools: DeclaredTool[], told: string) => { name: string; args: unknown } | string | null;
 
 /**
  * Speaks enough of the Gemini protocol to play the model for a real `agy`, on this computer only.
@@ -56,7 +56,7 @@ export async function startStandInGemini(marker: string) {
       results = responses.map((part) => JSON.stringify(part.functionResponse?.response ?? null));
       return [{ text: 'Finished.' }];
     }
-    const call = script(tools);
+    const call = script(tools, told);
     if (!call || typeof call === 'string') return [{ text: call ?? 'Finished.' }];
     return [{ functionCall: { name: call.name, args: call.args } }];
   };

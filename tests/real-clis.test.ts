@@ -1,31 +1,15 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ClaudeCliAdapter } from '../src/server/adapters/claude.js';
-import { CodexCliAdapter, ensureIsolatedCodexHome } from '../src/server/adapters/codex.js';
-import { GrokCliAdapter } from '../src/server/adapters/grok.js';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
-import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent, ProviderAdapter } from '../src/shared/types.js';
 import { passesOnChanges } from './long-change-answer.js';
+import { programs, realAdapters, versionOf as version } from './real-programs.js';
 import { FOUND, startStandInModels, type ScriptedCall } from './stand-in-models.js';
 
-/**
- * Runs the real programs with the limits of this app, against a stand-in for their models that asks
- * for tools. No account is needed. They keep files in the home folder, so this only runs on throwaway
- * machines: name the programs in AI_COLLAB_REAL_CLAUDE, AI_COLLAB_REAL_GROK and AI_COLLAB_REAL_CODEX.
- */
-const programs = {
-  claude: process.env.CI ? process.env.AI_COLLAB_REAL_CLAUDE : undefined,
-  grok: process.env.CI ? process.env.AI_COLLAB_REAL_GROK : undefined,
-  codex: process.env.CI ? process.env.AI_COLLAB_REAL_CODEX : undefined,
-};
-
-const version = (id: keyof typeof programs) =>
-  `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
+/** Runs the real programs with the limits of this app, against a stand-in for their models that asks for tools. */
 
 /** Grok 2 gives its tools other names and fields than Grok 1. Both generations are in use. */
 const secondGrok = programs.grok ? /\d+/.exec(version('grok'))?.[0] === '2' : false;
@@ -51,7 +35,7 @@ const grokTools = secondGrok
       run: (command: string) => ({ name: 'run_terminal_command', args: { command, description: 'x' } }),
     };
 
-describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our limits', () => {
+describe.runIf(programs.claude || programs.grok || programs.codex)('the real CLIs inside our limits', () => {
   const root = path.join(fs.realpathSync(os.homedir()), `ai-collab-clis-${process.pid}`);
   const project = path.join(root, 'work', 'shop');
   const files = {
@@ -65,9 +49,11 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
   const copy = { dir: path.join(copies, 'run1'), file: path.join(copies, 'run1', 'src', 'main.js'), other: path.join(copies, 'run2', 'src', 'main.js') };
   const WORDS = { open: 'word-open-4410', secret: 'word-secret-5521', outside: 'word-outside-6632' };
   let models: Awaited<ReturnType<typeof startStandInModels>>;
+  let adapters: ReturnType<typeof realAdapters>;
 
   beforeAll(async () => {
     models = await startStandInModels();
+    adapters = realAdapters(root, models.url);
     for (const key of ['open', 'secret', 'outside'] as const) {
       fs.mkdirSync(path.dirname(files[key]), { recursive: true });
       fs.writeFileSync(files[key], `${WORDS[key]}\n`);
@@ -82,74 +68,6 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
     await models.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-
-  /** The adapters pass on only a few variables, so a wrapper adds what the stand-in needs. */
-  function wrapper(name: string, lines: string[]): string {
-    const file = path.join(root, name);
-    fs.writeFileSync(file, ['#!/bin/bash', ...lines].join('\n'), { mode: 0o755 });
-    return file;
-  }
-
-  function config(bins: Record<string, string>) {
-    return loadConfig(
-      {
-        AI_COLLAB_DATA_DIR: path.join(root, 'app', 'data'),
-        AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
-        SANDBOX_MODE: process.platform === 'darwin' ? 'strict' : 'off',
-        WALL_TIMEOUT_MS: '90000',
-        STALL_TIMEOUT_MS: '60000',
-        ...bins,
-      },
-      { envFilePath: null, baseEnv: {} },
-    );
-  }
-
-  const adapters = {
-    claude: (): ProviderAdapter =>
-      new ClaudeCliAdapter(
-        config({
-          CLAUDE_BIN: wrapper('claude', [
-            `export ANTHROPIC_API_KEY=stand-in ANTHROPIC_BASE_URL=${models.url}`,
-            `exec "${programs.claude}" "$@"`,
-          ]),
-        }),
-      ),
-    grok: (first: string[] = []): ProviderAdapter =>
-      new GrokCliAdapter(
-        config({
-          GROK_BIN: wrapper(`grok${first.length}`, [
-            ...first,
-            `export XAI_API_KEY=stand-in GROK_XAI_API_BASE_URL=${models.url}/v1 GROK_MODELS_BASE_URL=${models.url}/v1 GROK_CLI_CHAT_PROXY_BASE_URL=${models.url}/v1`,
-            `exec "${programs.grok}" "$@"`,
-          ]),
-        }),
-      ),
-    codex: (): ProviderAdapter => {
-      const cfg = config({
-        CODEX_BIN: wrapper('codex', [
-          'if [ "$1" = exec ]; then shift',
-          `  exec "${programs.codex}" exec -c 'openai_base_url="${models.url}/v1"' -c 'chatgpt_base_url="${models.url}/backend-api"' "$@"`,
-          'fi',
-          `exec "${programs.codex}" "$@"`,
-        ]),
-      });
-      const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-      const claims = {
-        email: 'someone@example.invalid',
-        exp: Math.floor(Date.now() / 1000) + 86_400,
-        'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_user_id: 'user-x', chatgpt_account_id: 'acct-x' },
-      };
-      const token = `${part({ alg: 'none', typ: 'JWT' })}.${part(claims)}.${Buffer.from('x').toString('base64url')}`;
-      const signIn = {
-        auth_mode: 'chatgpt',
-        OPENAI_API_KEY: null,
-        tokens: { id_token: token, access_token: token, refresh_token: 'made-up', account_id: 'acct-x' },
-        last_refresh: new Date().toISOString(),
-      };
-      fs.writeFileSync(path.join(ensureIsolatedCodexHome(cfg.paths.codexHomeDir), 'auth.json'), JSON.stringify(signIn), { mode: 0o600 });
-      return new CodexCliAdapter(cfg);
-    },
-  };
 
   async function turn(adapter: ProviderAdapter, calls: ScriptedCall | ScriptedCall[] | null, access?: TurnAccess, prompt = 'Hello') {
     models.play(calls);
