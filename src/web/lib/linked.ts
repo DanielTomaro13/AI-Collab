@@ -298,8 +298,9 @@ export function whyNobodyByItself(providers: readonly ProviderHealth[]): Obstacl
   if (chosenByItself(providers, 'auto').length > 0) return null;
   const ready = providers.filter((health) => health.enabled && health.ready).flatMap(({ linked }) => linked ?? []);
   if (ready.length === 0) return null;
-  const costly = ready.filter((view) => isCompany(view) && !isFree(view));
   const away = ready.filter(({ state, byItself, onlyByHand }) => state === 'away' && byItself && !onlyByHand);
+  // The money is no reason any more where the owner allowed it.
+  const costly = ready.filter((view) => isCompany(view) && !isFree(view) && !away.includes(view));
   const [names, why] =
     costly.length > 0
       ? [costly, 'may cost money']

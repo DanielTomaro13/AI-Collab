@@ -276,6 +276,10 @@ describe('who can be asked', () => {
     expect(whyNobodyByItself(mac(viewsWith(STUDY, { state: 'away' }), NOBODY))!.words).toBe(
       'Study does not answer right now, so Auto does not ask it by itself. Choose it yourself.',
     );
+    // Whoever allowed a company already is not told that it may cost money.
+    expect(whyNobodyByItself(mac(viewsWith(CLOUD, { state: 'away' }), NOBODY))!.words).toBe(
+      'Cloud Example does not answer right now, so Auto does not ask it by itself. Choose it yourself.',
+    );
     // The company is named, and not the computer that answers only by hand.
     const both = mac([...viewsWith(CLOUD, { byItself: false }), ...views([GARAGE]).map((view) => ({ ...view, byItself: false }))], NOBODY);
     expect(whyNobodyByItself(both)!.words).toContain('Cloud Example may cost money, so Auto does not ask it');
