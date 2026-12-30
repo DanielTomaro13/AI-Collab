@@ -1046,7 +1046,8 @@ export function App() {
     const typed = readDraft(threadId);
     if (!typed.trim()) return false;
     const waiting = readDraft(null);
-    writeDraft(null, waiting.trim() ? `${waiting}\n\n${typed}` : typed);
+    // Another window of this device may have moved it a moment ago.
+    if (!waiting.endsWith(typed)) writeDraft(null, waiting.trim() ? `${waiting}\n\n${typed}` : typed);
     writeDraft(threadId, '');
     if (draftThreadIdRef.current === null) setDraft(readDraft(null));
     return true;
