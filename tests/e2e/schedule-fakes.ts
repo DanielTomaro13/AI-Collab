@@ -70,9 +70,9 @@ const LINES = [
   'Nothing new: electric vans.',
 ].join('\n');
 
-/** The conversation of a task: the owner's last visit, with one result for each time that ran. */
-export async function openTask(page: Page, view: ScheduleView, below: MessageRecord[] = []): Promise<void> {
-  const ran = view.history.filter(({ runId }) => runId).toReversed();
+/** The conversation of a task: the owner's last visit, with one result for each time that ran. `before`: earlier tries. */
+export async function openTask(page: Page, view: ScheduleView, below: MessageRecord[] = [], before: ScheduledRun[] = []): Promise<void> {
+  const ran = [...before, ...view.history.filter(({ runId }) => runId).toReversed()];
   const runs: RunRecord[] = ran.map(({ dueAt, runId, startedAt, finishedAt }) =>
     fakeRun({
       id: runId!, mode: 'parallel', status: 'completed', quality: 'fast', selectedAgents: ['claude'], startedAt: startedAt!, finishedAt,

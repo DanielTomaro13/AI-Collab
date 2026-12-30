@@ -68,6 +68,8 @@ export class OwnerActs {
     this.store.putLine({
       ...line,
       state: 'waiting',
+      // What went wrong before is no reason why it comes later
+      why: line.state === 'failed' ? null : line.why,
       byHand: true,
       tapId,
       askedBy: device.sessionId,

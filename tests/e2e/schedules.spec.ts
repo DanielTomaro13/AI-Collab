@@ -289,6 +289,15 @@ test.describe('what came, and what did not', () => {
     await expect(headings(page)).toHaveCount(2);
   });
 
+  test('says of a result only when it came itself, and not of the try before it', async ({ page }) => {
+    await fakeSchedules(page, []);
+    const again = line(0, { startedAt: morning(0) + 142 * 60_000 });
+    await openTask(page, fakeTask({ history: [again] }), [], [{ ...again, runId: 'first-try', startedAt: morning(0) + 60_000 }]);
+    await expect(headings(page)).toHaveCount(2);
+    await expect(headings(page).first()).toHaveText(/, 6:50(\sAM)?$/);
+    await expect(headings(page).last()).toContainText('ran at 9:12');
+  });
+
   test('is not offered twice when it did not work', async ({ page }) => {
     await fakeSchedules(page, []);
     const failed = line(0, { state: 'failed', why: 'agent_failed' });
