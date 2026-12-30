@@ -34,12 +34,15 @@ import type {
   ProcessLifecycleCallbacks,
   StreamWithControlOptions,
 } from './types.js';
+import { takesTools } from './turn-gateway.js';
 import { askPlan, canAskPlan, type RateLimitListener } from './usage.js';
 import type { UsageAnswer } from './usage-readings.js';
 
 export { parseClaudeNdjsonLine, parseAgyNdjsonLine, parseGrokNdjsonLine };
 
 export const DEFAULT_HEALTH_CACHE_TTL_MS = 45_000;
+/** A run does not wait longer for a program that does not say its version. */
+const VERSION_WAIT_MS = 5_000;
 
 export interface AdapterRegistryOptions {
   config: AppConfig;
@@ -53,6 +56,7 @@ export interface AdapterRegistryOptions {
   circuitBreaker?: ProviderCircuitBreaker;
   circuitBreakerOptions?: CircuitBreakerOptions;
   healthCacheTtlMs?: number;
+  versionWaitMs?: number;
   /** Replaces the check whether the macOS sandbox works here (for tests). */
   probeSandbox?: typeof probeSeatbelt;
   /** Optional custom primary adapters (useful for unit/integration tests). */
@@ -92,9 +96,10 @@ export function withProjectText(request: AdapterTurnRequest): AdapterTurnRequest
  * must not be told that it has some.
  */
 function withoutAccess(request: AdapterTurnRequest): AdapterTurnRequest {
-  if (!request.access && !request.projectText && !request.changeRules) return request;
-  const { access: _access, projectText: _projectText, changeRules: _changeRules, ...rest } = request;
-  const note = 'Correction: web search and project files are not available for this answer. Say so where it matters.';
+  if (!request.access && !request.projectText && !request.changeRules && !request.gateway) return request;
+  const { access: _access, projectText: _projectText, changeRules: _changeRules, gateway, ...rest } = request;
+  const missing = gateway ? 'web search, project files and connected services' : 'web search and project files';
+  const note = `Correction: ${missing} are not available for this answer. Say so where it matters.`;
   return { ...rest, systemPrompt: [request.systemPrompt, note].filter(Boolean).join('\n\n') };
 }
 
@@ -110,6 +115,9 @@ export class AdapterRegistry implements AdapterRegistryLike {
   private readonly primaryAdapters: Record<ProviderId, ProviderAdapter>;
   private readonly apiFallbackAdapters: Record<ProviderId, ProviderAdapter | null>;
   private readonly healthCache = new Map<ProviderId, HealthCacheEntry>();
+  /** What each program last answered to `--version`. */
+  private readonly versions = new Map<ProviderId, string>();
+  private readonly versionWaitMs: number;
   private readonly probeSandbox: typeof probeSeatbelt;
   private sandboxNote?: Promise<string | null>;
 
@@ -119,6 +127,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     this.lifecycle = opts.lifecycle;
     this.onRateLimit = opts.onRateLimit;
     this.healthCacheTtlMs = opts.healthCacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS;
+    this.versionWaitMs = opts.versionWaitMs ?? VERSION_WAIT_MS;
     this.probeSandbox = opts.probeSandbox ?? probeSeatbelt;
 
     this.semaphore =
@@ -242,7 +251,26 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getCapabilities(provider: ProviderId): ProviderCapabilities {
-    return this.primaryAdapters[provider].capabilities;
+    const { capabilities, transport } = this.primaryAdapters[provider];
+    if (transport !== 'cli-oneshot' || capabilities.connections) return capabilities;
+    return { ...capabilities, connections: this.canUseTools(provider) ? 'yes' : 'too_old' };
+  }
+
+  private canUseTools(provider: ProviderId): boolean {
+    return takesTools(provider, this.versions.get(provider));
+  }
+
+  async learnVersions(providers: readonly ProviderId[]): Promise<void> {
+    const unsure = providers.filter((provider) => this.getCapabilities(provider).connections === 'too_old');
+    if (unsure.length === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, this.versionWaitMs);
+    });
+    // A version that was too old is asked for again, so that an update counts at once.
+    const checks = unsure.map((provider) => this.getHealth(provider, this.versions.has(provider)));
+    await Promise.race([Promise.allSettled(checks), enough]);
+    clearTimeout(timer);
   }
 
   getConfiguredTransport(provider: ProviderId): TransportMode {
@@ -262,6 +290,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       base = cached.base;
     } else {
       base = await this.primaryAdapters[provider].healthCheck();
+      if (base.cliVersion) this.versions.set(provider, base.cliVersion);
       if (base.transport === 'cli-oneshot' && base.ready) {
         const note = await (this.sandboxNote ??= this.checkSandbox());
         if (note) base = { ...base, detail: [base.detail, note].filter(Boolean).join(' ') };
@@ -403,6 +432,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const apiFallback =
       neverPaid || request.planOnly ? null : this.getApiFallbackAdapter(provider);
     const autoApi = this.config.autoApiFallback && !opts.noAutoApi;
+    // Whoever begins the answer anew does not know what the first try has already done for the owner.
+    const mayBeginAnew = () => autoApi && request.gateway?.used() !== true;
 
     if (neverPaid && (forceApiFallback || primary.transport === 'api')) {
       yield {
@@ -551,7 +582,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
             // Auto API fallback ONLY when explicitly opted in (`AUTO_API_FALLBACK=true`),
             // never surprising users with API charges by default.
             if (
-              autoApi &&
+              mayBeginAnew() &&
               !usingApiFallback &&
               !explicitApi &&
               activeAdapter.transport === 'cli-oneshot' &&
@@ -592,7 +623,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
           // login check that fails must end up there too.
           if (
             probingLogin &&
-            autoApi &&
+            mayBeginAnew() &&
             activeAdapter.transport === 'cli-oneshot' &&
             !emittedText &&
             apiFallback !== null
