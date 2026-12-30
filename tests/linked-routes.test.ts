@@ -90,7 +90,7 @@ describe('trying to connect again', () => {
     const t = await bootEngine({ linked: [STUDY] });
     removeLinked(t.server.repo.db, STUDY_ID);
     const { status, body } = await reset(t, STUDY_ID);
-    expect([status, body.error.message]).toEqual([404, 'This AI is not linked any more.']);
+    expect([status, body.error.message]).toEqual([422, 'Study is not linked any more.']);
   });
 });
 

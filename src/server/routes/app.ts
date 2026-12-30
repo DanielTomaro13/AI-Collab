@@ -899,6 +899,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         status: 400,
       });
     }
+    assertLinked(adapters, [parsedId.data]);
     adapters.resetCircuit(parsedId.data);
     // Apart from `health`, which older apps read.
     if (!isBuiltIn(parsedId.data)) return c.json({ ok: true, linked: await lookAt(adapters, parsedId.data) });

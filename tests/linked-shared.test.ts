@@ -180,6 +180,8 @@ describe('@ and a linked AI', () => {
     expect(asked('@cloud what now?')).toEqual([cloud.id]);
     expect(asked('@study-rooms what now?')).toBeNull();
     expect(asked('me@study.example and `@study`')).toBeNull();
+    // The long s of old print counts as an s for the expression.
+    expect(asked('@\u017ftudy what now?')).toBeNull();
   });
 
   it('leaves everything as it was where nothing is linked', () => {

@@ -277,6 +277,15 @@ function plannedPart(work: TeamWork, item: WorkItemRecord): Pick<TeamPlanSubtask
   return work.plan.subtasks.find((part) => part.id === item.subtaskId) ?? item;
 }
 
+/** The plan as agents read it, who know each other by the names they are called in prompts. */
+function withPromptNames(plan: TeamPlan): unknown {
+  return {
+    ...plan,
+    ...(plan.soloAgent ? { soloAgent: promptName(plan.soloAgent) } : {}),
+    subtasks: plan.subtasks.map((part) => ({ ...part, owner: promptName(part.owner) })),
+  };
+}
+
 /** Messages whose prompt asks for a machine-readable trailer, which is never shown. */
 const TRAILER_MESSAGE_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'critique',
@@ -4400,7 +4409,7 @@ export class OrchestrationEngine {
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [owner],
       before: [
-        fenceWithNonce('work_plan', nonce, JSON.stringify(work.plan, null, 2)),
+        fenceWithNonce('work_plan', nonce, JSON.stringify(withPromptNames(work.plan), null, 2)),
         fenceWithNonce(
           'your_subtask',
           nonce,
@@ -5855,7 +5864,7 @@ export class OrchestrationEngine {
           return fenceTaggedBlock(
             'prior_step',
             text,
-            { index: String(prev.stepIndex), role: prev.role, agent: prev.agentId, nonce },
+            { index: String(prev.stepIndex), role: prev.role, agent: promptName(prev.agentId), nonce },
             { sanitizeUntrusted: true },
           );
         }),
