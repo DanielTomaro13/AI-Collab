@@ -137,10 +137,16 @@ export function problemOf(error: unknown, permit: Pick<Permit, 'key' | 'place'>,
 
 export type ErrorEvent = Extract<AdapterEvent, { type: 'error' }>;
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** A server can name any time. Nobody plans with one that is over a day away or that cannot be. */
 const inTime = (ms: number | undefined): string => {
-  if (ms === undefined || ms < 1_000) return 'in a minute';
+  if (ms === undefined || !(ms >= 1_000)) return 'in a minute';
+  if (ms > DAY_MS) return 'later';
   const seconds = Math.ceil(ms / 1_000);
-  return seconds < 120 ? `in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `in ${Math.ceil(seconds / 60)} minutes`;
+  if (seconds < 120) return `in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes < 120 ? `in ${minutes} minutes` : `in ${Math.ceil(minutes / 60)} hours`;
 };
 
 /** For the owner. `room`: tokens that it takes in at once. */
@@ -198,7 +204,7 @@ export function wordsFor(
     case 'pause':
       return {
         ...event(ERROR_CODES.API_RATE_LIMITED, `${who} wants a pause. Try again ${inTime(waitMs)}.`, { retryable: true, quotes: true }),
-        ...(waitMs === undefined ? {} : { resetsAtMs: Date.now() + waitMs }),
+        ...(waitMs !== undefined && waitMs >= 0 && waitMs <= DAY_MS ? { resetsAtMs: Date.now() + waitMs } : {}),
       };
     case 'content':
       return event(ERROR_CODES.MODEL_NO_ANSWER, `${name} refused to answer this.`, { quotes: true });
