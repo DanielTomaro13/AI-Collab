@@ -311,6 +311,18 @@ describe('a result', () => {
     expect(news()).toEqual([]);
   });
 
+  it('can be done once more after it did not work, and that is not why it came late', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    mac.reply = () => ({ state: 'gaps', why: 'agent_failed' });
+    await mac.until('2027-01-04 08:00');
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 failed agent_failed']);
+    mac.reply = () => ({ text: 'Rain until noon.' });
+    await mac.scheduler.doNow(id, { id: 'tap-again', dueAt: mac.view(id).history[0]!.dueAt }, PHONE);
+    await mac.pass(3 * MINUTE);
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 ready']);
+  });
+
   it('can be made up for after it was missed', async () => {
     const mac = new FakeMac();
     const id = mac.add();

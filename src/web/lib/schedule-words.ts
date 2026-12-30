@@ -290,17 +290,18 @@ export function sayRun(run: ScheduledRun, zone: string, now = Date.now()): strin
 
 const isLate = ({ dueAt, startedAt }: ScheduledRun): boolean => startedAt !== null && startedAt - dueAt > ON_TIME_MS;
 
-/** `Tuesday 5 January, 6:50`, and why it came later than that. */
-export function sayHeading(dueAt: number, zone: string, run: ScheduledRun | undefined): { when: string; late: string } {
-  const when = `${longDay(dueAt, zone)}, ${sayClock(dueAt, zone)}`;
-  if (!run || !isLate(run)) return { when, late: '' };
-  const because = run.why ? `, ${becauseOf(run.why)}` : '';
-  return { when, late: `ran at ${sayClock(run.startedAt!, zone)}${because}` };
-}
-
 /** Nobody was there to say yes to these steps in connections. */
-export const sayLeftOut = (steps: number): string =>
+const sayLeftOut = (steps: number): string =>
   steps === 1 ? '1 step needed your yes and was left out' : `${steps} steps needed your yes and were left out`;
+
+/** `Tuesday 5 January, 6:50`, and why it came later than that, that there was nothing to tell, or what is missing. */
+export function sayHeading(dueAt: number, zone: string, run: ScheduledRun | undefined): { when: string; more: string } {
+  const when = `${longDay(dueAt, zone)}, ${sayClock(dueAt, zone)}`;
+  const because = run?.why ? `, ${becauseOf(run.why)}` : '';
+  const late = run && isLate(run) ? `ran at ${sayClock(run.startedAt!, zone)}${because}` : '';
+  const facts = [late, run?.state === 'nothing_new' ? 'nothing new' : '', run?.leftOut ? sayLeftOut(run.leftOut) : ''];
+  return { when, more: facts.filter(Boolean).join(' · ') };
+}
 
 /** `Morning briefing · ready since 6:53`, told on this device and therefore in its time. */
 export function sayNews({ title, state, why, times, finishedAt, dueAt }: ScheduleNews, now = Date.now()): string {

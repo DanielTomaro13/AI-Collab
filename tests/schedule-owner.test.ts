@@ -159,6 +159,20 @@ describe('a task whose device or conversation is gone', () => {
     expect(news()).toEqual([]);
   });
 
+  it.each(['one', 'all'])('does not do later what the owner had asked for before pausing %s', async (which) => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    const tried = mac.add(LESSON, 'only-tried', false);
+    mac.isOffline = true;
+    for (const one of [id, tried]) await mac.scheduler.doNow(one, { id: `tap-${one}` }, PHONE);
+    if (which === 'all') mac.scheduler.pauseAll();
+    else mac.scheduler.save(id, { task: BRIEFING, on: false, basedOn: mac.view(id).updatedAt }, PHONE);
+    mac.isOffline = false;
+    await mac.pass(10 * MINUTE);
+    expect(mac.view(id).history).toMatchObject([{ state: 'missed', why: 'offline' }]);
+    expect(mac.plans.map(({ plan }) => plan.title)).toEqual(which === 'all' ? [] : ['Learn a little']);
+  });
+
   it('is no news when the owner pauses it while it waits', async () => {
     const mac = new FakeMac();
     const id = mac.add();
