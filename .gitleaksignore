@@ -1,0 +1,7 @@
+# Invented keys in tests, looked at one by one. The tests now write them in pieces.
+f1856c9223a6d958ee66a42cf44f12837dcf272b:tests/adapters-gateway.test.ts:generic-api-key:18
+f1856c9223a6d958ee66a42cf44f12837dcf272b:tests/found-here.test.ts:generic-api-key:18
+f1856c9223a6d958ee66a42cf44f12837dcf272b:tests/mac-page-programs.test.ts:generic-api-key:108
+f1856c9223a6d958ee66a42cf44f12837dcf272b:tests/mac-page-skills.test.ts:generic-api-key:95
+f1856c9223a6d958ee66a42cf44f12837dcf272b:tests/linked-stream.test.ts:generic-api-key:294
+f1856c9223a6d958ee66a42cf44f12837dcf272b:tests/mac-page-ais.test.ts:generic-api-key:472
