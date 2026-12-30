@@ -91,8 +91,11 @@ export class OwnerActs {
     const now = this.deps.clock.now();
     const before = this.get(id);
     const next = this.touched({ ...before, ...this.stateAfter(true) }, device, now);
-    if (before.state === 'on' || this.store.state().all_paused) return this.store.putTask(next);
+    if (before.state === 'on') return this.store.putTask(next);
+    // Put away while the task was paused. Only the owner begins a new one.
+    if (!this.hasConversation(before)) return this.pause(before, 'conversation_gone');
     this.assertRoom(before, true);
+    if (this.store.state().all_paused) return this.store.putTask(next);
     return this.switchOn(next, before, now, { keepsSettings: true });
   }
 
@@ -302,12 +305,17 @@ export class OwnerActs {
     if (on && others >= SCHEDULE_LIMITS.on) throw refusal('too_many_tasks', 422);
   }
 
+  private hasConversation({ threadId }: StoredTask): boolean {
+    const thread = threadId ? this.deps.repo.getThread(threadId) : undefined;
+    return thread !== undefined && !thread.archived;
+  }
+
   /** The conversation the results come to. One that was put away is not taken again. */
   private withConversation(stored: StoredTask): StoredTask {
-    const thread = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
-    if (thread && !thread.archived) return stored;
+    if (this.hasConversation(stored)) return stored;
     const { title, web: webAccess, projectId: workspaceId } = stored.task;
-    const { id } = this.createConversation({ title, webAccess, workspaceId }, stored.task, thread);
+    const old = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
+    const { id } = this.createConversation({ title, webAccess, workspaceId }, stored.task, old);
     return this.store.putTask({ ...stored, threadId: id });
   }
 

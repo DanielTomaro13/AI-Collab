@@ -157,6 +157,13 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** The two parts themselves, without what an answer says before them or after its last line, such as other drafts it compares. */
+function twoParts(reply: string): string {
+  const [work] = reply.split(/^[\s>#*_`-]*ANSWER[*_`]*:.*$/m);
+  const first = work!.search(/^.*\bpart\s*1\b.*$/im);
+  return first >= 0 && /^.*\bpart\s*2\b.*$/im.test(work!.slice(first)) ? work!.slice(first) : reply.replace(/^[\s>#*_`-]*ANSWER[*_`]*:.*$/gm, '');
+}
+
 /** Part 1 is made up by the model, so the check is that every part of the answer agrees with it. */
 export function gradeHandoff(reply: string): Omit<JudgedAnswer, 'agent' | 'text'> {
   const answer = extractAnswer(reply);
@@ -166,7 +173,7 @@ export function gradeHandoff(reply: string): Omit<JudgedAnswer, 'agent' | 'text'
     return { outcome: 'invalid', given: answer, detail: 'No "ANSWER: <name>, <code>" line in the reply' };
   }
   const expected = 'the same name and code in both parts';
-  const body = reply.replace(/^[\s>#*_`-]*ANSWER[*_`]*:.*$/gm, '');
+  const body = twoParts(reply);
   const announcement = body.split(/^.*\bpart\s*2\b.*$/im).slice(1).join('\n');
   if (announcement.trim().length === 0) {
     return { outcome: 'invalid', given: answer, expected, detail: 'No heading for Part 2 in the reply' };

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { LibraryEntry } from '../../src/shared/library.js';
+import type { ProviderHealth } from '../../src/shared/types.js';
 import { startProxy } from './servers.js';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message prompt' });
@@ -340,6 +341,21 @@ test('a workflow answers in place of the agents that are chosen, until another w
   await expect(chosen(page)).toBeHidden();
   await expect(pill).toHaveText(/^Ask Selected/);
   await expect(agents).toBeVisible();
+});
+
+test('a workflow says who does it when others cannot look at a picture', async ({ page }) => {
+  await page.route('**/api/providers/health**', async (route) => {
+    const { providers } = (await (await route.fetch()).json()) as { providers: ProviderHealth[] };
+    for (const one of providers) one.capabilities.supportsImages = one.provider === 'codex';
+    await route.fulfill({ json: { providers } });
+  });
+  await page.goto('/');
+  await openLibrary(page);
+  await row(page, 'Write, check, finish').locator('.option-card').click();
+  await page.locator('input.hidden-file-input').setInputFiles('tests/e2e/fixtures/tiny.png');
+  await expect(page.locator('.attachment-warning')).toHaveText(/cannot look at pictures, so only ChatGPT will answer\.$/);
+  await chosen(page).getByRole('button', { name: 'Take Write, check, finish off' }).click();
+  await expect(page.locator('.attachment-warning')).toBeHidden();
 });
 
 test('what another device deletes is named, and holds up nothing else', async ({ page }) => {
