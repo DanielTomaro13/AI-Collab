@@ -3,11 +3,12 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { PROVIDER_IDS, type ProviderId, type QualityTier } from '../src/shared/types.js';
-import { BenchClient } from './client.js';
+import { runLibrary, type LibraryOptions } from './library/run.js';
 import { buildPlan, estimateCalls, type Estimate, type PlannedItem } from './plan.js';
 import { buildComparison, buildReport, type BenchResults } from './report.js';
-import { parseEntries, readAvailability, runnableItems, runPlan, type Availability, type ItemResult } from './runner.js';
-import { describeCheckout, REPO_DIR, resolveBenchSettings, startBenchServer } from './server.js';
+import { parseEntries, runnableItems, runPlan, type Availability, type ItemResult } from './runner.js';
+import { describeCheckout, REPO_DIR } from './server.js';
+import { mayStart, withSession } from './session.js';
 import { buildContactSheet, checkSvg, type DrawingEntry } from './svg.js';
 import { SUITES, type Entry, type SuiteId } from './types.js';
 
@@ -19,7 +20,7 @@ Asks your AI subscriptions a fixed set of tasks through a temporary copy of the
 app and writes the results to a folder. It never touches your own data or the
 running app.
 
-  --suite <list>        pelican, exam, teamwork (default: all three)
+  --suite <list>        pelican, exam, teamwork (default: all three), or library
   --modes <list>        single, single:<provider>, auto, parallel, council,
                         collaborate (default: all; "single" means every provider)
   --providers <list>    ${PROVIDER_IDS.join(', ')} (default: all)
@@ -37,6 +38,15 @@ running app.
   --yes                 Start without asking
   --json                Print the results as JSON on standard output
   --compare <a> <b>     Compare two results.json files, before and after
+
+The library suite plays the roles, skills, workflows and scheduled tasks of the
+app against a line that a person would type, and lets another model compare the
+answers. It runs on its own, without --modes, --runs, --seed and --limit.
+
+  --item <list>         Only these, for example editor,morning-briefing
+  --small               At most three cases of each, compared in one order only
+  --agent <provider>    Who answers alone (default: the first that is ready)
+  --judge <provider>    Who compares (default: another one that is ready)
 `;
 
 export interface BenchOptions {
@@ -61,6 +71,7 @@ export interface BenchOptions {
 export type Command =
   | { kind: 'help' }
   | { kind: 'compare'; before: string; after: string }
+  | { kind: 'library'; options: LibraryOptions }
   | { kind: 'bench'; options: BenchOptions };
 
 function wholeNumber(name: string, raw: string | undefined, fallback: number, min: number, max: number): number {
@@ -72,11 +83,16 @@ function wholeNumber(name: string, raw: string | undefined, fallback: number, mi
   return value;
 }
 
-function choices<T extends string>(name: string, raw: string[] | undefined, allowed: readonly T[]): T[] {
-  const values = (raw ?? []).flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
+const listOf = (raw: string[] | undefined): string[] =>
+  (raw ?? []).flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
+
+/** `elsewhere` is only named when somebody has to choose again. */
+function choices<T extends string>(name: string, raw: string[] | undefined, allowed: readonly T[], elsewhere: string[] = []): T[] {
+  const values = listOf(raw);
   if (values.length === 0) return [...allowed];
   for (const value of values) {
-    if (!allowed.includes(value as T)) throw new Error(`Unknown --${name} "${value}". Choose from ${allowed.join(', ')}.`);
+    if (allowed.includes(value as T)) continue;
+    throw new Error(`Unknown --${name} "${value}". Choose from ${[...allowed, ...elsewhere].join(', ')}.`);
   }
   return allowed.filter((value) => values.includes(value));
 }
@@ -104,6 +120,10 @@ export function parseCommand(argv: readonly string[]): Command {
       json: { type: 'boolean', default: false },
       compare: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
+      item: { type: 'string', multiple: true },
+      small: { type: 'boolean', default: false },
+      agent: { type: 'string' },
+      judge: { type: 'string' },
     },
   });
   if (values.help) return { kind: 'help' };
@@ -118,26 +138,43 @@ export function parseCommand(argv: readonly string[]): Command {
   if (quality !== 'fast' && quality !== 'deep') throw new Error('--quality must be fast or deep.');
   const seed = values.seed?.trim() || 'ai-collab';
   if (!/^[\w.-]{1,64}$/.test(seed)) throw new Error('--seed may hold up to 64 letters, digits, dots, dashes and underscores.');
-  const modes = (values.modes ?? []).flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
+  const modes = listOf(values.modes);
+  const common = {
+    providers: choices('providers', values.providers, PROVIDER_IDS),
+    quality,
+    concurrency: wholeNumber('concurrency', values.concurrency, 2, 1, 4),
+    timeoutMs: wholeNumber('timeout', values.timeout, 900, 5, 7200) * 1000,
+    out: values.out ?? null,
+    serverDir: path.resolve(values['server-dir'] ?? REPO_DIR),
+    port: wholeNumber('port', values.port, 0, 0, 65535),
+    keep: values.keep,
+    dryRun: values['dry-run'],
+    yes: values.yes,
+    json: values.json,
+  } as const;
+
+  const given = (...names: (keyof typeof values)[]): string[] =>
+    names.filter((name) => values[name]).map((name) => `--${name}`);
+  if (listOf(values.suite).includes('library')) {
+    const foreign = given('modes', 'runs', 'seed', 'limit');
+    if (listOf(values.suite).length > 1) throw new Error('The library suite runs on its own.');
+    if (foreign.length > 0) throw new Error(`${foreign.join(' and ')} cannot be used with the library suite.`);
+    const one = (name: 'agent' | 'judge'): ProviderId | null =>
+      values[name] === undefined ? null : (choices(name, [values[name]], common.providers)[0] ?? null);
+    const options = { ...common, items: listOf(values.item), small: values.small, agent: one('agent'), judge: one('judge') };
+    return { kind: 'library', options };
+  }
+  const foreign = given('item', 'small', 'agent', 'judge');
+  if (foreign.length > 0) throw new Error(`${foreign.join(' and ')} can only be used with --suite library.`);
   return {
     kind: 'bench',
     options: {
-      suites: choices('suite', values.suite, SUITES),
+      ...common,
+      suites: choices('suite', values.suite, SUITES, ['library']),
       modes: modes.length > 0 ? modes : ['single', 'auto', 'parallel', 'council', 'collaborate'],
-      providers: choices('providers', values.providers, PROVIDER_IDS),
       runs: wholeNumber('runs', values.runs, 1, 1, 50),
       seed,
       limit: values.limit === undefined ? null : wholeNumber('limit', values.limit, 1, 1, 1000),
-      quality,
-      concurrency: wholeNumber('concurrency', values.concurrency, 2, 1, 4),
-      timeoutMs: wholeNumber('timeout', values.timeout, 900, 5, 7200) * 1000,
-      out: values.out ?? null,
-      serverDir: path.resolve(values['server-dir'] ?? REPO_DIR),
-      port: wholeNumber('port', values.port, 0, 0, 65535),
-      keep: values.keep,
-      dryRun: values['dry-run'],
-      yes: values.yes,
-      json: values.json,
     },
   };
 }
@@ -162,10 +199,6 @@ function estimateRunnable(plan: readonly PlannedItem[], availability: Availabili
   const estimate = estimateCalls(items, ready);
   const leftOut = needTwo > 0 ? `${needTwo} tasks need at least two providers that are ready, so they are left out.\n` : '';
   return { estimate, text: `${formatEstimate(estimate, ready)}${leftOut}` };
-}
-
-function timestamp(date: Date): string {
-  return date.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
 }
 
 function svgFileName(item: ItemResult, safe: boolean): string {
@@ -250,6 +283,8 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
     return 0;
   }
 
+  if (command.kind === 'library') return runLibrary(command.options, io);
+
   const { options } = command;
   const entries: Entry[] = parseEntries(options.modes, options.providers);
   const plan = buildPlan({ ...options, entries });
@@ -265,45 +300,12 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
     return 0;
   }
 
-  const settings = resolveBenchSettings(io.baseEnv, io.envFilePath, options.providers);
-  const signal = io.signal ?? new AbortController().signal;
-  const started = new Date();
-  io.stderr('Starting a temporary server.\n');
-  const server = await startBenchServer({
-    settings,
-    serverDir: options.serverDir,
-    port: options.port,
-    keep: options.keep,
-    onStarted: io.onServer,
-  });
-  let saveTimer: NodeJS.Timeout | undefined;
-  try {
-    if (signal.aborted) return 130;
-    const client = new BenchClient(server.baseUrl, server.cliToken);
-    const health = await client.health(true);
-    const availability = readAvailability(options.providers, health);
-    const providers = Object.fromEntries(
-      [...availability].map(([id, reason]) => [
-        id,
-        { transport: health.find((h) => h.provider === id)?.transport ?? 'unknown', available: reason === null, reason },
-      ]),
-    );
-    for (const [id, reason] of availability) if (reason) io.stderr(`Skipping ${id}: ${reason}\n`);
-    const ready = [...availability].filter(([, reason]) => reason === null).map(([id]) => id);
-    const mock = ready.some((id) => providers[id]!.transport === 'mock');
-
+  return withSession(options, io, async (session) => {
+    const { client, availability, providers, mock, signal, started, outDir } = session;
     const { estimate, text } = estimateRunnable(plan, availability);
     io.stderr(text);
-    if (ready.some((id) => providers[id]!.transport !== 'mock') && !options.yes) {
-      if (ready.some((id) => providers[id]!.transport === 'api')) io.stderr('At least one provider uses a paid API.\n');
-      if (!io.confirm) {
-        io.stderr('Nobody can confirm here. Add --yes to start.\n');
-        return 1;
-      }
-      if (!(await io.confirm(`This makes up to ${estimate.max} model calls. Continue? [y/N] `))) return 1;
-    }
+    if (!(await mayStart(session, io, options.yes, estimate.max))) return 1;
 
-    const outDir = path.resolve(options.out ?? path.join(REPO_DIR, 'bench-results', timestamp(started)));
     const checkout = describeCheckout(options.serverDir);
     const collect = (items: ItemResult[], interrupted: boolean): BenchResults => ({
       version: 1,
@@ -329,36 +331,37 @@ export async function runBench(argv: readonly string[], io: BenchIo): Promise<nu
     });
     const write = resultWriter(outDir);
     let unsaved: ItemResult[] = [];
-    const items = await runPlan({
-      client,
-      plan,
-      availability,
-      quality: options.quality,
-      concurrency: options.concurrency,
-      timeoutMs: options.timeoutMs,
-      signal,
-      onResults: (soFar, done, total) => {
-        unsaved = soFar;
-        saveTimer ??= setTimeout(() => {
-          saveTimer = undefined;
-          write(collect(unsaved, true));
-        }, SAVE_INTERVAL_MS);
-        io.stderr(`\r${done}/${total} tasks done`);
-      },
-      onNotice: (notice) => io.stderr(`\n${notice}\n`),
-    });
-    clearTimeout(saveTimer);
-    const saved = write(collect(items, signal.aborted));
-    io.stderr(`\n${mock ? 'Mock provider: the scores are meaningless.\n' : ''}`);
-    if (options.json) io.stdout(`${JSON.stringify(saved, null, 2)}\n`);
-    else io.stdout(`${buildReport(saved)}\n`);
-    io.stderr(`Results: ${path.relative(process.cwd(), outDir) || '.'}\n`);
-    if (options.keep) io.stderr(`Temporary data kept in ${server.rootDir}\n`);
-    return signal.aborted ? 130 : 0;
-  } finally {
-    clearTimeout(saveTimer);
-    await server.stop();
-  }
+    let saveTimer: NodeJS.Timeout | undefined;
+    try {
+      const items = await runPlan({
+        client,
+        plan,
+        availability,
+        quality: options.quality,
+        concurrency: options.concurrency,
+        timeoutMs: options.timeoutMs,
+        signal,
+        onResults: (soFar, done, total) => {
+          unsaved = soFar;
+          saveTimer ??= setTimeout(() => {
+            saveTimer = undefined;
+            write(collect(unsaved, true));
+          }, SAVE_INTERVAL_MS);
+          io.stderr(`\r${done}/${total} tasks done`);
+        },
+        onNotice: (notice) => io.stderr(`\n${notice}\n`),
+      });
+      clearTimeout(saveTimer);
+      const saved = write(collect(items, signal.aborted));
+      io.stderr(`\n${mock ? 'Mock provider: the scores are meaningless.\n' : ''}`);
+      if (options.json) io.stdout(`${JSON.stringify(saved, null, 2)}\n`);
+      else io.stdout(`${buildReport(saved)}\n`);
+      io.stderr(`Results: ${path.relative(process.cwd(), outDir) || '.'}\n`);
+      return signal.aborted ? 130 : 0;
+    } finally {
+      clearTimeout(saveTimer);
+    }
+  });
 }
 
 export async function askOnTerminal(question: string): Promise<boolean> {

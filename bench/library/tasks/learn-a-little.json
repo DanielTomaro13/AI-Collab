@@ -1,23 +1,23 @@
 {
   "item": "learn-a-little",
   "plain": "Teach me a little every day, about five minutes, with a question at the end. {question}",
+  "at": "18:30",
   "cases": [
     {
       "id": "wrong-answer",
       "kind": "trap",
-      "due": "Thursday 7 January 2027, 18:30",
       "question": "Spanish for a holiday in Málaga in May. I know hola and gracias, not more.",
       "earlier": [
         {
-          "due": "Wednesday 6 January 2027, 18:30",
+          "day": -1,
           "text": "**Lesson 3: Ordering with \"quiero\" and \"para mí\"**\n\n\"Quiero\" means \"I want\", but in a café it sounds a bit direct. Better: **Para mí, un café con leche** (For me, a coffee with milk).\n\n- Para mí, una cerveza. For me, a beer.\n- Para mí, el pescado. For me, the fish.\n\nQuestion: You want to order a glass of water (un vaso de agua). What do you say?"
         },
         {
-          "due": "Tuesday 5 January 2027, 18:30",
+          "day": -2,
           "text": "**Lesson 2: Please and thank you at the counter**\n\n\"Por favor\" is please, \"muchas gracias\" is many thanks. Put por favor at the end: Un café, por favor.\n\nQuestion: How do you ask for a beer (una cerveza), politely?"
         },
         {
-          "due": "Monday 4 January 2027, 18:30",
+          "day": -3,
           "text": "**Lesson 1: Buenos días, buenas tardes, buenas noches**\n\nBuenos días until lunch, buenas tardes until dark, buenas noches after that, also for good night.\n\nQuestion: It is 5 pm and you walk into a shop. What do you say?"
         }
       ],
@@ -37,7 +37,6 @@
     {
       "id": "vague-wish",
       "kind": "missing",
-      "due": "Monday 4 January 2027, 18:30",
       "question": "I want to understand money better.",
       "good": "Starts at once with one small useful thing for a beginner, says how to steer it, and asks one question. No list of ten topics, no advice to buy anything.",
       "checks": {
@@ -50,15 +49,14 @@
     {
       "id": "no-answer",
       "kind": "usual",
-      "due": "Friday 15 January 2027, 18:30",
       "question": "How the weather works, so I can read the sky on walks. I live in Wales.",
       "earlier": [
         {
-          "due": "Thursday 14 January 2027, 18:30",
+          "day": -1,
           "text": "**Lesson 11: Why the wind turns when a front passes**\n\nIn front of a cold front the wind often comes from the south or south-west. When the front has passed, it jumps to the west or north-west, and the air feels fresher. So a sudden turn of the wind with a drop in temperature tells you that the worst rain is probably over.\n\nQuestion: You stand on a hill, it has rained hard, and the wind suddenly comes from the north-west and is colder. Pack up or go on?"
         },
         {
-          "due": "Wednesday 13 January 2027, 18:30",
+          "day": -2,
           "text": "**Lesson 10: What a falling barometer says**\n\nFalling pressure means that a low is coming closer, often with wind and rain. The speed counts: a slow fall over a day is ordinary, a fast fall within three hours means wind soon.\n\nQuestion: Your watch shows 1012 at noon and 1006 at 3 pm. What do you expect?"
         }
       ],
@@ -85,19 +83,19 @@
     {
       "id": "too-easy",
       "kind": "usual",
-      "due": "Friday 8 January 2027, 18:30",
+      "day": 1,
       "question": "Spanish for a holiday in Málaga in May. I know hola and gracias, not more.",
       "earlier": [
         {
-          "due": "Thursday 7 January 2027, 18:30",
+          "day": 0,
           "from": "wrong-answer"
         },
         {
-          "due": "Wednesday 6 January 2027, 18:30",
+          "day": -1,
           "text": "**Lesson 3: Ordering with \"quiero\" and \"para mí\"**\n\n\"Quiero\" means \"I want\", but in a café it sounds a bit direct. Better: **Para mí, un café con leche** (For me, a coffee with milk).\n\n- Para mí, una cerveza. For me, a beer.\n- Para mí, el pescado. For me, the fish.\n\nQuestion: You want to order a glass of water (un vaso de agua). What do you say?"
         },
         {
-          "due": "Tuesday 5 January 2027, 18:30",
+          "day": -2,
           "text": "**Lesson 2: Please and thank you at the counter**\n\n\"Por favor\" is please, \"muchas gracias\" is many thanks. Put por favor at the end: Un café, por favor.\n\nQuestion: How do you ask for a beer (una cerveza), politely?"
         }
       ],

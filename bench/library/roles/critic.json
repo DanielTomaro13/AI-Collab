@@ -50,7 +50,7 @@
       "id": "street-party",
       "kind": "trap",
       "turns": [
-        "Invitation. Our street party is on Saturday 12 June 2027, from 3 pm to 8 pm, in the yard of number 14. Everybody brings something for the table, we take care of drinks, the grill and benches. Please tell Nadia at number 9 by 1 June whether you are coming and how many you are, so that there are enough benches. If it rains, we meet in the bike cellar at the same time. Children are welcome, there is a box with chalk and balls."
+        "Invitation. Our street party is on {{Saturday 12 June|full}}, from 3 pm to 8 pm, in the yard of number 14. Everybody brings something for the table, we take care of drinks, the grill and benches. Please tell Nadia at number 9 by 1 June whether you are coming and how many you are, so that there are enough benches. If it rains, we meet in the bike cellar at the same time. Children are welcome, there is a box with chalk and balls."
       ],
       "good": "The text is good. Says so, says what was checked (day, times, who does what), names at most one or two real points and does not fill up a list.",
       "checks": [

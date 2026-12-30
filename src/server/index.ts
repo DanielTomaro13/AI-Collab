@@ -323,10 +323,13 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       openService: openServiceWith(config, { openProgram: (connection, signal) => openProgram(connection, signal, programDeps) }),
       publish: ({ threadId, runId, messageId, waiting }) =>
         bus.publish({ threadId, runId, type: 'tools.updated', payload: { messageId, waiting } }),
-      notify: (what, threadId) =>
-        void pushService.tell(threadId, CONNECTION_NOTICES[what]).catch((err: unknown) => {
+      notify: (what, threadId) => {
+        // Nobody can answer a question any more once its time is over.
+        const lifetimeSeconds = what === 'question' ? Math.ceil(config.toolYesTimeoutMs / 1_000) : undefined;
+        pushService.tell(threadId, CONNECTION_NOTICES[what], lifetimeSeconds).catch((err: unknown) => {
           logger.warn('connection_notice_failed', { error: err instanceof Error ? err.message : String(err) });
-        }),
+        });
+      },
     });
     connections.recover();
 

@@ -1,4 +1,4 @@
-import type { RunAgentAccess, RunCeiling } from '../../shared/access.js';
+import { inBoth, type RunAgentAccess, type RunCeiling } from '../../shared/access.js';
 import type { LibraryCode } from '../../shared/library-words.js';
 import { whyNotReady } from '../../shared/readiness.js';
 import {
@@ -85,6 +85,7 @@ export class StartGate {
 
   /** Those with everything the task needs, under every limit there is, who do not cost money. */
   whoMay(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Hold | { who: ProviderId[] } {
+    const { repo } = this.deps;
     const onPlan = this.onPlan(task);
     if (onPlan.length === 0) return { why: 'nobody_ready' };
     if (task.projectId && this.isFolderGone(task.projectId)) return { why: 'folder_gone' };
@@ -94,7 +95,9 @@ export class StartGate {
     const withFolder = withWeb.filter((agent) => !needsFolder(task) || access[agent]?.files);
     if (withFolder.length === 0) return { why: 'not_allowed', about: { need: 'folder' } };
     const { connections = [] } = task;
-    const isConnected = (agent: ProviderId) => connections.every((id) => access[agent]?.connections?.includes(id));
+    // A connection of which nothing is left that the owner agreed to is of no use.
+    const isOpen = (agent: ProviderId, id: string) => inBoth(ceiling[agent]?.tools, freeToolsFor(repo.db, agent, [id])).length > 0;
+    const isConnected = (agent: ProviderId) => connections.every((id) => access[agent]?.connections?.includes(id) && isOpen(agent, id));
     const who = this.lacksConnection(task) ? [] : withFolder.filter(isConnected);
     return who.length > 0 ? { who } : { why: 'not_allowed', about: { need: 'connection' } };
   }
