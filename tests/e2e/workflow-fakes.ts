@@ -58,6 +58,12 @@ export const checking = (): FakeWorkflow => ({
   ],
 });
 
+/** The check is there, and the last step has not begun yet. */
+export const betweenSteps = (): FakeWorkflow => ({
+  question: ROTA,
+  steps: [WRITE, CHECK, { title: 'Finish', who: ['claude'], state: 'now' }],
+});
+
 export const finishing = (): FakeWorkflow => ({
   question: ROTA,
   steps: [WRITE, CHECK, { title: 'Finish', texts: [{ agent: 'claude', content: FINISHED.slice(0, 90), status: 'streaming' }] }],

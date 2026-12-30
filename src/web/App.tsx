@@ -108,7 +108,7 @@ import { useSchedules } from './lib/use-schedules.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
-import { castNow, hasLaterStep } from './lib/workflows.js';
+import { castNow, hasLaterStep, runBeforeNextStep } from './lib/workflows.js';
 import {
   clearCachedConversations,
   clearOfflineCache,
@@ -1873,7 +1873,9 @@ export function App() {
     }
     return current;
   }, [runs]);
-  activeRunRef.current = activeRun;
+  // Between two steps of a workflow the message box stays the one for notes.
+  const noteRun = activeRun ?? runBeforeNextStep(runs, extras.workflows);
+  activeRunRef.current = noteRun;
   const lastRun = runs.reduce<RunRecord | null>(
     (last, run) => (last && last.startedAt > run.startedAt ? last : run),
     null
@@ -2630,11 +2632,11 @@ export function App() {
   };
 
   const handleSteer = async (text: string): Promise<boolean> => {
-    if (!activeRun) return false;
+    if (!noteRun) return false;
     try {
-      const { appliedTo } = await api.interjectRun(activeRun.id, text);
+      const { appliedTo } = await api.interjectRun(noteRun.id, text);
       pushToast(
-        hasLaterStep(activeRun)
+        hasLaterStep(noteRun)
           ? 'Your note counts from the next step.'
           : appliedTo === 'next_round'
             ? 'Note saved. The agents see it with your next message.'
@@ -2648,9 +2650,11 @@ export function App() {
   };
 
   const handleStopRun = async () => {
-    if (!activeRun) return;
+    const workflow = activeRun ? undefined : extras.workflows.find(({ state }) => state === 'working');
+    if (!activeRun && !workflow) return;
     try {
-      await api.stopRun(activeRun.id);
+      if (activeRun) await api.stopRun(activeRun.id);
+      else await workflowsApi.act(workflow!.id, { do: 'stop' });
       pushToast('Stopping…');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not stop it. Try again.');
@@ -2767,7 +2771,7 @@ export function App() {
     }
     const isWorking =
       isRunActive(threads.find((t) => t.id === id)?.activeRunStatus) ||
-      (activeRun !== null && id === activeThreadId);
+      (noteRun !== null && id === activeThreadId);
     if (isWorking) {
       pushToast('Agents are still at work here. Archive it when they are done.');
       return;
@@ -3043,7 +3047,7 @@ export function App() {
     void refreshThreads();
   };
 
-  const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !activeRun);
+  const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !noteRun);
 
   const notifications = (
     <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
@@ -3373,7 +3377,7 @@ export function App() {
               onKeep={library.keep}
               onTakeOff={library.takeOff}
             />
-            {teamNow && !activeRun && (
+            {teamNow && !noteRun && (
               <TeamNote
                 name={teamNow.name}
                 changed={teamChanged}
@@ -3382,7 +3386,7 @@ export function App() {
                 onChangeBack={() => applyTeam(teamNow)}
               />
             )}
-            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !activeRun && (
+            {(showsAgentPicker(intent) || (intent === 'team' && teamNow)) && !noteRun && (
               <AgentPickerBar
                 selectedAgents={chosenAgents}
                 providers={providers}
@@ -3393,7 +3397,7 @@ export function App() {
               />
             )}
 
-            {!activeRun && (mentionOverride || intent === 'single') && (
+            {!noteRun && (mentionOverride || intent === 'single') && (
               <AskInstead
                 asked={nextAgents}
                 providers={providers}
@@ -3426,7 +3430,8 @@ export function App() {
               quality={quality}
               selectedAgents={nextAgents}
               providers={providers}
-              activeRun={readOnly ? null : activeRun}
+              activeRun={readOnly ? null : noteRun}
+              isBetweenSteps={!readOnly && noteRun !== activeRun}
               sending={sending}
               readOnly={readOnly}
               accessControl={

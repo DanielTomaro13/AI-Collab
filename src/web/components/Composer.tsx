@@ -80,6 +80,8 @@ interface ComposerProps {
   selectedAgents: ProviderId[];
   providers: ProviderHealth[];
   activeRun: RunRecord | null;
+  /** `activeRun` is over, and the next step of its workflow begins by itself. */
+  isBetweenSteps?: boolean;
   sending: boolean;
   /** Without a Mac that can answer: text can be written, but not sent. */
   readOnly?: boolean;
@@ -136,6 +138,7 @@ export function Composer({
   selectedAgents,
   providers,
   activeRun,
+  isBetweenSteps = false,
   sending,
   readOnly = false,
   accessControl,
@@ -189,7 +192,7 @@ export function Composer({
   const [submittingSteer, setSubmittingSteer] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
-  const running = isRunActive(activeRun?.status);
+  const running = isBetweenSteps || isRunActive(activeRun?.status);
   const pausedOnError = activeRun?.status === 'paused_on_error';
   const currentValue = running ? steerText : draft;
   const textFiles = attachments.map((a) => a.attachment).filter(isTextFile);

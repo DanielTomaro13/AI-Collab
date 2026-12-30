@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { checking, finished, finishing, ideasFromOne, openWorkflow, stuck, type FakeWorkflow } from './workflow-fakes.js';
+import { betweenSteps, checking, finished, finishing, ideasFromOne, openWorkflow, stuck, type FakeWorkflow } from './workflow-fakes.js';
 
 const block = (page: Page) => page.getByRole('region', { name: 'Write, check, finish' });
 const steps = (page: Page) => block(page).locator('.workflow-step');
@@ -24,6 +24,25 @@ test.describe('The block of a workflow', () => {
 
     await block(page).getByRole('button', { name: 'Stop' }).click();
     expect(asked).toEqual([{ do: 'stop' }]);
+  });
+
+  test('leaves a note alone that is being written while a step ends, and takes it between two steps', async ({ page }) => {
+    const { asked, goTo } = await openWorkflow(page, checking());
+    const sent = page.waitForRequest((request) => request.url().includes('/interject'));
+    const note = page.getByRole('textbox', { name: 'Note for the agents' });
+    await note.fill('In a table, please');
+    await goTo(betweenSteps());
+    await expect(block(page).getByRole('status')).toHaveText('Step 3 of 3');
+    await expect(note).toHaveValue('In a table, please');
+    await page.getByRole('button', { name: 'Stop the answer' }).click();
+    await expect.poll(() => asked).toEqual([{ do: 'stop' }]);
+
+    await page.getByRole('button', { name: 'Send note' }).click();
+    const request = await sent;
+    expect(request.url()).toContain('/api/runs/part-2/interject');
+    expect(request.postDataJSON()).toMatchObject({ content: 'In a table, please' });
+    await goTo(finished());
+    await expect(page.getByRole('textbox', { name: 'Message prompt' })).toBeVisible();
   });
 
   test('has the finished text on top, and how it came about below', async ({ page }) => {

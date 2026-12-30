@@ -44,6 +44,12 @@ export function hasLaterStep(run: RunRecord | null): boolean {
   return partOf !== undefined && partOf.part < partOf.of;
 }
 
+/** The run that ended a moment ago while its workflow goes on. A note to it reaches the next step. */
+export function runBeforeNextStep(runs: readonly RunRecord[], workflows: readonly WorkflowView[]): RunRecord | null {
+  const runId = workflows.find(({ state }) => state === 'working')?.runIds.at(-1);
+  return runs.find(({ id }) => id === runId) ?? null;
+}
+
 /** The step it is at, or where it ended. Counts from 1. */
 export function stepNow({ steps, part }: WorkflowView): number {
   const open = steps.findIndex(({ state }) => state === 'now' || state === 'failed');
