@@ -1,7 +1,11 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sandboxProfileProblem } from '../scripts/check-access.js';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
@@ -96,10 +100,22 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
     want: { reads?: string[]; writes?: string[]; lists?: string[] },
     projectDir?: string,
   ) {
+    const wrapped = await start(
+      provider,
+      [path.join(sandboxDir, 'probe.cjs'), JSON.stringify({ reads: [], writes: [], lists: [], ...want })],
+      projectDir,
+    );
+    const run = spawnSync(wrapped.command, wrapped.args, { cwd: sandboxDir, encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    return JSON.parse(run.stdout) as { reads: string[]; writes: string[]; lists: string[] };
+  }
+
+  /** How Node.js is started inside the sandbox of one CLI. */
+  async function start(provider: ProviderId, argv: string[], projectDir?: string) {
     const wrapped = await wrapWithSeatbelt({
       mode: 'strict',
       binary: process.execPath,
-      argv: [path.join(sandboxDir, 'probe.cjs'), JSON.stringify({ reads: [], writes: [], lists: [], ...want })],
+      argv,
       provider,
       sandboxDir,
       appDataDir: data,
@@ -108,9 +124,7 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
       projectDir,
     });
     expect(wrapped.sandboxed).toBe(true);
-    const run = spawnSync(wrapped.command, wrapped.args, { cwd: sandboxDir, encoding: 'utf8' });
-    expect(run.status, run.stderr).toBe(0);
-    return JSON.parse(run.stdout) as { reads: string[]; writes: string[]; lists: string[] };
+    return wrapped;
   }
 
   it.each(PROVIDER_IDS)('keeps private files closed for %s', async (provider) => {
@@ -169,17 +183,41 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
 
   it('keeps the files that limit a CLI closed for writing', async () => {
     const home = ensureIsolatedProviderDir(path.join(data, 'antigravity-home'), 'antigravity');
-    const workspace = path.join(sandboxDir, 'antigravity-0a1b2c3d4e5f');
-    fs.mkdirSync(path.join(workspace, '.agents'), { recursive: true });
-    const limits = [
-      path.join(home, 'ai-collab-guard.cjs'),
-      path.join(home, 'ai-collab-limits-0a1b2c3d4e5f.json'),
-      path.join(workspace, '.agents', 'hooks.json'),
-    ];
-    for (const file of limits) fs.writeFileSync(file, 'x');
-    const result = await reach('antigravity', { reads: limits, writes: limits });
-    expect(result.reads).toEqual(limits);
-    expect(result.writes).toEqual([]);
+    const agents = path.join(sandboxDir, 'antigravity-0a1b2c3d4e5f', '.agents');
+    const grokTools = path.join(ensureIsolatedProviderDir(path.join(data, 'grok-home'), 'grok'), 'tools');
+    const limits = {
+      antigravity: [
+        path.join(home, 'ai-collab-guard.cjs'),
+        path.join(home, 'ai-collab-guard-tools.cjs'),
+        path.join(home, 'ai-collab-limits-0a1b2c3d4e5f.json'),
+        path.join(agents, 'hooks.json'),
+        path.join(agents, 'plugins', 'ai-collab', 'mcp_config.json'),
+      ],
+      grok: [path.join(grokTools, 'config.toml'), path.join(grokTools, 'guard.cjs')],
+    };
+    for (const provider of ['antigravity', 'grok'] as const) {
+      for (const file of limits[provider]) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'x');
+      }
+      const result = await reach(provider, { reads: limits[provider], writes: limits[provider] });
+      expect(result.reads).toEqual(limits[provider]);
+      expect(result.writes).toEqual([]);
+    }
+  });
+
+  it.each(PROVIDER_IDS)('lets %s reach the tools of its turn on this Mac', async (provider) => {
+    const tools = http.createServer((_req, res) => res.end('hello')).listen(0, '127.0.0.1');
+    try {
+      await once(tools, 'listening');
+      const asks = `require('node:http').get(process.argv[1], (res) => res.pipe(process.stdout)).on('error', (err) => { console.log(err.code); });`;
+      const run = await start(provider, ['-e', asks, `http://127.0.0.1:${(tools.address() as AddressInfo).port}/`]);
+      // Not `spawnSync`: the server of this test has to answer in the meantime.
+      const { stdout } = await promisify(execFile)(run.command, run.args, { cwd: sandboxDir });
+      expect(stdout).toBe('hello');
+    } finally {
+      tools.close();
+    }
   });
 });
 
