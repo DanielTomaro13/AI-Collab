@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RawTool } from '../src/server/connections/types.js';
 import type { ToolCallView } from '../src/shared/connections.js';
-import type { ProviderId, RunMode } from '../src/shared/types.js';
+import type { ProviderId, RunMode, RunRecord } from '../src/shared/types.js';
 import { warningsOf } from '../src/web/lib/tool-calls.js';
 import { bootConnected, RAW, useTool, type ConnectedEngine } from './connected-engine.js';
 import { AGENTS, closeAll, fenced, review, teamPlan, type Call, type Phase } from './engine-harness.js';
@@ -415,6 +415,19 @@ describe('the owner', () => {
       const { id } = await t.start(thread, 'parallel', { selectedAgents: [...selectedAgents] });
       await t.finish(id);
       expect((await t.api(`/api/runs/${id}/${how}`, 'POST', {})).status).toBeLessThan(300);
+      await asks();
+    });
+
+    it('when a team that took it over failed and tries again', async () => {
+      const { thread, asks } = await readsFirst(() => t.calls.length === 1);
+      const { id } = await t.start(thread, 'parallel', { selectedAgents: ['claude'] });
+      await t.finish(id);
+      const { before } = t.h;
+      Object.assign(t.h, { before: () => {}, fail: () => true });
+      const { run } = (await t.api(`/api/runs/${id}/escalate`, 'POST', {})).body as unknown as { run: RunRecord };
+      expect(await t.finish(run.id)).toMatchObject({ status: 'failed' });
+      Object.assign(t.h, { before, fail: () => false });
+      expect((await t.api(`/api/runs/${run.id}/again`, 'POST', {})).status).toBe(202);
       await asks();
     });
   });

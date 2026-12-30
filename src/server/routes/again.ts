@@ -43,6 +43,8 @@ function sameChoices(run: RunRecord): Partial<StartRunOptions> {
     councilConfig,
     ...(run.mode === 'relay' ? { relayConfig } : {}),
     priorAnswerContext,
+    // Where that answer came from, because a tool may have to ask on account of what was read for it.
+    forkedFromRunId: run.forkedFromRunId,
     team: team ?? null,
   };
 }
