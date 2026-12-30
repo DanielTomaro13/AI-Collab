@@ -47,6 +47,7 @@ export interface RunExtras {
     /** Counts from 1. */
     part: number;
     of: number;
+    /** Of the whole workflow or task. A step has its name in `texts`. */
     title: string;
     /** Set for a scheduled task. `zone` says which day "today" is. */
     task?: { id: string; dueAt: number; zone?: string };

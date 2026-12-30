@@ -1,4 +1,5 @@
 import type { Citation } from '../shared/access.js';
+import { readExtras } from '../shared/run-extras.js';
 import { jobsOfTeam, readRunTeam } from '../shared/saved-teams.js';
 import type {
   AttachmentRecord,
@@ -58,7 +59,7 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
     for (const picture of attachments.filter((a) => a.messageId === question?.id)) {
       blocks.push(`[Picture: ${oneLine(picture.filename)}]`);
     }
-    if (run) blocks.push(...formatWho(run));
+    if (run) blocks.push(...(turn.workflow ? formatWhoOfAll(turn.workflow.runs) : formatWho(run)));
     for (const note of turn.interjections) {
       blocks.push(`**Your note, ${clock.after(turn.createdAt, note.createdAt)}:** ${note.content.trim()}`);
     }
@@ -68,7 +69,9 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
       ...formatBody(m, level),
       ...formatVerdict(m, clock),
     ];
-    if (run?.mode === 'collaborate') {
+    if (turn.workflow) {
+      blocks.push(...formatWorkflowTurn(turn.workflow.runs, turn.messages, part));
+    } else if (run?.mode === 'collaborate') {
       const items = workItems.filter((item) => item.runId === run.id);
       const questions = teamQuestions.filter((q) => q.runId === run.id);
       blocks.push(...formatTeamTurn(turn, items, questions, part));
@@ -97,8 +100,31 @@ function formatWho(run: RunRecord): string[] {
   return [`*${how}: ${joinNames(run.selectedAgents.map(nameOf))}*`, jobs.join('\n')];
 }
 
+function formatWhoOfAll(runs: readonly RunRecord[]): string[] {
+  const agents = [...new Set(runs.flatMap((run) => run.selectedAgents))];
+  return [`*${oneLine(readExtras(runs[0])?.partOf?.title ?? '')}: ${joinNames(agents.map(nameOf))}*`];
+}
+
 /** A heading with the label, the agent and the time, and the text under it. */
 type FormatPart = (level: 3 | 4, label: string, message: MessageRecord) => string[];
+
+/** The parts of a workflow: what the last one wrote, and under it the steps that led there. */
+function formatWorkflowTurn(runs: readonly RunRecord[], messages: MessageRecord[], part: FormatPart): string[] {
+  const { part: number, of } = readExtras(runs.at(-1))!.partOf!;
+  const last = messages.filter((m) => m.runId === runs.at(-1)!.id && m.status === 'completed').at(-1);
+  const answer = number === of ? last : undefined;
+  const steps = runs.flatMap((run) => {
+    const nameOfStep = (id: ProviderId | null) =>
+      readExtras(run)?.texts?.find(({ kind, only }) => kind === 'step' && (!only || only === id))?.name;
+    return withoutRetried(messages.filter((m) => m.runId === run.id && m !== answer)).flatMap((m) =>
+      part(answer ? 4 : 3, oneLine(m.stepRoleLabel ?? nameOfStep(m.agentId) ?? 'Answer'), m),
+    );
+  });
+  const sources = formatSources(collectCitations(messages));
+  if (!answer) return [...steps, ...sources];
+  const how = steps.length > 0 ? ['### How they got there', ...steps] : [];
+  return [...part(3, 'Answer', answer), ...sources, ...how];
+}
 
 function formatCouncilTurn(messages: MessageRecord[], part: FormatPart): string[] {
   const answer = messages.filter((m) => m.kind === 'synthesis').at(-1);

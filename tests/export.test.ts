@@ -96,6 +96,43 @@ describe('a conversation as a text file', () => {
     expect(text).not.toContain('proposal_A');
   });
 
+  it('has the result of a workflow first, and then its steps with their names and everybody who took part', async () => {
+    const e = await bootEngine();
+    const { id } = e.thread({ title: 'Lease' });
+    e.h.script = ({ phase }) => (phase === 'direct' ? `TEXT_${e.calls.length}` : undefined);
+    let first: string | undefined;
+    const part = async (number: number, title: string, agents: ProviderId[]) => {
+      const run = await e.start(id, 'parallel', {
+        content: 'Is this lease fair?',
+        selectedAgents: agents,
+        extras: {
+          texts: agents.map((only) => ({ kind: 'step' as const, name: title, short: '', text: title, only })),
+          partOf: { workflow: 'w', part: number, of: 3, title: 'Two readers' },
+          ...(first ? { sameQuestionAs: first } : {}),
+        },
+      });
+      await e.finish(run.id);
+      first ??= run.id;
+    };
+    await part(1, 'Read it alone', ['claude', 'grok']);
+    const steps = ['### Read it alone · Claude', '### Read it alone · Grok'];
+    expect(outline(await read(e, id)).slice(2)).toEqual(steps);
+    await part(2, 'Compare', ['claude']);
+    await part(3, 'Write the answer', ['antigravity']);
+
+    const text = await read(e, id);
+    expect(outline(text)).toEqual([
+      '# Lease',
+      '## Question 1',
+      '### Answer · Antigravity',
+      '### How they got there',
+      ...steps.map((step) => `#${step}`),
+      '#### Compare · Claude',
+    ]);
+    expect(text).toContain('Is this lease fair?\n\n*Two readers: Claude, Grok and Antigravity*\n\n### Answer');
+    expect(text.match(/TEXT_\d/g)).toHaveLength(4);
+  });
+
   it('tells the time where the owner is, and the date only when it changes', async () => {
     const e = await bootEngine();
     const { repo } = e.server;
