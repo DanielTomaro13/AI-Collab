@@ -266,12 +266,12 @@ export class OwnerActs {
 
   /**
    * Whether the owner said yes to all of this before. Switching on takes a yes of its own. So does a connection that was
-   * switched off in the conversation meanwhile.
+   * switched off in the conversation meanwhile, and a new conversation in place of one that was put away.
    */
   private isAgreed({ task, ceiling, state }: StoredTask, before?: StoredTask): boolean {
     if (!task.connections) return true;
-    if (!before?.threadId || (state === 'on' && before.state !== 'on')) return false;
-    const isOnThere = this.connections.onIn(before.threadId);
+    if (!before || !this.hasConversation(before) || (state === 'on' && before.state !== 'on')) return false;
+    const isOnThere = this.connections.onIn(before.threadId!);
     return task.connections.every((id) => Object.hasOwn(isOnThere, id)) && isSame(lowerOf(ceiling!, agreedBefore(task, before)), ceiling);
   }
 

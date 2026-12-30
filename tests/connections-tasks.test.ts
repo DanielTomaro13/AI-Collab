@@ -205,6 +205,19 @@ describe('trying a task that uses a connection', () => {
     expect((await w.put('my-task-1', { ...body, basedOn: again.body.task.updatedAt })).status).toBe(403);
   });
 
+  it('needs a new yes for a new conversation, where the old one was put away', async () => {
+    const w = await boot();
+    const { id } = t.connect({ rules: FREE_LOOK });
+    const body = { ...w.save([id]), on: false, tryIt: true };
+    const { task } = (await w.switchOn(body)).body;
+    expect((await w.phone.ask(`/api/threads/${task.threadId}`, 'PATCH', { archived: true })).status).toBe(200);
+    const again = { ...body, basedOn: (await w.view()).updatedAt };
+    expect((await w.put('my-task-1', again)).status).toBe(403);
+    const { threadId } = (await w.switchOn(again)).body.task;
+    expect(threadId).not.toBe(task.threadId);
+    expect(Object.keys(t.store.onIn(threadId!))).toEqual([id]);
+  });
+
   it('is no yes for switching it on', async () => {
     const w = await boot();
     const { id } = t.connect({ rules: FREE_LOOK });
