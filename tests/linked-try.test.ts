@@ -43,7 +43,7 @@ describe('the test of a new AI', () => {
     expect(steps.at(-1)).toMatchObject({ costUsd: 0, speed: { reads: Math.ceil(asked!.question.length / 4), writes: 2 } });
     expect(tokensOf(asked!.question)).toBeGreaterThan(420);
     expect(tokensOf(asked!.question)).toBeLessThan(700);
-    expect(asked!.body).toMatchObject({ truncate: false, shift: false, think: false, options: { num_ctx: 16_384 } });
+    expect(asked!.body).toMatchObject({ truncate: false, shift: false, think: false, options: { num_ctx: 16_384, num_predict: 300 } });
   });
 
   it('sends another letter each time, because nobody reads again what he still knows', async () => {

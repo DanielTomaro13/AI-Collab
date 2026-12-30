@@ -72,12 +72,7 @@ export class LinkedAdapter implements ProviderAdapter {
     }
     const { ai, permit } = link;
     yield { type: 'init', provider: id, transport: this.transport, model: ai.settings.models[req.quality] };
-    const attachments = req.attachments ?? [];
-    if (attachments.length > 0 && !ai.settings.seesPictures) {
-      yield problemEvent(ERROR_CODES.PROVIDER_UNAVAILABLE, `${agentName(id)} cannot look at pictures.`);
-      return;
-    }
-    const pictures = await readPictures(attachments);
+    const pictures = await readPictures(req.attachments ?? []);
     if (!pictures) {
       yield problemEvent(ERROR_CODES.VALIDATION_ERROR, 'A picture could not be read.');
       return;
@@ -133,7 +128,8 @@ export interface TryStep {
   speed?: LinkedSpeed;
 }
 
-const TRY_TOKENS = 1_000;
+/** A model that thinks uses up some of it first. At home the owner waits for each of them. */
+const TRY_TOKENS = { atHome: 300, company: 1_000 } as const;
 const SEA =
   'The sea is calm today. Small boats leave the harbour in the morning and come back with the evening light. On the wall ' +
   'an old man mends a net, and two children count the birds on the roof of the market. The baker carries bread to the ' +
@@ -163,6 +159,7 @@ export async function* tryOut(
 ): AsyncGenerator<TryStep, void, void> {
   const { ai } = link;
   const { fast, deep } = ai.settings.models;
+  const atHome = ai.place !== 'company';
   const learned = nothingLearned();
   let costUsd = 0;
   let speed: LinkedSpeed | undefined;
@@ -171,10 +168,10 @@ export async function* tryOut(
     const events = askWith({
       link,
       quality,
-      texts: tryTexts(ai.place !== 'company'),
+      texts: tryTexts(atHome),
       pictures: [],
       room: roomFor(ai, quality, deps.contextBudgetTokens),
-      answerTokens: Math.min(TRY_TOKENS, answerFor(ai, quality)),
+      answerTokens: Math.min(TRY_TOKENS[atHome ? 'atHome' : 'company'], answerFor(ai, quality)),
       meter,
       limits: { ...LINKED_LIMITS, ...deps.limits },
       stallMs: STALL_MS,

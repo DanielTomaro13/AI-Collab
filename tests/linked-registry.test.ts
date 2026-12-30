@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import fs from 'node:fs';
+import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OWN_PORTS } from '../src/server/connections/safe-fetch.js';
@@ -43,9 +45,13 @@ describe('how a linked AI is', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now + 46_000);
     await stateOf(ais[0]!);
     expect(looks()).toHaveLength(2);
+    // Whoever wants to know it anew does not get the old answer.
+    registry.resetCircuit(ais[0]!.id);
+    await stateOf(ais[0]!);
+    expect(looks()).toHaveLength(3);
     // Now means now.
     await registry.getLinkedHealth(true);
-    expect(looks()).toHaveLength(3);
+    expect(looks()).toHaveLength(4);
     expect(server.questions()).toEqual([]);
   });
 
@@ -54,6 +60,24 @@ describe('how a linked AI is', () => {
     server.key = KEY;
     expect(await stateOf(link('program'))).toBe('ready');
     expect(looks()).toMatchObject([{ path: '/v1/models' }]);
+  });
+
+  it('is looked at again soon after it did not answer, and nobody waits long for that', async () => {
+    const { stateOf } = setup();
+    const silent = net.createServer().listen(0, '127.0.0.1');
+    await once(silent, 'listening');
+    const { ai } = desk.link(KINDS.ollama, `http://127.0.0.1:${(silent.address() as AddressInfo).port}`);
+    const began = Date.now();
+    expect(await stateOf(ai)).toBe('away');
+    expect(Date.now() - began).toBeLessThan(4_000);
+    const { port } = silent.address() as AddressInfo;
+    silent.close();
+    await server.close();
+    server = await startStandInChat({ port });
+    expect(await stateOf(ai)).toBe('away');
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 11_000);
+    expect(await stateOf(ai)).toBe('ready');
   });
 
   it('never tells a company that somebody is there', async () => {
@@ -93,6 +117,27 @@ describe('how a linked AI is', () => {
     removeLinked(desk.db, ai.id);
     expect((await ask(ai)).error).toMatchObject({ code: 'AI_NOT_LINKED', message: 'Study is not linked any more.' });
     expect(server.asked).toEqual([]);
+  });
+});
+
+describe('an own computer', () => {
+  it('never rests, whatever its answers were', async () => {
+    const { registry, ask } = registryOf(desk);
+    const ai = link('ollama');
+    server.habit = 'breaks-off';
+    for (let n = 0; n < 6; n += 1) expect((await ask(ai, { userInitiated: false })).error).toMatchObject({ code: 'API_UPSTREAM_ERROR' });
+    expect(desk.db.get('SELECT * FROM provider_circuit_state WHERE provider = ?', ai.id)).toBeUndefined();
+    expect((await registry.getHealth(ai.id)).linked!.state).toBe('ready');
+    server.habit = null;
+    expect((await ask(ai, { userInitiated: false })).text).toBe(ANSWER);
+  });
+
+  it('is not even asked with a picture that it cannot see', async () => {
+    const { ask } = registryOf(desk);
+    const attachments = [{ id: 'a', messageId: 'm', filename: 'a.png', mimeType: 'image/png', sizeBytes: 1, storagePath: '/nowhere.png', createdAt: 0 }];
+    expect((await ask(link('ollama'), { request: { attachments } })).events).toEqual([
+      { type: 'error', code: 'PROVIDER_UNAVAILABLE', message: 'Study cannot look at pictures.', retryable: false },
+    ]);
   });
 });
 

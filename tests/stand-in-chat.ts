@@ -36,6 +36,7 @@ export const HABITS = {
   'no-model': 'does not know the model',
   'refuses-fields': 'answers 400 as soon as a field is there that not everybody knows',
   'whole-answer': 'answers in one piece and not as a stream',
+  'stays-open': 'says that the answer is complete, and then neither more nor goodbye',
   'long-line': 'sends a line of 2 MB',
   'thinks-in-text': 'puts its thinking between <think> marks into the text',
   'thinks-unmarked': 'forgets the first of the two marks',
@@ -74,6 +75,8 @@ export interface StandInChat {
   /** The field for it in the other way: llama.cpp and DeepSeek have the first, Ollama and OpenRouter the second. */
   thinksIn: 'reasoning_content' | 'reasoning';
   habit: ChatHabit | null;
+  /** What `error-inside` says. */
+  errorInside: string;
   /** To say this in place of an answer, in the words of some service. Null for whatever it takes. */
   refuses: ((asked: Asked) => { status: number; body: unknown; headers?: Record<string, string> } | null) | null;
   models: string[];
@@ -151,6 +154,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     thinking: '',
     thinksIn: 'reasoning_content',
     habit: null,
+    errorInside: 'unexpected EOF',
     refuses: null,
     countsTimes: 1,
     models: ['small:8b', 'tiny:1b'],
@@ -337,12 +341,14 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
       ...inPieces(thinking).map((piece) => line({ message: { role: 'assistant', content: '', thinking: piece }, done: false })),
       ...inPieces(text).map((piece) => line({ message: { role: 'assistant', content: piece }, done: false })),
     ];
-    await send(res, pieces, line({ error: 'an error was encountered while running the model: unexpected EOF' }), end);
+    await send(res, pieces, line({ error: `an error was encountered while running the model: ${chat.errorInside}` }), end);
   }
 
   async function asOthers(res: http.ServerResponse, asked: Asked): Promise<void> {
     const wrong = refusal(asked);
     if (wrong) return fail(res, asked.path, ...wrong);
+    if (chat.habit === 'slow-load' && !chat.loaded.has(plainModel(asked))) await wait(chat.loadMs);
+    if (res.destroyed) return;
     chat.loaded.add(plainModel(asked));
     const { thinking, text, ending, input, output } = words(asked);
     const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', created: 1, model: asked.body.model };
@@ -369,7 +375,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     ];
     const wantsUsage = isObject(asked.body.stream_options) && asked.body.stream_options.include_usage === true;
     const end = `${piece({}, ending)}${wantsUsage ? data({ choices: [], ...usage }) : ''}data: [DONE]\n\n`;
-    await send(res, pieces, `${data({ error: { message: 'unexpected EOF', type: 'api_error' } })}data: [DONE]\n\n`, end);
+    await send(res, pieces, `${data({ error: { message: chat.errorInside, type: 'api_error' } })}data: [DONE]\n\n`, end);
   }
 
   /** The pieces, and in place of a good end whatever its habit is. */
@@ -384,6 +390,7 @@ export async function startStandInChat(start: Partial<Omit<StandInChat, 'url' | 
     if (chat.habit === 'breaks-off') return void res.destroy();
     if (chat.habit === 'error-inside') return void res.end(error);
     if (chat.habit === 'ends-early') return void res.end();
+    if (chat.habit === 'stays-open') return void res.write(end.replace('data: [DONE]\n\n', ''));
     if (chat.habit === 'long-line') res.write(`${'x'.repeat(2_000_000)}\n`);
     res.end(end);
   }
