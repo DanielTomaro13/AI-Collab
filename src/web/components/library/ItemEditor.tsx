@@ -16,8 +16,8 @@ interface ItemEditorProps {
 }
 
 const WHAT: Record<LibraryItem['kind'], string> = {
-  role: 'What should it do? Two lines are enough.',
-  skill: 'How is it made? Two lines are enough.',
+  role: 'What should it do?',
+  skill: 'How is it made?',
   schedule: 'What should it do each time?',
   workflow: '',
 };
@@ -31,6 +31,9 @@ const SMALL: Partial<Record<LibraryItem['kind'], string>> = {
 export function ItemEditor({ edited, ready, maxText, onSave, onCancel }: ItemEditorProps) {
   const id = useId();
   const { isNew, progress } = edited;
+  // A copy has a sentence already, which may not fit any more once its words are others.
+  const hasCard = !isNew || edited.item.card !== '';
+  const isBlank = isNew && edited.item.text === '';
   const [item, setItem] = useState(progress.typed ?? edited.item);
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -46,7 +49,7 @@ export function ItemEditor({ edited, ready, maxText, onSave, onCancel }: ItemEdi
   };
 
   const save = async (use: boolean) => {
-    const wrong = itemProblem(item);
+    const wrong = itemProblem(item, maxText);
     if (wrong) {
       setProblem(wrong);
       return;
@@ -73,7 +76,7 @@ export function ItemEditor({ edited, ready, maxText, onSave, onCancel }: ItemEdi
             onChange={(e) => change({ title: e.target.value })}
           />
         </div>
-        {!isNew && (
+        {hasCard && (
           <div className="field-group">
             <label htmlFor={`${id}-card`} className="field-label">
               In one sentence, for the list
@@ -94,12 +97,12 @@ export function ItemEditor({ edited, ready, maxText, onSave, onCancel }: ItemEdi
           <div className="field-group">
             <label htmlFor={`${id}-text`} className="field-label">
               {WHAT[item.kind]}
+              {isBlank && ' Two lines are enough.'}
             </label>
             <textarea
               id={`${id}-text`}
-              rows={isNew ? 5 : 14}
+              rows={isBlank ? 5 : 14}
               className="library-words"
-              maxLength={maxText}
               value={item.text}
               onChange={(e) => change({ text: e.target.value })}
             />

@@ -1,7 +1,8 @@
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type LibraryKind, type Wish } from '../../shared/library.js';
 import type { AccessOverview } from '../../shared/access.js';
+import { sayProblem } from '../../shared/library-words.js';
 import type { ProviderId } from '../../shared/types.js';
-import { workflowProblem, type Cast, type Who, type WorkflowStep } from '../../shared/workflows.js';
+import { tooFewAgents, workflowProblem, type Cast, type Who, type WorkflowStep } from '../../shared/workflows.js';
 import { AGENT_META, joinNames } from './format.js';
 import { shorten } from './saved-teams.js';
 
@@ -79,12 +80,15 @@ export function describeWishes({ needs, helps }: Pick<LibraryItem, 'needs' | 'he
 }
 
 /** `Web search.`, or what helps when nothing has to be there. */
-export function describeNeeds({ needs, helps }: Pick<LibraryItem, 'needs' | 'helps'>, otherwise: string): string {
-  const name = (wishes: Wish[]) => joinNames(wishes.map(wishName));
-  if (needs.length === 0) return helps.length > 0 ? `Nothing. It works better with ${name(helps)}.` : otherwise;
-  const words = name(needs);
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
+export function describeNeeds({ kind, needs, helps, ask, minAgents = 1 }: LibraryItem): string {
+  const all = [...(minAgents > 1 ? [`${minAgents} agents`] : []), ...needs.map(wishName)];
+  if (all.length > 0) return `${capital(joinNames(all))}.`;
+  if (helps.length > 0) return `Nothing. It works better with ${joinNames(helps.map(wishName))}.`;
+  if (kind === 'schedule') return 'Nothing.';
+  return /^paste\b/i.test(ask) ? 'Nothing. Paste a text and go.' : 'Nothing. Just write.';
 }
+
+const capital = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 
 /** Amounts are always told like this. */
 export const likeQuestions = (count: number): string => `like ${count} question${count === 1 ? '' : 's'}`;
@@ -97,6 +101,14 @@ export function countQuestions(steps: readonly WorkflowStep[], ready: number): n
 /** What a workflow takes, also while nobody is there to do it. */
 export const describeAmount = (steps: readonly WorkflowStep[], { seats }: Cast): string =>
   likeQuestions(seats.length || countQuestions(steps, 0));
+
+/** Who would do which step now, as a sentence, or why nobody can. */
+export function describeWho(item: LibraryItem, cast: Cast, ready: readonly ProviderId[]): string {
+  const { kind, steps, prefer } = item;
+  if (steps) return tooFewAgents(item, ready) ?? `${capital(describeCast(steps, cast))}.`;
+  const best = prefer.length > 0 ? ` Best with ${joinNames(prefer.map((id) => AGENT_META[id].name), 'or')}.` : '';
+  return `${kind === 'schedule' ? 'Whoever has room.' : 'Whoever answers here.'}${best}`;
+}
 
 /** Who does a step, by name and each once. */
 function namesFor(step: number, { seats }: Cast): string {
@@ -128,7 +140,7 @@ export function describeRow({ item }: LibraryEntry, ready: readonly ProviderId[]
   return [
     KIND_NAMES[kind],
     steps ? likeQuestions(countQuestions(steps, ready.length)) : '',
-    minAgents > ready.length ? `Needs ${minAgents} agents` : '',
+    minAgents > Math.max(ready.length, 1) ? `Needs ${minAgents} agents` : '',
     describeWishes(item),
   ]
     .filter(Boolean)
@@ -163,7 +175,7 @@ export const emptyItem = (kind: LibraryKind, id: string): LibraryItem => ({
 });
 
 export const emptyStep = (number: number): WorkflowStep => ({
-  title: `Step ${number}`,
+  title: stepName({ title: '' }, number),
   agents: 1,
   who: number > 1 ? { not: [number - 1] } : 'any',
   reads: number > 1 ? [number - 1] : 'conversation',
@@ -191,13 +203,32 @@ export function removeStep(steps: readonly WorkflowStep[], number: number): Work
 export function completeItem(item: LibraryItem): LibraryItem {
   const words = item.text || item.steps?.[0]?.text || '';
   const card = item.card.trim() || shorten(words, LIBRARY_LIMITS.line);
-  return { ...item, title: item.title.trim(), card, description: item.description || card, ask: item.ask.trim() || 'Ask anything…' };
+  // The editor does not show how many agents ours needs. One is enough once nobody works side by side.
+  const needsOne = item.steps?.every(({ agents }) => agents === 1);
+  return {
+    ...item,
+    title: item.title.trim(),
+    card,
+    description: item.description || card,
+    ask: item.ask.trim() || 'Ask anything…',
+    ...(item.steps ? { steps: item.steps.map((step, i) => ({ ...step, title: stepName(step, i + 1) })) } : {}),
+    ...(needsOne ? { minAgents: undefined } : {}),
+  };
 }
 
-/** Why it cannot be saved like this, or null. The server says the same. */
-export function itemProblem(item: LibraryItem): string | null {
+export const stepName = ({ title }: { title: string }, number: number): string => title.trim() || `Step ${number}`;
+
+/** Why it cannot be saved like this, or null. The server says the same. `maxText` counts for its own words. */
+export function itemProblem(item: LibraryItem, maxText: number = LIBRARY_LIMITS.own): string | null {
   if (!item.title.trim()) return 'Give it a name.';
   if (item.steps?.some((step) => !step.text.trim())) return 'Say for each step what happens in it.';
   if (!item.steps && !item.text.trim()) return 'Say in a line or two what it should do.';
+  if (item.text.length > maxText) return sayTooLong(item.text, maxText);
+  const long = item.steps?.find(({ text }) => text.length > LIBRARY_LIMITS.step);
+  if (long) return `${stepName(long, item.steps!.indexOf(long) + 1)}: ${sayTooLong(long.text, LIBRARY_LIMITS.step)}`;
   return item.steps ? workflowProblem(item.steps) : null;
 }
+
+/** With how long it is, because nobody counts letters. */
+const sayTooLong = (text: string, max: number): string =>
+  `${sayProblem('too_long', { max })} It has ${text.length.toLocaleString('en-US')}.`;

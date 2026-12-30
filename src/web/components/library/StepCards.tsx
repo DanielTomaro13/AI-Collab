@@ -3,7 +3,7 @@ import { LIBRARY_LIMITS } from '../../../shared/library.js';
 import { PROVIDER_IDS, type ProviderId } from '../../../shared/types.js';
 import { castWorkflow, type Who, type WorkflowStep } from '../../../shared/workflows.js';
 import { AGENT_META, joinNames } from '../../lib/format.js';
-import { describeWay, emptyStep, removeStep } from '../../lib/library.js';
+import { describeWay, emptyStep, removeStep, stepName } from '../../lib/library.js';
 import { SegmentedChoice } from '../Choices.js';
 import { PlusIcon, TrashIcon } from '../Icons.js';
 
@@ -20,7 +20,7 @@ const whoKey = (who: Who): string => (typeof who === 'string' ? who : JSON.strin
 
 /** Who can do a step that comes after these. */
 function whoOptions(before: WorkflowStep[], now: Who): { who: Who; label: string }[] {
-  const titleOf = (n: number) => `“${before[n - 1]?.title ?? n}”`;
+  const titleOf = (n: number) => `“${stepName(before[n - 1] ?? { title: '' }, n)}”`;
   const options: { who: Who; label: string }[] = [
     { who: 'any', label: 'Anyone' },
     ...before.map((_, i) => ({ who: { not: [i + 1] }, label: `Somebody else than for ${titleOf(i + 1)}` })),
@@ -49,7 +49,7 @@ function ReadsChoice({ step, before, onChange }: { step: WorkflowStep; before: W
       >
         Your message
       </button>
-      {before.map(({ title }, i) => (
+      {before.map((one, i) => (
         <button
           key={i}
           type="button"
@@ -57,7 +57,7 @@ function ReadsChoice({ step, before, onChange }: { step: WorkflowStep; before: W
           aria-pressed={reads.includes(i + 1)}
           onClick={() => toggle(i + 1)}
         >
-          {title || `Step ${i + 1}`}
+          {stepName(one, i + 1)}
         </button>
       ))}
     </div>
@@ -104,7 +104,6 @@ function StepCard({ steps, number, onChange }: { steps: WorkflowStep[]; number: 
           id={`${id}-text`}
           rows={4}
           className="library-words"
-          maxLength={LIBRARY_LIMITS.step}
           value={step.text}
           onChange={(e) => change({ text: e.target.value })}
         />

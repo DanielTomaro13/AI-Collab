@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LibraryEntry, LibraryKind } from '../../shared/library.js';
 import { ApiClientError } from './api.js';
 import { libraryApi, type LibraryChange } from './api-library.js';
+import { isMine } from './library.js';
 import { loadCachedLibrary, saveCachedLibrary } from './offline-cache.js';
 
 /** How often to look for changes from another device while the library is on screen. */
@@ -23,6 +24,8 @@ export type Toast = (message: string, opts?: { actionLabel?: string; onAction?: 
 
 export interface LibraryEntries {
   entries: LibraryEntry[];
+  /** Asks the Mac now, for example because something is not there any more. */
+  refresh: () => Promise<void>;
   save: (kind: LibraryKind, id: string, change: LibraryChange) => Promise<SaveResult>;
   remove: (entry: LibraryEntry) => Promise<void>;
 }
@@ -34,9 +37,17 @@ export const isOffline = (err: unknown): boolean => err instanceof ApiClientErro
 
 const wordsOf = (err: unknown, otherwise: string) => (err instanceof ApiClientError ? err.message : otherwise);
 
+interface EntriesOptions {
+  live: boolean;
+  allowed: boolean;
+  shown: boolean;
+  onToast: Toast;
+  /** The words of a thing are others from now on, by a change of this device. */
+  onNewWords: (entry: LibraryEntry) => void;
+}
+
 /** The library: from the Mac when it answers, otherwise as this device last saw it. */
-export function useLibraryEntries(opts: { live: boolean; allowed: boolean; shown: boolean; onToast: Toast }): LibraryEntries {
-  const { live, allowed, shown, onToast } = opts;
+export function useLibraryEntries({ live, allowed, shown, onToast, onNewWords }: EntriesOptions): LibraryEntries {
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
@@ -98,8 +109,9 @@ export function useLibraryEntries(opts: { live: boolean; allowed: boolean; shown
       const now = entriesRef.current;
       const isThere = now.some((one) => isSameEntry(one, entry));
       show(isThere ? now.map((one) => (isSameEntry(one, entry) ? entry : one)) : [entry, ...now]);
+      onNewWords(entry);
     },
-    [show],
+    [show, onNewWords],
   );
 
   const save = useCallback(
@@ -139,10 +151,14 @@ export function useLibraryEntries(opts: { live: boolean; allowed: boolean; shown
 
   const remove = useCallback(
     async (entry: LibraryEntry) => {
-      const { item, from, note } = entry;
+      const { item, from } = entry;
       let original: LibraryEntry | null;
+      // Another device may have changed it a moment ago. Undo brings back that, not what was seen here.
+      let gone = entry;
       try {
-        original = await libraryApi.remove(item.kind, item.id);
+        const answer = await libraryApi.remove(item.kind, item.id);
+        original = answer.entry;
+        if (answer.removed && isMine(answer.removed)) gone = answer.removed;
       } catch (err) {
         onToast(
           isOffline(err) ? 'Your Mac is needed for that, and it cannot be reached.' : wordsOf(err, 'Could not do that. Try again.'),
@@ -156,7 +172,7 @@ export function useLibraryEntries(opts: { live: boolean; allowed: boolean; shown
         durationMs: 6000,
         actionLabel: 'Undo',
         onAction: () =>
-          void save(item.kind, item.id, { item, note, basedOn }).then((result) =>
+          void save(item.kind, item.id, { item: gone.item, note: gone.note, basedOn }).then((result) =>
             onToast(result.ok ? 'It is back.' : result.message),
           ),
       });
@@ -164,5 +180,5 @@ export function useLibraryEntries(opts: { live: boolean; allowed: boolean; shown
     [onToast, put, save, show],
   );
 
-  return { entries, save, remove };
+  return { entries, refresh, save, remove };
 }
