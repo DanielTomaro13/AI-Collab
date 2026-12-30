@@ -295,7 +295,7 @@ function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions, c
   programRoutes(app, desk, connections, o.home, o.programs);
   skillRoutes(app, desk, connections, o.library, { home: o.linksAt });
   questionRoutes(app, desk, connections, o.isAppRunning);
-  aiRoutes(app, desk, o.ais);
+  aiRoutes(app, desk, { ...(o.isAppRunning ? { isAppRunning: o.isAppRunning } : {}), ...o.ais });
 
   app.get('/wait/:job', (c) => {
     const job = desk.jobs.get(c.req.param('job'));

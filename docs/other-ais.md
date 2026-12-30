@@ -25,7 +25,7 @@ This takes a few minutes and needs no key.
 4. **Which model?** Choose one, and press **Go on**. If you do not know what the rest means, leave it as it is.
 5. **What do you want to call it?** Take the name that stands there or give it your own, such as "Study". Say whether the app may choose it by itself. Press **Link it**.
 6. The page asks it one short question. When it answers, it is linked and switched on.
-7. Press **Open AI-Collab**. Write `@` and its name in front of your question, for example `@study What is a good name for a cat?`
+7. Press **Open AI-Collab**. If AI-Collab is not running, the page says so and what to type. Then write `@` and its name in front of your question, for example `@study What is a good name for a cat?`
 
 The first answer after a pause takes longer, because the model has to be loaded into memory. The app says so while you wait.
 
