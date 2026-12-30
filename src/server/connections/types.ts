@@ -10,6 +10,8 @@ export type ConnectionTarget =
 export interface ConnectionTool {
   name: string; given: string; title: string; description: string; schema: JsonObject;   // as approved; agents see only this
   looks: boolean; rule: ToolRule; digest: string; news?: ToolNews; unusable?: string;
+  /** What was approved before, while the changed one (`news: 'changed'`) waits for the owner. */
+  before?: { title: string; description: string; schema: JsonObject };
 }
 export interface ConnectionRecord {
   id: string; slug: string; name: string; service: string | null; kind: 'web' | 'program'; target: ConnectionTarget;
@@ -27,8 +29,10 @@ export interface Connections {
 }
 export const NO_CONNECTIONS: Connections = { open: async () => null, recover() {}, stop: async () => {} };
 export interface RawTool { name: string; title?: string; description?: string; inputSchema: JsonObject; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }
+/** What a service offers now. `unusable`: tools that cannot even be read, each with a sentence for the owner. */
+export interface ToolList { tools: RawTool[]; unusable: { name: string; why: string }[] }
 export interface ServiceClient {
-  listTools(signal: AbortSignal): Promise<{ tools: RawTool[]; unusable: { name: string; why: string }[] }>;
+  listTools(signal: AbortSignal): Promise<ToolList>;
   call(tool: string, args: JsonObject, o: { signal: AbortSignal; onSent(): void }): Promise<{ text: string; isError: boolean }>;
   close(): Promise<void>;
 }
