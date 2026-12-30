@@ -42,8 +42,8 @@ import {
   type Stand,
   type WhereForm,
 } from './mac-page-ai-views.js';
-import { nameOfModel, newLinkedId } from './names.js';
-import { permitsOf, readKey, type Permits } from './permit.js';
+import { nameOfModel, newLinkedId, shortFor } from './names.js';
+import { holdsKey, permitsOf, readKey, type Permits } from './permit.js';
 import { isSureHome, leadsHome, readAddress, samePlace } from './place.js';
 import { LinkedStore } from './store.js';
 import { NEW_SETTINGS, type LinkedAi, type LinkedPrice, type LinkedSettings, type OpenLink, type Permit, type Price } from './types.js';
@@ -79,6 +79,7 @@ const OLD_PRICE_MS = 180 * 24 * 60 * 60_000;
 /** Reading a full question may take this long before the page suggests less. */
 const PATIENCE_SECONDS = 180;
 const UNSAFE_KEY = 'This key would travel unprotected. Use the Tailscale address of that computer, or one that begins with https://.';
+const KEY_AS_NAME = 'This looks like the key. It belongs into the field for the key, and not into a name.';
 const GONE: Note = { words: 'This AI is not there any more.' };
 
 const chars = (text: string, most: number): string => oneLine(text, most).replace(/[()]/g, '').trim();
@@ -267,6 +268,12 @@ class AiDesk {
     return '';
   }
 
+  /** What is wrong with a name that the owner typed, or null. The short name is made from it. */
+  nameProblem(name: string, permit: Permit | null, id?: LinkedId): string | null {
+    if (permit && [name, shortFor(name, [])].some((one) => holdsKey(permit, one))) return KEY_AS_NAME;
+    return this.widen.nameProblem(name, id);
+  }
+
   placeNameOf({ known, name, permit, passesTo }: Draft): string {
     const host = onlyAnAddress(new URL(permit.address).hostname);
     if (passesTo) return `${passesTo} (through a program on ${host === '127.0.0.1' ? 'this Mac' : host})`;
@@ -452,6 +459,7 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     // An old page. Where a linked one answers never changes.
     if (draft.ai) return desk.go(c, `/ais/a/${draft.ai.id}`, { words: 'Who answers there cannot be changed later. To change it, remove this AI and link it again.' });
     const typed = await typedIn(c);
+    if (holdsKey(draft.permit, typed.company ?? '')) return desk.show(c, whoSheet(draft, { ...typed, company: '' }, { words: KEY_AS_NAME }), 422);
     const company = chars(typed.company ?? '', 30);
     if (typed.answers === 'company' ? !company : typed.answers !== 'itself') {
       return desk.show(c, whoSheet(draft, typed, { words: typed.answers === 'company' ? 'Enter the name of the company.' : 'Choose one of the two.' }), 422);
@@ -549,7 +557,8 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     // Pressed twice.
     if (draft.ai) return desk.go(c, `/ais/a/${draft.ai.id}`);
     const now = chosenIn(await typedIn(c));
-    const problem = widen.nameProblem(now.name) ?? (now.byItself === undefined ? 'Choose what the app may do when you leave the choice to it.' : null);
+    const problem = ais.nameProblem(now.name, draft.permit) ?? (now.byItself === undefined ? 'Choose what the app may do when you leave the choice to it.' : null);
+    if (problem === KEY_AS_NAME) now.name = ais.nameWish(draft);
     if (problem) return desk.show(c, nameSheet(nameForm(draft, now, { words: problem })), 422);
     const { id, known, permit, settings } = draft;
     const ai = widen.add({
@@ -660,7 +669,8 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
   app.post('/ais/a/:id/name', async (c) => {
     const ai = aiOf(c);
     const now = chosenIn(await typedIn(c));
-    const problem = widen.nameProblem(now.name, ai.id);
+    const problem = ais.nameProblem(now.name, ais.permitOf(ai), ai.id);
+    if (problem === KEY_AS_NAME) now.name = ai.name;
     if (problem) return desk.show(c, nameSheet(savedNameForm(ai, now, { words: problem })), 422);
     const { name, staysHome, mayLead, byItself = false } = now;
     widen.change(ai.id, { name, byItself, settings: { staysHome, mayLead } });

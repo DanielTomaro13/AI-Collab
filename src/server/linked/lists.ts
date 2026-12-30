@@ -5,7 +5,7 @@ import { ServiceError, type JsonObject } from '../connections/types.js';
 import { askServer, type AskOptions } from './ask.js';
 import { knownAi, type KnownAi } from './known-ais.js';
 import { newLinkedId } from './names.js';
-import { scrubKey } from './permit.js';
+import { holdsKey } from './permit.js';
 import { NEW_SETTINGS, type LinkedAi, type OpenLink, type Permit, type Price } from './types.js';
 
 /* What a server says about its models. Every text from there is only shown, and a name goes back only to that server. */
@@ -39,9 +39,8 @@ export interface ModelList {
 
 /** Letters, digits and the signs that names of models have. Nothing that means something on a page or in a command. */
 const MODEL_NAME = /^[!-~]{1,200}$/;
-/** Not the key either: a name is kept in the database and shown on the phone. */
 export const isNameOfModel = (name: string, permit: Pick<Permit, 'key'> = {}): boolean =>
-  MODEL_NAME.test(name) && !/[<>"'\\`]/.test(name) && scrubKey(permit, name) === name;
+  MODEL_NAME.test(name) && !/[<>"'\\`]/.test(name) && !holdsKey(permit, name);
 
 const numberIn = (value: unknown, most: number): number | null => {
   const number = typeof value === 'string' && value.trim() ? Number(value) : value;

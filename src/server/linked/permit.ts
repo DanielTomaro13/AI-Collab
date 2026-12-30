@@ -66,3 +66,5 @@ export function readKey(typed: string, place: Place): string | undefined {
 
 /** Takes the key out of a text of its server, in every form in which it may come back. */
 export const scrubKey = ({ key }: Pick<Permit, 'key'>, text: string): string => (key ? takeOut([key], text) : text);
+/** For names: they are kept in the database and shown on the phone. */
+export const holdsKey = (permit: Pick<Permit, 'key'>, text: string): boolean => scrubKey(permit, text) !== text;

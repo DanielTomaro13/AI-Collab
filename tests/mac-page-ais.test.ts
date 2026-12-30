@@ -460,6 +460,41 @@ describe('a program on a computer at home', () => {
     expect(v.document.documentElement.outerHTML).not.toContain(KEY);
   });
 
+  it('takes no key for a name either, and does not show it again', async () => {
+    const v = await open();
+    const keyless = (key = KEY): void => {
+      expect(v.note).toBe('This looks like the key. It belongs into the field for the key, and not into a name.');
+      expect(v.document.documentElement.outerHTML).not.toContain(key);
+    };
+    await v.open(`${mac.page.url}ais/new/c/other`);
+    await v.press('Go on', { address: `${(await serve(others())).url}/v1`, key: KEY });
+    // Too long for the name of a company, so only a part of it would be left.
+    await v.press('Go on', { answers: 'company', company: `Example ${KEY}` });
+    keyless();
+    await v.press('Go on', { answers: 'company', company: 'Example' });
+    await v.press('Go on', { fast: 'small-8b' });
+    await v.press('I do not know it');
+    for (const name of [KEY, `My ${KEY}`, KEY.toUpperCase(), [...KEY].join('\u200b')]) {
+      await v.press('Link it', { name, choice: 'me' });
+      keyless();
+    }
+    expect(store().all()).toEqual([]);
+    await v.press('Link it', { name: 'Shed', choice: 'me' });
+    expect(only()).toMatchObject({ name: 'Shed', short: 'shed', placeName: 'Example (through a program on this Mac)' });
+    await openAi(only(), '/name');
+    await v.press('Save', { name: KEY });
+    keyless();
+    expect(only().name).toBe('Shed');
+    expect(whereIs(KEY)).toEqual([path.join('linked', `${only().id.slice(4)}.json`)]);
+    // Its short name would be the key.
+    const short = 'made-up-key-2';
+    await openAi(linked(CLOUD, short), '/name');
+    await v.press('Save', { name: 'Made up key 2' });
+    keyless(short);
+    await v.press('Save', { name: 'Made up' });
+    expect(v.note).toBe('Saved.');
+  });
+
   it('keeps to who answers there once it is linked, also on an old page', async () => {
     const v = await open();
     await v.open(`${mac.page.url}ais/new/c/other`);
