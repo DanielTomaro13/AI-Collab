@@ -270,6 +270,14 @@ describe('a question', () => {
     expect(await alwaysHere()).toEqual(['Create page']);
     expect(await alwaysHere('new')).toBeUndefined();
     expect(store.onIn(thread)[notes.id]).toEqual([expect.stringMatching(/^create-page#/)]);
+    // Asked all the same for another reason, it has nothing to give a second time.
+    const isFree = async () => (await phone.calls(thread)).at(-1)!.question!.isFree;
+    waitingCall(notes, { askedBecause: 'secret' });
+    expect(await isFree()).toBe(true);
+    store.switchOff(thread, notes.id);
+    await phone.use(thread, notes.id);
+    waitingCall(notes);
+    expect(await isFree()).toBeUndefined();
   });
 
   it('takes no yes with a proof for something else', async () => {

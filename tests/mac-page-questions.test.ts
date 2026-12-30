@@ -88,6 +88,15 @@ describe('questions on the Mac', () => {
     expect(mac.store.onIn('t')[notes.id]).toHaveLength(1);
   });
 
+  it('offer "always" only where it changes something', async () => {
+    await open(ask());
+    await at().press('Always in this conversation');
+    await at().press('Yes, always here');
+    await open(ask(undefined, { askedBecause: 'secret' }));
+    expect([...at().document.querySelectorAll('main button')].map((one) => one.textContent)).toEqual(['Allow once', 'No', 'Send my no']);
+    expect(at().text).toContain('Otherwise Create page runs without asking in this conversation.');
+  });
+
   it('take a no, with words for the agent', async () => {
     const [one, other] = [ask(), ask()];
     await open(one);

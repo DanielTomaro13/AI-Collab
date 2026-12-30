@@ -192,7 +192,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
         </div>
       </div>
       <div className="question-more">
-        {!cannot && (
+        {!cannot && !question?.isFree && (
           <button type="button" className="btn-ghost" disabled={!canAllow} onClick={() => setAsking('always')}>
             Always in this conversation
           </button>
@@ -201,6 +201,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
           No, and say why
         </button>
       </div>
+      {question?.isFree && <p className="option-card-desc">Otherwise {call.title} runs without asking in this conversation.</p>}
       {deadline}
     </>
   );

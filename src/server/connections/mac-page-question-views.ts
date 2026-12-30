@@ -89,7 +89,8 @@ const valuesOf = ({ argsJson }: CallRow): Html => {
 
 /** Everything at its full length, and the buttons at the end. It does not load itself again, so no button moves. */
 export function questionSheet(base: string, facts: QuestionFacts): Sheet {
-  const { call, where, isRunning, note } = facts;
+  const { call, where, isRunning, note, view } = facts;
+  const isFree = view.question?.isFree;
   const warnings = warningsOf(facts);
   const at = `${base}/questions/${call.id}`;
   return {
@@ -99,7 +100,8 @@ export function questionSheet(base: string, facts: QuestionFacts): Sheet {
 ${noteBox(note)}
 <div class="card">${valuesOf(call)}</div>
 ${warnings.length > 0 ? html`<ul class="note look marked">${warnings.map((line) => html`<li>${line}</li>`)}</ul>` : ''}
-${isRunning ? html`<div class="btns wide">${act(at, 'Allow once', 'main', { answer: 'once', digest: call.digest })}${act(at, 'Always in this conversation', '', { answer: 'always', digest: call.digest })}${act(at, 'No', '', { answer: 'no', digest: call.digest })}</div>
+${isRunning ? html`<div class="btns wide">${act(at, 'Allow once', 'main', { answer: 'once', digest: call.digest })}${isFree ? '' : act(at, 'Always in this conversation', '', { answer: 'always', digest: call.digest })}${act(at, 'No', '', { answer: 'no', digest: call.digest })}</div>
+${isFree ? html`<p class="small">Otherwise ${call.title} runs without asking in this conversation.</p>` : ''}
 ${call.untilAt ? html`<p class="small">Without your answer by ${formatMoment(call.untilAt)}, ${nameOf(call)} goes on without it.</p>` : ''}
 <details><summary>No, and say why</summary><form class="form" method="post" action="${at}"><input type="hidden" name="digest" value="${call.digest}">
   <div class="field"><label for="why">Tell ${nameOf(call)} why, or what to do instead</label><input id="why" name="why" type="text" maxlength="${TOOL_LIMITS.wordsChars}" autocomplete="off"></div>
