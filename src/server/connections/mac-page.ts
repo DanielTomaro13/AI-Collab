@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -70,6 +71,9 @@ function isSame(given: string, wanted: string): boolean {
   const [a, b] = [Buffer.from(given), Buffer.from(wanted)];
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+/** Which file lies there now. It is another one after an older backup was restored. */
+const fileAt = (place: string): bigint | undefined => fs.statSync(place, { bigint: true, throwIfNoEntry: false })?.ino;
 
 /** Everything that changes connections, for all parts of the page. */
 export class ConnectionDesk implements Giving {
@@ -260,6 +264,8 @@ interface PageOptions {
   onUse(): void;
   /** Nobody has done anything here for so long that the page ends. */
   isUnused(): boolean;
+  /** A backup was restored, and this page still works with the data that it replaced. */
+  isReplaced(): boolean;
   end(): void;
   /** The folder of the owner, for what other apps keep there. */
   home: string;
@@ -314,6 +320,7 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
     if (c.req.method !== 'GET' && (c.req.method !== 'POST' || c.req.header('origin') !== origin)) {
       return c.text('This did not come from the page itself.', 403);
     }
+    if (o.isReplaced()) return close(c, 'Meanwhile a backup was restored, and this page still showed what was there before.');
     if (c.req.query(AGAIN) === undefined) o.onUse();
     else if (o.isUnused()) return close(c, 'Nobody used it for a while.');
     return next();
@@ -381,6 +388,8 @@ export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = I
       sayEnded();
     })());
   const isUnused = (): boolean => !desk.jobs.isBusy && Date.now() - lastUse > idleMs;
+  const file = fileAt(db.dbPath);
+  const isReplaced = (): boolean => fileAt(db.dbPath) !== file;
   const clock = setInterval(() => {
     if (isUnused()) void close();
   }, Math.min(30_000, idleMs));
@@ -388,6 +397,6 @@ export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = I
 
   const logger = createLogger('warn', undefined, { stdoutWriter: (line) => process.stderr.write(line) });
   const library = createLibrary({ config, repo: new Repository(db), logger });
-  app = pageApp(desk, connections, { library, host, once, onUse: () => (lastUse = Date.now()), isUnused, end: () => void close(), home, ...o });
+  app = pageApp(desk, connections, { library, host, once, onUse: () => (lastUse = Date.now()), isUnused, isReplaced, end: () => void close(), home, ...o });
   return { url: `http://${host}/${secret}/`, once: `http://${host}/open/${once}`, ended, close };
 }

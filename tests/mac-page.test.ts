@@ -8,7 +8,9 @@ import { keysOf } from '../src/server/connections/keys.js';
 import { openMacPage } from '../src/server/connections/mac-page.js';
 import { TOOL_LIMITS } from '../src/shared/connections.js';
 import { Widen } from '../src/server/connections/store-widen.js';
+import { backupDatabase } from '../src/server/db/client.js';
 import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
+import { connect } from './connections-harness.js';
 import { openMac, send, Visitor, type MacWorld } from './mac-page-visitor.js';
 import { answerAt, notebook, STAND_IN_KEY, startStandInService, type StandInOptions, type StandInService } from './stand-in-service.js';
 
@@ -144,6 +146,22 @@ describe('the address of the page', () => {
     expect(mac.visitor.title).toBe('This page is closed');
     await mac.page.ended;
     await expect(send(mac.page.url)).rejects.toThrow();
+  });
+});
+
+describe('a backup that is restored while the page is open', () => {
+  it('ends the page, because what it shows and saves does not count any more', async () => {
+    const notes = connect(mac.db, { rules: 'free' });
+    const at = await mac.visitor.open(`${mac.page.url}c/${notes.id}`);
+    const { dbPath } = mac.config.paths;
+    // As `npm run db:restore` puts it there.
+    backupDatabase(mac.db.db, `${dbPath}.new`);
+    fs.renameSync(`${dbPath}.new`, dbPath);
+    await at.press('Switch off');
+    expect(at.title).toBe('This page is closed');
+    expect(at.text).toContain('Meanwhile a backup was restored');
+    expect(mac.store.get(notes.id)!.isOn).toBe(true);
+    await mac.page.ended;
   });
 });
 
