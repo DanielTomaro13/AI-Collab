@@ -103,7 +103,7 @@ export class Scheduler implements Schedules {
       this.lookAfterRunning(away);
       for (const stored of this.tasksOn()) {
         const gone = this.whatIsGone(stored);
-        if (gone) this.pause(stored, { why: gone });
+        if (gone) this.pause(stored, gone);
         else this.due(stored, now, away);
       }
       this.giveUpLate(now);
@@ -528,10 +528,12 @@ export class Scheduler implements Schedules {
 
   // Pauses that nobody asked for
 
-  private whatIsGone({ threadId, onSessionId }: StoredTask): LibraryCode | null {
+  private whatIsGone({ task, threadId, onSessionId }: StoredTask): Hold | null {
     const thread = threadId ? this.deps.repo.getThread(threadId) : undefined;
-    if (!thread || thread.archived) return 'conversation_gone';
-    return this.gate.isSignedOut(onSessionId) ? 'device_signed_out' : null;
+    if (!thread || thread.archived) return { why: 'conversation_gone' };
+    if (this.gate.isSignedOut(onSessionId)) return { why: 'device_signed_out' };
+    const agent = this.gate.whoIsGone(task);
+    return agent ? { why: 'nobody_ready', about: { agent } } : null;
   }
 
   /** Whoever has asked for this time, or has switched the task on. The yes to connections ends with the latter in any case. */

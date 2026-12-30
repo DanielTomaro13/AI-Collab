@@ -1,7 +1,6 @@
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import { assertLinked } from '../linked/check.js';
 import { ChangeWishSchema, DoNowSchema, SaveScheduleSchema, ScheduleIdSchema } from '../schedules/task-schema.js';
 import type { AskingDevice, SaveSchedule } from '../schedules/types.js';
 import { NeedsYes, type ConnectionDoor } from './connections.js';
@@ -31,7 +30,7 @@ function deviceOf(c: Context<AppEnv>): AskingDevice {
 export function registerScheduleRoutes(
   app: Hono<AppEnv>,
   authed: MiddlewareHandler<AppEnv>,
-  { schedules, adapters }: PartDeps,
+  { schedules }: PartDeps,
   connections: ConnectionDoor,
 ): void {
   app.get('/api/schedules', authed, (c) => c.json(schedules.overview()));
@@ -49,7 +48,6 @@ export function registerScheduleRoutes(
   app.put('/api/schedules/:id', authed, async (c) => {
     const { proof, ...change } = await read(c, SaveScheduleSchema);
     const id = idOf(c);
-    assertLinked(adapters, change.task.who);
     try {
       const permit: SaveSchedule['permit'] = (what) => connections.forTask({ id, ...what }, proof, c.get('auth'));
       return c.json({ task: schedules.save(id, { ...change, permit }, deviceOf(c)) });

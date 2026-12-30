@@ -1,6 +1,7 @@
 import { inBoth, type RunAgentAccess, type RunCeiling } from '../../shared/access.js';
 import type { LibraryCode } from '../../shared/library-words.js';
-import { whyNotReady } from '../../shared/readiness.js';
+import { chosenByItself, doesTasks, linkedOnes } from '../../shared/linked.js';
+import { whyNotThere } from '../../shared/readiness.js';
 import {
   needsFolder,
   needsWeb,
@@ -9,13 +10,15 @@ import {
   type ProblemFacts,
   type ScheduledTask,
 } from '../../shared/schedules.js';
-import { PROVIDER_IDS, entriesOf, isBuiltIn, valuesOf, type AgentMap, type BuiltInId, type ProviderId } from '../../shared/types.js';
+import { PROVIDER_IDS, entriesOf, isBuiltIn, valuesOf, type AgentMap, type BuiltInId, type LinkedId, type ProviderId } from '../../shared/types.js';
 import { castWorkflow, isNearlyUsedUp, orderAgents } from '../../shared/workflows.js';
 import { projectPathProblem, snapshotRunAccess } from '../access.js';
 import { currentWindows } from '../adapters/usage-readings.js';
 import { UsageService } from '../adapters/usage.js';
 import { plainName } from '../connections/results.js';
 import { ConnectionStore, freeToolsFor, isOpen, toolKey } from '../connections/store.js';
+import type { LinkedAi } from '../linked/types.js';
+import { viewOf } from '../linked/view.js';
 import type { ScheduleDeps } from './index.js';
 import type { Line, ScheduleStore, StoredTask } from './store.js';
 import type { World } from './world.js';
@@ -55,6 +58,19 @@ const HOST_OF: Record<BuiltInId, string> = {
   codex: 'chatgpt.com',
 };
 
+/** Those of the linked AIs that a task names, for itself or for one of its steps. */
+export const linkedIn = ({ who, steps = [] }: Pick<ScheduledTask, 'who' | 'steps'>): LinkedId[] => [
+  ...new Set(linkedOnes([...who, ...namedIn(steps)])),
+];
+
+const namedIn = (steps: ScheduledTask['steps'] = []): LinkedId[] =>
+  linkedOnes(steps.flatMap(({ who }) => (typeof who === 'string' && who !== 'any' ? [who] : [])));
+
+/** An own computer, at an address that means the same computer everywhere. */
+export const canDoTasks = (ai: LinkedAi): boolean => doesTasks(viewOf(ai, { state: 'ready' }, [], 0));
+
+const about = (agent: ProviderId | undefined): Pick<Hold, 'about'> => (agent ? { about: { agent } } : {});
+
 /** Whether a task may start, and with whom. */
 export class StartGate {
   private readonly usage: UsageService;
@@ -72,12 +88,34 @@ export class StartGate {
     const thread = threadId ? repo.getThread(threadId) : undefined;
     if (!thread || thread.archived) return { hold: { why: 'conversation_gone' }, pauses: true };
     if (runner.isBusy(thread.id) || repo.getActiveRun(thread.id)) return waits('busy');
-    if (await this.isStillOffline(this.onPlan(task), line)) return waits('offline');
-    if (task.connections) await this.deps.adapters.learnVersions?.(this.onPlan(task));
-    const allowed = this.whoMay(task, thread, ceiling ?? {});
+    const gone = this.whoIsGone(task);
+    if (gone) return { hold: { why: 'nobody_ready', ...about(gone) }, pauses: true };
+    const plan = this.onPlan(task);
+    const start = (agents: readonly ProviderId[]) => this.whoStarts(agents, task, thread, ceiling ?? {}, line);
+    const isOffline = await this.isStillOffline(plan, line);
+    const first = isOffline ? waits('offline') : await start(plan);
+    if ('starters' in first) return first;
+    // Own computers need no connection and have no limits. For anybody they do it while none of the four can.
+    const own = task.who.length === 0 ? await this.standIns(task) : isOffline ? linkedOnes(plan) : [];
+    const second = own.length > 0 ? await start(own) : first;
+    return 'starters' in second ? second : first;
+  }
+
+  private async whoStarts(
+    plan: readonly ProviderId[],
+    task: ScheduledTask,
+    thread: Where,
+    ceiling: RunCeiling,
+    line: Line,
+  ): Promise<GateAnswer> {
+    if (task.connections) await this.deps.adapters.learnVersions?.(plan);
+    const allowed = this.whoMay(task, thread, ceiling, plan);
     if ('why' in allowed) return { hold: allowed, pauses: allowed.why !== 'nobody_ready' };
     const able = await this.whoCan(allowed.who, line.anyway);
     if ('why' in able) return { hold: able, pauses: false };
+    // Nobody else takes a step that was given to a linked AI.
+    const missing = namedIn(task.steps).find((id) => !able.ready.includes(id));
+    if (missing) return { hold: { why: 'nobody_ready', ...about(missing) }, pauses: false };
     const ready = orderAgents(task.prefer, able.ready, await this.usage.getOverview());
     const questions = SCHEDULE_LIMITS.questionsPerDay - this.usedToday();
     const asks = task.steps ? castWorkflow(task.steps, ready).seats.length : 1;
@@ -88,12 +126,22 @@ export class StartGate {
     return this.store.questionsSince(this.deps.clock.now() - DAY);
   }
 
-  /** Those with everything the task needs, under every limit there is, who do not cost money. */
-  whoMay(task: ScheduledTask, thread: Where, ceiling: RunCeiling): Hold | { who: ProviderId[] } {
-    const onPlan = this.onPlan(task);
-    if (onPlan.length === 0) return { why: 'nobody_ready' };
+  /** The removed AI without which a task can never run again. */
+  whoIsGone(task: ScheduledTask): LinkedId | undefined {
+    const isGone = (id: ProviderId) => !this.deps.adapters.has(id);
+    return namedIn(task.steps).find(isGone) ?? (task.who.every(isGone) ? linkedOnes(task.who)[0] : undefined);
+  }
+
+  /** Those of `onPlan` with everything the task needs, under every limit there is, who do not cost money. */
+  whoMay(
+    task: ScheduledTask,
+    thread: Where,
+    ceiling: RunCeiling,
+    onPlan: readonly ProviderId[] = [...this.onPlan(task), ...this.byThemselves(task)],
+  ): Hold | { who: ProviderId[] } {
+    if (onPlan.length === 0) return { why: 'nobody_ready', ...about(linkedIn(task)[0]) };
     if (task.projectId && this.isFolderGone(task.projectId)) return { why: 'folder_gone' };
-    const access = this.allowedNow(task, thread, ceiling);
+    const access = this.allowedNow(onPlan, task, thread, ceiling);
     const withWeb = onPlan.filter((agent) => !needsWeb(task) || access[agent]?.web);
     if (withWeb.length === 0) return { why: 'not_allowed', about: { need: 'web' } };
     const withFolder = withWeb.filter((agent) => !needsFolder(task) || access[agent]?.files);
@@ -159,7 +207,7 @@ export class StartGate {
 
   /** The lower of what stood on the screen and what is allowed now. Changes to files never belong to it. */
   ceilingOf(task: ScheduledTask, shown: RunCeiling): RunCeiling {
-    const access = this.allowedNow(task, whereOf(task), shown);
+    const access = this.allowedNow(this.onPlan(task), task, whereOf(task), shown);
     return Object.fromEntries(
       entriesOf(access).map(([agent, { web, files, connections }]) => [
         agent,
@@ -187,16 +235,41 @@ export class StartGate {
     return this.world.isOffline() || !(await this.world.canFind(HOST_OF[agent]));
   }
 
-  private onPlan({ who }: ScheduledTask): ProviderId[] {
+  /** Whom the owner put there, or the four when it may be anybody. */
+  private onPlan(task: ScheduledTask): ProviderId[] {
     const { adapters } = this.deps;
-    return PROVIDER_IDS.filter(
-      (agent) => (who.length === 0 || who.includes(agent)) && !adapters.costsMoney(agent),
-    );
+    const { who } = task;
+    return [
+      ...PROVIDER_IDS.filter((agent) => (who.length === 0 || who.includes(agent)) && !adapters.costsMoney(agent)),
+      ...linkedIn(task).filter((id) => this.doesTasks(id)),
+    ];
   }
 
-  private allowedNow(task: ScheduledTask, thread: Where, ceiling: RunCeiling): AgentMap<RunAgentAccess> {
+  /** Own computers that the app may ask by itself, for a task that anybody may do. */
+  private byThemselves({ who }: ScheduledTask): LinkedId[] {
+    const { adapters } = this.deps;
+    return who.length > 0 ? [] : linkedOnes(adapters.ids()).filter((id) => adapters.linkedOf(id)?.byItself && this.doesTasks(id));
+  }
+
+  /** Those of them that answer now, with whoever has a step of its own. */
+  private async standIns(task: ScheduledTask): Promise<ProviderId[]> {
+    if (this.byThemselves(task).length === 0) return [];
+    const ready = chosenByItself(await this.deps.adapters.getLinkedHealth(true), 'stand-in').map(({ provider }) => provider);
+    return ready.length > 0 ? [...new Set([...ready, ...linkedOnes(this.onPlan(task))])] : [];
+  }
+
+  private doesTasks(id: LinkedId): boolean {
+    const ai = this.deps.adapters.linkedOf(id);
+    return ai !== null && canDoTasks(ai);
+  }
+
+  private allowedNow(
+    agents: readonly ProviderId[],
+    task: ScheduledTask,
+    thread: Where,
+    ceiling: RunCeiling,
+  ): AgentMap<RunAgentAccess> {
     const { repo, adapters, config } = this.deps;
-    const agents = this.onPlan(task);
     // What the owner has agreed to is about the folder of the task, and not about another one.
     const workspaceId = thread.workspaceId === task.projectId ? task.projectId : null;
     const where = { ...thread, workspaceId, changeFiles: false };
@@ -228,8 +301,8 @@ export class StartGate {
   }
 
   private async whoCan(agents: readonly ProviderId[], anyway: boolean): Promise<Hold | { ready: ProviderId[] }> {
-    const healths = await Promise.all(agents.map((agent) => this.deps.adapters.getHealth(agent)));
-    const states = healths.map((health) => ({ agent: health.provider, problem: whyNotReady(health) }));
+    const healths = await Promise.all(agents.map((agent) => this.deps.adapters.getHealth(agent, !isBuiltIn(agent))));
+    const states = healths.map((health) => ({ agent: health.provider, problem: whyNotThere(health) }));
     const able = states.filter(({ problem }) => !problem).map(({ agent }) => agent);
     const ready = able.filter((agent) => anyway || !this.isHighlyUsed(agent));
     if (ready.length > 0) return { ready };
@@ -241,8 +314,9 @@ export class StartGate {
       const until = limit.problem?.untilMs;
       return { why: 'limit', about: { agent: limit.agent, ...(until ? { until } : {}) } };
     }
-    const signedOut = states.find(({ problem }) => problem?.why === 'login');
-    return signedOut ? { why: 'signed_out', about: { agent: signedOut.agent } } : { why: 'nobody_ready' };
+    const signedOut = states.find(({ agent, problem }) => isBuiltIn(agent) && problem?.why === 'login');
+    if (signedOut) return { why: 'signed_out', ...about(signedOut.agent) };
+    return { why: 'nobody_ready', ...about(agents.every((agent) => !isBuiltIn(agent)) ? agents[0] : undefined) };
   }
 }
 
