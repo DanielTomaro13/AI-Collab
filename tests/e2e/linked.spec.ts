@@ -274,6 +274,40 @@ test('a name in the first message is enough when nobody was chosen yet', async (
   await expect(page.locator('.message-card .agent-name-tag')).toHaveText('Study');
 });
 
+for (const text of ['100%', '150%']) {
+  test(`a long name without a space breaks inside of its line, with the text at ${text}`, async ({ page }) => {
+    const name = 'W'.repeat(24);
+    const fits = async (...places: string[]) => {
+      const { width } = page.viewportSize()!;
+      for (const place of places) {
+        const named = page.locator(place).filter({ hasText: name });
+        await expect(named.first(), place).toBeVisible();
+        for (const right of await named.evaluateAll((all) =>
+          all.map((el) => {
+            // The words themselves, which can run out of a box that is narrow enough.
+            const words = document.createRange();
+            words.selectNodeContents(el);
+            return Math.max(words.getBoundingClientRect().right, el.getBoundingClientRect().right);
+          }),
+        )) {
+          expect(right, place).toBeLessThanOrEqual(width - 8);
+        }
+      }
+    };
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.addInitScript((size) => {
+      document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = size));
+    }, text);
+    await linkedAre(page, { 'cloud-example': { name, placeName: `${name} (api.example.com)`, byItself: false } }, false);
+    await page.goto('/');
+    await fits('.ask-instead > span', '.ask-instead button');
+    const settings = await openSettings(page);
+    await fits('dialog[open] .usage-provider-head > *');
+    await settings.getByRole('tab', { name: 'Access' }).click();
+    await fits('dialog[open] .card-heading > *', 'dialog[open] .option-card-desc');
+  });
+}
+
 test('one that needs a new key cannot be chosen, one that sleeps can', async ({ page }) => {
   await linkedAre(page, { study: { state: 'away' }, 'cloud-example': { state: 'key' } });
   await page.goto('/');
