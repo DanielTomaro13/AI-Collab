@@ -336,8 +336,8 @@ describe('before a message is sent', () => {
   });
 
   it('a slow one says how long it needs, and longer when everybody answers twice', () => {
-    expect(say('single', ['own:slow000001'])).toBe('About 4 minutes on this Mac.');
-    expect(say('council', ['own:slow000001', 'claude'])).toBe('2 answers, one after the other, about 7 minutes.');
+    expect(say('single', ['own:slow000001'])).toBe('A long answer takes about 4 minutes on this Mac.');
+    expect(say('council', ['own:slow000001', 'claude'])).toBe('2 long answers, one after the other, take about 7 minutes.');
     // How much a team writes shows only when it has a plan.
     expect(say('team', ['own:slow000001', 'claude'])).toBeNull();
   });

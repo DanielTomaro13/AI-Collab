@@ -232,9 +232,9 @@ describe('words about a linked AI', () => {
     const first = viewed(study, 'ready', { speed });
     const second = viewed(study, 'ready', { id: 'own:second0001', speed, sharesWith: [study.id] });
     const third = viewed(garage, 'ready', { speed });
-    expect(timeWords([first])).toBe('About 3 minutes on this Mac.');
-    expect(timeWords([third])).toBe('About 3 minutes on your computer.');
-    expect(timeWords([{ ...first, sharesWith: [second.id] }, second])).toBe('2 answers, one after the other, about 6 minutes.');
+    expect(timeWords([first])).toBe('A long answer takes about 3 minutes on this Mac.');
+    expect(timeWords([third])).toBe('A long answer takes about 3 minutes on your computer.');
+    expect(timeWords([{ ...first, sharesWith: [second.id] }, second])).toBe('2 long answers, one after the other, take about 6 minutes.');
     expect(timeWords([viewed(study), viewed(cloud)])).toBeNull();
     expect(timeWords([viewed(study, 'ready', { speed: { reads: 2_000, writes: 60 } })])).toBeNull();
   });

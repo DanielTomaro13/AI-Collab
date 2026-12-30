@@ -126,7 +126,7 @@ for (const size of SIZES) {
 test('two on one computer take turns, and a slow one says how long it needs', async ({ page }) => {
   await page.goto('/');
   await choose(page, LONG.name!);
-  await expect(before(page)).toHaveText(/^About \d+ minutes on this Mac\.$/);
+  await expect(before(page)).toHaveText(/^A long answer takes about \d+ minutes on this Mac\.$/);
   await linkedAre(page, { study: {}, 'qwen3-coder-next-80b': { speed: null } });
   await page.reload();
   await choose(page, 'Study');

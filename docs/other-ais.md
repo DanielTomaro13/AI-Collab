@@ -79,7 +79,7 @@ There are three places, and the app always says which one it is: in the choice o
 
 **How much it reads at once** is a number of pages, and a page is about 650 words. More needs more memory and takes longer until an answer begins. Older messages that have no room are left out, and the app says so below the answer: nothing is cut in silence. The least is about 3 pages.
 
-**Slow computers:** the test measures how fast it reads and writes. Before you send, the app says how long it will take when that is more than a minute. AIs on one computer take turns.
+**Slow computers:** the test measures how fast it reads and writes. Before you send, the app says how long a long answer takes there, when that is a minute or more. A short one is there much sooner. AIs on one computer take turns.
 
 ---
 
