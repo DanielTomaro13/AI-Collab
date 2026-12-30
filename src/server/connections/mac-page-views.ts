@@ -76,6 +76,7 @@ ${connections.length === 0 ? nothingYet() : html`<ul class="rows">${connections.
   ${linkRow(`${base}/found`, 'Found on this Mac', 'Bring over what you already use in Claude, Claude Code, Codex and Cursor.')}
   ${linkRow(`${base}/skills`, 'Skills and plugins', 'Instructions and roles that somebody else wrote for agents.')}
   ${linkRow(`${base}/phone`, 'Let a phone say yes', 'Answer the questions of your agents with Face ID, wherever you are.')}
+  ${linkRow(`${base}/ais`, 'Other AIs', 'Ollama, LM Studio, DeepSeek, Qwen and others can answer too.')}
 </ul></section>
 <p class="small">Other apps call these connectors, MCP servers or plugins.</p>
 <div class="btns">${act(`${base}/close`, 'Close this page', 'ghost')}<span class="small">It also closes by itself after 30 minutes without use.</span></div>`,

@@ -14,6 +14,7 @@ import {
   cleanName,
   colourFor,
   lettersOf,
+  nameOfModel,
   nameProblem,
   newLinkedId,
   shortFor,
@@ -39,6 +40,23 @@ afterEach(() => {
 });
 
 const STUDY_ID = STUDY.id!;
+
+it.each([
+  ['qwen3:8b', 'Qwen3'],
+  ['gemma4:e2b', 'Gemma4'],
+  ['someone/qwen3-coder-30b-a3b-instruct-GGUF:Q4_K_M', 'Qwen3-Coder'],
+  ['qwen3-0.6b-q4.gguf', 'Qwen3'],
+  ['Meta-Llama-3.1-8B-Instruct', 'Meta-Llama-3.1'],
+  ['mistral-small-latest', 'Mistral-Small-Latest'],
+  ['tiny_talk.Q4_K_M.gguf', 'Tiny talk'],
+  ['a-model-with-a-very-long-name-and-no-size', 'A-Model-With-A-Very-Long'],
+  ['averylongwordwithoutanyplacetocutit', 'Averylongwordwithoutanyp'],
+  ['8b', '8b'],
+  ['', ''],
+])('makes a name of the model %s', (model, name) => {
+  expect(nameOfModel(model)).toBe(name);
+  if (name) expect(nameProblem(name, [])).toBeNull();
+});
 
 describe('the rows of linked AIs', () => {
   it('come back as they were written, oldest first', () => {

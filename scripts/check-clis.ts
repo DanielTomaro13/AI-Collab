@@ -82,6 +82,8 @@ export async function checkCli(
   config: AppConfig,
   registry: AdapterRegistry,
   provider: BuiltInId,
+  /** Another AI that the owner linked can answer. */
+  isSpare = false,
 ): Promise<CliCheck> {
   const { bin, transport } = config.providers[provider];
   const name = `CLI: ${provider} (${bin})`;
@@ -89,6 +91,7 @@ export async function checkCli(
 
   const health = await registry.getAdapter(provider).healthCheck();
   if (health.authStatus === 'missing') {
+    if (isSpare) return { name, status: 'pass', summary: 'not found. You do not need it as long as an AI that you linked answers' };
     return {
       name,
       status: 'warn',

@@ -91,7 +91,7 @@ export class Visitor {
   }
 
   private fill(form: HTMLFormElement, field: string, value: string | boolean): void {
-    const inputs = [...form.querySelectorAll<HTMLInputElement>('input, textarea')].filter((input) => input.name === field);
+    const inputs = [...form.querySelectorAll<HTMLInputElement>('input, select, textarea')].filter((input) => input.name === field);
     if (inputs.length === 0) throw new Error(`There is no field “${field}” in this form.`);
     for (const input of inputs) {
       if (input.type === 'radio') input.checked = input.value === value;

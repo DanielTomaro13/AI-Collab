@@ -17,6 +17,7 @@ import { canonicalizePath, probeSeatbelt } from '../src/server/sandbox/seatbelt.
 import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS } from '../src/shared/types.js';
 import { checkAccess, checkChanges, sandboxProfileProblem } from './check-access.js';
+import { checkAis } from './check-ais.js';
 import { checkApiModels, checkCli, checkLimits, missingFlags } from './check-clis.js';
 import { checkConnections } from './check-connections.js';
 import { checkFolders } from './check-folders.js';
@@ -543,9 +544,10 @@ async function main(): Promise<void> {
 
   checks.push(await checkNodeAndSqlite());
   const registry = createRegistry(config);
-  checks.push(await checkCli(config, registry, 'claude'));
-  checks.push(await checkCli(config, registry, 'antigravity'));
-  checks.push(await checkCli(config, registry, 'grok'));
+  const linked = await checkAis(config, { hideNames: redact });
+  checks.push(await checkCli(config, registry, 'claude', linked.isAnyReady));
+  checks.push(await checkCli(config, registry, 'antigravity', linked.isAnyReady));
+  checks.push(await checkCli(config, registry, 'grok', linked.isAnyReady));
   checks.push(await checkChatGpt(config));
   checks.push(await checkSeatbelt(config));
   checks.push(checkApiKeysAndTransports(config));
@@ -560,6 +562,7 @@ async function main(): Promise<void> {
   checks.push(checkSqliteDb(config));
   checks.push(checkExternalSandboxDir(config));
   checks.push(checkFolders(config, { hideNames: redact }));
+  checks.push(...linked.checks);
   checks.push(...(await checkConnections(config, { hideNames: redact })));
   if (process.platform === 'darwin') checks.push(checkService(service, answers));
   checks.push(...(await checkTailscale(config, (binary, args) => runCommandSafe(binary, args, TAILSCALE_ENV))));

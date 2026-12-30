@@ -1,11 +1,10 @@
-import { spawn } from 'node:child_process';
-import { openMacPage } from '../src/server/connections/mac-page.js';
 import { ConnectionStore } from '../src/server/connections/store.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
 import { newsInWords, placeInWords, stateOf, toolsInWords } from '../src/server/connections/words.js';
 import { loadConfig } from '../src/server/config.js';
 import { DbClient } from '../src/server/db/client.js';
 import { nameAgents } from '../src/shared/wording.js';
+import { findNamed, showMacPage } from './show-mac-page.js';
 
 const USAGE = `The services that your agents can use. They can only be connected here, on this Mac.
 
@@ -33,33 +32,10 @@ function list(store: ConnectionStore): string {
 }
 
 function switchOff(store: ConnectionStore, wanted: string): string {
-  const connections = store.list();
-  const name = wanted.normalize('NFC').toLowerCase();
-  const found = connections.filter((one) => name === 'all' || one.id === wanted || one.name.normalize('NFC').toLowerCase() === name);
-  if (!name) throw new Error('Give the name of one of them, or "all".');
-  if (found.length === 0) throw new Error(name === 'all' ? 'Nothing is connected yet.' : `No connection is called "${wanted}".`);
+  const found = findNamed(store.list(), wanted, 'Nothing is connected yet.', `No connection is called "${wanted}".`);
   for (const { id } of found) store.lower(id, { isOn: false });
   const names = found.map((one) => `"${one.name}"`).join(', ');
   return `Agents can no longer use ${names}, also in answers they are writing now. To switch it on again: npm run connections\n`;
-}
-
-/** The address that works once, because everybody on this Mac can read what a program is started with. */
-function openBrowser(address: string): void {
-  spawn('/usr/bin/open', [address], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
-}
-
-async function showPage(db: DbClient): Promise<void> {
-  const page = await openMacPage({ config: loadConfig(), db });
-  // Only when somebody sits in front of it.
-  const opens = process.platform === 'darwin' && process.stdout.isTTY;
-  if (opens) openBrowser(page.once);
-  process.stdout.write(`${opens ? 'The page opens in your browser. If it does not, open' : 'Open'} this address on your Mac:\n\n  ${page.url}\n\n`);
-  process.stdout.write('Do not pass it on. Keep this window open while you use the page. To end it, press Ctrl+C.\n');
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => void page.close());
-  await page.ended;
-  process.stdout.write('\nThe page is closed.\n');
-  // Work that does not listen, such as a request to a service, must not keep the window busy.
-  setTimeout(() => process.exit(), 1_000).unref();
 }
 
 async function main(): Promise<void> {
@@ -71,7 +47,7 @@ async function main(): Promise<void> {
   }
   const db = new DbClient(loadConfig().paths.dbPath);
   try {
-    if (command === undefined) return await showPage(db);
+    if (command === undefined) return await showMacPage(db);
     const store = new ConnectionStore(db);
     process.stdout.write(command === 'list' ? list(store) : switchOff(store, rest.join(' ').trim()));
   } finally {

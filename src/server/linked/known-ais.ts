@@ -6,13 +6,19 @@ export interface KnownAi {
   /** Kept in `linked_ais.choice`. */
   key: string;
   name: string;
+  /** One sentence for the owner, where it is chosen. */
+  about: string;
+  /** Somebody linked it with this app and got an answer. */
+  isTried?: true;
   /** On the owner's own computers. Otherwise a company, with a key. */
   isHome: boolean;
   speaks: LinkedAi['speaks'];
   /** What every path is put behind. Missing: the owner types it. */
   address?: string;
-  /** Another form of the address that the owner may have, for example of a region. */
-  otherAddress?: string;
+  /** How another address of the same company ends, for example that of a region. */
+  otherEnding?: string;
+  /** Where the owner gets a key, and what they have to know there. */
+  keyAt?: { link: string; help: string };
   /** Where its server is looked for on this Mac, the usual port first. */
   ports?: readonly number[];
   /** The list of its models, below the address. */
@@ -40,6 +46,8 @@ export const KNOWN_AIS: readonly KnownAi[] = [
   {
     key: 'ollama',
     name: 'Ollama',
+    about: 'Free models on your own computer. The easiest way to begin.',
+    isTried: true,
     isHome: true,
     speaks: 'ollama',
     address: 'http://127.0.0.1:11434',
@@ -51,6 +59,7 @@ export const KNOWN_AIS: readonly KnownAi[] = [
   {
     key: 'lm-studio',
     name: 'LM Studio',
+    about: 'Free models on your own computer, with a window for choosing them.',
     isHome: true,
     speaks: 'chat',
     address: 'http://127.0.0.1:1234/v1',
@@ -62,6 +71,8 @@ export const KNOWN_AIS: readonly KnownAi[] = [
   {
     key: 'llama-cpp',
     name: 'llama.cpp',
+    about: 'For those who start their models in the Terminal.',
+    isTried: true,
     isHome: true,
     speaks: 'chat',
     address: 'http://127.0.0.1:9931/v1',
@@ -74,9 +85,11 @@ export const KNOWN_AIS: readonly KnownAi[] = [
   {
     key: 'deepseek',
     name: 'DeepSeek',
+    about: 'Models of a company in China, at a low price.',
     isHome: false,
     speaks: 'chat',
     address: 'https://api.deepseek.com',
+    keyAt: { link: 'https://platform.deepseek.com/api_keys', help: 'Sign in at DeepSeek, put some credit into your account, and create a key.' },
     list: '/models',
     models: { fast: 'deepseek-flash', deep: 'deepseek-v4-pro' },
     context: 1_000_000,
@@ -87,10 +100,15 @@ export const KNOWN_AIS: readonly KnownAi[] = [
   {
     key: 'qwen',
     name: 'Qwen',
+    about: 'Models of Alibaba.',
     isHome: false,
     speaks: 'chat',
     address: 'https://maas.qwencloudapi.com/compatible-mode/v1',
-    otherAddress: 'https://….maas.aliyuncs.com/compatible-mode/v1',
+    otherEnding: '.maas.aliyuncs.com',
+    keyAt: {
+      link: 'https://qwencloud.com',
+      help: 'Sign in at Qwen Cloud and create a key under API Keys. A key works only in its own region, and a key of a coding plan does not work here.',
+    },
     list: '/models',
     models: { fast: 'qwen3.8-flash', deep: 'qwen4-max' },
     context: 1_000_000,
@@ -101,9 +119,14 @@ export const KNOWN_AIS: readonly KnownAi[] = [
   {
     key: 'hugging-face',
     name: 'Hugging Face',
+    about: 'Many models, with one key. It passes your questions on to other companies.',
     isHome: false,
     speaks: 'chat',
     address: 'https://router.huggingface.co/v1',
+    keyAt: {
+      link: 'https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained',
+      help: 'Hugging Face calls it an access token. It needs the permission “Make calls to Inference Providers”. A free account has to buy credit first.',
+    },
     list: '/models',
     models: { fast: 'deepseek-ai/DeepSeek-V4.1-Flash', deep: 'zai-org/GLM-5.4' },
     thinks: 'effort',
@@ -112,19 +135,29 @@ export const KNOWN_AIS: readonly KnownAi[] = [
   {
     key: 'openrouter',
     name: 'OpenRouter',
+    about: 'Many models, with one key. It passes your questions on to other companies.',
     isHome: false,
     speaks: 'chat',
     address: 'https://openrouter.ai/api/v1',
+    keyAt: { link: 'https://openrouter.ai/settings/keys', help: 'Sign in at OpenRouter, buy some credit, and create a key. You can give the key a limit of its own there.' },
     list: '/models',
     models: { fast: 'deepseek/deepseek-v4.1-flash', deep: 'qwen/qwen4-max' },
     thinks: 'nested',
     passesOn: true,
     extras: { provider: { data_collection: 'deny' } },
   },
-  { key: OTHER_ADDRESS, name: 'Another address', isHome: false, speaks: 'chat', list: '/models', thinks: 'no' },
+  {
+    key: OTHER_ADDRESS,
+    name: 'Another address',
+    about: 'A program of yours, or a company that is not in this list.',
+    isHome: false,
+    speaks: 'chat',
+    list: '/models',
+    thinks: 'no',
+  },
 ];
 
-/** Buttons under "Another address". They fill in a name and an address and know nothing else. */
+/** Buttons under "Another address". They fill in a name and an address and know nothing else. Nobody tried them yet. */
 export const ADDRESS_BUTTONS: ReadonlyArray<{ name: string; address: string }> = [
   { name: 'Mistral', address: 'https://api.mistral.ai/v1' },
   { name: 'Kimi', address: 'https://api.moonshot.ai/v1' },

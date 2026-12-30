@@ -1,6 +1,6 @@
 # Provider Adapters Guide
 
-AI-Collab abstracts every AI backend behind a transport-agnostic **`ProviderAdapter`** interface (`src/shared/types.ts`). Whether a turn executes via a local one-shot CLI (`cli-oneshot`), an official HTTPS API (`api`), an in-process mock (`mock`), or a future warm Agent Client Protocol daemon (`acp-stdio`), the orchestration engine sees the exact same event stream and error taxonomy.
+AI-Collab abstracts every AI backend behind a transport-agnostic **`ProviderAdapter`** interface (`src/shared/types.ts`). Whether a turn executes via a local one-shot CLI (`cli-oneshot`), an official HTTPS API (`api`), an AI that the owner linked (`linked`, see [below](#linked-ais)), an in-process mock (`mock`), or a future warm Agent Client Protocol daemon (`acp-stdio`), the orchestration engine sees the exact same event stream and error taxonomy.
 
 ---
 
@@ -9,7 +9,7 @@ AI-Collab abstracts every AI backend behind a transport-agnostic **`ProviderAdap
 Defined in `src/shared/types.ts`:
 
 ```ts
-export type TransportMode = 'cli-oneshot' | 'acp-stdio' | 'api' | 'mock';
+export type TransportMode = 'cli-oneshot' | 'acp-stdio' | 'api' | 'linked' | 'mock';
 
 export interface ProviderCapabilities {
   supportsImages: boolean;
@@ -210,6 +210,18 @@ A few tools without access to the computer stay, because the CLI has no switch f
 
 ---
 
+### Linked AIs
+
+`LinkedAdapter` (`src/server/linked/adapter.ts`) is one class for all of them, with one object for each id, made at the first use. It has the transport `linked` and starts no program. How it works is in the [architecture guide](architecture.md#linked-ais). What the contract sees of it:
+
+- `capabilities.access` is `{ web: false, files: false, changes: true }`, as for ChatGPT without web search, and `connections` is missing. `supportsImages` depends on the model.
+- `{ type: 'stage', stage: 'loading' | 'reading' }` comes before the first word.
+- `req.shorter(room)` builds the same question again in less room, when the server counts more than the app did.
+- `usage.costUsd` is counted by the adapter itself. `costIsAssumed` says that the price is not known, so nobody is shown it.
+- It checks each second whether it is still switched on and still the same address. If not, it ends with `ACCESS_LOWERED`.
+
+---
+
 ## 4. Subscription-Aware Circuit Breakers (`src/server/adapters/circuit-breaker.ts`)
 
 Every provider's health state is persisted in SQLite (`provider_circuit_state`), surviving server restarts and surfacing countdown badges in the mobile PWA *before* you hit Send (`Claude · Resets 4:15 PM`).
@@ -277,10 +289,12 @@ Both **`agy acp`** and **`grok agent stdio`** already speak **ACP (Agent Client 
 
 ## 7. Contributor Guide: Adding a Provider
 
-Want to add **Ollama**, **OpenRouter**, or another local/cloud model? Follow these steps:
+**Ollama, OpenRouter, and everything else that works "like OpenAI" need no code:** the owner [links them](other-ais.md) on the Mac. Another ready choice on that page is one entry in `src/server/linked/known-ais.ts`, with its address, what its fields for thinking are called, and its prices with a date.
+
+The steps below are for an agent with a program or a way of signing in of its own, like the four:
 
 ### Step 1 — Register the Provider ID & Config
-1. Add your provider ID (e.g., `'ollama'`) to `PROVIDER_IDS` in `src/shared/types.ts` and `PROVIDER_DISPLAY_NAMES` in `src/shared/wording.ts`.
+1. Add your provider ID to `PROVIDER_IDS` in `src/shared/types.ts` and `PROVIDER_DISPLAY_NAMES` in `src/shared/wording.ts`.
 2. Add environment variables (`<NAME>_TRANSPORT`, `<NAME>_BIN`, `<NAME>_MODEL_FAST`, `<NAME>_MODEL_DEEP`, and optional `<NAME>_API_KEY`) to `.env.example` and `src/server/config.ts`.
 3. Update `getActionHint()` in `src/shared/errors.ts` with the provider's display name and login hint.
 
@@ -294,7 +308,7 @@ Create `src/server/adapters/<provider>.ts` implementing `ProviderAdapter`:
   - `TOOLS_SINCE` in `turn-gateway.ts` names the first version that can use [connections](#connections-adapterturnrequestgateway). Take one with which `tests/real-gateway.test.ts` passed.
   - Canonicalize paths and wrap with `wrapWithSeatbelt()` (add any provider-specific read/write isolation directory to `resolveSiblingDenyDirs()` in `src/server/sandbox/seatbelt.ts`).
   - Pass prompts via `runNdjsonProcess({ prompt, ... })` (`stdin`, `shell: false`, scrubbed `env`) unless the CLI requires an argv form such as Antigravity `--print=<prompt>`.
-- For local/cloud HTTP APIs (e.g., Ollama on `http://127.0.0.1:11434` or OpenRouter):
+- For an HTTP API of its own:
   - Stream via Node `fetch()` honoring `req.signal` (`AbortSignal`), `wallTimeoutMs`, and `stallTimeoutMs`.
   - Map HTTP `401`/`403` → `API_AUTH_INVALID`, `429` → `API_RATE_LIMITED` (with `Retry-After`), `402`/quota → `API_QUOTA_EXCEEDED`, `5xx` → `API_UPSTREAM_ERROR`.
 

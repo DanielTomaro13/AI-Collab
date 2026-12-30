@@ -174,7 +174,7 @@ esac`,
     serverThatAnswers();
     expect(run('deploy-mac.sh')).toMatchObject({ status: 0, said: expect.stringContaining('AI-Collab is running.') });
     expect(calls().filter((call) => call.startsWith('npm'))).toEqual(['npm ci', 'npm run doctor -- --redact', 'npm run build']);
-    expect(run('setup.sh', '--with-tests').status).toBe(0);
+    expect(run('setup.sh', '--with-tests')).toMatchObject({ status: 0, said: expect.stringContaining("No agent yet? 'npm run ais' links Ollama or another AI.") });
     expect(calls()).toContain('npm test');
     expect(run('setup.sh', '--tests')).toMatchObject({ status: 1, said: expect.stringContaining('Unknown option: --tests') });
   });

@@ -63,6 +63,10 @@
   (subpath (string-append (param "HOME_DIR") "/.claude.json.backup"))
   (subpath (string-append (param "HOME_DIR") "/.codex"))
   (subpath (string-append (param "HOME_DIR") "/.antigravity"))
+  (subpath (string-append (param "HOME_DIR") "/.ollama"))
+  (subpath (string-append (param "HOME_DIR") "/.lmstudio"))
+  (subpath (string-append (param "HOME_DIR") "/.cache/lm-studio"))
+  (subpath (string-append (param "HOME_DIR") "/.cache/huggingface"))
   (subpath (string-append (param "HOME_DIR") "/Documents"))
   (subpath (string-append (param "HOME_DIR") "/Desktop"))
   (subpath (string-append (param "HOME_DIR") "/Downloads"))
@@ -262,13 +266,15 @@
   (subpath (param "DENY_SIBLING_3")))
 
 ;; 7. The programs that the app runs for connections, and the keys of the
-;;    connections, belong to no agent.
+;;    connections and of linked AIs, belong to no agent.
 (deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "PROGRAMS_DIR"))
-  (subpath (string-append (param "APP_DATA_DIR") "/connections")))
+  (subpath (string-append (param "APP_DATA_DIR") "/connections"))
+  (subpath (string-append (param "APP_DATA_DIR") "/linked")))
 (deny file-write*
   (subpath (param "PROGRAMS_DIR"))
-  (subpath (string-append (param "APP_DATA_DIR") "/connections")))
+  (subpath (string-append (param "APP_DATA_DIR") "/connections"))
+  (subpath (string-append (param "APP_DATA_DIR") "/linked")))
 
 ;; 8. Prevent provider CLIs from modifying, unlinking, or replacing the files
 ;;    that limit them (last-match-wins).
