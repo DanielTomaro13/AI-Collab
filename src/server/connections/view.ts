@@ -1,4 +1,4 @@
-import { TOOL_LIMITS, type ConnectionView, type ToolCallDetail, type ToolCallView } from '../../shared/connections.js';
+import type { ConnectionView, ToolCallDetail, ToolCallView } from '../../shared/connections.js';
 import type { Repository } from '../db/repo.js';
 import { addressesElsewhere, shownAddresses } from './addresses.js';
 import { runFactsOf } from './run-facts.js';
@@ -98,11 +98,3 @@ export const viewCallWhole = (call: CallRow, views: CallViews): ToolCallDetail =
   resultChars: call.resultChars,
 });
 
-/** The most tools that one agent would have with these connections. */
-export function mostTools(connections: readonly ConnectionRecord[], isOpen: (tool: ConnectionRecord['tools'][number]) => boolean): number {
-  const agents = new Set(connections.flatMap((connection) => connection.agents));
-  return Math.max(0, ...[...agents].map((agent) =>
-    connections.filter((connection) => connection.agents.includes(agent)).reduce((sum, { tools }) => sum + tools.filter(isOpen).length, 0)));
-}
-
-export const isTooMany = (tools: number): boolean => tools > TOOL_LIMITS.toolsInTurn;

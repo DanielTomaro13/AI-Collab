@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { sayNoRoom } from '../../shared/connection-words.js';
 import type { AnswerResult, ConnectionsOverview, ConnectionView, LowerBody } from '../../shared/connections.js';
 import { ApiClientError } from './api.js';
 import { connectionsApi } from './api-connections.js';
@@ -167,6 +168,8 @@ export function useConnections({
         if (!isAllowed) {
           if (!overview?.yesKey) return proofProblem('no_key');
           if (!challenge) return proofProblem('other');
+          const noRoom = sayNoRoom(connections.filter((one) => one.id === id || one.isOnHere));
+          if (noRoom) return noRoom;
           const proof = await sayYes(challenge, overview.yesKey.credentialId);
           if (!proof) return sayNotFinished('it stays off');
           const problem = proofProblem(await connectionsApi.switchOn(threadId, id, proof));

@@ -7,6 +7,8 @@ import type { AnswerResult, CallReason, ConnectionsOverview, ConnectionView, Too
 import type { ToolActivity } from '../src/shared/access.js';
 import type { MessageRecord, RunRecord, ThreadSummary } from '../src/shared/types.js';
 import type { WorkflowViewStep } from '../src/shared/workflows.js';
+import { newsInWords } from '../src/server/connections/words.js';
+import { sayAlways } from '../src/shared/connection-words.js';
 import { ConnectionsPane } from '../src/web/components/connections/ConnectionsPane.js';
 import { ConnectionSwitches } from '../src/web/components/connections/ConnectionSwitches.js';
 import { QuestionBar } from '../src/web/components/connections/QuestionBar.js';
@@ -177,7 +179,22 @@ describe('words for a connection', () => {
     expect(describeTools(connection())).toBe('2 of 3 tools on, 1 runs without asking');
     expect(describeTools(connection({ tools: [tool('a'), tool('b')] }))).toBe('2 tools on, all run without asking');
     expect(describeNews(connection())).toBeNull();
-    expect(describeNews(connection({ tools: [tool('a', { news: 'changed' })] }))).toBe('Notion changed 1 tool. It is off until you look at it on your Mac.');
+  });
+
+  it('tells what a service changed, what is new and what is gone, as the page on the Mac does', () => {
+    const CHANGED = tool('a', { news: 'changed' });
+    const NEW = tool('b', { news: 'new' });
+    const GONE = tool('c', { news: 'gone' });
+    const said = (...tools: ToolView[]) => describeNews(connection({ tools: [tool('x'), ...tools] }));
+    expect(said()).toBeNull();
+    expect(said(CHANGED)).toBe('Notion changed 1 tool. It is off until you have looked at it on your Mac.');
+    expect(said(NEW, NEW)).toBe('Notion has 2 new tools. They are off until you have looked at them on your Mac.');
+    expect(said(GONE)).toBe('Notion no longer has 1 tool.');
+    expect(said(CHANGED, NEW, NEW, GONE)).toBe('Notion changed 1 tool, has 2 new tools and no longer has 1 tool. They are off until you have looked at them on your Mac.');
+    for (const tools of [[CHANGED], [NEW, GONE], [GONE], [CHANGED, NEW, GONE], []]) {
+      const kept = tools.map((one) => ({ ...one, given: one.name, schema: {}, digest: one.name }));
+      expect(said(...tools)?.replace(' on your Mac', '')).toBe(newsInWords({ name: 'Notion', tools: kept }) ?? undefined);
+    }
   });
 
   it('says when agents ask', () => {
@@ -390,10 +407,16 @@ describe('the question of an agent', () => {
     await asked([call()]);
     await wait(600);
     await tap('Always in this conversation');
-    expect(host.textContent).toContain('Claude and the others may then use Create page in this conversation with any content and any recipient, without asking.');
+    expect(host.textContent).toContain('Claude and the others may then use Create page in this conversation without asking, whatever it sends. You are still asked when that holds something like a password, a mail address that you did not name, or a field that Notion did not describe, and before the same change is made again.');
     await wait(600);
     await tap('Yes, always here');
     expect(answers).toEqual([{ say: 'always' }]);
+  });
+
+  it('names for a tool that only looks things up what else is still asked', () => {
+    expect(sayAlways('Grok', { title: 'Search', connection: 'Notion', looks: true })).toBe(
+      'Grok and the others may then use Search in this conversation without asking, whatever it sends. You are still asked when that holds something like a password, an address that you did not name, a field that Notion did not describe, or a lot of text.',
+    );
   });
 
   it('takes a reason along with a no', async () => {
@@ -685,6 +708,22 @@ describe('what is on in a conversation', () => {
     await act(async () => void (await state!.switchOff('notion-1')));
     expect(off).toHaveBeenCalledWith('new', 'notion-1');
     expect(state!.forNewThread).toEqual([]);
+  });
+
+  it('asks for no yes when that would be too many tools', async () => {
+    const many = (id: string, count: number, more: Partial<ConnectionView> = {}) =>
+      connection({ id, tools: Array.from({ length: count }, (_, i) => tool(`${id}-${i}`)), challenge: 'dXNl', isOnHere: false, ...more });
+    const on = many('on', 40, { isOnHere: true });
+    vi.spyOn(connectionsApi, 'overview').mockResolvedValue(overviewOf([on, many('much', 21), many('fits', 20), many('other', 60, { isOnHere: false })]));
+    const sign = vi.spyOn(yes, 'sayYes').mockResolvedValue(null);
+    await probe({ shown: true });
+    let problem: string | null = null;
+    await act(async () => void (problem = await state!.switchOn('much')));
+    expect(problem).toBe('That would be 61 tools, 60 is the most. Switch some off on your Mac.');
+    expect(sign).not.toHaveBeenCalled();
+    await act(async () => void (problem = await state!.switchOn('fits')));
+    expect(problem).toBeNull();
+    expect(sign).toHaveBeenCalledOnce();
   });
 
   it('says why it did not work', async () => {

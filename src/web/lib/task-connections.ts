@@ -1,8 +1,9 @@
-import type { ConnectionsOverview, ConnectionView, TaskYes } from '../../shared/connections.js';
+import { sayNoRoom } from '../../shared/connection-words.js';
+import { isToolOn, type ConnectionsOverview, type ConnectionView, type TaskYes } from '../../shared/connections.js';
 import type { ScheduledTask } from '../../shared/schedules.js';
 import type { ProviderId } from '../../shared/types.js';
 import { joinNames, nameAgents } from '../../shared/wording.js';
-import { blockOf, describeState, describeTooMany, describeUnable, describeWithout, isToolOn } from './connections.js';
+import { blockOf, describeState, describeTooMany, describeUnable, describeWithout } from './connections.js';
 import { isUsable } from './use-connections.js';
 
 /* What a scheduled task may use of the connections while nobody is there, in words for the owner. */
@@ -45,8 +46,11 @@ export interface TaskConnections {
   isForMac: boolean;
 }
 
-/** The place in the sheet of a task. No rows: nothing is connected that could be of use, so nothing is said about it. */
-export function connectionsOfTask(task: Choice, overview: ConnectionsOverview, agents: readonly ProviderId[]): TaskConnections {
+/**
+ * The place in the sheet of a task. No rows: nothing is connected that could be of use, so nothing is said about it.
+ * `before` are those that it uses already.
+ */
+export function connectionsOfTask(task: Choice, overview: ConnectionsOverview, agents: readonly ProviderId[], before: readonly string[] = []): TaskConnections {
   const ids = task.connections ?? [];
   const known = overview.connections.filter((one) => isUsable(one) || ids.includes(one.id));
   const gone = ids.filter((id) => !known.some((one) => one.id === id));
@@ -67,6 +71,9 @@ export function connectionsOfTask(task: Choice, overview: ConnectionsOverview, a
     problem = `It cannot use ${joinNames(missing.map(({ name, id }) => (gone.includes(id) ? 'a connection that is gone' : name)))} now. ${wayOut}`;
   } else if (chosen.length > 0 && canAll.length === 0) {
     problem = chosen.length > 1 ? `None of its agents can use ${names} together. Take one off, or choose other agents.` : `None of its agents can use ${names}. Choose other agents.`;
+  } else if (chosen.some(({ id }) => !before.includes(id))) {
+    // They are switched on in its conversation with all of their tools, also with those that a task does not get.
+    problem = sayNoRoom(chosen);
   }
   const isLess = canAll.length > 0 && canAll.length < agents.length;
   const tooMany = describeTooMany(chosen.map((one) => ({ ...one, tools: freeTools(one) })));

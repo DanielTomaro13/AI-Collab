@@ -5,7 +5,7 @@ import type {
   ProblemKind,
   ToolRule,
 } from '../../shared/connections.js';
-import { TOOL_LIMITS } from '../../shared/connections.js';
+import { isToolOn, TOOL_LIMITS } from '../../shared/connections.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
@@ -123,7 +123,7 @@ function toConnection(row: ConnectionRow): ConnectionRecord {
 const toCall = (row: Omit<CallRow, 'looks'> & { looks: number }): CallRow => ({ ...row, looks: row.looks === 1 });
 
 /** Agents may use the tool, as far as the rules of its connection go. */
-export const isOpen = (tool: ConnectionTool): boolean => tool.rule !== 'off' && !tool.news && !tool.unusable;
+export const isOpen: (tool: ConnectionTool) => boolean = isToolOn;
 
 /** How an "always" and the ceiling of a scheduled task name a tool: only this copy of it. */
 export const toolKey = ({ name, digest }: Pick<ConnectionTool, 'name' | 'digest'>): string => `${name}#${digest}`;

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DependencyList } from 'react';
+import { sayAlways } from '../../../shared/connection-words.js';
 import type { AnswerResult, ToolCallView } from '../../../shared/connections.js';
 import { formatMoment } from '../../../shared/wording.js';
 import { isWaitingCall, kindOf, outcomeOf, titleOf, warningsOf } from '../../lib/tool-calls.js';
@@ -122,9 +123,7 @@ function Question({ call, question, warnings, online, onAnswer, onSetUp }: Quest
     <p className="option-card-desc">You can answer when your Mac can be reached.</p>
   ) : asking === 'always' ? (
     <SecondTap question="Always in this conversation?" yes="Yes, always here" onNo={leave} onYes={() => give({ say: 'always' })}>
-      {call.looks
-        ? `${agent} and the others may then use ${call.title} in this conversation without asking.`
-        : `${agent} and the others may then use ${call.title} in this conversation with any content and any recipient, without asking.`}
+      {sayAlways(agent, call)}
     </SecondTap>
   ) : asking === 'why' ? (
     <form
