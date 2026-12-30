@@ -722,7 +722,7 @@ describe('what is on in a conversation', () => {
     expect(problem).toBe('That would be 61 tools, 60 is the most. Switch some off on your Mac.');
     expect(sign).not.toHaveBeenCalled();
     await act(async () => void (problem = await state!.switchOn('fits')));
-    expect(problem).toBeNull();
+    expect(problem).toContain('was not finished, so it stays off.');
     expect(sign).toHaveBeenCalledOnce();
   });
 
