@@ -41,7 +41,9 @@ export function toolsOfTurn(turn: GatewayTurn, store: ConnectionStore): { tools:
   return { tools, leftOut };
 }
 
-const plainName = (text: string): string => oneLine(text, TOOL_LIMITS.nameChars);
+/** Names come from outside and stand among the app's own rules, so nothing that could end a sentence is left in them. */
+const plainName = (text: string): string =>
+  oneLine(text.replace(/[^\p{L}\p{M}\p{N} &'()+_.-]|\.(?![\p{L}\p{N}])/gu, ' '), TOOL_LIMITS.nameChars);
 
 function doneLine({ connectionName, title, sentAt, askedAt, state }: CallRow): string {
   const at = new Date(sentAt ?? askedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -49,10 +51,14 @@ function doneLine({ connectionName, title, sentAt, askedAt, state }: CallRow): s
   return state === 'done' ? line : `${line} (not known whether it was done)`;
 }
 
-/** What the agent is told about its tools. Made anew for each round, because more was done meanwhile. */
+/**
+ * What the agent is told about its tools. Made anew for each round, because more was done meanwhile, and what was taken
+ * away is not named any more.
+ */
 export function factsOf(turn: GatewayTurn, tools: readonly TurnTool[], store: ConnectionStore): TurnGateway['facts'] {
+  const open = new Set(openTo(turn, store).map(({ given }) => given));
   return {
-    services: [...new Set(tools.map(({ connection }) => plainName(connection.name)))],
+    services: [...new Set(tools.filter(({ given }) => open.has(given)).map(({ connection }) => plainName(connection.name)))],
     mayAct: turn.may === 'act',
     unattended: turn.unattended,
     done: store.changedIn(turn.runId).map(doneLine),

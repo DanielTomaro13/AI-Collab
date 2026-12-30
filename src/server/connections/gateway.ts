@@ -43,7 +43,8 @@ export interface TurnParts {
 type CallId = string | number;
 
 const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
-export const asContent = ({ text, isError }: ToolAnswer) => ({ content: [{ type: 'text', text }], isError });
+const STOPPED: ToolAnswer = { text: 'The call was stopped.', isError: true };
+const asContent = ({ text, isError }: ToolAnswer) => ({ content: [{ type: 'text', text }], isError });
 
 /** The time in which at least one of several things went on. */
 class Clock {
@@ -74,9 +75,11 @@ class OpenTurn implements TurnGateway {
   readonly tools: TurnGateway['tools'];
   private readonly held = new Clock();
   private readonly owner = new Clock();
-  private readonly calls = new Map<CallId, AbortController>();
+  /** By what ends them: two programs of one turn may give their calls the same id. */
+  private readonly calls = new Map<AbortController, CallId>();
   private isAsked = false;
   private isUsed = false;
+  private isOver = false;
 
   constructor(
     readonly port: number,
@@ -96,7 +99,8 @@ class OpenTurn implements TurnGateway {
   used = (): boolean => this.isUsed;
 
   close = (): void => {
-    for (const call of this.calls.values()) call.abort();
+    this.isOver = true;
+    for (const call of this.calls.keys()) call.abort();
     this.onClose(this);
   };
 
@@ -112,21 +116,25 @@ class OpenTurn implements TurnGateway {
   }
 
   cancel(id: CallId): void {
-    this.calls.get(id)?.abort();
+    for (const [call, known] of this.calls) if (known === id) call.abort();
   }
 
   async call(id: CallId, name: string, args: unknown, stop: AbortController): Promise<ToolAnswer> {
+    // The turn or the program may have ended while the request was still on its way.
+    if (this.isOver || stop.signal.aborted) return STOPPED;
     const release = this.held.start();
     const waits: (() => void)[] = [];
-    this.calls.set(id, stop);
+    this.calls.set(stop, id);
     const stopped = new Promise<ToolAnswer>((resolve) => {
-      stop.signal.addEventListener('abort', () => resolve({ text: 'The call was stopped.', isError: true }), { once: true });
+      stop.signal.addEventListener('abort', () => resolve(STOPPED), { once: true });
     });
     const answer = this.parts.call(name, args, {
       signal: stop.signal,
       ownerWaits: () => {
         const end = this.owner.start();
         waits.push(end);
+        // A call that is over does not wait for anybody.
+        if (stop.signal.aborted) end();
         return end;
       },
       wentOut: () => (this.isUsed = true),
@@ -136,7 +144,7 @@ class OpenTurn implements TurnGateway {
     } finally {
       for (const end of waits) end();
       release();
-      if (this.calls.get(id) === stop) this.calls.delete(id);
+      this.calls.delete(stop);
     }
   }
 }
