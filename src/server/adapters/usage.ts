@@ -9,6 +9,7 @@ import type { Logger } from '../logger.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
 import { PROVIDER_DISPLAY_NAMES } from '../orchestrator/prompts.js';
 import { ensureExternalSandboxDir, ensureIsolatedProviderDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import { agyCliEnv } from './antigravity.js';
 import { ensureIsolatedGrokHome } from './grok.js';
 import { buildScrubbedEnv, probeCliBinary, resolveBinaryOnPath, runNdjsonProcess } from './process-runner.js';
 import type { AdapterRegistryLike, ProcessLifecycleCallbacks } from './types.js';
@@ -145,7 +146,7 @@ function supportsAgyUsage(version: string | undefined): boolean {
 
 async function askAntigravity(deps: AskPlanDeps): Promise<UsageAnswer> {
   const { bin, models } = deps.config.providers.antigravity;
-  const env = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  const env = agyCliEnv();
   if (!supportsAgyUsage((await probeCliBinary(bin, { extraEnv: env })).version)) {
     return { note: 'Update the Antigravity command-line app on your Mac to version 1.5.22 or later to see its limits.' };
   }

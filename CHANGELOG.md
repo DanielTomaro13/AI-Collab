@@ -136,6 +136,8 @@ For programs that use the API
 ### Fixed
 
 Agents
+- **On headless Linux, Antigravity can use a login saved with `agy login --no-browser`.** When `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (or the older token file) exists, AI-Collab starts `agy` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so the doctor, the sign-in check and runs see the same login as an SSH shell. The token file is never read. macOS still uses the keychain. SSH variables stay out of the scrubbed environment.
+- **Claude Fast no longer fails because the fallback model matched the main model.** The default `CLAUDE_FALLBACK_MODEL` is `haiku`, and the Claude adapter leaves `--fallback-model` off when it would be the same as the model of the turn.
 - **On a Mac, Antigravity and Claude answer again, and project folders open.** The programs of all four agents now run on a Mac in the automatic tests whenever the code that starts them changes, without accounts.
 - Antigravity is told which files a project folder holds, because it can open files but not list them.
 - Errors of Claude and Grok say what happened and what to do. A refused Claude sign-in ends at once instead of after minutes.

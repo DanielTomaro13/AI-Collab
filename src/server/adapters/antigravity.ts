@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ERROR_CODES } from '../../shared/errors.js';
 import {
@@ -484,7 +485,44 @@ function withFileList(systemPrompt: string, access: TurnAccess | undefined): str
 }
 
 /** Versions before 1.6.2 take only the word `true`. An update could change what the limits do. */
-const AGY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+const AGY_UPDATE_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+
+/**
+ * File names `agy` writes after `agy login --no-browser` on a host without a keyring.
+ * Existence is enough: the contents are never read.
+ */
+const AGY_FILE_TOKEN_NAMES = ['antigravity-oauth-token-unified', 'antigravity-oauth-token'] as const;
+
+export interface AgyCliEnvOptions {
+  platform?: NodeJS.Platform;
+  homeDir?: string;
+}
+
+function agyHasFileToken(homeDir: string): boolean {
+  const dir = path.join(homeDir, '.gemini', 'antigravity-cli');
+  return AGY_FILE_TOKEN_NAMES.some((name) => {
+    try {
+      return fs.statSync(path.join(dir, name)).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Environment for every `agy` start. On Linux, `agy` reads a saved file token when
+ * `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is set. AI-Collab turns that official setting on
+ * when the token file exists, because the scrubbed environment has no SSH variables.
+ * On macOS the login stays in the keychain, so this extra setting is not added.
+ */
+export function agyCliEnv(opts: AgyCliEnvOptions = {}): Record<string, string> {
+  const env: Record<string, string> = { ...AGY_UPDATE_ENV };
+  const platform = opts.platform ?? process.platform;
+  if (platform !== 'linux') return env;
+  const homeDir = opts.homeDir ?? (process.env.HOME && process.env.HOME.length > 0 ? process.env.HOME : os.homedir());
+  if (agyHasFileToken(homeDir)) env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
+  return env;
+}
 
 export class AntigravityCliAdapter implements ProviderAdapter {
   readonly id = 'antigravity' as const;
@@ -514,7 +552,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
 
   async healthCheck(): Promise<ProviderHealth> {
     const bin = this.config.providers.antigravity.bin;
-    const extraEnv = { ...this.config.cliEnv.antigravity, ...AGY_ENV };
+    const extraEnv = { ...this.config.cliEnv.antigravity, ...agyCliEnv() };
     const probe = await probeCliBinary(bin, { extraEnv });
     const login = !probe.error && agyTellsLogin(probe.version) ? await this.login.ask(extraEnv) : 'unknown';
     return {
@@ -541,7 +579,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const known = this.takesSettings.get(key);
     if (known !== undefined) return known;
     const probe = await probeCliBinary(binary, {
-      extraEnv: { ...this.config.cliEnv.antigravity, ...AGY_ENV },
+      extraEnv: { ...this.config.cliEnv.antigravity, ...agyCliEnv() },
     });
     const answer = agyTakesSettings(probe.version);
     if (answer !== null) this.takesSettings.set(key, answer);
@@ -692,7 +730,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'antigravity',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: { ...this.config.cliEnv.antigravity, ...AGY_ENV },
+      extraEnv: { ...this.config.cliEnv.antigravity, ...agyCliEnv() },
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,
