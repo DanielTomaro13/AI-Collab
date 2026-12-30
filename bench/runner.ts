@@ -119,18 +119,28 @@ export interface RunOptions {
   onNotice?: (text: string) => void;
 }
 
-function withoutHomeDir(text: string): string {
+export function withoutHomeDir(text: string): string {
   return text.replaceAll(os.homedir(), '~');
 }
 
-const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = 3;
 
 /** The app paused the provider between the check and the run, so no model was asked. */
-function refusedUnasked(problem: Partial<ItemResult>, messages: readonly MessageRecord[]): boolean {
+export function refusedUnasked(errorCode: string | null | undefined, messages: readonly MessageRecord[]): boolean {
   return (
-    problem.errorCode === ERROR_CODES.PROVIDER_UNAVAILABLE &&
+    errorCode === ERROR_CODES.PROVIDER_UNAVAILABLE &&
     messages.every((m) => m.role === 'user' || m.errorCode === ERROR_CODES.PROVIDER_UNAVAILABLE)
   );
+}
+
+/** Leaves a provider out from now on when its messages say that it will not come back during this run. */
+export function noteProviders(messages: readonly MessageRecord[], availability: Availability, gate: ProviderGate): void {
+  for (const message of messages) {
+    if (message.agentId && message.errorCode && PROVIDER_DOWN_CODES.has(message.errorCode)) {
+      availability.set(message.agentId, `${message.errorCode} earlier in this benchmark`);
+    }
+    if (message.agentId && message.status === 'completed') gate.noteSuccess(message.agentId);
+  }
 }
 
 export async function runPlan(opts: RunOptions): Promise<ItemResult[]> {
@@ -208,14 +218,8 @@ export async function runPlan(opts: RunOptions): Promise<ItemResult[]> {
     } finally {
       leave();
     }
-    if (attempt < MAX_ATTEMPTS && problem && refusedUnasked(problem, conversation.messages)) return runItem(item, attempt + 1);
-
-    for (const message of conversation.messages) {
-      if (message.agentId && message.errorCode && PROVIDER_DOWN_CODES.has(message.errorCode)) {
-        availability.set(message.agentId, `${message.errorCode} earlier in this benchmark`);
-      }
-      if (message.agentId && message.status === 'completed') gate.noteSuccess(message.agentId);
-    }
+    if (attempt < MAX_ATTEMPTS && refusedUnasked(problem?.errorCode, conversation.messages)) return runItem(item, attempt + 1);
+    noteProviders(conversation.messages, availability, gate);
 
     const { messages, runs, usage } = conversation;
     const last = runs.at(-1);
