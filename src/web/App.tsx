@@ -1957,6 +1957,7 @@ export function App() {
     allowed: canViewApp,
     shown: librarySheet.open || modeSheetOpen || !activeThreadId,
     threadId: draftThreadId,
+    createdThreadId,
     stored: draftThreadId ? extras.library : NO_EXTRAS.library,
     onStored: (threadId, stored) => {
       if (activeThreadIdRef.current === threadId) setExtras((prev) => ({ ...prev, library: stored }));
@@ -2390,6 +2391,7 @@ export function App() {
     try {
       // What was just switched off must be off before the message is left with what is allowed now.
       if (savingChoicesRef.current && !(await savingChoicesRef.current)) return false;
+      if (!(await library.settled())) return false;
       const threadId = draftThreadId ?? (await openNewThread(null, typed)).id;
       if (!(await tellTeam(threadId))) {
         reloadThread();
@@ -2402,7 +2404,7 @@ export function App() {
       }
       const left = (await api.leaveForLater(threadId, { ...message, id: laterRef.current.id })).waiting;
       laterRef.current = { signature: '', id: '' };
-      library.sent();
+      library.sent(threadId);
       if (waitsFor === 'agents' && readDraft(threadId) === typed) {
         writeDraft(threadId, '');
         if (activeThreadIdRef.current === threadId) setDraft('');
@@ -2494,7 +2496,8 @@ export function App() {
     setDraft('');
     try {
       // What was just switched off must be off before the message goes out.
-      if (savingChoicesRef.current && !(await savingChoicesRef.current)) {
+      const isSaved = !savingChoicesRef.current || (await savingChoicesRef.current);
+      if (!isSaved || !(await library.settled())) {
         keepUnsentText(targetThreadId, text);
         return false;
       }
@@ -2570,7 +2573,7 @@ export function App() {
 
       sentRef.current = null;
       forgetSentText(sent);
-      library.sent();
+      library.sent(sent.threadId);
       // The parts of a workflow come by themselves, one after the other.
       if (!res) return true;
       // The first events of a new conversation can be over before it is open.
@@ -2587,8 +2590,8 @@ export function App() {
       return true;
     } catch (err) {
       if (sentRef.current?.started) {
+        library.sent(sentRef.current.threadId);
         sentRef.current = null;
-        library.sent();
         return true;
       }
       keepUnsentText(targetThreadId, text);
@@ -3095,17 +3098,23 @@ export function App() {
       <LibrarySheet
         sheet={librarySheet}
         library={library}
-        schedules={schedules.overview}
+        providers={providers}
+        usage={usage}
         onUse={startWith}
         onPutInBox={(text) => {
           librarySheet.close();
           keepUnsentText(draftThreadId, text);
           setFocusCount((n) => n + 1);
         }}
+        onNewSchedule={() => {
+          librarySheet.close();
+          setEditedSchedule({});
+        }}
         onTeams={() => {
           librarySheet.close();
           teamsSheet.show();
         }}
+        onToast={pushToast}
         connections={connections}
       />
 
@@ -3340,6 +3349,7 @@ export function App() {
               />
             )}
             <ChosenLine
+              entries={library.entries}
               chosen={library.chosen}
               cast={library.chosen.workflow && castNow(library.chosen.workflow, providers, usage).cast}
               has={isOn}

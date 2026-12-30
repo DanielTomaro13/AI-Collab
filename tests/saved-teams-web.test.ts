@@ -157,7 +157,7 @@ describe('making a team from what is chosen', () => {
     ];
     for (const available of some) {
       const ideas = teamIdeas(available);
-      expect(ideas).toHaveLength(3);
+      expect(ideas.map(({ name }) => name)).toEqual(['For and against', 'Report with sources']);
       for (const idea of ideas) {
         expect(TeamSettingsSchema.parse(idea)).toEqual(idea);
         expect(idea.agents.every((id) => available.includes(id))).toBe(true);

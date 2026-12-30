@@ -9,7 +9,7 @@ import {
   type SchedulesOverview,
   type ScheduleView,
 } from '../../shared/schedules.js';
-import type { ThreadRecord } from '../../shared/types.js';
+import type { ProviderId, ThreadRecord } from '../../shared/types.js';
 import type { WorkflowState } from '../../shared/workflows.js';
 import { readChosenTexts, writeChosenTexts } from '../db/chosen-texts.js';
 import { newestText } from '../orchestrator/earlier-results.js';
@@ -394,7 +394,13 @@ export class Scheduler implements Schedules {
     else if (state === 'stopped') this.endLine(line, { state: 'failed', why: 'stopped', about: null });
     else if (why && COMES_LATER.includes(why)) this.again(line, why);
     else if (why === 'cut_off' && this.watch.wasUpdated) this.again(line, 'updating');
+    else if (why === 'cut_off' && this.tookTooLong(line)) this.again(line, why);
     else await this.failOrOffline(line, why ?? 'agent_failed');
+  }
+
+  /** The app was gone for so long that the workflow could not go on. Then it was not cut off twice. */
+  private tookTooLong({ startedAt }: Line): boolean {
+    return this.deps.clock.now() > (startedAt ?? 0) + SCHEDULE_LIMITS.runMinutes * MINUTE;
   }
 
   private result(line: Line): void {
@@ -436,7 +442,7 @@ export class Scheduler implements Schedules {
       else if (!workflow) this.again(line, 'cut_off');
       else {
         const asked = workflow.steps.flatMap(({ seats }) => seats).filter(({ runId }) => runId).length;
-        queueMicrotask(() => this.ended(workflow.id, workflow.state, codeOf(workflow.problem), asked));
+        queueMicrotask(() => this.ended(workflow.id, workflow.state, workflow.problem?.code ?? null, asked));
       }
     }
   }
@@ -452,13 +458,15 @@ export class Scheduler implements Schedules {
   }
 
   private async failOrOffline(line: Line, why: LibraryCode): Promise<void> {
-    const agent = this.lastAgentOf(line);
+    const agent = this.agentOf(line);
     if (why === 'agent_failed' && agent && (await this.gate.lostConnection(agent))) this.again(line, 'offline');
     else this.fail(line, why, agent ? { agent } : null);
   }
 
-  private lastAgentOf({ threadId, workflowRunId }: Line) {
+  /** Whom the end of a workflow is about. */
+  private agentOf({ threadId, workflowRunId }: Line): ProviderId | undefined {
     const workflow = threadId ? this.deps.runner.view(threadId).find(({ id }) => id === workflowRunId) : undefined;
+    if (workflow?.problem?.agent) return workflow.problem.agent;
     return workflow?.steps.flatMap(({ seats }) => seats).findLast(({ runId }) => runId)?.agent;
   }
 
@@ -519,6 +527,3 @@ export class Scheduler implements Schedules {
     this.deps.logger.warn('schedule_problem', { error: err instanceof Error ? err.message : String(err) });
   };
 }
-
-/** What stands in a workflow that ended while nobody listened. */
-const codeOf = (problem: string | null): LibraryCode | null => (problem as LibraryCode | null) ?? null;

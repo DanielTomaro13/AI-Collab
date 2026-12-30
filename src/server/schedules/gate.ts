@@ -10,8 +10,7 @@ import {
   type ScheduledTask,
 } from '../../shared/schedules.js';
 import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
-import { HIGH_USAGE } from '../../shared/usage.js';
-import { orderAgents } from '../../shared/workflows.js';
+import { isNearlyUsedUp, orderAgents } from '../../shared/workflows.js';
 import { projectPathProblem, snapshotRunAccess } from '../access.js';
 import { currentWindows } from '../adapters/usage-readings.js';
 import { UsageService } from '../adapters/usage.js';
@@ -135,8 +134,8 @@ export class StartGate {
 
   /** An unknown or an old reading of a limit does not stop anybody. */
   private isHighlyUsed(agent: ProviderId): boolean {
-    const windows = currentWindows(this.deps.repo.listUsageWindows(agent), this.deps.clock.now());
-    return windows.some(({ utilization }) => utilization !== null && utilization >= HIGH_USAGE);
+    const now = this.deps.clock.now();
+    return isNearlyUsedUp(currentWindows(this.deps.repo.listUsageWindows(agent), now), now);
   }
 
   private async whoCan(agents: readonly ProviderId[], anyway: boolean): Promise<Hold | { ready: ProviderId[] }> {

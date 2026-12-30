@@ -9,6 +9,7 @@ import type { Logger } from '../logger.js';
 import type { OrchestrationEngine } from '../orchestrator/engine.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
 import type { WebPushService } from '../push/web-push.js';
+import { Runner } from './runner.js';
 import type { WorkflowRunner } from './types.js';
 
 export type { WorkflowRunner } from './types.js';
@@ -42,6 +43,4 @@ export const NO_WORKFLOWS: WorkflowRunner = {
   stop: () => {},
 };
 
-export function createWorkflowRunner(_deps: WorkflowDeps): WorkflowRunner {
-  return { ...NO_WORKFLOWS };
-}
+export const createWorkflowRunner = (deps: WorkflowDeps): WorkflowRunner => new Runner(deps);
