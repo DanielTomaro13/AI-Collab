@@ -341,7 +341,8 @@ class AiDesk {
     for await (const step of (this.o.tryOut ?? tryOut)(link, { contextBudgetTokens: config.contextBudgetTokens }, signal)) {
       if (step.costUsd) this.repo.addSpend(step.costUsd);
       if (step.step === 'loading') live.words = 'The model is being loaded. This can take some minutes.';
-      if (step.step === 'reading') live.words = 'It reads the question and answers. A slow computer needs some minutes for that.';
+      if (step.step === 'reading') live.words = 'It reads the question. A slow computer needs some minutes for that.';
+      if (step.step === 'writing') live.words = 'It answers. When it has finished, it is ready to use.';
       if (step.step === 'failed') throw new PageError(step.words ?? 'It did not answer.');
       if (step.step === 'answered') return step.speed ?? null;
     }

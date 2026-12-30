@@ -209,9 +209,13 @@ describe('a test that fails', () => {
     expect(only().isOn).toBe(true);
   });
 
-  it('can be stopped', async () => {
+  it('says what goes on meanwhile, and can be stopped', async () => {
+    let goOn = (): void => {};
     answers = async function* (_, signal): AsyncGenerator<TryStep> {
-      yield { step: 'loading' };
+      for (const step of ['loading', 'reading', 'writing'] as const) {
+        yield { step };
+        if (step !== 'writing') await new Promise<void>((resolve) => { goOn = resolve; });
+      }
       await new Promise((resolve) => signal.addEventListener('abort', resolve));
       yield { step: 'failed', words: 'Never seen.' };
     };
@@ -221,7 +225,10 @@ describe('a test that fails', () => {
     const headers = { origin, 'content-type': 'application/x-www-form-urlencoded' };
     const { headers: { location } } = await send(`${mac.page.url}ais/a/${ai.id}/test`, { method: 'POST', headers });
     expect(location).toContain('/ais/wait/');
-    expect((await send(origin + location!)).body).toContain('The model is being loaded. This can take some minutes.');
+    for (const words of ['The model is being loaded. This can take some minutes.', 'It reads the question. A slow computer needs some minutes for that.', 'It answers. When it has finished, it is ready to use.']) {
+      await expect.poll(async () => (await send(origin + location!)).body).toContain(words);
+      goOn();
+    }
     await send(`${origin}${location}/stop`, { method: 'POST', headers });
     await mac.visitor.open(origin + location!);
     expect(mac.visitor.note).not.toContain('Never seen.');

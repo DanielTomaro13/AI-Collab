@@ -562,7 +562,7 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 | "It needs a key.", "… did not accept the key." | Copy it once more, without a space at its end. For Qwen: a key works only in its own region, so take the address that Alibaba shows beside the key. |
 | "There is no credit left at …" | Many companies want you to buy credit before the first answer. |
 | "This model reads too little at once for this app…" | Take another model, or give it more room in LM Studio (**Context Length**) or with `-c` in llama.cpp, and load it again. |
-| The page says for minutes "It reads the question and answers…" | A large model on a small computer. Wait, or press **Stop** and take a smaller one. |
+| The page says for minutes "It reads the question…" | A large model on a small computer. Wait, or press **Stop** and take a smaller one. |
 | "It answers, but it has too little room…" | As above: give the model more room in that program, and test it again. |
 
 ### It does not answer in the app

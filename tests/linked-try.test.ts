@@ -37,7 +37,7 @@ async function test(to: Link, signal = new AbortController().signal, on?: (step:
 describe('the test of a new AI', () => {
   it('tells each step and how fast an own computer is, from a text of about 500 tokens', async () => {
     const steps = await test(link('ollama'));
-    expect(steps.map(({ step }) => step)).toEqual(['loading', 'reading', 'answered']);
+    expect(steps.map(({ step }) => step)).toEqual(['loading', 'reading', 'writing', 'answered']);
     // By the clock of the server: everything in one second.
     const [asked] = server.questions();
     expect(steps.at(-1)).toMatchObject({ costUsd: 0, speed: { reads: Math.ceil(asked!.question.length / 4), writes: 2 } });
@@ -58,7 +58,9 @@ describe('the test of a new AI', () => {
     const steps = await test(link('company'));
     expect(steps.map(({ step, costUsd }) => [step, costUsd === undefined])).toEqual([
       ['reading', true],
+      ['writing', true],
       ['reading', true],
+      ['writing', true],
       ['answered', false],
     ]);
     expect(steps.at(-1)!.costUsd).toBeGreaterThan(0);
