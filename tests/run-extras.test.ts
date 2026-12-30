@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { TurnText } from '../src/shared/library.js';
 import type { RunExtras } from '../src/shared/run-extras.js';
-import type { ProviderId } from '../src/shared/types.js';
+import { describeLeftOut } from '../src/shared/readiness.js';
+import type { ProviderId, RouteDecision } from '../src/shared/types.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { writeChosenTexts } from '../src/server/db/chosen-texts.js';
 import { AGENTS, bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
@@ -451,6 +452,83 @@ describe('a run that must not cost money', () => {
       await t.retry(t.server.repo.listMessagesByRun(run.id).filter((m) => m.role === 'assistant').at(-1)!.id);
       expect(seen.splice(0)).toEqual([true]);
     }
+  });
+
+  const PICTURE = { id: 'p', messageId: 'm', filename: 'a.png', mimeType: 'image/png', sizeBytes: 1, storagePath: '/none/a.png', createdAt: 0 };
+  const free = { neverPaid: true };
+
+  /** Claude answers over its API here, and the others have a key for theirs. */
+  async function withPaid(env: Record<string, string> = {}) {
+    const t = await bootEngine({ env });
+    Object.defineProperty(t.server.adapters.getAdapter('claude'), 'transport', { value: 'api' });
+    t.server.config.providers.claude.apiKey = 'key';
+    t.server.adapters.hasApiFallback = () => true;
+    return t;
+  }
+
+  it('is given by Auto to somebody who costs nothing, and so is the question who should answer', async () => {
+    const t = await withPaid({ ROUTER_LLM_ENABLED: 'true' });
+    const asked: Array<[ProviderId, boolean | undefined]> = [];
+    const streamTurn = t.server.adapters.streamTurn.bind(t.server.adapters);
+    t.server.adapters.streamTurn = (opts) => (asked.push([opts.request.provider, opts.neverPaid]), streamTurn(opts));
+    const auto = { mode: undefined, selectedAgents: undefined, routing: 'auto' } as const;
+    for (const content of ["Let's work together on my wedding, seating and so on", 'Fix this TypeScript function']) {
+      const run = await t.start(t.thread().id, 'parallel', { ...auto, content, extras: free });
+      expect((await t.finish(run.id)).status).toBe('completed');
+    }
+    await t.server.engine.waitForIdle();
+    expect(t.of('service').length).toBeGreaterThan(0);
+    expect(asked.filter(([agent, neverPaid]) => agent === 'claude' || neverPaid !== true)).toEqual([]);
+  });
+
+  it('says who was left out for that, and is refused when nobody else was asked', async () => {
+    const t = await withPaid();
+    const run = await t.start(t.thread().id, 'parallel', { selectedAgents: ['claude', 'grok'], extras: free });
+    expect(run.selectedAgents).toEqual(['grok']);
+    const { leftOut } = run.configSnapshot.routing as RouteDecision;
+    expect(describeLeftOut(leftOut!, ['grok'], 'parallel')).toBe('Claude uses the paid API here, so Grok answers alone.');
+    await t.finish(run.id);
+    await expect(t.start(t.thread().id, 'parallel', { selectedAgents: ['claude'], extras: free })).rejects.toMatchObject({
+      status: 422,
+      message: 'Claude uses the paid API here.',
+    });
+    expect(t.calls.map(({ agent }) => agent)).toEqual(['grok']);
+  });
+
+  it('does not send pictures to a paid API', async () => {
+    const t = await withPaid();
+    for (const id of [...AGENTS, 'codex' as const]) t.server.adapters.getAdapter(id).capabilities.supportsImages = false;
+    const pictures = { attachments: [PICTURE], extras: free };
+    await expect(t.start(t.thread().id, 'parallel', { selectedAgents: ['grok'], ...pictures })).rejects.toMatchObject({ status: 422 });
+    const relayConfig = [{ agentId: 'grok' as const, role: 'Draft' }];
+    t.server.adapters.getAdapter('codex').capabilities.supportsImages = true;
+    await expect(
+      t.start(t.thread().id, 'relay', { selectedAgents: ['codex', 'grok'], relayConfig, ...pictures }),
+    ).rejects.toMatchObject({ status: 422, message: 'Grok starts but cannot look at pictures. Let another agent start.' });
+    expect(t.calls).toEqual([]);
+  });
+
+  it('takes nobody in later who would cost money', async () => {
+    const t = await withPaid();
+    const run = await t.start(t.thread().id, 'parallel', { selectedAgents: ['grok'], extras: free });
+    await t.finish(run.id);
+    const added = await t.api<{ error: { message: string } }>(`/api/runs/${run.id}/add-agent`, 'POST', { agentId: 'claude' });
+    expect([added.status, added.body.error.message]).toEqual([422, 'Claude uses the paid API here.']);
+    expect(t.server.repo.getRun(run.id)!.status).toBe('completed');
+
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    t.h.script = ({ phase }) => (phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', { ...teamPlan(), subtasks: teamPlan().subtasks.slice(1) }) : undefined);
+    t.h.before = ({ phase }) => (phase === 'subtask' ? held : undefined);
+    const team = await t.start(t.thread({ planCheck: 'never' }).id, 'collaborate', { selectedAgents: ['antigravity', 'grok'], extras: free });
+    await t.waitFor(() => t.of('subtask').length > 0, 'a part');
+    const [part] = t.server.repo.listWorkItemsByRun(team.id);
+    await expect(t.server.engine.assignWorkItem(team.id, part!.id, 'claude')).rejects.toMatchObject({
+      message: 'Claude uses the paid API here.',
+    });
+    go();
+    await t.finish(team.id);
+    expect(t.calls.filter(({ agent }) => agent === 'claude')).toEqual([]);
   });
 });
 

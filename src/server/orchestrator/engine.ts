@@ -46,7 +46,7 @@ import {
   type TokenUsage,
   type WorkItemRecord,
 } from '../../shared/types.js';
-import { describeFirstBack, whyNotReady } from '../../shared/readiness.js';
+import { describeFirstBack, describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
 import { nameAgents } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
@@ -971,14 +971,15 @@ export class OrchestrationEngine {
     const pictures = picturesAmong(attachments);
     const wantsRelay = routingPolicy === 'manual' && (opts.mode ?? thread.defaultMode) === 'relay';
     if (wantsRelay && pictures && !parsedMentions.mentionedAgents) {
-      this.assertStarterSeesPictures(opts.relayConfig?.[0] ?? thread.relayConfig[0]);
+      this.assertStarterSeesPictures(opts.relayConfig?.[0] ?? thread.relayConfig[0], extras?.neverPaid);
     }
 
     const routeDecision = await routePrompt(
       {
         config: this.config,
         repo: this.repo,
-        adapters: opts.noAutoApi || extras?.neverPaid ? withoutAutoApi(this.adapters) : this.adapters,
+        adapters: opts.noAutoApi ? withoutAutoApi(this.adapters) : this.adapters,
+        neverPaid: extras?.neverPaid,
       },
       {
         prompt: opts.fixedAgents ? routingPrompt.replaceAll('@', '') : routingPrompt,
@@ -1029,7 +1030,7 @@ export class OrchestrationEngine {
         routeDecision.leftOut,
       ));
       selectedAgents = dedupeProviders(relayConfig.map((step) => step.agentId));
-      if (pictures) this.assertStarterSeesPictures(relayConfig[0]);
+      if (pictures) this.assertStarterSeesPictures(relayConfig[0], extras?.neverPaid);
     }
 
     // A relay keeps its steps, so an agent that was left out may take part after all.
@@ -4271,12 +4272,13 @@ export class OrchestrationEngine {
       throw unavailable(`${name} is not available right now.`, usable.code);
     }
     const hasImages = Boolean(handle.attachments?.length);
-    if (hasImages && !providerCanReceiveImages(health, this.adapters)) {
+    const run = this.repo.getRun(handle.runId)!;
+    const neverPaid = readExtras(run)?.neverPaid;
+    if (hasImages && !providerCanReceiveImages(health, this.adapters, neverPaid)) {
       throw unavailable(`${name} cannot look at the images in your message.`);
     }
-    if (readExtras(this.repo.getRun(handle.runId))?.neverPaid) return;
-    this.assertDailyBudget([agent], hasImages);
-    this.assertRunBudget(handle, agent, hasImages);
+    this.assertBudgetFor(run, [agent]);
+    if (!neverPaid) this.assertRunBudget(handle, agent, hasImages);
   }
 
   /** The limit that also ends a turn before it starts, so that a part is not handed over for nothing. */
@@ -8131,9 +8133,10 @@ export class OrchestrationEngine {
   }
 
   /** Only the first step of a relay gets the pictures; the others get what was written before them. */
-  private assertStarterSeesPictures(starter: RelayStepConfig | undefined): void {
+  private assertStarterSeesPictures(starter: RelayStepConfig | undefined, neverPaid = false): void {
     const id = starter?.agentId;
-    if (!id || this.adapters.getCapabilities(id).supportsImages || this.adapters.hasApiFallback(id)) return;
+    if (!id || this.adapters.getCapabilities(id).supportsImages) return;
+    if (!neverPaid && this.adapters.hasApiFallback(id)) return;
     throw new AppError({
       code: ERROR_CODES.PROVIDER_UNAVAILABLE,
       message: `${PROVIDER_DISPLAY_NAMES[id]} starts but cannot look at pictures. Let another agent start.`,
@@ -8143,11 +8146,18 @@ export class OrchestrationEngine {
     });
   }
 
-  /** The same for a run that is there already. */
+  /** The same for a run that is there already. One that must not cost money cannot be given to a paid API. */
   private assertBudgetFor(run: RunRecord, agents: readonly ProviderId[], forced = false): void {
     if (forced || !readExtras(run)?.neverPaid) {
-      this.assertDailyBudget(agents, this.attachmentsOf(run) !== undefined, forced);
+      return this.assertDailyBudget(agents, this.attachmentsOf(run) !== undefined, forced);
     }
+    if (agents.some((id) => this.adapters.getConfiguredTransport(id) !== 'api')) return;
+    throw new AppError({
+      code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+      message: agents.map((agent) => `${describeNotReady({ agent, why: 'paid' })}.`).join(' '),
+      status: 422,
+      retryable: false,
+    });
   }
 
   /** Paid API use only: the daily limit never stops work that stays on subscriptions. */

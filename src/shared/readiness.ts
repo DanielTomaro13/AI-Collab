@@ -39,6 +39,8 @@ export function describeNotReady({ agent, why, untilMs }: LeftOut, now = Date.no
       return `${name} does not start on your Mac`;
     case 'pictures':
       return `${name} cannot look at pictures`;
+    case 'paid':
+      return `${name} uses the paid API here`;
   }
 }
 

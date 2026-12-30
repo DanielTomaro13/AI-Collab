@@ -387,7 +387,7 @@ export const RouteDecisionTeamPlanItemSchema = z.object({
 });
 export type RouteDecisionTeamPlanItem = z.infer<typeof RouteDecisionTeamPlanItemSchema>;
 
-export const NOT_READY_REASONS = ['limit', 'login', 'rest', 'missing', 'broken', 'pictures'] as const;
+export const NOT_READY_REASONS = ['limit', 'login', 'rest', 'missing', 'broken', 'pictures', 'paid'] as const;
 
 /** An agent that was asked for or chosen but does not answer, and why. */
 export const LeftOutSchema = z.object({
