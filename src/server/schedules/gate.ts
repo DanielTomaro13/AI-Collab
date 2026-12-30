@@ -139,8 +139,9 @@ export class StartGate {
 
   /** Whether a run that nobody answered ended because of the connection. */
   async lostConnection(agent: ProviderId): Promise<boolean> {
-    if (!this.usesInternet(agent)) return false;
-    return this.world.isOffline() || !(await this.world.canFind(isBuiltIn(agent) ? HOST_OF[agent] : 'example.invalid'));
+    // Of the linked ones only own computers do tasks, and they are reached without the internet.
+    if (!isBuiltIn(agent) || !this.usesInternet(agent)) return false;
+    return this.world.isOffline() || !(await this.world.canFind(HOST_OF[agent]));
   }
 
   private onPlan({ who }: ScheduledTask): ProviderId[] {
