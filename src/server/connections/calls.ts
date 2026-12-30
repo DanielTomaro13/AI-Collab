@@ -200,7 +200,9 @@ export class TurnCalls {
     // The owner said yes to this tool together with everything that the scheduled task reads.
     if (unattended && ceiling?.includes(`${row.connectionId}:${toolKey(tool)}`)) return null;
     const isFromElsewhere = (call: CallRow): boolean => call.connectionId !== row.connectionId && mayHaveAnswered(call);
-    return runs.ofQuestion(row.runId).some((run) => store.callsIn(run).some(isFromElsewhere) || runs.hasProjectText(run)) ? 'mixed' : null;
+    // What came from another computer or company counts like what another connection brought.
+    const isMixed = (run: string): boolean => store.callsIn(run).some(isFromElsewhere) || runs.hasProjectText(run) || runs.linkedWriters(run).length > 0;
+    return runs.ofQuestion(row.runId).some(isMixed) ? 'mixed' : null;
   }
 
   /** Whether asking makes sense: nobody is there, does not answer, or has a pile of questions already. */

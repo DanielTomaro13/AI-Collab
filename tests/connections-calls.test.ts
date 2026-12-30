@@ -209,6 +209,19 @@ describe('when the owner is asked', () => {
     use(FREE);
     await (isAsked ? asked('notes_search', { query: 'a' }, 'mixed') : goesOut('notes_search', { query: 'a' }));
   });
+
+  it.each([
+    ['a linked AI has written', 'own:study00001', 'The next step is this.', 'run-1', true],
+    ['a linked AI has written in an earlier part of a workflow', 'own:study00001', 'The next step is this.', 'run-0', true],
+    ['a linked AI has not written a word yet', 'own:study00001', '', 'run-1', false],
+    ['one of the four has written', 'grok', 'The next step is this.', 'run-1', false],
+  ])('mixed: after %s', async (_what, agent, text, run, isAsked) => {
+    startedWith('Hello');
+    if (run !== 'run-1') w.db.run(`INSERT INTO runs (id, thread_id, trigger_msg_id, mode, quality, selected_agents, status, started_at) VALUES (?, ?, 'question', 'parallel', 'fast', '[]', 'completed', 0)`, run, thread);
+    w.db.run(`INSERT INTO messages (id, thread_id, run_id, role, agent_id, kind, content, created_at, updated_at) VALUES ('other', ?, ?, 'assistant', ?, 'reply', ?, 1, 1)`, thread, run, agent, text);
+    use(FREE);
+    await (isAsked ? asked('notes_search', { query: 'a' }, 'mixed') : goesOut('notes_search', { query: 'a' }));
+  });
 });
 
 describe('a question', () => {

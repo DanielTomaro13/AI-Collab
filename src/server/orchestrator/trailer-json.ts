@@ -474,7 +474,7 @@ export type AgentAliases = ReadonlyMap<string, ProviderId>;
 export const aliasesOf = (participants: Iterable<ProviderId>): AgentAliases =>
   new Map(
     linkedOnes(participants).flatMap((id) =>
-      [agentName(id), promptName(id), id].map((name): [string, ProviderId] => [name.toLowerCase(), id]),
+      [agentName(id), promptName(id)].map((name): [string, ProviderId] => [name.toLowerCase(), id]),
     ),
   );
 

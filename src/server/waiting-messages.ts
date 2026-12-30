@@ -24,6 +24,7 @@ import { RunConflictError, type Repository } from './db/repo.js';
 import { applySecretGuardToStoredText } from './hooks/secret-guard.js';
 import { textsForMessage } from './library/choose.js';
 import type { Library } from './library/types.js';
+import { assertLinked } from './linked/check.js';
 import type { Logger } from './logger.js';
 import { fileTextLimit } from './orchestrator/attached-files.js';
 import type { OrchestrationEngine } from './orchestrator/engine.js';
@@ -174,6 +175,8 @@ export class WaitingMessages {
       { ...left, team: left.routing === 'auto' ? null : thread.team },
       config.secretGuardMode,
     );
+    // A team goes on without those that are gone.
+    if (!message.team) assertLinked(this.deps.adapters, this.askedBy(message) ?? [], 'Nobody was asked.');
     const texts = textsForMessage(this.deps.library, readChosenTexts(repo.db, threadId), left.skills ?? []);
     if (texts.length > 0) message.texts = texts;
     message.content = applySecretGuardToStoredText(message.content, config.secretGuardMode).text;

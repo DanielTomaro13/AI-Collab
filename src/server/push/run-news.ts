@@ -1,6 +1,6 @@
 import { ERROR_CODES } from '../../shared/errors.js';
 import { describeNotReady } from '../../shared/readiness.js';
-import type { LeftOut, RunMode } from '../../shared/types.js';
+import { isBuiltIn, type LeftOut, type RunMode } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import type { OnRunCompleteContext } from '../hooks/registry.js';
 
@@ -21,9 +21,16 @@ const NOT_READY_CODES: Partial<Record<string, LeftOut['why']>> = {
   [ERROR_CODES.CIRCUIT_OPEN]: 'rest',
 };
 
+/** A linked AI has a key instead of a login, and its computer can be asleep. */
+const LINKED_CODES: typeof NOT_READY_CODES = {
+  ...NOT_READY_CODES,
+  [ERROR_CODES.API_AUTH_INVALID]: 'login',
+  [ERROR_CODES.AI_AWAY]: 'away',
+};
+
 /** Why one agent stopped, when the owner can do something about it or knows how long to wait. */
 function whatStopped({ failedAgent, errorCode, untilMs }: OnRunCompleteContext): string | null {
-  const why = NOT_READY_CODES[errorCode ?? ''];
+  const why = (failedAgent && !isBuiltIn(failedAgent) ? LINKED_CODES : NOT_READY_CODES)[errorCode ?? ''];
   return failedAgent && why ? describeNotReady({ agent: failedAgent, why, untilMs }) : null;
 }
 

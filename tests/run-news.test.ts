@@ -4,8 +4,9 @@ import type { OnRunCompleteContext } from '../src/server/hooks/registry.js';
 import { describeRunNews, newsLifetimeSeconds } from '../src/server/push/run-news.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type { ProviderId, RunMode } from '../src/shared/types.js';
-import { formatMoment } from '../src/shared/wording.js';
+import { formatMoment, setLinkedNames } from '../src/shared/wording.js';
 import { AGENTS, bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
+import { STUDY, linkedAi } from './linked-harness.js';
 
 /** What the lock screen says when agents finish, fail or need the owner. */
 
@@ -37,6 +38,18 @@ describe('the line on the lock screen', () => {
     ['a limit', { mode: 'parallel', status: 'failed', failedAgent: 'grok', errorCode: 'CLI_SUBSCRIPTION_CAP', untilMs: UNTIL }, `Grok is at its limit until ${formatMoment(UNTIL)}`],
   ])('fits %s', (_what, patch, text) => {
     expect(describeRunNews(ended(patch))).toBe(text);
+  });
+
+  it.each<[string, Partial<OnRunCompleteContext>, string]>([
+    ['an answer', { selectedAgents: ['own:study00001'] }, 'Study has answered'],
+    ['a computer that sleeps', { status: 'failed', errorCode: 'AI_AWAY' }, 'Study does not answer right now'],
+    ['a key', { status: 'failed', errorCode: 'API_AUTH_INVALID' }, 'Study needs a new key'],
+    ['no credit', { status: 'failed', errorCode: 'API_QUOTA_EXCEEDED' }, 'Study has no credit left'],
+    ['a relay', { mode: 'relay', status: 'paused_on_error', errorCode: 'AI_AWAY' }, 'Study does not answer right now. Choose how to go on.'],
+    ['a key of one of the four', { status: 'failed', failedAgent: 'claude', errorCode: 'API_AUTH_INVALID' }, 'It did not work. Open the app to try again.'],
+  ])('names a linked AI and what to do about it: %s', (_what, patch, text) => {
+    setLinkedNames([linkedAi(STUDY)]);
+    expect(describeRunNews(ended({ mode: 'parallel', failedAgent: 'own:study00001', ...patch }))).toBe(text);
   });
 
   it('adds how many files wait, but not to a failure or a plan', () => {

@@ -9,7 +9,8 @@ import { ConnectionStore } from '../connections/store.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
 import { assertLinked } from '../linked/check.js';
-import { canDoTasks, linkedIn, whereOf, type Hold, type StartGate } from './gate.js';
+import { worksAlone } from '../workflows/linked-steps.js';
+import { linkedIn, whereOf, type Hold, type StartGate } from './gate.js';
 import type { ScheduleDeps } from './index.js';
 import { newLine, type Line, type ScheduleStore, type StoredTask } from './store.js';
 import type { AskingDevice, DoNow, SaveSchedule, WishChange } from './types.js';
@@ -338,7 +339,7 @@ export class OwnerActs {
   private assertDoTasks(ids: readonly LinkedId[]): void {
     const { adapters } = this.deps;
     assertLinked(adapters, ids);
-    const cannot = ids.map((id) => adapters.linkedOf(id)!).filter((ai) => !canDoTasks(ai));
+    const cannot = ids.map((id) => adapters.linkedOf(id)!).filter((ai) => !worksAlone(ai));
     const companies = cannot.filter(({ place }) => place === 'company').map(({ id }) => id);
     if (companies.length > 0) {
       throw refuse(`${nameAgents(companies)} may cost money, so ${companies.length === 1 ? 'it' : 'they'} cannot do scheduled tasks.`);

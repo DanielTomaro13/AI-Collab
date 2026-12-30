@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ERROR_CODES } from '../../shared/errors.js';
+import { linkedOnes } from '../../shared/linked.js';
 import {
   isBuiltIn,
   type AdapterTurnRequest,
   type AgentMap,
   type BuiltInId,
+  type LinkedId,
   type ProviderHealth,
   type ProviderId,
   type TransportMode,
@@ -315,15 +317,22 @@ export class UsageService {
       });
       await this.refreshing;
     }
-    const totals = this.deps.repo.getProviderTotals(this.now() - WEEK_MS);
+    const since = this.now() - WEEK_MS;
+    const totals = this.deps.repo.getProviderTotals(since);
     const totalsOf = (provider: ProviderId) => totals[provider] ?? { messages: 0, inputTokens: 0, outputTokens: 0 };
-    const linked = this.deps.adapters.ids().filter((id) => !isBuiltIn(id));
+    const linked = linkedOnes(this.deps.adapters.ids());
     return {
       providers: providers.map((provider) => ({ ...this.describe(provider), last7Days: totalsOf(provider) })),
       ...(linked.length > 0
-        ? { linked: linked.map((provider) => ({ provider, windows: [], last7Days: totalsOf(provider), canRefresh: false })) }
+        ? { linked: linked.map((id) => ({ ...this.describe(id), last7Days: { ...totalsOf(id), costUsd: this.spentOn(id, since) } })) }
         : {}),
     };
+  }
+
+  /** What a linked AI has cost in dollars. Answers that were stopped or broke off cost money as well. */
+  private spentOn(id: LinkedId, since: number): number {
+    const sql = `SELECT SUM(estimated_cost_usd) AS usd FROM messages WHERE role = 'assistant' AND agent_id = ? AND created_at >= ?`;
+    return this.deps.repo.db.get<{ usd: number | null }>(sql, id, since)?.usd ?? 0;
   }
 
   private describe(provider: ProviderId): Omit<ProviderUsage, 'last7Days'> {
@@ -342,6 +351,7 @@ export class UsageService {
 
   private whyEmpty(provider: ProviderId, canRefresh: boolean): string {
     const name = agentName(provider);
+    if (!isBuiltIn(provider)) return `${name} has no limits to show.`;
     if (this.deps.adapters.costsMoney(provider)) {
       return `${name} runs on a paid API key here, so there is no plan limit to show.`;
     }
