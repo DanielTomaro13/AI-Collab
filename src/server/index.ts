@@ -53,6 +53,8 @@ export interface StartServerOptions {
   configOptions?: LoadConfigOptions;
   /** Optional custom public static directory (defaults to `dist/public`). */
   publicDir?: string;
+  /** What comes with the app for the library (defaults to `library/` beside `src/`). */
+  libraryDir?: string;
   /** Optional adapter overrides for testing. */
   primaryAdapterOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
   /** Optional mock fault options when using mock transport. */
@@ -307,7 +309,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     });
     engineOf = engine;
 
-    const library = createLibrary({ config, repo, logger });
+    const library = createLibrary({ config, repo, logger, libraryDir: overrides.libraryDir });
     const parts = { config, repo, adapters, engine, eventBus, hooks, library, push: pushService, clock, logger };
     const workflows = createWorkflowRunner(parts);
     const schedules = createSchedules({ ...parts, runner: workflows });
