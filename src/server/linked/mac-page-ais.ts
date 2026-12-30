@@ -284,7 +284,15 @@ class AiDesk {
     const isCompany = permit.place === 'company';
     if (isCompany ? known.context !== undefined || says('most') : known.isHome ? known.key !== 'ollama' : says('now')) return [];
     const most = known.speaks === 'ollama' ? Math.max(LEAST_CONTEXT, ...(list?.models ?? []).map((model) => model.most ?? Infinity)) : Infinity;
-    return (isCompany ? ROOMS_OF_COMPANIES : ROOMS_AT_HOME).filter((tokens) => tokens <= most).map((tokens) => this.room(tokens, permit.place));
+    const rooms = (isCompany ? ROOMS_OF_COMPANIES : ROOMS_AT_HOME).filter((tokens) => tokens <= most).map((tokens) => this.room(tokens, permit.place));
+    // The app sends only so much at once, whatever the model could take. Two that are the same there are one choice.
+    return rooms.filter(({ pages }, n) => pages !== rooms[n - 1]?.pages);
+  }
+
+  /** The one of these that stands for so many tokens. */
+  tokensAmong(rooms: readonly Room[], tokens: number, place: Permit['place']): number {
+    const { pages } = this.room(tokens, place);
+    return rooms.find((room) => room.tokens <= tokens && room.pages === pages)?.tokens ?? tokens;
   }
 
   /** With what is about to change. */
@@ -294,7 +302,7 @@ class AiDesk {
 
   room(tokens: number, place: Permit['place']): Room {
     const { view } = this.shown({ ...linkTo(knownAi(OTHER_ADDRESS), { address: '', place }).ai, settings: { ...NEW_SETTINGS, context: tokens } });
-    return { tokens, pages: view.pages };
+    return { tokens, pages: view.pages, needsMemory: place !== 'company' && tokens >= 65_536 };
   }
 
   nameWish(draft: Draft): string {
@@ -517,16 +525,19 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     const { known, name, list, permit, settings, ai } = draft;
     const before = settings.models ?? ai?.settings.models;
     const isListed = (model?: string): string | undefined => (!list || list.models.some((one) => one.name === model) ? model : undefined);
-    const only = permit.place === 'company' ? undefined : list?.models[0]?.name;
+    const isCompany = permit.place === 'company';
+    const only = isCompany ? undefined : list?.models[0]?.name;
+    const rooms = ais.roomsFor(draft);
+    const tokens = settings.context ?? ai?.settings.context ?? (isCompany ? 32_768 : Math.min(NEW_SETTINGS.context, ...rooms.map((room) => room.tokens).slice(-1)));
     return desk.show(c, modelSheet({
-      known, name, list, action: base + at(draft, 'model'), back: backTo(draft.back.to, draft.back.words), again: base + at(draft, 'again'),
+      known, name, isCompany, list, action: base + at(draft, 'model'), back: backTo(draft.back.to, draft.back.words), again: base + at(draft, 'again'),
       now: {
         fast: isListed(before?.fast) ?? suggested(known, list, 'fast') ?? only,
         deep: isListed(before?.deep) ?? suggested(known, list, 'deep'),
-        tokens: settings.context ?? ai?.settings.context ?? (permit.place === 'company' ? 32_768 : Math.min(NEW_SETTINGS.context, ...ais.roomsFor(draft).map((room) => room.tokens).slice(-1))),
+        tokens: ais.tokensAmong(rooms, tokens, permit.place),
         seesPictures: settings.seesPictures ?? ai?.settings.seesPictures ?? false,
       },
-      rooms: ais.roomsFor(draft),
+      rooms,
       asksForPictures: known.speaks !== 'ollama' && !known.seesPictures && !list?.models.some((model) => model.seesPictures !== null),
       ...(!ai && permit.place === 'this-mac' && known.isHome ? { elsewhere: `${base}/ais/new/c/${known.key}` } : {}),
       isWithoutProtection: permit.place === 'own-network' && !isSureHome(permit.address),

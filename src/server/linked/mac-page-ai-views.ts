@@ -219,11 +219,14 @@ const radio = (name: string, value: string, words: string, about: Html | string,
 export interface Room {
   tokens: number;
   pages: number;
+  /** On a computer of the owner. A company has it anyway. */
+  needsMemory: boolean;
 }
 export interface ModelForm {
   known: KnownAi;
   /** "Ollama", "DeepSeek": who has these models. */
   name: string;
+  isCompany: boolean;
   action: string;
   back: Html;
   list: ModelList | null;
@@ -267,8 +270,8 @@ ${odd > 0 ? html`<p class="small">${several(odd, 'model is', 'models are')} not 
 }
 
 const pages = (n: number): string => `about ${n} ${n === 1 ? 'page' : 'pages'}`;
-const roomWords = ({ tokens, pages: n }: Room): string =>
-  `${pages(n)[0]!.toUpperCase()}${pages(n).slice(1)}${tokens < TEAM_CONTEXT ? ', too little for a team' : tokens >= 65_536 ? ', needs much memory' : ''}`;
+const roomWords = ({ tokens, pages: n, needsMemory }: Room): string =>
+  `${pages(n)[0]!.toUpperCase()}${pages(n).slice(1)}${tokens < TEAM_CONTEXT ? ', too little for a team' : needsMemory ? ', needs much memory' : ''}`;
 
 function select(name: string, label: string, options: readonly { value: string; words: string }[], chosen: string | undefined, o: { hint?: Html | string; empty?: string } = {}): Html {
   return html`<div class="field"><label for="${name}">${label}</label>
@@ -279,7 +282,7 @@ function select(name: string, label: string, options: readonly { value: string; 
 }
 
 export function modelSheet(form: ModelForm): Sheet {
-  const { known, name, action, back: backLink, list, now, rooms, asksForPictures, elsewhere, isWithoutProtection, note } = form;
+  const { known, name, isCompany, action, back: backLink, list, now, rooms, asksForPictures, elsewhere, isWithoutProtection, note } = form;
   if (list?.models.length === 0) return noModelSheet(form);
   const options = (list?.models ?? []).map((model) => ({ value: model.name, words: model.name }));
   const [fastHint, deepHint] = ['Answers with Fast, which is the usual way.', 'Answers with Deep, for hard questions. The same one is fine.'];
@@ -296,7 +299,9 @@ ${isWithoutProtection ? html`<p class="note look">Your questions travel unprotec
   ${field({ name: 'fast', label: 'Fast', value: now.fast, required: true, hint: fastHint })}${field({ name: 'deep', label: 'Deep', value: now.deep === now.fast ? '' : now.deep, hint: 'Leave it empty for the same one.' })}`}
   ${rooms.length > 0
     ? select('tokens', 'How much it reads at once', rooms.map((room) => ({ value: String(room.tokens), words: roomWords(room) })), String(now.tokens), {
-        hint: known.key === 'ollama' ? 'More needs more memory, and it takes longer until an answer begins.' : 'Do not choose more than you set in that program. If you do not know it, leave this as it is.',
+        hint: known.key === 'ollama'
+          ? 'More needs more memory, and it takes longer until an answer begins.'
+          : `Do not choose more than ${isCompany ? 'the model can read' : 'you set in that program'}. If you do not know it, leave this as it is.`,
       })
     : ''}
   ${asksForPictures ? tick('pictures', 'It can look at pictures', now.seesPictures, 'If you are not sure, leave this off.') : ''}

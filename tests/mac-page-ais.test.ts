@@ -299,6 +299,19 @@ describe('a company', () => {
     expect(v.text).toContain('Price not known');
   });
 
+  it('offers each number of pages once, and knows the one it has', async () => {
+    const v = await atCompany(await serve(others(['cloud-fast'])));
+    const rooms = () => [...v.document.querySelectorAll('select[name="tokens"] option')].map((option) => option.textContent);
+    const chosen = () => v.document.querySelector('select[name="tokens"] option[selected]')?.textContent;
+    expect(rooms()).toEqual(['About 6 pages', 'About 25 pages', 'About 27 pages']);
+    expect(chosen()).toBe('About 25 pages');
+    expect(v.text).toContain('Do not choose more than the model can read.');
+    // One that was linked with more than the app sends at once.
+    const large = linked({ ...CLOUD, address: `${(await serve(others(['cloud-fast', 'cloud-deep']))).url}/v1`, settings: { ...CLOUD.settings, context: 1_000_000 } }, KEY);
+    await openAi(large, '/model');
+    expect([rooms().length, chosen()]).toEqual([3, 'About 27 pages']);
+  });
+
   describe('with a price of 0', () => {
     const FROM_IT = 'This 0 comes from the service itself, and no spending limit can stop answers that cost 0.';
     const FROM_OWNER = 'You entered this 0 for the old address, and no spending limit can stop answers that cost 0.';
