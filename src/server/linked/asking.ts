@@ -214,7 +214,7 @@ class Asking {
     for (;;) {
       const sent = { was: false };
       try {
-        if (this.ai.speaks === 'ollama') await this.loadModel();
+        if (this.ai.speaks === 'ollama' && !this.isInMemory) await this.loadModel();
         await this.countWhereItCan(form);
         if (this.turn.meter.isSpent(this.expected)) throw new Stopped(this.spent(`so ${this.ai.name} was not asked`));
         await this.answerTo(form, sent);
@@ -419,6 +419,8 @@ class Asking {
   // --- Before the question ---
 
   private loadsSince = 0;
+  /** Loaded for this question, or before it. A model with less room than was asked for never shows in the list as asked. */
+  private isInMemory = false;
 
   private setStage(stage: AnswerStage): void {
     if (this.stage === stage) return;
@@ -467,13 +469,15 @@ class Asking {
   private async loadModel(): Promise<void> {
     const { limits, link } = this.turn;
     const { body: list } = await this.lookAtOllama('/api/ps');
-    if (isLoaded(list, this.model, this.ai.settings.context)) return;
+    this.isInMemory = isLoaded(list, this.model, this.ai.settings.context);
+    if (this.isInMemory) return;
     this.setStage('loading');
     const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(limits.loadMs)]);
     try {
       const response = await this.toOllama('/api/chat', { method: 'POST', body: loadingBody(this.ai, this.model, this.answerTokens) }, signal);
       const said = await readText(response, MAX_ERROR_BYTES);
       if (response.status !== 200) throw new Trouble(problemIn(link.permit, response, said));
+      this.isInMemory = true;
     } catch (error) {
       this.checkStop();
       if (signal.aborted) throw new Trouble({ reason: 'slow-load' });
