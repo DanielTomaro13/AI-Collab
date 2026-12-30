@@ -135,6 +135,12 @@ describe('something of one’s own', () => {
     );
   });
 
+  it('needs one agent only once nobody works side by side in it', () => {
+    const ideas = item('workflow', 'ideas', { steps: [step('Collect', { agents: 2 }), step('Pick')], minAgents: 2 });
+    expect(completeItem(ideas).minAgents).toBe(2);
+    expect(completeItem({ ...ideas, steps: [step('Collect'), step('Pick')] }).minAgents).toBeUndefined();
+  });
+
   it('gives a step without a name its number', () => {
     const steps = [step(' Look '), step('  ')];
     expect(completeItem({ ...emptyItem('workflow', 'w'), title: 'W', steps }).steps!.map(({ title }) => title)).toEqual(['Look', 'Step 2']);
