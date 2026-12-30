@@ -22,7 +22,12 @@ import {
   RelayStepConfigSchema,
   RunModeSchema,
   RoutingPolicySchema,
+  isBuiltIn,
+  type CouncilConfig,
+  type ProviderId,
+  type RelayStepConfig,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { AssignWorkSchema } from '../../shared/workload.js';
 import { assertMayChangeFiles, assertProjectExists, getAccessOverview } from '../access.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
@@ -35,12 +40,13 @@ import { readChosenTexts, writeChosenTexts } from '../db/chosen-texts.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { changeChoice, textsForMessage } from '../library/choose.js';
 import { NO_LIBRARY, type Library } from '../library/index.js';
-import { assertLinked } from '../linked/check.js';
+import { assertCalled, assertLinked } from '../linked/check.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
 import type { OrchestrationEngine } from '../orchestrator/engine.js';
+import { agentsWithoutTheFour } from '../orchestrator/router.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { NO_SCHEDULES, type Schedules } from '../schedules/index.js';
 import { validatePushEndpointWithDns, type WebPushService } from '../push/web-push.js';
@@ -82,6 +88,7 @@ import { compressJson } from './compress.js';
 import { registerConnectionRoutes } from './connections.js';
 import { registerExportRoutes } from './export.js';
 import { registerLibraryRoutes } from './library.js';
+import { lookAt, registerLinkedRoutes } from './linked.js';
 import { registerScheduleRoutes } from './schedules.js';
 import { registerSearchRoutes } from './search.js';
 import { guardJobs, registerSavedTeamRoutes } from './saved-teams.js';
@@ -204,12 +211,22 @@ const UpdateThreadSchema = z.object({
   ...LibraryChoiceSchema.shape,
 });
 
+/** Who was chosen to write the final answer. */
+const moderatorIn = (config?: Partial<CouncilConfig>): ProviderId | null =>
+  !config?.moderator || config.moderator === 'auto' ? null : config.moderator;
+
 /** Of a conversation without a team. What a team names was looked at when the team was saved. */
 function assertChoiceLinked(
   adapters: AdapterRegistryLike,
-  { team, defaultAgents = [], relayConfig = [] }: Pick<z.infer<typeof UpdateThreadSchema>, 'defaultAgents' | 'relayConfig'> & { team?: unknown },
+  { team, defaultAgents = [], relayConfig = [], councilConfig }: {
+    team?: unknown;
+    defaultAgents?: ProviderId[];
+    relayConfig?: RelayStepConfig[];
+    councilConfig?: Partial<CouncilConfig>;
+  },
 ): void {
-  if (!team) assertLinked(adapters, [...defaultAgents, ...relayConfig.map((step) => step.agentId)]);
+  if (team) return;
+  assertLinked(adapters, [...defaultAgents, ...relayConfig.map((step) => step.agentId), moderatorIn(councilConfig)]);
 }
 
 const UpdateBriefSchema = z.object({
@@ -704,7 +721,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
     const thread = repo.createThread({
       title: body.title,
-      defaultAgents: body.agents,
+      defaultAgents: body.agents ?? (await agentsWithoutTheFour(adapters)),
       defaultMode: body.mode,
       defaultQuality: body.quality,
       // Nobody is watching an automated run, so it must not wait for a plan to be approved.
@@ -868,7 +885,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.get('/api/providers/health', authed, async (c) => {
     const refreshParam = c.req.query('refresh');
     const forceRefresh = refreshParam === '1' || refreshParam === 'true';
-    const [providers, linked] = await Promise.all([adapters.getAllHealth(forceRefresh), adapters.linkedAnswer()]);
+    const linkedNow = async () => {
+      if (forceRefresh) await adapters.getLinkedHealth(true);
+      return adapters.linkedAnswer();
+    };
+    const [providers, linked] = await Promise.all([adapters.getAllHealth(forceRefresh), linkedNow()]);
     return c.json({ providers, ...(linked ? { linked } : {}) } satisfies ProvidersAnswer);
   });
 
@@ -884,6 +905,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     }
     assertLinked(adapters, [parsedId.data]);
     adapters.resetCircuit(parsedId.data);
+    // Apart from `health`, which older apps read.
+    if (!isBuiltIn(parsedId.data)) return c.json({ ok: true, linked: await lookAt(adapters, parsedId.data) });
     const health = await adapters.getHealth(parsedId.data, true);
     return c.json({ ok: true, health });
   });
@@ -906,10 +929,18 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     }
     const patch = await parseJsonBody(c, AccessLimitPatchSchema);
     assertLinked(adapters, [parsedId.data]);
+    if (patch.web && !isBuiltIn(parsedId.data)) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: `${agentName(parsedId.data)} cannot search the web.`,
+        status: 422,
+      });
+    }
     repo.setAccessLimit(parsedId.data, { ...repo.getAccessLimit(parsedId.data), ...patch });
     return c.json(getAccessOverview({ repo, adapters, config }));
   });
 
+  registerLinkedRoutes(app, authed, { repo, adapters });
   registerUsageRoutes(app, authed, { repo, adapters });
   registerWorkloadRoutes(app, authed, { repo, adapters });
   const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config, adapters });
@@ -1022,6 +1053,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const switchOn = connections.forNewThread(body.connections ?? [], c.get('auth'));
     const thread = repo.createThread({
       ...body,
+      defaultAgents: body.defaultAgents ?? (await agentsWithoutTheFour(adapters)),
       ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
     });
     if (body.team) savedTeams.choose(thread.id, (thread.team = body.team));
@@ -1316,6 +1348,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.post('/api/threads/:id/runs', authed, async (c) => {
     const threadId = c.req.param('id');
     const body = guardJobs(await parseJsonBody(c, StartRunSchema), config.secretGuardMode);
+    if (!repo.getThread(threadId)?.team) assertLinked(adapters, [moderatorIn(body.councilConfig)], 'Nobody was asked.');
     const idempotencyKey =
       c.req.header('idempotency-key')?.trim() || body.idempotencyKey?.trim() || null;
 
@@ -1435,6 +1468,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/runs/:id/work-items/:itemId/assign', authed, async (c) => {
     const { owner } = await parseJsonBody(c, AssignWorkSchema);
+    assertCalled(adapters, [owner], 'Nothing was changed.');
     const workItem = await engine.assignWorkItem(c.req.param('id'), c.req.param('itemId'), owner);
     return c.json({ ok: true, workItem }, 202);
   });
@@ -1455,6 +1489,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.post('/api/runs/:id/synthesize', authed, async (c) => {
     const runId = c.req.param('id');
     const body = await parseJsonBody(c, SynthesizeRunSchema);
+    if (body?.moderator) assertCalled(adapters, [body.moderator]);
     const run = await engine.synthesize(runId, body?.moderator);
     return c.json({ ok: true, run }, 202);
   });
@@ -1472,6 +1507,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.post('/api/runs/:id/promote', authed, async (c) => {
     const runId = c.req.param('id');
     const body = await parseJsonBody(c, PromoteRunSchema);
+    assertLinked(adapters, [moderatorIn(body?.councilConfig)], 'Nobody was asked.');
     const run = await engine.promoteParallelToCouncil(runId, body?.councilConfig);
     return c.json({ ok: true, run }, 202);
   });
@@ -1479,6 +1515,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.post('/api/runs/:id/add-agent', authed, async (c) => {
     const runId = c.req.param('id');
     const body = await parseJsonBody(c, AddAgentSchema);
+    assertCalled(adapters, [body.agentId]);
     const message = await engine.addMissingAgent(runId, body.agentId);
     return c.json({ ok: true, message }, 202);
   });
@@ -1511,6 +1548,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.post('/api/messages/:id/retry', authed, async (c) => {
     const messageId = c.req.param('id');
     const body = await parseJsonBody(c, RetryMessageSchema);
+    const { agentId } = repo.getMessage(messageId) ?? {};
+    if (agentId) assertCalled(adapters, [agentId]);
     const forceApiFallback =
       body?.forceApiFallback ?? (body?.transportOverride === 'api' ? true : undefined);
     const message = await engine.retryMessage(messageId, { forceApiFallback });

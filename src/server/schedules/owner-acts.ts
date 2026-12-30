@@ -2,12 +2,15 @@ import { inBoth, underCeiling, type RunCeiling } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
 import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
-import { entriesOf, type ThreadRecord } from '../../shared/types.js';
+import { entriesOf, type LinkedId, type ThreadRecord } from '../../shared/types.js';
+import { agentName, nameAgents } from '../../shared/wording.js';
 import { workflowProblem } from '../../shared/workflows.js';
 import { ConnectionStore } from '../connections/store.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
-import { whereOf, type Hold, type StartGate } from './gate.js';
+import { assertLinked } from '../linked/check.js';
+import { worksAlone } from '../workflows/linked-steps.js';
+import { linkedIn, whereOf, type Hold, type StartGate } from './gate.js';
 import type { ScheduleDeps } from './index.js';
 import { newLine, type Line, type ScheduleStore, type StoredTask } from './store.js';
 import type { AskingDevice, DoNow, SaveSchedule, WishChange } from './types.js';
@@ -72,10 +75,13 @@ export class OwnerActs {
     const task = this.guard(change.task);
     // Without a connection nobody has to say yes before a try.
     const willTry = change.tryIt === true && !change.on && task.connections !== undefined;
+    // One that names somebody who was removed can still be switched off.
+    const known = change.on || willTry ? [] : linkedIn(before?.task ?? { who: [] });
+    this.assertDoTasks(linkedIn(task).filter((id) => !known.includes(id)));
     const ceiling = this.ceilingFor(task, { ...change, on: change.on || willTry }, before);
-    const known = before ?? this.emptyTask(id, change.from ?? null, now);
+    const stored = before ?? this.emptyTask(id, change.from ?? null, now);
     const next: StoredTask = {
-      ...known,
+      ...stored,
       task,
       ceiling,
       ...this.stateAfter(change.on, before),
@@ -86,7 +92,7 @@ export class OwnerActs {
     if (isAsBefore && !needsYes && (isAlreadyOn || !change.on)) return before;
     if (before && before.updatedAt !== change.basedOn) throw refusal('changed_elsewhere', 409);
     this.assertRoom(before, change.on);
-    const saved = this.store.putTask(this.touched(next, device, now, known));
+    const saved = this.store.putTask(this.touched(next, device, now, stored));
     if (before) this.renameConversation(before, task.title);
     this.takeAway(before, task);
     if (change.on) return this.switchOn(saved, before, now, change, device);
@@ -329,6 +335,21 @@ export class OwnerActs {
     }
   }
 
+  /** Nobody is there who could say yes to money, or see which network this is. */
+  private assertDoTasks(ids: readonly LinkedId[]): void {
+    const { adapters } = this.deps;
+    assertLinked(adapters, ids);
+    const cannot = ids.map((id) => adapters.linkedOf(id)!).filter((ai) => !worksAlone(ai));
+    const companies = cannot.filter(({ place }) => place === 'company').map(({ id }) => id);
+    if (companies.length > 0) {
+      throw refuse(`${nameAgents(companies)} may cost money, so ${companies.length === 1 ? 'it' : 'they'} cannot do scheduled tasks.`);
+    }
+    const [only] = cannot;
+    if (only) {
+      throw refuse(`${only.name} does scheduled tasks only if this Mac never leaves your home network. You say so on your Mac with \`npm run ais\`.`);
+    }
+  }
+
   private assertRoom(before: StoredTask | undefined, on: boolean): void {
     const tasks = this.store.tasks();
     if (!before && tasks.length >= SCHEDULE_LIMITS.kept) {
@@ -435,7 +456,10 @@ const needsNewYes = (): AppError =>
   refuse('It uses a connection, so it waits for a new yes from you. You say it where you change the task.');
 
 function refuseFor({ why, about }: Hold): AppError {
-  const facts: WordFacts = about?.need ? { need: NEED_WORDS[about.need] } : {};
+  const facts: WordFacts = {
+    ...(about?.need ? { need: NEED_WORDS[about.need] } : {}),
+    ...(about?.agent ? { agent: agentName(about.agent) } : {}),
+  };
   return why === 'folder_gone'
     ? new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message: 'This folder is not there any more. Choose another one.', status: 422, problem: why })
     : refusal(why, 422, facts);

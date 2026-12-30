@@ -1,7 +1,9 @@
+import { LEAD_CONTEXT } from '../../shared/linked.js';
 import { isBuiltIn, type ProviderId, type RouteDecision } from '../../shared/types.js';
 import { HIGH_USAGE, type UsageWindow } from '../../shared/usage.js';
 import { agentName } from '../../shared/wording.js';
 import type { WorkShare } from '../../shared/workload.js';
+import type { AdapterRegistryLike } from '../adapters/types.js';
 import { currentWindows, type UsageReadings } from '../adapters/usage-readings.js';
 
 const MAX_REASON_CHARS = 240;
@@ -48,7 +50,7 @@ export function whyLess(provider: ProviderId, readings: AgentReadings): string {
 }
 
 function usualLead(participants: readonly ProviderId[]): ProviderId {
-  return participants.includes('claude') ? 'claude' : (participants[0] ?? 'claude');
+  return participants.includes('claude') ? 'claude' : participants[0]!;
 }
 
 /** Lower comes first: agents with room on their plan, then by the owner's choice. */
@@ -68,9 +70,33 @@ export function firstInLine(agents: readonly ProviderId[], readings: AgentReadin
   return agents.filter((id) => rank(id, readings) === best);
 }
 
-/** Who plans and writes up a team answer: the usual lead among the agents that are first in line. */
-export function pickLead(participants: readonly ProviderId[], readings: AgentReadings): ProviderId {
-  return usualLead(firstInLine(participants, readings));
+type LinkedLookUp = Pick<AdapterRegistryLike, 'linkedOf'>;
+
+/** Those who may divide the work of a team: the four, and linked AIs that the owner allowed to and that take in enough. */
+export function whoMayLead(participants: readonly ProviderId[], adapters: LinkedLookUp): ProviderId[] {
+  return participants.filter((id) => {
+    if (isBuiltIn(id)) return true;
+    const settings = adapters.linkedOf(id)?.settings;
+    return settings?.mayLead === true && settings.context >= LEAD_CONTEXT;
+  });
+}
+
+/**
+ * Who plans and writes up a team answer: the usual lead among those of the four that are first in line. Without any of
+ * them a linked AI that may lead, a company before an own computer, and whoever takes in most. When nobody may lead it
+ * is the one that joins the answers of the others.
+ */
+export function pickLead(
+  participants: readonly ProviderId[],
+  readings: AgentReadings,
+  adapters?: LinkedLookUp,
+): ProviderId {
+  const four = participants.filter(isBuiltIn);
+  if (four.length > 0) return usualLead(firstInLine(four, readings));
+  const able = firstInLine(adapters ? preferred(participants, whoMayLead(participants, adapters)) : participants, readings);
+  const size = (id: ProviderId) => adapters?.linkedOf(id)?.settings.context ?? 0;
+  const isCompany = (id: ProviderId) => adapters?.linkedOf(id)?.place === 'company';
+  return able.sort((a, b) => Number(isCompany(b)) - Number(isCompany(a)) || size(b) - size(a))[0]!;
 }
 
 /** Why `ahead` gets something that `behind` would usually get, followed by what it gets. */
@@ -146,8 +172,8 @@ export function steerByUsage(
   if (route.outcome === 'team') {
     const { agents, why } = swapMembers(route, opts);
     const reasons = why ? [why] : [];
-    if (route.resolvedMode === 'collaborate') {
-      const usual = usualLead(agents);
+    if (route.resolvedMode === 'collaborate' && agents.some(isBuiltIn)) {
+      const usual = usualLead(agents.filter(isBuiltIn));
       const lead = pickLead(agents, readings);
       if (lead !== usual) reasons.push(explainChange(lead, usual, readings, 'leads'));
     }

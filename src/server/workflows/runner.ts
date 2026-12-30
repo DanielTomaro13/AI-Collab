@@ -3,13 +3,12 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { LOCK_SCREEN, type LibraryCode } from '../../shared/library-words.js';
 import { whyNotReady } from '../../shared/readiness.js';
 import { isTextFile } from '../../shared/text-files.js';
-import { PROVIDER_IDS, entriesOf, type AttachmentInput, type ProviderId } from '../../shared/types.js';
+import { entriesOf, isBuiltIn, type AttachmentInput, type ProviderId } from '../../shared/types.js';
 import {
   castLater,
   isNearlyUsedUp,
   type Cast,
   type Seat,
-  type WorkflowPlan,
   type WorkflowProblem,
   type WorkflowState,
   type WorkflowView,
@@ -21,12 +20,13 @@ import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { StartRunOptions } from '../orchestrator/engine.js';
-import { listRoutableProviders, providerCanReceiveImages } from '../orchestrator/router.js';
+import { listRoutableProviders, providerCanReceiveImages, type RoutableProvider } from '../orchestrator/router.js';
 import { answersOf, isSameSeat, whyNoAnswer, type Answer } from './answers.js';
 import type { WorkflowDeps } from './index.js';
+import { worksAlone } from './linked-steps.js';
 import { runOptions } from './run-options.js';
 import { WorkflowStore, type StoredPlan, type Try, type Work } from './store.js';
-import type { WorkflowRunner } from './types.js';
+import type { PlanToKeep, WorkflowRunner } from './types.js';
 import { viewWorkflow } from './view.js';
 
 /** Only while a workflow is at work: a part may wait for another answer, which nobody announces. */
@@ -89,7 +89,7 @@ export class Runner implements WorkflowRunner {
     return this.store.ofThread(threadId).map((work) => this.viewOf(work));
   }
 
-  begin(id: string, threadId: string, plan: WorkflowPlan, attachments: AttachmentInput[] = []): WorkflowView {
+  begin(id: string, threadId: string, plan: PlanToKeep, attachments: AttachmentInput[] = []): WorkflowView {
     const { repo, config, clock } = this.deps;
     if (!repo.threadExists(threadId)) throw gone('This conversation is no longer there.');
     const known = this.store.find(id);
@@ -376,10 +376,10 @@ export class Runner implements WorkflowRunner {
   private async castRest(work: Work, answers: readonly Answer[]): Promise<Cast | null> {
     const { plan, part } = work;
     // Who can answer is only looked up when somebody else has to take a later step.
-    if (!castLater(plan, part, answers, PROVIDER_IDS)) return null;
+    if (!castLater(plan, part, answers, this.deps.adapters.ids())) return null;
     const isReplaced = (agent: ProviderId) =>
       plan.seats.some((seat) => seat.agent === agent && answers.some((one) => isSameSeat(one, seat) && one.agent !== agent));
-    const able = takingPartFirst(plan, await this.whoCan(work));
+    const able = takingPartFirst(plan, this.withoutStrangers(work, await this.whoCan(work)));
     return castLater(plan, part, answers, [...able.filter((agent) => !isReplaced(agent)), ...able.filter(isReplaced)]);
   }
 
@@ -418,25 +418,40 @@ export class Runner implements WorkflowRunner {
   /** Whoever can answer now without costing anything that the user did not choose. */
   private async whoCan(work: Work): Promise<ProviderId[]> {
     const { adapters } = this.deps;
-    const { task, seats, files } = work.plan;
+    const { task, seats, files, onlyFour } = work.plan;
     const hasPictures = files?.attachments.some((file) => !isTextFile(file)) ?? false;
     const chosen = (agent: ProviderId) => !task && seats.some((seat) => seat.agent === agent);
     const named = [...seats.map((seat) => seat.agent), ...(task?.who ?? [])];
-    const ready = await listRoutableProviders(adapters, null, named);
+    const canDo = ({ id, health }: RoutableProvider): boolean =>
+      (!this.isPaid(id) || chosen(id)) &&
+      (!hasPictures || providerCanReceiveImages(health, adapters, !this.isPaid(id)));
+    // Whoever begins a task has decided already who may step in.
+    const ready = await listRoutableProviders(adapters, null, named, task || onlyFour ? undefined : 'stand-in', canDo);
     return ready
       .filter(({ id }) => !task || (task.who.includes(id) && this.hasRoom(work, id)))
-      .filter(({ id }) => !this.isPaid(id) || chosen(id))
-      .filter(({ id, health }) => !hasPictures || providerCanReceiveImages(health, adapters, !this.isPaid(id)))
+      .filter(canDo)
       .map(({ id }) => id);
   }
 
-  /** Whoever wrote what this step looks at comes last. */
-  private standIns({ plan }: Work, seat: Seat, able: readonly ProviderId[], answers: readonly Answer[]): ProviderId[] {
-    const { who } = plan.steps[seat.step - 1]!;
+  /** The four come first, and whoever wrote what this step looks at comes last. */
+  private standIns(work: Work, seat: Seat, able: readonly ProviderId[], answers: readonly Answer[]): ProviderId[] {
+    const { who } = work.plan.steps[seat.step - 1]!;
     const not = typeof who === 'object' && 'not' in who ? who.not : [];
     const isAuthor = (agent: ProviderId) => answers.some((one) => not.includes(one.step) && one.agent === agent);
-    const inOrder = takingPartFirst(plan, able);
-    return [...inOrder.filter((agent) => !isAuthor(agent)), ...inOrder.filter(isAuthor)];
+    const inOrder = takingPartFirst(work.plan, this.withoutStrangers(work, able, [seat]));
+    const fourFirst = [...inOrder.filter(isBuiltIn), ...inOrder.filter((agent) => !isBuiltIn(agent))];
+    return [...fourFirst.filter((agent) => !isAuthor(agent)), ...fourFirst.filter(isAuthor)];
+  }
+
+  /**
+   * Who may take over seats that were somebody else's. Of the linked AIs only own computers, because nobody has agreed
+   * to what more a company costs. What was given to a linked AI stays with those that have a seat in this workflow.
+   */
+  private withoutStrangers({ plan }: Work, able: readonly ProviderId[], seats: readonly Seat[] = plan.seats): ProviderId[] {
+    const isKept = ({ step, agent }: Seat) => !isBuiltIn(agent) && (!plan.task || plan.steps[step - 1]!.who === agent);
+    const takesPart = (agent: ProviderId) => plan.seats.some((seat) => seat.agent === agent);
+    const isOnlyForThem = seats.some(isKept);
+    return able.filter((agent) => (isBuiltIn(agent) || worksAlone(this.deps.adapters.linkedOf(agent))) && (!isOnlyForThem || takesPart(agent)));
   }
 
   private hasRoom({ plan }: Work, agent: ProviderId): boolean {
