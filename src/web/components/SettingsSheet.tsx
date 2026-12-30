@@ -428,7 +428,8 @@ export function SettingsSheet({
                   ))}
                 </div>
               )}
-              {!hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
+              {/* On the page only while somebody looks. */}
+              {open && !hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
             </div>
 
             {hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
