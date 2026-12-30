@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { splitAddress } from '../src/server/connections/address.js';
 import { openServiceWith } from '../src/server/connections/client.js';
 import { keysOf } from '../src/server/connections/keys.js';
+import { OWN_PORTS } from '../src/server/connections/safe-fetch.js';
 import type { ConnectionRecord, ServiceClient } from '../src/server/connections/types.js';
 import { notebook, STAND_IN_KEY, startStandInService, type Habit, type StandInOptions, type StandInService } from './stand-in-service.js';
 
@@ -134,6 +135,8 @@ describe('a service that cannot be opened', () => {
     await expect(openService(connection(service.url), never)).rejects.toMatchObject({ kind: 'refused' });
     await expect(openService(connection(`http://localhost:${port}/mcp`), never)).rejects.toMatchObject({ kind: 'refused' });
     expect(service.seen).toEqual([]);
+    // The next service may get this port.
+    OWN_PORTS.delete(port);
   });
 });
 

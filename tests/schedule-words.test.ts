@@ -6,7 +6,7 @@ import type { ProviderHealth } from '../src/shared/types.js';
 import { emptyItem } from '../src/web/lib/library.js';
 import { canAnyone, ceilingOf, draftProblem, missingNeed, newerWords, newTask, paidAgents } from '../src/web/lib/schedule-draft.js';
 import {
-  isAlwaysAsleep, joinMissed, sayFirst, sayHeading, sayLeftOut, sayNews, sayRule, sayRun, sayState, sayWhatWillHappen, sayWhichDay, shortRule,
+  isAlwaysAsleep, joinMissed, sayFirst, sayHeading, sayNews, sayRule, sayRun, sayState, sayWhatWillHappen, sayWhichDay, shortRule,
   showSameTime, usefulChoices, zoneHere,
 } from '../src/web/lib/schedule-words.js';
 
@@ -191,11 +191,13 @@ describe('how a task goes', () => {
   it('heads its result with the day, and says why it came later', () => {
     const due = at('2027-01-05 06:50');
     expect(sayHeading(due, ZONE, run('2027-01-05 06:50')).when).toMatch(/^Tuesday.*5.*, /);
-    expect(sayHeading(due, ZONE, run('2027-01-05 06:50')).late).toBe('');
-    expect(sayHeading(due, ZONE, undefined).late).toBe('');
+    expect(sayHeading(due, ZONE, run('2027-01-05 06:50')).more).toBe('');
+    expect(sayHeading(due, ZONE, undefined).more).toBe('');
     const late = run('2027-01-05 06:50', { startedAt: at('2027-01-05 09:12'), why: 'asleep' });
-    expect(sayHeading(due, ZONE, late).late).toBe(`ran at ${clock('09:12')}, your Mac was asleep`);
-    expect([1, 2].map(sayLeftOut)).toEqual(['1 step needed your yes and was left out', '2 steps needed your yes and were left out']);
+    expect(sayHeading(due, ZONE, late).more).toBe(`ran at ${clock('09:12')}, your Mac was asleep`);
+    expect(sayHeading(due, ZONE, run('2027-01-05 06:50', { state: 'nothing_new' })).more).toBe('nothing new');
+    const leftOut = (steps: number) => sayHeading(due, ZONE, run('2027-01-05 06:50', { leftOut: steps })).more;
+    expect([1, 2].map(leftOut)).toEqual(['1 step needed your yes and was left out', '2 steps needed your yes and were left out']);
   });
 
   it('is news in one row', () => {

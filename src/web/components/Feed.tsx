@@ -66,7 +66,7 @@ import { QuestionCard } from './connections/QuestionCard.js';
 import { ReadyCards } from './library/ReadyCards.js';
 import { NewsCard } from './schedules/NewsCard.js';
 import { NextTime } from './schedules/NextTime.js';
-import { TaskHeading } from './schedules/TaskHeading.js';
+import { TaskHeading, timeOf } from './schedules/TaskHeading.js';
 import { WorkflowTurnView } from './workflows/WorkflowTurnView.js';
 
 /** What the owner can do inside of one turn. */
@@ -252,12 +252,20 @@ const TurnBlock = memo(function TurnBlock({
   const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
   const sentFiles = pictures?.filter(isTextFile) ?? [];
   const taskId = readExtras(turn.run)?.partOf?.task?.id;
+  /** A time with nothing to tell is one line, until the owner wants to see it. */
+  const isNothing = Boolean(turn.run && taskId && timeOf(turn.run, task)?.line?.state === 'nothing_new');
+  const [looking, setLooking] = useState(false);
   // A workflow is stopped and tried again as a whole, by the buttons of its own block.
   const singleRun = turn.workflow ? null : turn.run;
   return (
     <section className="turn-block" data-turn-id={turn.run?.id} data-part-ids={turn.workflow?.runs.map(({ id }) => id).join(' ')}>
       {turn.run && taskId ? (
-        <TaskHeading run={turn.run} task={task?.id === taskId ? task : null} />
+        <TaskHeading
+          run={turn.run}
+          task={task?.id === taskId ? task : null}
+          open={isNothing ? looking : undefined}
+          onToggle={() => setLooking(!looking)}
+        />
       ) : turn.promptMessage && (
         <div className="user-bubble-wrap">
           <OwnMessageMenu
@@ -324,7 +332,7 @@ const TurnBlock = memo(function TurnBlock({
       {singleRun && <StandInLine run={singleRun} />}
       {singleRun && <UnsentAnswers run={singleRun} onSendNote={onSendNote} onPutInBox={onPutInBox} />}
 
-      {turn.workflow ? (
+      {isNothing && !looking ? null : turn.workflow ? (
         <WorkflowTurnView
           view={workflow}
           runs={turn.workflow.runs}
@@ -852,6 +860,11 @@ const FeedView = memo(function FeedView({
             <button type="button" className="btn-secondary" onClick={onReload}>
               Try again
             </button>
+          </section>
+        ) : empty && task ? (
+          <section className="empty-state">
+            <h2>Nothing here yet</h2>
+            <p>The results of “{task.task.title}” come here.</p>
           </section>
         ) : empty ? (
           <section className="empty-state">
