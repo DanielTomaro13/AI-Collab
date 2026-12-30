@@ -446,7 +446,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `CLI_AUTH_EXPIRED` | Adapter / `401` | No | Local CLI OAuth token expired; opens `open_auth` circuit. Re-login (`claude auth login` / `agy login` / `npm run grok:login` / `npm run codex:login`), then Retry. |
 | `CLI_SUBSCRIPTION_CAP` | Adapter / `429` | No | Rolling subscription quota window hit; opens `open_quota` until `resetsAtMs` with **zero retries**. Wait or tap `Retry via API ($)`. |
 | `CLI_TIMEOUT_WALL` | Adapter / `504` | Yes | The whole answer took longer than `WALL_TIMEOUT_MS` (default `900000`). Retry or ask for less at once. |
-| `CLI_TIMEOUT_STALL` | Adapter / `504` | Yes | Nothing arrived for `STALL_TIMEOUT_MS` (default `120000`; three times that for ChatGPT). Retry or use `fast` tier. |
+| `CLI_TIMEOUT_STALL` | Adapter / `504` | Yes | Nothing arrived for `STALL_TIMEOUT_MS` (default `120000`; three times that for ChatGPT and Antigravity). Retry or use `fast` tier. |
 | `CLI_EXIT_NONZERO` | Adapter / `502` | Yes | Child CLI exited with non-zero status outside auth/quota patterns. |
 | `CLI_PARSE_ERROR` | Adapter / `502` | Yes | The CLI's output could not be read, or it finished without any answer text. Retry; if it persists, update the CLI. |
 | `CLI_MODEL_UNAVAILABLE` | Adapter / `502` | No | The CLI or the paid API does not know the configured model, or the account does not include it. The Grok and Codex CLIs first try once more with their default model. Correct `<PROVIDER>_MODEL_FAST` / `_DEEP`, or `<PROVIDER>_API_MODEL_FAST` / `_DEEP` for the paid API. |

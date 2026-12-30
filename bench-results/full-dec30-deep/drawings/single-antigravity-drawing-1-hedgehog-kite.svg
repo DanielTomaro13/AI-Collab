@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 450" width="600" height="450" role="img" aria-label="A cheerful hedgehog standing on a green hill flying a colorful diamond kite">
+  <defs>
+    <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#87CEEB" />
+      <stop offset="70%" stop-color="#CFEFFF" />
+      <stop offset="100%" stop-color="#EBF8FF" />
+    </linearGradient>
+    <linearGradient id="backHillGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8FD175" />
+      <stop offset="100%" stop-color="#6BB356" />
+    </linearGradient>
+    <linearGradient id="frontHillGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#76C45B" />
+      <stop offset="100%" stop-color="#4E9639" />
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFF3A1" stop-opacity="0.9" />
+      <stop offset="60%" stop-color="#FFE066" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#FFE066" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Sky -->
+  <rect width="600" height="450" fill="url(#skyGrad)" />
+
+  <!-- Sun -->
+  <circle cx="88" cy="74" r="56" fill="url(#sunGlow)" />
+  <circle cx="88" cy="74" r="27" fill="#FFD95A" />
+
+  <!-- Clouds -->
+  <g fill="#FFFFFF" opacity="0.92">
+    <g transform="translate(195, 68)">
+      <circle cx="0" cy="12" r="16" />
+      <circle cx="20" cy="6" r="21" />
+      <circle cx="44" cy="10" r="17" />
+      <rect x="0" y="12" width="44" height="16" rx="8" />
+    </g>
+    <g transform="translate(335, 138) scale(0.75)">
+      <circle cx="0" cy="12" r="16" />
+      <circle cx="20" cy="6" r="21" />
+      <circle cx="44" cy="10" r="17" />
+      <rect x="0" y="12" width="44" height="16" rx="8" />
+    </g>
+    <g transform="translate(485, 200) scale(0.9)">
+      <circle cx="0" cy="12" r="16" />
+      <circle cx="22" cy="5" r="22" />
+      <circle cx="47" cy="11" r="16" />
+      <rect x="0" y="12" width="47" height="15" rx="7" />
+    </g>
+  </g>
+
+  <!-- Distant Hills -->
+  <path d="M0,340 Q175,285 360,332 T600,318 L600,450 L0,450 Z" fill="url(#backHillGrad)" />
+
+  <!-- Foreground Hill -->
+  <path d="M0,372 Q155,322 330,368 T600,356 L600,450 L0,450 Z" fill="url(#frontHillGrad)" />
+
+  <!-- Grass Tufts & Little Flowers -->
+  <g stroke="#448931" stroke-width="2.5" stroke-linecap="round" fill="none">
+    <path d="M62,388 L58,376 M66,388 L68,374 M70,389 L76,378" />
+    <path d="M265,376 L262,365 M269,376 L271,363 M273,377 L278,367" />
+    <path d="M510,382 L507,370 M515,382 L517,368 M519,383 L524,373" />
+  </g>
+  <g>
+    <circle cx="96" cy="396" r="4" fill="#FFF" />
+    <circle cx="96" cy="396" r="1.8" fill="#FFD166" />
+    <circle cx="242" cy="382" r="3.8" fill="#FFB5C2" />
+    <circle cx="242" cy="382" r="1.6" fill="#FFD166" />
+    <circle cx="458" cy="395" r="4.2" fill="#FFF" />
+    <circle cx="458" cy="395" r="1.8" fill="#FFD166" />
+  </g>
+
+  <!-- Breeze Swirls -->
+  <g stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" fill="none" opacity="0.65">
+    <path d="M352,72 Q374,64 394,72" />
+    <path d="M516,88 Q544,80 562,90 C570,94 567,104 559,102" />
+    <path d="M295,188 Q322,182 342,190" />
+  </g>
+
+  <!-- Kite Tail -->
+  <path d="M422,177 C398,208 424,234 396,262 C374,284 394,310 366,330" fill="none" stroke="#4A5568" stroke-width="2" stroke-linecap="round" />
+
+  <!-- Tail Ribbons -->
+  <g transform="translate(410, 206) rotate(-25)">
+    <polygon points="0,0 -9,-5 -9,5" fill="#FF6B6B" />
+    <polygon points="0,0 9,-5 9,5" fill="#FF6B6B" />
+    <circle cx="0" cy="0" r="2.2" fill="#D94848" />
+  </g>
+  <g transform="translate(401, 256) rotate(22)">
+    <polygon points="0,0 -9,-5 -9,5" fill="#FFD166" />
+    <polygon points="0,0 9,-5 9,5" fill="#FFD166" />
+    <circle cx="0" cy="0" r="2.2" fill="#E0A82E" />
+  </g>
+  <g transform="translate(382, 300) rotate(-18)">
+    <polygon points="0,0 -8,-4.5 -8,4.5" fill="#4ECDC4" />
+    <polygon points="0,0 8,-4.5 8,4.5" fill="#4ECDC4" />
+    <circle cx="0" cy="0" r="2" fill="#2FA49C" />
+  </g>
+
+  <!-- Kite String -->
+  <path d="M195,303 C265,295 365,235 432,122" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" />
+  <path d="M195,303 C265,295 365,235 432,122" fill="none" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4 4" stroke-linecap="round" />
+
+  <!-- Bridle Lines -->
+  <g stroke="#E2E8F0" stroke-width="1.5">
+    <line x1="432" y1="122" x2="458" y2="88" />
+    <line x1="432" y1="122" x2="434" y2="148" />
+  </g>
+
+  <!-- Diamond Kite -->
+  <g>
+    <!-- Four Colorful Panels -->
+    <polygon points="468,64 448,112 407,95" fill="#FF6B6B" />
+    <polygon points="468,64 489,129 448,112" fill="#FFD166" />
+    <polygon points="407,95 448,112 422,177" fill="#4ECDC4" />
+    <polygon points="448,112 489,129 422,177" fill="#6C8EEF" />
+
+    <!-- Outline & Wooden Spars -->
+    <polygon points="468,64 489,129 422,177 407,95" fill="none" stroke="#3B4252" stroke-width="2" stroke-linejoin="round" />
+    <line x1="468" y1="64" x2="422" y2="177" stroke="#8C5A3C" stroke-width="2.5" stroke-linecap="round" />
+    <line x1="407" y1="95" x2="489" y2="129" stroke="#8C5A3C" stroke-width="2.5" stroke-linecap="round" />
+    <circle cx="448" cy="112" r="3" fill="#5E3A24" />
+  </g>
+
+  <!-- Hedgehog -->
+  <g>
+    <!-- Ground Shadow -->
+    <ellipse cx="152" cy="350" rx="46" ry="8" fill="#3B7A29" opacity="0.35" />
+
+    <!-- Back Foot -->
+    <ellipse cx="132" cy="345" rx="9" ry="5.5" fill="#D9B391" stroke="#6D4C3D" stroke-width="1.5" />
+
+    <!-- Spiky Quill Coat -->
+    <path d="M104,332
+             L92,324 L102,316
+             L90,304 L103,299
+             L95,283 L110,283
+             L107,267 L122,273
+             L124,257 L136,267
+             L143,254 L152,267
+             L162,258 L166,273
+             L176,268 L174,286
+             Q170,322 152,338
+             Q124,342 104,332 Z"
+          fill="#6D4C3D" stroke="#53372B" stroke-width="1.8" stroke-linejoin="round" />
+
+    <!-- Inner Quill Texture -->
+    <g stroke="#8F6552" stroke-width="2.2" stroke-linecap="round">
+      <line x1="112" y1="312" x2="102" y2="306" />
+      <line x1="116" y1="296" x2="106" y2="287" />
+      <line x1="128" y1="283" x2="122" y2="271" />
+      <line x1="143" y1="278" x2="142" y2="265" />
+      <line x1="156" y1="282" x2="160" y2="270" />
+      <line x1="124" y1="322" x2="112" y2="322" />
+    </g>
+
+    <!-- Belly & Face -->
+    <ellipse cx="152" cy="318" rx="30" ry="25" fill="#F4DEC4" />
+    <path d="M142,284 C156,276 172,280 182,287 L201,293 C205,295 205,299 201,301 L185,311 C178,324 162,332 146,328 C132,324 128,300 142,284 Z"
+          fill="#F4DEC4" />
+
+    <!-- Ear -->
+    <circle cx="146" cy="288" r="7.5" fill="#D9B391" stroke="#6D4C3D" stroke-width="1.5" />
+    <circle cx="146" cy="288" r="4" fill="#EFA8A8" />
+
+    <!-- Eye, Cheek, Nose & Smile -->
+    <circle cx="173" cy="294" r="4.2" fill="#2B211B" />
+    <circle cx="174.5" cy="292.4" r="1.4" fill="#FFFFFF" />
+    <ellipse cx="167" cy="304" rx="5.2" ry="3.2" fill="#F29F9F" opacity="0.65" />
+    <circle cx="202" cy="296" r="4.3" fill="#2B211B" />
+    <circle cx="201" cy="294.7" r="1.1" fill="#FFFFFF" opacity="0.6" />
+    <path d="M185,307 Q190,310 194,305" fill="none" stroke="#6D4C3D" stroke-width="1.8" stroke-linecap="round" />
+
+    <!-- Front Foot -->
+    <ellipse cx="166" cy="346" rx="9.5" ry="5.5" fill="#E7C9AA" stroke="#6D4C3D" stroke-width="1.5" />
+
+    <!-- Back Paw Reaching for Spool -->
+    <path d="M164,316 Q178,311 189,305" fill="none" stroke="#D9B391" stroke-width="7" stroke-linecap="round" />
+
+    <!-- Kite Spool -->
+    <g transform="translate(193, 304) rotate(-20)">
+      <rect x="-4" y="-8" width="8" height="16" rx="1.5" fill="#D9E2EC" stroke="#7B8794" stroke-width="1" />
+      <line x1="-4" y1="-4" x2="4" y2="-4" stroke="#9AA5B1" stroke-width="1" />
+      <line x1="-4" y1="0" x2="4" y2="0" stroke="#9AA5B1" stroke-width="1" />
+      <line x1="-4" y1="4" x2="4" y2="4" stroke="#9AA5B1" stroke-width="1" />
+      <rect x="-6.5" y="-10" width="13" height="3" rx="1.2" fill="#A06B43" />
+      <rect x="-6.5" y="7" width="13" height="3" rx="1.2" fill="#A06B43" />
+    </g>
+
+    <!-- Front Paw Holding Spool -->
+    <path d="M156,321 Q173,318 189,309" fill="none" stroke="#E7C9AA" stroke-width="7.5" stroke-linecap="round" />
+    <circle cx="190" cy="309" r="4.2" fill="#E7C9AA" stroke="#6D4C3D" stroke-width="1.2" />
+  </g>
+</svg>

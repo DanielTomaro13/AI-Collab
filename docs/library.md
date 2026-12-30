@@ -146,7 +146,7 @@ If the user wrote something below your last result, follow it. Nobody can answer
 | `useful-for` | How late it may still come when the Mac was asleep: `5 hours`, `2 days` |
 | `remembers` | How many of its last results it reads, 0 to 5 |
 | `tell` | `always`, or `news`: then it keeps quiet when there is nothing new |
-| `workflow` | Name of a workflow that does the work, in place of a text |
+| `workflow` | Name of a workflow that does the work, in place of a text. Its steps do not get the conversation; those without `sees` read the last results |
 
 **A connection** is chosen in the settings of the task, with [a yes in advance](../README.md#in-a-scheduled-task). The file can only say that the task needs one.
 

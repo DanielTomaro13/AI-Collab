@@ -1,0 +1,230 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="75%">
+      <stop offset="0" stop-color="#3b2a5c"/>
+      <stop offset="1" stop-color="#120c22"/>
+    </radialGradient>
+    <linearGradient id="spot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5a3a22"/>
+      <stop offset="1" stop-color="#2e1d10"/>
+    </linearGradient>
+    <linearGradient id="curtain" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5e0a16"/>
+      <stop offset="0.5" stop-color="#a3182c"/>
+      <stop offset="1" stop-color="#6e0d1b"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2b36"/>
+      <stop offset="0.6" stop-color="#0e0e14"/>
+      <stop offset="1" stop-color="#1c1c26"/>
+    </linearGradient>
+    <linearGradient id="lidGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#22222e"/>
+      <stop offset="1" stop-color="#08080c"/>
+    </linearGradient>
+    <radialGradient id="headGrad" cx="35%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#c99af0"/>
+      <stop offset="0.6" stop-color="#9b59d0"/>
+      <stop offset="1" stop-color="#7a3aae"/>
+    </radialGradient>
+
+    <!-- Tentacle paths -->
+    <path id="t1" d="M172,318 C205,303 235,303 250,330 Q254,342 245,345"/>
+    <path id="t2" d="M182,326 C225,298 280,298 300,334 Q303,346 293,347"/>
+    <path id="t3" d="M180,336 C240,293 330,293 355,332 Q358,345 348,346"/>
+    <path id="t4" d="M172,345 C260,300 390,280 415,333 Q418,346 407,347"/>
+    <path id="t5" d="M162,345 C195,410 290,425 340,474 Q350,486 362,481"/>
+    <path id="t6" d="M102,330 C70,350 48,368 54,400 Q58,418 72,413"/>
+    <path id="t7" d="M125,345 C120,380 132,410 112,450 Q102,468 117,470"/>
+    <path id="t8" d="M102,310 C52,288 28,236 50,198 Q62,180 76,194"/>
+
+    <style>
+      .ol { fill:none; stroke:#4e2275; stroke-width:19; stroke-linecap:round; stroke-linejoin:round; }
+      .fl { fill:none; stroke:#9b59d0; stroke-width:14; stroke-linecap:round; stroke-linejoin:round; }
+      .sk { fill:none; stroke:#f2c4e6; stroke-width:5; stroke-linecap:round; stroke-dasharray:0.1 11; }
+      .note { fill:#f3d16b; stroke:#f3d16b; }
+    </style>
+  </defs>
+
+  <!-- Background & stage -->
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <polygon points="330,0 470,0 780,500 20,500" fill="url(#spot)"/>
+  <rect y="460" width="800" height="140" fill="url(#floor)"/>
+  <g stroke="#000" stroke-opacity="0.2">
+    <line x1="0" y1="485" x2="800" y2="485"/>
+    <line x1="0" y1="520" x2="800" y2="520"/>
+    <line x1="0" y1="565" x2="800" y2="565"/>
+  </g>
+  <ellipse cx="400" cy="505" rx="380" ry="45" fill="#fff" opacity="0.08"/>
+
+  <!-- Curtains -->
+  <path d="M0,0 L60,0 C45,200 55,400 25,600 L0,600 Z" fill="url(#curtain)"/>
+  <path d="M800,0 L740,0 C755,200 745,400 775,600 L800,600 Z" fill="url(#curtain)"/>
+  <path d="M0,0 H800 V36 Q775,60 750,36 Q725,60 700,36 Q675,60 650,36 Q625,60 600,36 Q575,60 550,36 Q525,60 500,36 Q475,60 450,36 Q425,60 400,36 Q375,60 350,36 Q325,60 300,36 Q275,60 250,36 Q225,60 200,36 Q175,60 150,36 Q125,60 100,36 Q75,60 50,36 Q25,60 0,36 Z"
+        fill="#8e1426" stroke="#d4a73a" stroke-width="3"/>
+
+  <!-- Shadows -->
+  <ellipse cx="480" cy="500" rx="290" ry="14" fill="#000" opacity="0.35"/>
+  <ellipse cx="130" cy="502" rx="80" ry="8" fill="#000" opacity="0.35"/>
+
+  <!-- ===== Grand piano ===== -->
+  <!-- Back leg -->
+  <path d="M728,395 L748,392 L744,470 L731,470 Z" fill="#0b0b10"/>
+  <circle cx="737" cy="473" r="5" fill="#b8902f"/>
+
+  <!-- Lid -->
+  <path d="M225,300 L735,282 C720,230 640,170 520,140 Z" fill="url(#lidGrad)" stroke="#b8902f" stroke-width="1.5" stroke-opacity="0.6"/>
+  <line x1="240" y1="294" x2="515" y2="146" stroke="#fff" stroke-opacity="0.15" stroke-width="3"/>
+  <!-- Prop stick -->
+  <line x1="594" y1="292" x2="614" y2="176" stroke="#1a1a22" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Body -->
+  <path d="M215,300 L560,300 C640,300 690,270 740,280 C775,288 780,330 765,360 C745,400 690,415 620,415 L215,415 Z"
+        fill="url(#gloss)" stroke="#000" stroke-width="1.5"/>
+  <path d="M235,308 L540,308" stroke="#fff" stroke-opacity="0.12" stroke-width="3" stroke-linecap="round"/>
+  <path d="M560,303 C640,303 690,274 740,284" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="2"/>
+
+  <!-- Front legs -->
+  <path d="M225,415 L252,415 L247,495 L230,495 Z" fill="#111118"/>
+  <circle cx="238" cy="498" r="6" fill="#b8902f"/>
+  <path d="M600,412 L627,410 L622,492 L605,492 Z" fill="#111118"/>
+  <circle cx="613" cy="495" r="6" fill="#b8902f"/>
+
+  <!-- Pedal lyre -->
+  <rect x="330" y="415" width="6" height="60" fill="#151520"/>
+  <rect x="358" y="415" width="6" height="60" fill="#151520"/>
+  <rect x="320" y="472" width="54" height="7" rx="2" fill="#111"/>
+  <rect x="323" y="478" width="10" height="5" rx="1.5" fill="#d4a73a"/>
+  <rect x="340" y="478" width="10" height="5" rx="1.5" fill="#d4a73a"/>
+  <rect x="357" y="478" width="10" height="5" rx="1.5" fill="#d4a73a"/>
+
+  <!-- Music desk & sheet music -->
+  <rect x="285" y="245" width="130" height="58" rx="2" fill="#111"/>
+  <rect x="293" y="251" width="114" height="46" fill="#fbf6e6"/>
+  <line x1="320" y1="256" x2="380" y2="256" stroke="#999" stroke-width="1.5"/>
+  <g stroke="#555" stroke-width="0.8">
+    <line x1="300" y1="262" x2="400" y2="262"/>
+    <line x1="300" y1="267" x2="400" y2="267"/>
+    <line x1="300" y1="272" x2="400" y2="272"/>
+    <line x1="300" y1="277" x2="400" y2="277"/>
+    <line x1="300" y1="282" x2="400" y2="282"/>
+  </g>
+  <g fill="#222" stroke="#222" stroke-width="0.9">
+    <ellipse cx="315" cy="277" rx="3" ry="2.2"/><line x1="318" y1="277" x2="318" y2="265"/>
+    <ellipse cx="330" cy="272" rx="3" ry="2.2"/><line x1="333" y1="272" x2="333" y2="260"/>
+    <ellipse cx="345" cy="267" rx="3" ry="2.2"/><line x1="348" y1="267" x2="348" y2="255"/>
+    <ellipse cx="360" cy="272" rx="3" ry="2.2"/><line x1="363" y1="272" x2="363" y2="260"/>
+    <ellipse cx="375" cy="262" rx="3" ry="2.2"/><line x1="378" y1="262" x2="378" y2="252"/>
+    <ellipse cx="390" cy="267" rx="3" ry="2.2"/><line x1="393" y1="267" x2="393" y2="255"/>
+  </g>
+  <rect x="280" y="300" width="140" height="6" rx="1" fill="#1a1a22"/>
+
+  <!-- Keyboard -->
+  <rect x="215" y="322" width="255" height="52" rx="2" fill="#0d0d12"/>
+  <g fill="#fbfbf6" stroke="#999" stroke-width="0.6">
+    <rect x="226" y="326" width="13" height="36"/><rect x="239" y="326" width="13" height="36"/>
+    <rect x="252" y="326" width="13" height="36"/><rect x="265" y="326" width="13" height="36"/>
+    <rect x="278" y="326" width="13" height="36"/><rect x="291" y="326" width="13" height="36"/>
+    <rect x="304" y="326" width="13" height="36"/><rect x="317" y="326" width="13" height="36"/>
+    <rect x="330" y="326" width="13" height="36"/><rect x="343" y="326" width="13" height="36"/>
+    <rect x="356" y="326" width="13" height="36"/><rect x="369" y="326" width="13" height="36"/>
+    <rect x="382" y="326" width="13" height="36"/><rect x="395" y="326" width="13" height="36"/>
+    <rect x="408" y="326" width="13" height="36"/><rect x="421" y="326" width="13" height="36"/>
+    <rect x="434" y="326" width="13" height="36"/><rect x="447" y="326" width="13" height="36"/>
+  </g>
+  <g fill="#111">
+    <rect x="235" y="326" width="8" height="22" rx="1"/><rect x="248" y="326" width="8" height="22" rx="1"/>
+    <rect x="274" y="326" width="8" height="22" rx="1"/><rect x="287" y="326" width="8" height="22" rx="1"/>
+    <rect x="300" y="326" width="8" height="22" rx="1"/><rect x="326" y="326" width="8" height="22" rx="1"/>
+    <rect x="339" y="326" width="8" height="22" rx="1"/><rect x="365" y="326" width="8" height="22" rx="1"/>
+    <rect x="378" y="326" width="8" height="22" rx="1"/><rect x="391" y="326" width="8" height="22" rx="1"/>
+    <rect x="417" y="326" width="8" height="22" rx="1"/><rect x="430" y="326" width="8" height="22" rx="1"/>
+  </g>
+  <rect x="215" y="362" width="255" height="12" fill="#1a1a22"/>
+  <line x1="217" y1="363" x2="468" y2="363" stroke="#fff" stroke-opacity="0.15"/>
+  <text x="343" y="371.5" text-anchor="middle" font-family="Georgia, serif" font-size="8"
+        letter-spacing="2" fill="#d4a73a">OCTOWAY</text>
+
+  <!-- ===== Bench ===== -->
+  <rect x="68" y="384" width="10" height="114" fill="#111118"/>
+  <rect x="182" y="384" width="10" height="114" fill="#111118"/>
+  <rect x="58" y="372" width="144" height="12" rx="2" fill="#111"/>
+  <rect x="62" y="360" width="136" height="14" rx="6" fill="#a0182c"/>
+
+  <!-- ===== Octopus ===== -->
+  <!-- back tentacles -->
+  <use href="#t8" class="ol"/><use href="#t8" class="fl"/><use href="#t8" class="sk"/>
+  <use href="#t6" class="ol"/><use href="#t6" class="fl"/><use href="#t6" class="sk"/>
+  <use href="#t7" class="ol"/><use href="#t7" class="fl"/><use href="#t7" class="sk"/>
+  <!-- pedal tentacle -->
+  <use href="#t5" class="ol"/><use href="#t5" class="fl"/><use href="#t5" class="sk"/>
+  <!-- tentacles on the keys -->
+  <use href="#t4" class="ol"/><use href="#t4" class="fl"/><use href="#t4" class="sk"/>
+  <use href="#t3" class="ol"/><use href="#t3" class="fl"/><use href="#t3" class="sk"/>
+  <use href="#t2" class="ol"/><use href="#t2" class="fl"/><use href="#t2" class="sk"/>
+  <use href="#t1" class="ol"/><use href="#t1" class="fl"/><use href="#t1" class="sk"/>
+
+  <!-- body where tentacles meet -->
+  <ellipse cx="140" cy="325" rx="55" ry="28" fill="#9b59d0"/>
+
+  <!-- head -->
+  <ellipse cx="130" cy="228" rx="72" ry="88" fill="url(#headGrad)" stroke="#4e2275" stroke-width="3"/>
+  <g fill="#8443b8" opacity="0.6">
+    <ellipse cx="95" cy="190" rx="7" ry="5"/>
+    <ellipse cx="165" cy="175" rx="5" ry="4"/>
+    <circle cx="150" cy="205" r="4"/>
+    <circle cx="110" cy="225" r="3"/>
+    <circle cx="178" cy="215" r="3.5"/>
+  </g>
+  <ellipse cx="100" cy="175" rx="18" ry="28" fill="#fff" opacity="0.25" transform="rotate(-25 100 175)"/>
+
+  <!-- face -->
+  <path d="M98,240 Q110,233 122,239" fill="none" stroke="#4e2275" stroke-width="3" stroke-linecap="round"/>
+  <path d="M148,236 Q160,229 172,235" fill="none" stroke="#4e2275" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="112" cy="262" r="16" fill="#fff" stroke="#4e2275" stroke-width="2"/>
+  <circle cx="160" cy="258" r="16" fill="#fff" stroke="#4e2275" stroke-width="2"/>
+  <circle cx="119" cy="265" r="8" fill="#1a0b2b"/>
+  <circle cx="167" cy="261" r="8" fill="#1a0b2b"/>
+  <circle cx="122" cy="262" r="2.8" fill="#fff"/>
+  <circle cx="170" cy="258" r="2.8" fill="#fff"/>
+  <ellipse cx="95" cy="285" rx="10" ry="6" fill="#ff8fc8" opacity="0.55"/>
+  <ellipse cx="178" cy="280" rx="10" ry="6" fill="#ff8fc8" opacity="0.55"/>
+  <path d="M128,290 Q140,302 152,288" fill="none" stroke="#4e2275" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- bow tie -->
+  <g fill="#d62839" stroke="#7a0f1c" stroke-width="1.5" stroke-linejoin="round">
+    <path d="M140,318 L120,307 L120,329 Z"/>
+    <path d="M140,318 L160,307 L160,329 Z"/>
+    <circle cx="140" cy="318" r="5"/>
+  </g>
+
+  <!-- ===== Floating music notes ===== -->
+  <g class="note" stroke-width="3" stroke-linecap="round">
+    <g transform="translate(455,95)">
+      <ellipse cx="0" cy="30" rx="9" ry="6.5" transform="rotate(-20 0 30)" stroke="none"/>
+      <line x1="8" y1="28" x2="8" y2="-6"/>
+      <path d="M8,-6 q16,8 10,26" fill="none"/>
+    </g>
+    <g transform="translate(545,55)">
+      <ellipse cx="7" cy="45" rx="9" ry="6.5" transform="rotate(-20 7 45)" stroke="none"/>
+      <ellipse cx="37" cy="39" rx="9" ry="6.5" transform="rotate(-20 37 39)" stroke="none"/>
+      <line x1="15" y1="43" x2="15" y2="12"/>
+      <line x1="45" y1="37" x2="45" y2="6"/>
+      <path d="M15,12 L45,6 L45,13 L15,19 Z" stroke="none"/>
+    </g>
+    <g transform="translate(350,150) scale(0.8)">
+      <ellipse cx="0" cy="30" rx="9" ry="6.5" transform="rotate(-20 0 30)" stroke="none"/>
+      <line x1="8" y1="28" x2="8" y2="-6"/>
+      <path d="M8,-6 q16,8 10,26" fill="none"/>
+    </g>
+    <g transform="translate(660,95) rotate(10) scale(0.9)">
+      <ellipse cx="0" cy="30" rx="9" ry="6.5" transform="rotate(-20 0 30)" stroke="none"/>
+      <line x1="8" y1="28" x2="8" y2="-6"/>
+      <path d="M8,-6 q16,8 10,26" fill="none"/>
+    </g>
+  </g>
+</svg>
