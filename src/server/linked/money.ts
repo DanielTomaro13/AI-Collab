@@ -37,7 +37,8 @@ interface Attempt {
  */
 export class Meter {
   private readonly price: (Price & { isAssumed: boolean }) | null;
-  private readonly isTrusted: boolean;
+  /** It is known, so what it says that it counted is believed. */
+  readonly isTrusted: boolean;
   private readonly believesCost: boolean;
   private earlierUsd = 0;
   private now: Attempt | null = null;

@@ -43,7 +43,7 @@ export const STREAM_LIMITS = {
 } as const;
 
 /** What some services call it otherwise. */
-const USUAL_ENDINGS: Record<string, string> = { model_length: 'length', max_tokens: 'length', sensitive: 'content_filter' };
+const USUAL_ENDINGS = new Map([['model_length', 'length'], ['max_tokens', 'length'], ['sensitive', 'content_filter']]);
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const objectOf = (value: unknown): Json => (isObject(value) ? value : {});
@@ -95,12 +95,12 @@ function timingIn(piece: Json, { cached = 0 }: Counted): Timing | null {
   return isAmount(readMs) && isAmount(writeMs) ? { read: tokens(read) ?? 0, readMs, written: tokens(written) ?? 0, writeMs } : null;
 }
 
-/** Some services send lists: `{ type: 'text', text }` and `{ type: 'thinking', thinking }`, which can hold such a list again. */
-function wordsIn(content: unknown): { thinking: string; text: string } {
+/** Some services send lists: `{ type: 'text', text }` and `{ type: 'thinking', thinking }`, which can hold one more such list. */
+function wordsIn(content: unknown, isInner = false): { thinking: string; text: string } {
   if (!Array.isArray(content)) return { thinking: '', text: textOf(content) };
   const parts = content.filter(isObject);
   const joined = (kind: 'text' | 'thinking') =>
-    parts.map((part) => (part.type === kind ? textOf(part[kind]) || wordsIn(part[kind]).text : '')).join('');
+    parts.map((part) => (part.type === kind ? textOf(part[kind]) || (isInner ? '' : wordsIn(part[kind], true).text) : '')).join('');
   return { thinking: joined('thinking'), text: joined('text') };
 }
 
@@ -363,7 +363,7 @@ export class AnswerReader {
     this.timing = timingIn(piece, counted) ?? this.timing;
     const wasOver = this.ending !== null;
     const ending = piece.done === true ? textOf(piece.done_reason) || 'stop' : textOf(choice.finish_reason);
-    if (ending) this.ending = USUAL_ENDINGS[ending] ?? ending;
+    if (ending) this.ending = USUAL_ENDINGS.get(ending) ?? ending;
     // The way of everybody else counts in a piece behind the end.
     this.isOver = piece.done === true || (wasOver && counted.input !== undefined);
   }

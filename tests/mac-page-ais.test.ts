@@ -443,6 +443,38 @@ describe('a program on a computer at home', () => {
     expect(v.title).toBe('What do you want to call it?');
   });
 
+  it('takes no key for the name of a model, neither from its list nor from the owner', async () => {
+    const v = await open();
+    const lead = async (server: Lists): Promise<void> => {
+      await v.open(`${mac.page.url}ais/new/c/other`);
+      await v.press('Go on', { address: `${server.url}/v1`, key: KEY });
+      await v.press('Go on', { answers: 'itself' });
+      expect(v.title).toBe('Which model?');
+    };
+    await lead(await serve(others([KEY, 'small-8b'])));
+    expect(v.text).toContain('One model is not shown');
+    expect(v.document.documentElement.outerHTML).not.toContain(KEY);
+    await lead(await serve({}));
+    await v.press('Go on', { fast: KEY });
+    expect(v.note).toContain('This is not a name of a model.');
+    expect(v.document.documentElement.outerHTML).not.toContain(KEY);
+  });
+
+  it('keeps to who answers there once it is linked, also on an old page', async () => {
+    const v = await open();
+    await v.open(`${mac.page.url}ais/new/c/other`);
+    await v.press('Go on', { address: `${(await serve(others())).url}/v1` });
+    const old = v.at;
+    await v.press('Go on', { answers: 'itself' });
+    await v.press('Go on', { fast: 'small-8b' });
+    await v.press('Link it', { name: 'Shed', choice: 'app' });
+    await v.open(old);
+    await v.press('Go on', { answers: 'company', company: 'Example' });
+    expect(v.title).toBe('Shed');
+    expect(v.note).toContain('Who answers there cannot be changed later.');
+    expect(only()).toMatchObject({ place: 'this-mac', isOn: true });
+  });
+
   it('says that others may own the address in another network, and lets the owner decide', async () => {
     await open();
     const v = await openAi(linked(GARAGE), '/name');

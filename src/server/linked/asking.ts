@@ -192,6 +192,10 @@ class Asking {
   private get expected(): number {
     return this.exact ?? Math.ceil(this.ours * this.ai.settings.countFactor);
   }
+  /** The same for the bill. That a service nobody knows counted little is no reason to count less the next time. */
+  private get payable(): number {
+    return this.turn.meter.isTrusted ? this.expected : Math.max(this.expected, this.ours);
+  }
 
   private async ask(): Promise<void> {
     const { room } = this.turn;
@@ -215,7 +219,7 @@ class Asking {
       try {
         if (this.ai.speaks === 'ollama' && !this.isInMemory) await this.loadModel();
         await this.countWhereItCan(form);
-        if (this.turn.meter.isSpent(this.expected)) throw new Stopped(this.spent(`so ${this.ai.name} was not asked`));
+        if (this.turn.meter.isSpent(this.payable)) throw new Stopped(this.spent(`so ${this.ai.name} was not asked`));
         await this.answerTo(form, sent);
         learned.forms.set(formKey, form);
         return this.finish();
@@ -323,12 +327,12 @@ class Asking {
       }
       this.turn.onSeen?.(true);
       this.setStage('reading');
-      meter.begin(this.expected);
+      meter.begin(this.payable);
       counts = true;
       await this.read(response, giveUp);
     } catch (error) {
       // Lost behind the question: nobody knows how far it came, so it counts.
-      if (sent.was && !counts) meter.begin(this.expected);
+      if (sent.was && !counts) meter.begin(this.payable);
       if (giveUp.signal.aborted && !this.stop.signal.aborted) throw giveUp.signal.reason;
       throw error;
     } finally {
@@ -353,7 +357,7 @@ class Asking {
         }
         meter.counted(reader.counted);
         if (meter.isSpent()) throw new Stopped(this.spent(`so the answer of ${this.ai.name} stops here`));
-        if (reader.isOver) return;
+        if (reader.isOver) break;
         if (reader.ending !== null) {
           if (!isEnding) this.keepQuiet(limits.behindEndMs, () => response.body.destroy());
           isEnding = true;
@@ -571,12 +575,10 @@ class Asking {
   private fail(error: unknown): void {
     const { link, room } = this.turn;
     const reason: unknown = this.stop.signal.aborted ? this.stop.signal.reason : error;
-    if (reason instanceof Stopped) {
-      this.tellCost();
-      return this.emit(reason.event);
-    }
-    const problem = problemOf(reason, link.permit, false);
+    // Whatever went wrong, what was asked may have to be paid.
     this.tellCost();
+    if (reason instanceof Stopped) return this.emit(reason.event);
+    const problem = problemOf(reason, link.permit, false);
     const { ai, permit } = link;
     this.emit(wordsFor(problem, ai, { model: this.model, room, hasKey: Boolean(permit.key) }));
   }

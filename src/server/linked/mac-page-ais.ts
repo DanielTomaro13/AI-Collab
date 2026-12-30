@@ -14,7 +14,7 @@ import { tryOut } from './adapter.js';
 import { roomFor } from './fit.js';
 import { ADDRESS_BUTTONS, KNOWN_AIS_AT, OTHER_ADDRESS, knownAi, type KnownAi } from './known-ais.js';
 import { agrees } from './link.js';
-import { factsOf, linkTo, lookOnThisMac, modelsOf, ollamaAt, suggested, type Model, type ModelList } from './lists.js';
+import { factsOf, isNameOfModel, linkTo, lookOnThisMac, modelsOf, ollamaAt, suggested, type Model, type ModelList } from './lists.js';
 import {
   ROOMS_AT_HOME,
   ROOMS_OF_COMPANIES,
@@ -210,7 +210,7 @@ class AiDesk {
     for (const name of new Set([models.fast, models.deep])) {
       const listed = list?.models.find((model) => model.name === name);
       if (!listed && list) throw new PageError('Choose a model.');
-      if (!/^[!-~]{1,200}$/.test(name) || /[<>"'\\`]/.test(name)) throw new PageError('This is not a name of a model. Copy it again.');
+      if (!isNameOfModel(name, permit)) throw new PageError('This is not a name of a model. Copy it again.');
       const facts = await orStopped(factsOf(link, name, signal), signal);
       const own = { name, most: null, now: null, seesPictures: null, thinks: null, price: null, ...listed };
       chosen.push({ ...own, ...Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== null)) });
@@ -449,6 +449,8 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
   app.get('/ais/d/:id/who', (c) => desk.show(c, whoSheet(ais.draftOf(c), {}, desk.noteOf(c))));
   app.post('/ais/d/:id/who', async (c) => {
     const draft = ais.draftOf(c);
+    // An old page. Where a linked one answers never changes.
+    if (draft.ai) return desk.go(c, `/ais/a/${draft.ai.id}`, { words: 'Who answers there cannot be changed later. To change it, remove this AI and link it again.' });
     const typed = await typedIn(c);
     const company = chars(typed.company ?? '', 30);
     if (typed.answers === 'company' ? !company : typed.answers !== 'itself') {
