@@ -5,6 +5,7 @@ import { readRunLinked } from '../src/shared/linked.js';
 import type { ProviderId, RunMode, RunRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll, fenced, section, teamPlan, type Call } from './engine-harness.js';
 import { CLOUD, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
+import { bootWorkflows, planOf as planOfSteps, WRITE } from './workflow-harness.js';
 
 /** All ways of working when some or all of the agents are linked AIs. */
 
@@ -195,6 +196,32 @@ describe('Relay', () => {
     expect(prompt).not.toContain(text('FIRST'));
     expect(prompt).toContain('FIRST_END');
     expect(tokensOf(system) + tokensOf(prompt)).toBeLessThanOrEqual(t.server.adapters.roomOf(TINY.id!, 'fast')!);
+  });
+});
+
+describe('a workflow', () => {
+  it('gives a step with little room what it can of the results, and the draft more than the check', async () => {
+    const t = await bootWorkflows({ linked: [TINY, GARAGE], onlyLinked: true });
+    const [tiny, words] = [TINY.id!, 'all the words of it '.repeat(900)];
+    const usual = t.h.script;
+    t.h.script = (call) => {
+      const name = /OUT_[A-Z]+/.exec(String(usual(call)))?.[0];
+      return name && `${name} ${words}${name}_END`;
+    };
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOfSteps(WRITE, [tiny, garage]));
+    await t.until(id, 'done');
+    expect(t.calls.map(({ agent }) => agent)).toEqual([tiny, garage, tiny]);
+    const [, check, finish] = t.calls as [Call, Call, Call];
+    expect(check.prompt).toContain(`OUT_WRITE ${words}OUT_WRITE_END`);
+    expect(check.prompt).toContain('<earlier_result title="Write" by="tiny">');
+    const blockOf = (title: string): string =>
+      new RegExp(`<earlier_result title="${title}"[\\s\\S]*?</earlier_result>`).exec(finish.prompt)![0];
+    for (const block of [blockOf('Write'), blockOf('Check')]) expect(block).toMatch(/truncated \d+ chars[\s\S]*_END/);
+    expect(blockOf('Write').length).toBeGreaterThan(blockOf('Check').length * 2);
+    expect(tokensOf(finish.system) + tokensOf(finish.prompt)).toBeLessThanOrEqual(t.server.adapters.roomOf(tiny, 'fast')!);
+    const run = t.server.repo.getRun(t.view(id).runIds.at(-1)!)!;
+    expect(readRunLinked(run)[tiny]?.missed).toEqual(['texts']);
   });
 });
 

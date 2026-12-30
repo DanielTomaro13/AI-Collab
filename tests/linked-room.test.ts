@@ -130,6 +130,10 @@ describe('what does not fit', () => {
     expect(blockOf(prompt, 'peer_1')).toMatch(MARK);
     const small = fitIntoRoom(matter({ texts, whole: 2 }), 800).prompt;
     expect(tokensOf(blockOf(small, 'peer_2'))).toBeGreaterThan(5 * tokensOf(blockOf(small, 'peer_0')) - 200);
+    // What a colleague found wrong with it can still be read.
+    const checked = fitIntoRoom(matter({ texts: [text('check', 900), text('draft', 3000)], whole: 1 }), 2000).prompt;
+    expect(tokensOf(blockOf(checked, 'peer_0'))).toBeGreaterThan(350);
+    expect(tokensOf(blockOf(checked, 'peer_1'))).toBeGreaterThan(1000);
   });
 
   it('is the middle of new files, while earlier ones are only named', () => {
@@ -157,6 +161,10 @@ describe('what does not fit', () => {
     expect(missed).toEqual(['texts']);
     expect(blockOf(prompt, 'earlier_result')).toMatch(MARK);
     expect(prompt).toContain('title="Prices" by="grok"');
+    // The mark is explained once, whatever else was cut.
+    const more = fitIntoRoom(matter({ results: [result], notes: [note('owner_profile', 900)] }), 600);
+    expect(more.missed.sort()).toEqual(['notes', 'texts']);
+    expect(more.prompt.split('stands where a piece is missing')).toHaveLength(2);
   });
 });
 

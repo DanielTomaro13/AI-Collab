@@ -35,6 +35,8 @@ const ROOM_STEP = 500;
 const LEAST_PIECE = 40;
 /** No text of a teammate is cut below this, however small the room is. */
 const LEAST_TEXT_CHARS = 200;
+/** What the others keep next to the text that is cut last. A check that nobody can read helps nobody. */
+const OTHERS_SHARE = 0.25;
 /** Files of earlier messages that do not fit are only named, and only the newest of them. */
 const MAX_LEFT_OUT_NAMED = 3;
 const MAX_FIT_ATTEMPTS = 4;
@@ -137,7 +139,8 @@ function cutTexts(texts: readonly string[], chars: number, whole: number): strin
   if (main === undefined) return fitTexts(texts, chars, -1, LEAST_TEXT_CHARS);
   const others = texts.filter((_, i) => i !== whole);
   const least = others.reduce((sum, text) => sum + Math.min(text.length, LEAST_TEXT_CHARS), 0);
-  const kept = truncateHeadTail(main, Math.max(LEAST_TEXT_CHARS, chars - least));
+  const forOthers = Math.max(least, Math.min(others.join('').length, Math.floor(chars * OTHERS_SHARE)));
+  const kept = truncateHeadTail(main, Math.max(LEAST_TEXT_CHARS, chars - forOthers));
   return fitTexts(others, chars - kept.length, -1, LEAST_TEXT_CHARS).toSpliced(whole, 0, kept);
 }
 
@@ -260,7 +263,9 @@ function build(matter: ReadingMatter, room: number, around: AroundQuestion): Omi
   if (isCut(someTexts, texts) || results.some(({ shortened }) => shortened)) missed.add('texts');
   const { ofResults, ofTeam } = fenceTexts(someTexts);
   take([...ofResults, ...ofTeam]);
-  const hasMark = [...sentNotes, ...sentFiles, ...ofResults, ...ofTeam].some((section) => section.includes(MARK));
+  // Results that were cut explain the mark themselves.
+  const isExplained = ofResults.some((section) => section.includes(ABOUT_MARKS));
+  const hasMark = !isExplained && [...sentNotes, ...sentFiles, ...ofTeam].some((section) => section.includes(MARK));
 
   const usual = (room - sizeOf(sentNotes) - sizeOf(sentFiles)) * (around.project ? TURNS_SHARE_WITH_PROJECT : 1);
   const older = fitOlderTurns(matter.turns, usual, free - forProject - sizeOf([fenceTurns([])]));
