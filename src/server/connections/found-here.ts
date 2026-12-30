@@ -90,7 +90,8 @@ export function readCommand(command: string, args: string[], variables: string[]
   const address = rest.find((word) => /^https?:\/\//.test(word));
   // It only passes everything on to an address, and the app can go there itself.
   if (name === 'mcp-remote' && address) return webFrom(address);
-  const holdsKey = keyAmong(rest) !== null;
+  // The way to a folder on this Mac can look like random text, as the folders for temporary files do.
+  const holdsKey = keyAmong(rest.map((word) => (isFolder(word) ? '' : word))) !== null;
   // `${NAME}` is filled in by the other app.
   const isFilledIn = rest.some((word) => word.includes('${'));
   const words = holdsKey || isFilledIn ? [] : rest.map((word) => (isFolder(word) ? expandHomeDir(word) : word));

@@ -4,12 +4,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { Repository } from '../src/server/db/repo.js';
 import { createLibrary, type Library } from '../src/server/library/index.js';
 import { createLogger } from '../src/server/logger.js';
-import { openMac, type MacWorld } from './mac-page-visitor.js';
+import { openMac, type VisitedMac } from './mac-page-visitor.js';
 import { startStandInGit, type StandInGit } from './stand-in-git.js';
 import { startStandInService } from './stand-in-service.js';
 
 let git: StandInGit;
-let mac: MacWorld;
+let mac: VisitedMac;
 let library: Library;
 beforeAll(async () => {
   git = await startStandInGit();

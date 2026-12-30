@@ -129,6 +129,14 @@ describe('one entry', () => {
     expect(started('/usr/local/bin/bunx', 'a')).toEqual(['a latest']);
   });
 
+  it('takes a folder whose name looks like random text, and no key', () => {
+    const folder = path.join(home, '609dj45d7gl546wl1mn7dsbh0000gn');
+    fs.mkdirSync(folder);
+    expect(readCommand('npx', ['a', folder])).toMatchObject({ args: [], folder, tellFolder: true });
+    expect(readCommand('npx', ['a', folder])).not.toHaveProperty('remark');
+    expect(readCommand('npx', ['a', '--with', '609dj45d7gl546wl1mn7dsbh0000gn'])).toMatchObject({ args: [], remark: expect.stringContaining('holds a key') });
+  });
+
   it('keeps the folder where the program wants it', () => {
     expect(readCommand('npx', ['a', '--root', home, '--fast'])).toMatchObject({ folder: home, tellFolder: false, args: ['--root', home, '--fast'] });
     expect(readCommand('npx', ['a', home, path.dirname(home)])).toMatchObject({ folder: home, args: [home], remark: expect.stringContaining('several folders') });

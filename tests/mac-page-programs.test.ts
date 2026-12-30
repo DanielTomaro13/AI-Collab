@@ -7,10 +7,10 @@ import type { PackageFacts, ProgramTarget } from '../src/server/connections/prog
 import { programDirs } from '../src/server/connections/program-files.js';
 import { ServiceError } from '../src/server/connections/types.js';
 import { offers, SEARCH } from './connections-harness.js';
-import { openMac, send, type MacWorld } from './mac-page-visitor.js';
+import { openMac, send, type VisitedMac } from './mac-page-visitor.js';
 import { startStandInService } from './stand-in-service.js';
 
-let mac: MacWorld;
+let mac: VisitedMac;
 let home: string;
 let installed: ProgramTarget[];
 let facts: PackageFacts;

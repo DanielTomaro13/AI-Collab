@@ -6,9 +6,9 @@ import { factsOfCalls, viewCall } from '../src/server/connections/view.js';
 import { Repository } from '../src/server/db/repo.js';
 import { kindOf, titleOf, warningsOf } from '../src/web/lib/tool-calls.js';
 import { connect } from './connections-harness.js';
-import { askFor, openMac, send, type MacWorld } from './mac-page-visitor.js';
+import { askFor, openMac, send, type VisitedMac } from './mac-page-visitor.js';
 
-let mac: MacWorld;
+let mac: VisitedMac;
 let isRunning = true;
 let notes: ConnectionRecord;
 
