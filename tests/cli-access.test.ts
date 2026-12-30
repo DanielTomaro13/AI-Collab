@@ -280,6 +280,15 @@ describe('Grok access', () => {
     });
     return new RegExp(`^${source}$`, 'u').test(file);
   };
+  /** Grok 2 reads a glob in the same way only when it has no `?` and every class holds a `/`. */
+  const readExactly = (glob: string) =>
+    !/\?/.test(glob.replace(/\[!?\]?[^\]]*\]/g, '')) && [...glob.matchAll(/\[!?\]?[^\]]*\]/g)].every(([set]) => set.includes('/'));
+  /** Any other rule closes whatever begins and ends alike, however many folders lie between. */
+  const globMatchesInGrok2 = (glob: string, file: string) => {
+    if (readExactly(glob)) return globMatches(glob, file);
+    const parts = glob.split(/\[!?\]?[^\]]*\]|[*?]+/).map((part) => part.replace(/[.^$+(){}|\\[\]]/g, '\\$&'));
+    return new RegExp(`^${parts.join('[^]*')}$`, 'u').test(file);
+  };
   const deniedPaths = (access: TurnAccess) => {
     const args = buildGrokCliArgs({ sandboxDir: '/sandbox', access });
     return args.flatMap((arg, i) => (args[i - 1] === '--deny' ? [arg.replace(/^Read\((.*)\)$/s, '$1')] : []));
@@ -292,7 +301,10 @@ describe('Grok access', () => {
       const folder = `/Folders/me/${name}`;
       const globs = deniedPaths({ web: true, projectDir: folder, changes: false });
       const denied = (file: string) => globs.some((glob) => globMatches(glob, file));
-      expect([folder, `${folder}/a.txt`, `${folder}/.git/x/y`].filter(denied), name).toEqual([]);
+      const inside = [folder, `${folder}/a.txt`, `${folder}/.git/x/y`];
+      expect(inside.filter(denied), name).toEqual([]);
+      expect(inside.filter((file) => globs.some((glob) => globMatchesInGrok2(glob, file))), name).toEqual([]);
+      expect(globs.filter((glob) => !readExactly(glob)), name).toEqual([]);
       const outside = [
         '/etc/hosts', '/Folders/me/b.txt', `/Folders/me/${name}2/a.txt`, `/Folders/me/${name[0]}`,
         '/Folders/m/x', '/Folders/you/a.txt', '/folders/me/a.txt', '/.x/a', `/Folders/me/.${name}/a.txt`, `/Folders/me/${name}x`,
@@ -345,6 +357,7 @@ describe('Grok access', () => {
       GROK_HOME: path.join(home, 'access'),
       GROK_AUTH_PATH: path.join(home, 'auth.json'),
       GROK_FOLDER_TRUST: '0',
+      GROK_SHARED_DAEMON: '0',
       AI_COLLAB_PROJECT_DIR: project,
       AI_COLLAB_WEB: '1',
     });
@@ -361,6 +374,65 @@ describe('Grok access', () => {
     expect(toml).toContain('{ action = "deny", tool = "read", pattern = "**/.[eE][nN][vV]" }');
     expect(toml).toContain('{ action = "deny", tool = "bash" }');
     expect(toml).toContain('[storage]\ncleanup_ttl_days = 1');
+  });
+
+  describe('the switch for the web search', () => {
+    const GROK_2 = 'grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]';
+    const web = { web: true, projectDir: null, changes: false };
+    /** A Grok that notes each question for its version, and answers a turn with the switch as it is. */
+    const grok = (version: string) => {
+      const cli = setup(
+        'grok',
+        `const args = process.argv.slice(2);
+if (args.includes('--version')) { require('node:fs').appendFileSync(__dirname + '/asked', 'x'); console.log(${JSON.stringify(version)}); process.exit(0); }
+process.stdin.resume(); process.stdin.destroy();
+console.log(JSON.stringify({ type: 'text', data: process.env.GROK_BACKEND_SEARCH }));`,
+      );
+      const asked = path.join(cli.root, 'asked');
+      return {
+        ...cli,
+        asked: () => (fs.existsSync(asked) ? fs.readFileSync(asked, 'utf8').length : 0),
+        switched: async (access?: TurnAccess) => answerOf(await cli.turn({ access })),
+      };
+    };
+
+    it.each([
+      [GROK_2, '1'],
+      ['grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]', '1'],
+      ['grok 10.1.0', '1'],
+      ['grok 1.0.116 (d45bc0d81417)', '0'],
+      ['grok 1.0.122 (6601fc1d2a9d)', '0'],
+      ['Version 2.0.31 is available', '0'],
+      ['', '0'],
+    ])('answers "%s": %s in turns with web access, and off in all others', async (version, wanted) => {
+      const { project } = makeProject();
+      const { switched } = grok(version);
+      expect(await switched(web)).toBe(wanted);
+      expect(await switched({ ...web, projectDir: project })).toBe(wanted);
+      expect(await switched({ ...web, web: false, projectDir: project })).toBe('0');
+      expect(await switched({ ...web, web: false })).toBe('0');
+      expect(await switched()).toBe('0');
+    });
+
+    it('asks for the version once per program, and only when a search needs it', async () => {
+      const { switched, asked, adapter, config } = grok(GROK_2);
+      const { project } = makeProject();
+      await switched();
+      await switched({ ...web, web: false, projectDir: project });
+      expect(asked()).toBe(0);
+      for (let i = 0; i < 3; i++) await switched(web);
+      expect(asked()).toBe(1);
+
+      const bin = config.providers.grok.bin;
+      fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace(GROK_2, 'grok 1.0.122 (6601fc1d2a9d)'));
+      expect(await switched(web)).toBe('0');
+      expect(asked()).toBe(2);
+
+      fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace('grok 1.0.122 (6601fc1d2a9d)', GROK_2));
+      expect((await adapter.healthCheck()).cliVersion).toBe(GROK_2);
+      expect(await switched(web)).toBe('1');
+      expect(asked()).toBe(3);
+    });
   });
 
   it('writes the rules again when somebody changed them', () => {
@@ -407,6 +479,45 @@ describe('Grok access', () => {
       expect(decide(call('grep', { pattern: 'x', path: '/' }), env)).toBe('deny');
       expect(decide(call('grep', { pattern: 'x' }), env)).toBe('deny');
       expect(decide(call('read_file', { target_file: 'README.md' }), env)).toBe('deny');
+    });
+
+    it('judges a path with .. after a link in both ways in which it can be read', () => {
+      const { project, sibling } = makeProject();
+      const env = { AI_COLLAB_PROJECT_DIR: project };
+      fs.mkdirSync(path.join(project, 'src', 'deep'));
+      fs.symlinkSync('src/deep', path.join(project, 'short'));
+      for (const name of ['README.md', 'src/README.md', 'src/linkfile.txt', 'src/notes.txt']) fs.writeFileSync(path.join(project, name), 'x\n');
+      const file = (name: string) => decide(call('read_file', { target_file: `${project}/${name}` }), env);
+      expect(file('src/../README.md')).toBe('allow');
+      expect(file('short/../README.md')).toBe('allow');
+      // One reading leads to an ordinary file, the other one out of the folder.
+      expect(file('short/../linkfile.txt')).toBe('deny');
+      fs.writeFileSync(path.join(path.dirname(project), 'app.ts'), 'x\n');
+      expect(file('short/../../app.ts')).toBe('deny');
+      expect(file(`short/../../${path.basename(sibling)}/notes.txt`)).toBe('deny');
+    });
+
+    it('holds a search for names to the folder, under each name that it can have', () => {
+      const { project, sibling } = makeProject();
+      const env = { AI_COLLAB_PROJECT_DIR: project };
+      const search = (pattern: unknown, folder = project) => [
+        decide(call('list_dir', { target_directory: folder, pattern }), env),
+        decide(call('glob', { target_directory: folder, glob_pattern: pattern }), env),
+      ];
+      for (const pattern of ['**/*', '*', 'src/*', '**/*.{ts,tsx}', '{src,docs}/**/*.md', '.git*', '**/[...slug].tsx', 'a..b', '**/[a-c]*']) {
+        expect(search(pattern), pattern).toEqual(['allow', 'allow']);
+      }
+      for (const pattern of [
+        '..', '../*', '../sibling/*', 'src/../../*', '**/../*', '{../*,x}', '[.][.]/*', `${sibling}/*`, '/etc/*', '{/etc/*,x}', '~/*',
+        '.env', '**/.env*', '**/.ENV', '*.pem', '{src,.env}', '.git/config', '.ssh/**', 7, null, ['*'],
+      ]) {
+        expect(search(pattern), String(pattern)).toEqual(['deny', 'deny']);
+      }
+      for (const folder of [sibling, '/', `${project}/..`, `${project}/linkdir`, 'src', '']) {
+        expect(search('*', folder), folder).toEqual(['deny', 'deny']);
+      }
+      expect(decide(call('list_dir', { pattern: '*' }), env)).toBe('deny');
+      expect(decide(call('glob', { target_directory: project, pattern: '*' }), {})).toBe('deny');
     });
 
     it('refuses what it cannot judge and every other tool', () => {
@@ -464,6 +575,80 @@ describe('Grok access', () => {
     expect(urls(events)).toEqual(['https://example.com/a', 'https://example.com/b']);
     expect(thoughts(events)).toBe('Let me look. ');
     expect(answerOf(events)).toBe('Final answer.');
+  });
+
+  it('follows the tool calls of Grok 2, which words them in another way', async () => {
+    const { project, sibling } = makeProject();
+    const listed = (folder: string, content: string) => ({ rawOutput: { type: 'ListDir', Content: { content, absolute_root_path: folder } } });
+    const { turn } = setup(
+      'grok',
+      prints([
+        toolCall('1', 'glob', { target_directory: `${project}/src/**/*.ts` }),
+        toolUpdate('1', 'completed', listed(`${project}/src`, 'app.ts')),
+        toolCall('2', 'glob', { target_directory: `${project}/../*` }),
+        toolUpdate('2', 'completed', listed(project, '')),
+        toolCall('3', 'glob', { target_directory: `${sibling}/*` }),
+        toolUpdate('3', 'failed', refusal(`Only files inside ${project} can be used.`)),
+        toolCall('4', 'read_file', { target_file: `${project}/.env` }),
+        toolUpdate('4', 'failed', refusal('Files that hold passwords or keys are closed.')),
+        toolCall('5', 'read_file', { target_file: `${project}/src/app.ts` }),
+        toolUpdate('5', 'failed', refusal('The file is too large.')),
+        says('Done.'),
+        { type: 'end', stopReason: 'end_turn' },
+      ]),
+    );
+    const events = await turn({ access: { web: false, projectDir: project, changes: false } });
+    expect(errorOf(events)).toBeUndefined();
+    expect(activities(events)).toEqual([
+      { kind: 'list_files', outcome: 'used', detail: 'src' },
+      { kind: 'list_files', outcome: 'used', detail: '.' },
+      { kind: 'list_files', outcome: 'refused' },
+      { kind: 'read_file', outcome: 'refused', detail: '.env' },
+      { kind: 'read_file', outcome: 'failed', detail: 'src/app.ts' },
+    ]);
+    expect(answerOf(events)).toBe('Done.');
+
+    for (const folder of [sibling, `${project}/linkdir`]) {
+      const outside = setup(
+        'grok',
+        prints([
+          toolCall('1', 'glob', { target_directory: `${folder}/*` }),
+          toolUpdate('1', 'completed', listed(folder, 'notes.txt')),
+          says('There are notes.'),
+          { type: 'end', stopReason: 'end_turn' },
+        ]),
+      );
+      const stopped = await outside.turn({ access: { web: false, projectDir: project, changes: false } });
+      expect(errorOf(stopped)).toMatchObject({ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('outside the project') });
+      expect(answerOf(stopped)).toBeUndefined();
+    }
+  });
+
+  it('reports the searches of Grok 2 with the sources that their text names', async () => {
+    const answer = 'Node 24 is current. [[1]](https://example.com/a) Older ones: [[2]](https://example.com/b)';
+    const { turn } = setup(
+      'grok',
+      prints([
+        toolCall('1', 'web_search', { query: 'node lts' }),
+        { type: 'tool_call_update', toolCallId: '1', status: null, content: [], rawOutput: null },
+        toolUpdate('1', 'completed', { rawOutput: { type: 'WebSearch', query: 'node lts', content: answer, citations: [], allowed_domains: null } }),
+        toolCall('2', 'web_search', { query: 'node 25' }),
+        toolUpdate('2', 'failed', refusal('An error occurred while searching the web')),
+        toolCall('3', 'web_search', { query: 'node 26' }),
+        toolUpdate('3', 'failed', refusal('Web search is off in this conversation.')),
+        says('Done.'),
+        { type: 'end', stopReason: 'end_turn' },
+      ]),
+    );
+    const events = await turn({ access: { web: true, projectDir: null, changes: false } });
+    expect(errorOf(events)).toBeUndefined();
+    expect(activities(events)).toEqual([
+      { kind: 'web_search', outcome: 'used', detail: 'node lts' },
+      { kind: 'web_search', outcome: 'failed', detail: 'node 25' },
+      { kind: 'web_search', outcome: 'refused', detail: 'node 26' },
+    ]);
+    expect(urls(events)).toEqual(['https://example.com/a', 'https://example.com/b']);
+    expect(answerOf(events)).toBe('Done.');
   });
 
   it('stops when a file outside the folder was opened after all', async () => {
