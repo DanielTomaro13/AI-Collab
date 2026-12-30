@@ -50,11 +50,12 @@ async function startSilent(turnsAway: (request: http.IncomingMessage) => boolean
   };
 }
 /** Sends a form that takes its time, stops that, and looks where it leads. */
-async function stopped(to: string, fields: Record<string, string> = {}): Promise<void> {
+async function stopped(to: string, fields: Record<string, string> = {}, meanwhile = async (): Promise<unknown> => undefined): Promise<void> {
   const { origin } = new URL(mac.page.url);
   const headers = { origin, 'content-type': 'application/x-www-form-urlencoded' };
   const { headers: { location } } = await send(mac.page.url + to, { method: 'POST', headers, body: new URLSearchParams(fields).toString() });
   expect(location).toContain('/wait/');
+  await meanwhile();
   await send(`${origin}${location}/stop`, { method: 'POST', headers });
   const { body } = await send(origin + location!);
   expect(body).not.toContain('/stop"');
@@ -413,6 +414,24 @@ describe('a key', () => {
       expect(at.note).toBe('The service did not take this key.');
     } finally {
       (KNOWN_SERVICES as KnownService[]).pop();
+    }
+  });
+
+  it('leaves nothing behind when the connection is removed while the key is tried', async () => {
+    const at = await connectTo({ access: 'key' });
+    await at.press('Go on', { key: STAND_IN_KEY });
+    const { id } = only();
+    const slow = await startSilent();
+    try {
+      mac.db.run('UPDATE connections SET target_json = ?', JSON.stringify({ url: slow.url, atHome: true }));
+      await stopped(`c/${id}/key`, { key: 'another-long-key' }, async () => {
+        await at.open(`${mac.page.url}c/${id}/remove`);
+        await at.press('Remove');
+      });
+      expect([at.title, at.note]).toEqual(['Connections', 'This connection is not there any more.']);
+      expect(keysOf(mac.config.dataDir).read(id)).toEqual({});
+    } finally {
+      await slow.close();
     }
   });
 

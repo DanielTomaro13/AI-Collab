@@ -214,6 +214,8 @@ export class ConnectionDesk implements Giving {
     const { keys, db } = this.desk;
     const before = keys.read(id);
     const use = async (some: ConnectionKeys): Promise<void> => {
+      // Removed meanwhile, on another page.
+      if (!this.desk.store.get(id)) return;
       keys.write(id, some);
       if (kind === 'program') await endProgram(id, db);
     };

@@ -198,5 +198,10 @@ describe('a phone that may say yes', () => {
     await at().press('Show me the number');
     const [, first, last] = /enter this number there: (\d{3}) (\d{3}) The number works until/.exec(at().text)!;
     expect(takeDeviceCode(mac.config.dataDir, `${first}${last}`)).toBe('ok');
+    // The number is gone from the page once a device has used it.
+    repo.setYesKey(id, { credentialId: 'd', spki: 's', alg: -7, rpId: 'example.ts.net', at: Date.now() + 1 });
+    await at().open(`${mac.page.url}phone`);
+    expect(at().text).not.toContain('enter this number');
+    expect(at().text).toContain('Show me the number');
   });
 });

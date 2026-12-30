@@ -73,17 +73,19 @@ export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunni
 
   // --- The number for a phone ---
 
-  let code: PhoneFacts['code'] = null;
+  let code: (PhoneFacts['code'] & { madeAt: number }) | null = null;
   app.get('/phone', (c) => {
     const devices = repo.listSessions().flatMap(({ id, deviceLabel }) => {
       const key = repo.yesKeyOf(id);
       return key ? [{ name: deviceLabel, since: key.at }] : [];
     });
-    return desk.show(c, phoneSheet(base, { code: code && code.until > Date.now() ? code : null, devices, note: desk.noteOf(c) }));
+    const { madeAt = 0, until = 0 } = code ?? {};
+    const isUsed = devices.some(({ since }) => since > madeAt);
+    return desk.show(c, phoneSheet(base, { code: until > Date.now() && !isUsed ? code : null, devices, note: desk.noteOf(c) }));
   });
   app.post('/phone', (c) => {
     try {
-      code = newDeviceCode(desk.config.dataDir);
+      code = { madeAt: Date.now(), ...newDeviceCode(desk.config.dataDir) };
     } catch (error) {
       return desk.go(c, '/phone', { words: wordsOf(error) });
     }
