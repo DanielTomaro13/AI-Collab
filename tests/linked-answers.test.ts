@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AccessOverview } from '../src/shared/access.js';
 import type { ProvidersAnswer } from '../src/shared/linked.js';
 import type { ApiErrorEnvelope } from '../src/shared/errors.js';
-import type { RunRecord, ThreadRecord } from '../src/shared/types.js';
+import type { ProviderId, RunRecord, ThreadRecord } from '../src/shared/types.js';
 import type { UsageOverview } from '../src/shared/usage.js';
 import type { WorkloadOverview } from '../src/shared/workload.js';
-import { bootEngine, closeAll } from './engine-harness.js';
+import { bootEngine, closeAll, fenced, review, teamPlan } from './engine-harness.js';
 import { CLOUD, GARAGE, STUDY, addLinked, removeLinked } from './linked-harness.js';
 
 /** What routes and the registry say with and without linked AIs. An app from before them has to go on working. */
@@ -154,9 +154,27 @@ describe('an AI that is not linked any more', () => {
       ['/api/threads', 'POST', { defaultAgents: [gone] }],
       [`/api/threads/${id}`, 'PATCH', { defaultAgents: [gone] }],
       ['/api/teams/team-00001', 'PUT', { team }],
+      ['/api/workflows/any', 'POST', { do: 'from', part: 1, agent: gone }],
+      [`/api/access/${gone}`, 'PUT', { web: true }],
+      [`/api/workload/share/${gone}`, 'PUT', { share: 'less' }],
+      [`/api/providers/${gone}/reset`, 'POST', {}],
     ] as const) {
       expect(problemOf(await t.api(route, method, body)), route).toEqual([422, 'AI_NOT_LINKED']);
     }
+    expect(t.calls).toEqual([]);
+  });
+
+  it('is why a message that waited is not sent, whatever it would have cost', async () => {
+    const t = await bootEngine({ linked: [STUDY] });
+    const { id } = t.thread();
+    const breaker = t.server.adapters.getCircuitBreaker();
+    breaker.recordQuotaCap('claude', Date.now() + 60_000);
+    const waiting = { id: 'wait-1', content: 'Hi', waitsFor: 'agents', agents: ['claude'], routing: 'manual', selectedAgents: ['claude', STUDY_ID] };
+    expect((await t.api(`/api/threads/${id}/waiting`, 'POST', waiting)).status).toBe(202);
+    removeLinked(t.server.repo.db, STUDY_ID);
+    breaker.reset('claude');
+    const problem = () => t.server.repo.db.get<{ problem: string | null }>('SELECT problem FROM waiting_messages')?.problem;
+    expect(await t.waitFor(problem, 'the message to be held back')).toBe('Study is not linked any more. Nobody was asked.');
     expect(t.calls).toEqual([]);
   });
 
@@ -191,4 +209,37 @@ it('answers alone, by its name, in every way that works with one', async () => {
   expect(last!.system).toContain('you are Study. Earlier replies labelled "study" are yours');
   expect(last!.prompt).toContain('study');
   expect(t.calls.map(({ system, prompt }) => system + prompt).join('\n')).not.toContain('own:');
+});
+
+it('is known to the others by its short name in whatever they read', async () => {
+  const lead = { ...STUDY, settings: { ...STUDY.settings, context: 64_000, mayLead: true } };
+  const t = await bootEngine({ linked: [lead, GARAGE] });
+  const { id } = t.thread();
+  const parts = teamPlan({ needsRevisionRound: true });
+  t.h.script = ({ phase }) => {
+    if (phase === 'plan') return fenced('Parts.', 'ai-collab-plan', parts);
+    return phase === 'review' ? review({ criticalGap: true, gaps: ['The sum is missing'] }) : undefined;
+  };
+  const withClaude: ProviderId[] = [STUDY_ID, 'claude'];
+  const twoLinked: ProviderId[] = [STUDY_ID, GARAGE.id!];
+  for (const [mode, selectedAgents] of [
+    ['parallel', withClaude],
+    ['council', withClaude],
+    ['collaborate', withClaude],
+    // Without one of the four, a linked AI leads and gets the parts.
+    ['collaborate', twoLinked],
+  ] as const) {
+    await t.finish((await t.start(id, mode, { selectedAgents })).id);
+  }
+  const relayConfig = withClaude.map((agentId, i) => ({ agentId, role: `Step ${i}` }));
+  await t.finish((await t.start(id, 'relay', { selectedAgents: undefined, relayConfig })).id);
+  const work = { id: 'w', workflowId: 'write-check-finish', question: 'Is it fair?', agents: withClaude };
+  expect((await t.api(`/api/threads/${id}/workflows`, 'POST', work)).status).toBe(202);
+  await t.waitFor(() => t.server.workflows.view(id)[0]?.state === 'done', 'the end of the workflow');
+
+  const read = t.calls.map(({ system, prompt }) => `${system}\n${prompt}`);
+  expect(read.filter((text) => text.includes('own:'))).toEqual([]);
+  for (const named of ['"owner": "study"', 'agent="study"', 'by="study"']) {
+    expect(read.some((text) => text.includes(named)), named).toBe(true);
+  }
 });

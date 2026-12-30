@@ -10,6 +10,7 @@ import {
   type AgentMap,
   type BuiltInId,
   type LeftOut,
+  type LinkedId,
   type ProviderAdapter,
   type ProviderCapabilities,
   type ProviderHealth,
@@ -19,10 +20,13 @@ import {
 } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
+import { OWN_PORTS } from '../connections/safe-fetch.js';
 import type { DbClient } from '../db/client.js';
 import { LinkedAdapter } from '../linked/adapter.js';
+import type { LinkedLimits } from '../linked/asking.js';
 import { LinkedAis } from '../linked/linked-ais.js';
 import type { LinkedAi } from '../linked/types.js';
+import { serverOf } from '../linked/view.js';
 import type { Logger } from '../logger.js';
 import { probeSeatbelt } from '../sandbox/seatbelt.js';
 import { AntigravityApiAdapter, AntigravityCliAdapter, parseAgyNdjsonLine } from './antigravity.js';
@@ -73,6 +77,8 @@ export interface AdapterRegistryOptions {
   probeSandbox?: typeof probeSeatbelt;
   /** Where the linked AIs are. Without it there are only the four. */
   linked?: { db: DbClient; dataDir: string };
+  /** How long linked AIs may take (for tests). */
+  linkedLimits?: Partial<LinkedLimits>;
   /** Optional custom primary adapters (useful for unit/integration tests). */
   primaryOverrides?: AgentMap<ProviderAdapter>;
   /** Optional custom API fallback adapters. */
@@ -91,6 +97,9 @@ const LINKED_CODES: Partial<Record<LeftOut['why'], string>> = {
   limit: ERROR_CODES.API_QUOTA_EXCEEDED,
   rest: ERROR_CODES.CIRCUIT_OPEN,
 };
+
+/** Endings of a linked AI that are no sign that it needs a rest: the owner changed something, or a picture did not fit. */
+const NOT_ABOUT_THE_AI = new Set<string>([ERROR_CODES.ACCESS_LOWERED, ERROR_CODES.PROVIDER_UNAVAILABLE]);
 
 interface HealthCacheEntry {
   base: ProviderHealth;
@@ -172,9 +181,13 @@ export class AdapterRegistry implements AdapterRegistryLike {
           ...opts.linked,
           isMock: opts.config.defaultTransport === 'mock',
           contextBudgetTokens: opts.config.contextBudgetTokens,
+          circuit: (id) => this.circuitBreaker.getState(id),
           overrides: opts.primaryOverrides,
+          ...(opts.linkedLimits ? { limits: opts.linkedLimits } : {}),
         })
       : null;
+    // Nobody may link the app itself.
+    if (this.linked) OWN_PORTS.add(opts.config.port);
 
     this.primaryAdapters = {
       antigravity:
@@ -436,6 +449,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   peekCircuit(provider: ProviderId): { allowed: boolean; state: string; untilMs?: number; resetsAtMs?: number } {
+    // An own computer has to work the second it is switched on, so it never rests.
+    if (!isBuiltIn(provider) && !this.costsMoney(provider)) return { allowed: true, state: 'closed' };
     const { allowed, state, resetsAtMs, cooldownUntilMs } = this.circuitBreaker.peekStatus(provider);
     const untilMs = resetsAtMs ?? cooldownUntilMs;
     return {
@@ -451,7 +466,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     forceApiFallback = false,
   ): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }> {
     if (!isBuiltIn(provider)) {
-      const problem = whyNotReady(await this.getHealth(provider));
+      const problem = whyNotReady(await this.getHealth(provider, true));
       if (!problem) return { ok: true };
       return { ok: false, code: LINKED_CODES[problem.why], message: `${describeNotReady({ agent: provider, ...problem })}.` };
     }
@@ -513,13 +528,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
     const { request, messageId, forceApiFallback, neverPaid, userInitiated, onQueue } = opts;
     const provider = request.provider;
-    if (!isBuiltIn(provider) && neverPaid && this.has(provider) && this.costsMoney(provider)) {
-      yield {
-        type: 'error',
-        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: `${agentName(provider)} may cost money, so it does not answer here by itself.`,
-        retryable: false,
-      };
+    if (!isBuiltIn(provider)) {
+      yield* this.streamLinked(provider, opts);
       return;
     }
     const primary = this.getAdapter(provider);
@@ -749,7 +759,97 @@ export class AdapterRegistry implements AdapterRegistryLike {
     }
   }
 
+  /** There is no paid API behind a linked AI and nobody who answers instead. Only companies can come to rest. */
+  private async *streamLinked(id: LinkedId, opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
+    const { request, messageId, neverPaid, userInitiated, onQueue } = opts;
+    const refusal = (code: string, message: string) => ({ type: 'error', code, message, retryable: false }) as const;
+    const ai = this.linkedOf(id);
+    if (!ai?.isOn) {
+      yield refusal(ERROR_CODES.AI_NOT_LINKED, `${describeNotReady({ agent: id, why: ai ? 'off' : 'gone' })}.`);
+      return;
+    }
+    const isCompany = ai.place === 'company';
+    if (neverPaid && isCompany) {
+      yield refusal(ERROR_CODES.PROVIDER_UNAVAILABLE, `${agentName(id)} may cost money, so it does not answer here by itself.`);
+      return;
+    }
+    if (request.attachments?.length && !ai.settings.seesPictures) {
+      yield refusal(ERROR_CODES.PROVIDER_UNAVAILABLE, `${agentName(id)} cannot look at pictures.`);
+      return;
+    }
+    const check = isCompany ? this.circuitBreaker.canExecute(id, 'linked', { userInitiated }) : null;
+    // Without credit a question costs nothing, and the owner may just have topped it up.
+    if (check && !check.allowed && !(userInitiated && check.state === 'open_quota')) {
+      yield {
+        ...refusal(check.code ?? ERROR_CODES.CIRCUIT_OPEN, check.message ?? `${agentName(id)} is not ready right now.`),
+        ...(check.resetsAtMs === null ? {} : { resetsAtMs: check.resetsAtMs }),
+      };
+      return;
+    }
+    const failed = (code: string, resetsAtMs?: number): void => {
+      if (!isCompany) return;
+      this.circuitBreaker.recordFailure(id, NOT_ABOUT_THE_AI.has(code) ? ERROR_CODES.RUN_ABORTED : code, { mode: 'linked', resetsAtMs });
+    };
+
+    const server = serverOf(ai);
+    let release: () => void;
+    let waited = false;
+    try {
+      release = await this.semaphore.acquire(
+        id,
+        request.signal,
+        () => {
+          waited = true;
+          onQueue?.(true);
+        },
+        { ...(server ? { key: server, most: 1 } : {}), goesFirst: opts.goesFirst === true },
+      );
+    } catch {
+      failed(ERROR_CODES.RUN_ABORTED);
+      yield refusal(ERROR_CODES.RUN_ABORTED, `Stopped while waiting for ${agentName(id)}.`);
+      return;
+    }
+
+    // A check of the key began before anything it could find out, so its success always counts.
+    const startedAt = check?.state === 'open_auth' ? undefined : Date.now();
+    let hasEnded = false;
+    try {
+      if (waited) {
+        onQueue?.(false);
+        if (opts.stillFits?.() === false) return;
+      }
+      const { shorter } = request;
+      const whole: AdapterTurnRequest = {
+        ...withProjectText(request),
+        ...(shorter
+          ? {
+              shorter: (room) => {
+                const next = shorter(room);
+                return next && withProjectText({ ...request, ...next });
+              },
+            }
+          : {}),
+      };
+      for await (const event of (this.getAdapter(id) as RuntimeAwareAdapter).streamTurn(whole, messageId ? { messageId } : {})) {
+        if (event.type === 'done') {
+          hasEnded = true;
+          if (isCompany) this.circuitBreaker.recordSuccess(id, 'linked', { startedAt });
+        } else if (event.type === 'error') {
+          hasEnded = true;
+          failed(event.code, event.resetsAtMs);
+        }
+        yield event;
+        if (event.type === 'error') return;
+      }
+    } finally {
+      // Whoever stopped listening says nothing about the AI.
+      if (!hasEnded) failed(ERROR_CODES.RUN_ABORTED);
+      release();
+    }
+  }
+
   resetCircuit(provider: ProviderId): void {
+    if (!isBuiltIn(provider)) this.linked?.forget(provider);
     this.circuitBreaker.reset(provider, this.getAdapter(provider).transport);
     this.healthCache.delete(provider);
   }

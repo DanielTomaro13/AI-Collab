@@ -64,6 +64,7 @@ describe('an answer that is complete', () => {
   });
 
   it('says why it stopped, and passes over tools that nobody offered', () => {
+    expect(['model_length', 'sensitive', 'stop'].map((one) => read(delta({}, one)).ending)).toEqual(['length', 'content_filter', 'stop']);
     expect(read(said({ content: 'Half' }) + line({ message: {}, done: true, done_reason: 'length' }))).toMatchObject({ text: 'Half', ending: 'length' });
     expect(read(delta({ tool_calls: [{ function: { name: 'look' } }] }) + delta({}, 'tool_calls'))).toMatchObject({ text: '', ending: 'tool_calls' });
   });
@@ -87,7 +88,9 @@ describe('an answer that is not complete', () => {
     for (const error of errors) {
       expect(read(delta({ content: 'Half ' }) + error), error).toMatchObject({ text: 'Half ', shown: { text: 'Half ' }, broken: ['error', 'unexpected EOF'] });
     }
-    expect(read(delta({}, 'error')).broken).toEqual(['error', '']);
+    for (const ending of ['error', 'network_error', 'abort', 'insufficient_system_resource']) {
+      expect(read(delta({}, ending)).broken, ending).toEqual(['error', '']);
+    }
   });
 
   it('stops as soon as another computer writes it', () => {
@@ -175,6 +178,17 @@ describe('a key that a server repeats', () => {
         expect(shown).toEqual({ text, thinking });
       }
     }
+  });
+
+  it('leaves nothing of it behind when the answer ends in the middle of it', () => {
+    const seen = (words: string) => read(delta({ content: words }), { key: KEY }).text;
+    for (const cut of [8, 14, 21]) {
+      expect(seen(`Your key is ${KEY.slice(0, cut)}`), String(cut)).toBe('Your key is [REDACTED]');
+      expect(seen(`Your key is "${KEY.slice(0, cut).toUpperCase()}`), String(cut)).toBe('Your key is "[REDACTED]');
+    }
+    expect(seen(`In base64: ${Buffer.from(KEY).toString('base64').slice(0, 20)}`)).toBe('In base64: [REDACTED]');
+    // So few letters are in many words.
+    expect(seen('This is an example')).toBe('This is an example');
   });
 
   it('does not hold back a long text without spaces', () => {

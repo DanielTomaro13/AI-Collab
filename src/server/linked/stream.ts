@@ -42,6 +42,9 @@ export const STREAM_LIMITS = {
   tokens: 10_000_000,
 } as const;
 
+/** What some services call it otherwise. */
+const USUAL_ENDINGS: Record<string, string> = { model_length: 'length', max_tokens: 'length', sensitive: 'content_filter' };
+
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const objectOf = (value: unknown): Json => (isObject(value) ? value : {});
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -193,6 +196,19 @@ class ThinkingInText {
   }
 }
 
+/** As much of a key at the end of a text is no coincidence any more. */
+const SHORTEST_BEGINNING = 8;
+
+/** An answer that ends in the middle of a key leaves the first part of it behind. */
+function withoutBegunKey(key: string, text: string): string {
+  const all = text.toLowerCase();
+  for (const form of [key, encodeURIComponent(key), Buffer.from(key).toString('base64')]) {
+    const begun = begunAtEnd(all, form.toLowerCase());
+    if (begun >= SHORTEST_BEGINNING) return `${text.slice(0, -begun)}[REDACTED]`;
+  }
+  return text;
+}
+
 /**
  * Takes a key out of a text that comes in pieces. No form of a key has a space in it, so the last word is held back
  * until it is complete.
@@ -213,7 +229,7 @@ class WithoutKey {
     while (!isEnd && end > least && /\S/.test(this.held[end - 1]!)) end -= 1;
     const text = this.held.slice(0, end);
     this.held = this.held.slice(end);
-    return text;
+    return isEnd ? withoutBegunKey(this.key, text) : text;
   }
 }
 
@@ -329,7 +345,8 @@ export class AnswerReader {
     const choice = objectOf(Array.isArray(piece.choices) ? piece.choices[0] : undefined);
     const wrong = errorIn(piece) ?? errorIn(choice);
     if (wrong !== null) throw new BrokenAnswer('error', wrong);
-    if (choice.finish_reason === 'error') throw new BrokenAnswer('error');
+    // In the words of several services. None of them says that the answer is complete.
+    if (/error|abort|cancel|interrupt|insufficient/i.test(textOf(choice.finish_reason))) throw new BrokenAnswer('error');
     if (piece.remote_host || piece.remote_model) throw new BrokenAnswer('passes-on');
 
     const said = objectOf(piece.message ?? choice.delta ?? choice.message);
@@ -346,7 +363,7 @@ export class AnswerReader {
     this.timing = timingIn(piece, counted) ?? this.timing;
     const wasOver = this.ending !== null;
     const ending = piece.done === true ? textOf(piece.done_reason) || 'stop' : textOf(choice.finish_reason);
-    if (ending) this.ending = ending;
+    if (ending) this.ending = USUAL_ENDINGS[ending] ?? ending;
     // The way of everybody else counts in a piece behind the end.
     this.isOver = piece.done === true || (wasOver && counted.input !== undefined);
   }

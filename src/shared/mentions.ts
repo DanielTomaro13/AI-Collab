@@ -1,4 +1,4 @@
-import { PROVIDER_IDS, type BuiltInId, type LinkedId, type ProviderId } from './types.js';
+import { PROVIDER_IDS, isAgentId, type LinkedId, type ProviderId } from './types.js';
 
 const MENTION_REGEX = /(?:^|(?<=[\s([{"']))@(antigravity|claude|grok|codex|chatgpt|all)\b/gi;
 
@@ -57,8 +57,9 @@ export function parseMentions(input: string, linked: readonly LinkedMention[] = 
         if (!found.includes(id)) found.push(id);
       }
     } else {
-      const id = linked.find(({ short }) => short === token)?.id ?? (token as BuiltInId);
-      if (!found.includes(id)) found.push(id);
+      const id = linked.find(({ short }) => short === token)?.id ?? token;
+      // The expression also takes letters that only look like the ones of a name.
+      if (isAgentId(id) && !found.includes(id)) found.push(id);
     }
   }
 
