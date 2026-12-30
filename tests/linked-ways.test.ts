@@ -131,8 +131,7 @@ describe('a part that needs another one', () => {
     const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
     // Twice this is how long a part waits among the four.
     t.server.config.wallTimeoutMs = 300;
-    const plan = teamPlan();
-    plan.subtasks = plan.subtasks.slice(0, 2).map((part, i) => ({ ...part, owner: i ? study : shed }));
+    const plan = { ...teamPlan(), subtasks: teamPlan().subtasks.slice(0, 2).map((part, i) => ({ ...part, owner: ['shed', 'study'][i] })) };
     t.h.script = ({ phase }) => (phase === 'plan' ? fenced('PLAN', 'ai-collab-plan', plan) : undefined);
     t.h.before = ({ phase, agent }) =>
       phase === 'subtask' && agent === shed ? new Promise((resolve) => setTimeout(resolve, 900)) : undefined;
