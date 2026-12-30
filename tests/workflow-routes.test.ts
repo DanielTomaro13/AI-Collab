@@ -44,7 +44,7 @@ describe('beginning a workflow', () => {
     const agents: ProviderId[] = ['antigravity', 'claude', 'grok'];
     const first = await begin(t, id, { agents });
     expect(first.status).toBe(202);
-    expect(first.body.workflow).toMatchObject({ id: 'w', title: 'My readers', state: 'working', question: 'LEASE fair?' });
+    expect(first.body.workflow).toMatchObject({ id: 'w', title: 'My readers', state: 'working', question: { text: 'LEASE fair?' } });
     expect(first.body.workflow.steps.map(({ seats }) => seats.map(({ agent }) => agent))).toEqual([['antigravity', 'claude'], ['grok']]);
     await t.until(id, 'done');
     expect((await begin(t, id, { agents })).body.workflow).toMatchObject({ id: 'w', state: 'done' });

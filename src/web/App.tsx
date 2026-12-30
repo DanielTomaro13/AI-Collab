@@ -107,7 +107,7 @@ import { useSchedules } from './lib/use-schedules.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
-import { castNow } from './lib/workflows.js';
+import { castNow, hasLaterStep } from './lib/workflows.js';
 import {
   clearCachedConversations,
   clearOfflineCache,
@@ -2622,9 +2622,11 @@ export function App() {
     try {
       const { appliedTo } = await api.interjectRun(activeRun.id, text);
       pushToast(
-        appliedTo === 'next_round'
-          ? 'Note saved. The agents see it with your next message.'
-          : 'Note added. The agents see it in the next step.'
+        hasLaterStep(activeRun)
+          ? 'Your note counts from the next step.'
+          : appliedTo === 'next_round'
+            ? 'Note saved. The agents see it with your next message.'
+            : 'Note added. The agents see it in the next step.'
       );
       return true;
     } catch (err) {

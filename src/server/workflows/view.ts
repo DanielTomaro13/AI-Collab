@@ -27,7 +27,7 @@ export function viewWorkflow(known: Known): WorkflowView {
     runIds: [...runIds],
     resultRunId: answers.findLast(({ step }) => step === plan.steps.length)?.runId ?? null,
     nextAgent,
-    ...(runIds.length === 0 ? { question: plan.question } : {}),
+    ...(runIds.length === 0 && !plan.task ? { question: { text: plan.question, askedAt: work.createdAt } } : {}),
   };
 }
 
