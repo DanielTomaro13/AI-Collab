@@ -251,7 +251,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.goto('/');
 
     await expect(page.getByRole('heading', { name: 'Just ask' })).toBeVisible();
-    await expect(page.getByText('Auto picks the best agent for your question, or puts the whole team on it.')).toBeVisible();
+    await expect(page.getByText('Type below, or start with something that is ready to go.')).toBeVisible();
     await expect(page.locator('button.mode-pill-btn')).toContainText('Auto');
     await expect(page.getByRole('group', { name: 'Select AI agents' })).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Message prompt' })).toHaveAttribute(

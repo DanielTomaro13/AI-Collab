@@ -30,6 +30,7 @@ import { mentionInstead, parseMentions } from '../shared/mentions.js';
 import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
 import type { SearchHit } from '../shared/search.js';
 import type { UsageOverview, UsageWindow } from '../shared/usage.js';
+import { tooFewAgents } from '../shared/workflows.js';
 import type { WaitingMessage, WaitsFor } from '../shared/waiting.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import {
@@ -1972,6 +1973,7 @@ export function App() {
     allowed: canViewApp,
     shown: librarySheet.open || modeSheetOpen || !activeThreadId,
     threadId: draftThreadId,
+    createdThreadId,
     stored: draftThreadId ? extras.library : NO_EXTRAS.library,
     onStored: (threadId, stored) => {
       if (activeThreadIdRef.current === threadId) setExtras((prev) => ({ ...prev, library: stored }));
@@ -2414,6 +2416,7 @@ export function App() {
     try {
       // What was just switched off must be off before the message is left with what is allowed now.
       if (savingChoicesRef.current && !(await savingChoicesRef.current)) return false;
+      if (!(await library.settled())) return false;
       const threadId = draftThreadId ?? (await openNewThread(null, typed)).id;
       if (!(await tellTeam(threadId))) {
         reloadThread();
@@ -2426,7 +2429,7 @@ export function App() {
       }
       const left = (await api.leaveForLater(threadId, { ...message, id: laterRef.current.id })).waiting;
       laterRef.current = { signature: '', id: '' };
-      library.sent();
+      library.sent(threadId);
       if (waitsFor === 'agents' && readDraft(threadId) === typed) {
         writeDraft(threadId, '');
         if (activeThreadIdRef.current === threadId) setDraft('');
@@ -2438,6 +2441,7 @@ export function App() {
       pushToast(err instanceof Error ? err.message : 'Could not keep your message for later. Try again.', {
         durationMs: 6000,
       });
+      if (err instanceof ApiClientError && err.problem === 'gone') void library.refresh();
       return false;
     }
   };
@@ -2508,6 +2512,14 @@ export function App() {
       pushToast('You are offline. You can read, but not send.');
       return false;
     }
+    const { workflow } = library.chosen;
+    const tooFew = workflow && tooFewAgents(workflow.item, listReadyProviders(providers));
+    if (tooFew) {
+      pushToast(tooFew);
+      // Somebody may have signed in meanwhile.
+      void refreshHealth();
+      return false;
+    }
     setSending(true);
     setFound(null);
     // Set right away: opening the new conversation already asks whether this text is on its way.
@@ -2518,7 +2530,8 @@ export function App() {
     setDraft('');
     try {
       // What was just switched off must be off before the message goes out.
-      if (savingChoicesRef.current && !(await savingChoicesRef.current)) {
+      const isSaved = !savingChoicesRef.current || (await savingChoicesRef.current);
+      if (!isSaved || !(await library.settled())) {
         keepUnsentText(targetThreadId, text);
         return false;
       }
@@ -2561,7 +2574,6 @@ export function App() {
         return false;
       }
       const startInput = { ...startInputFor(prompt, attachments), ...library.forMessage };
-      const workflow = library.chosen.workflow;
 
       // The same message tried again keeps its key, so the Mac never answers it twice.
       const signature = JSON.stringify([targetThreadId, startInput, workflow?.item.id]);
@@ -2595,7 +2607,7 @@ export function App() {
 
       sentRef.current = null;
       forgetSentText(sent);
-      library.sent();
+      library.sent(sent.threadId);
       // The parts of a workflow come by themselves, one after the other.
       if (!res) return true;
       // The first events of a new conversation can be over before it is open.
@@ -2612,13 +2624,15 @@ export function App() {
       return true;
     } catch (err) {
       if (sentRef.current?.started) {
+        library.sent(sentRef.current.threadId);
         sentRef.current = null;
-        library.sent();
         return true;
       }
       keepUnsentText(targetThreadId, text);
       if (err instanceof ApiClientError && err.problem) {
         pushToast(err.message, { durationMs: 6000 });
+        // The line above the box says what of it is not there any more.
+        if (err.problem === 'gone') void library.refresh();
       } else if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
         handleThreadGone(targetThreadId);
       } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
@@ -3123,17 +3137,23 @@ export function App() {
       <LibrarySheet
         sheet={librarySheet}
         library={library}
-        schedules={schedules.overview}
+        providers={providers}
+        usage={usage}
         onUse={startWith}
         onPutInBox={(text) => {
           librarySheet.close();
           keepUnsentText(draftThreadId, text);
           setFocusCount((n) => n + 1);
         }}
+        onNewSchedule={() => {
+          librarySheet.close();
+          setEditedSchedule({});
+        }}
         onTeams={() => {
           librarySheet.close();
           teamsSheet.show();
         }}
+        onToast={pushToast}
         connections={connections}
       />
 
@@ -3376,8 +3396,10 @@ export function App() {
               />
             )}
             <ChosenLine
+              entries={library.entries}
               chosen={library.chosen}
               cast={library.chosen.workflow && castNow(library.chosen.workflow, providers, usage).cast}
+              ready={listReadyProviders(providers)}
               has={isOn}
               onSwitchOn={switchOn}
               onAbout={librarySheet.showAbout}

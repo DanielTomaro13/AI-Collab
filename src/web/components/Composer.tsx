@@ -249,7 +249,7 @@ export function Composer({
     // Only for something new to put back: what is in the box changes with every letter.
   }, [putBack]);
 
-  // As tall as its text. The stylesheet stops it at a share of the visible height.
+  // As tall as its text, or as the question in its place. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
     const fit = () => {
       const el = textareaRef.current;
@@ -260,7 +260,7 @@ export function Composer({
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [currentValue]);
+  }, [currentValue, question]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [], withPlainName);

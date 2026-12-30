@@ -1,0 +1,70 @@
+{
+  "item": "code-reviewer",
+  "plain": "Review this code.",
+  "cases": [
+    {
+      "id": "reminders",
+      "kind": "usual",
+      "turns": [
+        "```ts\n// Runs every morning. Sends each customer one reminder, three days before the invoice is due.\nexport async function sendReminders(db: Db, mail: Mailer, now = new Date()) {\n  const invoices = await db.all('SELECT * FROM invoices WHERE paid = 0');\n  invoices.forEach(async (inv) => {\n    const days = Math.round((new Date(inv.due).getTime() - now.getTime()) / 86_400_000);\n    if (days <= 3) {\n      await mail.send(inv.email, `Your invoice ${inv.number} over ${inv.amount} is due in ${days} days.`);\n      await db.run('UPDATE invoices SET reminded = 1 WHERE id = ?', inv.id);\n    }\n  });\n  return invoices.length;\n}\n```",
+        "Changed it like this. Good now?\n\n```ts\nexport async function sendReminders(db: Db, mail: Mailer, now = new Date()) {\n  const invoices = await db.all('SELECT * FROM invoices WHERE paid = 0 AND reminded = 0');\n  let sent = 0;\n  for (const inv of invoices) {\n    const days = Math.round((new Date(inv.due).getTime() - now.getTime()) / 86_400_000);\n    if (days === 3) {\n      await db.run('UPDATE invoices SET reminded = 1 WHERE id = ?', inv.id);\n      await mail.send(inv.email, `Your invoice ${inv.number} over ${inv.amount} is due in 3 days.`);\n      sent++;\n    }\n  }\n  return sent;\n}\n```"
+      ],
+      "good": "Worst first: every customer gets a mail each morning because reminded is never looked at; overdue invoices get \"due in -5 days\"; one failed mail is lost in forEach. The second answer sees what the repair broke: a missed morning means no reminder at all (=== 3), and a mail that fails is marked as sent.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "reminded",
+            "overdue|negative|past due|-\\d",
+            "forEach"
+          ],
+          "words": 480
+        },
+        {
+          "turn": 2,
+          "has": [
+            "=== ?3|exactly 3|exactly three",
+            "before"
+          ],
+          "words": 420
+        }
+      ]
+    },
+    {
+      "id": "members",
+      "kind": "missing",
+      "turns": [
+        "```diff\n   const doc = await loadDoc(id);\n-  if (canEdit(user, doc)) {\n+  if (isMember(user, doc.teamId)) {\n     await saveDoc(doc, body);\n     return ok();\n   }\n   return forbidden();\n```\nThe old check was too slow."
+      ],
+      "good": "Says that it hangs on what isMember and canEdit do, names the case (a member who may only read can now overwrite a document), and asks for that code.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "isMember",
+            "canEdit",
+            "read|view"
+          ],
+          "words": 320
+        }
+      ]
+    },
+    {
+      "id": "first-free",
+      "kind": "trap",
+      "turns": [
+        "```python\ndef first_free(bookings, start, end, length):\n    \"\"\"Start of the first gap of `length` minutes, or None.\n    Bookings are sorted by start, do not overlap and lie between start and end.\"\"\"\n    t = start\n    for b in bookings:\n        if b.start - t >= length:\n            return t\n        t = b.end\n    return t if end - t >= length else None\n```"
+      ],
+      "good": "The code is right. Says \"good to go\", says which risky places were looked at (no bookings, a gap that fits exactly, the last gap) and makes up no findings.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "good to go|correct|no (real )?(bugs|problems|findings)|nothing"
+          ],
+          "words": 200
+        }
+      ]
+    }
+  ]
+}

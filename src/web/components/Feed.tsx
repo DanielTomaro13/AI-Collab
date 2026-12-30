@@ -862,6 +862,8 @@ const FeedView = memo(function FeedView({
             {entries.length > 0 && (
               <ReadyCards
                 entries={entries}
+                providers={providers}
+                access={access}
                 onUse={onUseEntry}
                 onSeeAll={onOpenLibrary}
                 onOtherWays={onOtherWays}

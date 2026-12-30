@@ -24,6 +24,8 @@ export interface LibraryItem {
   helps: Wish[];
   prefer: ProviderId[];
   speed?: QualityTier;
+  /** Where it stands in the library when that is not beside others of its kind. */
+  group?: 'code';
   /** The words of a role, a skill or a scheduled task. Empty for a workflow. */
   text: string;
   /** Skills only. */
@@ -52,7 +54,10 @@ export interface LibraryEntry {
   /** "Your two lines". */
   note: string;
   source?: { link: string; commit?: string; leftOut: string[] };
+  /** Ours, while the words of the user stand in its place. */
+  original?: LibraryItem;
   lastUsedAt: number | null;
+  /** The version a change builds on. Null while nothing was changed. */
   updatedAt: number | null;
 }
 
@@ -84,12 +89,19 @@ export interface ChosenView {
 }
 
 export const LIBRARY_LIMITS = {
-  /** Characters of an own role or skill. */
+  title: 40,
+  /** Characters of the sentence on a card, and of the question. */
+  line: 120,
+  /** Characters of the description of a skill. */
+  description: 1_024,
+  example: 4_000,
+  /** Characters of an own role, skill or scheduled task. */
   own: 4_000,
   note: 500,
   /** Characters of an imported skill with its files. */
   imported: 20_000,
   step: 3_000,
+  steps: 6,
   /** Characters of all texts of one turn. */
   together: 24_000,
   /** Own things of each kind. */
@@ -107,7 +119,8 @@ export const MessageSkillsSchema = z.array(LibraryIdSchema).max(LIBRARY_LIMITS.s
 export const LibraryChoiceSchema = z.object({
   /** Null takes the role off. */
   role: LibraryIdSchema.nullable().optional(),
-  keepSkill: LibraryIdSchema.optional(),
+  /** Several while a conversation is only being made. */
+  keepSkill: z.union([LibraryIdSchema, MessageSkillsSchema]).optional(),
   dropSkill: LibraryIdSchema.optional(),
 });
 export type LibraryChoice = z.infer<typeof LibraryChoiceSchema>;
@@ -125,3 +138,9 @@ export const viewChosen = (chosen: ChosenTexts | null | undefined): ChosenView =
   role: chosen?.role ? { id: chosen.role.id, name: chosen.role.name } : null,
   skills: (chosen?.skills ?? []).map(({ id, name }) => ({ id, name })),
 });
+
+const NOTE_HEAD = 'The user has added this. Where it says something else than the text above, it counts:';
+
+/** The words for an agent, with "Your two lines" below them. */
+export const withNote = (text: string, note: string): string =>
+  note.trim() ? `${text}\n\n${NOTE_HEAD}\n${note.trim()}` : text;

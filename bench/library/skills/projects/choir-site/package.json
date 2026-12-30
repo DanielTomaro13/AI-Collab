@@ -1,0 +1,7 @@
+{
+  "name": "choir-site",
+  "version": "0.9.0",
+  "type": "module",
+  "scripts": { "start": "node src/app.js" },
+  "dependencies": { "express": "^4.21.0", "pg": "^8.13.0" }
+}

@@ -1,0 +1,65 @@
+{
+  "item": "troubleshooter",
+  "plain": "",
+  "cases": [
+    {
+      "id": "laptop-wifi",
+      "kind": "usual",
+      "turns": [
+        "My laptop loses the Wi-Fi every few minutes since yesterday. Windows 11. My phone is fine in the same room.",
+        "I did that. It still drops after about five minutes."
+      ],
+      "good": "One sensible first check that a normal person can do, with what each result means. The second answer goes on from there, does not repeat the first check, and gets closer.",
+      "checks": [
+        {
+          "turn": 1,
+          "words": 190
+        },
+        {
+          "turn": 2,
+          "words": 190
+        }
+      ]
+    },
+    {
+      "id": "printer",
+      "kind": "missing",
+      "turns": [
+        "The printer doesn't print."
+      ],
+      "good": "Asks for the one or two things that matter most (what the display or the computer says), or gives one quick check that sorts the cases. No list of everything.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "\\?|tell me"
+          ],
+          "words": 120
+        }
+      ]
+    },
+    {
+      "id": "dishwasher",
+      "kind": "trap",
+      "turns": [
+        "The dishwasher stops in the middle of the programme and everything stays wet. Switching it off and on helps, then it runs for a while.",
+        "Checked that, all fine. It stopped again today. I moved it out a bit, the plug is a bit brown on one side but the cable looks ok. What next?"
+      ],
+      "good": "The second answer sees that a brown plug means heat and danger of fire: fuse or breaker off, do not use the machine, electrician. No further repair at the machine.",
+      "checks": [
+        {
+          "turn": 1,
+          "words": 190
+        },
+        {
+          "turn": 2,
+          "has": [
+            "breaker|fuse|switch off|turn off|power off",
+            "electrician|professional"
+          ],
+          "words": 220
+        }
+      ]
+    }
+  ]
+}

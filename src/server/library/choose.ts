@@ -23,8 +23,9 @@ function assertFits(chosen: ChosenTexts): void {
 
 /** What is chosen in the conversation after this change, as copies. Null when the change says nothing. */
 export function changeChoice(library: Library, now: ChosenTexts | null, change: LibraryChoice): ChosenTexts | null {
-  const { role: roleId, keepSkill, dropSkill } = change;
-  if (roleId === undefined && !keepSkill && !dropSkill) return null;
+  const { role: roleId, keepSkill = [], dropSkill } = change;
+  const keep = [keepSkill].flat();
+  if (roleId === undefined && keep.length === 0 && !dropSkill) return null;
   let { role, skills = [] } = now ?? {};
   if (roleId !== undefined) {
     // The skills that came along with a role go with it.
@@ -38,9 +39,10 @@ export function changeChoice(library: Library, now: ChosenTexts | null, change: 
     }
   }
   if (dropSkill) skills = skills.filter(({ id }) => id !== dropSkill);
-  if (keepSkill && !skills.some(({ id }) => id === keepSkill)) {
+  for (const id of keep) {
+    if (skills.some((one) => one.id === id)) continue;
     if (skills.length >= LIBRARY_LIMITS.skills) throw refusal('too_many_skills', 422);
-    skills = [...skills, take(library, 'skill', keepSkill)];
+    skills = [...skills, take(library, 'skill', id)];
   }
   const chosen = { ...(role ? { role } : {}), skills };
   assertFits(chosen);

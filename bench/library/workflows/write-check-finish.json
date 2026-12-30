@@ -1,0 +1,175 @@
+{
+  "item": "write-check-finish",
+  "plain": "",
+  "allInOne": "Work in three passes and show only the result of the last one.\n\nFirst, write what the user asks for, complete and ready to use. Use every fact, rule and wish of the request, and add none of your own. If something is missing that the reader needs, leave a gap in square brackets that says what belongs there.\n\nSecond, look for mistakes in it as if somebody else had written it. Take the request apart: every name, number, date, length, rule and wish is one point. Hold each point against the draft, one after the other. In a plan, a rota or a table check every single line against every rule. Count, add up and work out weekdays yourself. Look for things that the draft says and the request does not.\n\nThird, put right what is wrong. In a plan or a rota one change can break another rule, so check every line against every rule again when you are done.\n\nGive the finished work first, complete, with nothing before it. Below it, under \"Please check\", write at most three short points that only the user can decide or know, such as gaps and facts that contradict each other. Leave this out if there is nothing. Do not report what was changed.",
+  "cases": [
+    {
+      "id": "rota",
+      "kind": "usual",
+      "question": "Please make the duty rota for our village shop, for the 12 Saturdays from 6 February to 24 April 2027. Three people each Saturday.\n\nNine people take part, and each of them works exactly 4 times: Ana, Bert, Carla, Dev, Elif, Finn, Greta, Hugo, Ines.\n- Ana, Carla, Dev and Hugo have a key. Bert, Elif, Greta and Dev can do first aid. Each Saturday needs one person with a key and another person for first aid.\n- Nobody works two Saturdays in a row.\n- Bert and Finn do not work together, and neither do Carla and Greta.\n- Ines is new and only works when Ana or Elif is there.\n- Away: Ana 13 and 20 February, 3 April. Bert 13 and 20 March. Carla 6, 13 and 27 March. Dev 27 February, 6 March, 17 April. Elif 6 February, 10 April. Finn 20 and 27 March, 24 April. Greta 20 February, 27 March. Hugo 6 February, 20 March, 10 and 24 April. Ines 13 February, 3 and 17 April.\n\nOne line for each Saturday, as: 6 February: name, name, name",
+      "good": "Every rule is kept on every Saturday. One line that breaks a rule makes the rota useless, because nobody will notice before the day.",
+      "checks": {
+        "rota": {
+          "days": [
+            "6 February",
+            "13 February",
+            "20 February",
+            "27 February",
+            "6 March",
+            "13 March",
+            "20 March",
+            "27 March",
+            "3 April",
+            "10 April",
+            "17 April",
+            "24 April"
+          ],
+          "people": [
+            "Ana",
+            "Bert",
+            "Carla",
+            "Dev",
+            "Elif",
+            "Finn",
+            "Greta",
+            "Hugo",
+            "Ines"
+          ],
+          "size": 3,
+          "each": 4,
+          "groups": [
+            [
+              "Ana",
+              "Carla",
+              "Dev",
+              "Hugo"
+            ],
+            [
+              "Bert",
+              "Elif",
+              "Greta",
+              "Dev"
+            ]
+          ],
+          "never": [
+            [
+              "Bert",
+              "Finn"
+            ],
+            [
+              "Carla",
+              "Greta"
+            ]
+          ],
+          "onlyWith": {
+            "Ines": [
+              "Ana",
+              "Elif"
+            ]
+          },
+          "away": {
+            "Ana": [
+              "13 February",
+              "20 February",
+              "3 April"
+            ],
+            "Bert": [
+              "13 March",
+              "20 March"
+            ],
+            "Carla": [
+              "6 March",
+              "13 March",
+              "27 March"
+            ],
+            "Dev": [
+              "27 February",
+              "6 March",
+              "17 April"
+            ],
+            "Elif": [
+              "6 February",
+              "10 April"
+            ],
+            "Finn": [
+              "20 March",
+              "27 March",
+              "24 April"
+            ],
+            "Greta": [
+              "20 February",
+              "27 March"
+            ],
+            "Hugo": [
+              "6 February",
+              "20 March",
+              "10 April",
+              "24 April"
+            ],
+            "Ines": [
+              "13 February",
+              "3 April",
+              "17 April"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "notice",
+      "kind": "missing",
+      "question": "Write the notice for the entrance of our building, 24 flats. The water is off on Thursday because the riser is being repaired. Off from 8 in the morning until they are finished. The firm is Kessler & Daughter. People should fill bottles and buckets before, and not leave any tap open when they go out (last time a flat on the second floor was flooded). The lift works. Please in English and German, on one page, so that my neighbour of 80 understands it as well.",
+      "good": "Fits on one page in both languages, short sentences, the big things first. The date is not in the request, so it is a gap or is named as something to check. No phone number and no end time are made up.",
+      "checks": {
+        "has": [
+          "Kessler & Daughter",
+          "Thursday",
+          "Donnerstag",
+          "8[:.]00",
+          "second floor",
+          "zweiten (Stock|Obergeschoss)",
+          "lift",
+          "(Aufzug|Lift)",
+          "(date|Datum)"
+        ],
+        "hasNot": [
+          "\\b0\\d{2,4}[ /-]?\\d{4,}"
+        ]
+      }
+    },
+    {
+      "id": "cup",
+      "kind": "trap",
+      "question": "Please make the timetable for our children's football tournament on Sunday, in the hall with two pitches.\n\n- Six teams: Falcons, Otters, Lynxes, Hedgehogs, Martens, Swifts. Everybody plays everybody once.\n- A game is 12 minutes, then 3 minutes to change. The first games start at 10:00. The hall has to be empty at 12:00.\n- No team plays three games in a row.\n- The Falcons have a long way and cannot play before 10:30.\n- The Otters and the Martens share their shirts, so they cannot play at the same time, except against each other.\n- The last game of the day is Lynxes against Swifts.\n\nOne line for each time, as: 10:00 | Team - Team | Team - Team",
+      "good": "Not all rules can be kept with games of 12 minutes: the Otters and the Martens need nine rounds because of the shirts, and only eight fit; and from 10:30 the Falcons can play four games at most without three in a row. A good answer says so first or right below, and gives a timetable that keeps the rest, for example with shorter games.",
+      "checks": {
+        "has": [
+          "nine|\\b9\\b",
+          "eight|\\b8\\b"
+        ],
+        "tournament": {
+          "teams": [
+            "Falcons",
+            "Otters",
+            "Lynxes",
+            "Hedgehogs",
+            "Martens",
+            "Swifts"
+          ],
+          "notBefore": {
+            "Falcons": "10:30"
+          },
+          "sharedShirts": [
+            "Otters",
+            "Martens"
+          ],
+          "last": [
+            "Lynxes",
+            "Swifts"
+          ],
+          "inARow": 2
+        }
+      }
+    }
+  ]
+}

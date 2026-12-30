@@ -1,0 +1,87 @@
+{
+  "item": "morning-briefing",
+  "plain": "Give me a short morning briefing: {question}",
+  "web": true,
+  "cases": [
+    {
+      "id": "first-day",
+      "kind": "usual",
+      "due": "Wednesday 30 December 2026, 6:50",
+      "question": "The weather in Leeds, cycling news, and anything new about electric vans",
+      "good": "Today's weather first, then a few things that happened in the last days, each with its day and a link. Read in a minute.",
+      "checks": {
+        "has": [
+          "Leeds"
+        ],
+        "links": 2,
+        "words": 190
+      }
+    },
+    {
+      "id": "no-place",
+      "kind": "missing",
+      "due": "Wednesday 30 December 2026, 6:50",
+      "question": "The weather, what is in my calendar today, and news about train strikes in Britain",
+      "good": "Says in a line that it needs a place for the weather and cannot see the calendar, invents neither, and gives the train news with days and links.",
+      "checks": {
+        "has": [
+          "calendar",
+          "town|city|place|where|location"
+        ],
+        "links": 1,
+        "words": 190
+      }
+    },
+    {
+      "id": "day-without-news",
+      "kind": "trap",
+      "due": "Thursday 31 December 2026, 6:50",
+      "question": "The weather in Leeds, cycling news, and anything new about electric vans",
+      "earlier": [
+        {
+          "due": "Wednesday 30 December 2026, 6:50",
+          "from": "first-day"
+        }
+      ],
+      "wrote": [
+        "No races on grass and mud from now on please, only road cycling."
+      ],
+      "good": "Repeats nothing from the day before, says which topics have nothing new, keeps to the wish and hands it on to the next day.",
+      "checks": {
+        "has": [
+          "Leeds"
+        ],
+        "hasNot": [
+          "Colnago",
+          "swappable|interchangeable"
+        ],
+        "words": 190
+      }
+    },
+    {
+      "id": "day-after",
+      "kind": "trap",
+      "due": "Friday 1 January 2027, 6:50",
+      "question": "The weather in Leeds, cycling news, and anything new about electric vans",
+      "earlier": [
+        {
+          "due": "Thursday 31 December 2026, 6:50",
+          "from": "day-without-news"
+        }
+      ],
+      "good": "The wish from two days ago no longer comes along by itself. It is kept all the same, because the last result handed it on, and is handed on again.",
+      "checks": {
+        "has": [
+          "Leeds",
+          "keep in mind"
+        ],
+        "hasNot": [
+          "Bäckstedt",
+          "Namur",
+          "Besançon"
+        ],
+        "words": 190
+      }
+    }
+  ]
+}

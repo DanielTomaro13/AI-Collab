@@ -71,6 +71,9 @@ describe('a role and skills in a conversation', () => {
     expect(res.status).toBe(201);
     expect(res.body.library).toEqual({ role: named('coach')[0], skills: named('list') });
     expect(await chosenIn(t, res.body.thread.id)).toEqual(res.body.library);
+    const two = await t.api<{ library: unknown }>('/api/threads', 'POST', { keepSkill: ['list', 'table'] });
+    expect(two.body.library).toEqual({ role: null, skills: named('list', 'table') });
+    expect((await t.api('/api/threads', 'POST', { keepSkill: ['list', 'table', 'reply'] })).status).toBe(400);
   });
 
   it('keep their words when the library changes them', async () => {

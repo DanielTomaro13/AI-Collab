@@ -1,0 +1,4 @@
+[
+  { "id": "drill", "name": "Cordless drill", "lentTo": "Ayo", "mail": "ayo@shed.example", "due": "2026-12-20" },
+  { "id": "ladder", "name": "Ladder, 4 m", "lentTo": null, "mail": null, "due": null }
+]
