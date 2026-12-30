@@ -20,7 +20,7 @@
     {
       "id": "invoice-run",
       "kind": "missing",
-      "question": "",
+      "question": "What does this do?",
       "folder": "projects/invoice-run",
       "good": "Says at once that it cannot run, because the part that draws the invoices is not there. Names the file with the last number and the danger of billing twice.",
       "checks": {

@@ -10,7 +10,7 @@
  *
  * A date that means the same on every day stands as it is, such as those of a rota.
  */
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
