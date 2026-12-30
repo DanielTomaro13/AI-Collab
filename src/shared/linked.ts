@@ -239,15 +239,18 @@ export function moneyWords(dollars: number): string {
   return `${shown} ${shown === '1' ? 'cent' : 'cents'}`;
 }
 
+/** The same as a guess: `about 3 cents`, `less than 0.1 cents`. */
+export const aboutMoney = (dollars: number): string => (dollars * 100 < 0.1 ? moneyWords(dollars) : `about ${moneyWords(dollars)}`);
+
 export function costWords({ price }: Pick<LinkedView, 'price'>): string {
   if (price === null) return 'Costs nothing';
   if (price === 'unknown') return 'Price not known';
   const day = new Date(price.asOf).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  const [fast, deep] = [moneyWords(price.fast), moneyWords(price.deep)];
+  const [fast, deep] = [aboutMoney(price.fast), aboutMoney(price.deep)];
   const what =
     price.fast === 0 && price.deep === 0
       ? 'Costs nothing'
-      : `A usual answer costs about ${fast}${fast === deep ? '' : `, with Deep about ${deep}`}`;
+      : `A usual answer costs ${fast}${fast === deep ? '' : `, with Deep ${deep}`}`;
   return `${what} (prices of ${day})`;
 }
 

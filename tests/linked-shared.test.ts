@@ -222,6 +222,8 @@ describe('words about a linked AI', () => {
     ]);
     expect(costWords(viewed(study))).toBe('Costs nothing');
     expect(costWords(viewed(cloud))).toMatch(/^A usual answer costs about 0\.4 cents, with Deep about 1\.8 cents \(prices of /);
+    expect(costWords({ price: { fast: 0.0004, deep: 0.01, asOf: 0 } })).toMatch(/^A usual answer costs less than 0\.1 cents, with Deep about 1 cent /);
+    expect(costWords({ price: { fast: 0, deep: 0.01, asOf: 0 } })).toMatch(/^A usual answer costs nothing, with Deep about 1 cent /);
     expect(costWords({ price: 'unknown' })).toBe('Price not known');
   });
 

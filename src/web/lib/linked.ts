@@ -1,5 +1,6 @@
 import {
   NO_WEB_SEARCH,
+  aboutMoney,
   calledByAll,
   chosenByItself,
   costWords,
@@ -7,7 +8,6 @@ import {
   linkedHealth,
   linkedOnes,
   mentionsOf,
-  moneyWords,
   readRunLinked,
   shortWhere,
   stateWords,
@@ -335,7 +335,7 @@ export function sayMoney(
   const price = viewsOf([id], providers)[0]?.price;
   const spent = usage?.providers.find(({ provider }) => provider === id)?.last7Days.costUsd ?? 0;
   if (price === 'unknown') return 'Price not known';
-  if (spent > 0) return `About ${moneyWords(spent)} in 7 days`;
+  if (spent > 0) return `${aboutMoney(spent).replace(/^./, (first) => first.toUpperCase())} in 7 days`;
   if (price === undefined) return null;
   return price === null || (price.fast === 0 && price.deep === 0) ? 'Costs nothing' : 'No costs in 7 days';
 }

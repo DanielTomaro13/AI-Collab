@@ -532,6 +532,7 @@ describe('money, files and tasks', () => {
   it('what it has cost, or that nobody knows', () => {
     const usage = { providers: [{ provider: CLOUD_ID, windows: [], canRefresh: false, last7Days: { messages: 3, inputTokens: 1, outputTokens: 1, costUsd: 0.03 } }] } as UsageOverview;
     expect(sayMoney(CLOUD_ID, providers(), usage)).toBe('About 3 cents in 7 days');
+    expect(sayMoney(CLOUD_ID, providers(), { providers: [{ provider: CLOUD_ID, last7Days: { costUsd: 0.0004 } }] } as unknown as UsageOverview)).toBe('Less than 0.1 cents in 7 days');
     expect(sayMoney(CLOUD_ID, providers(), null)).toBe('No costs in 7 days');
     expect(sayMoney(STUDY_ID, providers(), null)).toBe('Costs nothing');
     expect(sayMoney(CLOUD_ID, mac(viewsWith(CLOUD, { price: 'unknown' })), usage)).toBe('Price not known');
