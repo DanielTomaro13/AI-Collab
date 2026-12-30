@@ -212,7 +212,8 @@ it('answers alone, by its name, in every way that works with one', async () => {
 });
 
 it('is known to the others by its short name in whatever they read', async () => {
-  const t = await bootEngine({ linked: [STUDY, GARAGE] });
+  const lead = { ...STUDY, settings: { ...STUDY.settings, context: 64_000, mayLead: true } };
+  const t = await bootEngine({ linked: [lead, GARAGE] });
   const { id } = t.thread();
   const parts = teamPlan({ needsRevisionRound: true });
   t.h.script = ({ phase }) => {

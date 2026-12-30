@@ -904,8 +904,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         status: 400,
       });
     }
-    assertLinked(adapters, [parsedId.data]);
     const patch = await parseJsonBody(c, AccessLimitPatchSchema);
+    assertLinked(adapters, [parsedId.data]);
     repo.setAccessLimit(parsedId.data, { ...repo.getAccessLimit(parsedId.data), ...patch });
     return c.json(getAccessOverview({ repo, adapters, config }));
   });
