@@ -320,7 +320,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await expect(page.getByRole('button', { name: 'Send prompt' })).toBeEnabled();
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(page).toHaveURL(/\/t\/.+/);
-    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+    await expect(page.locator('.feed-container').getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
 
     await page.unroute('**/api/providers/health**');
     await stubProviderHealth(page, ['claude', 'grok']);
@@ -438,7 +438,7 @@ test.describe('Layer 6: Mobile PWA End-to-End', () => {
     await page.getByRole('textbox', { name: 'Message prompt' }).fill('What is SQLite WAL?');
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(page).toHaveURL(/\/t\/.+/);
-    await expect(page.getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
+    await expect(page.locator('.feed-container').getByRole('heading', { name: 'Claude Architectural Analysis' })).toBeVisible();
 
     const threadId = page.url().split('/t/')[1];
     if (!threadId) throw new Error('missing thread id');
