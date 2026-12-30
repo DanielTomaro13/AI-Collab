@@ -17,6 +17,7 @@ import {
 } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { pushSupported as canUsePush, turnOnPush } from '../lib/push.js';
+import { formatCount } from '../lib/work.js';
 import { AccessSettings } from './AccessSettings.js';
 import { AgentMark } from './AgentMark.js';
 import { TabStrip } from './Choices.js';
@@ -102,6 +103,16 @@ function ListNotThere({ failed, onRetry }: { failed: boolean; onRetry: () => voi
   );
 }
 
+/** What else happens when a device is signed out. */
+function PausesTasks({ count = 0, where }: { count?: number; where: 'here' | 'there' }) {
+  if (count === 0) return null;
+  return (
+    <div className="option-card-desc">
+      Signing out also pauses {formatCount(count, 'scheduled task')} switched on {where}.
+    </div>
+  );
+}
+
 export function SettingsSheet({
   open,
   initialTab,
@@ -127,6 +138,7 @@ export function SettingsSheet({
 
   // Devices & QR Pairing
   const { list: sessions, failed: sessionsFailed, load: loadDevices } = useMacList(api.listSessions);
+  const tasksFromHere = sessions?.find(({ current }) => current)?.tasks;
   const [pairingOffer, setPairingOffer] = useState<PairingOfferResponse | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [loadingQr, setLoadingQr] = useState(false);
@@ -160,7 +172,7 @@ export function SettingsSheet({
   useEffect(() => {
     if (!open) return;
     void checkPushStatus();
-    if (tab === 'devices') void loadDevices();
+    if (tab === 'general' || tab === 'devices') void loadDevices();
     if (tab === 'tokens') void loadTokens();
   }, [open, tab, checkPushStatus, loadDevices, loadTokens]);
 
@@ -409,6 +421,7 @@ export function SettingsSheet({
                 onConfirm={() => void onSignOut()}
               />
             </div>
+            <PausesTasks count={tasksFromHere} where="here" />
           </>
         )}
 
@@ -497,6 +510,7 @@ export function SettingsSheet({
                         Active {formatRelativeTime(s.lastSeenAt)}
                         {s.tailscaleLogin ? ` · ${s.tailscaleLogin}` : ''}
                       </div>
+                      <PausesTasks count={s.tasks} where="there" />
                     </div>
                     <button
                       type="button"
