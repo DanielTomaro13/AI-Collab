@@ -84,6 +84,14 @@ describe('the library on the devices of the owner', () => {
     expect((await t.api<Listed>('/api/library')).body.entries.some(({ from }) => from === 'own')).toBe(false);
   });
 
+  it('keeps names that can be read, without marks that nobody sees', async () => {
+    const t = await bootEngine();
+    const save = (id: string, title: string) =>
+      t.api<{ entry?: LibraryEntry }>(`/api/library/role/${id}`, 'PUT', { item: own(id, { title }) });
+    expect((await save('turned', '\u202eBaker\u0007\ud800 \u{1f468}\u200d\u{1f373}')).body.entry!.item.title).toBe('Baker \u{1f468}\u200d\u{1f373}');
+    expect((await save('nothing', '\u200b \u2060')).status).toBe(400);
+  });
+
   it('does not take where a skill comes from out of the words of a device', async () => {
     const t = await bootEngine();
     const item = own('own', { kind: 'skill', id: 'other', title: 'Table' });
