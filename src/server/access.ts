@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   effectiveAccess,
+  inBoth,
   underCeiling,
   NO_ACCESS,
   allowChangesCommand,
@@ -16,6 +17,7 @@ import { AppError, ERROR_CODES } from '../shared/errors.js';
 import { PROVIDER_IDS, type ProviderCapabilities, type ProviderId, type ThreadRecord } from '../shared/types.js';
 import { copiesDirFor } from './changes/copies-dir.js';
 import { programsDirFor } from './connections/programs-dir.js';
+import { ConnectionStore } from './connections/store.js';
 import type { ChangeService } from './changes/types.js';
 import type { AppConfig } from './config.js';
 import type { ProjectRecord, Repository } from './db/repo.js';
@@ -188,12 +190,24 @@ export function getAccessOverview(deps: {
   };
 }
 
+type Usable = ReturnType<ConnectionStore['usable']>;
+
+/** Of the chosen connections, those that work now. Nobody who has chosen none is held up by a look at the others. */
+const usableAmong = (repo: Repository, chosen: readonly string[] | undefined): Usable =>
+  chosen?.length ? new ConnectionStore(repo.db).usable().filter(({ id }) => chosen.includes(id)) : [];
+
+/** Those of them that the owner opened to this agent and that its program can use. */
+function connectionsFor(agent: ProviderId, usable: Usable, adapters: CapabilitySource): { connections?: string[] } {
+  const own = usable.filter(({ agents }) => agents.includes(agent)).map(({ id }) => id).sort();
+  return own.length > 0 && adapters.getCapabilities(agent).connections === 'yes' ? { connections: own } : {};
+}
+
 /** What each agent may use in a run that starts now. */
 export function snapshotRunAccess(deps: {
   repo: Repository;
   adapters: CapabilitySource;
   config: AccessConfig;
-  thread: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles'>;
+  thread: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles' | 'connections'>;
   agents: readonly ProviderId[];
   ceiling?: RunCeiling;
 }): RunAccessSnapshot {
@@ -204,6 +218,8 @@ export function snapshotRunAccess(deps: {
   const project = folder ? deps.repo.getProject(folder) : undefined;
   const usable = project && projectPathProblem(project.path, deps.config) === null ? project : undefined;
   const changes = deps.thread.changeFiles && usable?.changes === true && isPossible('changes');
+  const connections = usableAmong(deps.repo, deps.thread.connections)
+    .filter(({ id }) => !ceiling || Object.values(ceiling).some((most) => most.connections?.includes(id)));
   const agents: RunAccessSnapshot['agents'] = {};
   for (const agent of deps.agents) {
     const allowed = effectiveAccess(
@@ -211,7 +227,7 @@ export function snapshotRunAccess(deps: {
       { web, hasProject: Boolean(usable), changes },
       deps.adapters.getCapabilities(agent).access ?? NO_ACCESS,
     );
-    agents[agent] = underCeiling(allowed, mostFor(agent, ceiling));
+    agents[agent] = underCeiling({ ...allowed, ...connectionsFor(agent, connections, deps.adapters) }, mostFor(agent, ceiling));
   }
   return {
     web,
@@ -219,6 +235,7 @@ export function snapshotRunAccess(deps: {
     projectName: usable?.name ?? null,
     changes,
     agents,
+    ...(connections.length > 0 ? { connections: connections.map(({ id, name }) => ({ id, name })) } : {}),
     ...(ceiling ? { ceiling } : {}),
   };
 }
@@ -239,6 +256,7 @@ export function accessInRun(deps: {
     webAccess: snapshot.web,
     workspaceId: snapshot.projectId,
     changeFiles: snapshot.changes === true,
+    connections: snapshot.connections?.map(({ id }) => id),
   };
   const { ceiling } = snapshot;
   return snapshotRunAccess({ ...rest, thread, agents: [agent], ceiling }).agents[agent] ?? NO_ACCESS;
@@ -275,18 +293,27 @@ export function resolveTurnAccess(deps: {
   };
   // An agent added later ("+ Ask agent") was not in the snapshot; the conversation's choices still
   // apply, but it only reads.
+  const chosen = snapshot.connections?.map(({ id }) => id);
   const granted: RunAgentAccess =
-    snapshot.agents[agent] ?? { web: snapshot.web, files: snapshot.projectId !== null, changes: false };
+    snapshot.agents[agent] ?? { web: snapshot.web, files: snapshot.projectId !== null, changes: false, connections: chosen };
   const allowed = effectiveAccess(
     repo.getAccessLimit(agent),
     conversation,
     deps.adapters.getCapabilities(agent).access ?? NO_ACCESS,
   );
-  const now = underCeiling(allowed, mostFor(agent, snapshot.ceiling));
+  const usable = usableAmong(repo, granted.connections);
+  const now = underCeiling({ ...allowed, ...connectionsFor(agent, usable, deps.adapters) }, mostFor(agent, snapshot.ceiling));
   const web = granted.web && now.web;
   const files = granted.files && now.files;
   const changes = granted.changes === true && now.changes;
   const text = granted.text === true && now.text === true;
-  if (!web && !files && !changes && !text) return undefined;
-  return { web, projectDir: files ? (copyDir ?? projectDir) : null, changes, ...(text ? { text } : {}) };
+  const connections = inBoth(now.connections, chosen);
+  if (!web && !files && !changes && !text && connections.length === 0) return undefined;
+  return {
+    web,
+    projectDir: files ? (copyDir ?? projectDir) : null,
+    changes,
+    ...(text ? { text } : {}),
+    ...(connections.length > 0 ? { connections } : {}),
+  };
 }

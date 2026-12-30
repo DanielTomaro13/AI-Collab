@@ -1,6 +1,6 @@
 import type { Env, Hono, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
-import type { RunAccessSnapshot } from '../../shared/access.js';
+import { choiceOf, type RunAccessSnapshot } from '../../shared/access.js';
 import { endedEarly } from '../../shared/again.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ThreadTeam } from '../../shared/saved-teams.js';
@@ -67,7 +67,7 @@ async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): 
       routing: 'manual',
       fixedAgents: true,
       ...(agentId ? { mode: 'parallel', selectedAgents: [agentId], team: null } : sameChoices(run)),
-      ...(access ? { access: { web: access.web, projectId: access.projectId, changes: access.changes } } : {}),
+      ...(access ? { access: choiceOf(access) } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       extras: extrasToRepeat(run, agentId),
     });

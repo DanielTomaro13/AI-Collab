@@ -1,4 +1,4 @@
-import type { RunAccessSnapshot } from '../shared/access.js';
+import { choiceOf, type RunAccessSnapshot, type RunAgentAccess } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
 import type { TurnText } from '../shared/library.js';
 import { isTextFile } from '../shared/text-files.js';
@@ -88,6 +88,13 @@ function mapRow(row: WaitingRow): Waiting {
 
 function conflict(message: string): AppError {
   return new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 409 });
+}
+
+/** Something that an agent could use before is missing now. */
+function mayDoLess(before: Partial<RunAgentAccess>, now: Partial<RunAgentAccess>): boolean {
+  const after = now as Record<string, unknown>;
+  const isLess = Object.entries(before).some(([what, allowed]) => allowed === true && after[what] !== true);
+  return isLess || (before.connections ?? []).some((id) => !now.connections?.includes(id));
 }
 
 /**
@@ -280,7 +287,7 @@ export class WaitingMessages {
         ...message,
         threadId: waiting.threadId,
         idempotencyKey: waiting.id,
-        access: waiting.access,
+        access: choiceOf(waiting.access),
         noAutoApi: true,
         team: message.team ?? null,
         extras: { texts },
@@ -330,13 +337,14 @@ export class WaitingMessages {
       webAccess: then.web,
       workspaceId: then.projectId,
       changeFiles: then.changes === true,
+      connections: thread.connections,
     });
+    const gone = then.connections?.find(({ id }) => !now.connections?.some((left) => left.id === id));
+    if (gone) return `${gone.name} cannot be used in this conversation any more.`;
     if (then.projectId && !now.projectId) return 'The folder is not there any more.';
     if (then.changes && !now.changes) return 'The folder is not open for changes any more.';
     for (const agent of askedAgents(message) ?? PROVIDER_IDS) {
-      const before = Object.entries(then.agents[agent] ?? {});
-      const after = (now.agents[agent] ?? {}) as Record<string, unknown>;
-      if (before.some(([what, allowed]) => allowed === true && after[what] !== true)) {
+      if (mayDoLess(then.agents[agent] ?? {}, now.agents[agent] ?? {})) {
         return `${PROVIDER_DISPLAY_NAMES[agent]} may do less now than when you wrote this.`;
       }
     }
@@ -363,7 +371,7 @@ export class WaitingMessages {
     return paid ? `${PROVIDER_DISPLAY_NAMES[paid]} would cost money now.` : null;
   }
 
-  private accessNow(choice: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles'>): RunAccessSnapshot {
+  private accessNow(choice: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles' | 'connections'>): RunAccessSnapshot {
     const { repo, adapters, config } = this.deps;
     return snapshotRunAccess({ repo, adapters, config, thread: choice, agents: PROVIDER_IDS });
   }

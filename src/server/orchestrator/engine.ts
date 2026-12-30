@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { z } from 'zod';
-import type { Citation, RunAccessSnapshot, RunAgentAccess, TurnAccess } from '../../shared/access.js';
+import { inBoth, type AccessChoice, type Citation, type RunAccessSnapshot, type RunAgentAccess, type TurnAccess } from '../../shared/access.js';
 import { endedEarly } from '../../shared/again.js';
 import { briefHas } from '../../shared/brief.js';
 import type { FileRef } from '../../shared/changes.js';
@@ -339,7 +339,7 @@ export interface StartRunOptions {
   /** The agents are chosen already, so a name in the text does not choose others. */
   fixedAgents?: boolean;
   /** What the question may use, when that is not what the conversation has switched on now. */
-  access?: Pick<RunAccessSnapshot, 'web' | 'projectId' | 'changes'>;
+  access?: AccessChoice;
   /** Stays off the paid API also when `AUTO_API_FALLBACK` would use it at a limit. */
   noAutoApi?: boolean;
   /** The team this was asked with, when that is not the one chosen in the conversation now. */
@@ -6559,7 +6559,12 @@ export class OrchestrationEngine {
         adapters: this.adapters,
         config: this.config,
         thread: choice
-          ? { webAccess: choice.web, workspaceId: choice.projectId, changeFiles: choice.changes === true }
+          ? {
+              webAccess: choice.web,
+              workspaceId: choice.projectId,
+              changeFiles: choice.changes === true,
+              connections: inBoth(choice.connections, thread.connections),
+            }
           : thread,
         agents,
         ceiling,

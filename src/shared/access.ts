@@ -77,6 +77,20 @@ export interface RunAccessSnapshot {
   ceiling?: RunCeiling;
 }
 
+/** What a new run may use, when that is not what the conversation has switched on now. Never more than that is given. */
+export interface AccessChoice extends Pick<RunAccessSnapshot, 'web' | 'projectId' | 'changes'> {
+  /** Ids. Absent: none. */
+  connections?: string[];
+}
+
+/** The same choice as that of an earlier run, for one that repeats its question. */
+export const choiceOf = ({ web, projectId, changes, connections }: RunAccessSnapshot): AccessChoice => ({
+  web,
+  projectId,
+  changes,
+  ...(connections ? { connections: connections.map(({ id }) => id) } : {}),
+});
+
 /** The most each agent may use in a run. An agent that is not named here may use nothing. */
 export type RunCeiling = Partial<Record<ProviderId, RunAgentAccess>>;
 
