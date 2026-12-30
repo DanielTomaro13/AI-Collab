@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { MacPageDeps } from '../../src/server/connections/mac-page.js';
 import { connect, offers, SEARCH } from '../connections-harness.js';
-import { askFor, openMac, type MacWorld } from '../mac-page-visitor.js';
+import { askFor, startMac, type MacWorld } from '../mac-page-world.js';
 import { notebook, startStandInService, type StandInService } from '../stand-in-service.js';
 
 /** The page on the Mac in a real browser. It is made for a computer, and must not break where there is little room. */
@@ -16,7 +16,7 @@ const programs: MacPageDeps['programs'] = {
 
 let mac: MacWorld;
 test.beforeEach(async () => {
-  mac = await openMac({ isAppRunning: async () => true, home: '/nowhere', programs });
+  mac = await startMac({ isAppRunning: async () => true, home: '/nowhere', programs });
 });
 test.afterEach(() => mac.close());
 

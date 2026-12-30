@@ -112,7 +112,7 @@ An answer that stops at `MAX_OUTPUT_TOKENS` (default 32,000, thinking included) 
 | Claude | Yes | Yes | Yes | 2.1.120 |
 | Grok | Yes | Yes | Yes | 1.0.116 |
 | ChatGPT | Yes | No tool for it; gets texts where changes are on | Yes | 0.180.0 |
-| Antigravity | Yes | Yes | Yes | 1.6.5 |
+| Antigravity | Yes | Yes | Yes | 1.5.30 |
 | Mock | Yes | Yes | Yes | Yes |
 
 The first three are `capabilities.access` of each adapter, the last one is `capabilities.connections` ([below](#connections-adapterturnrequestgateway)). The owner's limits and the choices of a conversation can only take away from it. An API transport has no `access`.

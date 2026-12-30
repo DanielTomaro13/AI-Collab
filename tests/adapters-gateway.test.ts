@@ -462,7 +462,7 @@ it('knows from which version on each program follows these settings', () => {
     claude: ['2.1.120 (Claude Code)', '2.1.119 (Claude Code)'],
     codex: ['codex-cli 0.180.0', 'codex-cli 0.179.9'],
     grok: ['grok 1.0.116 (d45bc0d81417)', 'grok 1.0.115'],
-    antigravity: ['1.6.5', '1.6.4'],
+    antigravity: ['1.5.30', '1.5.29'],
   };
   for (const provider of PROVIDER_IDS) {
     expect(first[provider].map((line) => takesTools(provider, line))).toEqual([true, false]);

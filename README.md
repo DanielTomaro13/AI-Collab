@@ -519,7 +519,7 @@ Something that is connected can be chosen in the settings of a [scheduled task](
 
 - **What an agent reads in a service goes to the company of that agent**, like your question. What it asks goes to the service.
 - **A text in a service can try to give an agent instructions.** Read what a card shows before you allow it.
-- A paid API cannot use connections. The programs have to be new enough: Claude Code 2.1.120, Codex 0.180.0, Grok 1.0.116, Antigravity 1.6.5. The app says who needs an update.
+- A paid API cannot use connections. The programs have to be new enough: Claude Code 2.1.120, Codex 0.180.0, Grok 1.0.116, Antigravity 1.5.30. The app says who needs an update.
 - Use few tools at a time. The app takes up to 60 in one conversation, and hints at it from 26 on: agents choose better with fewer, and every answer uses less of your plan.
 
 ---

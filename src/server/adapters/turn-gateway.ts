@@ -19,7 +19,7 @@ const TOOLS_SINCE: Record<ProviderId, Version> = {
   claude: [2, 1, 120],
   codex: [0, 180, 0],
   grok: [1, 0, 116],
-  antigravity: [1, 6, 5],
+  antigravity: [1, 5, 30],
 };
 
 /** An older program refuses the settings and gives no answer at all. One of unknown age is not asked to try. */
