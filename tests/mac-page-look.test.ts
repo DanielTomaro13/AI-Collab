@@ -25,13 +25,18 @@ describe('the look of the page on the Mac', () => {
 describe('the words of the page on the Mac', () => {
   /** What only builders know. The two lines that name them on purpose, and words of the services' own pages, are left out. */
   const JARGON = /\b(?:MCP|OAuth|tokens?|scopes?|schema|gateway|passkey|digest|endpoint|JSON|stdio|transport|servers?)\b/i;
-  const files = fs.readdirSync('src/server/connections').filter((name) => name.startsWith('mac-page') && name.includes('views'));
+  const files = [
+    ...fs.readdirSync('src/server/connections').filter((name) => name.startsWith('mac-page') && name.includes('views')).map((name) => `src/server/connections/${name}`),
+    'src/server/linked/mac-page-ai-views.ts',
+  ];
 
   it('are plain', () => {
     for (const file of files) {
-      const text = fs.readFileSync(`src/server/connections/${file}`, 'utf8');
-      const shown = [...text.matchAll(/>([^<>`{}$]*[a-z][^<>`{}$]*)</g)].map(([, words]) => words!);
-      const allowed = ['Other apps call these MCP servers. Connect only what you trust: your agents read what it says.', 'Other apps call these connectors, MCP servers or plugins.'];
+      const text = fs.readFileSync(file, 'utf8');
+      const shown = [...text.matchAll(/>([^<>`{}$]*[a-z][^<>`{}$]*)</g), ...text.matchAll(/(?:hint|label): '([^']+)'/g)].map(([, words]) => words!);
+      const allowed = ['Other apps call these MCP servers. Connect only what you trust: your agents read what it says.', 'Other apps call these connectors, MCP servers or plugins.',
+        'The company has a page about prices. It names one for input and one for output, each for a million tokens. Enter 0 if it is free.',
+        'LM Studio needs one more step: open “Developer” in it and switch on “Start server”.'];
       expect(shown.length).toBeGreaterThan(5);
       expect(shown.filter((words) => JARGON.test(words) && !allowed.includes(words))).toEqual([]);
     }

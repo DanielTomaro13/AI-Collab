@@ -63,6 +63,7 @@ a { color: var(--accent-ink); text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 ul, ol { padding-left: 1.25rem; }
 fieldset { border: 0; min-width: 0; }
+fieldset.part > legend { padding-bottom: 0.625rem; font-weight: 600; }
 code, pre { font-family: var(--font-mono); font-size: 0.8125rem; }
 
 .bar { border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); }

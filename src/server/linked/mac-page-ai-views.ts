@@ -78,7 +78,7 @@ export function foundSheet(base: string, found: readonly FoundHere[]): Sheet {
 ${found.length > 0
     ? html`<div class="head"><h1>Found on this Mac</h1><p>Nothing is linked yet. Choose one to go on.</p></div><ul class="rows">${found.map(row)}</ul>`
     : html`<div class="head"><h1>Nothing was found</h1><p>Open Ollama or LM Studio, then look again.</p></div>
-<p class="quiet">LM Studio needs one more step: open “Developer” in it and switch the server on.</p>`}
+<p class="quiet">LM Studio needs one more step: open “Developer” in it and switch on “Start server”.</p>`}
 <div class="btns wide">${act(`${base}/ais/look`, 'Look again', found.length > 0 ? '' : 'main')}<a class="btn" href="${base}/ais/new">Choose from a list</a></div>`,
   };
 }
@@ -123,12 +123,12 @@ const KEPT = 'It stays in a file on this Mac that only you can read.';
 /** How another computer lets this Mac in. */
 const LETS_IN: Record<string, string> = {
   ollama: 'On that computer, open the settings of Ollama and switch on “Expose Ollama to the network”.',
-  'lm-studio': 'On that computer, open “Developer” in LM Studio and switch on “Serve on Local Network” in the settings of the server.',
+  'lm-studio': 'On that computer, open “Developer” in LM Studio and switch on “Serve on Local Network” in the settings there.',
   'llama-cpp': 'On that computer, start it with --host 0.0.0.0, so that others may reach it.',
 };
 const OPEN_IT: Record<string, string> = {
   ollama: 'Open Ollama on this Mac, wait a moment, and try again.',
-  'lm-studio': 'Open LM Studio on this Mac, open “Developer” in it and switch the server on. Then try again.',
+  'lm-studio': 'Open LM Studio on this Mac, open “Developer” in it and switch on “Start server”. Then try again.',
   'llama-cpp': 'Start llama-server in the Terminal, and try again.',
 };
 
@@ -477,7 +477,7 @@ function backupSheet(base: string, { view }: Shown, note: Note | null): Sheet {
     body: html`${backToAis(base)}
 <div class="head"><h1>${name} is not linked on this Mac</h1><p>This entry comes from a backup. Keys are never in a backup, so nothing can be asked until you link it here.</p></div>
 ${noteBox(note)}
-<dl class="values card"><div><dt>Where it answered</dt><dd>${whereWords(view)}</dd></div><div><dt>Model</dt><dd>${view.models.fast}</dd></div></dl>
+<dl class="values card"><div><dt>Where it answered</dt><dd>${view.place === 'this-mac' ? 'On the Mac on which it was linked' : whereWords(view)}</dd></div><div><dt>Model</dt><dd>${view.models.fast}</dd></div></dl>
 <div class="btns wide"><a class="btn main" href="${base}/ais/a/${id}/key">Link it here</a><a class="btn danger-ink" href="${base}/ais/a/${id}/remove">Remove</a></div>`,
   };
 }

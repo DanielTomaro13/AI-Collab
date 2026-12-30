@@ -54,6 +54,7 @@ export interface AiPageOptions {
   /** Only tests set these. */
   look?: Parameters<typeof lookOnThisMac>[1];
   isOnlyOne?: () => boolean;
+  tryOut?: typeof tryOut;
 }
 
 /** Something that the owner is linking, or whose model they are changing. Kept only as long as the page is open. */
@@ -69,7 +70,8 @@ interface Draft {
   passesTo?: string | null;
   list: ModelList | null;
   settings: Partial<LinkedSettings>;
-  back: string;
+  /** Where one came from, and how that page is called. */
+  back: { to: string; words: string };
 }
 
 const KEPT_DRAFTS = 20;
@@ -207,7 +209,7 @@ class AiDesk {
     const chosen: Model[] = [];
     for (const name of new Set([models.fast, models.deep])) {
       const listed = list?.models.find((model) => model.name === name);
-      if (!listed && list && list.models.length > 0) throw new PageError('Choose a model.');
+      if (!listed && list) throw new PageError('Choose a model.');
       if (!/^[!-~]{1,200}$/.test(name) || /[<>"'\\`]/.test(name)) throw new PageError('This is not a name of a model. Copy it again.');
       const facts = await orStopped(factsOf(link, name, signal), signal);
       const own = { name, most: null, now: null, seesPictures: null, thinks: null, price: null, ...listed };
@@ -336,7 +338,7 @@ class AiDesk {
     if (link.ai.place === 'company' && config.maxDailyCostUsd > 0 && this.repo.getDailySpend().costUsd >= config.maxDailyCostUsd) {
       throw new PageError('Your limit for today is reached, so nothing was asked. Try again tomorrow.');
     }
-    for await (const step of tryOut(link, { contextBudgetTokens: config.contextBudgetTokens }, signal)) {
+    for await (const step of (this.o.tryOut ?? tryOut)(link, { contextBudgetTokens: config.contextBudgetTokens }, signal)) {
       if (step.costUsd) this.repo.addSpend(step.costUsd);
       if (step.step === 'loading') live.words = 'The model is being loaded. This can take some minutes.';
       if (step.step === 'reading') live.words = 'It reads the question.';
@@ -423,7 +425,10 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     return desk.work(c, `Asking ${name || 'that address'}`, 'This takes a few seconds.', async (signal) => {
       try {
         const permit = await ais.permitFor(known, address, key);
-        return await orStopped(ais.reach(ais.keep({ ai: null, known, name, permit, back: `/ais/new/c/${known.key}` }), signal), signal);
+        const back = known.isHome && address === known.address
+          ? { to: '/ais/new', words: 'Which one?' }
+          : { to: `/ais/new/c/${known.key}`, words: !known.isHome && known.address ? 'Key' : 'Address' };
+        return await orStopped(ais.reach(ais.keep({ ai: null, known, name, permit, back }), signal), signal);
       } catch (error) {
         const kind = error instanceof ServiceError ? error.kind : null;
         const isAway = kind === 'away' && known.isHome;
@@ -447,7 +452,7 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     });
 
   const whoSheet = (draft: Draft, typed: Typed, note: Note | null) =>
-    whoAnswersSheet(base + at(draft, 'who'), backTo(draft.back, 'Address'), new URL(draft.permit.address).host, typed, note);
+    whoAnswersSheet(base + at(draft, 'who'), backTo(draft.back.to, draft.back.words), new URL(draft.permit.address).host, typed, note);
   app.get('/ais/d/:id/who', (c) => desk.show(c, whoSheet(ais.draftOf(c), {}, desk.noteOf(c))));
   app.post('/ais/d/:id/who', async (c) => {
     const draft = ais.draftOf(c);
@@ -469,7 +474,7 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     const isListed = (model?: string): string | undefined => (!list || list.models.some((one) => one.name === model) ? model : undefined);
     const only = permit.place === 'company' ? undefined : list?.models[0]?.name;
     return desk.show(c, modelSheet({
-      known, name, list, action: base + at(draft, 'model'), back: backTo(draft.back, ai ? ai.name : 'Back'), again: base + at(draft, 'again'),
+      known, name, list, action: base + at(draft, 'model'), back: backTo(draft.back.to, draft.back.words), again: base + at(draft, 'again'),
       now: {
         fast: isListed(before?.fast) ?? suggested(known, list, 'fast') ?? only,
         deep: isListed(before?.deep) ?? suggested(known, list, 'deep'),
@@ -635,11 +640,11 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     const passesTo = known.key === OTHER_ADDRESS && ai.place === 'company' && readAddress(permit.address).place !== 'company' ? ai.placeName : null;
     const name = known.key === OTHER_ADDRESS ? ai.name : known.name;
     return desk.work(c, `Asking ${name}`, 'This takes a few seconds.', async (signal) => {
-      const draft = ais.keep({ id: ai.id, ai, known, name, permit, passesTo, back: `/ais/a/${ai.id}` });
+      const draft = ais.keep({ id: ai.id, ai, known, name, permit, passesTo, back: { to: `/ais/a/${ai.id}`, words: ai.name } });
       try {
         return await orStopped(ais.reach(draft, signal), signal);
       } catch (error) {
-        return { to: desk.pathWith(draft.back, { words: signal.aborted ? STOPPED : wordsOf(error) }) };
+        return { to: desk.pathWith(draft.back.to, { words: signal.aborted ? STOPPED : wordsOf(error) }) };
       }
     });
   });
