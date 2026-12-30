@@ -5,7 +5,7 @@ import { ConnectionStore } from '../../src/server/connections/store.js';
 import { Widen } from '../../src/server/connections/store-widen.js';
 import { DbClient } from '../../src/server/db/client.js';
 import { Repository } from '../../src/server/db/repo.js';
-import type { ToolRule } from '../../src/shared/connections.js';
+import type { ConnectionsOverview, ToolRule } from '../../src/shared/connections.js';
 import type { SchedulesOverview, ScheduleView } from '../../src/shared/schedules.js';
 import { connect } from '../connections-harness.js';
 import { setUpYes, startConnectedServer, type ConnectedServer, type Phone } from './connected.js';
@@ -211,7 +211,11 @@ test('begins with the connections of a question, says what can end up where, and
 
   await places(page).getByRole('switch', { name: 'Notes' }).click();
   await sheet(page).getByLabel('Folder').selectOption('Corner shop');
-  const mixing = 'What it reads in Mail, in Notes or in the folder “Corner shop” can end up in Mail or in Notes.';
+  // They stand in the order in which they were connected, on the sheet and before the yes.
+  const { connections } = (await (await page.request.get(`${mac.url}/api/connections`)).json()) as ConnectionsOverview;
+  const names = connections.filter(({ name }) => name !== 'Diary').map(({ name }) => `in ${name}`);
+  expect(names).toHaveLength(2);
+  const mixing = `What it reads ${names.join(', ')} or in the folder “Corner shop” can end up ${names.join(' or ')}.`;
   await expect(box(page)).toContainText(mixing);
   await press(sheet(page), 'Try it once').click();
   await expect(step(page)).toContainText('whenever you try it');
