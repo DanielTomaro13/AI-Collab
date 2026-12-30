@@ -75,6 +75,9 @@ describe('the words', () => {
     expect(stuck({ code: 'agent_failed', agent: 'codex' })).toBe(
       'Stopped at step 2 of 2: ChatGPT did not answer, and no other agent could step in. What is done stays.',
     );
+    expect(describeEnd(view({ state: 'stuck', part: 2, steps, problem: { code: 'agent_failed', agent: 'codex' }, nextAgent: 'grok' }))).toBe(
+      'Stopped at step 2 of 2: ChatGPT did not answer. What is done stays.',
+    );
     expect(stuck({ code: 'signed_out', agent: 'codex' })).toBe('Stopped at step 2 of 2: ChatGPT needs a new login. What is done stays.');
     expect(describeEnd(view({ state: 'stopped', part: 2, steps, problem: { code: 'stopped' } }))).toBe(
       'You stopped it at step 2 of 2. What is done stays.',
@@ -150,6 +153,36 @@ describe('the block', () => {
     const names = [...place.querySelectorAll('.workflow-block button')].map((el) => el.ariaLabel ?? el.textContent);
     expect(names.filter((name) => /\+ Ask|Try again|Retry|Work It Out/.test(name ?? ''))).toEqual([]);
     expect(names).toContain('Do it again from here: Collect');
+  });
+
+  it('keeps the finished text from before while it is done again and afterwards', () => {
+    const earlier = [{ agent: 'codex' as const, runId: 'p2' }];
+    const [collect, pick] = finished.steps;
+    const isOpen = () => place.querySelector<HTMLDetailsElement>('.workflow-block > details:last-child')!.open;
+
+    const now = { ...pick!, state: 'now' as const, seats: [seat('codex', 'p3')] };
+    const runs = [part('p1', 1), part('p2', 2), part('p3', 2, 'running')];
+    show({ workflows: [{ ...finished, state: 'working', earlier, steps: [collect!, now] }], runs, messages: all });
+    expect(text('summary').at(-1)).toBe('The finished text from before');
+    expect(isOpen()).toBe(false);
+
+    show({ workflows: [{ ...finished, state: 'stopped', earlier, steps: [collect!, { ...now, state: 'failed' }] }], runs: runs.slice(0, 2), messages: all });
+    expect(isOpen()).toBe(true);
+    expect(text('.message-card-body')).toEqual(['text of codex']);
+
+    const again = { ...message('p3', 'codex', 'completed'), content: 'a new text' };
+    const done = { ...finished, earlier: [...earlier, ...earlier], steps: [collect!, { ...now, state: 'done' as const }] };
+    show({ workflows: [done], runs: [...runs.slice(0, 2), part('p3', 2)], messages: [...all, again] });
+    expect(text('.message-card-body')[0]).toBe('a new text');
+    expect(text('summary')).toEqual(['How it came about: 2 texts', 'The 2 finished texts from before']);
+  });
+
+  it('opens the text of a step that was found by the search', () => {
+    vi.stubGlobal('CSS', { escape: String });
+    const onExpand = vi.fn();
+    const found = { messageId: 'p1-claude', terms: ['text'] } as never;
+    show({ workflows: [finished], runs: [part('p1', 1), part('p2', 2)], messages: all, found, onExpand });
+    expect(onExpand).toHaveBeenCalledWith(expect.objectContaining({ messageId: 'p1-claude', markdown: 'text of claude', terms: ['text'] }));
   });
 
   it('waits with its buttons until another answer is written', () => {

@@ -23,13 +23,21 @@ export interface Try {
   try: number;
   part: number;
   seats: Seat[];
-  state: 'starting' | 'running' | 'done' | 'failed';
+  state: 'starting' | 'running' | 'done' | 'failed' | 'old';
   why: LibraryCode | null;
   runId: string | null;
   /** The user said to go on here, so what failed before it does not count against the part. */
   fresh: boolean;
   /** Titles of what it only got in part. */
   shortened: string[];
+}
+
+/** What becomes of a workflow. A problem or an end that is not named is over. */
+interface Change {
+  part?: number;
+  plan?: StoredPlan;
+  problem?: Work['problem'];
+  finishedAt?: number;
 }
 
 interface WorkRow {
@@ -118,11 +126,13 @@ export class WorkflowStore {
       .map(({ id }) => id);
   }
 
-  move(id: string, state: WorkflowState, change: { part?: number; problem?: Work['problem']; finishedAt?: number } = {}): void {
+  move(id: string, state: WorkflowState, change: Change = {}): void {
     this.db.run(
-      `UPDATE workflow_runs SET state = ?, part = COALESCE(?, part), problem_json = ?, finished_at = ? WHERE id = ?`,
+      `UPDATE workflow_runs SET state = ?, part = COALESCE(?, part), plan_json = COALESCE(?, plan_json),
+       problem_json = ?, finished_at = ? WHERE id = ?`,
       state,
       change.part ?? null,
+      change.plan ? JSON.stringify(change.plan) : null,
       change.problem ? JSON.stringify(change.problem) : null,
       change.finishedAt ?? null,
       id,
@@ -133,6 +143,13 @@ export class WorkflowStore {
   tries(id: string): Try[] {
     return this.db
       .all<TryRow>(`SELECT * FROM workflow_tries WHERE workflow_run_id = ? AND state <> 'old' ORDER BY try`, id)
+      .map(toTry);
+  }
+
+  /** Those from before the user had it done again, the oldest first. */
+  oldTries(id: string): Try[] {
+    return this.db
+      .all<TryRow>(`SELECT * FROM workflow_tries WHERE workflow_run_id = ? AND state = 'old' ORDER BY try`, id)
       .map(toTry);
   }
 

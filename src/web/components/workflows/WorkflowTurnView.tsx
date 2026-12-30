@@ -5,7 +5,7 @@ import type { WorkflowView, WorkflowViewStep } from '../../../shared/workflows.j
 import type { WorkflowAct } from '../../lib/api-workflows.js';
 import { AGENT_META } from '../../lib/format.js';
 import { formatCount } from '../../lib/work.js';
-import { describeEnd, describeGaps, describeSeats, stepNow, textsOf } from '../../lib/workflows.js';
+import { describeEnd, describeGaps, describeSeats, earlierTexts, stepNow, textsOf } from '../../lib/workflows.js';
 import { ChevronIcon, StopIcon } from '../Icons.js';
 import type { FullscreenContent } from '../MarkdownView.js';
 import { MessageCard } from '../MessageCard.js';
@@ -76,6 +76,7 @@ function Workflow({ view, runs, messages, busy, onAct, ...cards }: WorkflowTurnV
   const shown = state === 'gaps' ? steps.findLast((step) => textsOf(step, messages).length > 0) : last;
   const result = shown && shown.state !== 'failed' ? textsOf(shown, messages) : [];
   const before = steps.filter((step) => step !== shown).flatMap((step) => textsOf(step, messages));
+  const earlier = earlierTexts(view, messages);
   const end = describeEnd(view);
 
   const act = (what: WorkflowAct) => {
@@ -196,6 +197,16 @@ function Workflow({ view, runs, messages, busy, onAct, ...cards }: WorkflowTurnV
             <ChevronIcon className="chevron" />
           </summary>
           {list}
+        </details>
+      )}
+
+      {earlier.length > 0 && (
+        <details className="fold workflow-way" open={result.length === 0 && !isWorking}>
+          <summary>
+            <span>{earlier.length > 1 ? `The ${earlier.length} finished texts from before` : 'The finished text from before'}</span>
+            <ChevronIcon className="chevron" />
+          </summary>
+          <Texts messages={earlier} step={steps.length > 1 ? last.title : undefined} {...cards} />
         </details>
       )}
     </section>
