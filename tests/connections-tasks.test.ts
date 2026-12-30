@@ -678,6 +678,13 @@ describe('a task that runs while nobody is there', () => {
     expect(await w.view()).not.toHaveProperty('lacks');
   });
 
+  it('says nothing about its connections when nobody can do it for another reason', async () => {
+    const w = await taskThat('Look');
+    vi.spyOn(t.server.adapters, 'getConfiguredTransport').mockReturnValue('api');
+    expect(await w.view()).toMatchObject({ state: 'on' });
+    expect(await w.view()).not.toHaveProperty('lacks');
+  });
+
   it('tells the devices that show it when one of its connections is switched off or on again', async () => {
     const w = await taskThat('Look');
     const told: string[] = [];

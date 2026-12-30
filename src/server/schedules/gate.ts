@@ -114,8 +114,9 @@ export class StartGate {
     const thread = connections.length > 0 && threadId ? this.deps.repo.getThread(threadId) : undefined;
     if (!thread) return [];
     const lacks = this.lacksOf(connections, thread, ceiling ?? {});
+    const agents = this.onPlan(task);
     const canAll = (agent: ProviderId) => connections.every((id) => this.hasAgreed(agent, id, ceiling ?? {}));
-    return lacks.length > 0 || this.onPlan(task).some(canAll) ? lacks : this.nobodyFor(connections);
+    return lacks.length > 0 || agents.length === 0 || agents.some(canAll) ? lacks : this.nobodyFor(connections);
   }
 
   /** A connection of which nothing is left that the owner agreed to is of no use. */
@@ -123,6 +124,7 @@ export class StartGate {
     return inBoth(ceiling[agent]?.tools, freeToolsFor(this.deps.repo.db, agent, [id])).length > 0;
   }
 
+  /** Those that cannot be used, whoever asks. The first reason counts, in the order in which the owner has to put them right. */
   private lacksOf(ids: readonly string[], thread: Where, ceiling: RunCeiling): LackingConnection[] {
     const store = new ConnectionStore(this.deps.repo.db);
     const agreed = new Set(Object.values(ceiling).flatMap(({ tools = [] }) => tools));

@@ -6876,7 +6876,10 @@ export class OrchestrationEngine {
     this.publishNotice(turn, `${name} could not reach your connections and answered without them.`);
   }
 
-  /** Ends the steps in connections that the run left open. Before it counts as over, because the same run can begin again right after it. */
+  /**
+   * Ends the steps in connections that a run left open. Before the run counts as over, because it can begin again right
+   * after that.
+   */
   private endOpenSteps(runId: string): void {
     try {
       this.connections.endRun(runId);
