@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { allowChangesCommand, type AccessOverview } from '../../shared/access.js';
-import type { ProviderId } from '../../shared/types.js';
+import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import { agentName, joinNames } from '../../shared/wording.js';
 import {
   BLOCK_REASONS,
@@ -11,6 +11,7 @@ import {
 } from '../lib/access.js';
 import { blockOf } from '../lib/connections.js';
 import { useSheet } from '../lib/hooks.js';
+import { sayFilesAsText } from '../lib/linked.js';
 import type { ConnectionsState } from '../lib/use-connections.js';
 import { AgentMark } from './AgentMark.js';
 import { SwitchRow } from './Choices.js';
@@ -30,6 +31,7 @@ interface AccessSheetProps {
   autoPicks: boolean;
   /** One agent or the team answers next. With several answers side by side nobody changes files. */
   canWrite: boolean;
+  providers?: ProviderHealth[];
   /** ChatGPT is set up, which cannot open files itself. */
   hasChatGpt: boolean;
   answering: boolean;
@@ -51,6 +53,7 @@ export function AccessSheet({
   agents,
   autoPicks,
   canWrite,
+  providers = [],
   hasChatGpt,
   answering,
   connections,
@@ -73,6 +76,9 @@ export function AccessSheet({
   const chatGpt = overview?.agents.find((a) => a.provider === 'codex');
   const sendsText =
     hasChatGpt && chatGpt !== undefined && !chatGpt.supported.files && chatGpt.supported.changes && chatGpt.limit.files;
+  const getsText = agents.filter((id) =>
+    overview?.agents.some(({ provider, limit }) => provider === id && limit.files && limit.changes),
+  );
   // A yes for one folder is no yes for another one.
   const chooseFolder = (workspaceId: string | null) =>
     onChange({ workspaceId, ...(choices.changeFiles ? { changeFiles: false } : {}) });
@@ -170,6 +176,12 @@ export function AccessSheet({
                 ChatGPT cannot open the folder. The app sends it the files it needs as text.
               </p>
             )}
+            {chosenProject.changes &&
+              sayFilesAsText(getsText, providers).map((words) => (
+                <p key={words} className="option-card-desc">
+                  {words}
+                </p>
+              ))}
             {chosenProject.changes && choices.changeFiles && !canWrite && (
               <p className="notice-box">To get changes, ask one AI or the team.</p>
             )}

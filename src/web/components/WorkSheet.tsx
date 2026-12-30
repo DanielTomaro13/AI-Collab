@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeSet } from '../../shared/changes.js';
-import type { ProviderHealth, ProviderId } from '../../shared/types.js';
+import { isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName } from '../../shared/wording.js';
 import type {
@@ -21,6 +21,7 @@ import {
   listReadyProviders,
 } from '../lib/format.js';
 import { useNow, useSheet } from '../lib/hooks.js';
+import { sayMoney, sayWhereTo } from '../lib/linked.js';
 import { highestWarning } from '../lib/usage.js';
 import {
   capital,
@@ -120,6 +121,7 @@ function WorkScreen({
   const period = chosen === 'thread' && !threadId ? '7' : chosen;
   const { data, fresh, failed, loadedAt, loadedPeriod, reload, patch } = useWorkload(period, threadId, change);
   const available = listAvailableAgents(providers);
+  const moneyOf = (id: ProviderId) => sayMoney(id, providers, usage);
 
   if (!data) {
     return failed ? (
@@ -163,6 +165,7 @@ function WorkScreen({
         threadId={threadId}
         ready={listReadyProviders(providers)}
         usage={usage}
+        whereTo={(id) => sayWhereTo(id, providers)}
         onOpenThread={onOpenThread}
         onToast={onToast}
         onDone={reload}
@@ -175,12 +178,15 @@ function WorkScreen({
         hasThread={threadId !== null}
         changedFiles={loadedPeriod === 'thread' ? filesPerAgent(changeSets.filter((set) => set.status !== 'undone').flatMap((set) => set.files)) : []}
         available={available}
+        money={moneyOf}
         onChangePeriod={onChangePeriod}
       />
       <ShareTheWork
-        agents={available}
+        // For linked AIs only once the Mac keeps a wish for them.
+        agents={available.filter((id) => isBuiltIn(id) || data.shares[id] !== undefined)}
         shares={data.shares}
         usage={usage}
+        money={moneyOf}
         onChange={(provider, share) => void setShare(provider, share)}
         onRefresh={onRefreshUsage}
       />
@@ -277,6 +283,7 @@ interface NowProps {
   threadId: string | null;
   ready: ProviderId[];
   usage: UsageOverview | null;
+  whereTo: (id: ProviderId) => string | null;
   onOpenThread: (threadId: string) => void;
   onToast: (msg: string) => void;
   onDone: () => void;
@@ -318,6 +325,7 @@ function RunNow({
   active,
   ready,
   usage,
+  whereTo,
   onOpenThread,
   onToast,
   onDone,
@@ -359,7 +367,7 @@ function RunNow({
                 step={step}
                 run={run}
                 now={now}
-                helpers={listHelpers({ ready, except: step.agentId, active, usage })}
+                helpers={listHelpers({ ready, except: step.agentId, active, usage, whereTo })}
                 onToast={onToast}
                 onDone={onDone}
               />
@@ -440,6 +448,7 @@ function HowMuch({
   hasThread,
   changedFiles,
   available,
+  money,
   onChangePeriod,
 }: {
   data: WorkloadOverview;
@@ -451,6 +460,8 @@ function HowMuch({
   /** Only known for the open conversation. */
   changedFiles: ReturnType<typeof filesPerAgent>;
   available: ProviderId[];
+  /** What a linked AI has cost. */
+  money: (id: ProviderId) => string | null;
   onChangePeriod: (period: Period) => void;
 }) {
   const [measure, setMeasure] = useState<Measure>('time');
@@ -491,7 +502,7 @@ function HowMuch({
               measure={measure}
               describe={(work) => {
                 const files = changedFiles.find((entry) => entry.agent === work.agentId)?.files ?? 0;
-                return describeWorkOf(work, measure, files);
+                return describeWorkOf(work, measure, files, money(work.agentId));
               }}
             />
             {data.days.length > 1 && <WorkDays key={data.days.length} days={data.days} />}
@@ -503,11 +514,12 @@ function HowMuch({
 }
 
 /** What the bar does not say: the other measures, what did not work, and the kinds of work. */
-function describeWorkOf(work: AgentWork, measure: Measure, changedFiles: number): string | null {
-  if (work.steps === 0 && work.workingMs === 0) return null;
+function describeWorkOf(work: AgentWork, measure: Measure, changedFiles: number, money: string | null): string | null {
+  if (work.steps === 0 && work.workingMs === 0) return money;
   const others = MEASURES.filter((m) => m !== measure).map((m) => formatAmount(valueOf(work, m), m));
   if (changedFiles > 0) others.push(`${formatCount(changedFiles, 'file')} changed`);
   if (work.failed > 0) others.push(`${work.failed} did not finish`);
+  if (money) others.push(money);
   const kinds = keepUnits(describeKinds(work));
   return others.join(' · ') + (kinds ? `\n${capital(kinds)}` : '');
 }
@@ -526,12 +538,14 @@ function ShareTheWork({
   agents,
   shares,
   usage,
+  money,
   onChange,
   onRefresh,
 }: {
   agents: ProviderId[];
   shares: WorkloadOverview['shares'];
   usage: UsageOverview | null;
+  money: (id: ProviderId) => string | null;
   onChange: (provider: ProviderId, share: WorkShare) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -577,7 +591,7 @@ function ShareTheWork({
               ))}
               {(!entry || entry.windows.length === 0) && (
                 <span className="option-card-desc">
-                  {entry?.note ?? 'How full its subscription is shows here after its next answer.'}
+                  {money(id) ?? entry?.note ?? 'How full its subscription is shows here after its next answer.'}
                 </span>
               )}
               {nearlyFull && shares[id] !== 'less' && (

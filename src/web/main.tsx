@@ -10,6 +10,7 @@ import './styles/library.css';
 import './styles/workflows.css';
 import './styles/schedules.css';
 import './styles/connections.css';
+import './styles/linked.css';
 import { App } from './App.js';
 import { BrokenApp, ErrorBoundary } from './components/ErrorBoundary.js';
 

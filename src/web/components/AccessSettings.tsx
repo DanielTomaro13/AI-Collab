@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { AccessLimitPatch, AccessOverview, AgentAccess } from '../../shared/access.js';
 import type { ConnectionsOverview } from '../../shared/connections.js';
-import type { ProviderId } from '../../shared/types.js';
+import type { LinkedView } from '../../shared/linked.js';
+import { isBuiltIn, type ProviderHealth, type ProviderId } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import { BLOCK_REASONS } from '../lib/access.js';
 import { namesFor } from '../lib/connections.js';
@@ -15,6 +16,7 @@ interface AccessSettingsProps {
   loadFailed: boolean;
   /** Agents that are set up. The others have nothing to limit. */
   agents: ProviderId[];
+  providers?: ProviderHealth[];
   /** Absent while nothing is connected. */
   connections?: ConnectionsOverview | null;
   onOpenConnections?: () => void;
@@ -37,8 +39,12 @@ function canSwitch(entry: AgentEntry, key: keyof AgentAccess): boolean {
   return entry.supported[key] || (key === 'files' && asText(entry));
 }
 
-function hintFor(entry: AgentEntry, key: keyof AgentAccess): string | undefined {
-  if (!canSwitch(entry, key)) return BLOCK_REASONS.connection;
+function hintFor(entry: AgentEntry, key: keyof AgentAccess, linked: LinkedView | undefined): string | undefined {
+  const isLinked = !isBuiltIn(entry.provider);
+  if (!canSwitch(entry, key)) return isLinked && key === 'web' ? 'Cannot search the web.' : BLOCK_REASONS.connection;
+  if (key === 'files' && linked?.place === 'company') {
+    return `It cannot open the folder. Where changes are on, the app sends the texts of files to ${linked.placeName}.`;
+  }
   if (key === 'files' && asText(entry)) {
     return 'It cannot open the folder. Where changes are on, the app sends it files as text.';
   }
@@ -53,6 +59,7 @@ export function AccessSettings({
   overview,
   loadFailed,
   agents,
+  providers = [],
   connections,
   onOpenConnections,
   onChangeLimit,
@@ -91,8 +98,13 @@ export function AccessSettings({
 
       {overview.agents
         .filter((entry) => agents.includes(entry.provider))
-        .map((entry) => ({ entry, provider: entry.provider, limit: entry.limit }))
-        .map(({ entry, provider, limit }) => (
+        .map((entry) => ({
+          entry,
+          provider: entry.provider,
+          limit: entry.limit,
+          linked: providers.find((health) => health.provider === entry.provider)?.linked,
+        }))
+        .map(({ entry, provider, limit, linked }) => (
           <section
             key={provider}
             className="settings-card"
@@ -100,20 +112,20 @@ export function AccessSettings({
           >
             <h3 className="card-heading">
               <AgentMark agentId={provider} />
-              {agentName(provider)}
+              <bdi>{agentName(provider)}</bdi>
             </h3>
             {SWITCHES.map(({ key, title }) => (
               <SwitchRow
                 key={key}
                 title={title}
                 context={agentName(provider)}
-                hint={hintFor(entry, key)}
+                hint={hintFor(entry, key, linked)}
                 checked={limit[key] && canSwitch(entry, key)}
                 disabled={!canSwitch(entry, key) || saving === provider}
                 onChange={(on) => change(provider, { [key]: on })}
               />
             ))}
-            {connections && connections.connections.length > 0 && (
+            {connections && connections.connections.length > 0 && isBuiltIn(provider) && (
               <button type="button" className="switch-row connections-line" onClick={onOpenConnections}>
                 <span className="switch-row-text">
                   <span className="option-card-title">Connections</span>

@@ -3,6 +3,7 @@ import { getLoginCommand } from '../../shared/errors.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import { isLoginExpired } from '../lib/format.js';
+import { AIS_COMMAND } from '../lib/linked.js';
 
 interface ProviderReconnectProps {
   providers: ProviderHealth[];
@@ -16,7 +17,11 @@ export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectP
   return providers.filter(isLoginExpired).map((h) => (
     <div key={h.provider} className="settings-row provider-reconnect">
       <span className="option-card-desc">
-        {h.transport === 'api' ? (
+        {h.linked ? (
+          <>
+            {agentName(h.provider)}: enter a new key with <code>{AIS_COMMAND}</code> on your Mac.
+          </>
+        ) : h.transport === 'api' ? (
           <>{agentName(h.provider)}: its API key was refused. Check it in .env on your Mac.</>
         ) : (
           <>
@@ -33,7 +38,7 @@ export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectP
           void onReconnect(h.provider).finally(() => setPending(null));
         }}
       >
-        {h.transport === 'api' ? 'Try again' : "I've logged in, try again"}
+        {h.linked || h.transport === 'api' ? 'Try again' : "I've logged in, try again"}
       </button>
     </div>
   ));

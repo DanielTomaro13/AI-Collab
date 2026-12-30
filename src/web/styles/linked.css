@@ -1,0 +1,108 @@
+/* AIs that the owner linked. Beside their name stands their mark, and below it where they answer. */
+.agent-chip.linked {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  border-radius: var(--radius-lg);
+  text-align: left;
+}
+
+.agent-picker-row:has(.agent-chip.linked) .agent-chip:disabled {
+  opacity: 0.6;
+}
+
+.agent-chip.is-out {
+  opacity: 1;
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+
+.agent-chip.is-out .agent-mark {
+  filter: grayscale(1);
+}
+
+.agent-chip-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.agent-chip-name {
+  overflow-wrap: anywhere;
+}
+
+.agent-chip-line {
+  font-size: calc(12 * var(--px));
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.picker-hint {
+  padding: 4px 4px 0;
+  font-size: calc(12 * var(--px));
+  color: var(--text-secondary);
+}
+
+.before-sending {
+  margin: 0;
+  padding: 8px 12px 0;
+  font-size: calc(13 * var(--px));
+  line-height: 1.35;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.linked-ai-line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.linked-ais-foot code {
+  white-space: nowrap;
+}
+
+.linked-ais-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.answer-missed {
+  margin: 8px 0 0;
+  font-size: calc(13 * var(--px));
+  color: var(--text-secondary);
+}
+
+.model-tag {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 599px) {
+  .agent-picker-row:has(.agent-chip.linked) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+}
+
+/* With many of them the conversation and the message box still have to fit. */
+.agent-picker-row:has(.agent-chip.linked) {
+  max-height: 24dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.use-another-ai p {
+  margin: 0 0 8px;
+}
+
+.settings-card .command-line,
+.attachment-warning .command-line {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* A long name wraps beside its mark. */
+.message-card-identity > .agent-mark[class*='agent-own'] + .agent-name-tag {
+  max-width: calc(100% - 32px);
+  overflow-wrap: anywhere;
+}
