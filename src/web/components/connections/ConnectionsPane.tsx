@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
+import { sayTasksPause } from '../../../shared/connection-words.js';
 import { isToolOn, type ConnectionsOverview, type ConnectionView, type LowerBody, type ToolRule, type ToolView } from '../../../shared/connections.js';
-import { sayTasksPause, type ScheduleView } from '../../../shared/schedules.js';
+import type { ScheduleView } from '../../../shared/schedules.js';
 import { nameAgents } from '../../../shared/wording.js';
 import { AGENT_META } from '../../lib/format.js';
 import { CONNECT_COMMAND, describeNews, describeState, describeTools } from '../../lib/connections.js';

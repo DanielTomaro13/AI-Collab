@@ -1,8 +1,8 @@
 import type { Context, Hono } from 'hono';
 import { html } from 'hono/html';
+import { sayTasksPause } from '../../shared/connection-words.js';
 import type { ToolRule } from '../../shared/connections.js';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
-import { sayTasksPause } from '../../shared/schedules.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
 import { Repository } from '../db/repo.js';
 import { ScheduleStore } from '../schedules/store.js';

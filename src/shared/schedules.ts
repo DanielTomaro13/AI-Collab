@@ -273,13 +273,6 @@ export const needsWeb = ({ web, needs }: Pick<ScheduledTask, 'web' | 'needs'>): 
 export const needsFolder = ({ projectId, needs }: Pick<ScheduledTask, 'projectId' | 'needs'>): boolean =>
   projectId !== null || needs.includes('folder');
 
-/** `2 scheduled tasks use it and will pause.`, before a connection is switched off or removed. Empty: none does. */
-export function sayTasksPause(tasks: readonly Pick<ScheduleView, 'state' | 'task'>[], connection: string): string {
-  const count = tasks.filter(({ state, task }) => state === 'on' && task.connections?.includes(connection)).length;
-  if (count === 0) return '';
-  return count === 1 ? '1 scheduled task uses it and will pause.' : `${count} scheduled tasks use it and will pause.`;
-}
-
 /** How often in a row the newest times were missed for one and the same reason. */
 export function missedInARow(history: readonly Pick<ScheduledRun, 'state' | 'why'>[]): number {
   const [newest] = history;
