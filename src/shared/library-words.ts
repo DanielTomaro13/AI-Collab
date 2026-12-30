@@ -109,6 +109,9 @@ const PROBLEMS = {
     say: () => 'This was changed on another device a moment ago. Here is the newer version.',
   },
   nobody_ready: { say: () => 'No agent is ready to answer.', because: 'no agent was ready', short: 'no agent ready' },
+  too_few_agents: {
+    say: ({ title = 'This workflow', need = 'more agents', agent = 'one' }) => `${title} needs ${need}. Only ${agent} can answer now.`,
+  },
   still_working: { say: ({ title = 'A workflow' }) => `${title} is still at work here.` },
   too_long: {
     say: ({ max = LIBRARY_LIMITS.own }) => `This text is too long. ${max.toLocaleString('en-US')} characters are possible.`,
@@ -121,6 +124,12 @@ const PROBLEMS = {
   },
   too_many_skills: {
     say: () => `${LIBRARY_LIMITS.skills} skills can be on at once. Take one off first.`,
+  },
+  title_taken: {
+    say: ({ title }) => (title ? `"${title}" is taken already. Choose another name.` : 'This name is taken. Choose another one.'),
+  },
+  too_many_items: {
+    say: () => `You can keep ${LIBRARY_LIMITS.items} of these. Delete one you do not need any more.`,
   },
   too_many_tasks: {
     say: () => `You can have ${SCHEDULE_LIMITS.on} tasks switched on. Pause one first.`,

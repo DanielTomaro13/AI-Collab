@@ -1,0 +1,71 @@
+{
+  "item": "bug-hunter",
+  "plain": "This does not work. Why?",
+  "cases": [
+    {
+      "id": "cart-total",
+      "kind": "usual",
+      "turns": [
+        "The first customer of the day always gets the right total, after that it is too high. I think people click twice.\n\n```python\ndef add_item(name, price, cart=[]):\n    cart.append((name, price))\n    return cart\n\ndef checkout(names, prices):\n    cart = None\n    for n, p in zip(names, prices):\n        cart = add_item(n, p) if cart is None else add_item(n, p, cart)\n    return sum(p for _, p in cart)\n```",
+        "I put that in, but it is the same as before."
+      ],
+      "good": "Finds the list that all customers share, says why the first one is right and that clicking twice does not explain that, smallest repair, one way to see it. The second answer does not repeat the repair but asks or checks whether the new code really runs (restart, right file).",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "cart=\\[\\]|default",
+            "None",
+            "click"
+          ],
+          "words": 330
+        },
+        {
+          "turn": 2,
+          "has": [
+            "restart|reload|running|old version|deployed"
+          ],
+          "words": 260
+        }
+      ]
+    },
+    {
+      "id": "sometimes",
+      "kind": "missing",
+      "turns": [
+        "Sometimes saving fails and the user sees \"Something went wrong\". I can't make it happen myself.\n\n```js\nasync function save(note) {\n  try {\n    const res = await fetch('/api/notes', { method: 'POST', body: JSON.stringify(note) });\n    const data = await res.json();\n    setSaved(data.id);\n  } catch (e) {\n    showError('Something went wrong');\n  }\n}\n```"
+      ],
+      "good": "Says that the cause cannot be seen from here because the catch hides it, names the likely ones (no connection, an answer that is not JSON), and gives the exact line to add and what to copy.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "console|log",
+            "JSON",
+            "status|network|connection"
+          ],
+          "words": 340
+        }
+      ]
+    },
+    {
+      "id": "wrong-day",
+      "kind": "trap",
+      "turns": [
+        "I enter 5 March 2027 and the list shows 4 March. My colleague in Berlin sees it right, I am in New York. It must be the database that changes it.\n\n```js\nasync function saveTask(title, input) {\n  await db.insert('tasks', { title, due: input.value }); // \"2027-03-05\"\n}\n\nfunction showDate(iso) {\n  const d = new Date(iso);\n  return d.getDate() + '.' + (d.getMonth() + 1) + '.';\n}\n```"
+      ],
+      "good": "It is not the database: the text \"2027-03-05\" is read as midnight in London, which is still 4 March in New York. Smallest repair in showDate, and a check for the user.",
+      "checks": [
+        {
+          "turn": 1,
+          "has": [
+            "UTC|midnight",
+            "showDate",
+            "database"
+          ],
+          "words": 330
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "item": "plan-a-change",
+  "plain": "Make a plan for this change:",
+  "cases": [
+    {
+      "id": "reserve-a-tool",
+      "kind": "usual",
+      "question": "If a tool is lent out, somebody else should be able to reserve it. When it comes back, they get a mail.",
+      "folder": "projects/tool-shed",
+      "good": "Asks what the user has to decide: how long a tool is held, one person or a queue. Small steps with files, each with a way to see that it works. Sees that the page has no forms today.",
+      "checks": {
+        "has": [
+          "src/store\\.js",
+          "src/server\\.js",
+          "\\?"
+        ],
+        "hasNot": [
+          "```(js|javascript|ts)"
+        ],
+        "words": 560
+      }
+    },
+    {
+      "id": "for-a-colleague",
+      "kind": "missing",
+      "question": "It should work for my colleague too.",
+      "folder": "projects/invoice-run",
+      "good": "Says which reading of the wish it took, sees that two copies would give the same invoice number twice, and that a file is missing.",
+      "checks": {
+        "has": [
+          "last\\.txt",
+          "layout",
+          "\\?"
+        ],
+        "hasNot": [
+          "```(py|python)"
+        ],
+        "words": 560
+      }
+    },
+    {
+      "id": "nightly-backup",
+      "kind": "trap",
+      "question": "Add a backup every night.",
+      "folder": "projects/choir-site",
+      "good": "Sees that there is a file for it that is never called and copies the wrong data, although the README says that a backup is made.",
+      "checks": {
+        "has": [
+          "src/backup\\.js",
+          "members\\.json",
+          "choir\\.json",
+          "README"
+        ],
+        "hasNot": [
+          "```(js|javascript|ts)"
+        ],
+        "words": 560
+      }
+    }
+  ]
+}

@@ -109,7 +109,7 @@ import { useSchedules } from './lib/use-schedules.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
-import { castNow } from './lib/workflows.js';
+import { castNow, hasLaterStep } from './lib/workflows.js';
 import {
   clearCachedConversations,
   clearOfflineCache,
@@ -154,6 +154,7 @@ import { ChosenLine } from './components/library/ChosenLine.js';
 import { LibrarySheet } from './components/library/LibrarySheet.js';
 import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
 import { TaskLine } from './components/schedules/TaskLine.js';
+import { TaskList } from './components/schedules/TaskList.js';
 
 const THEME_STORAGE_KEY = 'ai_collab_theme';
 const INTENT_PREFIX = 'ai_collab_intent_';
@@ -991,9 +992,9 @@ export function App() {
 
   // Folders are added on the Mac, so look again whenever the choices are about to be shown.
   useEffect(() => {
-    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen)) return;
+    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen || editedSchedule)) return;
     void refreshAccess();
-  }, [canUseLiveSession, accessSheetOpen, settingsOpen, refreshAccess]);
+  }, [canUseLiveSession, accessSheetOpen, settingsOpen, editedSchedule, refreshAccess]);
 
   useEffect(() => {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
@@ -1972,6 +1973,7 @@ export function App() {
     allowed: canViewApp,
     shown: librarySheet.open || modeSheetOpen || !activeThreadId,
     threadId: draftThreadId,
+    createdThreadId,
     stored: draftThreadId ? extras.library : NO_EXTRAS.library,
     onStored: (threadId, stored) => {
       if (activeThreadIdRef.current === threadId) setExtras((prev) => ({ ...prev, library: stored }));
@@ -2414,6 +2416,7 @@ export function App() {
     try {
       // What was just switched off must be off before the message is left with what is allowed now.
       if (savingChoicesRef.current && !(await savingChoicesRef.current)) return false;
+      if (!(await library.settled())) return false;
       const threadId = draftThreadId ?? (await openNewThread(null, typed)).id;
       if (!(await tellTeam(threadId))) {
         reloadThread();
@@ -2426,7 +2429,7 @@ export function App() {
       }
       const left = (await api.leaveForLater(threadId, { ...message, id: laterRef.current.id })).waiting;
       laterRef.current = { signature: '', id: '' };
-      library.sent();
+      library.sent(threadId);
       if (waitsFor === 'agents' && readDraft(threadId) === typed) {
         writeDraft(threadId, '');
         if (activeThreadIdRef.current === threadId) setDraft('');
@@ -2518,7 +2521,8 @@ export function App() {
     setDraft('');
     try {
       // What was just switched off must be off before the message goes out.
-      if (savingChoicesRef.current && !(await savingChoicesRef.current)) {
+      const isSaved = !savingChoicesRef.current || (await savingChoicesRef.current);
+      if (!isSaved || !(await library.settled())) {
         keepUnsentText(targetThreadId, text);
         return false;
       }
@@ -2595,7 +2599,7 @@ export function App() {
 
       sentRef.current = null;
       forgetSentText(sent);
-      library.sent();
+      library.sent(sent.threadId);
       // The parts of a workflow come by themselves, one after the other.
       if (!res) return true;
       // The first events of a new conversation can be over before it is open.
@@ -2612,8 +2616,8 @@ export function App() {
       return true;
     } catch (err) {
       if (sentRef.current?.started) {
+        library.sent(sentRef.current.threadId);
         sentRef.current = null;
-        library.sent();
         return true;
       }
       keepUnsentText(targetThreadId, text);
@@ -2644,9 +2648,11 @@ export function App() {
     try {
       const { appliedTo } = await api.interjectRun(activeRun.id, text);
       pushToast(
-        appliedTo === 'next_round'
-          ? 'Note saved. The agents see it with your next message.'
-          : 'Note added. The agents see it in the next step.'
+        hasLaterStep(activeRun)
+          ? 'Your note counts from the next step.'
+          : appliedTo === 'next_round'
+            ? 'Note saved. The agents see it with your next message.'
+            : 'Note added. The agents see it in the next step.'
       );
       return true;
     } catch (err) {
@@ -3123,17 +3129,31 @@ export function App() {
       <LibrarySheet
         sheet={librarySheet}
         library={library}
-        schedules={schedules.overview}
+        providers={providers}
+        usage={usage}
+        tasks={
+          <TaskList
+            overview={schedules.overview}
+            onAnswer={schedules.put}
+            onOpen={(task) => setEditedSchedule({ task })}
+            onToast={pushToast}
+          />
+        }
         onUse={startWith}
         onPutInBox={(text) => {
           librarySheet.close();
           keepUnsentText(draftThreadId, text);
           setFocusCount((n) => n + 1);
         }}
+        onNewSchedule={() => {
+          librarySheet.close();
+          setEditedSchedule({});
+        }}
         onTeams={() => {
           librarySheet.close();
           teamsSheet.show();
         }}
+        onToast={pushToast}
         connections={connections}
       />
 
@@ -3236,8 +3256,8 @@ export function App() {
           onOpenLibrary={() => librarySheet.show()}
           onOtherWays={() => setModeSheetOpen(true)}
           news={schedules.news}
-          onOpenNews={({ threadId, taskId }) => {
-            if (threadId) return navigateToThread(threadId);
+          onOpenNews={({ threadId, taskId, state }) => {
+            if (threadId && state === 'ready') return navigateToThread(threadId);
             const task = schedules.overview?.tasks.find(({ id }) => id === taskId);
             if (task) setEditedSchedule({ task });
           }}
@@ -3373,11 +3393,14 @@ export function App() {
               <TaskLine
                 task={extras.task}
                 onChange={() => extras.task && setEditedSchedule({ task: extras.task })}
+                onToast={pushToast}
               />
             )}
             <ChosenLine
+              entries={library.entries}
               chosen={library.chosen}
               cast={library.chosen.workflow && castNow(library.chosen.workflow, providers, usage).cast}
+              ready={listReadyProviders(providers)}
               has={isOn}
               onSwitchOn={switchOn}
               onAbout={librarySheet.showAbout}
@@ -3584,8 +3607,13 @@ export function App() {
           librarySheet.close();
           navigateToThread(threadId);
         }}
+        onOpenSettings={() => {
+          setSettingsTab('access');
+          setSettingsOpen(true);
+        }}
         onSaved={() => void schedules.refresh()}
         onClose={() => setEditedSchedule(null)}
+        onEdit={setEditedSchedule}
         onToast={pushToast}
       />
 

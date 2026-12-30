@@ -30,6 +30,7 @@ import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '.
 import { pictureNote, whoCanLook } from '../lib/pictures.js';
 import { readTextFile, withPlainName } from '../lib/text-files.js';
 import { describeReturn } from '../lib/waiting.js';
+import { hasLaterStep } from '../lib/workflows.js';
 import { ClockIcon, CloseIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons.js';
 import { PdfCard } from './PdfCard.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
@@ -116,7 +117,7 @@ function askPlaceholder(intent: ComposerIntent, agents: ProviderId[]): string {
 function steerPlaceholder(run: RunRecord | null, pausedOnError: boolean): string {
   if (pausedOnError) return 'Paused. Choose what to do above.';
   if (run?.mode === 'collaborate') return 'Add a note for the team…';
-  if (run?.mode === 'council' || run?.mode === 'relay') return 'Add a note for the next step…';
+  if (run?.mode === 'council' || run?.mode === 'relay' || hasLaterStep(run)) return 'Add a note for the next step…';
   return 'Add a note for next time…';
 }
 
@@ -249,7 +250,7 @@ export function Composer({
     // Only for something new to put back: what is in the box changes with every letter.
   }, [putBack]);
 
-  // As tall as its text. The stylesheet stops it at a share of the visible height.
+  // As tall as its text, or as the question in its place. The stylesheet stops it at a share of the visible height.
   useLayoutEffect(() => {
     const fit = () => {
       const el = textareaRef.current;
@@ -260,7 +261,7 @@ export function Composer({
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [currentValue]);
+  }, [currentValue, question]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [], withPlainName);

@@ -149,7 +149,7 @@ export async function closeAll(): Promise<void> {
 
 /** Starts the real server on mock agents. `root` reuses the data of an earlier one. */
 export async function bootEngine(
-  opts: { planTimeoutMs?: number; env?: Record<string, string>; root?: string; clock?: Clock } = {},
+  opts: { planTimeoutMs?: number; env?: Record<string, string>; root?: string; clock?: Clock; libraryDir?: string } = {},
 ) {
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-engine-')));
   const projectDir = path.join(root, 'shop');
@@ -175,6 +175,7 @@ export async function bootEngine(
     skipStartupQr: true,
     skipSignalHandlers: true,
     clock: opts.clock,
+    libraryDir: opts.libraryDir,
     pushSender: async (_subscription, payload, { TTL }) => {
       pushLifetimes.push(TTL);
       pushes.push(JSON.parse(payload) as LockScreenSafePushPayload);
