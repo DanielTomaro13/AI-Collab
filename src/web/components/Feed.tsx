@@ -62,6 +62,7 @@ import { TryAgain } from './TryAgain.js';
 import { UnsentAnswers } from './UnsentAnswers.js';
 import { ReadyCards } from './library/ReadyCards.js';
 import { NewsCard } from './schedules/NewsCard.js';
+import { NextTime } from './schedules/NextTime.js';
 import { TaskHeading } from './schedules/TaskHeading.js';
 import { WorkflowTurnView } from './workflows/WorkflowTurnView.js';
 
@@ -174,6 +175,8 @@ interface TurnBlockProps extends TurnActions {
   changeSets?: ChangeSet[];
   workflow: WorkflowView | null;
   task: ScheduleView | null;
+  /** What the owner wrote last below the results of a scheduled task. */
+  saidBelow?: string;
   changesOnline: boolean;
   providers: ProviderHealth[];
   access: AccessOverview | null;
@@ -197,6 +200,7 @@ const TurnBlock = memo(function TurnBlock({
   changeSets,
   workflow,
   task,
+  saidBelow,
   changesOnline,
   providers,
   access,
@@ -415,6 +419,8 @@ const TurnBlock = memo(function TurnBlock({
       {singleRun && singleRun.mode !== 'parallel' && escalateAvailable && endedEarly(singleRun.status) && (
         <TryAgain run={singleRun} messages={turn.messages} access={access} onTryAgain={onTryAgain} />
       )}
+
+      {turn.run && task && <NextTime run={turn.run} task={task} said={saidBelow} onToast={onToast} />}
     </section>
   );
 });
@@ -517,6 +523,8 @@ const FeedView = memo(function FeedView({
   });
 
   const turns = useTurns(runs, rounds, messages, workflows);
+  const newestTurn = turns.at(-1);
+  const saidBelow = task && !readExtras(newestTurn?.run)?.partOf ? newestTurn?.promptMessage?.content : undefined;
   const picturesOf = useMemo(() => {
     const byMessage = new Map<string, AttachmentInfo[]>();
     for (const picture of pictures) {
@@ -670,8 +678,8 @@ const FeedView = memo(function FeedView({
   const [announcement, setAnnouncement] = useState('');
   const workingRunRef = useRef<string | null>(null);
   const latestStatus = latestRun?.status;
-  // The block of a workflow says itself how far it is.
-  const isPart = Boolean(readExtras(latestRun)?.partOf);
+  // The block of a workflow with several steps says itself how far it is.
+  const isPart = (readExtras(latestRun)?.partOf?.of ?? 1) > 1;
   useEffect(() => {
     if (isPart) return;
     if (isRunActive(latestStatus)) {
@@ -812,7 +820,7 @@ const FeedView = memo(function FeedView({
         ) : empty ? (
           <section className="empty-state">
             {news.length > 0 ? (
-              <NewsCard news={news} onOpen={onOpenNews} onDismiss={onDismissNews} />
+              <NewsCard news={news} onOpen={onOpenNews} onDismiss={onDismissNews} onToast={actions.onToast} />
             ) : (
               <img
                 src="/icons/icon.svg"
@@ -895,6 +903,7 @@ const FeedView = memo(function FeedView({
                   changeSets={changesOf.get(turn.key)}
                   workflow={workflows.find(({ id }) => id === turn.workflow?.id) ?? null}
                   task={task}
+                  saidBelow={saidBelow}
                   changesOnline={changesOnline}
                   providers={providers}
                   access={access}

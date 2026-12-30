@@ -13,6 +13,8 @@ export interface SaveSchedule {
   ceiling?: RunCeiling;
   /** `updatedAt` of the version that was changed. */
   basedOn?: number;
+  /** The ready-made one it is made from. */
+  from?: string;
 }
 
 export interface DoNow {
@@ -47,12 +49,12 @@ export const schedulesApi = {
     await send(addressOf(id, '/seen'), 'POST');
   },
 
-  async pauseAll(): Promise<void> {
-    await send('/api/schedules/pause', 'POST');
+  pauseAll(): Promise<SchedulesOverview> {
+    return send('/api/schedules/pause', 'POST');
   },
 
-  async goOnWithAll(): Promise<void> {
-    await send('/api/schedules/go-on', 'POST');
+  goOnWithAll(): Promise<SchedulesOverview> {
+    return send('/api/schedules/go-on', 'POST');
   },
 
   async remove(id: string): Promise<void> {

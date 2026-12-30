@@ -149,6 +149,7 @@ import { ChosenLine } from './components/library/ChosenLine.js';
 import { LibrarySheet } from './components/library/LibrarySheet.js';
 import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
 import { TaskLine } from './components/schedules/TaskLine.js';
+import { TaskList } from './components/schedules/TaskList.js';
 
 const THEME_STORAGE_KEY = 'ai_collab_theme';
 const INTENT_PREFIX = 'ai_collab_intent_';
@@ -984,9 +985,9 @@ export function App() {
 
   // Folders are added on the Mac, so look again whenever the choices are about to be shown.
   useEffect(() => {
-    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen)) return;
+    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen || editedSchedule)) return;
     void refreshAccess();
-  }, [canUseLiveSession, accessSheetOpen, settingsOpen, refreshAccess]);
+  }, [canUseLiveSession, accessSheetOpen, settingsOpen, editedSchedule, refreshAccess]);
 
   useEffect(() => {
     if (canUseLiveSession && (settingsOpen || workOpen)) void refreshUsage();
@@ -3102,6 +3103,14 @@ export function App() {
         library={library}
         providers={providers}
         usage={usage}
+        tasks={
+          <TaskList
+            overview={schedules.overview}
+            onAnswer={schedules.put}
+            onOpen={(task) => setEditedSchedule({ task })}
+            onToast={pushToast}
+          />
+        }
         onUse={startWith}
         onPutInBox={(text) => {
           librarySheet.close();
@@ -3217,8 +3226,8 @@ export function App() {
           onOpenLibrary={() => librarySheet.show()}
           onOtherWays={() => setModeSheetOpen(true)}
           news={schedules.news}
-          onOpenNews={({ threadId, taskId }) => {
-            if (threadId) return navigateToThread(threadId);
+          onOpenNews={({ threadId, taskId, state }) => {
+            if (threadId && state === 'ready') return navigateToThread(threadId);
             const task = schedules.overview?.tasks.find(({ id }) => id === taskId);
             if (task) setEditedSchedule({ task });
           }}
@@ -3348,6 +3357,7 @@ export function App() {
               <TaskLine
                 task={extras.task}
                 onChange={() => extras.task && setEditedSchedule({ task: extras.task })}
+                onToast={pushToast}
               />
             )}
             <ChosenLine
@@ -3560,8 +3570,13 @@ export function App() {
           librarySheet.close();
           navigateToThread(threadId);
         }}
+        onOpenSettings={() => {
+          setSettingsTab('access');
+          setSettingsOpen(true);
+        }}
         onSaved={() => void schedules.refresh()}
         onClose={() => setEditedSchedule(null)}
+        onEdit={setEditedSchedule}
         onToast={pushToast}
       />
 

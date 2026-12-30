@@ -1,7 +1,7 @@
 import type { RunCeiling } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
-import { nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
+import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
 import type { ThreadRecord } from '../../shared/types.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
@@ -11,12 +11,6 @@ import { newLine, type Line, type ScheduleStore, type StoredTask } from './store
 import type { AskingDevice, DoNow, SaveSchedule, WishChange } from './types.js';
 
 const MINUTE = 60_000;
-
-const NEEDS: Record<NonNullable<ProblemFacts['need']>, string> = {
-  web: 'web search',
-  folder: 'its project folder',
-  connection: 'a connection',
-};
 
 const refuse = (message: string): AppError => new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 422 });
 
@@ -287,7 +281,7 @@ export class OwnerActs {
 }
 
 function refuseFor({ why, about }: Hold): AppError {
-  const facts: WordFacts = about?.need ? { need: NEEDS[about.need] } : {};
+  const facts: WordFacts = about?.need ? { need: NEED_WORDS[about.need] } : {};
   return why === 'folder_gone'
     ? new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message: 'This folder is not there any more. Choose another one.', status: 422, problem: why })
     : refusal(why, 422, facts);
