@@ -275,6 +275,20 @@ describe('what a task reads can end up in its connection', () => {
     expect((await w.switchOn(withFolder(garden, { basedOn: less.updatedAt }))).status).toBe(200);
   });
 
+  it.each([['with a connection', true], ['without one', false]])('and the answer does not say again what the sheet has said, %s', async (_which, isConnected) => {
+    const w = await boot();
+    const { id } = t.connect({ rules: FREE_LOOK });
+    const notices = (runId: string) => t.events(runId, 'run.notice').map(({ payload }) => (payload as { message: string }).message);
+    await w.switchOn(w.save(isConnected ? [id] : [], { projectId: folder('Corner shop'), web: true }));
+    const { history, threadId } = await w.runs('ready');
+    expect(t.calls[0]!.req.access).toMatchObject({ web: true, projectDir: expect.stringContaining('Corner shop') });
+    expect(notices(history[0]!.runId!)).toEqual([]);
+    // What the owner asks there themselves is told as anywhere else.
+    const own = await t.start(threadId!, 'parallel', { selectedAgents: ['claude'], content: 'And today?' });
+    await t.finish(own.id);
+    expect(notices(own.id)).toEqual([expect.stringMatching(/^This run can use .* could end up in /)]);
+  });
+
   it('and what was signed for runs also after something came from there', async () => {
     const w = await boot();
     const [notes, mail] = [t.connect({ rules: FREE_LOOK }), t.connect({ name: 'Mail', rules: ALL_FREE })];
