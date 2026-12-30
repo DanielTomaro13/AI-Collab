@@ -231,7 +231,8 @@ export class Scheduler implements Schedules {
   /** Writes down each time that has come. Only the newest may still run, and only while it is of use. */
   private due(stored: StoredTask, now: number, away: Away | null): void {
     const { id, task, nextDueAt } = stored;
-    if (nextDueAt === null || nextDueAt > now) return;
+    if (nextDueAt === null) return this.switchOffWhenDone(stored);
+    if (nextDueAt > now) return;
     const times: number[] = [];
     let next: number | undefined = nextDueAt;
     while (next !== undefined && next <= now) {
@@ -254,12 +255,15 @@ export class Scheduler implements Schedules {
       if (this.store.addLine(line) && !comes) this.notices.didNotRun(stored, line);
     }
     if (comes) this.store.addLine(newLine(id, last, { state: 'waiting', why: away, lateUntil }));
-    this.store.putTask({
-      ...stored,
-      nextDueAt: next ?? null,
-      // Meant for once, and that has come.
-      ...(next === undefined ? { state: 'off' as const } : {}),
-    });
+    this.store.putTask({ ...stored, nextDueAt: next ?? null });
+    if (next === undefined) this.switchOffWhenDone(this.store.task(id)!);
+    this.tellDevices(stored.threadId);
+  }
+
+  /** Meant for once, and that has come. While it still waits the owner can switch it off. */
+  private switchOffWhenDone(stored: StoredTask): void {
+    if (this.store.lines(stored.id).some(({ state }) => state === 'waiting' || state === 'running')) return;
+    this.store.putTask({ ...stored, state: 'off' });
     this.tellDevices(stored.threadId);
   }
 

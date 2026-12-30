@@ -81,6 +81,21 @@ describe('a task that the owner sets up', () => {
     expect(mac.plans[0]!.plan.ceiling.claude).toEqual({ web: true, files: false, changes: false });
   });
 
+  it('can be called off while it waits, also when it is meant for once', async () => {
+    const mac = new FakeMac();
+    const id = mac.add({ ...LESSON, rule: { every: 'once', date: '2027-01-04', at: '08:00' } });
+    mac.isOffline = true;
+    await mac.until('2027-01-04 08:10');
+    const { task, state, updatedAt } = mac.view(id);
+    expect(state).toBe('on');
+    mac.scheduler.save(id, { task, on: false, basedOn: updatedAt }, PHONE);
+    mac.isOffline = false;
+    await mac.pass(5 * MINUTE);
+    expect(mac.plans).toEqual([]);
+    expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'paused_by_you' });
+    expect(mac.timers).toBe(0);
+  });
+
   it('says in words what it cannot do', () => {
     const mac = new FakeMac();
     const save = (task: Partial<ScheduledTask>, id = 'task-new') => () =>
@@ -233,7 +248,8 @@ describe('a task whose device or conversation is gone', () => {
     mac.isOffline = false;
     await mac.pass(5 * MINUTE);
     expect(mac.plans).toEqual([]);
-    expect(mac.history(id)).toEqual(['2027-01-04 08:00 missed conversation_gone']);
+    expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'conversation_gone' });
+    expect(mac.history(id)).toEqual(['2027-01-04 08:00 missed offline']);
   });
 
   it.each(['archived', 'deleted'])('pauses when its conversation is %s, and gets a new one when it goes on', async (how) => {
