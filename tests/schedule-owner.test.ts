@@ -126,6 +126,64 @@ describe('a task whose device or conversation is gone', () => {
     expect(mac.view('task-tablet')).toMatchObject({ state: 'on', onDevice: 'Phone' });
   });
 
+  it('stays on when only the device that asked for one time is signed out', async () => {
+    const mac = new FakeMac();
+    session(mac, 'tablet');
+    session(mac, 'phone');
+    mac.scheduler.save('task-tablet', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'tablet', label: 'Tablet' });
+    mac.isOffline = true;
+    await mac.scheduler.doNow('task-tablet', { id: 'tap-phone' }, { sessionId: 'phone', label: 'Phone' });
+    mac.repo.revokeSession('phone');
+    mac.isOffline = false;
+    await mac.pass(5 * MINUTE);
+    expect(mac.plans).toEqual([]);
+    expect(mac.view('task-tablet')).toMatchObject({ state: 'on', history: [{ state: 'missed', why: 'device_signed_out' }] });
+  });
+
+  it('is news until the owner has seen why, or has switched it on again', async () => {
+    const mac = new FakeMac();
+    session(mac, 'tablet');
+    mac.scheduler.save('task-tablet', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'tablet', label: 'Tablet' });
+    const id = mac.add();
+    expect(mac.scheduler.countOf('tablet')).toBe(1);
+    mac.repo.revokeSession('tablet');
+    mac.repo.deleteThread(mac.view(id).threadId!);
+    await mac.pass(MINUTE);
+    expect(mac.scheduler.countOf('tablet')).toBe(0);
+    const news = () => mac.scheduler.overview().news.map(({ taskId, state, why }) => ({ taskId, state, why }));
+    const signedOut = { taskId: 'task-tablet', state: 'paused', why: 'device_signed_out' };
+    expect(news()).toEqual(expect.arrayContaining([signedOut, { taskId: id, state: 'paused', why: 'conversation_gone' }]));
+    mac.scheduler.save(id, { task: BRIEFING, on: true, basedOn: mac.view(id).updatedAt }, PHONE);
+    expect(news()).toEqual([signedOut]);
+    mac.scheduler.seen('task-tablet');
+    expect(news()).toEqual([]);
+  });
+
+  it.each(['one', 'all'])('does not do later what the owner had asked for before pausing %s', async (which) => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    const tried = mac.add(LESSON, 'only-tried', false);
+    mac.isOffline = true;
+    for (const one of [id, tried]) await mac.scheduler.doNow(one, { id: `tap-${one}` }, PHONE);
+    if (which === 'all') mac.scheduler.pauseAll();
+    else mac.scheduler.save(id, { task: BRIEFING, on: false, basedOn: mac.view(id).updatedAt }, PHONE);
+    mac.isOffline = false;
+    await mac.pass(10 * MINUTE);
+    expect(mac.view(id).history).toMatchObject([{ state: 'missed', why: 'offline' }]);
+    expect(mac.plans.map(({ plan }) => plan.title)).toEqual(which === 'all' ? [] : ['Learn a little']);
+  });
+
+  it('is no news when the owner pauses it while it waits', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    mac.isOffline = true;
+    await mac.until('2027-01-04 07:00');
+    expect(mac.view(id).history).toMatchObject([{ state: 'waiting', why: 'offline' }]);
+    mac.scheduler.save(id, { task: BRIEFING, on: false, basedOn: mac.view(id).updatedAt }, PHONE);
+    expect(mac.history(id)).toEqual(['2027-01-04 06:50 missed offline']);
+    expect(mac.scheduler.overview().news).toEqual([]);
+  });
+
   it('does not begin a try that waited when its device has been signed out since', async () => {
     const mac = new FakeMac();
     session(mac, 'tablet');
@@ -223,13 +281,15 @@ describe('what a task knows when it begins', () => {
   it('is what should be different from now on, until the owner takes it back', async () => {
     const mac = new FakeMac();
     const id = mac.add();
-    const wish = (change: { add: string } | { remove: number }) => mac.scheduler.wish(id, change, PHONE).wishes;
+    const wish = (change: { add: string } | { remove: string }) => mac.scheduler.wish(id, change, PHONE).wishes;
     expect(wish({ add: '  no football\n' })).toEqual(['no football']);
     expect(wish({ add: 'no football' })).toEqual(['no football']);
     expect(wish({ add: 'the weather for Friday as well' })).toHaveLength(2);
     await mac.runNext(id);
     expect(mac.plans[0]!.plan.steps[0]!.text).toContain('it counts:\n- no football\n- the weather for Friday as well');
-    expect(wish({ remove: 0 })).toEqual(['the weather for Friday as well']);
+    expect(wish({ remove: 'no football' })).toEqual(['the weather for Friday as well']);
+    // Another device may have taken it back already. Then no other one goes in its place.
+    expect(wish({ remove: 'no football' })).toEqual(['the weather for Friday as well']);
     expect(() => wish({ add: 'x'.repeat(201) })).toThrow('This text is too long. 200 characters are possible.');
     for (let i = 0; i < 9; i++) wish({ add: `wish ${i}` });
     expect(() => wish({ add: 'one more' })).toThrow('A task can keep 10 wishes. Take one back first.');

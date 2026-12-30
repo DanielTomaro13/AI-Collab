@@ -47,6 +47,18 @@ export function newTask(from: { entry?: LibraryEntry; question?: string }, zone:
   };
 }
 
+type Words = Pick<ScheduledTask, 'ask' | 'text' | 'steps' | 'needs'>;
+
+const readWords = ({ text, steps = [] }: Words): string => JSON.stringify([text, ...steps.map((step) => [step.title, step.text])]);
+
+/** What the ready-made one says by now, when the task says something else. */
+export function newerWords(task: ScheduledTask, original: LibraryEntry | undefined): Words | null {
+  if (!original) return null;
+  const { ask, text, steps, needs } = newTask({ entry: original }, task.zone);
+  const now = { ask, text, steps, needs };
+  return readWords(now) === readWords(task) ? null : now;
+}
+
 /** Those who cost money here. A task only uses the plans. */
 export const paidAgents = (providers: readonly ProviderHealth[]): ProviderId[] =>
   providers.filter(({ transport }) => transport === 'api').map(({ provider }) => provider);

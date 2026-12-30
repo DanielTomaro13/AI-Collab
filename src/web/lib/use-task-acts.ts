@@ -15,11 +15,18 @@ export interface TaskActs {
   switchTo: (view: ScheduleView, on: boolean) => Promise<ScheduleView | null>;
   doNow: (view: ScheduleView, how?: Omit<DoNow, 'id'>) => Promise<ScheduleView | null>;
   useZoneHere: (view: ScheduleView) => Promise<ScheduleView | null>;
-  wish: (view: ScheduleView, change: { add: string } | { remove: number }) => Promise<ScheduleView | null>;
+  wish: (view: ScheduleView, change: { add: string } | { remove: string }) => Promise<ScheduleView | null>;
+}
+
+interface TaskActOptions {
+  onToast: (msg: string) => void;
+  onDone?: (view: ScheduleView) => void;
+  /** Another device was faster, so what is on screen is not true any more. */
+  onOutdated?: () => void;
 }
 
 /** What the owner taps for a task that is already set up. One thing at a time, so a second tap does nothing. */
-export function useTaskActs(opts: { onToast: (msg: string) => void; onDone?: (view: ScheduleView) => void }): TaskActs {
+export function useTaskActs(opts: TaskActOptions): TaskActs {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -33,6 +40,7 @@ export function useTaskActs(opts: { onToast: (msg: string) => void; onDone?: (vi
       return view;
     } catch (err) {
       opts.onToast(wordsOf(err));
+      if (err instanceof ApiClientError && (err.status === 404 || err.status === 409)) opts.onOutdated?.();
       return null;
     } finally {
       busyRef.current = false;

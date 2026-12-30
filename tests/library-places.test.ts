@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryEntry } from '../src/shared/library.js';
 import type { RunExtras } from '../src/shared/run-extras.js';
-import type { ScheduledTask } from '../src/shared/schedules.js';
+import type { ScheduledTask, ScheduleView } from '../src/shared/schedules.js';
 import type { MessageRecord, RunRecord } from '../src/shared/types.js';
 import { Composer } from '../src/web/components/Composer.js';
 import { Feed } from '../src/web/components/Feed.js';
@@ -152,6 +152,12 @@ describe('the screens', () => {
     expect(ready).toContain('empty-state-logo');
     const news = feed({ news: [{ taskId: 's', title: 'Briefing', threadId: 't', dueAt: 1, state: 'ready', why: null, times: 1, finishedAt: 1, at: '06:50', zone: 'Europe/London' }] });
     expect(news).not.toContain('empty-state-logo');
+  });
+
+  it('say what comes into the conversation of a task before anything has come', () => {
+    const waiting = feed({ entries: [entry], task: { id: 's', task: { title: 'Briefing' }, history: [] } as unknown as ScheduleView });
+    expect(waiting).toContain('The results of “Briefing” come here.');
+    expect(waiting).not.toContain('Just ask');
   });
 
   it('name the role of an answer, and nothing where there is none', () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScheduleNews, SchedulesOverview, ScheduleView } from '../../shared/schedules.js';
 import { schedulesApi } from './api-schedules.js';
 
@@ -9,7 +9,7 @@ const NEWS_ROWS = 3;
 
 export interface SchedulesState {
   overview: SchedulesOverview | null;
-  /** For the empty conversation, the newest first. */
+  /** For the empty conversation, the newest first. When these are put away, the next ones come. */
   news: ScheduleNews[];
   dismissNews: () => void;
   refresh: () => Promise<void>;
@@ -17,8 +17,17 @@ export interface SchedulesState {
   put: (change: ScheduleView | SchedulesOverview) => void;
 }
 
-/** The owner's scheduled tasks. `shown`: they, or what is new of them, are on screen. */
-export function useSchedules({ live, allowed, shown }: { live: boolean; allowed: boolean; shown: boolean }): SchedulesState {
+interface SchedulesInput {
+  live: boolean;
+  allowed: boolean;
+  /** They, or what is new of them, are on screen. */
+  shown: boolean;
+  /** The task that says on screen how it is, in its conversation or in its sheet. */
+  openTask: ScheduleView | null;
+}
+
+/** The owner's scheduled tasks. */
+export function useSchedules({ live, allowed, shown, openTask }: SchedulesInput): SchedulesState {
   const [overview, setOverview] = useState<SchedulesOverview | null>(null);
   /** Counts up with every change, so that a list from before it is not shown any more. */
   const versionRef = useRef(0);
@@ -66,14 +75,42 @@ export function useSchedules({ live, allowed, shown }: { live: boolean; allowed:
     }
   }, []);
 
-  const news = overview?.news ?? NO_NEWS;
-  const dismissNews = useCallback(() => {
-    versionRef.current += 1;
-    setOverview((prev) => prev && { ...prev, news: [] });
-    void Promise.allSettled(news.map(({ taskId }) => schedulesApi.seen(taskId))).then(refresh);
-  }, [news, refresh]);
+  const markSeen = useCallback(
+    (taskIds: string[]) => {
+      versionRef.current += 1;
+      setOverview((prev) => prev && { ...prev, news: prev.news.filter(({ taskId }) => !taskIds.includes(taskId)) });
+      void Promise.allSettled(taskIds.map((id) => schedulesApi.seen(id))).then(refresh);
+    },
+    [refresh],
+  );
 
-  return { overview, news: news.length > NEWS_ROWS ? news.slice(0, NEWS_ROWS) : news, dismissNews, refresh, put };
+  const all = overview?.news;
+  const news = useMemo(() => all?.slice(0, NEWS_ROWS) ?? [], [all]);
+  const dismissNews = useCallback(() => markSeen(news.map(({ taskId }) => taskId)), [markSeen, news]);
+
+  // A conversation hears of its own task at once, so what is new of it is asked for then as well.
+  const [newest] = openTask?.history ?? [];
+  const openNow = openTask && [openTask.id, openTask.state, openTask.why, newest?.state, newest?.lastDueAt].join();
+  useEffect(() => {
+    if (live && openNow) void refresh();
+  }, [live, openNow, refresh]);
+
+  // Whoever has the task on screen reads there why it did not run. A result is news until its conversation was opened.
+  const toldRef = useRef<string | null>(null);
+  const told = all?.find(({ taskId, state }) => taskId === openTask?.id && state !== 'ready');
+  const toldNow = told ? [told.taskId, told.state, told.dueAt].join() : null;
+  useEffect(() => {
+    if (!told || !toldNow) return;
+    const look = () => {
+      // Once is enough, also when the Mac could not write it down.
+      if (document.visibilityState !== 'visible' || toldRef.current === toldNow) return;
+      toldRef.current = toldNow;
+      markSeen([told.taskId]);
+    };
+    look();
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [toldNow, markSeen]);
+
+  return { overview, news, dismissNews, refresh, put };
 }
-
-const NO_NEWS: ScheduleNews[] = [];

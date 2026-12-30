@@ -72,6 +72,13 @@ describe('what the app says when something does not work', () => {
     expect(sayProblem('too_long', { max: 500 })).toBe('This text is too long. 500 characters are possible.');
   });
 
+  it('names the reason in a line of the history as well, also when the task was paused', () => {
+    const reasons = LIBRARY_CODES.slice(0, LIBRARY_CODES.indexOf('changed_elsewhere'));
+    expect(reasons.filter((code) => shortProblem(code) === 'did not work')).toEqual([]);
+    expect(shortProblem('paused_by_you')).toBe('paused by you');
+    expect(becauseOf('folder_gone')).toBe('its folder is not there any more');
+  });
+
   it('is plain for a code that a later version has stored, also one that every object knows', () => {
     for (const code of ['from_later', 'toString', '__proto__']) {
       expect(sayProblem(code)).toBe('Something went wrong on your Mac.');

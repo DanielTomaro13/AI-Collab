@@ -154,11 +154,11 @@ test.describe('a task that is set up', () => {
     const wish = page.getByRole('textbox', { name: 'What should be different from now on?' });
     await wish.fill('only words for eating out');
     await page.getByRole('dialog', { name: 'Different next time' }).getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByText('From now on: only words for eating out')).toBeVisible();
+    const added = toast(page, 'From now on: only words for eating out');
+    await expect(added).toBeVisible();
     expect((await stored(page)).tasks[0]!.wishes).toEqual(['only words for eating out']);
-    await page.getByRole('button', { name: 'Undo' }).click();
-    await expect(page.getByText('From now on:')).toBeHidden();
-    expect((await stored(page)).tasks[0]!.wishes).toEqual([]);
+    await added.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => (await stored(page)).tasks[0]!.wishes).toEqual([]);
 
     await button(taskLine(page), 'Change').click();
     await expect(sheet(page).getByRole('region', { name: 'So far' }).getByRole('listitem')).toHaveCount(1);
@@ -212,8 +212,14 @@ test.describe('a task that is set up', () => {
     await page.request.put(`/api/schedules/${id}`, { data: { task: { ...task, question: 'French' }, on: true, basedOn: updatedAt } });
     await question.fill('Italian');
     await button(sheet(page), 'Save').click();
-    await expect(sheet(page).getByRole('alert')).toHaveText('This was changed on another device a moment ago. Here is the newer version.');
-    await expect(question).toHaveValue('French');
+    await expect(sheet(page).getByRole('alert')).toHaveText(
+      'This was changed on another device a moment ago. Save again to keep yours, or close this to keep the other one.',
+    );
+    await expect(question).toHaveValue('Italian');
+    expect((await stored(page)).tasks[0]!.task.question).toBe('French');
+    await button(sheet(page), 'Save').click();
+    await expect(sheet(page)).toBeHidden();
+    expect((await stored(page)).tasks[0]!.task.question).toBe('Italian');
   });
 });
 
@@ -240,6 +246,17 @@ test.describe('what came, and what did not', () => {
     await expect.poll(() => asked.at(-1)).toMatchObject({ what: 'POST dinner/now', body: { dueAt: morning(1) } });
   });
 
+  test('says there that a task is paused, and why', async ({ page }) => {
+    const paused = fakeTask({ state: 'paused', why: 'device_signed_out', nextDueAt: null });
+    await fakeSchedules(page, [paused], [fakeNews({ state: 'paused', why: 'device_signed_out' })]);
+    await page.goto('/');
+    await expect(news(page)).toContainText('Morning briefing is paused');
+    await button(news(page), 'Why: Morning briefing').click();
+    await expect(sheet(page).getByText('Paused, because the device that switched it on was signed out.')).toBeVisible();
+    await button(sheet(page), 'Close').click();
+    await expect(news(page)).toBeHidden();
+  });
+
   test('can be put away', async ({ page }) => {
     const { asked } = await fakeSchedules(page, [fakeTask({ history: [line(0)] })], [fakeNews()]);
     await page.goto('/');
@@ -263,7 +280,48 @@ test.describe('what came, and what did not', () => {
     await expect(page.getByRole('button', { name: 'Different next time…' })).toHaveCount(1);
     await page.getByRole('button', { name: 'Different next time…' }).click();
     // What the owner has just written may well be the wish.
-    await expect(page.getByRole('textbox', { name: 'What should be different from now on?' })).toHaveValue('Shorter, please');
+    const wish = page.getByRole('textbox', { name: 'What should be different from now on?' });
+    await expect(wish).toHaveValue('Shorter, please');
+    // Going back closes only this, and the conversation stays.
+    await page.goBack();
+    await expect(wish).toBeHidden();
+    await expect(page).toHaveURL(/\/t\//);
+    await expect(headings(page)).toHaveCount(2);
+  });
+
+  test('says of a result only when it came itself, and not of the try before it', async ({ page }) => {
+    await fakeSchedules(page, []);
+    const again = line(0, { startedAt: morning(0) + 142 * 60_000 });
+    await openTask(page, fakeTask({ history: [again] }), [], [{ ...again, runId: 'first-try', startedAt: morning(0) + 60_000 }]);
+    await expect(headings(page)).toHaveCount(2);
+    await expect(headings(page).first()).toHaveText(/, 6:50(\sAM)?$/);
+    await expect(headings(page).last()).toContainText('ran at 9:12');
+  });
+
+  test('is one line when there was nothing new, and opens with a tap', async ({ page }) => {
+    await fakeSchedules(page, []);
+    await openTask(page, fakeTask({ history: [line(0, { state: 'nothing_new' }), line(1)] }));
+    await expect(headings(page).last()).toContainText(/, 6:50.* · nothing new$/);
+    await expect(page.getByText('NOTHING NEW', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Different next time…' })).toBeVisible();
+    const row = headings(page).last().getByRole('button');
+    const left = (heading: Locator) => heading.locator('svg').first().evaluate((icon) => icon.getBoundingClientRect().left);
+    expect(await left(headings(page).last())).toBe(await left(headings(page).first()));
+    await expectFits(page, headings(page).last());
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('NOTHING NEW', { exact: true })).toBeVisible();
+  });
+
+  test('is not offered twice when it did not work', async ({ page }) => {
+    await fakeSchedules(page, []);
+    const failed = line(0, { state: 'failed', why: 'agent_failed' });
+    await openTask(page, fakeTask({ history: [failed] }));
+    await expect(page.getByRole('button', { name: 'Do it now' })).toHaveCount(1);
+    await expect(button(taskLine(page), 'Do it now')).toBeVisible();
+    await openTask(page, fakeTask({ history: [failed], state: 'paused', why: 'failed_3', about: { last: 'agent_failed' }, nextDueAt: null }));
+    await expect(button(taskLine(page), 'Go on')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Do it now' })).toHaveCount(1);
   });
 
   test('is told in the conversation with what helps', async ({ page }) => {

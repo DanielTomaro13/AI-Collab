@@ -12,6 +12,7 @@ import {
 import type { ProviderId, ThreadRecord } from '../../shared/types.js';
 import type { WorkflowState } from '../../shared/workflows.js';
 import { readChosenTexts, writeChosenTexts } from '../db/chosen-texts.js';
+import { RunConflictError } from '../db/repo.js';
 import { newestText } from '../orchestrator/earlier-results.js';
 import { planOf, sayDay } from './briefing.js';
 import { StartGate, type Hold, type Starters } from './gate.js';
@@ -30,7 +31,8 @@ const APART_MS = 30 * MINUTE;
 /** After the clock was set back, a line that is done stays only when it lies no further ahead. */
 const DONE_AHEAD_MS = 120 * MINUTE;
 const MAX_STARTS = 2;
-const MAX_STARTS_ASLEEP = 3;
+/** Falling asleep in the middle is nobody's fault, and whoever is at a limit may only find out when asked. */
+const MORE_STARTS: Partial<Record<LibraryCode, number>> = { asleep: 3, limit: 4, signed_out: 4 };
 
 /** An answer that ended for one of these can still come when that is over. */
 const COMES_LATER: readonly string[] = [
@@ -158,6 +160,10 @@ export class Scheduler implements Schedules {
     if (running?.workflowRunId) this.stopWorkflow(running.workflowRunId);
     this.tellDevices(threadId);
     this.keepTime();
+  }
+
+  countOf(sessionId: string): number {
+    return this.store.tasks().filter(({ state, onSessionId }) => state === 'on' && onSessionId === sessionId).length;
   }
 
   private act(id: string, change: () => StoredTask): ScheduleView {
@@ -316,7 +322,9 @@ export class Scheduler implements Schedules {
   private cannotGoOn(line: Line, hold: Hold): void {
     this.deps.repo.db.transaction(() => {
       const stored = this.store.task(line.taskId)!;
-      if (stored.state === 'on') this.pause(stored, hold);
+      // Another device than the one that switched it on may have asked for this time.
+      const isOnlyThisTime = hold.why === 'device_signed_out' && !this.isSignedOut(stored.onSessionId);
+      if (stored.state === 'on' && !isOnlyThisTime) this.pause(stored, hold);
       const waits = this.store.line(line.taskId, line.dueAt);
       if (waits?.state === 'waiting') this.endLine(waits, { state: 'missed', why: hold.why, about: hold.about ?? null });
     });
@@ -346,11 +354,10 @@ export class Scheduler implements Schedules {
     } catch (err) {
       this.log(err);
       const problem = err instanceof AppError ? err.problem : undefined;
-      if (problem === 'nobody_ready' || problem === 'still_working') {
-        this.store.putLine({ ...waiting, why: problem === 'still_working' ? 'busy' : problem, about: null });
-      } else {
-        this.fail(line, 'agent_failed');
-      }
+      // The owner was faster and has asked something there meanwhile.
+      const isBusy = err instanceof RunConflictError || problem === 'still_working';
+      if (isBusy || problem === 'nobody_ready') this.store.putLine({ ...waiting, why: isBusy ? 'busy' : 'nobody_ready', about: null });
+      else this.fail(line, 'agent_failed');
       return false;
     }
   }
@@ -449,8 +456,7 @@ export class Scheduler implements Schedules {
 
   /** It may start once more while it is of use. */
   private again(line: Line, why: LibraryCode): void {
-    const starts = why === 'asleep' ? MAX_STARTS_ASLEEP : MAX_STARTS;
-    if (line.starts < starts && line.lateUntil !== null && this.deps.clock.now() < line.lateUntil) {
+    if (line.starts < (MORE_STARTS[why] ?? MAX_STARTS) && line.lateUntil !== null && this.deps.clock.now() < line.lateUntil) {
       this.store.putLine({ ...line, state: 'waiting', why, about: null });
       this.tellDevices(line.threadId);
     } else if (why === 'cut_off') this.fail(line, why);

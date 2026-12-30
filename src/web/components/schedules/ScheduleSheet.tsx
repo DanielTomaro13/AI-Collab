@@ -14,12 +14,16 @@ export interface EditedSchedule {
   entry?: LibraryEntry;
   task?: ScheduleView;
   question?: string;
+  /** The question came with pictures or files, and they do not come along. */
+  hasFiles?: boolean;
   /** What was typed before the sheet was closed. */
   typed?: ScheduledTask;
 }
 
 interface ScheduleSheetProps extends EditedSchedule {
   open: boolean;
+  /** What is in the library now. */
+  entries: LibraryEntry[];
   access: AccessOverview | null;
   providers: ProviderHealth[];
   /** Opens the conversation of the task. */
@@ -36,7 +40,7 @@ const mayAskForPush = () => pushSupported() && Notification.permission === 'defa
 
 /** Setting up a scheduled task, and changing it. */
 export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
-  const { entry, task, question, onClose, onEdit, onToast } = props;
+  const { entry, task, question, hasFiles, onClose, onEdit, onToast } = props;
   const dialogRef = useSheet(open, () => document.querySelector<HTMLElement>('.mode-pill-btn'));
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   /** What was typed and not saved yet. */
@@ -55,7 +59,7 @@ export function ScheduleSheet({ open, ...props }: ScheduleSheetProps) {
       onToast(`${typed.title.trim() ? `“${typed.title.trim()}”` : 'What you typed'} was not saved.`, {
         actionLabel: 'Put it back',
         durationMs: 8000,
-        onAction: () => onEdit({ entry, task, question, typed }),
+        onAction: () => onEdit({ entry, task, question, hasFiles, typed }),
       });
     };
     // What it was opened with stays the same until it is closed.

@@ -8,14 +8,16 @@ interface TaskListProps {
   overview: SchedulesOverview | null;
   /** What the Mac has answered to a tap here. */
   onAnswer: (change: ScheduleView | SchedulesOverview) => void;
+  /** Asks the Mac how it is now. */
+  onRefresh: () => void;
   onOpen: (task: ScheduleView) => void;
   onToast: (msg: string) => void;
 }
 
 /** The tasks of the owner, each with its switch. It is only drawn when there are any. */
-export function TaskList({ overview, onAnswer, onOpen, onToast }: TaskListProps) {
+export function TaskList({ overview, onAnswer, onRefresh, onOpen, onToast }: TaskListProps) {
   const [sending, setSending] = useState(false);
-  const { busy, switchTo } = useTaskActs({ onToast, onDone: onAnswer });
+  const { busy, switchTo } = useTaskActs({ onToast, onDone: onAnswer, onOutdated: onRefresh });
   if (!overview || overview.tasks.length === 0) return null;
   const { tasks, usedToday, perDay, allPaused } = overview;
 

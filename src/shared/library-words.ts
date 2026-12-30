@@ -26,6 +26,9 @@ interface Words {
   short?: string;
 }
 
+/** For a time that was still waiting when its task was paused. */
+const TASK_PAUSED = { because: 'the task was paused', short: 'task paused' };
+
 const PROBLEMS = {
   // A time that did not run, or not yet
   asleep: { say: () => 'Your Mac was asleep at this time.', because: 'your Mac was asleep', short: 'Mac asleep' },
@@ -88,21 +91,31 @@ const PROBLEMS = {
   stopped: { say: () => 'You stopped it.', because: 'you stopped it', short: 'stopped' },
 
   // A task that is paused
-  paused_by_you: { say: () => 'You paused it.' },
+  paused_by_you: { say: () => 'You paused it.', because: 'you paused it', short: 'paused by you' },
   not_allowed: {
     say: ({ need = 'web search' }) => `This task needs ${need}, and it is switched off now.`,
     because: 'something it needs is switched off',
     short: 'not allowed now',
   },
-  folder_gone: { say: () => 'Paused, because its folder is not there any more.' },
+  folder_gone: {
+    say: () => 'Paused, because its folder is not there any more.',
+    because: 'its folder is not there any more',
+    short: 'folder gone',
+  },
   failed_3: {
     say: ({ last }) => `Paused, because it did not work three times in a row${last ? `: ${last}` : '.'}`,
+    ...TASK_PAUSED,
   },
-  not_read: { say: () => 'Paused, because you have not opened the last 10 results.' },
+  not_read: { say: () => 'Paused, because you have not opened the last 10 results.', ...TASK_PAUSED },
   conversation_gone: {
     say: () => 'Paused, because you put its conversation away. Switch it on again for a new one.',
+    ...TASK_PAUSED,
   },
-  device_signed_out: { say: () => 'Paused, because the device that switched it on was signed out.' },
+  device_signed_out: {
+    say: () => 'Paused, because the device that switched it on was signed out.',
+    because: 'the device was signed out',
+    short: 'device signed out',
+  },
 
   // What cannot be done
   changed_elsewhere: {
