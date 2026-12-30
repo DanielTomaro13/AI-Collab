@@ -449,7 +449,7 @@ A task that is paused does nothing until you tap **Go on**.
 
 - **"Another program uses port 8786, or this page is open in another Terminal window."** Close the other window, or end the page there with Ctrl+C.
 - **No browser opens:** copy the address from the Terminal into the browser on this Mac. It does not work on another device.
-- **The page is closed, or an old address does not work:** each start has a new address, and the page ends after 30 minutes without use. Run `npm run connections` again.
+- **The page is closed, or an old address does not work:** each start has a new address, and the page ends after 30 minutes without use, or when you restore a backup. Run `npm run connections` again.
 
 ### A service cannot be connected
 
@@ -526,7 +526,7 @@ The line below the answer has the reason.
 | "… refused: “…”" | The words are from the service. |
 | "Claude used 40 steps in this answer. More are not allowed." | Ask again for the rest. |
 | "This was too much text to send." | More than 64 KB for one step. |
-| "The app was restarted before you answered. Nothing was done." | Ask again. |
+| "The app was restarted before you answered. Nothing was done.", "… before this was sent. Nothing was done." | Ask again. |
 
 ### Skills and plugins from a link
 
