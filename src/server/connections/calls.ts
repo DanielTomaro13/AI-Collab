@@ -38,6 +38,8 @@ class CallEnd extends Error {
     readonly state: CallState,
     readonly reason: CallReason | null,
     readonly words: string | null = null,
+    /** Why the owner had to be asked, when that is what it failed for. */
+    readonly because: AskedBecause | null = null,
   ) {
     super(reason ?? state);
   }
@@ -182,7 +184,7 @@ export class TurnCalls {
   /** Why the owner has to say yes to this step, or null when it may go out as it is. */
   private needsYes({ row, because, yes }: Step): AskedBecause | null {
     const { store } = this.deps;
-    const same = row.looks ? undefined : store.sameChange(row.threadId, row.digest)?.id;
+    const same = row.looks ? undefined : store.sameChangeBefore(row)?.id;
     if (yes) return same === yes.after ? null : 'again';
     if (because === 'secret' || !same) return because ?? this.ruleOf(row);
     return 'again';
@@ -192,8 +194,11 @@ export class TurnCalls {
     const { store, runs } = this.deps;
     const tool = this.toolNow(row.connectionId, row.tool);
     if (!tool) return 'rule';
-    if (store.onIn(row.threadId)[row.connectionId]?.includes(toolKey(tool))) return null;
+    const { unattended, ceiling } = this.turn;
+    if (!unattended && store.onIn(row.threadId)[row.connectionId]?.includes(toolKey(tool))) return null;
     if (tool.rule !== 'free') return 'rule';
+    // The owner said yes to this tool together with everything that the scheduled task reads.
+    if (unattended && ceiling?.includes(`${row.connectionId}:${toolKey(tool)}`)) return null;
     const isFromElsewhere = store.callsIn(row.runId).some((call) => call.connectionId !== row.connectionId && mayHaveAnswered(call));
     return isFromElsewhere || runs.hasProjectText(row.runId) ? 'mixed' : null;
   }
@@ -214,7 +219,8 @@ export class TurnCalls {
     const { store, now } = this.deps;
     const { signal } = step.watch;
     this.check(step);
-    if (this.needsYes(step)) this.checkAsk(step);
+    const known = this.needsYes(step);
+    if (known) this.checkAsk(step, known);
     for (;;) {
       // Compared with what the service offers now, before anybody is asked and before anything goes out.
       const client = await orStopped(this.open(step.row.connectionId), signal);
@@ -237,9 +243,9 @@ export class TurnCalls {
     if (reason) throw new CallEnd('refused', reason);
   }
 
-  private checkAsk(step: Step): void {
+  private checkAsk(step: Step, because: AskedBecause): void {
     const reason = this.whyNotAsk(step);
-    if (reason) throw new CallEnd('refused', reason);
+    if (reason) throw new CallEnd('refused', reason, null, reason === 'unattended' ? because : null);
   }
 
   /** It ended meanwhile, by the hand of the owner or because its conversation is gone. */
@@ -259,8 +265,8 @@ export class TurnCalls {
   private async ask(step: Step, because: AskedBecause): Promise<void> {
     const { store, now, config, notify } = this.deps;
     const { row, watch } = step;
-    this.checkAsk(step);
-    const after = store.sameChange(row.threadId, row.digest)?.id;
+    this.checkAsk(step, because);
+    const after = store.sameChangeBefore(row)?.id;
     const isFirst = !this.hasOpenNotice(row);
     const question = { askedBecause: because, askedAt: now(), untilAt: now() + config.toolYesTimeoutMs, decidedBy: null, decidedOn: null, decidedAt: null };
     if (!step.isStored) this.store(step, { state: 'waiting', ...question });
@@ -346,10 +352,10 @@ export class TurnCalls {
   /** Notes the end down, once, and says it to the agent. */
   private end(step: Step, end: CallEnd): ToolAnswer {
     const { store, now } = this.deps;
-    const { state, reason, words } = end;
+    const { state, reason, words, because } = end;
     let known: EndOfCall = { state, reason, words };
     try {
-      const patch = { reason, words, endedAt: now() };
+      const patch = { reason, words, endedAt: now(), ...(because ? { askedBecause: because } : {}) };
       if (!step.isStored) this.store(step, { state, ...patch });
       else if (!store.move(step.row.id, ['waiting', 'allowed', 'running'], state, patch)) known = store.call(step.row.id) ?? known;
       this.tell(step, state === 'failed' || state === 'unknown' ? 'failed' : 'refused');

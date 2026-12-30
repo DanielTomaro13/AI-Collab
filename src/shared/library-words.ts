@@ -117,7 +117,8 @@ const PROBLEMS = {
     ...TASK_PAUSED,
   },
   device_signed_out: {
-    say: () => 'Paused, because the device that switched it on was signed out.',
+    say: ({ need }) =>
+      `Paused, because the device that switched it on was signed out.${need ? ` It uses ${need}, so it waits for a new yes from you.` : ''}`,
     because: 'the device was signed out',
     short: 'device signed out',
   },

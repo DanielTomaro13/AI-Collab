@@ -1,4 +1,5 @@
 import type { RunCeiling } from '../../shared/access.js';
+import type { OwnerProof } from '../../shared/connections.js';
 import type { ScheduledTask, SchedulesOverview, ScheduleView } from '../../shared/schedules.js';
 import { apiFetch } from './api.js';
 
@@ -9,12 +10,16 @@ const send = <T>(address: string, method: 'POST' | 'PUT' | 'DELETE', body: unkno
 export interface SaveSchedule {
   task: ScheduledTask;
   on: boolean;
+  /** It stays off or paused and is done once right after. With a connection that takes the same yes. */
+  tryIt?: boolean;
   /** What the task may use, as it stood on the screen. */
   ceiling?: RunCeiling;
   /** `updatedAt` of the version that was changed. */
   basedOn?: number;
   /** The ready-made one it is made from. */
   from?: string;
+  /** The yes of the owner, for a task that uses connections. */
+  proof?: OwnerProof;
 }
 
 export interface DoNow {

@@ -55,6 +55,13 @@ async function read<T>(c: Context<AppEnv>, schema: z.ZodType<T>): Promise<T> {
   throw problem(400, body.error.issues.find(({ code }) => code === 'invalid_format')?.message ?? 'This could not be read. Load the page again.');
 }
 
+/** What a scheduled task may use while nobody is there, and the folder that it reads. */
+export interface TaskToAgree {
+  id: string;
+  ceiling: RunCeiling;
+  projectId: string | null;
+}
+
 /** What the rest of the routes needs from those of the connections. */
 export interface ConnectionDoor {
   /**
@@ -63,10 +70,10 @@ export interface ConnectionDoor {
    */
   forNewThread(ids: readonly string[], auth: AuthContext): (threadId: string) => void;
   /**
-   * For a scheduled task that uses connections. Throws `NeedsYes` unless the owner said yes to exactly this ceiling.
+   * For a scheduled task that uses connections. Throws `NeedsYes` unless the owner said yes to exactly this.
    * What it returns switches the connections on in the conversation of the task.
    */
-  forTask(id: string, ceiling: RunCeiling, proof: OwnerProof | undefined, auth: AuthContext): (threadId: string) => void;
+  forTask(task: TaskToAgree, proof: OwnerProof | undefined, auth: AuthContext): (threadId: string) => void;
 }
 
 /** With what the owner has to say yes to. */
@@ -252,6 +259,20 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     return answer(proved === 'ok' ? widen.allow(call.id, body.digest, body.answer, auth.deviceLabel ?? 'A device') : proved);
   });
 
+  /** Needs no proof: every device may also do a task now to which the owner has said yes. */
+  app.post('/api/tool-calls/:id/looked', authed, (c) => {
+    const call = store.call(c.req.param('id'));
+    if (!call) throw notThere('step');
+    if (store.holdsTask(call)) {
+      store.clear(call.id, Date.now());
+      const { threadId, runId, messageId } = call;
+      const waiting = store.waiting().find((entry) => entry.threadId === threadId)?.calls ?? 0;
+      publish({ threadId, runId, type: 'tools.updated', payload: { messageId, waiting } });
+      publish({ threadId, type: 'schedule.updated', payload: {} });
+    }
+    return c.json({ ok: true });
+  });
+
   app.post('/api/yes-key', authed, async (c) => {
     const { code, ...key } = await read(c, YesKeySchema);
     const auth = c.get('auth');
@@ -266,22 +287,25 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     return c.json({ ok: true });
   });
 
-  /** What a task may do in connections while nobody is there, in the words of the owner. */
-  function usesOf(ceiling: RunCeiling): TaskYes['uses'] {
-    const names = new Set(Object.values(ceiling).flatMap(({ tools = [] }) => tools));
-    return store.list().flatMap(({ id, name, tools }) => {
+  /** What a task may do while nobody is there, in the words of the owner. */
+  function describeTask({ ceiling, projectId }: TaskToAgree): Omit<TaskYes, 'challenge'> {
+    const agents = Object.values(ceiling);
+    const names = new Set(agents.flatMap(({ tools = [] }) => tools));
+    const uses = store.list().flatMap(({ id, name, tools }) => {
       const open = tools.filter((tool) => names.has(`${id}:${toolKey(tool)}`));
       const titles = (looks: boolean) => open.filter((tool) => tool.looks === looks).map(({ title }) => plainName(title));
       return open.length > 0 ? [{ name: plainName(name), looks: titles(true), changes: titles(false) }] : [];
     });
+    const folder = projectId && agents.some(({ files }) => files) ? repo.getProject(projectId)?.name : null;
+    return { uses, web: agents.some(({ web }) => web), folder: folder ?? null };
   }
 
   return {
-    forTask(task, ceiling, proof, auth) {
-      const act: OwnerAct = { do: 'schedule_on', task, digest: ceilingDigest(ceiling) };
+    forTask(task, proof, auth) {
+      const act: OwnerAct = { do: 'schedule_on', task: task.id, digest: ceilingDigest(task.ceiling, task.projectId) };
       const proved = !keyOf(auth) ? 'no_key' : proof ? prove(auth, act, proof) : 'none';
-      if (proved !== 'ok') throw new NeedsYes(YES_MISSING[proved], { challenge: challengeOf(auth, act), uses: usesOf(ceiling) });
-      const ids = new Set(Object.values(ceiling).flatMap(({ connections = [] }) => connections));
+      if (proved !== 'ok') throw new NeedsYes(YES_MISSING[proved], { challenge: challengeOf(auth, act), ...describeTask(task) });
+      const ids = new Set(Object.values(task.ceiling).flatMap(({ connections = [] }) => connections));
       return (threadId) => {
         for (const id of ids) {
           checkRoom(id, (other) => Object.hasOwn(store.onIn(threadId), other));

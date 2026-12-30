@@ -30,13 +30,16 @@ export interface Phone {
 
 const RULES: Record<string, ToolRule> = { search: 'free', fetch: 'free', create_page: 'ask' };
 
-export async function startConnectedServer(settings: Record<string, string> = {}, rules = RULES): Promise<ConnectedServer> {
+type Prepare = (on: { db: DbClient; tools: RawTool[]; url: string; dir: string }) => void;
+/** `prepare`: what else was done on the Mac before the first device comes. */
+export async function startConnectedServer(prepare?: Prepare, settings: Record<string, string> = {}, rules = RULES): Promise<ConnectedServer> {
   const notebook = await startStandInService();
   const server = await startSecuredServer(settings);
   const dataDir = path.join(server.dir, 'data');
   const db = new DbClient(path.join(dataDir, 'ai-collab.db'));
   const tools = notebook.tools.map(({ answer: _answer, ...tool }) => tool as RawTool);
   connect(db, { tools, url: notebook.url, atHome: true, rules });
+  prepare?.({ db, tools, url: notebook.url, dir: server.dir });
   db.close();
   const url = server.url.replace('127.0.0.1', 'localhost');
   return {

@@ -9,7 +9,7 @@ npm run doctor -- --redact   # without names and addresses, for a GitHub issue
 
 The most common problems are in a [table in the README](../README.md#when-something-is-wrong). This guide has the causes and the rarer cases.
 
-**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. All error codes](#16-all-error-codes)
+**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. Connections](#16-connections) · [17. All error codes](#17-all-error-codes)
 
 ---
 
@@ -167,6 +167,7 @@ rm -r "$HOME/~"
   ```bash
   npm run auth:revoke
   ```
+  It can then no longer say yes for connections either. Until then, somebody who knows the code of that phone could.
 - **Someone else has the key of a shortcut:** delete it under **Settings → Shortcuts** and make a new one there.
 
 ---
@@ -198,6 +199,7 @@ rm -r "$HOME/~"
   Devices and keys that you removed since then stay removed. If the damaged database cannot tell, the command says so: check the devices in Settings, or run `npm run auth:revoke`.
 - **Pictures and files you added** are in `data/attachments/` and are not part of a copy. After a move of the folder or on another Mac they work again as soon as they are in `data/attachments/` there. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
 - **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text. A workflow that was at work in the copy waits until you go on with it. Scheduled tasks that you paused or deleted since then stay paused, and times that are over are not made up for. The command says how many it paused; on another Mac, where none were on yet, that can be all of them. If the current database cannot tell which ones were on, the command says that they are on again. In both cases look through them in the **Library**.
+- **Your connections** come back without what you have taken away since: one that you switched off everywhere stays off, one that you removed is back but switched off, agents and tools that you forbade stay forbidden, and "Always in this conversation" has to be said again. In a conversation in which a connection was on, it is on again, and **Only looks things up** is as it was then. If the current database cannot tell, or when you take a restore back, the command says "Connections are on again as they were when this backup was made." Look through them then. Sign-ins and keys are in `data/connections/` and never in a copy, so on another Mac you sign in again. Programs have to be connected again there.
 - **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
@@ -333,7 +335,8 @@ A message for later that cannot be sent stays above the message box as "Not sent
 | "This conversation was archived." | Bring it back from the tab **Archived**, then send the message again. |
 | "The web was switched off for this conversation.", "The folder of this conversation was changed.", "File changes were switched off for this conversation." | You allowed less after you wrote it. Look at the choices above the prompt, then send it again. |
 | "The folder is not there any more.", "The folder is not open for changes any more." | See `npm run projects` on the Mac. |
-| "Claude may do less now than when you wrote this." | Its limit in **Settings → Access** was lowered. |
+| "Notion cannot be used in this conversation any more." | You switched this connection off, here or everywhere, or it needs your sign-in. |
+| "Claude may do less now than when you wrote this." | Its limit in **Settings → Access** was lowered, or a connection was taken away from it. |
 | "Claude is signed out.", "Claude is not set up on this Mac." | See [section 5](#5-an-agent-has-to-sign-in-again). |
 | "Claude would cost money now." | It moved to a paid API since. Send it yourself if that is what you want. |
 | "An older backup was restored." | See [section 9](#9-backups-upgrades-and-the-database). |
@@ -397,14 +400,16 @@ A task that is paused does nothing until you tap **Go on**.
 | :--- | :--- |
 | "You paused it." | Tap **Go on**, or **Go on with all** in the library if you had paused all of them. |
 | "This task needs web search, and it is switched off now." | Switch it on in **Settings → Access**, then tap **Go on**. |
+| "This task needs a connection, and it is switched off now." | Something it uses is switched off, removed, or has no tool left that runs without asking. Look at it on the Mac with `npm run connections`, or switch it off for this task under **Change**. |
 | "Paused, because its folder is not there any more." | Connect the disk or move the folder back. Or choose another folder with **Change**. |
 | "Paused, because it did not work three times in a row: …" | The sentence at the end is the reason of the last time. |
 | "Paused, because you have not opened the last 10 results." | It stopped using your subscription for results that nobody reads. |
 | "Paused, because you put its conversation away. Switch it on again for a new one." | You archived or deleted the conversation. The old results stay in an archived one. |
 | "An older backup was restored." | You had paused or deleted the task after that copy was made, or you brought the copy to another Mac. Tap **Go on** if you want it, or delete it. |
-| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key) in the same browser, and its tasks go on by themselves. Otherwise tap **Go on** in each task. |
+| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key) in the same browser, and its tasks go on by themselves. Otherwise tap **Go on** in each task. One that "uses a connection" always waits for a new yes from you: tap **Go on**, look at what it may do, and say yes. |
 
 - **"Look at what this task may do, then switch it on again."** Tap **Change** and switch it on there, where it says what the task may do.
+- **"This task cannot use its connection. It has to be on, with tools that run without asking. You choose them on your Mac."** Open `npm run connections` there. A task only gets the tools that **run without asking**.
 - **"This time is over. Choose another one."** The task was meant for one day, and that day is gone.
 - **"You can have 10 tasks switched on. Pause one first."** or **"You can keep 20 tasks. Delete one you do not need any more."** There is no room for another one.
 - **A task does less than its conversation may:** what it may use is what stood on its page when you switched it on. If you allow more later, tap **Change** in the task and switch it on again.
@@ -436,7 +441,104 @@ A task that is paused does nothing until you tap **Go on**.
 
 ---
 
-## 16. All error codes
+## 16. Connections
+
+`npm run doctor` asks each connected service for its tools and says whether that works. `npm run connections -- list` shows what is connected, without asking anybody.
+
+### The page does not open
+
+- **"Another program uses port 8786, or this page is open in another Terminal window."** Close the other window, or end the page there with Ctrl+C.
+- **No browser opens:** copy the address from the Terminal into the browser on this Mac. It does not work on another device.
+- **The page is closed, or an old address does not work:** each start has a new address, and the page ends after 30 minutes without use. Run `npm run connections` again.
+
+### A service cannot be connected
+
+| What the page says | What to do |
+| :--- | :--- |
+| "This service lets in only apps that it knows. This app is not one of them.", "This service did not let the app in." | Figma, Vercel, and Canva are like this. Ask in its help pages for a key, and enter that with **I have a key instead**, if the page offers it. |
+| "There is no such service at this address." | Look at the address again. The one of the website is not the right one; the help page of the service has the address for MCP. |
+| "This service does not say where to sign in." | Then it wants a key, or the address is not the one for MCP. |
+| "The service sent the app on to another address. The app does not follow that." | Enter the address to which it leads, if you find it in its help page. |
+| "This address is not on the public internet." | If it is a device in your own home, tick **It is in my home network** below the address. |
+| "The address has to begin with https://." | The same. Only in your home network may it begin with `http://`. |
+| "… sends you to a sign-in that is not its own. The app stopped here.", "That can be a trick, so the app stopped here." | Do not go on, unless you know why this service signs people in at that place. |
+| "The service wants a sign-in, or it does not take the key." | Copy the key once more, without a space at its end. Some keys have a day on which they end. |
+| "The service does not allow this with your sign-in." | You are signed in, and may not do this there. Look at your rights in the service, or at what you chose for the key. |
+| "This service speaks an older form of the connection, which the app does not know." | It cannot be connected. Look in its help page for a newer address. |
+| "The service has more than 300 tools." | It cannot be connected. Some services let you choose fewer tools in their address. |
+| "This sign-in is over, or it was not begun here. Please begin again." | A sign-in has to be finished in the browser in which you began it, and within 15 minutes. |
+
+### A program cannot be connected
+
+| What the page says | What it means |
+| :--- | :--- |
+| "Programs need the protection of macOS, and it does not work here." | Without the sandbox no such program starts, whatever `SANDBOX_MODE` says. See [section 6](#6-the-sandbox-does-not-start). |
+| "“…” is not a program that can be started." | The package is a building block for other programs. Look at the name in its help page again. |
+| "“…” 2.1.0 needs Node >=24. This Mac has Node 22.16.0." | Update Node.js, then run `npm run deploy:mac`. Or choose an older version of the program. |
+| "“…” needs “…”, which does not come from npm. AI-Collab cannot check it, so it was not installed." | It cannot be connected. |
+| "Give one exact version, such as 1.4.2." | Words such as `latest` work; ranges such as `^1.4` do not. |
+| "… did not start: …" | The words at the end are from the program itself. Often a key is missing, or it wants something that is closed to it: another folder, another program, or the internet. |
+| "It runs in Docker.", "It is written in Python.", "It starts a file of its own." | Only programs from npm can be connected. |
+| "Node was replaced while the app was running. Start AI-Collab again." | [Restart the app](../README.md#update). |
+
+A program that worked and then says that something is missing may need a step during its installation. AI-Collab never runs such steps, so it does not work here.
+
+### A connection cannot be switched on in a conversation
+
+| What the app says | What to do |
+| :--- | :--- |
+| "First let this device say yes. It takes a minute at your Mac." | Tap **Set this device up**. The [README](../README.md#let-your-phone-say-yes) has the steps. |
+| "Open http://localhost:8787 to say yes here." | The browser on the Mac cannot do it at `127.0.0.1`. |
+| "This browser cannot say yes. Use a phone that is set up, or your Mac." | The page is not open over `https://`, or the browser is too old. |
+| "This device was not recognized. If your Mac has a new address, set up Face ID once more." | The key of the device belongs to one address. |
+| "This number does not work any more. Get a new one on your Mac." | It works for ten minutes, once, and ends after five wrong tries. |
+| "Saying yes does not work at this address." | The address is not in `AI_COLLAB_PUBLIC_URL` or `ALLOWED_HOSTS`. |
+| "Update Grok on your Mac to use connections." | The program is too old, or its version could not be read. The versions that are needed are in the [README](../README.md#good-to-know). |
+| "Claude answers over the paid API here, so it cannot use connections." | Only answers from your subscriptions can. |
+| "Grok cannot use Notion. That is set on your Mac." | `npm run connections`, open the connection, **Who may use it**. |
+| "That would be 72 tools, 60 is the most. Switch some off on your Mac." | Switch off another connection here, or tools that you do not need on the Mac. |
+
+**The switch is grey:** the connection is switched off, not finished, or needs your sign-in. The line below it says which.
+
+### An agent does not use a connection, or says that it cannot
+
+- **It was switched on after you sent the question.** It counts from the next message.
+- **The model did not think of it.** Name the service: "Look in Notion for…".
+- **It may only look things up.** When several agents answer the same question, in a plan, in a check, and in the final answer of a team, no agent can change anything. Ask one agent.
+- **"… cannot take all the tools of your connections at once."** The descriptions are too long for the program of this agent. Switch off tools that you do not need. This happens first with Antigravity.
+- **"… could not reach your connections and answered without them."** Tap **Retry**. If it keeps happening, `data/logs/server.log` has a line `connections_not_opened`.
+- **A tool is gone:** the service changed it. `npm run connections` says "Something changed"; look at the tool and choose again.
+
+### A step was not done
+
+The line below the answer has the reason.
+
+| The reason | What it means |
+| :--- | :--- |
+| "Nobody answered in time, so this was not done." | You had ten minutes. After that this answer asks you nothing more, unless you answer another question of it that is still open. `TOOL_YES_TIMEOUT_MS` in `.env` changes the time. |
+| "This needed your yes, and nobody was there." | A [scheduled task](../README.md#in-a-scheduled-task) only does what you said yes to in advance. |
+| "The same was done before, or may have been. Doing it again needed your yes, and nobody was there." | A task makes a change once each time. When it is not known whether an earlier one was made, look in the service. Then tap that earlier step and **I have looked. It may do it again**. |
+| "… changed this tool. It is off until you look at it on the Mac." | See above. |
+| "… could not be reached. Nothing was changed." | The service was down, or the Mac had no internet. |
+| "The connection broke before … answered. It may have been done. Look there before you try again." | Nobody knows. AI-Collab never sends such a change a second time by itself. |
+| "… refused: “…”" | The words are from the service. |
+| "Claude used 40 steps in this answer. More are not allowed." | Ask again for the rest. |
+| "This was too much text to send." | More than 64 KB for one step. |
+| "The app was restarted before you answered. Nothing was done." | Ask again. |
+
+### Skills and plugins from a link
+
+| What the page says | What to do |
+| :--- | :--- |
+| "Nothing public was found at this link. If it is private, download it and choose the folder instead." | Enter the path of the downloaded folder, such as `~/Downloads/skills`. |
+| "This link needs a sign-in. Use the one that begins with https://." | Links that begin with `git@` or `ssh:` do not work. |
+| "The program “git” is missing on this Mac." | `xcode-select --install` in the Terminal installs it. |
+| "It is larger than 50 MB. Download it, and choose the folder with the skills.", "This took longer than a minute, so it was stopped." | As it says. |
+| "There is something in “…” that looks like a key or a password." | The text cannot go into the library. |
+
+---
+
+## 17. All error codes
 
 A failed answer says what went wrong in a sentence. The code is in its details, in the log, and in the answers of the [API](api-reference.md#4-error-envelope--error_codes-taxonomy).
 

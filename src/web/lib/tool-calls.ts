@@ -7,7 +7,7 @@ import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wo
  * record of a step, so its state decides which of them it is.
  */
 
-type Words = Pick<ToolCallView, 'agent' | 'connection' | 'decidedBy' | 'reason' | 'state' | 'words'>;
+type Words = Pick<ToolCallView, 'agent' | 'because' | 'connection' | 'decidedBy' | 'reason' | 'state' | 'words'>;
 
 export const isWaitingCall = (call: Pick<ToolCallView, 'state'>): boolean => call.state === 'waiting';
 /** It is over, so it can be looked up below the answer. */
@@ -59,7 +59,7 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
 }
 
 /** One sentence for each way a step ends without having worked. `null` for a state that says nothing went wrong. */
-export function reasonOf({ agent, connection, decidedBy, reason, state, words }: Words): string | null {
+export function reasonOf({ agent, because, connection, decidedBy, reason, state, words }: Words): string | null {
   const isLost = reason === 'lost' || reason === 'too_slow';
   if (state === 'unknown' || (isLost && state !== 'failed')) {
     return `The connection broke before ${connection} answered. It may have been done. Look there before you try again.`;
@@ -69,7 +69,10 @@ export function reasonOf({ agent, connection, decidedBy, reason, state, words }:
     sign_in: `${connection} needs your sign-in on the Mac.`,
     nobody: 'Nobody answered in time, so this was not done.',
     said_no: 'You said no.',
-    unattended: 'This needed your yes, and nobody was there.',
+    unattended:
+      because === 'again'
+        ? 'The same was done before, or may have been. Doing it again needed your yes, and nobody was there.'
+        : 'This needed your yes, and nobody was there.',
     switched_off: `${connection} was switched off, so this was not done.`,
     tool_changed: `${connection} changed this tool. It is off until you look at it on the Mac.`,
     lost: `${connection} took too long.`,

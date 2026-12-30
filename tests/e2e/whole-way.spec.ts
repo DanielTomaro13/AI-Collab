@@ -61,7 +61,7 @@ test.beforeAll(async ({ browser }) => {
     fs.writeFileSync(file, JSON.stringify({ modelProvider: 'gemini' }));
     over.push(() => fs.rmSync(file, { force: true }));
   }
-  mac = await startConnectedServer(settings, { search: 'ask', fetch: 'free', create_page: 'ask' });
+  mac = await startConnectedServer(undefined, settings, { search: 'ask', fetch: 'free', create_page: 'ask' });
   over.push(mac.stop);
   phone = await mac.pair(browser);
   over.push(() => phone.context.close());

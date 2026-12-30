@@ -32,7 +32,10 @@ describe('what an agent is told about its tools', () => {
     expect(about({ mayAct: false })).toBe(
       `${all} In this step you can only look things up. If something should be created, changed or sent, write it as a suggestion in your answer.`,
     );
-    expect(about({ unattended: true })).toBe(`${all} Nobody is there to say yes now. Calls that need a yes are refused at once.`);
+    expect(about({ unattended: true })).toBe(
+      `${all} Nobody is there to say yes now. Calls that need a yes are refused at once. ` +
+        'When the task needs a step for which you have no tool here, leave it out and say in your answer which one.',
+    );
     expect(about({ done: ['Notion, Create page, 10:42', 'Linear, Create issue, 10:44 (not known whether it was done)'] })).toBe(
       `${all} Already done in this run, do not do it again: Notion, Create page, 10:42. Linear, Create issue, 10:44 (not known whether it was done).`,
     );

@@ -21,7 +21,7 @@ import type { ChangeSet } from '../../shared/changes.js';
 import type { ToolCallView } from '../../shared/connections.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
-import { readRunAccess } from '../lib/access.js';
+import { connectionsOfRun, readRunAccess } from '../lib/access.js';
 import type { OtherAgents } from '../lib/again.js';
 import type { WorkflowAct } from '../lib/api-workflows.js';
 import { isWaiting } from '../lib/changes.js';
@@ -91,8 +91,8 @@ interface TurnActions extends ChangeCardActions {
   onChangeMessage: (message: MessageRecord, run: RunRecord | null) => void;
   onAskOther: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
   /** Makes a scheduled task of a message. Only its words come along. */
-  /** `chosen`: the names of what was chosen from the library for this question. */
-  onRepeat?: (message: MessageRecord, hasFiles: boolean, chosen: string[]) => void;
+  /** `chosen`: the names of what was chosen from the library for this question. `connections`: ids of those that were on. */
+  onRepeat?: (message: MessageRecord, hasFiles: boolean, chosen: string[], connections: string[]) => void;
   /** Something should be different in the next results of a task. `said`: what the owner wrote below the last one. */
   onDifferent: (said?: string) => void;
   onWorkflowAct: (id: string, what: WorkflowAct) => Promise<void>;
@@ -292,7 +292,7 @@ const TurnBlock = memo(function TurnBlock({
             busy={busy}
             onChange={(message) => onChangeMessage(message, turn.run)}
             onAsk={onAskOther}
-            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length), chosenFor(turn.run)))}
+            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length), chosenFor(turn.run), connectionsOfRun(turn.run)))}
             onToast={onToast}
           />
           <div className="user-bubble" data-message-id={turn.promptMessage.id}>
