@@ -167,12 +167,13 @@ export function sayWhatWillHappen(task: ScheduledTask, access: AccessOverview | 
   const next = nextTimes(rule, zone, now, 3).map((at) => shortDay(at, zone));
   const count = questionsPerMonth(rule, questionsEachTime(task));
   const often = rule.every === 'once' ? '' : ' a month';
+  const results = remembers > 0 ? ', its last results and what you wrote below the last one' : ' and what you wrote below the last result';
   return [
     `${sayRule(rule)}, time in ${cityOf(zone)}. ${likeQuestions(count).replace(/^l/, 'L')}${often} from your plans.`,
     next.length > 0 ? `Next: ${next.join(' · ')}.` : 'This time is over. Choose another one.',
     sayMay(task, access),
     'Your Mac has to be on and signed in. A MacBook sleeps when its lid is closed or when it runs on battery.',
-    `Each time starts fresh. It knows your question${remembers > 0 ? ', your wishes and its last results' : ' and your wishes'}.`,
+    `Each time starts fresh. It knows your question, your wishes${results}.`,
   ];
 }
 

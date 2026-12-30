@@ -86,14 +86,14 @@ describe('what will happen', () => {
     expect(next).toMatch(/^Next: Mon.*4.* · Tue.*5.* · Wed.*6.*\.$/);
     expect(may).toBe('It may search the web. It cannot change files, send anything or use a paid API.');
     expect(mac).toBe('Your Mac has to be on and signed in. A MacBook sleeps when its lid is closed or when it runs on battery.');
-    expect(fresh).toBe('Each time starts fresh. It knows your question, your wishes and its last results.');
+    expect(fresh).toBe('Each time starts fresh. It knows your question, your wishes, its last results and what you wrote below the last one.');
   });
 
   it('names what it may use, and counts every question', () => {
     const says = (more: Partial<ScheduledTask>) => sayWhatWillHappen({ ...task, ...more }, access, SUNDAY);
     expect(says({ web: true, projectId: 'shop' })[2]).toMatch(/^It may search the web and read the files in Recipe box\. /);
     expect(says({ web: false })[2]).toBe('It cannot search the web, change files, send anything or use a paid API.');
-    expect(says({ remembers: 0 })[4]).toBe('Each time starts fresh. It knows your question and your wishes.');
+    expect(says({ remembers: 0 })[4]).toBe('Each time starts fresh. It knows your question, your wishes and what you wrote below the last result.');
     const step = { title: 'Look', agents: 2, who: 'any' as const, reads: 'conversation' as const, text: 'Look.' };
     expect(says({ steps: [step, { ...step, agents: 1 }] })[0]).toMatch(/Like 66 questions a month from your plans\.$/);
     const once = says({ rule: { every: 'once', date: '2027-01-05', at: '08:00' } });
