@@ -1,14 +1,15 @@
 import { AppError, ERROR_CODES, getActionHint, getLoginCommand } from '../../shared/errors.js';
 import { calledByAll, chosenByItself, linkedOnes } from '../../shared/linked.js';
-import { parseMentions } from '../../shared/mentions.js';
+import { parseMentions, type ParsedMentions } from '../../shared/mentions.js';
 import {
   describeNoneReady,
   describeNotReady,
   isSetUp,
   whyNotReady,
+  whyNotThere,
 } from '../../shared/readiness.js';
 import { TASK_CLASS_LABELS } from '../../shared/routing.js';
-import { agentName, nameAgents } from '../../shared/wording.js';
+import { agentName, joinNames, nameAgents } from '../../shared/wording.js';
 import {
   MAX_AGENTS_PER_RUN,
   PROVIDER_IDS,
@@ -70,9 +71,11 @@ const SPECIALISTS: Partial<Record<TaskClass, ProviderId>> = {
 /** A fourth agent adds more calls and waiting than insight, so Auto stops at three. */
 const AUTO_TEAM_SIZE = 3;
 
-function byStrength(taskClass: TaskClass): ProviderId[] {
+/** Those that can answer, the strongest for the task first. Linked AIs follow the four, in the given order. */
+function byStrength(taskClass: TaskClass, healthy: readonly ProviderId[]): ProviderId[] {
   const specialist = SPECIALISTS[taskClass];
-  return [...new Set([...(specialist ? [specialist] : []), ...FALLBACK_ORDER])];
+  const all = new Set([...(specialist ? [specialist] : []), ...FALLBACK_ORDER, ...healthy]);
+  return [...all].filter((id) => healthy.includes(id));
 }
 
 /**
@@ -84,8 +87,7 @@ export function pickTeam(
   healthy: readonly ProviderId[],
   prefer: readonly ProviderId[] = [],
 ): ProviderId[] {
-  const team = byStrength(taskClass)
-    .filter((id) => healthy.includes(id))
+  const team = byStrength(taskClass, healthy)
     .sort((a, b) => Number(prefer.includes(b)) - Number(prefer.includes(a)))
     .slice(0, AUTO_TEAM_SIZE);
   return healthy.filter((id) => team.includes(id));
@@ -220,7 +222,7 @@ export async function listTeam(adapters: AdapterRegistryLike, author: ProviderId
 /** The provider the user sent this prompt to, when it is exactly one and not a team run. */
 function addressedProvider(
   policy: RoutingPolicy,
-  mentions: ReturnType<typeof parseMentions>,
+  mentions: ParsedMentions,
   input: Pick<RoutePromptInput, 'mode' | 'selectedAgents'>,
 ): ProviderId | null {
   if (mentions.mentionedAgents && mentions.mentionedAgents.length > 0) {
@@ -251,8 +253,7 @@ export function pickSpecialist(
   healthy: readonly ProviderId[],
   healthById: Map<ProviderId, ProviderHealth>,
 ): ProviderId {
-  for (const id of byStrength(taskClass)) {
-    if (!healthy.includes(id)) continue;
+  for (const id of byStrength(taskClass, healthy)) {
     if (taskClass === 'multimodal') {
       const caps = healthById.get(id)?.capabilities;
       if (caps && !caps.supportsImages && id === 'antigravity') {
@@ -264,7 +265,7 @@ export function pickSpecialist(
     return id;
   }
 
-  return healthy[0] ?? 'claude';
+  return healthy[0]!;
 }
 
 function pickSpecialistForPrompt(
@@ -458,7 +459,7 @@ function decisionFromAgents(opts: {
     confidence: opts.confidence,
     source: opts.source,
     reason: opts.reason,
-    ...(opts.leftOut?.length ? { leftOut: opts.leftOut } : {}),
+    ...(opts.leftOut?.length ? { leftOut: opts.leftOut.slice(0, MAX_AGENTS_PER_RUN) } : {}),
   });
   return parsed;
 }
@@ -730,12 +731,9 @@ export async function pickStandIn(
   if (!chosen || route.policy !== 'auto' || route.source === 'mention' || route.outcome !== 'single') return null;
   if (isNamed(chosen, opts.prompt)) return null;
 
-  const free = (await listRoutableProviders(adapters)).filter(
-    ({ id, health }) =>
-      id !== chosen &&
-      !adapters.costsMoney(id) &&
-      (!opts.hasAttachments || health.capabilities.supportsImages),
-  );
+  const canDo = ({ id, health }: RoutableProvider): boolean =>
+    id !== chosen && !adapters.costsMoney(id) && (!opts.hasAttachments || health.capabilities.supportsImages);
+  const free = (await listRoutableProviders(adapters, null, [], 'stand-in', canDo)).filter(canDo);
   const ids = free.map(({ id }) => id);
   const equal = ids.filter(opts.hasSameAccess);
   const candidates = firstInLine(preferred(equal.length > 0 ? equal : ids, opts.prefer), repo);
@@ -782,36 +780,189 @@ async function noneAvailableError(
   });
 }
 
-/** What to do on the Mac. A limit or a break ends by itself. */
+const LINKED_HINTS: Partial<Record<LeftOut['why'], (agent: ProviderId) => string>> = {
+  off: () => 'Switch it on in Settings.',
+  gone: (agent) => getActionHint(ERROR_CODES.AI_NOT_LINKED, agent),
+  not_here: (agent) => getActionHint(ERROR_CODES.AI_NOT_LINKED, agent),
+  login: (agent) => getActionHint(ERROR_CODES.API_AUTH_INVALID, agent),
+  limit: (agent) => getActionHint(ERROR_CODES.API_QUOTA_EXCEEDED, agent),
+};
+
+/** What to do about it. A limit or a break ends by itself. */
 function setUpHint({ agent, why }: LeftOut): string {
+  if (!isBuiltIn(agent)) return LINKED_HINTS[why]?.(agent) ?? '';
   if (why === 'login') return `Log in with \`${getLoginCommand(agent)}\` on your Mac.`;
   return why === 'missing' || why === 'broken' ? getActionHint(ERROR_CODES.CLI_NOT_FOUND, agent) : '';
 }
 
+/** For `@all`: those of the four that are set up, whoever was called beside it, and as many own computers as there is room for. */
+async function everybody(
+  { adapters }: RouterDeps,
+  mentioned: readonly ProviderId[],
+  healthy: readonly ProviderId[],
+): Promise<ProviderId[]> {
+  const four = (await adapters.getAllHealth()).filter(isSetUp).map((health) => health.provider);
+  const named = [...four, ...linkedOnes(mentioned)];
+  const ready = filterHealthy(named, healthy).length;
+  if (ready > MAX_AGENTS_PER_RUN) throw tooManyError();
+  const others = linkedOnes(healthy).filter((id) => !named.includes(id));
+  return [...named, ...others.slice(0, MAX_AGENTS_PER_RUN - ready)];
+}
+
+const tooManyError = (): AppError =>
+  new AppError({
+    code: ERROR_CODES.VALIDATION_ERROR,
+    message: `${MAX_AGENTS_PER_RUN} agents can answer one question. Call fewer of them.`,
+    status: 422,
+  });
+
+/** Who can answer a prompt. */
+interface Pool {
+  healthy: RoutableProvider[];
+  /** Nobody but companies that the screen did not name. Whoever is chosen of them is not asked yet. */
+  asksFirst: boolean;
+}
+
+/** Whom the owner chose or called. Empty when that is left to the app. */
+function chosenBy(policy: RoutingPolicy, { mentionedAgents }: ParsedMentions, input: RoutePromptInput): readonly ProviderId[] {
+  return mentionedAgents ?? (policy === 'manual' ? (input.selectedAgents ?? []) : []);
+}
+
+/**
+ * Who comes into question. A company that nobody chose is only there when the screen said that it would be asked, because
+ * it costs money. When there is nobody else, the question goes back to the screen first.
+ */
+async function poolFor(
+  deps: RouterDeps,
+  policy: RoutingPolicy,
+  mentions: ParsedMentions,
+  input: RoutePromptInput,
+): Promise<Pool> {
+  const { adapters, neverPaid } = deps;
+  const chosen = chosenBy(policy, mentions, input);
+  const canDo = ({ id, health }: RoutableProvider): boolean =>
+    !(neverPaid && adapters.costsMoney(id)) && (!input.hasAttachments || providerCanReceiveImages(health, adapters, neverPaid));
+  const all = await listRoutableProviders(
+    adapters,
+    addressedProvider(policy, mentions, input),
+    chosen,
+    mentions.hadAll ? 'all' : chosen.length === 0 ? 'auto' : undefined,
+    canDo,
+  );
+  const healthy = neverPaid ? all.filter(({ id }) => !adapters.costsMoney(id)) : all;
+  const isNews = ({ id }: RoutableProvider): boolean =>
+    !isBuiltIn(id) && adapters.costsMoney(id) && !chosen.includes(id) && !input.shownCompanies?.includes(id as LinkedId);
+  const known = healthy.filter((one) => !isNews(one));
+  const isEnough = known.some(canDo) || input.shownCompanies === undefined;
+  return isEnough ? { healthy: known, asksFirst: false } : { healthy, asksFirst: healthy.length > known.length };
+}
+
+const allHealth = async (adapters: AdapterRegistryLike): Promise<ProviderHealth[]> => [
+  ...(await adapters.getAllHealth()),
+  ...(await adapters.getLinkedHealth()),
+];
+
+/** Whether the owner would expect Auto to take it. */
+const isLeftToApp = ({ linked }: ProviderHealth): boolean => !linked || (linked.byItself && !linked.onlyByHand);
+
+/** Auto would ask a company, and the screen did not say so. */
+async function askFirstError(
+  { adapters }: RouterDeps,
+  agents: readonly ProviderId[],
+  { hasAttachments }: RoutePromptInput,
+): Promise<AppError> {
+  const companies = linkedOnes(agents).filter((id) => adapters.costsMoney(id));
+  const missing = (await allHealth(adapters)).flatMap((health) => {
+    const { provider: agent } = health;
+    if (!isSetUp(health) || !isLeftToApp(health) || agents.includes(agent)) return [];
+    const isBlind = hasAttachments && !providerCanReceiveImages(health, adapters);
+    const problem = whyNotThere(health) ?? (isBlind ? { why: 'pictures' as const } : null);
+    return problem ? [describeNotReady({ agent, ...problem })] : [];
+  });
+  return new AppError({
+    code: ERROR_CODES.AI_ASK_FIRST,
+    message: [
+      ...(missing.length > 0 ? [`${joinNames(missing)}.`] : []),
+      `Ask ${nameAgents(companies)}? ${companies.length === 1 ? 'It costs' : 'They cost'} money.`,
+    ].join(' '),
+    status: 409,
+    companies,
+  });
+}
+
+/** Nobody can answer, or only AIs that the app does not ask by itself. */
+async function nobodyReadyError({ adapters }: RouterDeps): Promise<AppError> {
+  const all = await allHealth(adapters);
+  return new AppError({
+    code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+    message: 'No agent is ready to answer.',
+    status: 422,
+    retryable: false,
+    actionHint: describeOnlyByChoice(all.filter(({ linked, ready }) => linked && ready), adapters) ?? describeNoneReady(all),
+  });
+}
+
+/** Why the app does not take one of these by itself, although each of them can be asked. */
+function describeOnlyByChoice(all: readonly ProviderHealth[], adapters: AdapterRegistryLike): string | null {
+  if (all.length === 0) return null;
+  const awake = all.filter(({ linked }) => linked?.state !== 'away');
+  const ids = (awake.length > 0 ? awake : all).map(({ provider }) => provider);
+  const [does, them, one] = ids.length === 1 ? ['does', 'it', 'it'] : ['do', 'them', 'one of them'];
+  if (awake.length === 0) return `${nameAgents(ids)} ${does} not answer right now. Choose ${one} yourself to try it all the same.`;
+  if (!ids.every((id) => adapters.costsMoney(id))) return `The app does not ask ${nameAgents(ids, 'or')} by itself. Choose ${one} yourself.`;
+  return `${nameAgents(ids)} may cost money, so the app does not ask ${them} by itself. Choose ${one} yourself.`;
+}
+
 export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Promise<RouteDecision> {
   const policy = resolveRoutingPolicy(input);
-  const quality = input.quality;
   const mentions = parseMentions(input.prompt, deps.adapters.linkedMentions());
-  let healthy = await listRoutableProviders(
-    deps.adapters,
-    addressedProvider(policy, mentions, input),
-    mentions.mentionedAgents ?? (policy === 'manual' ? input.selectedAgents : []),
-  );
-  if (deps.neverPaid) healthy = healthy.filter(({ id }) => !deps.adapters.costsMoney(id));
+  if (!mentions.hadAll && (mentions.mentionedAgents?.length ?? 0) > MAX_AGENTS_PER_RUN) throw tooManyError();
+  const { healthy, asksFirst } = await poolFor(deps, policy, mentions, input);
+  const route = withoutTooSmall(await routeAmong(deps, input, policy, mentions, healthy), healthy);
+  if (asksFirst) throw await askFirstError(deps, route.agents, input);
+  return route;
+}
+
+/** An AI that takes in little at once answers alone, side by side or in a relay, and not where everybody reads everything. */
+function withoutTooSmall(route: RouteDecision, healthy: readonly RoutableProvider[]): RouteDecision {
+  if (route.resolvedMode !== 'council' && route.resolvedMode !== 'collaborate') return route;
+  const small = healthy.filter(({ id, health }) => route.agents.includes(id) && health.linked?.worksInTeams === false).map(({ id }) => id);
+  if (small.length === 0) return route;
+  const agents = route.agents.filter((id) => !small.includes(id));
+  if (agents.length === 0) {
+    const [are, each] = small.length === 1 ? ['is', 'it'] : ['are', 'each'];
+    return { ...route, resolvedMode: 'parallel', reason: `${nameAgents(small)} ${are} too small for teamwork, so ${each} answers alone` };
+  }
+  const isAsked = route.policy === 'manual' || route.source === 'mention';
+  const leftOut = [...(route.leftOut ?? []), ...(isAsked ? small.map((agent): LeftOut => ({ agent, why: 'too_small' })) : [])];
+  const [only, another] = agents;
+  return {
+    ...route,
+    agents,
+    ...(another ? {} : { outcome: 'single', provider: only, resolvedMode: route.resolvedMode === 'collaborate' ? 'collaborate' : 'parallel' }),
+    ...(leftOut.length > 0 ? { leftOut: leftOut.slice(0, MAX_AGENTS_PER_RUN) } : {}),
+  };
+}
+
+async function routeAmong(
+  deps: RouterDeps,
+  input: RoutePromptInput,
+  policy: RoutingPolicy,
+  mentions: ParsedMentions,
+  ready: RoutableProvider[],
+): Promise<RouteDecision> {
+  const quality = input.quality;
+  let healthy = ready;
+  const chosen = chosenBy(policy, mentions, input);
+  /** Whoever chose a linked AI hears why it does not answer, also when nobody else could. */
+  const hasLinked = !mentions.hadAll && linkedOnes(chosen).length > 0;
   const taskClass = classifyTaskClass(input.prompt, input.hasAttachments);
 
-  if (healthy.length === 0) {
-    throw new AppError({
-      code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-      message: 'No agent is ready to answer.',
-      status: 422,
-      retryable: false,
-      actionHint: describeNoneReady(await deps.adapters.getAllHealth()),
-    });
-  }
+  if (healthy.length === 0) throw hasLinked ? await noneAvailableError(deps, chosen, [], input) : await nobodyReadyError(deps);
 
   if (input.hasAttachments) {
     healthy = filterImageCapable(healthy, deps);
+    if (healthy.length === 0 && hasLinked) throw await noneAvailableError(deps, chosen, [], input);
     if (healthy.length === 0) {
       throw new AppError({
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
@@ -837,9 +988,7 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     });
 
   if (mentions.mentionedAgents && mentions.mentionedAgents.length > 0) {
-    const called = mentions.hadAll
-      ? (await deps.adapters.getAllHealth()).filter(isSetUp).map((health) => health.provider)
-      : mentions.mentionedAgents;
+    const called = mentions.hadAll ? await everybody(deps, mentions.mentionedAgents, healthyIds) : mentions.mentionedAgents;
     const mentioned = filterHealthy(called, healthyIds);
     if (mentioned.length === 0) {
       throw await noneAvailableError(deps, called, healthyIds, input);
@@ -865,7 +1014,9 @@ export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Pr
     const requested =
       input.selectedAgents && input.selectedAgents.length > 0
         ? input.selectedAgents
-        : healthyIds;
+        : healthyIds.some(isBuiltIn)
+          ? healthyIds
+          : healthyIds.slice(0, AUTO_TEAM_SIZE);
     const filtered = filterHealthy(requested, healthyIds);
     if (filtered.length === 0) {
       throw await noneAvailableError(deps, requested, healthyIds, input);
