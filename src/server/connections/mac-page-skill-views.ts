@@ -90,7 +90,7 @@ export function lookSheet(base: string, facts: LookFacts): Sheet {
 ${noteBox(note)}
 ${isNothing ? html`<p class="note">There is nothing in it that AI-Collab can use.</p>` : html`<p class="note look"><strong>Read this first.</strong> ${parts.length > 0 ? what : 'A service can read what your agents send it.'} This one comes from ${placeOf(source.link)}${source.at ? `, as of ${day(source.at)}` : ''}, not from us.</p>`}
 ${parts.length === 0 ? '' : html`<form method="post" action="${base}/skills/look/${id}"><section class="part"><h2>Texts for your agents</h2><ul class="cards">${parts.map((one) => partCard(base, one, facts, parts.length === 1))}</ul>
-${fresh.length === 0 ? '' : html`<div class="stick btns wide"><button class="btn main">${fresh.length === 1 && parts.length === 1 ? 'Put it into the library' : 'Put what is ticked into the library'}</button><a class="btn" href="${base}/skills">Cancel</a></div>`}</section></form>`}
+${fresh.length === 0 ? '' : html`<div class="stick btns wide"><button class="btn main">${fresh.length === 1 && parts.length === 1 ? 'Put it into the library' : 'Take what is ticked'}</button><a class="btn" href="${base}/skills">Cancel</a></div>`}</section></form>`}
 ${connections.length === 0 ? '' : html`<section class="part"><h2>Services and programs</h2><p class="quiet">They are connected one by one. You see their tools before an agent may use them.</p><ul class="rows">${connections.map((one, at) => connectionRow(base, id, one, at, facts))}</ul></section>`}
 ${neverRun.length + leftOut.length === 0 ? '' : html`<section class="part"><h2>Left out</h2>${neverRun.length > 0 ? html`<p class="quiet">${neverRun.join(', ')}. AI-Collab never runs these.</p>` : ''}
 ${leftOut.length > 0 ? html`<ul class="quiet">${leftOut.map((one) => html`<li>${one.what}: ${one.why}</li>`)}</ul>` : ''}</section>`}`,
@@ -130,8 +130,11 @@ const AROUND = 2;
 
 function changesBetween(before: string, now: string): Html {
   const [old, next] = [splitLines(before), splitLines(now)];
-  const lines = (some: string[]): string => inText(some.join('').replace(/\n$/, ''));
-  return html`${diffLines(old, next).map(({ aStart, aEnd, bStart, bEnd }) => html`<div class="words">${aStart > 0 ? `${lines(old.slice(Math.max(0, aStart - AROUND), aStart))}\n` : ''}${aEnd > aStart ? html`<del><span class="unseen">Taken away: </span>${lines(old.slice(aStart, aEnd))}</del>\n` : ''}${bEnd > bStart ? html`<ins><span class="unseen">New: </span>${lines(next.slice(bStart, bEnd))}</ins>\n` : ''}${lines(old.slice(aEnd, aEnd + AROUND))}</div>`)}`;
+  const lines = (some: string[]): string => inText(some.join('').replace(/^\n+|\n+$/g, ''));
+  return html`${diffLines(old, next).map(({ aStart, aEnd, bStart, bEnd }) => {
+    const [above, gone, fresh, below] = [old.slice(Math.max(0, aStart - AROUND), aStart), old.slice(aStart, aEnd), next.slice(bStart, bEnd), old.slice(aEnd, aEnd + AROUND)];
+    return html`<div class="words">${lines(above)}${gone.length > 0 ? html`<del><span class="unseen">Taken away: </span>${lines(gone)}</del>` : ''}${fresh.length > 0 ? html`<ins><span class="unseen">New: </span>${lines(fresh)}</ins>` : ''}${lines(below)}</div>`;
+  })}`;
 }
 
 function connectionRow(base: string, id: string, { name, what }: Found, at: number, { isConnected }: LookFacts): Html {

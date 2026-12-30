@@ -60,7 +60,7 @@ code, pre { font-family: var(--font-mono); font-size: 0.8125rem; }
 
 .bar { border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); }
 .bar > div { max-width: 47.5rem; margin: 0 auto; padding: 0.625rem 1.25rem; display: flex; align-items: center; gap: 0.625rem; }
-.bar strong { font-size: 0.9375rem; }
+.bar strong { font-size: 0.9375rem; white-space: nowrap; }
 .bar span { margin-left: auto; color: var(--text-muted); font-size: 0.8125rem; }
 main { max-width: 47.5rem; margin: 0 auto; padding: 1.25rem 1.25rem 4rem; display: flex; flex-direction: column; gap: 1.25rem; }
 .back { display: inline-flex; align-items: center; min-height: 44px; margin: -0.5rem 0 -0.75rem -0.375rem; padding: 0 0.375rem; color: var(--text-secondary); text-decoration: none; font-weight: 550; align-self: flex-start; }
@@ -88,6 +88,8 @@ a.row:hover, button.row:hover { background: var(--bg-surface-2); }
 .row .about { color: var(--text-secondary); font-size: 0.875rem; }
 .row .go { flex: none; color: var(--text-muted); }
 .row form { flex: none; }
+.row:has(form) { flex-wrap: wrap; }
+.row:has(form) .text { flex-basis: 10rem; }
 
 .state { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); }
 .state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
@@ -144,6 +146,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 details > summary:hover { color: var(--text-primary); }
 .words { padding: 0.75rem; border-radius: var(--radius-md); background: var(--bg-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .words + .words { margin-top: 0.5rem; }
+.words + h3 { margin-top: 0.75rem; }
 del, ins { display: block; padding: 0 0.25rem; border-radius: 4px; text-decoration: none; }
 del { background: var(--danger-soft); color: var(--danger-ink); }
 ins { background: var(--success-soft); color: var(--success-ink); }
@@ -164,7 +167,9 @@ ins { background: var(--success-soft); color: var(--success-ink); }
   .pair, .beside { grid-template-columns: 1fr; }
   .bar > div, main { padding-left: 1rem; padding-right: 1rem; }
   .stick { margin: 0 -1rem; padding: 0.75rem 1rem; }
-  .btns.wide .btn { flex: 1 1 100%; }
+  .btns.wide .btn, .btns.wide form { flex: 1 1 100%; }
+  .btns.wide form .btn { width: 100%; }
+  .stick.btns.wide .btn { flex: 1 1 auto; }
   .row.many { flex-wrap: wrap; }
 }
 `;

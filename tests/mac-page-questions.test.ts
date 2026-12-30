@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { callDigest } from '../src/server/connections/digest.js';
 import type { ConnectionRecord, JsonObject, NewCall } from '../src/server/connections/types.js';
+import { takeDeviceCode } from '../src/server/security/owner-yes.js';
 import { Repository } from '../src/server/db/repo.js';
 import { connect } from './connections-harness.js';
-import { openMac, send, type MacWorld } from './mac-page-visitor.js';
+import { askFor, openMac, send, type MacWorld } from './mac-page-visitor.js';
 
 let mac: MacWorld;
 let isRunning = true;
@@ -13,24 +13,10 @@ beforeEach(async () => {
   isRunning = true;
   mac = await openMac({ isAppRunning: async () => isRunning });
   notes = connect(mac.db, { name: 'Notes', rules: 'ask' });
-  mac.db.run(
-    `INSERT INTO threads (id, title, created_at, updated_at, connections_json) VALUES ('t', 'Trip to Rome', 1, 1, ?)`,
-    JSON.stringify({ [notes.id]: [] }),
-  );
 });
 afterEach(() => mac.close());
 
-let counted = 0;
-function ask(args: JsonObject = { title: 'Offsite' }, over: Partial<NewCall> = {}): NewCall {
-  const tool = notes.tools.find(({ name }) => name === (over.tool ?? 'create-page'))!;
-  const call: NewCall = {
-    id: `call-${(counted += 1)}`, threadId: 't', runId: 'r', messageId: 'm', agentId: 'claude', connectionId: notes.id, connectionName: notes.name,
-    tool: tool.name, title: tool.title, looks: tool.looks, argsJson: JSON.stringify(args), digest: callDigest(notes.id, tool, args), state: 'waiting',
-    askedAt: Date.now() + counted, untilAt: Date.now() + 600_000, ...over,
-  };
-  mac.store.insertCall(call);
-  return call;
-}
+const ask = (args?: JsonObject, over?: Partial<NewCall>): NewCall => askFor(mac, notes, args, over);
 const at = () => mac.visitor;
 const open = (call: NewCall) => at().open(`${mac.page.url}questions/${call.id}`);
 
@@ -128,10 +114,16 @@ describe('questions on the Mac', () => {
 
   it('say what the owner should know before', async () => {
     const warning = async (over: Partial<NewCall>) => {
-      await open(ask(undefined, over));
-      return [...at().document.querySelectorAll('.note li')].map((line) => line.textContent);
+      const call = ask(undefined, over);
+      await open(call);
+      const lines = [...at().document.querySelectorAll('.note li')].map((line) => line.textContent);
+      if (!over.agentId) mac.store.move(call.id, ['waiting'], 'stopped', { reason: 'program_gone' });
+      return lines;
     };
     expect(await warning({ askedBecause: 'rule' })).toEqual([]);
+    expect(await warning({ agentId: 'grok' })).toEqual([]);
+    expect(await warning({})).toEqual(['Grok asks for exactly the same in another question.']);
+    for (const { id } of mac.store.callsOf('t')) mac.store.move(id, ['waiting'], 'stopped', { reason: 'program_gone' });
     expect(await warning({ askedBecause: 'secret' })).toEqual(['The text contains something that looks like a password.']);
     expect(await warning({ askedBecause: 'unlisted' })).toEqual(['Notes did not say what one of these fields does.']);
     expect(await warning({ askedBecause: 'mixed' })).toEqual(['Files of your project were read for this answer already. Part of it could go to Notes with this.']);
@@ -152,5 +144,8 @@ describe('a phone that may say yes', () => {
     repo.setYesKey(id, { credentialId: 'c', spki: 's', alg: -7, rpId: 'example.ts.net', at: Date.now() });
     await at().open(`${mac.page.url}phone`);
     expect(at().text).toContain('My phone, since');
+    await at().press('Show me the number');
+    const [, first, last] = /enter this number there: (\d{3}) (\d{3}) The number works until/.exec(at().text)!;
+    expect(takeDeviceCode(mac.config.dataDir, `${first}${last}`)).toBe('ok');
   });
 });

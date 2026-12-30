@@ -1,4 +1,5 @@
 import { html } from 'hono/html';
+import { joinNames } from '../../shared/wording.js';
 import type { FoundApp, FoundWhat } from './found-here.js';
 import type { Html, Sheet } from './mac-page-frame.js';
 import { act, back, field, noteBox, programLimits, tick, type Note, type Typed } from './mac-page-views.js';
@@ -79,7 +80,7 @@ export function foundSheet(base: string, apps: readonly FoundApp[], names: reado
   return {
     title: 'Found on this Mac',
     body: html`${back(base)}
-<div class="head"><h1>Found on this Mac</h1><p>What you already use in ${names.join(', ')}. Nothing there is changed.</p></div>
+<div class="head"><h1>Found on this Mac</h1><p>What you already use in ${joinNames([...names])}. Nothing there is changed.</p></div>
 ${noteBox(note)}
 ${apps.length === 0 ? html`<p class="note">Nothing was found in these apps.</p>` : html`<p class="note">Sign in once more, so that AI-Collab has its own key. What you signed in to there stays there.</p>`}
 ${apps.map(({ app, found, problem }) => html`<section class="part"><h2>${app}</h2>${problem ? html`<p class="quiet">${problem}</p>` : ''}

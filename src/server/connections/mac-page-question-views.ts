@@ -56,6 +56,7 @@ export interface QuestionFacts extends Question {
 /** What the owner should know before a yes, beside the values themselves. */
 function warningsOf({ call, among, webInTurn, doneBeforeAt }: QuestionFacts): string[] {
   const name = call.connectionName;
+  const twin = among.find((one) => one.id !== call.id && one.state === 'waiting' && one.digest === call.digest);
   const because = {
     rule: '',
     secret: 'The text contains something that looks like a password.',
@@ -68,6 +69,7 @@ function warningsOf({ call, among, webInTurn, doneBeforeAt }: QuestionFacts): st
   return [
     ...(because ? [because] : []),
     ...(webInTurn > 0 ? [`Before this, ${nameOf(call)} searched the web ${webInTurn === 1 ? 'once' : `${webInTurn} times`}.`] : []),
+    ...(twin ? [`${nameOf(twin)} asks for exactly the same in another question.`] : []),
     ...(call.looks ? ['It is marked as only looking things up. AI-Collab cannot check that.'] : []),
   ];
 }

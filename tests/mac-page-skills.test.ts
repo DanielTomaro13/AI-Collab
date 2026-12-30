@@ -132,9 +132,9 @@ describe('a plugin', () => {
       expect(at().text).toContain('Left out 1 hook. AI-Collab never runs these. box: It runs in Docker. AI-Collab starts only programs from npm.');
       const ticks = [...at().document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
       expect(ticks.map(({ checked }) => checked)).toEqual([false, false, false]);
-      await at().press('Put what is ticked into the library');
+      await at().press('Take what is ticked');
       expect(at().note).toBe('Tick what you want to have.');
-      await at().press('Put what is ticked into the library', { [ticks[1]!.name]: true, [ticks[2]!.name]: true });
+      await at().press('Take what is ticked', { [ticks[1]!.name]: true, [ticks[2]!.name]: true });
       expect(at().note).toBe('2 texts are in the Library of the app now.');
       expect(own().map(({ item }) => `${item.kind} ${item.title}`).toSorted()).toEqual(['role C', 'skill B']);
 

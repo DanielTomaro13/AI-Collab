@@ -6,7 +6,9 @@ import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
 import { openMacPage, type MacPage, type MacPageDeps } from '../src/server/connections/mac-page.js';
+import { callDigest } from '../src/server/connections/digest.js';
 import { ConnectionStore } from '../src/server/connections/store.js';
+import type { ConnectionRecord, JsonObject, NewCall } from '../src/server/connections/types.js';
 import { DbClient } from '../src/server/db/client.js';
 
 /** The page on the Mac with data of its own, and somebody who reads it and presses its buttons. */
@@ -147,4 +149,18 @@ export async function openMac(o: Partial<MacPageDeps> = {}): Promise<MacWorld> {
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+let counted = 0;
+/** A step of an agent in the conversation `t` that waits for a yes. */
+export function askFor(mac: MacWorld, connection: ConnectionRecord, args: JsonObject = { title: 'Offsite' }, over: Partial<NewCall> = {}): NewCall {
+  mac.db.run(`INSERT OR IGNORE INTO threads (id, title, created_at, updated_at, connections_json) VALUES ('t', 'Trip to Rome', 1, 1, ?)`, JSON.stringify({ [connection.id]: [] }));
+  const tool = connection.tools.find(({ name }) => name === (over.tool ?? 'create-page'))!;
+  const call: NewCall = {
+    id: `call-${(counted += 1)}`, threadId: 't', runId: 'r', messageId: 'm', agentId: 'claude', connectionId: connection.id, connectionName: connection.name,
+    tool: tool.name, title: tool.title, looks: tool.looks, argsJson: JSON.stringify(args), digest: callDigest(connection.id, tool, args), state: 'waiting',
+    askedAt: Date.now() + counted, untilAt: Date.now() + 600_000, ...over,
+  };
+  mac.store.insertCall(call);
+  return call;
 }
