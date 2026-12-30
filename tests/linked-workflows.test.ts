@@ -73,6 +73,22 @@ describe('beginning a workflow', () => {
     expect(t.calls).toEqual([]);
   });
 
+  it('asks no linked AI where the web, a folder or a connection is needed, unless a step names it', async () => {
+    const t = await bootWorkflows({ linked: [STUDY] });
+    const beside = await begin(t, [STUDY_ID, 'claude', 'grok'], { needs: ['web'] });
+    expect(seatsOf(beside.workflow)).toEqual([['claude', 'grok'], ['grok']]);
+    await t.until(beside.threadId, 'done');
+    const alone = await begin(t, [STUDY_ID], { needs: ['folder'] }, { id: 'alone' });
+    expect([alone.status, alone.message]).toEqual([
+      422,
+      'Study cannot search the web, open files or use connections, and this workflow needs that. Nobody was asked.',
+    ]);
+    expect(t.asked().filter(({ agent }) => agent === STUDY_ID)).toEqual([]);
+    const named = await begin(t, ['claude', 'grok'], { needs: ['web'], steps: [READERS[0]!, stepFor(READERS[1]!, STUDY_ID)] }, { id: 'named' });
+    expect(seatsOf(named.workflow)).toEqual([['claude', 'grok'], [STUDY_ID]]);
+    await t.until(named.threadId, 'done', 'named');
+  });
+
   it('says so when a linked AI cannot look at the picture', async () => {
     const t = await bootWorkflows({ linked: [STUDY] });
     const dataBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
