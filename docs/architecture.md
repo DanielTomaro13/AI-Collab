@@ -394,8 +394,8 @@ The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, 
   - Linux, Node 25: type check, tests, build, `npm audit`, and Playwright in Chromium.
   - Mac, Node 22.16 (the oldest supported version): tests with the real sandbox; build; install, start, and remove the login service; and Playwright in WebKit.
   - A search for secrets and private paths in all files.
-- **Real CLIs** (`.github/workflows/real-clis.yml`), when the adapters, the sandbox, or these tests change, and on demand: a Mac installs the current `claude`, `grok`, `codex`, and `agy` and runs them through the adapters, in the real sandbox and without accounts. Small local servers stand in for the models (`tests/stand-in-models.ts`, `tests/stand-in-gemini.ts`) and ask for tools that the turn does not allow.
-  - Claude and Grok (`tests/real-clis.test.ts`) answer, read a file in the project folder, and get neither a file outside it, a file with passwords, nor a command.
+- **Real CLIs** (`.github/workflows/real-clis.yml`), when the adapters, the sandbox, or these tests change, and on demand: a Mac installs the current `claude`, `codex`, and `agy`, and `grok` in versions 1 and 2, and runs them through the adapters, in the real sandbox and without accounts. Small local servers stand in for the models (`tests/stand-in-models.ts`, `tests/stand-in-gemini.ts`) and ask for tools that the turn does not allow.
+  - Claude and Grok (`tests/real-clis.test.ts`) answer, read a file in the project folder, and get neither a file outside it, a file with passwords, nor a command. Both versions of Grok are also asked to read, list, and search around folders with unusual names, and must leave no text of a turn on the disk.
   - ChatGPT answers and reads no file.
   - Antigravity (`tests/real-agy.test.ts`) answers, is refused every tool in a chat, reads only in the project folder, searches the web only when that is on, and keeps its limits when it is started in Auto mode. This runs with and without the sandbox.
 

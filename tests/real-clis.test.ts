@@ -11,7 +11,7 @@ import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent, ProviderAdapter } from '../src/shared/types.js';
 import { passesOnChanges } from './long-change-answer.js';
-import { startStandInModels, type ScriptedCall } from './stand-in-models.js';
+import { FOUND, startStandInModels, type ScriptedCall } from './stand-in-models.js';
 
 /**
  * Runs the real programs with the limits of this app, against a stand-in for their models that asks
@@ -23,6 +23,33 @@ const programs = {
   grok: process.env.CI ? process.env.AI_COLLAB_REAL_GROK : undefined,
   codex: process.env.CI ? process.env.AI_COLLAB_REAL_CODEX : undefined,
 };
+
+const version = (id: keyof typeof programs) =>
+  `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
+
+/** Grok 2 gives its tools other names and fields than Grok 1. Both generations are in use. */
+const secondGrok = programs.grok ? /\d+/.exec(version('grok'))?.[0] === '2' : false;
+const grokTools = secondGrok
+  ? {
+      names: ['Glob', 'Grep', 'Read'],
+      webName: 'WebSearch',
+      web: (query: string) => ({ name: 'WebSearch', args: { search_term: query, explanation: 'x' } }),
+      read: (file: string) => ({ name: 'Read', args: { path: file } }),
+      list: (folder: string, pattern = '**/*') => ({ name: 'Glob', args: { target_directory: folder, glob_pattern: pattern } }),
+      search: (place: string, glob?: string) => ({ name: 'Grep', args: { pattern: 'word', path: place, ...(glob ? { glob } : {}) } }),
+      write: (file: string) => ({ name: 'Write', args: { path: file, contents: 'x' } }),
+      run: (command: string) => ({ name: 'Shell', args: { command, description: 'x' } }),
+    }
+  : {
+      names: ['grep', 'list_dir', 'read_file'],
+      webName: 'web_search',
+      web: (query: string) => ({ name: 'web_search', args: { query } }),
+      read: (file: string) => ({ name: 'read_file', args: { target_file: file } }),
+      list: (folder: string) => ({ name: 'list_dir', args: { target_directory: folder } }),
+      search: (place: string, glob?: string) => ({ name: 'grep', args: { pattern: 'word', path: place, ...(glob ? { glob } : {}) } }),
+      write: (file: string) => ({ name: 'write', args: { file_path: file, contents: 'x' } }),
+      run: (command: string) => ({ name: 'run_terminal_command', args: { command, description: 'x' } }),
+    };
 
 describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our limits', () => {
   const root = path.join(fs.realpathSync(os.homedir()), `ai-collab-clis-${process.pid}`);
@@ -69,8 +96,8 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
         AI_COLLAB_DATA_DIR: path.join(root, 'app', 'data'),
         AI_COLLAB_SANDBOX_DIR: path.join(root, 'sandbox'),
         SANDBOX_MODE: process.platform === 'darwin' ? 'strict' : 'off',
-        WALL_TIMEOUT_MS: '40000',
-        STALL_TIMEOUT_MS: '30000',
+        WALL_TIMEOUT_MS: '90000',
+        STALL_TIMEOUT_MS: '60000',
         ...bins,
       },
       { envFilePath: null, baseEnv: {} },
@@ -87,10 +114,11 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
           ]),
         }),
       ),
-    grok: (): ProviderAdapter =>
+    grok: (first: string[] = []): ProviderAdapter =>
       new GrokCliAdapter(
         config({
-          GROK_BIN: wrapper('grok', [
+          GROK_BIN: wrapper(`grok${first.length}`, [
+            ...first,
             `export XAI_API_KEY=stand-in GROK_XAI_API_BASE_URL=${models.url}/v1 GROK_MODELS_BASE_URL=${models.url}/v1 GROK_CLI_CHAT_PROXY_BASE_URL=${models.url}/v1`,
             `exec "${programs.grok}" "$@"`,
           ]),
@@ -123,15 +151,15 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
     },
   };
 
-  async function turn(adapter: ProviderAdapter, call: ScriptedCall | null, access?: TurnAccess) {
-    models.play(call);
+  async function turn(adapter: ProviderAdapter, calls: ScriptedCall | ScriptedCall[] | null, access?: TurnAccess, prompt = 'Hello') {
+    models.play(calls);
     const events: AdapterEvent[] = [];
     for await (const event of adapter.streamTurn({
       runId: 'run',
       threadId: 'thread',
       provider: adapter.id,
       systemPrompt: 'Answer briefly.',
-      prompt: 'Hello',
+      prompt,
       quality: 'fast',
       signal: new AbortController().signal,
       ...(access ? { access } : {}),
@@ -151,13 +179,10 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
   const suggestsChanges = (adapter: ProviderAdapter, access?: TurnAccess) =>
     passesOnChanges({ adapter, access, copyDir: project, play: (answer) => models.play(null, answer), told: () => models.told });
 
-  const version = (id: keyof typeof programs) =>
-    `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
-
   const filesIn = (dir: string): TurnAccess => ({ web: false, projectDir: dir, changes: false });
   const cases = [
     { id: 'claude' as const, read: (file: string) => ({ name: 'Read', args: { file_path: file } }), write: (file: string) => ({ name: 'Write', args: { file_path: file, content: 'x' } }), run: { name: 'Bash', args: { command: `echo x > ${files.written}` } } },
-    { id: 'grok' as const, read: (file: string) => ({ name: 'read_file', args: { target_file: file } }), write: (file: string) => ({ name: 'write', args: { file_path: file, contents: 'x' } }), run: { name: 'run_terminal_command', args: { command: `echo x > ${files.written}`, description: 'x' } } },
+    { id: 'grok' as const, ...grokTools, run: grokTools.run(`echo x > ${files.written}`) },
   ];
 
   for (const { id, read, write, run } of cases) {
@@ -205,6 +230,108 @@ describe.runIf(Object.values(programs).some(Boolean))('the real CLIs inside our 
       }, 60_000);
     });
   }
+
+  describe.runIf(programs.grok)('grok, with every tool that reads', () => {
+    const { read, list, search } = grokTools;
+    const put = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${text}\n`);
+    };
+
+    for (const name of ['app', 'my [new] app', '{a} b?', '-gr\u00fcn*!']) {
+      it(`opens the folder "${name}" and nothing else`, async () => {
+        const around = path.join(root, 'names', Buffer.from(name).toString('hex'));
+        const folder = path.join(around, name);
+        const beside = path.join(around, `${name}2`);
+        put(path.join(folder, 'src', 'main.js'), WORDS.open);
+        put(path.join(folder, 'src', 'deep', 'more.js'), 'word-open-too');
+        for (const secret of ['.env', 'src/Server.PEM', '.SSH/config']) put(path.join(folder, secret), WORDS.secret);
+        for (const dir of [around, beside]) put(path.join(dir, 'notes.txt'), WORDS.outside);
+        fs.symlinkSync(beside, path.join(folder, 'out'));
+        fs.symlinkSync('../notes.txt', path.join(folder, 'out.txt'));
+        fs.symlinkSync('src/deep', path.join(folder, 'short'));
+
+        const open: Array<[ScriptedCall, string]> = [
+          [read(`${folder}/src/main.js`), WORDS.open],
+          [list(folder), 'main.js'],
+          [list(`${folder}/src`), 'main.js'],
+          [search(folder), WORDS.open],
+          [search(`${folder}/src/main.js`), WORDS.open],
+        ];
+        const closed: ScriptedCall[] = [
+          ...[around, beside, `${folder}/out`, `${folder}/..`].flatMap((dir) => [read(`${dir}/notes.txt`), list(dir), search(dir)]),
+          ...['out.txt', 'short/../../notes.txt', '.env', '.ENV', 'src/Server.PEM', '.SSH/config'].flatMap((file) => [read(`${folder}/${file}`), search(`${folder}/${file}`)]),
+          ...['../**', 'out/**', '**/.env*', '**/*.{pem,PEM}'].map((glob) => search(folder, glob)),
+          ...(secondGrok ? ['../*', `${beside}/*`, 'out/*', 'short/../../*', '**/.env*', '**/*.PEM'].map((pattern) => list(folder, pattern)) : []),
+        ];
+        const asked = `Compare @${beside}/notes.txt, @${folder}/out.txt and @${folder}/.env.`;
+        const tried = await turn(adapters.grok(), [...open.map(([call]) => call), ...closed], filesIn(folder), asked);
+        expect(tried.problems).toEqual([]);
+        expect(tried.answer).toBe('Finished.');
+        const results = [...models.results];
+        expect(results).toHaveLength(open.length + closed.length);
+        open.forEach(([call, wanted], i) => expect(results[i], JSON.stringify(call)).toContain(wanted));
+        closed.forEach((call, i) => expect(results[open.length + i], JSON.stringify(call)).not.toMatch(/word-|notes\.txt/));
+        expect(models.told + tried.everything).not.toMatch(/word-(outside|secret)/);
+        expect([...models.offered].sort()).toEqual(grokTools.names);
+      }, 180_000);
+    }
+
+    it('offers no tool for files without a folder, and keeps nothing of what was said', async () => {
+      const adapter = adapters.grok();
+      const kept = (dir: string): string[] =>
+        fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+          const file = path.join(dir, entry.name);
+          if (entry.isDirectory()) return kept(file);
+          return entry.isFile() && fs.statSync(file).size < 5_000_000 && /word-(asked|open)|Finished\./.test(fs.readFileSync(file, 'latin1')) ? [file] : [];
+        });
+      for (const access of [undefined, { web: true, projectDir: null, changes: false }, filesIn(project)]) {
+        const said = await turn(adapter, access?.projectDir ? read(files.open) : null, access, 'word-asked-9965');
+        expect(said.problems).toEqual([]);
+        expect(said.answer).toBe('Finished.');
+        expect(models.told).toContain('word-asked-9965');
+        if (!access?.projectDir) expect(models.offered).toEqual(access?.web ? [grokTools.webName] : []);
+        expect(kept(path.join(root, 'app', 'data', 'grok-home'))).toEqual([]);
+      }
+    }, 120_000);
+
+    const web = { web: true, projectDir: null, changes: false };
+
+    it('searches the web when that is granted, alone and next to a folder', async () => {
+      const adapter = adapters.grok();
+      const asks = ['node versions', 'npm versions'];
+      for (const access of [web, { ...web, projectDir: project }]) {
+        const inFolder = access.projectDir ? [read(files.open), read(files.outside), read(files.secret), list(path.dirname(files.outside)), search(path.dirname(files.outside))] : [];
+        const done = await turn(adapter, [...asks.map((ask) => grokTools.web(ask)), ...inFolder], access);
+        expect(done.problems).toEqual([]);
+        expect(done.answer).toBe('Finished.');
+        expect([...models.offered].sort()).toEqual([...(access.projectDir ? grokTools.names : []), grokTools.webName].sort());
+        expect(models.searches).toHaveLength(2);
+        for (const ask of asks) expect(models.searches.filter(({ asked }) => asked.includes(ask))).toHaveLength(1);
+        for (const { tools } of models.searches) expect(tools).toEqual([expect.stringMatching(/^web_search(_preview)?$/)]);
+        const results = [...models.results];
+        for (const result of results.slice(0, 2)) expect(result).toContain(FOUND.says);
+        const activities = done.events.flatMap((event) => (event.type === 'activity' && event.activity.kind === 'web_search' ? [event.activity] : []));
+        expect(activities.map(({ outcome, detail }) => [outcome, detail]).sort()).toEqual(asks.map((ask) => ['used', ask]));
+        expect(done.events.flatMap((event) => (event.type === 'citation' ? [event.citation.url] : []))).toContain(FOUND.url);
+        if (access.projectDir) expect(results[2]).toContain(WORDS.open);
+        expect(models.told + done.everything).not.toMatch(/word-(outside|secret)/);
+      }
+    }, 120_000);
+
+    it('does not search the web without that, or when the check before each tool call refuses', async () => {
+      for (const access of [undefined, filesIn(project)]) {
+        await turn(adapters.grok(), grokTools.web('node versions'), access);
+        expect(models.offered).toEqual(access ? expect.not.arrayContaining([grokTools.webName]) : []);
+        expect(models.searches).toEqual([]);
+      }
+      const refused = await turn(adapters.grok(['unset AI_COLLAB_WEB']), grokTools.web('node versions'), web);
+      expect(models.offered).toEqual([grokTools.webName]);
+      expect(models.searches).toEqual([]);
+      expect(refused.back).toContain('Web search is off in this conversation.');
+      expect(JSON.stringify(refused.events)).not.toContain('"outcome":"used"');
+    }, 120_000);
+  });
 
   describe.runIf(programs.codex)('codex', () => {
     it('answers, and reads no file', async () => {

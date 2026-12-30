@@ -416,8 +416,17 @@ const dir = process.env.GROK_HOME + '/sessions/%2Fsandbox/' + process.pid;
 fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(dir + '/chat_history.jsonl', 'a copy of the prompt');
 fs.writeFileSync(process.env.GROK_HOME + '/sessions/session_search.sqlite', 'and another');
+for (const name of ['sessions/1/session.sqlite', 'projects/sandbox/agent-transcripts/1.jsonl', 'data.sqlite']) {
+  const file = process.env.GROK_HOME + '/agent-host/' + name;
+  fs.mkdirSync(file.slice(0, file.lastIndexOf('/')), { recursive: true });
+  fs.writeFileSync(file, 'x');
+}
 ${after}`;
-  const sessions = (home: string) => [path.join(home, 'sessions'), path.join(home, 'access', 'sessions')].filter((d) => fs.existsSync(d));
+  /** Where Grok 1 and Grok 2 write what was said. */
+  const sessions = (home: string) =>
+    [home, path.join(home, 'access')]
+      .flatMap((dir) => ['sessions', 'agent-host/sessions', 'agent-host/projects'].map((name) => path.join(dir, name)))
+      .filter((dir) => fs.existsSync(dir));
 
   it('leaves no copy of the conversation behind, also after a failed turn or one with access', async () => {
     for (const body of [fine('grok'), 'process.exitCode = 1;']) {
@@ -428,19 +437,20 @@ ${after}`;
       await turn({ access: { web: true, projectDir: null, changes: false } });
       expect(sessions(home)).toEqual([]);
       expect(fs.existsSync(path.join(home, 'config.toml'))).toBe(true);
+      expect(fs.existsSync(path.join(home, 'agent-host', 'data.sqlite'))).toBe(true);
     }
   });
 
   it("leaves the owner's own Grok chats alone when the setting names that folder", async () => {
     const own = fs.realpathSync(makeTempDir());
     vi.stubEnv('HOME', own);
-    const chats = path.join(own, '.grok', 'sessions');
-    fs.mkdirSync(chats, { recursive: true });
+    const chats = ['sessions', 'agent-host/sessions', 'agent-host/projects'].map((name) => path.join(own, '.grok', name));
+    for (const dir of chats) fs.mkdirSync(dir, { recursive: true });
     const { turn } = setupCli('grok', fine('grok'), {
       env: { AI_COLLAB_GROK_HOME_DIR: path.join(own, '.grok') },
     });
     await turn();
-    expect(fs.existsSync(chats)).toBe(true);
+    expect(chats.filter((dir) => !fs.existsSync(dir))).toEqual([]);
   });
 
   it('keeps the folder while another answer still uses it', async () => {
@@ -456,9 +466,9 @@ ${after}`;
       for await (const ev of stream({ quality: 'deep' })) events.push(ev);
       return events;
     })();
-    await vi.waitFor(() => expect(sessions(home)).toHaveLength(1), { timeout: 5_000 });
+    await vi.waitFor(() => expect(sessions(home)).toHaveLength(3), { timeout: 5_000 });
     await turn();
-    expect(sessions(home)).toHaveLength(1);
+    expect(sessions(home)).toHaveLength(3);
     await slow;
     expect(sessions(home)).toEqual([]);
   });

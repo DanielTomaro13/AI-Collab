@@ -20,7 +20,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SECRET = new RegExp(${JSON.stringify(SECRET_PATH_PATTERNS.join('|'))}, 'i');
-const PATH_FIELDS = { read_file: 'target_file', list_dir: 'target_directory', grep: 'path' };
+const CLOSED = 'Files that hold passwords or keys are closed.';
+const UNCHECKED = 'The tool call could not be checked.';
+// Grok 2 reports its Glob tool as list_dir with a pattern.
+const PATH_FIELDS = { read_file: 'target_file', list_dir: 'target_directory', glob: 'target_directory', grep: 'path' };
+
+/** Grok looks for a pattern only below its folder. One that leads out of it or names a closed file is refused all the same. */
+function patternProblem(pattern) {
+  if (typeof pattern !== 'string') return UNCHECKED;
+  const plain = pattern.replace(/[*?[\\]\\\\]/g, '');
+  if (/^[{ ]*[/~]/.test(pattern) || plain.split(/[/{},]/).includes('..')) {
+    return 'Give a pattern for what is inside the folder, such as **/*.md.';
+  }
+  return [pattern, ...plain.split(/[{},]/)].some((part) => SECRET.test('/' + part)) ? CLOSED : null;
+}
 
 function problem(call) {
   if (call.toolName === 'web_search') {
@@ -34,27 +47,30 @@ function problem(call) {
   if (call.toolInputTruncated !== false || typeof target !== 'string' || !path.isAbsolute(target)) {
     return 'Give the full path of something inside ' + folder + '.';
   }
-  let root;
-  let real;
+  // Grok 1 follows a link before a '..' that comes after it, Grok 2 does not. Both places have to be open.
+  const folded = path.resolve(target);
+  let names;
   try {
-    root = fs.realpathSync.native(folder);
-    real = fs.realpathSync.native(target);
+    const root = fs.realpathSync.native(folder);
+    names = [target, folded].map((file) => path.relative(root, fs.realpathSync.native(file)));
   } catch {
     return 'There is nothing at that path.';
   }
-  const inside = path.relative(root, real);
-  if (inside === '..' || inside.startsWith('..' + path.sep) || path.isAbsolute(inside)) {
+  names.push(path.relative(folder, folded));
+  if (names.some((name) => name === '..' || name.startsWith('..' + path.sep) || path.isAbsolute(name))) {
     return 'Only files inside ' + folder + ' can be used.';
   }
-  const names = [inside, path.relative(folder, path.resolve(target))];
-  return names.some((name) => SECRET.test('/' + name)) ? 'Files that hold passwords or keys are closed.' : null;
+  if (names.some((name) => SECRET.test('/' + name))) return CLOSED;
+  if (call.toolName === 'read_file' || call.toolName === 'grep') return null;
+  const patterns = [call.toolInput.pattern, call.toolInput.glob_pattern].filter((pattern) => pattern !== undefined);
+  return patterns.map(patternProblem).find((reason) => reason !== null) ?? null;
 }
 
 let reason;
 try {
   reason = problem(JSON.parse(fs.readFileSync(0, 'utf8')));
 } catch {
-  reason = 'The tool call could not be checked.';
+  reason = UNCHECKED;
 }
 process.stdout.write(JSON.stringify(reason ? { decision: 'deny', reason } : { decision: 'allow' }));
 `;
@@ -109,10 +125,13 @@ export function ensureGrokAccessHome(grokHomeDir: string): string {
 const MAX_FOLDER_CHARS = 500;
 
 /**
- * One character as itself: a letter or digit, or a class that holds only that character. A plain
- * dot would not do, because Grok reads `/.` in a rule as the folder before it.
+ * One character as itself: a letter or digit, or a class with that character. A plain dot would not
+ * do, because Grok reads `/.` in a rule as the folder before it. The class holds a `/` too, which no
+ * name contains: Grok 2 takes a class without it, or a `?`, for any text, even across folders, and
+ * would close the project folder itself. It comes second, because a `]` stands for itself only in
+ * the first place.
  */
-const literal = (char: string): string => (/[\p{L}\p{N}\p{M}_/^!-]/u.test(char) ? char : `[${char}]`);
+const literal = (char: string): string => (/[\p{L}\p{N}\p{M}_/^!-]/u.test(char) ? char : `[${char}/]`);
 
 /**
  * Globs for every absolute path that is not in `folder` and not a folder on the way to it: at each
@@ -125,12 +144,11 @@ function globsOutside(folder: string): string[] {
     let start = `${parent}/`;
     for (const [i, char] of [...name].entries()) {
       if (i > 0) globs.push(start);
-      // Without the `/`, Grok's search takes the slash in front of a full path for this character.
-      // It comes second, because a `]` stands for itself only in the first place.
+      // Without the `/`, the search of Grok 1 takes the slash in front of a full path for this character.
       globs.push(`${start}[!${char}/]*`);
       start += literal(char);
     }
-    globs.push(`${start}?*`);
+    globs.push(`${start}[!/]*`);
     parent = start;
   }
   return globs.flatMap((glob) => [glob, `${glob}/**`]);
@@ -165,24 +183,39 @@ export function grokAccessTools(access: TurnAccess): string[] {
   return [...(access.projectDir ? FILE_TOOLS : []), ...(access.web ? ['web_search'] : [])];
 }
 
-export function grokAccessEnv(access: TurnAccess, grokHomeDir: string): Record<string, string> {
+/**
+ * Since version 2 Grok offers its web search only with `GROK_BACKEND_SEARCH`. Version 1 offers it
+ * without, and has to stay that way, because only then does it ask the script above before each
+ * search. The line names a second version further on, so only the first number counts.
+ */
+const needsSearchSwitch = (versionLine: string | undefined): boolean =>
+  Number(/^grok (\d+)\.\d/.exec(versionLine ?? '')?.[1]) >= 2;
+
+/** `versionLine` is what `grok --version` answers. Without it, everything is set as for version 1. */
+export function grokAccessEnv(access: TurnAccess, grokHomeDir: string, versionLine?: string): Record<string, string> {
   return {
     GROK_HOME: ensureGrokAccessHome(grokHomeDir),
     GROK_AUTH_PATH: path.join(grokHomeDir, 'auth.json'),
     // Grok may skip the check above in a folder it does not trust. The working folder is our empty one.
     GROK_FOLDER_TRUST: '0',
+    // Grok 2 can share one background service between turns. Then the limits of another turn could apply.
+    GROK_SHARED_DAEMON: '0',
     ...(access.projectDir ? { [PROJECT_DIR_ENV]: access.projectDir } : {}),
     ...(access.web ? { [WEB_ENV]: '1' } : {}),
+    ...(access.web && needsSearchSwitch(versionLine) ? { GROK_BACKEND_SEARCH: '1' } : {}),
   };
 }
 
 const TOOL_KINDS: Record<string, ActivityKind> = {
   read_file: 'read_file',
   list_dir: 'list_files',
+  glob: 'list_files',
   grep: 'search_files',
   web_search: 'web_search',
 };
-const REFUSED_RE = /was not executed|denied|blocked by|tool not found/i;
+/** Grok 1 says that a hook refused the call. Grok 2 hands on only what the check above says. */
+const REFUSED_RE =
+  /was not executed|denied|blocked by|tool not found|can be used\.|are closed\.|could not be checked\.|in this conversation\.|at that path\.|Give (?:the full path|a pattern)/i;
 
 /** Reads tool calls and their results from Grok's event stream. */
 export class GrokToolReader {
@@ -214,12 +247,14 @@ export class GrokToolReader {
       return [{ type: 'call', call: { ...call, outcome } }];
     }
     const output = asRecord(obj.rawOutput);
+    // Grok 2 names the folder and the pattern of a Glob call as one path, and the folder alone in the result.
+    const folder = call.name === 'glob' ? asText(asRecord(output?.Content)?.absolute_root_path) : undefined;
     const listed = Array.isArray(output?.citations) ? output.citations : [];
     const urls = listed.map((c) => asText(c) ?? asText(asRecord(c)?.url)).filter((u) => u !== undefined);
     const sources =
       call.kind === 'web_search' ? (urls.length > 0 ? urls : linksIn(asText(output?.content) ?? '')) : [];
     return [
-      { type: 'call', call: { ...call, outcome: 'used' } },
+      { type: 'call', call: { ...call, ...(folder ? { path: folder } : {}), outcome: 'used' } },
       ...sources.map((url): ToolStep => ({ type: 'source', url })),
     ];
   }
