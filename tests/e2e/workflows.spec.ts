@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { betweenSteps, checking, finished, finishing, ideasFromOne, openWorkflow, stuck, type FakeWorkflow } from './workflow-fakes.js';
+import { betweenSteps, checking, finished, finishing, ideasFromOne, openWorkflow, stoppedAgain, stuck, type FakeWorkflow } from './workflow-fakes.js';
 
 const block = (page: Page) => page.getByRole('region', { name: 'Write, check, finish' });
 const steps = (page: Page) => block(page).locator('.workflow-step');
@@ -72,6 +72,13 @@ test.describe('The block of a workflow', () => {
     expect(asked).toEqual([{ do: 'from', part: 2, agent: 'antigravity' }, { do: 'from', part: 2 }, { do: 'stop' }]);
   });
 
+  test('shows the finished text from before when it was done again and stopped', async ({ page }) => {
+    await openWorkflow(page, stoppedAgain());
+    await expect(block(page).getByText('You stopped it at step 3 of 3. What is done stays.')).toBeVisible();
+    await expect(block(page).getByText('The finished text from before')).toBeVisible();
+    await expect(block(page).getByText('Please check')).toBeVisible();
+  });
+
   test('says who did not answer', async ({ page }) => {
     await openWorkflow(page, ideasFromOne());
     await expect(page.getByText('Collect: Only 1 of 2 answered here. Grok did not answer.')).toBeVisible();
@@ -80,7 +87,7 @@ test.describe('The block of a workflow', () => {
   for (const [width, height] of [[390, 844], [360, 640], [1280, 800]] as const) {
     test(`fits a screen of ${width} x ${height}, and every button is large enough`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      const moments: [FakeWorkflow, string][] = [[checking(), 'Step 2 of 3'], [stuck(), ''], [finished(), 'Ready']];
+      const moments: [FakeWorkflow, string][] = [[checking(), 'Step 2 of 3'], [stuck(), ''], [stoppedAgain(), ''], [finished(), 'Ready']];
       const { goTo } = await openWorkflow(page, checking());
       for (const [moment, words] of moments) {
         await goTo(moment);

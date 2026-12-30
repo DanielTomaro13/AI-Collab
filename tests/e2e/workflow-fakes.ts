@@ -74,6 +74,17 @@ export const finished = (): FakeWorkflow => ({
   steps: [WRITE, CHECK, { title: 'Finish', texts: [{ agent: 'claude', content: FINISHED }] }],
 });
 
+/** Done again from the last step, and stopped on the way. */
+export const stoppedAgain = (): FakeWorkflow => ({
+  question: ROTA,
+  steps: [
+    WRITE,
+    CHECK,
+    { title: 'Finish', state: 'failed', texts: [{ agent: 'claude', content: FINISHED }], seats: [{ agent: 'claude', runId: null }] },
+  ],
+  view: { state: 'stopped', problem: { code: 'stopped' }, earlier: [{ agent: 'claude', runId: 'part-3' }] },
+});
+
 export const stuck = (): FakeWorkflow => ({
   question: ROTA,
   steps: [WRITE, { title: 'Check', who: ['grok'], state: 'failed' }, { title: 'Finish', who: ['claude'] }],
