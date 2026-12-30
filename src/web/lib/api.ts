@@ -896,6 +896,8 @@ const CONNECT_TIMEOUT_MS = 8_000;
 const PATIENT_CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 4_500;
 
+const hasNoNetwork = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+
 /** What is behind a lost stream: a hiccup, a Mac that does not answer, or a device it signed out. */
 async function probeServer(): Promise<'ok' | 'unreachable' | 'signed-out'> {
   const controller = new AbortController();
@@ -945,6 +947,7 @@ export class ThreadEventStream {
   private connectTimeoutMs = CONNECT_TIMEOUT_MS;
   private stalenessTimer: number | null = null;
   private retryDelayMs = 1000;
+  private hadNoNetwork = false;
   private state: ConnectionState = 'reconnecting';
   private readonly opts: ThreadEventStreamOptions;
 
@@ -985,18 +988,19 @@ export class ThreadEventStream {
     }
   }
 
-  private connect(): void {
+  /** `isThere`: the Mac was reached a moment ago, although there is no network. */
+  private connect(isThere = false): void {
     if (this.closed) return;
     this.clearTimers();
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.setState('offline');
-      return;
-    }
-
     if (this.source) {
       this.source.close();
       this.source = null;
     }
+    if (hasNoNetwork() && !isThere) {
+      void this.lookWithoutNetwork();
+      return;
+    }
+    this.hadNoNetwork = false;
 
     // A Mac that did not answer stays "not reachable" until it does. Every new try would
     // otherwise make the message on screen jump between the two.
@@ -1101,15 +1105,29 @@ export class ThreadEventStream {
     es.onerror = drop;
   }
 
+  /** Without a network the Mac cannot be reached, unless this page is open on the Mac itself. */
+  private async lookWithoutNetwork(): Promise<void> {
+    const found = await probeServer();
+    // What happens when it is back is decided there.
+    if (this.closed || !hasNoNetwork()) return;
+    if (found === 'signed-out') {
+      this.close();
+      authLostListener?.();
+      return;
+    }
+    if (found === 'ok') {
+      if (!this.source) this.connect(true);
+      return;
+    }
+    this.source?.close();
+    this.source = null;
+    this.setState('offline');
+  }
+
   private async handleDisconnect(): Promise<void> {
     if (this.closed) return;
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.setState('offline');
-      return;
-    }
-
-    if (this.state !== 'unreachable') this.setState('reconnecting');
+    if (this.state !== 'unreachable' && !hasNoNetwork()) this.setState('reconnecting');
 
     const found = await probeServer();
     // Waking up may have opened a new stream in the meantime.
@@ -1120,7 +1138,7 @@ export class ThreadEventStream {
       return;
     }
     if (found === 'unreachable') {
-      this.setState(navigator.onLine === false ? 'offline' : 'unreachable');
+      this.setState(hasNoNetwork() ? 'offline' : 'unreachable');
     }
     if (found === 'ok' && (await isThreadGone(this.threadId))) {
       // Loading it again tells the page.
@@ -1144,12 +1162,8 @@ export class ThreadEventStream {
     if (this.closed) return;
     if (document.visibilityState === 'hidden') return;
 
-    if (navigator.onLine === false) {
-      this.setState('offline');
-      return;
-    }
-
-    const isStale = Date.now() - this.lastEventAt > VISIBILITY_STALE_MS;
+    // A phone that changed its network keeps a stream in which nothing arrives any more.
+    const isStale = this.hadNoNetwork || Date.now() - this.lastEventAt > VISIBILITY_STALE_MS;
     const isDisconnected = !this.source || this.source.readyState !== EventSource.OPEN;
 
     if (isDisconnected || isStale) {
@@ -1160,22 +1174,17 @@ export class ThreadEventStream {
 
   private handleOffline = (): void => {
     if (this.closed) return;
-    if (this.source) {
-      this.source.close();
-      this.source = null;
-    }
-    this.setState('offline');
+    this.hadNoNetwork = true;
+    void this.lookWithoutNetwork();
   };
 
   private startStalenessMonitor(): void {
     this.stalenessTimer = window.setInterval(() => {
       if (this.closed || document.visibilityState === 'hidden') return;
-      if (navigator.onLine === false) {
-        this.setState('offline');
-        return;
-      }
       if (this.state === 'connected' && Date.now() - this.lastEventAt > STALE_THRESHOLD_MS) {
         this.connect();
+      } else if (this.state !== 'connected' && hasNoNetwork()) {
+        void this.lookWithoutNetwork();
       }
     }, 10_000);
   }
