@@ -333,6 +333,18 @@ describe('before a message is sent', () => {
     expect(say('parallel', [CLOUD_ID, 'own:cloud00002'], two)).toBe('Goes to Cloud Example (api.example.com) and B (b.example), and costs money.');
   });
 
+  it('nothing is said to go to one that cannot be asked', () => {
+    for (const state of ['key', 'no_credit', 'rest', 'off'] as const) {
+      expect(say('single', [CLOUD_ID], viewsWith(CLOUD, { state }))).toBeNull();
+      const picker = renderToStaticMarkup(
+        createElement(AgentPickerBar, { selectedAgents: ['claude'], providers: inState(CLOUD, state), mentionOverride: [CLOUD_ID], onToggleAgent: () => {} }),
+      );
+      expect(picker).toContain('Cloud Example');
+      expect(picker).not.toMatch(/This message goes to|No web search with/);
+    }
+    expect(say('parallel', ['claude', CLOUD_ID, STUDY_ID], [...viewsWith(CLOUD, { state: 'key' }), ...views([STUDY])])).toBeNull();
+  });
+
   it('own computers that are quick and alone need no words', () => {
     expect(say('single', [STUDY_ID])).toBeNull();
     expect(say('parallel', ['claude', GARAGE_ID])).toBeNull();

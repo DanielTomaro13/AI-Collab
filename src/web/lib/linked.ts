@@ -231,7 +231,8 @@ function sayTime(views: readonly LinkedView[], intent: NextQuestion['intent']): 
 
 /** What the owner should know before a question goes to linked AIs: where it goes, or how long it takes. */
 export function sayBefore(question: NextQuestion, providers: readonly ProviderHealth[]): string | null {
-  const views = viewsOf(question.agents, providers);
+  // Nothing goes to one without a key or credit. A computer that sleeps may wake up.
+  const views = viewsOf(question.agents, providers).filter(({ state }) => state === 'ready' || state === 'away');
   if (views.length === 0) return null;
   // Auto takes one of several, and which one is not known yet.
   const isOpen = question.intent === 'auto' && question.agents.length > 1;
