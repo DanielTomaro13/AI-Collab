@@ -118,6 +118,38 @@ describe('what the database keeps', () => {
   });
 });
 
+describe('what a device sends', () => {
+  it('names things of the library, and never brings along words, limits or a workflow of its own', async () => {
+    const t = await bootEngine();
+    const { id } = t.thread();
+    const text = { kind: 'role', id: 'own', name: 'OWN_WORDS', short: '', text: 'OWN_WORDS' };
+    const extras = { texts: [text], ceiling: {}, unattended: true, partOf: { workflow: 'w', part: 1, of: 1, title: 'OWN_WORDS' } };
+    const own = { extras, ...extras, configSnapshot: { extras }, library: { role: text }, library_json: JSON.stringify({ role: text }) };
+    const question = { content: 'LEASE', mode: 'parallel', routing: 'manual', selectedAgents: ['claude'], ...own };
+    const send = async <T>(method: string, route: string, body: unknown) => {
+      const res = await t.api<T>(route, method, body);
+      expect(res.status, route).toBeLessThan(300);
+      await t.waitFor(() => !t.server.repo.listRuns(id).some(({ status }) => status === 'running'), 'the answers');
+      return res.body;
+    };
+    await send('PATCH', `/api/threads/${id}`, own);
+    await send('POST', '/api/threads', own);
+    const { run } = await send<{ run: { id: string } }>('POST', `/api/threads/${id}/runs`, question);
+    await t.finish(run.id);
+    await send('POST', `/api/messages/${t.messages(run.id, 'reply')[0]!.id}/retry`, own);
+    await send('POST', `/api/runs/${run.id}/add-agent`, { agentId: 'grok', ...own });
+    await send('POST', `/api/runs/${run.id}/again`, { agentId: 'antigravity', ...own });
+    await send('POST', `/api/threads/${id}/waiting`, { ...question, id: 'later', waitsFor: 'answer' });
+    await t.waitFor(() => t.server.repo.listRuns(id).length === 3, 'the message that waited');
+
+    const tables = t.server.db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'");
+    const stored = JSON.stringify(tables.map(({ name }) => t.server.db.all(`SELECT * FROM "${name}"`)));
+    expect(stored).toContain('LEASE');
+    expect(stored).not.toMatch(/OWN_WORDS|extras/);
+    expect(JSON.stringify(t.calls.map(({ system, prompt }) => [system, prompt]))).not.toContain('OWN_WORDS');
+  });
+});
+
 describe('without a signed-in device', () => {
   it('a conversation tells nothing of what is chosen in it', async () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-ground-')));
