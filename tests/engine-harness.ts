@@ -5,18 +5,21 @@ import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import type { Clock } from '../src/server/clock.js';
 import { startServer } from '../src/server/index.js';
 import type { LockScreenSafePushPayload } from '../src/server/push/web-push.js';
-import type {
-  AdapterEvent,
-  AdapterTurnRequest,
-  MessageKind,
-  MessageRecord,
-  ProviderAdapter,
-  ProviderId,
-  RunMode,
-  RunRecord,
-  TeamPlan,
-  ThreadRecord,
+import {
+  isBuiltIn,
+  type AdapterEvent,
+  type AdapterTurnRequest,
+  type MessageKind,
+  type MessageRecord,
+  type ProviderAdapter,
+  type ProviderId,
+  type RunMode,
+  type RunRecord,
+  type TeamPlan,
+  type ThreadRecord,
 } from '../src/shared/types.js';
+import { promptName } from '../src/shared/wording.js';
+import { addLinked, withoutTheFour, type LinkedInput } from './linked-harness.js';
 
 export const AGENTS: ProviderId[] = ['antigravity', 'claude', 'grok'];
 
@@ -115,17 +118,17 @@ function defaultReply({ phase, agent }: Call): string {
     case 'plan':
       return fenced('PLAN_PROSE', 'ai-collab-plan', teamPlan());
     case 'review':
-      return review({}, `REVIEW_${agent}`);
+      return review({}, `REVIEW_${promptName(agent)}`);
     case 'converge':
       return MERGED;
     case 'critique':
-      return fenced(`CRITIQUE_${agent}`, 'ai-collab-verdict', { stance: 'kept', confidence: 0.7, top_risk: 'x' });
+      return fenced(`CRITIQUE_${promptName(agent)}`, 'ai-collab-verdict', { stance: 'kept', confidence: 0.7, top_risk: 'x' });
     case 'synthesis':
       return fenced('SYNTHESIS', 'ai-collab-verdict', { consensus: 'majority', confidence: 0.7 });
     case 'service':
       return '{}';
     default:
-      return `${phase.toUpperCase()}_${agent}`;
+      return `${phase.toUpperCase()}_${promptName(agent)}`;
   }
 }
 
@@ -157,6 +160,10 @@ export async function bootEngine(
     clock?: Clock;
     libraryDir?: string;
     agents?: Partial<Record<ProviderId, ProviderAdapter>>;
+    /** Linked AIs that answer through `script` like the four do. */
+    linked?: readonly LinkedInput[];
+    /** Nobody is signed in to one of the four. */
+    onlyLinked?: boolean;
   } = {},
 ) {
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-engine-')));
@@ -206,9 +213,10 @@ export async function bootEngine(
   const calls: Call[] = [];
   const h: Harness = { script: () => undefined, fail: () => false, before: () => {} };
 
-  for (const agent of [...AGENTS, 'codex' as const]) {
+  /** From now on `script` answers for this agent, and `calls` has what it is asked. */
+  const listenTo = (agent: ProviderId): void => {
     // A test may let some of them run as programs.
-    if (adapters.getConfiguredTransport(agent) !== 'mock') continue;
+    if (isBuiltIn(agent) && adapters.getConfiguredTransport(agent) !== 'mock') return;
     const adapter = adapters.getAdapter(agent) as MockProviderAdapter;
     const answers = new WeakMap<AdapterTurnRequest, string>();
     // Small pieces, so that what is shown while an answer streams is tested as well.
@@ -238,7 +246,11 @@ export async function bootEngine(
         await Promise.race([h.during?.(call, text), stopped]);
       }
     };
-  }
+  };
+  for (const agent of [...AGENTS, 'codex' as const]) listenTo(agent);
+  const linked = (opts.linked ?? []).map((input) => addLinked(repo.db, input));
+  for (const ai of linked) listenTo(ai.id);
+  if (opts.onlyLinked) withoutTheFour(adapters);
 
   const api = async <T>(route: string, method = 'GET', body?: unknown) => {
     const res = await fetch(`${server.baseUrl}${route}`, {
@@ -263,6 +275,8 @@ export async function bootEngine(
   return {
     h,
     calls,
+    listenTo,
+    linked,
     pushes,
     pushLifetimes,
     server,
