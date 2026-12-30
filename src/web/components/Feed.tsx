@@ -670,8 +670,8 @@ const FeedView = memo(function FeedView({
   const [announcement, setAnnouncement] = useState('');
   const workingRunRef = useRef<string | null>(null);
   const latestStatus = latestRun?.status;
-  // The block of a workflow says itself how far it is.
-  const isPart = Boolean(readExtras(latestRun)?.partOf);
+  // The block of a workflow with several steps says itself how far it is.
+  const isPart = (readExtras(latestRun)?.partOf?.of ?? 1) > 1;
   useEffect(() => {
     if (isPart) return;
     if (isRunActive(latestStatus)) {
