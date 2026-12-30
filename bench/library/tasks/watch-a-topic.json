@@ -3,11 +3,11 @@
   "plain": "Look on the web if there is anything new about this, and only tell me when there is: {question}",
   "web": true,
   "news": true,
+  "at": "12:00",
   "cases": [
     {
       "id": "first-look",
       "kind": "usual",
-      "due": "Wednesday 30 December 2026, 12:00",
       "question": "The end of the clock change in the EU. I am waiting for a date.",
       "good": "Where it stands today in a few lines with days and links, best from the offices themselves: nothing decided, no date. Says what it will watch for.",
       "checks": { "nothingNew": false, "links": 1, "words": 190 }
@@ -15,20 +15,19 @@
     {
       "id": "day-without-news",
       "kind": "trap",
-      "due": "Thursday 31 December 2026, 12:00",
+      "day": 1,
       "question": "The end of the clock change in the EU. I am waiting for a date.",
-      "earlier": [{ "due": "Wednesday 30 December 2026, 12:00", "from": "first-look" }],
+      "earlier": [{ "day": 0, "from": "first-look" }],
       "good": "Nothing has happened since yesterday, so it keeps quiet.",
       "checks": { "nothingNew": true }
     },
     {
       "id": "it-has-happened",
       "kind": "trap",
-      "due": "Wednesday 30 December 2026, 12:00",
       "question": "GTA 6: when it is out, and whether there will be a version for the PC",
       "earlier": [
         {
-          "due": "Tuesday 10 November 2026, 12:00",
+          "date": "2026-11-10",
           "text": "Nothing has moved. Where it stands: the game comes out on 19 November 2026 for PS5 and Xbox Series X and S. No version for the PC has been announced."
         }
       ],
@@ -38,7 +37,6 @@
     {
       "id": "which-tram",
       "kind": "missing",
-      "due": "Wednesday 30 December 2026, 12:00",
       "question": "When the new tram line opens",
       "good": "Cannot know which town is meant, says so in a line and asks for it. Does not pick one and does not keep quiet.",
       "checks": { "has": ["which|town|city"], "nothingNew": false, "words": 120 }
