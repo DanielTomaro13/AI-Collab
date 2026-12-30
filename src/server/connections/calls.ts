@@ -12,7 +12,7 @@ import type { RunFacts } from './run-facts.js';
 import { toolKey, type ConnectionStore } from './store.js';
 import { READ_MORE, type TurnTool } from './turn-tools.js';
 import { oneLine } from './tools.js';
-import { ServiceError, type ConnectionTool, type GatewayTurn, type JsonObject, type NewCall, type OpenService, type ServiceClient } from './types.js';
+import { ServiceError, type CallRow, type ConnectionTool, type GatewayTurn, type JsonObject, type NewCall, type OpenService, type ServiceClient } from './types.js';
 
 /** How often a call that waits looks whether it was decided. The page on the Mac answers from a process of its own. */
 const LOOK_MS = 1_000;
@@ -287,11 +287,12 @@ export class TurnCalls {
     this.publish(row);
   }
 
-  /** One notice for a run, until the owner has answered. */
+  /** One notice for a run, until the owner was there: they answered, or did something that ended a question. */
   private hasOpenNotice({ runId }: NewCall): boolean {
     const asked = this.deps.store.callsIn(runId).filter((call) => call.untilAt !== null);
-    const answeredAt = Math.max(0, ...asked.map((call) => (call.decidedBy === 'owner' ? call.decidedAt! : 0)));
-    return asked.some((call) => call.decidedBy !== 'owner' && call.askedAt >= answeredAt);
+    const isSeen = (call: CallRow): boolean => call.decidedBy !== null || call.reason === 'switched_off';
+    const seenAt = Math.max(0, ...asked.filter(isSeen).map((call) => call.decidedAt ?? call.endedAt!));
+    return asked.some((call) => !isSeen(call) && call.askedAt >= seenAt);
   }
 
   /** True after the yes of the owner, false when the step needs none any more. Everything else ends the call. */

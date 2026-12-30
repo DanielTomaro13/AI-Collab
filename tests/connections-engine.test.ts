@@ -69,6 +69,32 @@ describe('one agent', () => {
     expect(t.messages(run.id, 'reply')[0]!.content).toContain('Not today.');
   });
 
+  it.each([
+    ['the run', (runId: string) => t.api(`/api/runs/${runId}/stop`, 'POST', {})],
+    ['this answer', (runId: string) => t.api(`/api/runs/${runId}/stop`, 'POST', { agentId: 'claude' })],
+  ])('sends nothing more once %s is stopped, even while its program still goes on', async (_what, stop) => {
+    const thread = t.threadWith(t.connect({ rules: 'free' }));
+    const adapter = t.server.adapters.getAdapter('claude');
+    const answer = adapter.streamTurn.bind(adapter);
+    t.h.during = () => new Promise(() => {});
+    let late: Promise<string> | undefined;
+    adapter.streamTurn = async function* (req) {
+      try {
+        yield* answer(req);
+      } finally {
+        late = useTool({ gateway: req.gateway, signal: new AbortController().signal }, 'notes_create_page', { title: 'Late' });
+        await late.catch(() => {});
+      }
+    };
+    const run = await t.start(thread, 'parallel', { selectedAgents: ['claude'] });
+    await t.waitFor(() => t.of('direct').length === 1, 'the answer');
+    expect((await stop(run.id)).status).toBe(200);
+    await t.finish(run.id);
+    await expect(late).rejects.toThrow();
+    expect(t.service.calls).toEqual([]);
+    expect(t.store.callsOf(thread)).toEqual([]);
+  });
+
   it('is not charged for the time in which it waited for the owner', async () => {
     const thread = t.threadWith(t.connect({ rules: FREE }));
     const run = await t.start(thread, 'parallel', { selectedAgents: ['claude'], content: '[[tool notes_create_page {"title":"Plan"}]]' });

@@ -1,4 +1,4 @@
-import type { RunAccessSnapshot, ToolActivity } from '../../shared/access.js';
+import { MAX_ACTIVITY_PER_MESSAGE, type RunAccessSnapshot, type ToolActivity } from '../../shared/access.js';
 import type { DbClient } from '../db/client.js';
 
 /** What the calls of a run have to know about it. */
@@ -21,11 +21,15 @@ export function runFactsOf(db: DbClient): RunFacts {
     hasProjectText(runId) {
       const run = db.get<{ access: string | null }>(`SELECT json_extract(config_snapshot, '$.access') AS access FROM runs WHERE id = ?`, runId);
       const { agents = {} } = JSON.parse(run?.access ?? '{}') as Partial<RunAccessSnapshot>;
+      const all = Object.values(agents);
       // These agents get the texts of the folder with the question.
-      if (Object.values(agents).some((access) => access.text)) return true;
+      if (all.some((access) => access.text)) return true;
+      const canRead = all.some((access) => access.files);
       return db
         .all<{ used: string }>('SELECT activity_json AS used FROM messages WHERE run_id = ? AND activity_json IS NOT NULL', runId)
-        .some(({ used }) => (JSON.parse(used) as ToolActivity[]).some(({ kind, outcome }) => OF_FILES.has(kind) && outcome === 'used'));
+        .map(({ used }) => JSON.parse(used) as ToolActivity[])
+        // A full list does not say what came after it.
+        .some((used) => (canRead && used.length >= MAX_ACTIVITY_PER_MESSAGE) || used.some(({ kind, outcome }) => OF_FILES.has(kind) && outcome === 'used'));
     },
   };
 }
