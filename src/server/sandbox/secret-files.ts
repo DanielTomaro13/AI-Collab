@@ -96,6 +96,11 @@ export const SECRET_PATH_PATTERNS: readonly string[] = [
   ...SECRET_FOLDER_NAMES.map((name) => `/${asPattern(name)}(/|$)`),
 ];
 
+const inAnyCase = (pattern: string): string => pattern.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
+
+/** The same for a sandbox that tells `Passwords.csv` from `passwords.csv`. `connection.sb` repeats these. */
+export const SECRET_PATH_PATTERNS_ANY_CASE: readonly string[] = SECRET_PATH_PATTERNS.map(inAnyCase);
+
 /** The list as globs that match at any depth, for the CLIs' own deny rules. */
 export const SECRET_GLOBS: readonly string[] = [
   ...SECRET_FILE_NAMES.map((name) => `**/${name}`),
@@ -103,9 +108,7 @@ export const SECRET_GLOBS: readonly string[] = [
 ];
 
 /** The same globs for a CLI that tells `.env` from `.ENV`: `.[eE][nN][vV]`. */
-export const SECRET_GLOBS_ANY_CASE: readonly string[] = SECRET_GLOBS.map((glob) =>
-  glob.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`),
-);
+export const SECRET_GLOBS_ANY_CASE: readonly string[] = SECRET_GLOBS.map(inAnyCase);
 
 // Mac file systems usually ignore case, so `.ENV` opens `.env`.
 const SECRET_PATH_RE = new RegExp(SECRET_PATH_PATTERNS.join('|'), 'i');

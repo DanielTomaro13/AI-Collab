@@ -422,13 +422,15 @@ export async function* runNdjsonProcess(
 
   const { clocks } = opts;
   const ownerAtStart = clocks?.ownerMs() ?? 0;
-  let lastOutput = { at: startedAt, heldMs: clocks?.heldMs() ?? 0 };
+  /** Like a timer, it does not mind when the time of day is set. */
+  const beganAt = performance.now();
+  let lastOutput = { at: beganAt, heldMs: clocks?.heldMs() ?? 0 };
 
   /** Both limits in one, for a turn with tools: a timer that was set once would count the waiting too. */
   const lookAtLimits = (turn: TurnClocks): void => {
-    const now = Date.now();
+    const now = performance.now();
     const left = (limitMs: number, spentMs: number) => (limitMs > 0 ? limitMs - spentMs : Infinity);
-    const wallLeft = left(opts.wallTimeoutMs, now - startedAt - (turn.ownerMs() - ownerAtStart));
+    const wallLeft = left(opts.wallTimeoutMs, now - beganAt - (turn.ownerMs() - ownerAtStart));
     const stallLeft = left(opts.stallTimeoutMs, now - lastOutput.at - (turn.heldMs() - lastOutput.heldMs));
     if (wallLeft <= 0) return terminateGroup('wall_timeout');
     if (stallLeft <= 0) return terminateGroup('stall_timeout');
@@ -440,7 +442,7 @@ export async function* runNdjsonProcess(
 
   const armStallTimer = (): void => {
     if (clocks) {
-      lastOutput = { at: Date.now(), heldMs: clocks.heldMs() };
+      lastOutput = { at: performance.now(), heldMs: clocks.heldMs() };
       return;
     }
     if (exited || terminating || opts.stallTimeoutMs <= 0) return;

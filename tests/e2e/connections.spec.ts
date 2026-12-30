@@ -257,11 +257,13 @@ test.describe('with a notebook that is connected on the Mac', () => {
     await press(page, 'Set this device up').click();
     const code = mac.code();
     const wrong = `${(Number(code[0]) + 1) % 10}${code.slice(1)}`;
+    // The button names the way of this device, such as Touch ID.
+    const setUp = page.locator('.saying-yes').getByRole('button', { name: /^Set up/ });
     await page.locator('.saying-yes input').fill(wrong);
-    await press(page, 'Set up').click();
+    await setUp.click();
     await expect(page.locator('.saying-yes [role="alert"]')).toBeVisible();
     await page.locator('.saying-yes input').fill(`${code.slice(0, 3)} ${code.slice(3)}`);
-    await press(page, 'Set up').click();
+    await setUp.click();
     await expect(page.getByText(/^This device can say yes with/)).toBeVisible();
     expect(await key.ids()).toHaveLength(1);
     await page.keyboard.press('Escape');

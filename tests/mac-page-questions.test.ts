@@ -223,6 +223,17 @@ describe('questions on the Mac', () => {
       expect(await said({ askedBecause: 'mixed' })).toEqual(['Claude has already read something in Linear. Part of it could go to Notes with this.']);
     });
 
+    it('what was read for the same question in an earlier run', async () => {
+      earlier({ runId: 'first' });
+      const repo = new Repository(mac.db);
+      const [one, other] = ['What came?', 'And now?'].map((content) => repo.createMessage({ threadId: 't', role: 'user', kind: 'prompt', content }).id);
+      for (const [id, triggerMsgId] of [['first', one], ['second', one], ['third', other]] as const) {
+        repo.createRun({ id, threadId: 't', triggerMsgId, mode: 'parallel', quality: 'fast', selectedAgents: ['claude'], status: 'completed' });
+      }
+      expect(await said({ askedBecause: 'mixed', runId: 'second' })).toEqual(['Grok has already read something in Mail. Part of it could go to Notes with this.']);
+      expect(await said({ askedBecause: 'mixed', runId: 'third' })).toEqual([expect.stringContaining('Files of your project')]);
+    });
+
     it('that the agent was on the web', async () => {
       const search: ToolActivity = { kind: 'web_search', detail: 'a', outcome: 'used' };
       ask();

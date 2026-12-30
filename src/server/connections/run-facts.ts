@@ -8,6 +8,8 @@ export interface RunFacts {
   ownWords(runId: string): string;
   /** Whether an agent of the run already has something from the project folder. */
   hasProjectText(runId: string): boolean;
+  /** The runs for the same question: the parts of a workflow, and an answer that this one goes on from. */
+  ofQuestion(runId: string): string[];
 }
 
 const OF_FILES = new Set<ToolActivity['kind']>(['read_file', 'search_files', 'list_files']);
@@ -31,6 +33,14 @@ export function runFactsOf(db: DbClient): RunFacts {
         .map(({ used }) => JSON.parse(used) as ToolActivity[])
         // A full list does not say what came after it.
         .some((used) => (canRead && used.length >= MAX_ACTIVITY_PER_MESSAGE) || used.some(({ kind, outcome }) => OF_FILES.has(kind) && outcome === 'used'));
+    },
+    ofQuestion(runId) {
+      const others = db.all<{ id: string }>(
+        `SELECT other.id FROM runs AS this JOIN runs AS known ON known.id IN (this.id, this.forked_from_run_id)
+         JOIN runs AS other ON other.thread_id = this.thread_id AND other.trigger_msg_id = known.trigger_msg_id WHERE this.id = ?`,
+        runId,
+      );
+      return [...new Set([runId, ...others.map(({ id }) => id)])];
     },
   };
 }

@@ -203,6 +203,7 @@ const unreadable = ({ name, why }: ToolList['unusable'][number], given: string):
 /**
  * Compares what the app knows with what the service offers now. Whatever is new, changed or gone is off, with its
  * `news`, until the owner has looked at it on the Mac. A first look at a service is the same: everything is new.
+ * What was never looked at and is gone again leaves the list, so that it does not take the place of others.
  */
 export function compareTools(known: readonly ConnectionTool[], live: ToolList, slug: string): ConnectionTool[] {
   const taken = new Set(known.map(({ given }) => given));
@@ -215,14 +216,14 @@ export function compareTools(known: readonly ConnectionTool[], live: ToolList, s
     ...live.tools.map((raw) => [raw.name, (given: string) => toConnectionTool(raw, given)] as const),
     ...live.unusable.map((bad) => [bad.name, (given: string) => unreadable(bad, given)] as const),
   ]);
-  const after = known.map((tool): ConnectionTool => {
+  const after = known.flatMap((tool): ConnectionTool[] => {
     const fresh = make.get(tool.name)?.(tool.given);
     make.delete(tool.name);
-    if (!fresh) return { ...tool, rule: 'off', news: 'gone' };
-    if (fresh.digest === tool.digest && fresh.unusable === tool.unusable) return tool.news === 'gone' ? { ...tool, news: 'new' } : tool;
-    if (tool.news === 'new') return { ...fresh, news: 'new' };
+    if (!fresh) return tool.news === 'new' ? [] : [{ ...tool, rule: 'off', news: 'gone' }];
+    if (fresh.digest === tool.digest && fresh.unusable === tool.unusable) return [tool.news === 'gone' ? { ...tool, news: 'new' } : tool];
+    if (tool.news === 'new') return [{ ...fresh, news: 'new' }];
     const { title, description, schema } = tool;
-    return { ...fresh, looks: tool.looks && fresh.looks, news: 'changed', before: tool.before ?? { title, description, schema } };
+    return [{ ...fresh, looks: tool.looks && fresh.looks, news: 'changed', before: tool.before ?? { title, description, schema } }];
   });
   const room = Math.max(0, TOOL_LIMITS.tools - after.length);
   const added = [...make].slice(0, room).map(([name, build]): ConnectionTool => ({ ...build(nameFor(name)), news: 'new' }));

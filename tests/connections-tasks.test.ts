@@ -482,6 +482,24 @@ describe('a task that runs while nobody is there', () => {
     expect(newest()).toMatchObject({ why: 'device_signed_out' });
   });
 
+  it.each([
+    ['again', (run: string) => `/api/runs/${run}/again`],
+    ['once more from this agent', (run: string) => `/api/messages/${t.server.repo.listMessagesByRun(run).at(-1)!.id}/retry`],
+  ])('is a question like any other when somebody asks for its answer %s', async (_how, route) => {
+    const w = await boot();
+    const [notes, mail] = [t.connect({ rules: FREE_LOOK }), t.connect({ name: 'Mail', rules: ALL_FREE })];
+    const question = '[[tool notes_search {"query":"offsite"}]] [[tool mail_create_page {"title":"Offsite"}]]';
+    const { task } = (await w.switchOn(w.save([notes.id, mail.id], { question }))).body;
+    t.h.fail = () => t.calls.length <= 2;
+    await w.runs('failed');
+    // The yes to the task was for the task, and it is over.
+    t.server.db.run('UPDATE sessions SET expires_at = ? WHERE id = ?', w.time.now, w.phone.sessionId);
+    const [{ id: run }] = t.server.db.all<{ id: string }>('SELECT id FROM runs WHERE thread_id = ? ORDER BY started_at DESC, rowid DESC', task.threadId) as [{ id: string }];
+    expect((await new Phone(t, 'Another').ask(route(run), 'POST', {})).status).toBe(202);
+    expect(await t.question(task.threadId!)).toMatchObject({ connectionName: 'Mail', askedBecause: 'mixed' });
+    expect(t.service.calls.map(({ tool }) => tool)).toEqual(['search']);
+  });
+
   it('does not make a change again when another try follows one that broke off', async () => {
     const w = await taskThat('Write it down', { ...FREE_LOOK, create_page: 'free' });
     const answers: string[] = [];
@@ -518,6 +536,14 @@ describe('a task that runs while nobody is there', () => {
     await t.finish(run.id);
     await w.runs('ready');
     expect(toolsOf(t.calls.at(-1)!)).toEqual(['notes_fetch', 'notes_search']);
+  });
+
+  it('takes its connections out of its conversation when it is deleted, and leaves others there', async () => {
+    const w = await taskThat('Look');
+    const other = t.connect({ name: 'Mail', rules: FREE_LOOK });
+    t.widen.switchOn(w.threadId, other.id);
+    expect((await w.phone.ask('/api/schedules/my-task-1', 'DELETE')).status).toBe(200);
+    expect(Object.keys(t.store.onIn(w.threadId))).toEqual([other.id]);
   });
 
   it.each(['here', 'everywhere', 'for the agent'])('pauses when its connection was switched off %s', async (where) => {

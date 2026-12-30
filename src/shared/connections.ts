@@ -48,7 +48,7 @@ export type CallReason =                                       // tool_calls.rea
 /** It went out to the service, and something may have come back, if only the words of a refusal. */
 export const mayHaveAnswered = ({ state, reason }: { state: CallState; reason?: CallReason | null }): boolean =>
   state === 'done' || state === 'unknown' || (state === 'failed' && ['service_error', 'lost', 'too_slow'].includes(reason ?? ''));
-/** Why a call waits for a yes. `mixed`: this run already got something from another connection or from project files. */
+/** Why a call waits for a yes. `mixed`: something from another connection or from project files was already read for this question. */
 export type AskedBecause = 'rule' | 'secret' | 'again' | 'address' | 'long' | 'mixed' | 'unlisted';
 export interface ToolCallView {
   id: string; runId: string; messageId: string; agent: ProviderId;
@@ -57,8 +57,8 @@ export interface ToolCallView {
   decidedBy?: 'owner' | 'rule'; decidedOn?: string; doneBeforeAt?: number;
   holdsTask?: boolean;                                         // a scheduled task leaves out the same change until the owner has looked
   askedAt: number; untilAt?: number; decidedAt?: number; endedAt?: number;
-  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[] };
-}                                                              // question: only while state = 'waiting'; addresses: with because = 'address'
+  question?: { args: [name: string, value: string][]; webInTurn: number; digest: string; challenges: { once: string; always: string } | null; addresses?: string[]; runs?: string[] };
+}                                                              // question: only while state = 'waiting'; addresses: with because = 'address'; runs: with because = 'mixed', those for the same question
 export interface ToolCallDetail extends ToolCallView { args: [string, string][]; result: string | null; resultChars: number | null }
 export type OwnerAct =
   | { do: 'use'; thread: string | null; connection: string }   // null: the next conversation this device starts

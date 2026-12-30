@@ -6847,13 +6847,14 @@ export class OrchestrationEngine {
 
   /** The way of this turn to the owner's connections, or null when there is nothing in them for it. */
   private async openTools(
-    turn: { threadId: string; runId: string; agentId: ProviderId; message: MessageRecord; mayChange?: boolean },
+    turn: { threadId: string; runId: string; agentId: ProviderId; message: MessageRecord; mayChange?: boolean; userInitiated?: boolean },
     connections: readonly string[],
     extras: RunExtras | undefined,
     onActivity: (activity: ToolActivity) => void,
   ): Promise<TurnGateway | null> {
     const { threadId, runId, agentId: agent, message } = turn;
-    const unattended = extras?.unattended === true;
+    // Whoever asks for an answer of a scheduled task again is there, and what it may do alone is not for them.
+    const unattended = extras?.unattended === true && !turn.userInitiated;
     try {
       const gateway = await this.connections.open({
         threadId,

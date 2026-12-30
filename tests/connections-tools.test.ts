@@ -215,6 +215,14 @@ describe('a tool as the app keeps it', () => {
     ]);
   });
 
+  it('shows what a service offers now, however often it offered others before', () => {
+    let known = approve(compareTools([], live(raw()), 'notes'));
+    const ofHour = (hour: number) => Array.from({ length: 60 }, (_, i) => raw({ name: `tool ${hour} ${i}` }));
+    for (let hour = 1; hour <= 20; hour += 1) known = compareTools(known, live(raw(), ...ofHour(hour)), 'notes');
+    expect(known.map(({ name }) => name)).toEqual(['search', ...ofHour(20).map(({ name }) => name)]);
+    expect(compareTools(known, live(), 'notes')).toMatchObject([{ name: 'search', news: 'gone' }]);
+  });
+
   it('gets a name of its own beside those that are known', () => {
     const known = compareTools([], live(raw({ name: 'get-page' })), 'notes');
     const after = compareTools(known, live(raw({ name: 'get_page' }), raw({ name: 'get-page' })), 'notes');

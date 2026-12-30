@@ -9,7 +9,7 @@ import { DbClient } from '../src/server/db/client.js';
 import {
   boxParams, boxProblem, CONNECTION_PROFILE_PATH, DISK_FULL, NO_SANDBOX, NODE_IS_GONE, startInBox, started, whatIsOpen, type ProgramBox,
 } from '../src/server/sandbox/connection.js';
-import { SECRET_PATH_PATTERNS } from '../src/server/sandbox/secret-files.js';
+import { SECRET_PATH_PATTERNS_ANY_CASE } from '../src/server/sandbox/secret-files.js';
 import { isAllowed, readProfile, type Expr, type Params, type Subject } from './seatbelt-rules.js';
 
 const PROFILE = readProfile(CONNECTION_PROFILE_PATH);
@@ -106,11 +106,11 @@ describe('the folder that the owner chose for a program', () => {
   });
 
   it('keeps files with passwords or keys closed, with the list of secret-files.ts', () => {
-    const secrets = ['.env', 'api/.env.local', 'server.pem', '.ssh/id_rsa', '.git/config', 'credentials.json', '.aws/credentials'];
+    const secrets = ['.env', 'api/.env.local', 'server.pem', '.ssh/id_rsa', '.git/config', 'credentials.json', '.aws/credentials', 'Passwords.csv', '.ENV', '.SSH/known_hosts'];
     expect(readable(secrets.map((name) => `${HOUSE}/${name}`), params)).toEqual([]);
     const rule = PROFILE.find((r) => Array.isArray(r) && r[0] === 'deny' && r[1] === 'file-read-data' && Array.isArray(r[3])) as Expr[];
     const any = ((rule[3] as Expr[])[2] as Expr[]).slice(1) as ['regex', { regex: string }][];
-    expect(any.map(([, value]) => value.regex)).toEqual([...SECRET_PATH_PATTERNS]);
+    expect(any.map(([, value]) => value.regex)).toEqual([...SECRET_PATH_PATTERNS_ANY_CASE]);
   });
 
   it("never opens AI-Collab's own data, also when the folder holds it", () => {
