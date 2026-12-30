@@ -33,7 +33,7 @@ Connections
 - **Library → Connections** on the phone shows everything and can only take away.
 - **A scheduled task** can use the tools that run without asking. Before you switch it on, the app says what it may look up and do, and you say yes to that. Everything else is left out, and the result says so. It can make the same change again each time it comes.
 - `npm run doctor` has a line for each connection. `TOOL_YES_TIMEOUT_MS` says how long an agent waits for a yes (10 minutes).
-- Needs Claude Code 2.1.120, Codex 0.180.0, Grok 1.0.116, or Antigravity 1.6.5, or newer. Paid APIs cannot use connections.
+- Needs Claude Code 2.1.120, Codex 0.180.0, Grok 1.0.116, or Antigravity 1.5.30, or newer. Paid APIs cannot use connections.
 
 The library
 - **22 ready-made things:** 8 roles, 5 skills, 3 workflows, and 6 scheduled tasks. Each shows an example of what you give and what you get, who does it, and what it needs.
