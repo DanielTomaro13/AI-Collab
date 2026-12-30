@@ -149,7 +149,7 @@ export class StartGate {
     const agents = this.onPlan(task);
     // What the owner has agreed to is about the folder of the task, and not about another one.
     const workspaceId = thread.workspaceId === task.projectId ? task.projectId : null;
-    const where = { webAccess: thread.webAccess, workspaceId, changeFiles: false };
+    const where = { ...thread, workspaceId, changeFiles: false };
     return snapshotRunAccess({ repo, adapters, config, thread: where, agents, ceiling }).agents;
   }
 

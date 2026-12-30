@@ -11,15 +11,17 @@ export const MAX_WISHES = 10;
 const MAX_FILES = 50;
 export const MAX_USEFUL_MINUTES = 31 * 24 * 60;
 
-/** Marks that nobody sees, and those that turn the text after them around, also the words of the app. */
-const HIDDEN_MARKS = /[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/gu;
+/** Marks that nobody sees. */
+const HIDDEN_MARKS = /[\p{Cc}\p{Cs}]/gu;
+/** Marks that turn the text after them around, also the words of the app. */
+const TURNING_MARKS = /[\u202a-\u202e\u2066-\u2069]/g;
 const ANYTHING_TO_SEE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
 /** One line: a line break in a name or a question would only break the screens. */
 export const line = (max: number) =>
   z
     .string()
-    .transform((text) => text.replace(HIDDEN_MARKS, ' ').replace(/\s+/g, ' ').trim())
+    .transform((text) => text.replace(TURNING_MARKS, '').replace(HIDDEN_MARKS, ' ').replace(/\s+/g, ' ').trim())
     .transform((text) => (ANYTHING_TO_SEE.test(text) ? text : ''))
     .pipe(z.string().max(max));
 
