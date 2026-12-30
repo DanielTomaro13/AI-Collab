@@ -493,7 +493,7 @@
 
 .connection-tool > select {
   margin-top: 2px;
-  background: var(--bg-surface);
+  background-color: var(--bg-surface);
 }
 
 .saying-yes {
