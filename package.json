@@ -1,7 +1,26 @@
 {
   "name": "ai-collab",
   "version": "0.1.0",
-  "description": "Local multi-agent CLI orchestration harness with a private mobile PWA for Antigravity, Claude, Grok, and ChatGPT.",
+  "description": "Claude, Antigravity, Grok, ChatGPT, and AIs that you link work together on your own Mac, with a private app for your phone.",
+  "keywords": [
+    "ai",
+    "agents",
+    "multi-agent",
+    "claude",
+    "gemini",
+    "antigravity",
+    "grok",
+    "chatgpt",
+    "ollama",
+    "lm-studio",
+    "deepseek",
+    "qwen",
+    "mcp",
+    "self-hosted",
+    "pwa",
+    "macos",
+    "tailscale"
+  ],
   "type": "module",
   "license": "MIT",
   "engines": {

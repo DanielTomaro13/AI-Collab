@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **New as well: connections**
 - **What it is:** your agents can look things up in services that you use, such as Notion, Linear, or GitHub, and change something there after you said yes. Skills and plugins from other projects can go into your library.
-- **Nothing is connected** after the update, and your conversations work as before. `npm run connections` on the Mac is the only way to connect something.
+- **Nothing is connected** after the update, and your conversations work as before. The only thing you notice is a second tab, **Connections**, in the library. `npm run connections` on the Mac is the only way to connect something.
 - **Good to know:** no service was tried with a real account yet. Figma, Vercel, and Canva do not let AI-Collab in, and Google and Slack want you to have a developer account. See [connections](README.md#connections).
 
 **New as well: other AIs**
