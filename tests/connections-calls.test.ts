@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ServiceError, type CallRow, type ConnectionRecord, type JsonObject, type RawTool } from '../src/server/connections/types.js';
+import { MAX_ACTIVITY_PER_MESSAGE } from '../src/shared/access.js';
 import { TOOL_LIMITS, type AskedBecause, type CallReason, type ToolRule } from '../src/shared/connections.js';
 import { callsIn, type CallsWorld } from './calls-harness.js';
 import { connect, CREATE, openWorld, SEARCH, type ConnectionsWorld } from './connections-harness.js';
@@ -65,6 +66,9 @@ describe('a step that may run without asking', () => {
     expect(t.service.opened).toBe(0);
   });
 });
+
+const FOLDER = { agents: { claude: { web: true, files: true, changes: false } } };
+const SEARCHES = Array.from({ length: MAX_ACTIVITY_PER_MESSAGE }, (_, i) => ({ kind: 'web_search', detail: `${i}`, outcome: 'used' }));
 
 describe('when the owner is asked', () => {
   /** The step goes out only after the yes, and says why it waited. */
@@ -163,7 +167,9 @@ describe('when the owner is asked', () => {
     ['the texts of the folder', { access: { agents: { claude: { web: false, files: false, changes: false, text: true } } } }, true],
     ['a file that was read', { activity: [{ kind: 'read_file', outcome: 'used' }] }, true],
     ['a file that stayed closed', { activity: [{ kind: 'read_file', outcome: 'refused' }] }, false],
-    ['a search on the web', { access: { agents: { claude: { web: true, files: true, changes: false } } }, activity: [{ kind: 'web_search', outcome: 'used' }] }, false],
+    ['more than is on record, with a folder', { access: FOLDER, activity: SEARCHES }, true],
+    ['more than is on record, without a folder', { activity: SEARCHES }, false],
+    ['a search on the web', { access: FOLDER, activity: [{ kind: 'web_search', outcome: 'used' }] }, false],
   ])('mixed: after %s', async (_what, before, isAsked) => {
     startedWith('Hello', before);
     use(FREE);
