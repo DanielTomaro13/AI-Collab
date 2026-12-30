@@ -64,7 +64,9 @@ export interface SignIns {
 /** Where a connection over the web goes, and whether that is in the home of the owner. */
 export function webAddress(connection: ConnectionRecord, keys: ConnectionKeys): { url: string; home?: string } {
   if (!('url' in connection.target)) throw new ServiceError('refused', 'This connection has no address.');
-  const { url, atHome } = connection.target;
+  const { url, atHome, restInKeys } = connection.target;
+  // As after a backup was restored. Nothing goes to an address of which a part is missing.
+  if (restInKeys && !keys.url) throw new ServiceError('sign_in', 'The key of this connection is not on this Mac any more.');
   return { url: keys.url ?? url, ...(atHome ? { home: new URL(url).origin } : {}) };
 }
 

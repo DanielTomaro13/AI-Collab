@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { splitAddress } from '../src/server/connections/address.js';
 import { openServiceWith } from '../src/server/connections/client.js';
 import { keysOf } from '../src/server/connections/keys.js';
 import type { ConnectionRecord, ServiceClient } from '../src/server/connections/types.js';
@@ -294,6 +295,13 @@ describe('a service with a key', () => {
     await second.call('fetch', { id: '8' }, once);
     await second.close();
     expect(service.calls.map((c) => c.key)).toEqual([STAND_IN_KEY, STAND_IN_KEY]);
+  });
+
+  it('is what the owner has to bring again when the rest of the address went with the key file', async () => {
+    service = await startStandInService({ access: 'key' });
+    const { target } = splitAddress(`${service.url}?key=${STAND_IN_KEY}`);
+    const restored: ConnectionRecord = { ...connection(service.origin), target: { ...target, atHome: true } };
+    await expect(openServiceWith({ dataDir, port: 1 }, { limits: LIMITS })(restored, never)).rejects.toMatchObject({ kind: 'sign_in' });
   });
 
   it('does not get it passed on when it repeats the key in its tools, its answers or its errors', async () => {

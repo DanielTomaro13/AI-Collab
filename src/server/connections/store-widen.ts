@@ -4,11 +4,11 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
-import { addressToShow } from './address.js';
+import { splitAddress } from './address.js';
 import { keysOf } from './keys.js';
 import { removeProgram } from './program.js';
 import { ConnectionStore, toolKey } from './store.js';
-import { freeSlug } from './tools.js';
+import { freeSlug, oneLine } from './tools.js';
 import type { ConnectionRecord, ConnectionTool, NewConnection, ToolChange } from './types.js';
 
 /** `changed_meanwhile`: what the owner saw is not what is stored any more. Nothing was saved, and the page shows it again. */
@@ -30,7 +30,7 @@ export class Widen {
 
   /** Off and not finished until `turnOn`. `slug` is a wish: the next free one is taken. */
   add({ slug, name, service, kind, target, fromPlugin }: NewConnection): ConnectionRecord {
-    if ('url' in target && !addressToShow(target.url).isWhole) throw new Error('The full address belongs into the file with the keys.');
+    if ('url' in target && splitAddress(target.url).keys.url) throw new Error('The full address belongs into the file with the keys.');
     return this.db.transaction(() => {
       const others = this.store.list();
       if (others.length >= TOOL_LIMITS.connections) {
@@ -46,7 +46,7 @@ export class Widen {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         freeSlug(slug, others.map((other) => other.slug)),
-        name,
+        oneLine(name, TOOL_LIMITS.nameChars),
         service,
         kind,
         JSON.stringify(target),
@@ -91,13 +91,14 @@ export class Widen {
     return this.db.transaction(() => {
       const connection = this.store.get(id);
       const change = connection?.updatedAt === basedOn ? make(connection) : null;
-      if (!change) return 'changed_meanwhile';
+      if (!connection || !change) return 'changed_meanwhile';
       this.db.run(
         `UPDATE connections SET ${change.column} = ?, updated_at = ? WHERE id = ?`,
         JSON.stringify(change.value),
         this.later(basedOn),
         id,
       );
+      this.store.forgetAlways(id, connection.tools, this.store.get(id)!.tools);
       this.store.endWhatIsClosed(id);
       return 'saved';
     });
@@ -122,8 +123,7 @@ export class Widen {
   remove(id: string): void {
     this.db.transaction(() => {
       this.db.run('DELETE FROM connections WHERE id = ?', id);
-      const threads = this.db.all<{ id: string }>('SELECT id FROM threads WHERE connections_json IS NOT NULL');
-      for (const thread of threads) if (Object.hasOwn(this.store.onIn(thread.id), id)) this.store.switchOff(thread.id, id);
+      this.store.switchOffEverywhere(id);
       this.store.endWhatIsClosed(id);
     });
   }

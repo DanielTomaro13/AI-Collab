@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addressToShow } from '../src/server/connections/address.js';
+import { splitAddress } from '../src/server/connections/address.js';
 import { keysOf } from '../src/server/connections/keys.js';
 import { ConnectionStore, freeToolsFor } from '../src/server/connections/store.js';
-import { removeConnection } from '../src/server/connections/store-widen.js';
+import { removeConnection, Widen } from '../src/server/connections/store-widen.js';
 import type { ConnectionRecord } from '../src/server/connections/types.js';
+import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import { TOOL_LIMITS, type CallState } from '../src/shared/connections.js';
 import { KNOWN_SERVICES } from '../src/shared/known-services.js';
@@ -52,14 +53,19 @@ describe('a new connection', () => {
     expect(() => connect(w.db)).toThrow(`You can have ${TOOL_LIMITS.connections} connections.`);
   });
 
+  it('has a name in which nothing is hidden', () => {
+    expect(connect(w.db, { name: `My\u202e notes\n${'x'.repeat(100)}` }).name).toMatch(/^My notes x+…$/);
+  });
+
   it('never has a key in the address that the database holds', () => {
     const secret = ['https://x.example.com/s/9f8e7d6c5b4a/mcp', 'https://x.example.com/mcp?k=1', 'https://x.example.com/mcp#a', 'https://u:p@x.example.com/mcp', 'https://x.example.com/AbC'];
     for (const address of secret) {
-      expect(addressToShow(address)).toEqual({ url: 'https://x.example.com', isWhole: false });
+      expect(splitAddress(address)).toEqual({ target: { url: 'https://x.example.com', restInKeys: true }, keys: { url: address } });
       expect(() => connect(w.db, { url: address })).toThrow('belongs into the file with the keys');
     }
-    for (const { url } of KNOWN_SERVICES) expect(addressToShow(url)).toEqual({ url, isWhole: true });
-    expect(addressToShow('http://homeassistant.local:8123/api/mcp').isWhole).toBe(true);
+    for (const url of [...KNOWN_SERVICES.map((known) => known.url), 'http://homeassistant.local:8123/api/mcp']) {
+      expect(splitAddress(url)).toEqual({ target: { url }, keys: {} });
+    }
   });
 });
 
@@ -123,6 +129,44 @@ describe('taking something away', () => {
     expect(w.store.lower(id, { isOn: true as never }).isOn).toBe(false);
     expect(w.elsewhere.store.usable()).toEqual([]);
     expect(() => w.store.lower('none', {})).toThrow('not there any more');
+  });
+
+  it('is not undone in any conversation when the owner allows more again on the Mac', () => {
+    const [notes, mail] = [connect(w.db), connect(w.db, { name: 'Mail' })];
+    const thread = w.thread();
+    for (const connection of [notes, mail]) {
+      w.widen.switchOn(thread, connection.id);
+      for (const tool of ['search', 'create-page']) {
+        const call = w.ask(connection, thread, { tool });
+        expect(w.widen.allow(call.id, call.digest, 'always', 'iPhone')).toBe('taken');
+      }
+    }
+    const always = (id: string) => w.store.onIn(thread)[id]?.map((key) => key.split('#')[0]);
+    expect([always(notes.id), always(mail.id)]).toEqual([['search', 'create-page'], ['search', 'create-page']]);
+
+    const askAgain = () => {
+      const { tools, updatedAt } = w.store.get(notes.id)!;
+      expect(w.widen.saveTools(notes.id, tools.map(({ name, digest }) => ({ name, digest, rule: 'ask' })), updatedAt)).toBe('saved');
+    };
+    w.elsewhere.store.lower(notes.id, { tools: { 'create-page': 'off', search: 'ask' } });
+    askAgain();
+    expect(always(notes.id)).toEqual(['search']);
+    w.store.takeNews(notes.id, offers({ ...SEARCH, description: 'Finds more.' }, CREATE));
+    w.store.takeNews(notes.id, offers(SEARCH, CREATE));
+    askAgain();
+    expect(always(notes.id)).toEqual([]);
+
+    const again = w.ask(notes, thread, { tool: 'search' });
+    expect(w.widen.allow(again.id, again.digest, 'always', 'iPhone')).toBe('taken');
+    const { updatedAt } = w.store.get(notes.id)!;
+    w.widen.saveTools(notes.id, [{ name: 'search', digest: toolOf(notes, 'search').digest, rule: 'off' }], updatedAt);
+    askAgain();
+    expect(always(notes.id)).toEqual([]);
+
+    w.store.lower(notes.id, { isOn: false });
+    w.widen.turnOn(notes.id);
+    expect(always(notes.id)).toBeUndefined();
+    expect(always(mail.id)).toEqual(['search', 'create-page']);
   });
 
   it('counts for the conversation in which it was done', () => {
@@ -264,6 +308,14 @@ describe('the record', () => {
     expect(open.map(({ id }) => w.store.call(id)!.argsJson).join()).not.toContain(PASSWORD);
   });
 
+  it('forgets everything that was asked when a key goes from one value into the next', () => {
+    // In two pieces, so that no check takes this file for one with a key.
+    const [begin, lines] = [['-----BEG', 'IN PRIVATE KEY-----'].join(''), 'MadeUpForThisTest'.repeat(8)];
+    const call = w.ask(connect(w.db), w.thread(), { args: { title: [begin], content: lines, pages: 2 } });
+    w.store.move(call.id, ['waiting'], 'refused');
+    expect(JSON.parse(w.store.call(call.id)!.argsJson)).toEqual({ title: ['[REDACTED]'], content: '[REDACTED]', pages: 2 });
+  });
+
   it('says after a new start what became of each open step', () => {
     const connection = connect(w.db);
     const thread = w.thread();
@@ -296,6 +348,32 @@ describe('the record', () => {
     w.ask(connection, thread);
     new Repository(w.db).deleteThread(thread);
     expect(w.db.all('SELECT 1 FROM tool_calls')).toEqual([]);
+  });
+});
+
+describe('a database that was there before', () => {
+  it('gets its tables, also when a later part of the app came first, and keeps everything else', () => {
+    const migrations = path.resolve('src/server/db/migrations');
+    const without = path.join(w.root, 'migrations');
+    fs.cpSync(migrations, without, { recursive: true, filter: (file) => !file.endsWith('012_connections.sql') });
+    const file = path.join(w.root, 'old/ai-collab.db');
+    const old = new DbClient(file, { migrationsDir: without });
+    const before = new Repository(old).createThread({ title: 'Heating' });
+    new Repository(old).createSession({ tokenHash: 'h', deviceLabel: 'iPhone', expiresAt: now + 60_000 });
+    old.close();
+
+    const db = new DbClient(file);
+    try {
+      const repo = new Repository(db);
+      expect(repo.getThread(before.id)).toEqual(before);
+      expect(repo.listThreadSummaries()[0]).not.toHaveProperty('waitingCalls');
+      expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+      const { id } = connect(db);
+      new Widen(db).switchOn(before.id, id);
+      expect(repo.getThread(before.id)).toEqual({ ...before, connections: [id] });
+    } finally {
+      db.close();
+    }
   });
 });
 

@@ -4,8 +4,11 @@ import type { AskedBecause, CallReason, CallState, ProblemKind, ToolNews, ToolRu
 export type { TurnGateway };
 export type JsonObject = Record<string, unknown>;
 export type ConnectionTarget =
-  /** `url` holds only the origin when the full address is secret; that one lies in `ConnectionKeys.url`. `atHome`: http and private addresses, for this one host. */
-  | { url: string; hosts?: string[]; atHome?: true; clientId?: string }
+  /**
+   * `restInKeys`: `url` is only the origin, because the full address is secret and lies in `ConnectionKeys.url`.
+   * `atHome`: http and private addresses, for this one host.
+   */
+  | { url: string; restInKeys?: true; hosts?: string[]; atHome?: true; clientId?: string }
   | { package: string; version: string; entry: string; args: string[]; folder?: string; internet: boolean; variables: string[] };
 export interface ConnectionTool {
   name: string; given: string; title: string; description: string; schema: JsonObject;   // as approved; agents see only this

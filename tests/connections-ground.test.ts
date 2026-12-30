@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/server/config.js';
+import { splitAddress } from '../src/server/connections/address.js';
+import { openServiceWith } from '../src/server/connections/client.js';
+import { keysOf } from '../src/server/connections/keys.js';
 import { MAC_PAGE_PORT, OWN_PORTS } from '../src/server/connections/safe-fetch.js';
 import { ConnectionStore } from '../src/server/connections/store.js';
 import { Widen } from '../src/server/connections/store-widen.js';
@@ -10,6 +13,7 @@ import { checkProof } from '../src/server/security/owner-yes.js';
 import type { WaitingMessage } from '../src/shared/waiting.js';
 import { connect } from './connections-harness.js';
 import { bootEngine, closeAll } from './engine-harness.js';
+import { STAND_IN_KEY, startStandInService } from './stand-in-service.js';
 
 /** What the connections stand on, and that none of it shows by itself. */
 
@@ -112,6 +116,34 @@ describe('the app and its connections', () => {
       return waiting!.problem;
     }, 8_000);
     expect(problem).toBe('Notes cannot be used in this conversation any more.');
+  });
+
+  it('have their keys nowhere but in the files for keys', async () => {
+    const service = await startStandInService({ access: 'key', habit: 'tells-key' });
+    try {
+      const t = await bootEngine({ env: { LOG_LEVEL: 'debug' } });
+      const { db, config, logger } = t.server;
+      const { target, keys } = splitAddress(`${service.url}?key=${STAND_IN_KEY}`);
+      const { id } = new Widen(db).add({ slug: 'notes', name: 'Notes', service: null, kind: 'web', target: { ...target, atHome: true }, fromPlugin: null });
+      keysOf(config.dataDir).write(id, keys);
+      const store = new ConnectionStore(db);
+      const client = await openServiceWith(config)(store.get(id)!, new AbortController().signal);
+      store.takeNews(id, await client.listTools(new AbortController().signal));
+      const { text } = await client.call('fetch', { id: '7' }, { signal: new AbortController().signal, onSent() {} });
+      const problem = await client.call('none', {}, { signal: new AbortController().signal, onSent() {} }).catch((err: unknown) => err);
+      await client.close();
+      expect(service.calls[0]!.key).toBe(STAND_IN_KEY);
+      logger.error('A step', { connection: store.get(id), text, problem });
+
+      const answers = await Promise.all(['/api/threads', '/api/access', '/api/providers/health'].map((route) => t.api(route)));
+      expect(JSON.stringify([store.get(id), text, answers])).not.toContain(STAND_IN_KEY);
+      const files = fs.readdirSync(config.dataDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+      const withKey = files.map(({ parentPath, name }) => path.join(parentPath, name)).filter((file) => fs.readFileSync(file).includes(STAND_IN_KEY));
+      expect(files.map(({ name }) => name)).toEqual(expect.arrayContaining(['ai-collab.db', 'server.log']));
+      expect(withKey.map((file) => path.relative(config.dataDir, file))).toEqual([`connections/${id}.json`]);
+    } finally {
+      await service.close();
+    }
   });
 
   it('keeps the key of a device only for as long as it is signed in', async () => {

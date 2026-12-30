@@ -82,15 +82,16 @@ const toColumn = (value: string | number | boolean | null | undefined) => (typeo
 /** Without what looks like a password or a key. The digest still says what the values were. */
 function withoutSecrets(argsJson: string): string {
   const clean = (text: string): string => redactSecrets(text).redactedText;
-  const args: unknown = JSON.parse(argsJson, (_name, value: unknown) => (typeof value === 'string' ? clean(value) : value));
-  const json = JSON.stringify(args);
+  const withEachText = (change: (text: string) => string): string =>
+    JSON.stringify(JSON.parse(argsJson, (_name, value: unknown) => (typeof value === 'string' ? change(value) : value)));
   // Some secrets are known only by the name in front of them.
-  const cleaned = clean(json);
+  const cleaned = clean(withEachText(clean));
   try {
     JSON.parse(cleaned);
     return cleaned;
   } catch {
-    return json;
+    // One that begins in one value and ends in another cannot be cut out of the JSON.
+    return withEachText(() => '[REDACTED]');
   }
 }
 
@@ -167,6 +168,7 @@ export class ConnectionStore {
         agents: before.agents.filter((agent) => !body.withoutAgents?.includes(agent)),
         tools: before.tools.map(lowered),
       });
+      if (body.isOn === false) this.switchOffEverywhere(id);
       this.endWhatIsClosed(id);
       return this.get(id)!;
     });
@@ -180,6 +182,31 @@ export class ConnectionStore {
       this.db.run('UPDATE threads SET connections_json = ? WHERE id = ?', json, threadId);
       this.endWhatIsClosed(id);
     });
+  }
+
+  switchOffEverywhere(id: string): void {
+    this.db.transaction(() => {
+      for (const { threadId } of this.placesOf(id)) this.switchOff(threadId, id);
+    });
+  }
+
+  /** An "always" ends when its tool or the rule for it changes, and is not back when the owner allows more again. */
+  forgetAlways(id: string, before: readonly ConnectionTool[], now: readonly ConnectionTool[]): void {
+    const same = new Set(now.map((tool) => `${tool.rule} ${toolKey(tool)}`));
+    const over = before.filter((tool) => !same.has(`${tool.rule} ${toolKey(tool)}`)).map(toolKey);
+    if (over.length === 0) return;
+    for (const { threadId, on } of this.placesOf(id)) {
+      const left = { ...on, [id]: on[id]!.filter((key) => !over.includes(key)) };
+      this.db.run('UPDATE threads SET connections_json = ? WHERE id = ?', JSON.stringify(left), threadId);
+    }
+  }
+
+  /** The conversations in which it is on, each with everything that is on there. */
+  private placesOf(id: string): { threadId: string; on: Record<string, string[]> }[] {
+    return this.db
+      .all<{ threadId: string }>('SELECT id AS threadId FROM threads WHERE connections_json IS NOT NULL')
+      .map(({ threadId }) => ({ threadId, on: this.onIn(threadId) }))
+      .filter(({ on }) => Object.hasOwn(on, id));
   }
 
   /** What is not finished stays so until the owner has been through all the steps. */
@@ -214,6 +241,7 @@ export class ConnectionStore {
       Math.max(Date.now(), before.updatedAt + 1),
       before.id,
     );
+    this.forgetAlways(before.id, before.tools, next.tools);
   }
 
   // --- Steps ---
