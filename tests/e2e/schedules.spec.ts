@@ -147,6 +147,17 @@ test.describe('setting a task up', () => {
   });
 });
 
+test('says that what was chosen for a message does not come along into a task', async ({ page }) => {
+  await page.goto('/');
+  await openLibrary(page);
+  await library(page).getByRole('button', { name: /^Critic/ }).click();
+  await page.getByRole('textbox', { name: 'Message prompt' }).fill('A stall at the fair every week');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await page.getByRole('button', { name: 'More for this message' }).click();
+  await page.getByRole('button', { name: 'Do this regularly…' }).click();
+  await expect(sheet(page)).toContainText('“Critic” does not come along. Write here what counts each time.');
+});
+
 test.describe('a task that is set up', () => {
   test('is tried once, switched on, told what should be different, and deleted', async ({ page }) => {
     await setPermission(page, 'granted');

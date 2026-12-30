@@ -3273,7 +3273,7 @@ export function App() {
           workflows={extras.workflows}
           task={extras.task}
           onWorkflowAct={handleWorkflowAct}
-          onRepeat={(message, hasFiles) => setEditedSchedule({ question: message.content, hasFiles })}
+          onRepeat={(message, hasFiles, chosen) => setEditedSchedule({ question: message.content, hasFiles, chosen })}
           onDifferent={(said) => extras.task && setEditedWish({ task: extras.task, said })}
           onApplyPreset={(nextIntent, nextAgents) => {
             if (teamNow) changeChoices({ team: null });

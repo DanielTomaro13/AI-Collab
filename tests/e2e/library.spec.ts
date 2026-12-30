@@ -124,6 +124,7 @@ test('a skill is for one message unless it is kept', async ({ page }) => {
   await row(page, 'Read before you sign').locator('.option-card').click();
   expect((await send(page, 'The contract is below')).skills).toEqual(['read-before-you-sign']);
   await expect(chosen(page)).toBeHidden();
+  await expect(page.locator('.user-bubble-meta')).toHaveText(/^Read before you sign·Auto·/);
 
   await page.locator('button.mode-pill-btn').click();
   await modes(page).getByRole('button', { name: /^Library Roles, skills, workflows and scheduled tasks/ }).click();

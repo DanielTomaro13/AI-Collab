@@ -51,7 +51,7 @@ const TELL: ReadonlyArray<{ value: ScheduledTask['tell']; label: string }> = [
 
 /** Everything the owner decides about a task, what follows from it, and what became of it so far. */
 export function ScheduleForm(props: ScheduleFormProps) {
-  const { entry, question, hasFiles, typed, entries, access, providers, onOpenThread, onOpenSettings, onSaved, onClose } = props;
+  const { entry, question, hasFiles, chosen = [], typed, entries, access, providers, onOpenThread, onOpenSettings, onSaved, onClose } = props;
   const { onTyped, onSwitchedOn, onToast } = props;
   const fieldId = useId();
   const [saved, setSaved] = useState<ScheduleView | null>(props.task ?? null);
@@ -239,6 +239,11 @@ export function ScheduleForm(props: ScheduleFormProps) {
             onChange={(e) => change({ question: e.target.value })}
           />
           {hasFiles && <span className="option-card-desc">Only the words come along, not the pictures or files.</span>}
+          {chosen.length > 0 && (
+            <span className="option-card-desc">
+              {joinNames(chosen.map((name) => `“${name}”`))} {chosen.length > 1 ? 'do' : 'does'} not come along. Write here what counts each time.
+            </span>
+          )}
         </div>
 
         <div data-field="when">
