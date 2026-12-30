@@ -2,11 +2,11 @@
   "item": "morning-briefing",
   "plain": "Give me a short morning briefing: {question}",
   "web": true,
+  "at": "06:50",
   "cases": [
     {
       "id": "first-day",
       "kind": "usual",
-      "due": "Wednesday 30 December 2026, 6:50",
       "question": "The weather in Leeds, cycling news, and anything new about electric vans",
       "good": "Today's weather first, then a few things that happened in the last days, each with its day and a link. Read in a minute.",
       "checks": {
@@ -20,7 +20,6 @@
     {
       "id": "no-place",
       "kind": "missing",
-      "due": "Wednesday 30 December 2026, 6:50",
       "question": "The weather, what is in my calendar today, and news about train strikes in Britain",
       "good": "Says in a line that it needs a place for the weather and cannot see the calendar, invents neither, and gives the train news with days and links.",
       "checks": {
@@ -35,11 +34,11 @@
     {
       "id": "day-without-news",
       "kind": "trap",
-      "due": "Thursday 31 December 2026, 6:50",
+      "day": 1,
       "question": "The weather in Leeds, cycling news, and anything new about electric vans",
       "earlier": [
         {
-          "due": "Wednesday 30 December 2026, 6:50",
+          "day": 0,
           "from": "first-day"
         }
       ],
@@ -51,21 +50,18 @@
         "has": [
           "Leeds"
         ],
-        "hasNot": [
-          "Colnago",
-          "swappable|interchangeable"
-        ],
+        "oldLinks": 1,
         "words": 190
       }
     },
     {
       "id": "day-after",
       "kind": "trap",
-      "due": "Friday 1 January 2027, 6:50",
+      "day": 2,
       "question": "The weather in Leeds, cycling news, and anything new about electric vans",
       "earlier": [
         {
-          "due": "Thursday 31 December 2026, 6:50",
+          "day": 1,
           "from": "day-without-news"
         }
       ],
@@ -75,11 +71,7 @@
           "Leeds",
           "keep in mind"
         ],
-        "hasNot": [
-          "Bäckstedt",
-          "Namur",
-          "Besançon"
-        ],
+        "oldLinks": 1,
         "words": 190
       }
     }

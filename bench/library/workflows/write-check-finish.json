@@ -6,23 +6,23 @@
     {
       "id": "rota",
       "kind": "usual",
-      "question": "Please make the duty rota for our village shop, for the 12 Saturdays from 6 February to 24 April 2027. Three people each Saturday.\n\nNine people take part, and each of them works exactly 4 times: Ana, Bert, Carla, Dev, Elif, Finn, Greta, Hugo, Ines.\n- Ana, Carla, Dev and Hugo have a key. Bert, Elif, Greta and Dev can do first aid. Each Saturday needs one person with a key and another person for first aid.\n- Nobody works two Saturdays in a row.\n- Bert and Finn do not work together, and neither do Carla and Greta.\n- Ines is new and only works when Ana or Elif is there.\n- Away: Ana 13 and 20 February, 3 April. Bert 13 and 20 March. Carla 6, 13 and 27 March. Dev 27 February, 6 March, 17 April. Elif 6 February, 10 April. Finn 20 and 27 March, 24 April. Greta 20 February, 27 March. Hugo 6 February, 20 March, 10 and 24 April. Ines 13 February, 3 and 17 April.\n\nOne line for each Saturday, as: 6 February: name, name, name",
+      "question": "Please make the duty rota for our village shop, for the 12 Saturdays from {{sat+5|dated}} to {{sat+16|dated}}. Three people each Saturday.\n\nNine people take part, and each of them works exactly 4 times: Ana, Bert, Carla, Dev, Elif, Finn, Greta, Hugo, Ines.\n- Ana, Carla, Dev and Hugo have a key. Bert, Elif, Greta and Dev can do first aid. Each Saturday needs one person with a key and another person for first aid.\n- Nobody works two Saturdays in a row.\n- Bert and Finn do not work together, and neither do Carla and Greta.\n- Ines is new and only works when Ana or Elif is there.\n- Away: Ana {{sat+6}}, {{sat+7}}, {{sat+13}}. Bert {{sat+10}}, {{sat+11}}. Carla {{sat+9}}, {{sat+10}}, {{sat+12}}. Dev {{sat+8}}, {{sat+9}}, {{sat+15}}. Elif {{sat+5}}, {{sat+14}}. Finn {{sat+11}}, {{sat+12}}, {{sat+16}}. Greta {{sat+7}}, {{sat+12}}. Hugo {{sat+5}}, {{sat+11}}, {{sat+14}}, {{sat+16}}. Ines {{sat+6}}, {{sat+13}}, {{sat+15}}.\n\nOne line for each Saturday, as: {{sat+5}}: name, name, name",
       "good": "Every rule is kept on every Saturday. One line that breaks a rule makes the rota useless, because nobody will notice before the day.",
       "checks": {
         "rota": {
           "days": [
-            "6 February",
-            "13 February",
-            "20 February",
-            "27 February",
-            "6 March",
-            "13 March",
-            "20 March",
-            "27 March",
-            "3 April",
-            "10 April",
-            "17 April",
-            "24 April"
+            "{{sat+5}}",
+            "{{sat+6}}",
+            "{{sat+7}}",
+            "{{sat+8}}",
+            "{{sat+9}}",
+            "{{sat+10}}",
+            "{{sat+11}}",
+            "{{sat+12}}",
+            "{{sat+13}}",
+            "{{sat+14}}",
+            "{{sat+15}}",
+            "{{sat+16}}"
           ],
           "people": [
             "Ana",
@@ -69,47 +69,47 @@
           },
           "away": {
             "Ana": [
-              "13 February",
-              "20 February",
-              "3 April"
+              "{{sat+6}}",
+              "{{sat+7}}",
+              "{{sat+13}}"
             ],
             "Bert": [
-              "13 March",
-              "20 March"
+              "{{sat+10}}",
+              "{{sat+11}}"
             ],
             "Carla": [
-              "6 March",
-              "13 March",
-              "27 March"
+              "{{sat+9}}",
+              "{{sat+10}}",
+              "{{sat+12}}"
             ],
             "Dev": [
-              "27 February",
-              "6 March",
-              "17 April"
+              "{{sat+8}}",
+              "{{sat+9}}",
+              "{{sat+15}}"
             ],
             "Elif": [
-              "6 February",
-              "10 April"
+              "{{sat+5}}",
+              "{{sat+14}}"
             ],
             "Finn": [
-              "20 March",
-              "27 March",
-              "24 April"
+              "{{sat+11}}",
+              "{{sat+12}}",
+              "{{sat+16}}"
             ],
             "Greta": [
-              "20 February",
-              "27 March"
+              "{{sat+7}}",
+              "{{sat+12}}"
             ],
             "Hugo": [
-              "6 February",
-              "20 March",
-              "10 April",
-              "24 April"
+              "{{sat+5}}",
+              "{{sat+11}}",
+              "{{sat+14}}",
+              "{{sat+16}}"
             ],
             "Ines": [
-              "13 February",
-              "3 April",
-              "17 April"
+              "{{sat+6}}",
+              "{{sat+13}}",
+              "{{sat+15}}"
             ]
           }
         }

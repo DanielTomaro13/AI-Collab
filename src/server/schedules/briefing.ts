@@ -14,9 +14,10 @@ const FIRST_LINE_CHARS = 80;
 const SAID_MESSAGES = 10;
 const SAID_CHARS = 2_000;
 
-const ONLY_NEWS = 'If there is nothing to report by these rules, write only NOTHING NEW.';
-const SAID_TITLE = 'What the user wrote below your last result. It is a wish for the next results.';
-const OLDER_TITLE = 'The first lines of your older results, oldest first';
+export const FIRST_TIME = 'This is the first time, so there are no results of yours yet.';
+export const ONLY_NEWS = 'If there is nothing to report by these rules, write only NOTHING NEW.';
+export const SAID_TITLE = 'What the user wrote below your last result. It is a wish for the next results.';
+export const OLDER_TITLE = 'The first lines of your older results, oldest first';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = [
@@ -39,7 +40,7 @@ export function sayTime(at: number, zone: string): string {
 const dayOf = (at: number, zone: string): number => Math.floor(wallClock(at, zone) / DAY);
 
 /** "This is for Monday 4 January 2027, 6:50. It is 9:12 now." */
-function sayWhen(dueAt: number, now: number, zone: string): string {
+export function sayWhen(dueAt: number, now: number, zone: string): string {
   const today = dayOf(dueAt, zone) === dayOf(now, zone) ? '' : `${sayDay(now, zone)}, `;
   return `This is for ${sayDay(dueAt, zone)}, ${sayTime(dueAt, zone)}. It is ${today}${sayTime(now, zone)} now.`;
 }
@@ -90,7 +91,7 @@ function stepsOf({ task, wishes }: StoredTask, dueAt: number, now: number, hasRe
   const steps = task.steps ?? [{ title: task.title, agents: 1, who: 'any', reads: 'conversation', text: task.text }];
   const facts = [
     sayWhen(dueAt, now, task.zone),
-    task.remembers > 0 && !hasResults ? 'This is the first time, so there are no results of yours yet.' : '',
+    task.remembers > 0 && !hasResults ? FIRST_TIME : '',
     wishes.length > 0
       ? `The user has said since what should be different. Where it says something else than the text above, it counts:\n${wishes.map((wish) => `- ${wish}`).join('\n')}`
       : '',

@@ -1,3 +1,4 @@
+import type { AccessOverview } from '../src/shared/access.js';
 import type {
   MessageRecord,
   ProviderHealth,
@@ -9,12 +10,23 @@ import type {
   SteerTarget,
   ThreadRecord,
 } from '../src/shared/types.js';
+import type { WorkflowView } from '../src/shared/workflows.js';
 
 export interface ThreadDetail {
   thread: ThreadRecord;
   runs: RunRecord[];
   rounds: RunRoundRecord[];
   messages: MessageRecord[];
+  workflows?: WorkflowView[];
+}
+
+/** What is chosen for a conversation before its first message. */
+export interface ThreadChoices {
+  /** Id of a role in the library. */
+  role?: string;
+  /** Id of a project folder. */
+  workspaceId?: string;
+  webAccess?: boolean;
 }
 
 export interface StartRunBody {
@@ -23,6 +35,8 @@ export interface StartRunBody {
   routing: 'auto' | 'manual';
   mode?: RunMode;
   selectedAgents?: ProviderId[];
+  /** Ids of skills in the library, for this message only. */
+  skills?: string[];
 }
 
 export class ApiFailure extends Error {
@@ -69,8 +83,8 @@ export class BenchClient {
    * A title is always given, so the app never spends a model call on naming the thread. Nobody is
    * there to check a team's plan during a benchmark, so its runs never wait for that.
    */
-  async createThread(title: string): Promise<string> {
-    const body = { title, planCheck: 'never' };
+  async createThread(title: string, choices: ThreadChoices = {}): Promise<string> {
+    const body = { title, planCheck: 'never', ...choices };
     return (await this.call<{ thread: ThreadRecord }>('POST', '/api/threads', body)).thread.id;
   }
 
@@ -84,6 +98,22 @@ export class BenchClient {
 
   async stopRun(runId: string): Promise<void> {
     await this.call('POST', `/api/runs/${runId}/stop`, { reason: 'benchmark' });
+  }
+
+  /** `agents`: whoever is ready, the best first. */
+  async startWorkflow(
+    threadId: string,
+    body: { id: string; workflowId: string; question: string; agents: ProviderId[] },
+  ): Promise<void> {
+    await this.call('POST', `/api/threads/${threadId}/workflows`, body);
+  }
+
+  async stopWorkflow(id: string): Promise<void> {
+    await this.call('POST', `/api/workflows/${id}`, { do: 'stop' });
+  }
+
+  async access(): Promise<AccessOverview> {
+    return this.call('GET', '/api/access');
   }
 
   async interject(runId: string, content: string): Promise<SteerTarget> {

@@ -3,6 +3,7 @@
  * list of messages. Each role has one JSON file with the line that a person would type instead,
  * written before the first run, and a few cases with invented people and firms. The checks are
  * only what code can decide; which of two answers helps more is judged by reading.
+ * `{{+7}}` puts a date near the day of the run into a text (see `../dates.ts`).
  */
 export interface RoleChecks {
   /** The message whose answer is looked at, from 1. */
