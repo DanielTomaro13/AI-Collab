@@ -119,10 +119,10 @@ dialog.library-sheet[open] {
 .library-section h3,
 .library-section p,
 .library-honest,
-.about-part h3,
-.about-part p,
+.about-part > h3,
+.about-part > p,
 .about-line,
-.library-notice p,
+.library-notice > p,
 .library-state,
 .step-card h3,
 .step-way {

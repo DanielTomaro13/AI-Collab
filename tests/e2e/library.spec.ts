@@ -186,6 +186,19 @@ test('two lines are added to a role, and its example goes into the box', async (
   await expect(chosen(page)).toContainText('Editor');
 });
 
+test('what one gets is shown like an answer, with room between its paragraphs', async ({ page }) => {
+  await page.goto('/');
+  const about = await openAbout(page, 'Complaint with a deadline');
+  await about.getByRole('button', { name: 'Show all' }).click();
+  const gaps = await about.locator('.about-sample .markdown-body').evaluate((el) =>
+    [...el.querySelectorAll('p')].flatMap((p) =>
+      p.nextElementSibling ? [p.nextElementSibling.getBoundingClientRect().top - p.getBoundingClientRect().bottom] : [],
+    ),
+  );
+  expect(gaps.length).toBeGreaterThan(3);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(8);
+});
+
 test('ours can be changed in every word and put back', async ({ page }) => {
   await page.goto('/');
   const about = await openAbout(page, 'Sounding board');
