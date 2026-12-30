@@ -37,6 +37,7 @@ const SENTENCES: Record<LibraryCode, [facts: WordFacts, sentence: string]> = {
   conversation_gone: [{}, 'Paused, because you put its conversation away. Switch it on again for a new one.'],
   device_signed_out: [{}, 'Paused, because the device that switched it on was signed out.'],
   changed_elsewhere: [{}, 'This was changed on another device a moment ago. Here is the newer version.'],
+  nobody_ready: [{}, 'No agent is ready to answer.'],
   still_working: [{ title: 'Two readers' }, 'Two readers is still at work here.'],
   too_long: [{}, 'This text is too long. 4,000 characters are possible.'],
   too_long_together: [{ title: 'Editor' }, 'Editor and these skills are too long together. Take one off.'],

@@ -28,9 +28,11 @@ export interface LibraryItem {
   text: string;
   /** Skills only. */
   files?: { path: string; text: string }[];
-  /** Roles only: ids of skills that come along. */
+  /** Ids. A role brings these along. A workflow offers one of them when fewer than `minAgents` can answer. */
   skills?: string[];
   steps?: WorkflowStep[];
+  /** Workflows only, 1 to 4. Missing: one is enough. */
+  minAgents?: number;
   schedule?: {
     rule: TimeRule;
     usefulMinutes: number;

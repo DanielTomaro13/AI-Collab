@@ -108,6 +108,7 @@ const PROBLEMS = {
   changed_elsewhere: {
     say: () => 'This was changed on another device a moment ago. Here is the newer version.',
   },
+  nobody_ready: { say: () => 'No agent is ready to answer.', because: 'no agent was ready', short: 'no agent ready' },
   still_working: { say: ({ title = 'A workflow' }) => `${title} is still at work here.` },
   too_long: {
     say: ({ max = LIBRARY_LIMITS.own }) => `This text is too long. ${max.toLocaleString('en-US')} characters are possible.`,
