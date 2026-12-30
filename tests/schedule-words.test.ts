@@ -231,6 +231,7 @@ describe('setting a task up', () => {
     expect(ceilingOf({ ...task, web: false, projectId: 'shop' }, access)).toEqual({
       claude: { ...nothing, files: true }, grok: { ...nothing, files: true }, codex: nothing,
     });
+    expect(ceilingOf({ ...task, connections: ['notes'] }, access).grok).toEqual({ ...nothing, connections: ['notes'] });
   });
 
   it('knows who would cost money, and whether anybody may search', () => {

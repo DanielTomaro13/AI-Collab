@@ -68,6 +68,8 @@ export function ceilingOf(task: ScheduledTask, access: AccessOverview): RunCeili
         web: task.web && limit.web && supported.web,
         files: task.projectId !== null && limit.files && supported.files,
         changes: false,
+        // The Mac takes away what this agent may not use.
+        ...(task.connections ? { connections: task.connections } : {}),
       },
     ]),
   );
