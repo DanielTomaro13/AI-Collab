@@ -3,6 +3,7 @@ import { tokensOf } from '../src/server/linked/fit.js';
 import { titleFromQuestion } from '../src/server/orchestrator/thread-titles.js';
 import { readRunLinked } from '../src/shared/linked.js';
 import type { ProviderId, RunMode, RunRecord } from '../src/shared/types.js';
+import { bootChanges, change } from './changes-engine.js';
 import { bootEngine, closeAll, fenced, section, teamPlan, type Call } from './engine-harness.js';
 import { CLOUD, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
 import { bootWorkflows, planOf as planOfSteps, WRITE } from './workflow-harness.js';
@@ -82,6 +83,49 @@ describe('Work Together without anybody who may lead', () => {
       expect(asked(t)).toEqual([`direct ${study}`]);
       expect(run.status).toBe('completed');
     }
+  });
+});
+
+describe('changes to files in a team that nobody leads', () => {
+  /** Everybody wants to change the same line, and only those in `able` may. */
+  async function boot(able: ProviderId[]) {
+    const t = await bootChanges({ linked: [SHED, STUDY], onlyLinked: true });
+    for (const id of able) t.limit(id);
+    for (const id of [shed, study]) t.withoutTools(id);
+    t.h.script = ({ phase, agent, prompt, ...call }) => {
+      if (phase !== 'direct') return undefined;
+      // Their rules for changes stand behind the conversation. Whoever may only read has none for a change.
+      if (!/^@@\w{6} CHANGE /m.test(prompt)) return 'WORDS';
+      const rules = { ...call, phase, agent, prompt, system: prompt };
+      return `WORDS\n\n${change(rules, 'src/cart.js', 'export const cart = [];', `export const cart = ['${agent}'];`)}`;
+    };
+    const { id: threadId } = t.conversation();
+    const run = await t.start(threadId, 'collaborate', { selectedAgents: [shed, study] });
+    expect((await t.finish(run.id)).status).toBe('completed');
+    return { t, run, cart: () => t.service.textOf(threadId, 'src/cart.js') };
+  }
+
+  it('come from one of them only, also when an answer is had again', async () => {
+    const { t, run, cart } = await boot([shed, study]);
+    expect(t.notices(run.id)).toEqual([
+      'Nobody leads this team, so each one answers and Study joins the answers. Only Study changes files.',
+    ]);
+    expect(cart()).toContain(`['${study}']`);
+    expect(t.messages(run.id, 'subtask').find(({ agentId }) => agentId === study)).toMatchObject({ content: 'WORDS' });
+    for (const { prompt } of t.of('direct')) expect(prompt).toContain('CART_TEXT');
+
+    const ofShed = t.messages(run.id, 'subtask').find(({ agentId }) => agentId === shed)!;
+    expect((await t.retry(ofShed.id)).message?.status).toBe('completed');
+    const askedShed = t.of('direct', shed);
+    expect(askedShed).toHaveLength(2);
+    for (const { prompt } of askedShed) expect(prompt).not.toMatch(/@@\w{6} CHANGE/);
+    expect(cart()).toContain(`['${study}']`);
+  });
+
+  it('come from whoever may change them', async () => {
+    const { t, run, cart } = await boot([shed]);
+    expect(t.notices(run.id).join()).toContain('Only Shed changes files.');
+    expect(cart()).toContain(`['${shed}']`);
   });
 });
 

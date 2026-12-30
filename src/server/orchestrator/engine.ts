@@ -5081,7 +5081,12 @@ export class OrchestrationEngine {
       );
     }
     if (!isLed && plan.execution === 'team') {
-      this.publishNotice(handle, `Nobody leads this team, so each one answers and ${agentName(lead)} joins the answers.`);
+      const writer = this.filesChangedBy(handle, plan.subtasks)?.owner;
+      this.publishNotice(
+        handle,
+        `Nobody leads this team, so each one answers and ${agentName(lead)} joins the answers.` +
+          (writer ? ` Only ${agentName(writer)} changes files.` : ''),
+      );
     }
 
     const allowed = new Set(participants);
@@ -5316,7 +5321,7 @@ export class OrchestrationEngine {
         attachments: handle.attachments,
         signal: handle.abortController.signal,
         tracer: handle.tracer,
-        mayChange: true,
+        mayChange: this.mayWriteFiles(handle, work.items, item),
         part: plannedPart(work, item),
         onTools: (tools) => toolsOf.set(item.id, [...(toolsOf.get(item.id) ?? []), tools]),
       });
@@ -7103,6 +7108,28 @@ export class OrchestrationEngine {
     );
   }
 
+  /**
+   * Several whole answers at once would all change the same files in their own way, so only one of them may: that of
+   * whoever joins them, else the first that can.
+   */
+  private filesChangedBy<T extends Pick<WorkItemRecord, 'owner'>>(
+    run: Pick<ActiveRunHandle, 'runId' | 'copy'>,
+    items: readonly T[],
+  ): T | undefined {
+    const access = this.teamAccess(run, items.map(({ owner }) => owner));
+    const able = items.filter(({ owner }) => access[owner]?.changes);
+    const joins = this.repo.getRun(run.runId)?.moderatorAgent;
+    return able.find(({ owner }) => owner === joins) ?? able[0];
+  }
+
+  private mayWriteFiles(
+    run: Pick<ActiveRunHandle, 'runId' | 'copy'>,
+    items: readonly WorkItemRecord[],
+    item: WorkItemRecord,
+  ): boolean {
+    return !answersWhole(item) || this.filesChangedBy(run, items)?.id === item.id;
+  }
+
   /** What an agent may use that takes over in this run, under the owner's limits of now. */
   private accessIfChosen(runId: string, agent: ProviderId): RunAgentAccess {
     const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
@@ -7981,7 +8008,7 @@ export class OrchestrationEngine {
       }
       return {
         ...this.buildSubtaskTurn(notes, thread, team, item, agentId, inputs),
-        mayChange: true,
+        mayChange: this.mayWriteFiles(notes, team.items, item),
         part: planned ?? item,
         started: (message) => this.startSubtask(ref, item, message),
         finished: (outcome) => {
