@@ -406,7 +406,7 @@ test.describe('with a notebook that is connected on the Mac', () => {
     await send(page, createPage('Third offsite'));
     await press(page, 'Always in this conversation').click();
     // The question before this one keeps its place above it.
-    await expect(waiting(page)).toContainText('with any content and any recipient, without asking.');
+    await expect(waiting(page)).toContainText('You are still asked when that holds something like a password, a mail address that you did not name,');
     await press(page, 'Yes, always here').click();
     await expect.poll(created).toContain('Third offsite');
     await expect(press(page, 'Send prompt')).toBeAttached();

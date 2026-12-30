@@ -25,7 +25,7 @@ export interface SaveSchedule {
    * Asked before a task that uses connections is switched on or tried. Throws unless the owner said yes to exactly this.
    * What it returns switches them on in the conversation of the task.
    */
-  permit?(what: { ceiling: RunCeiling; projectId: string | null }): (threadId: string) => void;
+  permit?(what: { ceiling: RunCeiling; projectId: string | null; threadId: string | null }): (threadId: string) => void;
 }
 
 export interface DoNow {

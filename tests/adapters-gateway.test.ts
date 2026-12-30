@@ -222,6 +222,21 @@ ${prints(lines)}${after}`,
       expect(fs.readdirSync(config.paths.sandboxDir).filter((name) => name.startsWith('antigravity-'))).toEqual([path.basename(shared)]);
     });
 
+    it('are there again when it ended without a word and is asked once more, but not after a call', async () => {
+      const silent = [agyBegins(), { type: 'result', status: 'ok', result: '' }];
+      const call = { type: 'step_update', step: { tool_name: `${AGY_TOOL_PREFIX}notes_add`, state: 'done', output: 'RESULT' } };
+      const { turn, runs, config } = setupCli('antigravity', prints(silent), { version: '1.6.5' });
+      await turn({ gateway: gateway() });
+      expect(new Set(runs().map(({ cwd }) => cwd)).size).toBe(2);
+      expect(fs.readdirSync(config.paths.sandboxDir).filter((name) => name.startsWith('antigravity-'))).toEqual([]);
+      await turn({ gateway: gateway({ used: () => true }) });
+      expect(runs()).toHaveLength(3);
+      // A step that the owner refused did not go out, and they have seen it all the same.
+      const refused = setupCli('antigravity', prints([silent[0], call, silent[1]]), { version: '1.6.5' });
+      await refused.turn({ gateway: gateway() });
+      expect(refused.runs()).toHaveLength(1);
+    });
+
     it.each([['always-proceed'], ['']])('end the turn when agy says it works in the mode "%s"', async (mode) => {
       const events = await setup([agyBegins(mode), ...answers('antigravity').slice(1)]).turn({ gateway: gateway() });
       expect(only(events, 'error')).toMatchObject([{ code: ERROR_CODES.SANDBOX_ERROR, message: expect.stringContaining('connected services') }]);

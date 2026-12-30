@@ -1,6 +1,7 @@
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { RunCeiling } from '../../shared/access.js';
+import { sayNoRoom } from '../../shared/connection-words.js';
 import {
   TOOL_LIMITS, type AnswerResult, type ConnectionCode, type ConnectionsOverview, type OwnerAct, type OwnerProof, type TaskYes, type ToolRule,
 } from '../../shared/connections.js';
@@ -12,7 +13,7 @@ import { ConnectionStore, isOpen, toolKey } from '../connections/store.js';
 import { Widen } from '../connections/store-widen.js';
 import { oneLine } from '../connections/tools.js';
 import type { CallRow, ConnectionRecord, YesKey } from '../connections/types.js';
-import { factsOfCalls, isTooMany, mostTools, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
+import { factsOfCalls, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
 import type { AuthContext } from '../security/auth.js';
 import { challengeFor, checkProof, isUsableKey, originsOf, ProofSchema, Signed, takeDeviceCode } from '../security/owner-yes.js';
@@ -60,6 +61,8 @@ export interface TaskToAgree {
   id: string;
   ceiling: RunCeiling;
   projectId: string | null;
+  /** Its conversation, unless a new one begins. */
+  threadId: string | null;
 }
 
 /** What the rest of the routes needs from those of the connections. */
@@ -70,7 +73,8 @@ export interface ConnectionDoor {
    */
   forNewThread(ids: readonly string[], auth: AuthContext): (threadId: string) => void;
   /**
-   * For a scheduled task that uses connections. Throws `NeedsYes` unless the owner said yes to exactly this.
+   * For a scheduled task that uses connections. Throws `NeedsYes` unless the owner said yes to exactly this. What cannot
+   * be is refused before that, so that nobody says yes in vain.
    * What it returns switches the connections on in the conversation of the task.
    */
   forTask(task: TaskToAgree, proof: OwnerProof | undefined, auth: AuthContext): (threadId: string) => void;
@@ -192,10 +196,9 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
   });
 
   /** Beside those that are on there already. An agent cannot take in more of them. */
-  function checkRoom(id: string, isOn: (id: string) => boolean): void {
-    const tools = mostTools(store.list().filter((connection) => connection.id === id || isOn(connection.id)), isOpen);
-    if (!isTooMany(tools)) return;
-    throw problem(409, `That would be ${tools} tools, ${TOOL_LIMITS.toolsInTurn} is the most. Switch some off on your Mac.`, { problem: 'too_many_tools' });
+  function checkRoom(ids: ReadonlySet<string>, isOn: (id: string) => boolean): void {
+    const why = sayNoRoom(store.list().filter(({ id }) => ids.has(id) || isOn(id)));
+    if (why) throw problem(409, why, { problem: 'too_many_tools' });
   }
 
   app.post('/api/connections/use', authed, async (c) => {
@@ -206,7 +209,7 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     if (thread !== null) threadOf(thread);
     if (!store.usable().some(({ id }) => id === connection)) throw notThere('connection');
     const isOnHere = thread === null ? null : store.onIn(thread);
-    checkRoom(connection, (id) => (isOnHere ? Object.hasOwn(isOnHere, id) : permissions.has(auth.sessionId, id)));
+    checkRoom(new Set([connection]), (id) => (isOnHere ? Object.hasOwn(isOnHere, id) : permissions.has(auth.sessionId, id)));
     const proved = prove(auth, { do: 'use', thread, connection }, proof);
     if (proved !== 'ok') return answer(proved);
     if (thread === null) permissions.add(auth.sessionId!, connection);
@@ -315,15 +318,14 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
 
   return {
     forTask(task, proof, auth) {
+      const ids = new Set(Object.values(task.ceiling).flatMap(({ connections = [] }) => connections));
+      const isOnThere = task.threadId === null ? {} : store.onIn(task.threadId);
+      checkRoom(ids, (id) => Object.hasOwn(isOnThere, id));
       const act: OwnerAct = { do: 'schedule_on', task: task.id, digest: ceilingDigest(task.ceiling, task.projectId) };
       const proved = !keyOf(auth) ? 'no_key' : proof ? prove(auth, act, proof) : 'none';
       if (proved !== 'ok') throw new NeedsYes(YES_MISSING[proved], { challenge: challengeOf(auth, act), ...describeTask(task) });
-      const ids = new Set(Object.values(task.ceiling).flatMap(({ connections = [] }) => connections));
       return (threadId) => {
-        for (const id of ids) {
-          checkRoom(id, (other) => Object.hasOwn(store.onIn(threadId), other));
-          widen.switchOn(threadId, id);
-        }
+        for (const id of ids) widen.switchOn(threadId, id);
         tellThread(threadId);
       };
     },

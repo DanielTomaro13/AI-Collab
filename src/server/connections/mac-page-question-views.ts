@@ -1,4 +1,5 @@
 import { html } from 'hono/html';
+import { sayAlways } from '../../shared/connection-words.js';
 import { mayHaveAnswered, TOOL_LIMITS, type ToolCallView } from '../../shared/connections.js';
 import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wording.js';
 import { AGAIN, agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
@@ -115,7 +116,7 @@ export function alwaysSheet(base: string, { call, where }: Question): Sheet {
   return {
     title: 'Always in this conversation?',
     body: html`${back(base, `/questions/${call.id}`, 'The question')}
-<div class="head"><h1>Always in this conversation?</h1><p>${nameOf(call)} and the others may then use ${call.title} in “${where}” ${call.looks ? 'without asking.' : 'with any content and any recipient, without asking.'}</p></div>
+<div class="head"><h1>Always in this conversation?</h1><p>${sayAlways(nameOf(call), { title: call.title, connection: call.connectionName, looks: call.looks }, `“${where}”`)}</p></div>
 <div class="btns wide">${act(at, 'Yes, always here', call.looks ? 'main' : 'danger-ink', { answer: 'always', digest: call.digest, sure: 'yes' })}${act(at, 'Only this once', call.looks ? '' : 'main', { answer: 'once', digest: call.digest })}</div>`,
   };
 }

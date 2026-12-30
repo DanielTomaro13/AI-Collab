@@ -42,6 +42,11 @@ async function boot() {
     put,
     view,
     time,
+    /** Its 30 days are over, and the app looks what is due. */
+    signOut({ sessionId }: Phone): void {
+      t.server.db.run('UPDATE sessions SET expires_at = ? WHERE id = ?', time.now, sessionId);
+      for (const tick of [...time.ticks]) tick();
+    },
     /** What the screen sends: the task, and what each agent may use for it. */
     save: (connections: string[], over: Partial<ScheduledTask> = {}, rest: object = {}) => ({
       task: { ...LESSON, ...AT_SEVEN, connections, ...over },
@@ -150,6 +155,34 @@ describe('switching on a task that uses a connection', () => {
       expect(await w.put('my-task-1', w.save([id]))).toMatchObject({ status: 422, body: { error: { message: expect.stringContaining('You choose them on your Mac.') } } });
     }
     expect((await w.put('my-task-1', w.save(['not-there']))).status).toBe(422);
+  });
+
+  it('is refused before the yes when that would be too many tools, also with others that are on in its conversation', async () => {
+    const w = await boot();
+    const many = (name: string, count: number, rule: ToolRule = 'ask') => {
+      const tools = Array.from({ length: count }, (_, i) => ({ ...RAW[0]!, name: `${name}_${i}` }));
+      return t.connect({ name, tools, rules: Object.fromEntries(tools.map((tool, i) => [tool.name, i === 0 ? 'free' : rule])) });
+    };
+    const refused = (tools: number) => ({
+      status: 409, body: { error: { problem: 'too_many_tools', message: `That would be ${tools} tools, 60 is the most. Switch some off on your Mac.` } },
+    });
+    const [one, two, few, later] = [many('one', 40), many('two', 32), many('few', 15), many('later', 30, 'off')];
+    // Also those count that the task does not get, because they stay on in its conversation.
+    const both = await w.put('my-task-1', w.save([one.id, two.id]));
+    expect(both).toMatchObject(refused(72));
+    expect(both.body.needsYes).toBeUndefined();
+    expect(await w.view()).toBeUndefined();
+
+    const { status, body } = await w.switchOn(w.save([one.id, later.id]));
+    expect(status).toBe(200);
+    t.widen.switchOn(body.task.threadId!, few.id);
+    const next = (connections: string[], over: Partial<ScheduledTask> = {}) => ({ ...w.save(connections, over), basedOn: body.task.updatedAt });
+    const more = many('more', 5);
+    expect(await w.put('my-task-1', next([one.id, later.id, more.id]))).toMatchObject(refused(61));
+    // What was agreed to stays, whatever the owner lets the connection do since.
+    const { tools, updatedAt } = t.store.get(later.id)!;
+    t.widen.saveTools(later.id, tools.map(({ name, digest, rule }) => ({ name, digest, rule: rule === 'off' ? 'ask' : rule })), updatedAt);
+    expect((await w.put('my-task-1', next([one.id, later.id], { title: 'Learn more' }))).status).toBe(200);
   });
 
   it('works for one that needs a service only with a connection to it', async () => {
@@ -268,6 +301,20 @@ describe('what a task reads can end up in its connection', () => {
     const less = await w.view();
     expect((await w.put('my-task-1', withFolder(shop, { basedOn: less.updatedAt, proof }))).status).toBe(403);
     expect((await w.switchOn(withFolder(garden, { basedOn: less.updatedAt }))).status).toBe(200);
+  });
+
+  it.each([['with a connection', true], ['without one', false]])('and the answer does not say again what the sheet has said, %s', async (_which, isConnected) => {
+    const w = await boot();
+    const { id } = t.connect({ rules: FREE_LOOK });
+    const notices = (runId: string) => t.events(runId, 'run.notice').map(({ payload }) => (payload as { message: string }).message);
+    await w.switchOn(w.save(isConnected ? [id] : [], { projectId: folder('Corner shop'), web: true }));
+    const { history, threadId } = await w.runs('ready');
+    expect(t.calls[0]!.req.access).toMatchObject({ web: true, projectDir: expect.stringContaining('Corner shop') });
+    expect(notices(history[0]!.runId!)).toEqual([]);
+    // What the owner asks there themselves is told as anywhere else.
+    const own = await t.start(threadId!, 'parallel', { selectedAgents: ['claude'], content: 'And today?' });
+    await t.finish(own.id);
+    expect(notices(own.id)).toEqual([expect.stringMatching(/^This run can use .* could end up in /)]);
   });
 
   it('and what was signed for runs also after something came from there', async () => {
@@ -453,6 +500,50 @@ describe('a task that runs while nobody is there', () => {
     expect((await doNow('tap-number-3')).status).toBe(200);
     await t.waitFor(() => t.service.calls.length === 1, 'the search');
     expect(t.service.calls).toMatchObject([{ args: { query: 'garden' } }]);
+  });
+
+  it('belongs to the device of the yes, whatever another one changes, and pauses with it', async () => {
+    const w = await taskThat('Look');
+    const phone = await new Phone(t, 'Another').setUp();
+    const view = async () => (await phone.ask<{ tasks: ScheduleView[] }>('/api/schedules')).body.tasks[0]!;
+    const save = async (body: object) => phone.ask<Saved>('/api/schedules/my-task-1', 'PUT', { ...body, basedOn: (await view()).updatedAt });
+    expect((await save(w.save([w.id], { question: 'Look twice', rule: { every: 'day', at: '09:00' } }))).status).toBe(200);
+    await phone.ask('/api/schedules/my-task-1/wishes', 'POST', { add: 'Shorter' });
+    expect(await view()).toMatchObject({ state: 'on', onDevice: 'My phone', wishes: ['Shorter'], task: { question: 'Look twice', rule: { at: '09:00' } } });
+
+    // A yes of its own takes it over.
+    const more = w.save([w.id, t.connect({ name: 'Second', rules: FREE_LOOK }).id].sort());
+    const { needsYes } = (await save(more)).body;
+    const proof = phone.device.says(needsYes!.challenge!);
+    expect(await save({ ...more, proof })).toMatchObject({ status: 200, body: { task: { state: 'on', onDevice: 'Another' } } });
+    w.signOut(w.phone);
+    expect(await view()).toMatchObject({ state: 'on' });
+    w.signOut(phone);
+    expect(t.server.schedules.overview().tasks[0]).toMatchObject({ state: 'paused', why: 'device_signed_out', about: { need: 'connection' } });
+  });
+
+  it('pauses with the device of the yes also where another one has changed it last', async () => {
+    const w = await taskThat('Look');
+    const phone = new Phone(t, 'Another');
+    const { updatedAt } = await w.view();
+    const words = { ...w.save([w.id], { question: 'Look twice' }), basedOn: updatedAt };
+    expect((await phone.ask<Saved>('/api/schedules/my-task-1', 'PUT', words)).body.task).toMatchObject({ state: 'on' });
+    w.signOut(w.phone);
+    const { tasks } = (await phone.ask<{ tasks: ScheduleView[] }>('/api/schedules')).body;
+    expect(tasks[0]).toMatchObject({ state: 'paused', why: 'device_signed_out', about: { need: 'connection' } });
+  });
+
+  it('is nobody’s before there is a yes, and goes with the last device without a connection', async () => {
+    const w = await boot();
+    const { id } = t.connect({ rules: FREE_LOOK });
+    const save = async (connections: string[]) =>
+      (await w.put('my-task-1', { ...w.save(connections), on: false, basedOn: (await w.view())?.updatedAt })).body.task;
+    expect(await save([])).toMatchObject({ onDevice: 'My phone' });
+    expect(await save([id])).toMatchObject({ state: 'off', onDevice: null });
+    expect(await w.phone.ask('/api/schedules/my-task-1/now', 'POST', { id: 'tap-number-1' })).toMatchObject({
+      status: 422, body: { error: { message: expect.stringContaining('it waits for a new yes from you.') } },
+    });
+    expect(await save([])).toMatchObject({ onDevice: 'My phone' });
   });
 
   it('needs a new yes for a try after another device has changed its words, once its device was signed out', async () => {
