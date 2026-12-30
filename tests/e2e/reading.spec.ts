@@ -121,6 +121,16 @@ test('copying or sharing a final answer hands over the finished work', async ({ 
   await expect.poll(handed).toBe('The finished poster.');
 });
 
+test('what the agents agree on is readable below any code in the final answer', async ({ page }) => {
+  const conversation = council('completed');
+  conversation.messages.at(-1)!.content =
+    '```markdown\n# Tool\n```sh\nnpm i\n```\nThat is all.\n```\n\n## Agreement and open points\n\n**Grok** changed its mind.';
+  await openFake(page, conversation);
+  const card = page.locator('.synthesis-card');
+  await expect(card.getByRole('heading', { name: 'Agreement and open points' })).toBeVisible();
+  await expect(card.locator('strong')).toHaveText('Grok');
+});
+
 test('a run that stops and needs the owner is shown without scrolling', async ({ page }) => {
   await openFake(
     page,

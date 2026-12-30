@@ -1,7 +1,7 @@
 import type { MessageRecord, ProviderHealth, ProviderId } from '../../shared/types.js';
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import type { Citation } from '../../shared/access.js';
-import { splitFinalAnswer } from '../../shared/final-answer.js';
+import { AGREEMENT_HEADING, splitFinalAnswer } from '../../shared/final-answer.js';
 import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
@@ -63,6 +63,7 @@ export function MessageCard({
   const agentMeta = message.agentId ? AGENT_META[message.agentId] : null;
   const critique = message.kind === 'critique' ? parseCritiqueVerdict(message.parsedVerdictJson) : null;
   const text = visibleText(message);
+  const { work, agreement } = isSynthesis ? splitFinalAnswer(text) : { work: text, agreement: '' };
   const activityNow = message.status === 'streaming' ? describeLatestActivity(message) : null;
   const transportTag = getTransportLabel(message.transportMode);
   const latencyStr = formatDurationMs(message.latencyMs);
@@ -79,8 +80,7 @@ export function MessageCard({
 
   const handleCopy = () => {
     // Whoever copies a final answer wants the work, without the remarks about the agents.
-    const copied = (isSynthesis && splitFinalAnswer(text).work) || text;
-    void navigator.clipboard?.writeText(copied).then(() => onToast('Copied'));
+    void navigator.clipboard?.writeText(work || text).then(() => onToast('Copied'));
   };
 
   const cardClasses = [
@@ -196,7 +196,15 @@ export function MessageCard({
       )}
 
       <div className="message-card-body">
-        {text && <MarkdownView content={text} onExpand={onExpand} onToast={onToast} />}
+        {work && <MarkdownView content={work} onExpand={onExpand} onToast={onToast} />}
+        {/* On its own, so that code left open in the work does not swallow it. */}
+        {agreement && (
+          <MarkdownView
+            content={`## ${AGREEMENT_HEADING}\n\n${agreement}`}
+            onExpand={onExpand}
+            onToast={onToast}
+          />
+        )}
 
         {critique?.top_risk && (
           <div className="vs-callout">

@@ -1250,6 +1250,11 @@ button:disabled {
   margin: 10px 0 0;
 }
 
+/* What the agents agree on, below the finished work */
+.message-card-body > .markdown-body + .markdown-body {
+  margin-top: 16px;
+}
+
 .vs-callout-head {
   display: flex;
   align-items: center;
