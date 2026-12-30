@@ -396,7 +396,6 @@ This opens a page in your browser. Keep the Terminal window open while you use i
 2. **Sign in.** The page says which site you go to. There you choose what your agents may see, and you come back by yourself. A few services give you a **key** instead, for example GitHub; the page says how to get it. Your sign-in or key stays in a file on this Mac that only you can read. Agents never get it.
 3. **Choose what agents may do.** Each tool of the service is **Off**, **Asks first**, or **Runs without asking**. At first every tool asks you. One tick lets all tools that only look things up run without asking.
 4. **Choose who may use it.** Nobody is ticked at first; **All four** takes everybody.
-
 5. **Let your phone say yes**, [once for each phone](#let-your-phone-say-yes). Without that you cannot switch a connection on.
 
 It is then connected, and still off in every conversation until you [switch it on there](#use-it-in-a-conversation).
