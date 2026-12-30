@@ -406,6 +406,53 @@ describe('a task that runs while nobody is there', () => {
     expect(await view()).toMatchObject(waits);
   });
 
+  it.each([
+    ['its device was signed out', true],
+    ['its conversation was put away', false],
+  ])('is not done by hand either without a new yes once %s', async (_when, isSignedOut) => {
+    const w = await taskThat('[[tool notes_search {"query":"offsite"}]]');
+    const phone = await new Phone(t, 'Another').setUp();
+    const view = async () => (await phone.ask<{ tasks: ScheduleView[] }>('/api/schedules')).body.tasks[0]!;
+    const doNow = (id: string) => phone.ask('/api/schedules/my-task-1/now', 'POST', { id });
+    const waits = { status: 422, body: { error: { message: expect.stringContaining('it waits for a new yes from you.') } } };
+    if (isSignedOut) t.server.db.run('UPDATE sessions SET expires_at = ? WHERE id = ?', w.time.now, w.phone.sessionId);
+    else await phone.ask(`/api/threads/${w.threadId}`, 'PATCH', { archived: true });
+    for (const tick of [...w.time.ticks]) tick();
+    expect(await view()).toMatchObject({ state: 'paused', why: isSignedOut ? 'device_signed_out' : 'conversation_gone' });
+    expect(await doNow('tap-number-1')).toMatchObject(waits);
+
+    // Another device that changes something does not bring the old yes back.
+    await phone.ask('/api/schedules/my-task-1/wishes', 'POST', { add: 'Shorter' });
+    const body = { ...w.save([w.id], { question: '[[tool notes_search {"query":"garden"}]]' }), on: false };
+    const save = async (rest: object) => phone.ask<Saved>('/api/schedules/my-task-1', 'PUT', { ...body, basedOn: (await view()).updatedAt, ...rest });
+    expect((await save({})).status).toBe(200);
+    await doNow('tap-number-2');
+    const asked = await save({ tryIt: true });
+    expect(asked).toMatchObject({ status: 403, body: { error: { problem: 'needs_yes' } } });
+    expect(t.server.schedules.overview().tasks[0]!.history.filter(({ state }) => state !== 'missed')).toEqual([]);
+    expect(t.calls).toEqual([]);
+
+    expect((await save({ tryIt: true, proof: phone.device.says(asked.body.needsYes!.challenge!) })).status).toBe(200);
+    expect((await doNow('tap-number-3')).status).toBe(200);
+    await t.waitFor(() => t.service.calls.length === 1, 'the search');
+    expect(t.service.calls).toMatchObject([{ args: { query: 'garden' } }]);
+  });
+
+  it('stops at once when the device of its yes is signed out, also where another one asked for this time', async () => {
+    const w = await taskThat('Look');
+    const phone = new Phone(t, 'Another');
+    let isOver = false;
+    t.h.before = () => t.waitFor(() => isOver, 'the end').then(() => undefined);
+    await phone.ask('/api/schedules/my-task-1/now', 'POST', { id: 'tap-number-1' });
+    await t.waitFor(() => t.calls.length === 1, 'the answer');
+    t.server.db.run('UPDATE sessions SET expires_at = ? WHERE id = ?', w.time.now, w.phone.sessionId);
+    for (const tick of [...w.time.ticks]) tick();
+    const newest = () => t.server.schedules.overview().tasks[0]!.history[0]!;
+    await t.waitFor(() => newest().state === 'failed', 'its end');
+    isOver = true;
+    expect(newest()).toMatchObject({ why: 'device_signed_out' });
+  });
+
   it('does not make a change again when another try follows one that broke off', async () => {
     const w = await taskThat('Write it down', { ...FREE_LOOK, create_page: 'free' });
     const answers: string[] = [];

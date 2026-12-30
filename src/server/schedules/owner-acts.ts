@@ -60,7 +60,8 @@ export class OwnerActs {
 
   save(id: string, change: SaveSchedule, device: AskingDevice): StoredTask {
     const now = this.deps.clock.now();
-    const before = this.store.task(id);
+    const stored = this.store.task(id);
+    const before = stored && this.withoutEndedYes(stored);
     if (!before && change.basedOn !== undefined) throw refusal('gone', 404);
     const task = this.guard(change.task);
     // Without a connection nobody has to say yes before a try.
@@ -103,6 +104,7 @@ export class OwnerActs {
     const now = this.deps.clock.now();
     const stored = this.get(id);
     if (this.store.lineOfTap(tapId)) return stored;
+    if (stored.task.connections && (this.isYesOver(stored) || !this.hasConversation(stored))) throw needsNewYes();
     const lines = this.store.lines(id);
     if (lines.some(({ state }) => state === 'running')) throw refusal('still_working', 409, { title: stored.task.title });
     const waiting = lines.find(({ state }) => state === 'waiting');
@@ -125,7 +127,7 @@ export class OwnerActs {
   }
 
   wish(id: string, change: WishChange, device: AskingDevice): StoredTask {
-    const stored = this.get(id);
+    const stored = this.withoutEndedYes(this.get(id));
     const wishes = 'add' in change ? this.withWish(stored.wishes, change.add) : stored.wishes.filter((one) => one !== change.remove);
     if (isSame(wishes, stored.wishes)) return stored;
     return this.store.putTask(this.touched({ ...stored, wishes }, device, this.deps.clock.now()));
@@ -275,6 +277,18 @@ export class OwnerActs {
     return task.connections.every((id) => Object.hasOwn(isOnThere, id)) && isSame(lowerOf(ceiling!, agreedBefore(task, before)), ceiling);
   }
 
+  /** The yes to connections ends with the device that gave it. */
+  private isYesOver({ task, onSessionId }: StoredTask): boolean {
+    return task.connections !== undefined && this.gate.isSignedOut(onSessionId);
+  }
+
+  /** Another device that changes the task does not take over a yes that has ended. */
+  private withoutEndedYes(stored: StoredTask): StoredTask {
+    if (!stored.ceiling || !this.isYesOver(stored)) return stored;
+    const ceiling = Object.fromEntries(Object.entries(stored.ceiling).map(([agent, { tools: _agreed, ...access }]) => [agent, access]));
+    return { ...stored, ceiling };
+  }
+
   /** What the task does not use any more is off in its conversation too. */
   private takeAway(before: StoredTask | undefined, { connections = [] }: ScheduledTask): void {
     if (!before?.threadId) return;
@@ -397,6 +411,9 @@ export class OwnerActs {
 
 const cannotUse = (): AppError =>
   refuse('This task cannot use its connection. It has to be on, with tools that run without asking. You choose them on your Mac.');
+
+const needsNewYes = (): AppError =>
+  refuse('It uses a connection, so it waits for a new yes from you. You say it where you change the task.');
 
 function refuseFor({ why, about }: Hold): AppError {
   const facts: WordFacts = about?.need ? { need: NEED_WORDS[about.need] } : {};
