@@ -13,8 +13,6 @@ afterEach(closeAll);
 
 /** Each of them moves to the tests of its part when that part is built. */
 const NOT_BUILT: Array<[method: string, route: string]> = [
-  ['POST', '/api/threads/THREAD/workflows'],
-  ['POST', '/api/workflows/w1'],
   ['GET', '/api/schedules'],
   ['PUT', '/api/schedules/s1'],
   ['DELETE', '/api/schedules/s1'],
