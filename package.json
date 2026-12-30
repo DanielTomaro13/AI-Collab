@@ -14,7 +14,7 @@
     "dev": "concurrently -n server,web -c cyan,magenta \"tsx watch --disable-warning=ExperimentalWarning src/server/index.ts\" \"vite\"",
     "dev:mock": "bash scripts/dev-mock.sh",
     "build": "npm run build:server && npm run build:web",
-    "build:server": "tsc -p tsconfig.server.json && mkdir -p dist/src/server/sandbox dist/src/server/db/migrations && cp src/server/sandbox/cli-chat.sb dist/src/server/sandbox/cli-chat.sb && cp src/server/db/migrations/*.sql dist/src/server/db/migrations/",
+    "build:server": "tsc -p tsconfig.server.json && mkdir -p dist/src/server/sandbox dist/src/server/db/migrations && cp src/server/sandbox/cli-chat.sb dist/src/server/sandbox/cli-chat.sb && cp src/server/db/migrations/*.sql dist/src/server/db/migrations/ && rm -rf dist/library && cp -R library dist/library",
     "build:web": "vite build",
     "start": "node --disable-warning=ExperimentalWarning dist/src/server/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
