@@ -11,10 +11,10 @@ import { Widen } from '../src/server/connections/store-widen.js';
 import { backupDatabase } from '../src/server/db/client.js';
 import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
 import { connect } from './connections-harness.js';
-import { openMac, send, Visitor, type MacWorld } from './mac-page-visitor.js';
+import { openMac, send, Visitor, type VisitedMac } from './mac-page-visitor.js';
 import { answerAt, notebook, STAND_IN_KEY, startStandInService, type StandInOptions, type StandInService } from './stand-in-service.js';
 
-let mac: MacWorld;
+let mac: VisitedMac;
 let service: StandInService | undefined;
 
 beforeEach(async () => {
