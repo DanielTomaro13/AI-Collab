@@ -1,20 +1,22 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react';
+import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessOverview } from '../src/shared/access.js';
 import type { ChosenView, LibraryEntry, LibraryItem, LibraryKind } from '../src/shared/library.js';
 import type { ProviderId } from '../src/shared/types.js';
 import type { Cast, WorkflowStep } from '../src/shared/workflows.js';
+import { LibrarySheet } from '../src/web/components/library/LibrarySheet.js';
 import { ApiClientError } from '../src/web/lib/api.js';
 import { libraryApi, type LibraryChange } from '../src/web/lib/api-library.js';
 import { clearAllDrafts, readUnsavedNotes, writeUnsavedNotes } from '../src/web/lib/drafts.js';
 import {
   canHave, completeItem, countQuestions, describeCast, describeNeeds, describeRow, describeWay, emptyItem, emptyStep, itemProblem,
-  needsMoreAgents, removeStep, searchEntries, sectionsOf,
+  removeStep, searchEntries, sectionsOf,
 } from '../src/web/lib/library.js';
 import { suggest } from '../src/web/lib/suggest.js';
 import { useLibrary, type LibraryState } from '../src/web/lib/use-library.js';
+import { useLibrarySheet, type LibrarySheetState } from '../src/web/lib/use-library-sheet.js';
 
 const item = (kind: LibraryKind, id: string, more: Partial<LibraryItem> = {}): LibraryItem => ({
   ...emptyItem(kind, id), title: id.charAt(0).toUpperCase() + id.slice(1), card: `About ${id}.`, ask: `Ask ${id}`, text: `Words of ${id}`, ...more,
@@ -84,9 +86,6 @@ describe('who does which step', () => {
     expect(describeWay(steps, two)).toBe('Claude and Grok → ChatGPT · like 3 questions');
     const alone = cast([1, 'claude'], [1, 'claude'], [2, 'claude']);
     expect(describeCast(steps, alone)).toBe('only Claude is ready, so it does every step, each time fresh');
-    expect(needsMoreAgents({ minAgents: 2 }, alone)).toBe('It is made for 2 agents. Only Claude is ready.');
-    expect(needsMoreAgents({ minAgents: 2 }, two)).toBeNull();
-    expect(needsMoreAgents({}, alone)).toBeNull();
   });
 
   it('counts everybody as at least three', () => {
@@ -540,5 +539,64 @@ describe('the library on a device', () => {
     await device.do(({ remove }) => void remove(device.now.entries.find((one) => one.item.id === 'own')!));
     expect(device.now.entries.map((one) => one.item.id)).toContain('own');
     expect(device.toasts.at(-1)!.message).toBe('Your Mac is needed for that, and it cannot be reached.');
+  });
+});
+
+describe('the tabs of the library', () => {
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    // jsdom does not open dialogs.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+  });
+  afterEach(() => {
+    act(() => roots.splice(0).forEach((root) => root.unmount()));
+    vi.unstubAllGlobals();
+  });
+
+  function openSheet(connections: ReactNode) {
+    const library = { entries: [entry(item('role', 'critic'))] } as LibraryState;
+    const nothing = () => {};
+    const place = document.createElement('div');
+    const root = createRoot(place);
+    roots.push(root);
+    let sheet!: LibrarySheetState;
+    const Sheet = () => {
+      sheet = useLibrarySheet();
+      return createElement(LibrarySheet, {
+        sheet, library, connections, providers: [], usage: null, onUse: nothing, onPutInBox: nothing, onNewSchedule: nothing,
+        onTeams: nothing, onToast: nothing,
+      });
+    };
+    act(() => root.render(createElement(Sheet)));
+    act(() => sheet.show());
+    const tabs = () => [...place.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    return { place, tabs, show: (tab?: 'connections') => act(() => sheet.show(tab)) };
+  }
+
+  it('are not there while there is nothing about connections', () => {
+    const { place, tabs } = openSheet(null);
+    expect(tabs()).toEqual([]);
+    expect(place.textContent).toContain('About critic.');
+  });
+
+  it('lead to the connections and back', () => {
+    const { place, tabs, show } = openSheet('What is connected');
+    expect(tabs().map((tab) => [tab.textContent, tab.getAttribute('aria-selected')])).toEqual([
+      ['Ready to go', 'true'],
+      ['Connections', 'false'],
+    ]);
+    expect(place.textContent).not.toContain('What is connected');
+    act(() => tabs()[1]!.click());
+    expect(place.textContent).toContain('What is connected');
+    expect(place.textContent).not.toContain('About critic.');
+    act(() => tabs()[0]!.click());
+    expect(place.textContent).toContain('About critic.');
+    show('connections');
+    expect(place.textContent).toContain('What is connected');
   });
 });

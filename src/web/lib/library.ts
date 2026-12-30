@@ -122,13 +122,6 @@ export function describeWay(steps: readonly WorkflowStep[], cast: Cast): string 
   return [way, describeAmount(steps, cast)].filter(Boolean).join(' · ');
 }
 
-/** Why a workflow cannot work well now, or null when enough agents are ready. */
-export function needsMoreAgents({ minAgents = 1 }: Pick<LibraryItem, 'minAgents'>, cast: Cast): string | null {
-  const agents = agentsOf(cast);
-  if (agents.length === 0 || agents.length >= minAgents) return null;
-  return `It is made for ${minAgents} agents. Only ${joinNames(agents.map((id) => AGENT_META[id].name))} is ready.`;
-}
-
 /** The small line of a row: what it is, how much it uses, and what it wishes for. */
 export function describeRow({ item }: LibraryEntry, ready: readonly ProviderId[]): string {
   const { kind, steps, minAgents = 1 } = item;
