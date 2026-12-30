@@ -11,8 +11,10 @@ export interface KnownAi {
   speaks: LinkedAi['speaks'];
   /** What every path is put behind. Missing: the owner types it. */
   address?: string;
-  /** Another form of the address that the owner may have, for example of a region. */
-  otherAddress?: string;
+  /** How another address of the same company ends, for example that of a region. */
+  otherEnding?: string;
+  /** Where the owner gets a key, and what they have to know there. */
+  keyAt?: { link: string; help: string };
   /** Where its server is looked for on this Mac, the usual port first. */
   ports?: readonly number[];
   /** The list of its models, below the address. */
@@ -77,6 +79,7 @@ export const KNOWN_AIS: readonly KnownAi[] = [
     isHome: false,
     speaks: 'chat',
     address: 'https://api.deepseek.com',
+    keyAt: { link: 'https://platform.deepseek.com/api_keys', help: 'Sign in at DeepSeek, put some credit into your account, and create a key.' },
     list: '/models',
     models: { fast: 'deepseek-flash', deep: 'deepseek-v4-pro' },
     context: 1_000_000,
@@ -90,7 +93,11 @@ export const KNOWN_AIS: readonly KnownAi[] = [
     isHome: false,
     speaks: 'chat',
     address: 'https://maas.qwencloudapi.com/compatible-mode/v1',
-    otherAddress: 'https://….maas.aliyuncs.com/compatible-mode/v1',
+    otherEnding: '.maas.aliyuncs.com',
+    keyAt: {
+      link: 'https://qwencloud.com',
+      help: 'Sign in at Qwen Cloud and create a key under API Keys. A key works only in its own region, and a key of a coding plan does not work here.',
+    },
     list: '/models',
     models: { fast: 'qwen3.8-flash', deep: 'qwen4-max' },
     context: 1_000_000,
@@ -104,6 +111,10 @@ export const KNOWN_AIS: readonly KnownAi[] = [
     isHome: false,
     speaks: 'chat',
     address: 'https://router.huggingface.co/v1',
+    keyAt: {
+      link: 'https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained',
+      help: 'Hugging Face calls it an access token. It needs the permission “Make calls to Inference Providers”. A free account has to buy credit first.',
+    },
     list: '/models',
     models: { fast: 'deepseek-ai/DeepSeek-V4.1-Flash', deep: 'zai-org/GLM-5.4' },
     thinks: 'effort',
@@ -115,6 +126,7 @@ export const KNOWN_AIS: readonly KnownAi[] = [
     isHome: false,
     speaks: 'chat',
     address: 'https://openrouter.ai/api/v1',
+    keyAt: { link: 'https://openrouter.ai/settings/keys', help: 'Sign in at OpenRouter, buy some credit, and create a key. You can give the key a limit of its own there.' },
     list: '/models',
     models: { fast: 'deepseek/deepseek-v4.1-flash', deep: 'qwen/qwen4-max' },
     thinks: 'nested',
