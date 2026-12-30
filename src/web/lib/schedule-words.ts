@@ -153,10 +153,11 @@ export function usefulChoices({ rule, usefulMinutes }: Pick<ScheduledTask, 'rule
 // What it does
 // ---------------------------------------------------------------------------
 
-function sayMay({ web, projectId }: ScheduledTask, access: AccessOverview | null): string {
+function sayMay({ web, projectId, connections }: ScheduledTask, access: AccessOverview | null): string {
   const folder = access?.projects.find(({ id }) => id === projectId)?.name ?? 'your project folder';
-  const may = [web ? 'search the web' : '', projectId ? `read the files in ${folder}` : ''].filter(Boolean);
-  const never = 'change files, send anything or use a paid API';
+  const services = connections ? 'do in your connections what needs no yes from you' : '';
+  const may = [web ? 'search the web' : '', projectId ? `read the files in ${folder}` : '', services].filter(Boolean);
+  const never = `change files${connections ? '' : ', send anything'} or use a paid API`;
   if (may.length === 0) return `It cannot search the web, ${never}.`;
   return `It may ${joinNames(may)}. It cannot ${never}.`;
 }
