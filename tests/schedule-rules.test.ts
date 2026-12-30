@@ -191,6 +191,21 @@ describe('what a task may use', () => {
     expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'not_allowed' });
   });
 
+  it('is not switched on again by asking for it right now', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    const threadId = mac.view(id).threadId!;
+    mac.repo.updateThread(threadId, { webAccess: false });
+    await mac.scheduler.doNow(id, { id: 'tap-now' }, PHONE);
+    expect(mac.plans).toEqual([]);
+    expect(mac.repo.getThread(threadId)!.webAccess).toBe(false);
+    expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'not_allowed', about: { need: 'web' } });
+    // Going on is what the sheet says, and it says web search.
+    const { task, updatedAt } = mac.view(id);
+    mac.scheduler.save(id, { task, on: true, basedOn: updatedAt }, PHONE);
+    expect(mac.repo.getThread(threadId)!.webAccess).toBe(true);
+  });
+
   it('is not another folder than the one it was set up with', async () => {
     const dirs = [1, 2].map(() => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-folder-'))));
     try {

@@ -177,7 +177,7 @@ export class OwnerActs {
     if (this.store.state().all_paused) this.pauseOthers(stored.id);
     const wasOn = before?.state === 'on';
     return this.store.putTask({
-      ...this.withConversation(stored),
+      ...this.withSettings(this.withConversation(stored)),
       nextDueAt,
       onAt: wasOn ? before.onAt : now,
       ...(wasOn ? {} : { failures: 0 }),
@@ -209,7 +209,7 @@ export class OwnerActs {
   /** The conversation the results come to. One that was put away is not taken again. */
   private withConversation(stored: StoredTask): StoredTask {
     const thread = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
-    if (thread && !thread.archived) return this.withSettings(stored);
+    if (thread && !thread.archived) return stored;
     const { title, web: webAccess, projectId: workspaceId } = stored.task;
     const { id } = this.createConversation({ title, webAccess, workspaceId });
     return this.store.putTask({ ...stored, threadId: id });
