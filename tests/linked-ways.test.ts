@@ -250,7 +250,7 @@ describe('Work Together with a linked AI as the lead', () => {
 
     const itsTask = (): string => '## Part 1\nRole: Role 1\n\n**Do it.**';
     const thePlan = (prompt: string): string => `\`\`\`json\n${/<work_plan[^>]*>\s*(\{[^]*?\})\s*<\/work_plan>/.exec(prompt)![1]!}\n\`\`\``;
-    const itsOwnPlan = (): string => '{\n  "goal": "Do it",\n  "subtasks": [{ "id": "s2", "owner": "shed", "instructions": "Do it later." }]\n}';
+    const itsOwnPlan = (): string => '{\n  "goal": "Do it",\n  "needsRevisionRound": false,\n  "subtasks": [{ "id": "s2", "owner": "shed", "instructions": "Do it later." }]\n}';
     for (const repeat of [itsTask, thePlan, itsOwnPlan]) {
       t.h.script = ({ phase, agent, system, prompt }) => {
         if (phase === 'plan') return planOf('shed', 'Study');
@@ -260,6 +260,12 @@ describe('Work Together with a linked AI as the lead', () => {
       const repeated = await work(t, 'collaborate', [shed, study]);
       expect(t.messages(repeated.id, 'subtask').map(({ errorDetail }) => errorDetail).filter(Boolean)).toEqual(['Shed repeated its task without writing its part.']);
     }
+
+    // The owner can want such a file.
+    const wanted = '```json\n{ "goal": "Move house", "subtasks": ["Pack", "Drive"] }\n```';
+    t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? wanted : undefined);
+    const asked = await work(t, 'collaborate', [shed, study]);
+    expect(t.messages(asked.id, 'subtask').map(({ status, content }) => [status, content])).toEqual([['completed', wanted], ['completed', wanted]]);
 
     t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? notes : undefined);
     const empty = await work(t, 'collaborate', [shed, study]);

@@ -353,7 +353,8 @@ function isOnlyPlan(prompt: string, written: string): boolean {
   const words = (text: string) => text.replace(/\s+/g, ' ').trim();
   const text = words(written.replace(/^\s*```.*$/gm, ''));
   if (!text.startsWith('{') || !text.endsWith('}')) return false;
-  return words(prompt).includes(text) || (/"goal" ?:/.test(text) && /"subtasks" ?: ?\[/.test(text));
+  // The second name is one of ours. Whoever was asked for a plan as JSON has no reason to use it.
+  return words(prompt).includes(text) || (/"subtasks" ?: ?\[/.test(text) && /"needsRevisionRound" ?:/.test(text));
 }
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
