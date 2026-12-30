@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { PLACES, type Place } from '../../shared/linked.js';
 import { LinkedIdSchema, type LinkedId } from '../../shared/types.js';
-import { finderOf, writePrivately, type KeyFinder } from '../connections/keys.js';
+import { finderOf, takeOut, writePrivately, type KeyFinder } from '../connections/keys.js';
 import { refuse } from '../connections/safe-fetch.js';
 import { isWhole } from './place.js';
 import type { Permit } from './types.js';
@@ -64,15 +64,15 @@ export function readKey(typed: string, place: Place): string | undefined {
   return key;
 }
 
-/** What programs take where a key has to stand, such as `lm-studio` or `not-needed`, also in ordinary texts. */
-const WORDS = /^(?=.{1,20}$)[a-z]+(?:[-_.][a-z]+)*$/i;
+/** What programs take where a key has to stand, such as `lm-studio` or `not-needed`. Ordinary texts have it in them. */
+const WORDS = /^(?=.{1,20}$)[A-Z]?(?:[a-z]+|[A-Z]+)(?:[-_.][A-Z]?(?:[a-z]+|[A-Z]+))*$/;
 /** `12345678` and `00000000`. */
 const isCounted = (key: string): boolean => '01234567890123456789'.includes(key) || /^(.)\1*$/.test(key);
 
-/** Finds the key in texts of its server. Null: there is none, or it is one that keeps nothing secret. */
+/** Finds the key in an answer or a name. Null: there is none, or it is one that keeps nothing secret. */
 export const finderFor = ({ key }: Pick<Permit, 'key'>): KeyFinder | null =>
   key && !WORDS.test(key) && !isCounted(key) ? finderOf([key]) : null;
-/** Takes the key out of a text of its server, in every form in which it may come back. */
-export const scrubKey = (permit: Pick<Permit, 'key'>, text: string): string => finderFor(permit)?.takeOut(text) ?? text;
+/** Takes the key out of what its server says about an error, in every form in which it may come back. Also a word. */
+export const scrubKey = ({ key }: Pick<Permit, 'key'>, text: string): string => (key ? takeOut([key], text) : text);
 /** For names: they are kept in the database and shown on the phone. */
-export const holdsKey = (permit: Pick<Permit, 'key'>, text: string): boolean => scrubKey(permit, text) !== text;
+export const holdsKey = (permit: Pick<Permit, 'key'>, text: string): boolean => (finderFor(permit)?.takeOut(text) ?? text) !== text;
